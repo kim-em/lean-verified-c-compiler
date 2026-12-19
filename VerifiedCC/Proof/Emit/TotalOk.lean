@@ -957,7 +957,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
         ∃ r o', (r, o') ∈ c.fr.saves ∧ it = .cfi (.offset (dwarfReg r) (-(o' : Int))) := by
       intro it h
       simp only [prologueCfi, List.mem_append, List.mem_flatMap] at h
-      rcases h with (h | ⟨⟨r, o'⟩, hro, h⟩) | h
+      rcases h with ((h | ⟨⟨r, o'⟩, hro, h⟩) | h) | h
       · rcases growCfi_mem _ 8 _ h with h | ⟨x, hx, rfl⟩
         · exact .inl h
         · exact .inr (.inl ⟨x, by omega, rfl⟩)
@@ -965,6 +965,7 @@ theorem funcItems_cfi (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
         · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at h
           exact .inr (.inr ⟨r, o', hro, h⟩)
+      · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
       · obtain ⟨d, -, rfl⟩ := mem_krItems h; exact .inl ⟨d, rfl⟩
     have hepi : ∀ it ∈ epilogueCfi c, (∃ d, it = .kraken d) ∨
         (∃ x : Int, 0 ≤ x ∧ x ≤ c.fr.size ∧ it = .cfi (.defCfaOffset x)) ∨
@@ -1130,7 +1131,7 @@ theorem checkOk_emitUnit {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} 
 specification on emission's fragment (`CheckSpec`, requested from the asm
 library) and the clauses of `EmitResidual` (owed), emission succeeds on
 every `Mx.Ok` unit satisfying `NamesOk` and emission's checks
-(`unitChecks`, owed: at most six parameters from the source's `Bounds`,
+(`unitChecks`, owed: at most 22 parameters from the source's `Bounds`,
 the return widths from the pipeline's `progExtra`, the internal calls from
 the lowering, the declared external calls (`callDeclared`) from the
 lowering, which gives a direct call `sigOf?` of its type, compatible with

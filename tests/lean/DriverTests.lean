@@ -268,10 +268,13 @@ theorem unique_tag : True := by
   run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
   trivial
 
-/-- A unit `compileUnit` rejects (`Bounds`: seven parameters) gets every
-reason, rendered as the intake's, and the summary line. -/
+/-- A unit `compileUnit` rejects (`Bounds`: a 23-parameter definition
+and a call of it) gets every reason, each located and rendered as the
+intake's, and the summary line counting both. -/
 def rejectionMsg : String :=
-  match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
+  match VerifiedCC.IR.Lc.LowerTests.parse
+      ("int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"int a{i}") ++ ") { return a0; }\n" ++
+        "int g(void) { return f(" ++ ", ".intercalate ((List.range 23).map toString) ++ "); }") with
     | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false .O0 p with
       | .error e => e
       | .ok _ => ""
@@ -279,7 +282,9 @@ def rejectionMsg : String :=
 
 theorem rejection_reported : True := by
   run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
-    (rejectionMsg.splitOn "lean-cc: s.c: outside the slice (1 reason above)").length) (2, 2)
+    (rejectionMsg.splitOn ":1:5: error: the function 'f' has 23 parameters").length,
+    (rejectionMsg.splitOn ":2:23: error: a call has 23 parameters").length,
+    (rejectionMsg.splitOn "lean-cc: s.c: outside the slice (2 reasons above)").length) (3, 2, 2, 2)
   trivial
 
 /-- The `for` clause-1 declarators `forDeclFunctions` reports (C17

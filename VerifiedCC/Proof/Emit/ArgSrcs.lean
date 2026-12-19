@@ -159,20 +159,109 @@ theorem sseArgs_length (args : List Mx.Arg) : (sseArgs args).length = (args.map 
 
 theorem xmmRegs_nodup : xmmRegs.Nodup := by decide
 
-/-- **Every parameter has a register** when the classes fit the banks
-(`regsFit`). -/
-theorem argSrcs_some {fl : List Bool} (hfit : regsFit fl = true) {j : Nat} {b : Bool} (hb : fl[j]? = some b) :
-    ∃ q, (argSrcs fl)[j]? = some (some q) := by
+/-- **Every parameter has a register, or is an INTEGER one on the
+stack**, when the classes fit the banks (`regsFit`: at most eight SSE
+ones): an SSE parameter, or an INTEGER one among the first six, has a
+register; an INTEGER one past the sixth has none. -/
+theorem argSrcs_split {fl : List Bool} (hfit : regsFit fl = true) {j : Nat} {b : Bool} (hb : fl[j]? = some b) :
+    (∃ q, (argSrcs fl)[j]? = some (some q)) ∨
+      (b = false ∧ Backend.X64.argRegs.length ≤ (fl.take j).count false ∧ (argSrcs fl)[j]? = some none) := by
   simp only [regsFit, Bool.and_eq_true, decide_eq_true_eq] at hfit
   rw [argSrcs_getElem?, hb]
   have hlt := VerifiedCC.Target.AbiClassify.count_take_lt hb
   cases b with
   | true =>
     have : (fl.take j).count true < xmmRegs.length := by have := hfit.2; unfold maxSse at this; omega
-    exact ⟨_, by simp [List.getElem?_eq_getElem this]; rfl⟩
+    exact .inl ⟨_, by simp [List.getElem?_eq_getElem this]; rfl⟩
   | false =>
-    have : (fl.take j).count false < Backend.X64.argRegs.length := by omega
-    exact ⟨_, by simp [List.getElem?_eq_getElem this]; rfl⟩
+    by_cases h6 : (fl.take j).count false < Backend.X64.argRegs.length
+    · exact .inl ⟨_, by simp [List.getElem?_eq_getElem h6]; rfl⟩
+    · refine .inr ⟨rfl, by omega, ?_⟩
+      simp [List.getElem?_eq_none (Nat.le_of_not_lt h6)]
+
+/-- The `k`-th INTEGER parameter is at an index `j` of the parameters,
+of class INTEGER, with `k` INTEGER ones before it. -/
+theorem intParams_getElem? : ∀ {ps : List (Bits × Mx.VReg)} {fl : List Bool} {k : Nat} {p : Bits × Mx.VReg},
+    (intParams ps fl)[k]? = some p ↔
+      ∃ j, ps[j]? = some p ∧ fl[j]? = some false ∧ (fl.take j).count false = k
+  | [], fl, k, p => by simp [intParams]
+  | _ :: _, [], k, p => by simp [intParams]
+  | q :: ps, b :: fl, k, p => by
+    have ih := @intParams_getElem? ps fl
+    have hc : intParams (q :: ps) (b :: fl) = if b then intParams ps fl else q :: intParams ps fl := by
+      cases b <;> simp [intParams]
+    rw [hc]
+    constructor
+    · intro h
+      cases b with
+      | true =>
+        obtain ⟨j, h1, h2, h3⟩ := ih.1 h
+        exact ⟨j + 1, by simpa using h1, by simpa using h2, by simpa [List.count_cons] using h3⟩
+      | false =>
+        cases k with
+        | zero => simp at h; subst h; exact ⟨0, rfl, rfl, rfl⟩
+        | succ k =>
+          obtain ⟨j, h1, h2, h3⟩ := ih.1 (by simpa using h)
+          exact ⟨j + 1, by simpa using h1, by simpa using h2, by simp [List.count_cons, h3]⟩
+    · rintro ⟨j, h1, h2, h3⟩
+      cases j with
+      | zero =>
+        simp at h1 h2 h3; subst h1; subst h2; subst h3; simp
+      | succ j =>
+        simp only [List.getElem?_cons_succ, List.take_succ_cons, List.count_cons] at h1 h2 h3
+        cases b with
+        | true => simpa using ih.2 ⟨j, h1, h2, by simpa using h3⟩
+        | false =>
+          simp only [beq_self_eq_true, ite_true] at h3
+          rw [← h3]; simpa using ih.2 ⟨j, h1, h2, rfl⟩
+
+/-- The `k`-th stack parameter is at an index `j` of the parameters, an
+INTEGER one with `6 + k` INTEGER ones before it, so with no register
+(`argSrcs`). -/
+theorem stackParams_getElem? {ps : List (Bits × Mx.VReg)} {fl : List Bool} {k : Nat} {p : Bits × Mx.VReg} :
+    (stackParams ps fl)[k]? = some p ↔
+      ∃ j, ps[j]? = some p ∧ fl[j]? = some false ∧ (fl.take j).count false = Backend.X64.argRegs.length + k := by
+  rw [stackParams, List.getElem?_drop, intParams_getElem?]
+
+theorem argSrcs_of_stack {fl : List Bool} {j k : Nat} (hb : fl[j]? = some false)
+    (hc : (fl.take j).count false = Backend.X64.argRegs.length + k) : (argSrcs fl)[j]? = some none := by
+  rw [argSrcs_getElem?, hb]
+  simp [hc, List.getElem?_eq_none (show Backend.X64.argRegs.length ≤ Backend.X64.argRegs.length + k by omega)]
+
+theorem stackParams_mem {ps : List (Bits × Mx.VReg)} {fl : List Bool} {p : Bits × Mx.VReg}
+    (h : p ∈ stackParams ps fl) : p ∈ ps := by
+  obtain ⟨k, hk, hk'⟩ := List.getElem_of_mem h
+  obtain ⟨j, hj, -⟩ := stackParams_getElem?.mp (List.getElem?_eq_some_iff.mpr ⟨hk, hk'⟩)
+  exact List.mem_of_getElem? hj
+
+theorem intParams_sublist : ∀ (ps : List (Bits × Mx.VReg)) (fl : List Bool), List.Sublist (intParams ps fl) ps
+  | [], _ => by simp [intParams]
+  | _ :: _, [] => by simp [intParams]
+  | q :: ps, b :: fl => by
+    have ih := intParams_sublist ps fl
+    cases b <;> simp [intParams] at ih ⊢ <;> first | exact ih | exact ih.cons q
+
+theorem stackParams_sublist (ps : List (Bits × Mx.VReg)) (fl : List Bool) : List.Sublist (stackParams ps fl) ps :=
+  (List.drop_sublist _ _).trans (intParams_sublist ps fl)
+
+/-- A parameter in a register and one on the stack are different
+parameters, so of different registers when the parameters' registers
+are distinct. -/
+theorem paramSrcs_stack_ne {ps : List (Bits × Mx.VReg)} {fl : List Bool} (hnd : (ps.map (·.2)).Nodup)
+    {q : (Bits × Mx.VReg) × ArgSrc} (hq : q ∈ paramSrcs ps fl) {p : Bits × Mx.VReg} (hp : p ∈ stackParams ps fl) :
+    q.1.2 ≠ p.2 := by
+  intro he
+  obtain ⟨j, hj, hsj⟩ := mem_paramSrcs.mp hq
+  obtain ⟨k, hk, hk'⟩ := List.getElem_of_mem hp
+  obtain ⟨j', hj', hb', hc'⟩ := stackParams_getElem?.mp (List.getElem?_eq_some_iff.mpr ⟨hk, hk'⟩)
+  have hs' := argSrcs_of_stack hb' hc'
+  have hjj : j = j' := by
+    have h1 : (ps.map (·.2))[j]? = some q.1.2 := by simp [hj]
+    have h2 : (ps.map (·.2))[j']? = some p.2 := by simp [hj']
+    rw [he] at h1
+    exact (List.Nodup.getElem?_inj (List.getElem?_eq_some_iff.mp h1).1 hnd).mp (h1.trans h2.symm)
+  subst hjj
+  rw [hsj] at hs'; cases hs'
 
 /-- An SSE argument register is one of `%xmm0`-`%xmm7`. -/
 theorem argSrcs_xmm {fl : List Bool} {j : Nat} {r : RegMm} (h : (argSrcs fl)[j]? = some (some (.xmm r))) :

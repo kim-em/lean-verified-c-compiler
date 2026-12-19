@@ -163,14 +163,18 @@ is the frame's bottom, `[rsp, rsp + outArea)` during the body, and it
 holds only the stack arguments of the call being made. -/
 def outArea : Nat := 128
 
-/-- The function may call out: it has an indirect call, or a direct call
-of an external-linkage symbol other than itself (a call of a function of
-the units, `Mx.Step.callInt`, needs no area, but which of them that is
-lies outside the unit). A call of an internal-linkage symbol is of the
-unit's own function (`Mx.Step.callExt` asks `f.internal = false`). -/
+/-- The function has the outgoing argument area: it may call out (an
+indirect call, or a direct call of an external-linkage symbol other than
+itself: the environment's argument window, `Open.argWindow`; a call of a
+function of the units, `Mx.Step.callInt`, needs no window, but which of
+them that is lies outside the unit; a call of an internal-linkage symbol
+is of the unit's own function, as `Mx.Step.callExt` asks
+`f.internal = false`), or it has a direct call passing more than six
+arguments, of any function, whose stack arguments go in the area, where
+the callee reads its parameters past the sixth (`prologue`). -/
 def callsOut (f : Mx.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
-    | .call g _ _ => !g.internal && g != f.name
+    | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)
     | .callInd _ _ _ => true
     | _ => false
 
@@ -343,13 +347,48 @@ width, into its home. -/
 def paramMove (c : FCtx) (q : (Bits × Mx.VReg) × ArgSrc) : Code :=
   srcMove q.2 :: zext q.1.1 .rax ++ c.stV q.1.2 .rax
 
+/-- `R :=` the `w`-bit value at `[rcx]`, zero-extended (also `Seq`'s loads). -/
+def loadAt (w : Bits) (R : Reg64) : Code :=
+  match w with
+  | .b8 => [i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b16 => [i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b32 => [i64 (w := .W32) (.mov (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b64 => [i64 (w := .W64) (.mov (.reg (r64 R)) (.mem (atReg .rcx 0)))]
+
+/-- One stack parameter's move: `rax :=` the `w`-bit value at
+`[rsp + n]`, zero-extended, through `rcx` (`leaRsp`, `loadAt`), into
+`v`'s home. -/
+def stackParamMove (c : FCtx) (w : Bits) (v : Mx.VReg) (n : Nat) : Code :=
+  leaRsp .rcx n ++ loadAt w .rax ++ c.stV v .rax
+
+/-- The INTEGER parameters among `params`, of the classes `fl`
+(`Mx.Func.pflt`), in order. -/
+def intParams (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Bits × Mx.VReg) :=
+  (params.zip fl).filterMap fun (p, b) => if b then none else some p
+
+/-- The parameters that arrive on the stack: the INTEGER ones past the
+sixth (an SSE parameter is always in a register, at most eight,
+`Emit.regsFit`). The `j`-th is in the caller's `j`-th outgoing eightbyte. -/
+def stackParams (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Bits × Mx.VReg) :=
+  (intParams params fl).drop argRegs.length
+
 /-- The prologue: grow the frame, save the callee-saved registers the
-assignment uses, move the parameters (of the classes `fl`) from their
-registers into their homes. -/
+assignment uses, move the parameters (of the classes `fl`) into their
+homes: first those in registers (`paramSrcs`), then each INTEGER one
+past the sixth from its eightbyte on the stack (psABI §3.2.3), which the
+call left at `[rsp + 8 + 8 j]` on entry, `[rsp + size + 8 j]` once the
+frame is grown, `j` counting the INTEGER stack parameters only
+(`stackParams`). A stack parameter is read at its own width, not the
+slot's eight bytes: the caller need not have the padding mapped
+(`Abi.Readable`). `rcx` and `rax` are argument and scratch registers,
+holding no virtual register (`allocatable`), and the register parameters
+are in their homes before the first stack one is read; no vector
+register is written after the SSE ones are read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : Code :=
   grow (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
-  (paramSrcs params fl).flatMap (paramMove c)
+  (paramSrcs params fl).flatMap (paramMove c) ++
+  (stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j)
 
 /-- The epilogue: restore, pop the frame, return (the result is in `rax`). -/
 def epilogue (c : FCtx) : Code :=

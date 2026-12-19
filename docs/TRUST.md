@@ -470,7 +470,7 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six INTEGER and eight SSE parameters, counted apart,
+`Frontend.Bounds` (22 INTEGER and eight SSE parameters, counted apart,
 `Slice.sseTy`, per defined function, per declaration
 the unit uses and per call's function type, a variadic call's arguments being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`, at most 22 INTEGER ones, six in

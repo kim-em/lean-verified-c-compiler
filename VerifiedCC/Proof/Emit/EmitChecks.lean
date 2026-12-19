@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Emit.SimCall
 `emit` succeeds only on units that pass `unitChecks`
 (`emit_unitChecks`). From a link of emitted units:
 
-* **parameters that fit the argument registers**, at most six INTEGER
+* **parameters that fit**, at most 22 INTEGER (six in registers)
   and eight SSE ones (`regsFit_of`, `EntryIface.regsFit`), and at most
   `maxArgs` INTEGER and `maxSse` SSE arguments of a call, each of an ABI
   width (`unitChecks_callArgs`, `Placed.callsOk`);
@@ -81,7 +81,7 @@ theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 
 /-! ## Parameters, returns, internal calls -/
 
-/-- **At most six parameters** (`EmitGaps.paramsLe`). -/
+/-- **Parameters that fit, per bank** (`EmitGaps.paramsLe`). -/
 theorem regsFit_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
     ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs → regsFit f.pflt = true :=

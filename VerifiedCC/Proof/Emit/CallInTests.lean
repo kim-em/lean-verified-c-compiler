@@ -1,0 +1,91 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SimCallIn
+import VerifiedCC.Target.AbiTests
+
+/-!
+# A call in's stack arguments at their bounds (`stackIn`, `inArgs`)
+
+With `%rsp = 0x1000` at the callee's entry, the first stack slot is at
+`0x1008`, and `hole` maps `[0x1008, 0x100F)`: seven bytes, the slot's
+last one unmapped. A 32-bit argument there is readable when its value
+bytes end at or below the free stack's end (`top`), its padding
+unmapped (`Abi.Readable` covers the value bytes only); it is `unread`
+when they end past `top`; a 64-bit one, whose last byte is unmapped, is
+`unread` whatever `top`.
+-/
+
+namespace VerifiedCC.Proof.Emit.CallInTests
+
+open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.AbiTests VerifiedCC.Backend.X64
+open VerifiedCC.Proof.Emit
+
+/-- The callee's entry, `%rsp = 0x1000`, with `hole` as memory. -/
+def holeEntry : MachineData := { regs := { rsp := 0x1000 }, dmem := hole }
+
+theorem memBytes_hole4 : Abi.memBytes hole 0x1008 4 = some [0, 0, 0, 0] := by
+  rw [Abi.memBytes, show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole]
+  decide
+
+theorem memBytes_hole8 : Abi.memBytes hole 0x1008 8 = none := by
+  rw [Abi.memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole]
+  decide
+
+/-- Value bytes mapped and padding unmapped: readable. -/
+theorem stackIn_padding_unmapped : stackIn holeEntry 0x1010 .b32 0 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+  show (if 0x1008 + 4 ≤ 0x1010 then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rw [memBytes_hole4]; rfl
+
+/-- Value bytes ending exactly at `top`: readable. -/
+theorem stackIn_at_top : stackIn holeEntry 0x100C .b32 0 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+  show (if 0x1008 + 4 ≤ 0x100C then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rw [memBytes_hole4]; rfl
+
+/-- Value bytes ending one past `top`, though mapped: not readable. -/
+theorem stackIn_past_top : stackIn holeEntry 0x100B .b32 0 = none := by
+  show (if 0x1008 + 4 ≤ 0x100B then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rfl
+
+/-- A 64-bit argument whose last byte is unmapped: not readable. -/
+theorem stackIn_unmapped : stackIn holeEntry 0x1010 .b64 0 = none := by
+  show (if 0x1008 + 8 ≤ 0x1010 then (Abi.memBytes hole 0x1008 8).map Mx.ofBytes else none) = _
+  rw [memBytes_hole8]; rfl
+
+/-- Seven 32-bit INTEGER parameters (registers zero): the seventh passed
+when its value bytes end at `top`, `unread` one byte below. -/
+def seven : List (Bits × Mx.VReg) := (List.range 7).map fun i => (.b32, ⟨i⟩)
+
+def sevenFl : List Bool := List.replicate 7 false
+
+theorem inArgs_at_top :
+    (inArgs seven sevenFl holeEntry 0x100C)[6]? =
+      some (.mk Bits.b32.n ((Mx.ofBytes [0, 0, 0, 0]).setWidth Bits.b32.n)) := by
+  have h : inVal sevenFl holeEntry 0x100C 6 .b32 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+    rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_at_top
+  rw [inArgs_getElem?, show seven[6]? = some (.b32, ⟨6⟩) from rfl, show sevenFl[6]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]; rfl
+
+theorem inArgs_past_top : (inArgs seven sevenFl holeEntry 0x100B)[6]? = some (.unread false Bits.b32.n) := by
+  have h : inVal sevenFl holeEntry 0x100B 6 .b32 = none := by
+    rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_past_top
+  rw [inArgs_getElem?, show seven[6]? = some (.b32, ⟨6⟩) from rfl, show sevenFl[6]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]
+
+/-- Stack slots count INTEGER parameters only: after eight `double`s
+(in `%xmm0`-`%xmm7`) and six INTEGER parameters (in the six INTEGER
+registers), the seventh INTEGER parameter, at index 14, is stack slot
+0, and the sixth, at index 13, is in `%r9`. -/
+def mixedFl : List Bool := List.replicate 8 true ++ List.replicate 7 false
+
+theorem mixed_slots :
+    (argSrcs mixedFl)[7]? = some (some (.xmm .mm7)) ∧ (argSrcs mixedFl)[13]? = some (some (.gpr .r9)) ∧
+      (argSrcs mixedFl)[14]? = some none ∧
+      inVal mixedFl holeEntry 0x100C 14 .b32 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+  refine ⟨by decide, by decide, by decide, ?_⟩
+  rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_at_top
+
+end VerifiedCC.Proof.Emit.CallInTests

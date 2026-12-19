@@ -343,9 +343,13 @@ theorem encB_srcMove {fl : List Bool} {j : Nat} {q : ArgSrc} (h : (argSrcs fl)[j
   | gpr R => exact encB_movReg _ _
   | xmm r => exact encB_fromX _ _ (argSrcs_xmm h)
 
+theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
+  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
+
 theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) (fl : List Bool) : Enc (prologue c ps fl) := by
   unfold prologue
-  refine ((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x hx => ?_)
+  refine (((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x hx => ?_)).append
+    (Enc.flatMap fun _ _ => ((enc_leaRsp _ _).append (enc_loadAt _ _)).append (enc_stV _ _ _))
   obtain ⟨j, -, hj⟩ := mem_paramSrcs.mp hx
   exact Enc.cons (encB_srcMove hj) ((enc_zext _ _).append (enc_stV _ _ _))
 
@@ -428,9 +432,6 @@ theorem enc_addr (c : SCtx) (a : Mx.Addr) : Enc (c.addr a) := by
     · split
       · exact Enc.one (encB_leaRcx (by assumption))
       · exact (enc_ldImm _ _).append (Enc.one (encB_addReg _ _))
-
-theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
-  Enc.of_all (by cases w <;> cases R <;> decide +kernel)
 
 theorem enc_ldOp (c : SCtx) (w : Bits) (R : Reg64) (hR : R ≠ .rsp) (o : Mx.Opnd) : Enc (c.ldOp w R o) := by
   cases o with

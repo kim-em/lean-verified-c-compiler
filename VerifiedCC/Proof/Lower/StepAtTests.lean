@@ -103,8 +103,8 @@ initialiser, and a prototype the unit does not use. -/
 
 /- `lowerAt true` keeps the intake's bounds (`Bounds.check`), counted per
 register class: nine `double` parameters, which `Lower.unit … true`
-lowers, are refused (`bounds.params`); seven, which the eight vector
-argument registers pass, are not. -/
+lowers, are refused (`bounds.params`), and so are 23; seven, which the
+eight vector argument registers pass, are not. -/
 def nineSrc : String :=
   "int f(double a, double b, double c, double d, double e, double g, double h, double i, double j) { return 0; }"
 #guard unitLowersAt nineSrc = some true
@@ -114,6 +114,11 @@ def sevenSrc : String :=
   "int f(double a, double b, double c, double d, double e, double g, double h) { return 0; }"
 #guard lowersAt sevenSrc = some (true, false)
 #guard rejectsAt sevenSrc = some #[]
+def manySrc : String :=
+  "int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"double a{i}") ++ ") { return 0; }"
+#guard unitLowersAt manySrc = some true
+#guard lowersAt manySrc = some (false, false)
+#guard rejectsAt manySrc = some #["bounds.params"]
 
 /-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
 `lowerAt true`). -/

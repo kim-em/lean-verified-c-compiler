@@ -61,7 +61,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("words", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -69,8 +69,8 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706).
-LEAN_OK = ["times", "ptrdiff"]
+# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755).
+LEAN_OK = ["times", "ptrdiff", "rgb"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).

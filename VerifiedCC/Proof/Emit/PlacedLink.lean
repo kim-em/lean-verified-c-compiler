@@ -728,7 +728,8 @@ theorem allI_movReg (R S : Reg64) : AllI [movReg R S] := AllI.one _
 
 theorem allI_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) (fl : List Bool) : AllI (prologue c ps fl) := by
   unfold prologue
-  refine ((allI_grow _).append (allI_flatMap fun _ _ => allI_stRsp _ _)).append (allI_flatMap fun x _ => ?_)
+  refine (((allI_grow _).append (allI_flatMap fun _ _ => allI_stRsp _ _)).append (allI_flatMap fun x _ => ?_)).append
+    (allI_flatMap fun _ _ => ((allI_leaRsp _ _).append (allI_loadAt _ _)).append (allI_stV _ _ _))
   exact fun d hd => by
     rcases List.mem_cons.mp hd with rfl | hd
     · unfold srcMove; split <;> exact ⟨_, rfl⟩

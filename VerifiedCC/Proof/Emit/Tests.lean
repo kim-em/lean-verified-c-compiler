@@ -275,11 +275,14 @@ def manyParams (n : Nat) : Mx.Unit where
               slots := [], params := (List.range n).map fun i => (.b32, v i), entry := 0,
               blocks := [(0, { params := [], body := [], term := .ret (some (.b32, v 0)) })] }]
 
--- Six parameters emit; seven are refused (no stack-passed arguments),
--- although the asm library's checker accepts the program.
+-- Up to 22 parameters emit, six in registers and the rest on the stack;
+-- 23 are refused (`maxArgs`: a call passes at most 22), although the asm
+-- library's checker accepts the program.
 #guard (emit opts1 (manyParams 6) spillAll).toOption.isSome
-#guard (emitUnit opts1 (manyParams 7) spillAll).asm.check.isEmpty
-#guard (emit opts1 (manyParams 7) spillAll).toOption.isNone
+#guard (emit opts1 (manyParams 7) spillAll).toOption.isSome
+#guard (emit opts1 (manyParams 22) spillAll).toOption.isSome
+#guard (emitUnit opts1 (manyParams 23) spillAll).asm.check.isEmpty
+#guard (emit opts1 (manyParams 23) spillAll).toOption.isNone
 
 /-- A function whose return has the wrong width for its result type
 (`b64` for `int`), or calls `callee`. -/
@@ -319,9 +322,10 @@ def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothe
 #guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
 
 
-/-- Seven parameters fail emission's checks; six pass (named, for the
-mutation check). -/
-theorem seven_params_unchecked : unitChecks (manyParams 7) [] = false ∧ unitChecks (manyParams 6) [] = true := by
+/-- 23 parameters fail emission's checks; 22 pass, as do seven. -/
+theorem many_params_unchecked :
+    unitChecks (manyParams 23) [] = false ∧ unitChecks (manyParams 22) [] = true ∧
+      unitChecks (manyParams 7) [] = true := by
   decide
 
 /-- A return of the wrong width fails emission's checks. -/
@@ -416,8 +420,8 @@ theorem global_align_cases :
 
 /-! Every call passes at most 22 arguments (`callArgsOk`, `maxArgs`: six
 in registers, sixteen on the stack) and every declaration has at most
-six parameters (`unitChecks`'s declaration check; lane E6): 23
-arguments, or a declaration of seven parameters, are refused, directly
+22 parameters (`unitChecks`'s declaration check; lane E6): 23
+arguments, or a declaration of 23 parameters, are refused, directly
 or indirectly, although the asm library's checker accepts the
 program. -/
 def argsN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b32, true, v 0, false⟩
@@ -456,8 +460,8 @@ def sseN (n : Nat) : List Mx.Arg := List.replicate n ⟨.b64, true, v 0, true⟩
 #guard (emit opts1 (badUnit .b32 [.callInd (v 0) (argsN 22) (some (.b64, false, none))]) spillAll).toOption.isSome
 
 /-! A declaration's or a defined function's parameters fit per class
-(`regsFit`): six INTEGER and eight SSE pass, a seventh INTEGER or a
-ninth SSE one is refused. -/
+(`regsFit`): 22 INTEGER (six in registers, the rest on the stack) and
+eight SSE pass, a 23rd INTEGER or a ninth SSE one is refused. -/
 def declF (ni nf : Nat) : VerifiedCC.IR.Lc.FuncDecl :=
   { name := { name := "extF" }, variadic := false,
     sig := { params := List.replicate ni .cint ++ List.replicate nf (.flt .f64), ret := some (.flt .f64) } }
@@ -476,24 +480,27 @@ def fltFunUnit (ni nf : Nat) : Mx.Unit where
               blocks := [(0, { params := [], body := [.mov .b64 (v (ni + nf)) (.imm 0)],
                                term := .ret (some (.b64, v (ni + nf))) })] }]
 
-#guard (emit opts1 (badUnit .b32 [] [declF 6 8]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [] [declF 22 8]) spillAll).toOption.isSome
 #guard (emit opts1 (badUnit .b32 [] [declF 0 9]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [] [declF 7 0]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declF 23 0]) spillAll).toOption.isNone
 #guard (emit opts1 (fltFunUnit 6 8) spillAll).toOption.isSome
+#guard (emit opts1 (fltFunUnit 22 8) spillAll).toOption.isSome
 #guard (emit opts1 (fltFunUnit 0 9) spillAll).toOption.isNone
-#guard (emit opts1 (fltFunUnit 7 1) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [] [declN 7]) spillAll).toOption.isNone
-#guard (emit opts1 (badUnit .b32 [] [declN 6]) spillAll).toOption.isSome
+#guard (emit opts1 (fltFunUnit 23 1) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declN 23]) spillAll).toOption.isNone
+#guard (emit opts1 (badUnit .b32 [] [declN 22]) spillAll).toOption.isSome
+#guard (emit opts1 (badUnit .b32 [.call { name := "ext7" } (argsN 7) none] [declN 7]) spillAll).toOption.isSome
 
 /-- 23 arguments to a call, direct or indirect, or a declaration of
-seven parameters fail emission's checks; 22 pass, as do six. -/
+23 parameters fail emission's checks; 22 pass, as do six. -/
 theorem seven_args_unchecked :
     unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 23) none] [vdeclN 1]) [] = false ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 22) none] [vdeclN 1]) [] = true ∧
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 23) none]) [] = false ∧
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 22) none]) [] = true ∧
       unitChecks (badUnit .b32 [.callInd (v 0) (argsN 6) none]) [] = true ∧
-      unitChecks (badUnit .b32 [] [declN 7]) [] = false ∧
+      unitChecks (badUnit .b32 [] [declN 23]) [] = false ∧
+      unitChecks (badUnit .b32 [] [declN 22]) [] = true ∧
       unitChecks (badUnit .b32 [.call { name := "ext7" } (argsN 6) none] [declN 6]) [] = true := by
   decide
 

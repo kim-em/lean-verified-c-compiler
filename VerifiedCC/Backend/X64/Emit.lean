@@ -217,7 +217,8 @@ decreasing_by unfold shrinkMax at *; omega
 def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
-  krItems ((paramSrcs params fl).flatMap (paramMove c))
+  krItems ((paramSrcs params fl).flatMap (paramMove c)) ++
+  krItems ((stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 
 /-- The epilogue with its CFI, bracketed by `.cfi_remember_state` and
 `.cfi_restore_state`. -/
@@ -538,12 +539,12 @@ def maxArgs : Nat := argRegs.length + outArea / 8
 (none on the stack). -/
 def maxSse : Nat := xmmRegs.length
 
-/-- Arguments or parameters of the classes `fl` (`true`: SSE) fit the
-argument registers, counted per bank (psABI §3.2.3): at most six INTEGER
-(`argRegs`) and eight SSE (`xmmRegs`), so each has a register
-(`argSrcs`). -/
+/-- Parameters of the classes `fl` (`true`: SSE) fit, counted per bank
+(psABI §3.2.3): at most `maxArgs` (22) INTEGER ones, six in the argument
+registers (`argRegs`) and the rest on the stack (`stackParams`), and
+at most eight SSE ones, all in `%xmm0`-`%xmm7` (`xmmRegs`). -/
 def regsFit (fl : List Bool) : Bool :=
-  decide (fl.count false ≤ argRegs.length) && decide (fl.count true ≤ maxSse)
+  decide (fl.count false ≤ maxArgs) && decide (fl.count true ≤ maxSse)
 
 /-- A value of class `fl` and width `w` has an ABI type: an SSE one is
 32 or 64 bits (`float`, `double`); every INTEGER width is one. -/
@@ -556,13 +557,11 @@ Its SSE arguments and result are 32 or 64 bits (`sseWidthOk`): the
 classifier has no SSE type of another width, so no such value crosses
 the ABI (`Abi.ArgsAt`, `Abi.RetAt`); selection makes none. Beyond that
 the check is on the counts only: a call of one of the unit's own
-functions passing more arguments than it has parameters (at most six
-INTEGER and eight SSE ones) goes wrong in `Mx` (`Mx.Step.callBad`), so
+functions passing more arguments than it has parameters goes wrong in `Mx` (`Mx.Step.callBad`), so
 emission's proof, whose simulation ends at a wrong source state, needs
-nothing of it after the call, though such a call in a function with no
-outgoing area (`Frame.callsOut` is false) would store its stack
-arguments over the frame; a caller of the raw API is to exclude it, as
-lowering does (`Bounds`, `Typed.callArity`). -/
+nothing of it after the call. A direct call passing more than six
+INTEGER arguments makes its function keep an outgoing area
+(`Frame.callsOut`), whatever its callee. -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args ret | .callInd _ args ret =>
       decide ((intArgs args).length ≤ maxArgs) && decide ((sseArgs args).length ≤ maxSse) &&
@@ -570,9 +569,9 @@ def callArgsOk : Mx.Instr → Bool
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
-(`Proof/Emit/EmitChecks.lean`): every function's parameters fit the
-argument registers, at most six INTEGER and eight SSE ones (`regsFit`;
-the source's `Bounds`), every function returns values of its result
+(`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
+registers, the rest on the stack) and eight SSE ones, in registers
+(`regsFit`; the source's `Bounds`), every function returns values of its result
 width and calls only internal functions it defines, every directive of
 the model is placeable (`dirPlaceable`), every call passes at most
 `maxArgs` (22) INTEGER and `maxSse` (8) SSE arguments (`callArgsOk`;
@@ -581,7 +580,7 @@ the model is placeable (`dirPlaceable`), every call passes at most
 function the unit does not define has its declaration's widths, or, for
 a variadic declaration, starts with its parameters' widths and has its
 result's (`callDeclared`), every entry of `u.decls` has parameters that
-fit the argument registers (for a compiled unit, `Lower.unit` keeps the
+fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
 declarations the unit uses, and `Bounds.check` bounds each), and every
 defined object's alignment is a power of two (`globalAlignOk`). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
@@ -1146,7 +1145,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, declarations of at most six INTEGER and eight SSE parameters, object alignments, declared calls)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, declared calls)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

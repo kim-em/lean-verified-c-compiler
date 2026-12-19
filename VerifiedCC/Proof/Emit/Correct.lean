@@ -533,16 +533,28 @@ def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
     ActHomes E a s.data.regs.get64 s.data.dmem ∧
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
+/-- A stack parameter of width `w` at `A`: its `w.bytes` bytes mapped and
+within the address space, and `x` their value, zero-extended (as the
+prologue's `loadAt` reads it). Only the value's bytes, not the
+eightbyte slot's padding (`Abi.Readable`). -/
+def StackParam (M : DataMem) (A : Nat) (w : Bits) (x : BitVec 64) : Prop :=
+  A + w.bytes ≤ 2 ^ 64 ∧ ∃ bs, readBytes (byte M) A w.bytes = some bs ∧ x = Mx.ofBytes bs
+
 /-- At the function's label, after a call in: the return address at
 `rsp`, the parameters in their argument registers (`paramSrcs`; the low
 64 bits of a vector register for an SSE one, `srcVal`), zero-extended as
-the prologue stores them, every other home holding its value, the
-callee-saved registers the caller's. -/
+the prologue stores them, and, for the INTEGER ones past the sixth, in
+their eightbyte stack slots above the return address (`StackParam`,
+psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
+only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
+other home holding its value, the callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
     (∀ q ∈ paramSrcs a.fn.params a.fn.pflt, a.regs q.1.2 = Val.zext q.1.1 (srcVal s.data q.2)) ∧
+    (∀ (j : Nat) (p : Bits × Mx.VReg), (stackParams a.fn.params a.fn.pflt)[j]? = some p →
+      StackParam s.data.dmem (a.base + 8 * j) p.1 (a.regs p.2)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl

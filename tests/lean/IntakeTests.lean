@@ -1512,19 +1512,27 @@ theorem bounds_unused_decl_accepted :
     boundsOf (unitG #[mkGlob "a" (charArr (2 ^ 62)) .declaration] #[]) = [] := by
   decide +kernel
 
-/-- A declaration of a function of seven parameters. -/
-private def decl7 : FunctionDecl :=
-  { fnSym "g" with type := .mk intQ (List.replicate 7 intQ) false true, body := none, definition := .none }
+/-- A declaration of a function of `n` parameters. -/
+private def declN (n : Nat) : FunctionDecl :=
+  { fnSym "g" with type := .mk intQ (List.replicate n intQ) false true, body := none, definition := .none }
 
--- A used declaration has at most six parameters, even when it is never
--- called and only an initialiser takes its address (an AST whose flat
--- items name it; lane T, totality: `Lower.unit` keeps it in `decls`).
-theorem bounds_used_decl_rejected :
-    boundsOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })]
-      #[decl7]) = ["bounds.params"] := by
+/-- A unit whose initialiser takes the address of `d`. -/
+private def usesDecl (d : FunctionDecl) :=
+  unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
+
+-- A used declaration has at most 22 parameters (`Bounds.maxParams`, six
+-- in registers and sixteen on the stack), even when it is never called
+-- and only an initialiser takes its address (an AST whose flat items
+-- name it; lane T, totality: `Lower.unit` keeps it in `decls`).
+theorem bounds_used_decl_rejected : boundsOf (usesDecl (declN 23)) = ["bounds.params"] := by
+  decide +kernel
+theorem bounds_used_decl22_accepted : boundsOf (usesDecl (declN 22)) = [] := by
+  decide +kernel
+-- Seven, the first passed on the stack, are accepted.
+theorem bounds_used_decl7_accepted : boundsOf (usesDecl (declN 7)) = [] := by
   decide +kernel
 -- An unused one is no function of the unit.
-theorem bounds_unused_decl7_accepted : boundsOf (unitG #[] #[decl7]) = [] := by
+theorem bounds_unused_decl23_accepted : boundsOf (unitG #[] #[declN 23]) = [] := by
   decide +kernel
 
 /-- A used declaration of `ni` `int` and `nf` `double` parameters. -/
@@ -1534,13 +1542,14 @@ private def declMix (ni nf : Nat) : FunctionDecl :=
 private def usesG (d : FunctionDecl) : Program :=
   unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "g" 0] })] #[d]
 
-/-- Parameters are bounded per register class (F16, #692's S2b2b): six
-`int` and eight `double` ones pass, a seventh `int` or a ninth `double`
-is `bounds.params`, and so are fourteen `double`s that the total of
-fourteen alone would not tell from six plus eight. -/
+/-- Parameters are bounded per register class (F16, #692's S2b2b): 22
+`int` (six in registers, the rest on the stack) and eight `double` ones
+pass, a 23rd `int` or a ninth `double` is `bounds.params`, and so are
+fourteen `double`s that a total of 22 would not tell from six plus
+eight. -/
 theorem bounds_params_per_class :
-    (boundsOf (usesG (declMix 6 8)), boundsOf (usesG (declMix 7 0)), boundsOf (usesG (declMix 0 9)),
-      boundsOf (usesG (declMix 7 8)), boundsOf (usesG (declMix 0 14)), boundsOf (usesG (declMix 0 8))) =
+    (boundsOf (usesG (declMix 22 8)), boundsOf (usesG (declMix 23 0)), boundsOf (usesG (declMix 0 9)),
+      boundsOf (usesG (declMix 23 8)), boundsOf (usesG (declMix 0 14)), boundsOf (usesG (declMix 7 8))) =
       ([], ["bounds.params"], ["bounds.params"], ["bounds.params"], ["bounds.params"], []) := by
   decide +kernel
 

@@ -517,11 +517,11 @@ if [ -x "$cc" ]; then
     pass "compile time records lean-cc's per-pass --time-report"
   else fail "per-pass compile time: $(tail -3 "$t/perpass.log")"; fi
   # codegen-baseline's classification against the real driver's wording
-  # and time report: one compiled, one outside the slice (seven
+  # and time report: one compiled, one outside the slice (23
   # parameters, [bounds.params]), one with a missing include.
   rc_=$t/codegen-real; mkdir -p "$rc_/tests"
   echo 'int main(void) { return 0; }' > "$rc_/tests/ok.c"
-  printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a + h; }\nint main(void) { return 0; }\n' > "$rc_/tests/rej.c"
+  printf 'int f(%sint w) { return w; }\nint main(void) { return 0; }\n' "$(printf 'int a%s, ' $(seq 1 22))" > "$rc_/tests/rej.c"
   printf '#include "no-such-header.h"\nint main(void) { return 0; }\n' > "$rc_/tests/inc.c"
   # The fixture's rejection is the one meant (the script keeps no
   # diagnostics for a rejected row, so the compiler is asked directly).

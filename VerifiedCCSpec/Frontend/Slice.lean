@@ -1537,15 +1537,15 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
 /-- The most INTEGER-class arguments a call passes: six in the integer
 argument registers and up to sixteen more on the stack, in the caller's
 128-byte outgoing argument area (psABI §3.2.3; `Open.argWindow`,
-`Frame.outArea`). Only a call of a variadic function, which can pass
-more than its type's parameters (or only them, C17 6.5.2.2p7), passes
-more than six: it is bounded by this here (`checkVaArgs`,
-`Typed.callArity`). Arguments are counted per register class
-(`intCount`, `sseCount`): a floating one (with the floats flag) goes in
-a vector register, at most `maxSseArgs` of them. `Bounds` bounds the
-parameters of the unit's definitions, of the declarations it uses and
-of its calls' function types by six INTEGER and eight SSE ones
-(`Bounds.maxParams`, `maxSseArgs`). -/
+`Frame.outArea`). A call of a variadic function, which can pass more
+than its type's parameters (or only them, C17 6.5.2.2p7), is bounded by
+this here (`checkVaArgs`, `Typed.callArity`). Arguments are counted per
+register class (`intCount`, `sseCount`): a floating one (with the floats
+flag) goes in a vector register, at most `maxSseArgs` of them. `Bounds`
+bounds the parameters of the unit's definitions, of the declarations it
+uses and of its calls' function types by the same counts
+(`Bounds.maxParams`, `maxSseArgs`), so a fixed-arity call passes at most
+these many too. -/
 def maxCallArgs : Nat := 22
 
 /-- The most SSE-class (`float`, `double`) arguments a call passes, or

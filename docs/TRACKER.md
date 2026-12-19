@@ -752,7 +752,10 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`.
+arguments, going to `bounds`. A demo that compiles is replaced if its
+unblocker still blocks programs: `rgb.c`, `bounds`' demo until
+definitions took stack parameters, by `words.c`, a byte pointer
+converted back to a word pointer.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

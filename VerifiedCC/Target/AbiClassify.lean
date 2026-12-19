@@ -21,8 +21,12 @@ parts from register and stack facts:
   for any number, puts the seventh on in the stack's eightbyte slots
   (`intLoc`: `.stack (8 * (i - 6))`, which is the INTEGER overflow index
   only because every argument is INTEGER);
-* `argsInAt_of_regs`: `ArgsInAt vs d top`, for a call in, when the low
-  `w` bits of each argument register are the argument's value (`argGpr`);
+* `argsInAt_of_regs`: `ArgsInAt vs d top`, for a call in of at most six,
+  when the low `w` bits of each argument register are the argument's
+  value (`argGpr`); `argsInAt_of_slots`, for any number, each stack
+  argument either passed (`IntArg`), its value bytes readable and
+  holding it, or not passed (`AbiVal.unread`, `IntArgIn`), its value
+  bytes not readable;
 * `alOk_of_al_zero`: `AlOk vs d` when `%al` is `0`;
 * `retAt_of_rax`: `RetAt (some (.mk w v)) d` when the low `w` bits of
   `%rax` are `v`;
@@ -49,6 +53,17 @@ def IntArg : AbiVal → Prop
   | .mk w _ => w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64
   | _ => False
 
+/-- An INTEGER scalar of a call in's arguments: a passed one (as
+`IntArg`), or an INTEGER slot of the same widths the environment did not
+pass (`AbiVal.unread`). -/
+def IntArgIn : AbiVal → Prop
+  | .mk w _ | .unread false w => w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64
+  | _ => False
+
+theorem intArgIn_of {v : AbiVal} (h : IntArg v) : IntArgIn v := by
+  match v, h with
+  | .mk _ _, h => exact h
+
 /-- The `i`-th INTEGER argument register's value (`%rdi, %rsi, %rdx,
 %rcx, %r8, %r9`), as `regVal` reads it. Only for `i < 6`: from 6 on there
 is no such register, and this is `%r9`'s value (the lemmas here all
@@ -69,26 +84,35 @@ takes one eightbyte slot (alignment 8, size rounded up to 8). -/
 def IntTy (t : CType) : Prop :=
   classifyType t = [.integer] ∧ t.size ≤ 8 ∧ slotAlign t = 8 ∧ VerifiedAsm.Call.Layout.alignUp t.size 8 = 8
 
-theorem abiTy_intArg {v : AbiVal} (h : IntArg v) :
+theorem abiTy_intArgIn {v : AbiVal} (h : IntArgIn v) :
     ∃ t, abiTy v = some t ∧ IntTy t ∧ t.size = valWidth v / 8 := by
   match v, h with
-  | .mk w _, h =>
+  | .mk w _, h | .unread false w, h =>
     rcases h with rfl | rfl | rfl | rfl
     all_goals exact ⟨_, rfl, ⟨by decide, by decide, by decide, by decide⟩, by simp only [valWidth]; rfl⟩
 
-theorem mapM_abiTy_ints : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArg v) →
+theorem abiTy_intArg {v : AbiVal} (h : IntArg v) :
+    ∃ t, abiTy v = some t ∧ IntTy t ∧ t.size = valWidth v / 8 :=
+  abiTy_intArgIn (intArgIn_of h)
+
+theorem mapM_abiTy_intsIn : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArgIn v) →
     ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ IntTy t ∧ t.size = valWidth v / 8
   | [], _ => ⟨[], rfl, rfl, fun _ _ h => by simp at h⟩
   | v :: vs, h => by
-    obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArg (h v (List.mem_cons_self ..))
-    obtain ⟨tys, hm, hl, hi⟩ := mapM_abiTy_ints (vs := vs) fun x hx => h x (List.mem_cons_of_mem _ hx)
+    obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArgIn (h v (List.mem_cons_self ..))
+    obtain ⟨tys, hm, hl, hi⟩ := mapM_abiTy_intsIn (vs := vs) fun x hx => h x (List.mem_cons_of_mem _ hx)
     refine ⟨t :: tys, ?_, by simp [hl], ?_⟩
     · simp [List.mapM_cons, ht, hm]
     · intro i x hx
       cases i with
       | zero => simp at hx; subst hx; exact ⟨t, rfl, hit, hsz⟩
       | succ i => simpa using hi i x (by simpa using hx)
+
+theorem mapM_abiTy_ints {vs : List AbiVal} (h : ∀ v ∈ vs, IntArg v) :
+    ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ IntTy t ∧ t.size = valWidth v / 8 :=
+  mapM_abiTy_intsIn fun v hv => intArgIn_of (h v hv)
 
 /-- One INTEGER type, with an INTEGER register left (`st.gp < 6`) and the
 SSE count within its bound (`st.sse ≤ 8`, which `fitsInRegs` also
@@ -214,12 +238,12 @@ theorem placeArgs_ints' : ∀ (tys : List CType) (st : PlaceState), (∀ t ∈ t
 
 /-- **The classifier's layout of the slice's arguments, any number**: the
 `i`-th INTEGER scalar at `intLoc i`, no vector register used. -/
-theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
-    (hint : ∀ v ∈ vs, IntArg v) :
+theorem classify_intsIn {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
+    (hint : ∀ v ∈ vs, IntArgIn v) :
     (classify ⟨none, tys, false⟩).sseUsed = 0 ∧ (classify ⟨none, tys, false⟩).args.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
         some ⟨t, [.integer], intLoc i (valWidth v / 8)⟩ ∧ t.size = valWidth v / 8 := by
-  obtain ⟨tys', hm', hl', hi'⟩ := mapM_abiTy_ints hint
+  obtain ⟨tys', hm', hl', hi'⟩ := mapM_abiTy_intsIn hint
   rw [hm] at hm'
   cases hm'
   have hall : ∀ t ∈ tys, IntTy t := by
@@ -237,6 +261,13 @@ theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy
   refine ⟨t, ?_, hsz⟩
   rw [hp.2.2 i t ht]
   simp [initState, hsz]
+
+theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
+    (hint : ∀ v ∈ vs, IntArg v) :
+    (classify ⟨none, tys, false⟩).sseUsed = 0 ∧ (classify ⟨none, tys, false⟩).args.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
+        some ⟨t, [.integer], intLoc i (valWidth v / 8)⟩ ∧ t.size = valWidth v / 8 :=
+  classify_intsIn hm fun v hv => intArgIn_of (hint v hv)
 
 /-! ## The classifier on INTEGER and SSE scalars -/
 
@@ -268,17 +299,24 @@ theorem abiTy_sseArg {v : AbiVal} (h : SseArg v) :
     rcases h with rfl | rfl
     all_goals exact ⟨_, rfl, ⟨by decide, by decide⟩, by simp only [valWidth]; rfl⟩
 
-theorem abiTy_scalar {v : AbiVal} (h : ScalarArg v) :
+/-- A scalar of a call in's arguments: an INTEGER one, passed or not
+(`IntArgIn`), or a passed SSE one (`SseArg`; an SSE argument is in a
+register, always readable). -/
+def ScalarArgIn (v : AbiVal) : Prop := IntArgIn v ∨ SseArg v
+
+theorem scalarArgIn_of {v : AbiVal} (h : ScalarArg v) : ScalarArgIn v := h.imp intArgIn_of id
+
+theorem abiTy_scalar {v : AbiVal} (h : ScalarArgIn v) :
     ∃ t, abiTy v = some t ∧ ClsTy (isSse v) t ∧ t.size = valWidth v / 8 := by
   rcases h with h | h
-  · obtain ⟨t, h1, h2, h3⟩ := abiTy_intArg h
+  · obtain ⟨t, h1, h2, h3⟩ := abiTy_intArgIn h
     match v, h with
-    | .mk _ _, _ => exact ⟨t, h1, by simpa [ClsTy, isSse] using h2, h3⟩
+    | .mk _ _, _ | .unread false _, _ => exact ⟨t, h1, by simpa [ClsTy, isSse] using h2, h3⟩
   · obtain ⟨t, h1, h2, h3⟩ := abiTy_sseArg h
     match v, h with
     | .sse _ _, _ => exact ⟨t, h1, by simpa [ClsTy, isSse] using h2, h3⟩
 
-theorem mapM_abiTy_scalars : ∀ {vs : List AbiVal}, (∀ v ∈ vs, ScalarArg v) →
+theorem mapM_abiTy_scalars : ∀ {vs : List AbiVal}, (∀ v ∈ vs, ScalarArgIn v) →
     ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ ClsTy (isSse v) t ∧ t.size = valWidth v / 8
   | [], _ => ⟨[], rfl, rfl, fun _ _ h => by simp at h⟩
@@ -383,7 +421,7 @@ whole in `%xmm`k if SSE, and at `intLoc g` if INTEGER (the `g`-th
 INTEGER argument register, or for `g ≥ 6` the eightbyte slot
 `8 (g - 6)`); `sseUsed` is the number of SSE ones. -/
 theorem classify_scalars {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
-    (hall : ∀ v ∈ vs, ScalarArg v) (hsse : (clsOf vs).count true ≤ 8) :
+    (hall : ∀ v ∈ vs, ScalarArgIn v) (hsse : (clsOf vs).count true ≤ 8) :
     (classify ⟨none, tys, false⟩).sseUsed = (clsOf vs).count true ∧
       (classify ⟨none, tys, false⟩).args.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
@@ -480,6 +518,39 @@ theorem argsInAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
     have hsz : w / 8 ≤ 8 := by omega
     simp [hsz, valBytes_of_low hw hX, valWidth]
 
+/-- **`ArgsInAt` of a call in's INTEGER arguments, any number**: each of
+the first six passed and the low bits of its argument register
+(`argGpr`), and each further one, at `8 (i - 6)` above the caller's
+`%rsp`, either passed, its value bytes below `top` and mapped holding
+it, or not passed (`AbiVal.unread`) and its value bytes not so. -/
+theorem argsInAt_of_slots {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hint : ∀ v ∈ vs, IntArgIn v)
+    (hreg : ∀ (i : Nat) v, vs[i]? = some v → i < 6 →
+      ∃ (w : Nat) (x : BitVec w), v = .mk w x ∧ argGpr d i % 2 ^ w = x.toNat)
+    (hstk : ∀ (i : Nat) v, vs[i]? = some v → 6 ≤ i →
+      (v.isUnread = true ∧ ¬ (d.regs.rsp.toNat + 8 + 8 * (i - 6) + valWidth v / 8 ≤ top ∧
+          (memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (i - 6)) (valWidth v / 8)).isSome)) ∨
+        (v.isUnread = false ∧ d.regs.rsp.toNat + 8 + 8 * (i - 6) + valWidth v / 8 ≤ top ∧
+          memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (i - 6)) (valWidth v / 8) = some (valBytes v))) :
+    ArgsInAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_intsIn hint
+  obtain ⟨-, hl, hi⟩ := classify_intsIn hm hint
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, htsz⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  by_cases hlt : i < 6
+  · obtain ⟨w, x, rfl, hX⟩ := hreg i v hv hlt
+    have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hint _ (List.mem_of_getElem? hv)
+    refine .inr ⟨rfl, by simp [Readable, intLoc, hlt], ?_⟩
+    simp only [argBytes, intLoc, hlt, ite_true, piecesBytes, regVal_intArgReg d hlt]
+    have hsz : w / 8 ≤ 8 := by omega
+    simp [hsz, valBytes_of_low hw hX, valWidth]
+  · simp only [Readable, InWindow, argBytes, intLoc, hlt, ite_false, htsz]
+    rcases hstk i v hv (by omega) with h | ⟨hu, hw, hb⟩
+    · exact .inl h
+    · exact .inr ⟨hu, ⟨hw, by rw [hb]; rfl⟩, hb⟩
+
 /-- **`AlOk` with `%al = 0`** for the slice's arguments, which use no
 vector register. -/
 theorem alOk_of_al_zero {vs : List AbiVal} {d : MachineData} (hint : ∀ v ∈ vs, IntArg v)
@@ -539,8 +610,9 @@ theorem argsAt_of_scalars {vs : List AbiVal} {d : MachineData} {top : Nat}
         ∀ k < 8, X64.byte d.dmem (d.regs.rsp.toNat + 8 + 8 * (((clsOf vs).take i).count false - 6) + k) =
           some (BitVec.ofNat 8 (X / 256 ^ k))) :
     ArgsAt vs d top := by
-  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall
-  obtain ⟨-, hl, hi⟩ := classify_scalars hm hall hsse
+  have hall' := fun v hv => scalarArgIn_of (hall v hv)
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall'
+  obtain ⟨-, hl, hi⟩ := classify_scalars hm hall' hsse
   refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
   obtain ⟨t, ht, htsz⟩ := hi i v hv
   rw [ht] at ha
@@ -583,8 +655,9 @@ theorem argsInAt_of_scalars {vs : List AbiVal} {d : MachineData} {top : Nat}
     (hxmm : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.sse w x) →
       xmmVal d (((clsOf vs).take i).count true) % 2 ^ w = x.toNat) :
     ArgsInAt vs d top := by
-  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall
-  obtain ⟨-, hl, hi⟩ := classify_scalars hm hall hsse
+  have hall' := fun v hv => scalarArgIn_of (hall v hv)
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall'
+  obtain ⟨-, hl, hi⟩ := classify_scalars hm hall' hsse
   refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
   obtain ⟨t, ht, -⟩ := hi i v hv
   rw [ht] at ha
@@ -612,14 +685,77 @@ theorem argsInAt_of_scalars {vs : List AbiVal} {d : MachineData} {top : Nat}
       simp only [argBytes, isSse, scalarLoc, ite_true, piecesBytes, regVal_xmm d hk]
       simp [show w / 8 ≤ 16 by omega, valBytes_sse_of_low hw hX, valWidth]
 
+/-- **`ArgsInAt` of a call in's INTEGER and SSE scalar arguments, any
+number of INTEGER ones and at most eight SSE ones**: each SSE one, after
+`k` SSE ones, passed and the low bits of `%xmm`k (`xmmVal`); each
+INTEGER one, after `g` INTEGER ones, for `g < 6` passed and the low bits
+of the `g`-th INTEGER argument register (`argGpr`), and otherwise, at
+`8 (g - 6)` above the caller's `%rsp`, either passed, its value bytes
+below `top` and mapped holding it, or not passed (`AbiVal.unread`) and
+its value bytes not so. -/
+theorem argsInAt_of_scalarSlots {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hall : ∀ v ∈ vs, ScalarArgIn v) (hsse : (clsOf vs).count true ≤ 8)
+    (hreg : ∀ (i : Nat) v, vs[i]? = some v → isSse v = false → ((clsOf vs).take i).count false < 6 →
+      ∃ (w : Nat) (x : BitVec w), v = .mk w x ∧ argGpr d (((clsOf vs).take i).count false) % 2 ^ w = x.toNat)
+    (hxmm : ∀ (i : Nat) (w : Nat) (x : BitVec w), vs[i]? = some (.sse w x) →
+      xmmVal d (((clsOf vs).take i).count true) % 2 ^ w = x.toNat)
+    (hstk : ∀ (i : Nat) v, vs[i]? = some v → isSse v = false → 6 ≤ ((clsOf vs).take i).count false →
+      (v.isUnread = true ∧ ¬ (d.regs.rsp.toNat + 8 + 8 * (((clsOf vs).take i).count false - 6) + valWidth v / 8 ≤ top ∧
+          (memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (((clsOf vs).take i).count false - 6))
+            (valWidth v / 8)).isSome)) ∨
+        (v.isUnread = false ∧
+          d.regs.rsp.toNat + 8 + 8 * (((clsOf vs).take i).count false - 6) + valWidth v / 8 ≤ top ∧
+          memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (((clsOf vs).take i).count false - 6)) (valWidth v / 8) =
+            some (valBytes v))) :
+    ArgsInAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall
+  obtain ⟨-, hl, hi⟩ := classify_scalars hm hall hsse
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, htsz⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  cases hs : isSse v with
+  | true =>
+    rcases hall v (List.mem_of_getElem? hv) with hiv | hiv
+    · match v, hiv with
+      | .mk _ _, _ | .unread false _, _ => simp [isSse] at hs
+    · match v, hiv with
+      | .sse w x, hw =>
+        have hw : w = 32 ∨ w = 64 := hw
+        have hk : ((clsOf vs).take i).count true < 8 :=
+          Nat.lt_of_lt_of_le (count_take_lt (clsOf_getElem? hv)) hsse
+        have hX := hxmm i w x hv
+        refine .inr ⟨rfl, by simp [Readable, scalarLoc], ?_⟩
+        simp only [argBytes, scalarLoc, ite_true, piecesBytes, regVal_xmm d hk]
+        simp [show w / 8 ≤ 16 by omega, valBytes_sse_of_low hw hX, valWidth]
+  | false =>
+    have hiv : IntArgIn v := by
+      rcases hall v (List.mem_of_getElem? hv) with h | h
+      · exact h
+      · match v, h with
+        | .sse _ _, _ => simp [isSse] at hs
+    by_cases hlt : ((clsOf vs).take i).count false < 6
+    · obtain ⟨w, x, rfl, hX⟩ := hreg i v hv hs hlt
+      have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hiv
+      refine .inr ⟨rfl, by simp [Readable, scalarLoc, intLoc, hlt], ?_⟩
+      simp only [argBytes, scalarLoc, Bool.false_eq_true, ite_false, intLoc, hlt, ite_true, piecesBytes,
+        regVal_intArgReg d hlt]
+      have hsz : w / 8 ≤ 8 := by omega
+      simp [hsz, valBytes_of_low hw hX, valWidth]
+    · simp only [Readable, InWindow, argBytes, scalarLoc, Bool.false_eq_true, ite_false, intLoc, hlt, htsz]
+      rcases hstk i v hv hs (by omega) with h | ⟨hu, hw, hb⟩
+      · exact .inl h
+      · exact .inr ⟨hu, ⟨hw, by rw [hb]; rfl⟩, hb⟩
+
 /-- **`AlOk`** for INTEGER and SSE scalar arguments, at most eight SSE
 ones, with `%al` their number of SSE ones (as the emitter's `alSet`
 leaves it before every call). -/
 theorem alOk_of_al {vs : List AbiVal} {d : MachineData} (hall : ∀ v ∈ vs, ScalarArg v)
     (hsse : (clsOf vs).count true ≤ 8)
     (hal : (d.regs.rax.toBitVec.setWidth 8).toNat = (clsOf vs).count true) : AlOk vs d := by
-  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall
-  obtain ⟨hs, -, -⟩ := classify_scalars hm hall hsse
+  have hall' := fun v hv => scalarArgIn_of (hall v hv)
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_scalars hall'
+  obtain ⟨hs, -, -⟩ := classify_scalars hm hall' hsse
   exact ⟨tys, hm, by rw [hs, hal]; exact Nat.le_refl _, by rw [hal]; exact hsse⟩
 
 /-- **`RetAt` of an SSE result**: the low `w` bits of `%xmm0`. -/

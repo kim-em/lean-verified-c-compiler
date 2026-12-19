@@ -290,14 +290,15 @@ the target of its simulation).
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
-  slice's implementation limits, among them at most six INTEGER and
+  slice's implementation limits, among them at most 22 INTEGER and
   eight SSE parameters of the function types it checks (the slice
-  passes parameters in the six integer and eight vector argument
-  registers, where `AbiMatch`'s `ArgsAt` places them; a direct call of
-  a variadic function is bounded to 22 INTEGER arguments, the seventh
-  on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
-  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
-  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
+  passes the first six INTEGER arguments in the integer argument
+  registers and the rest in eightbytes on the stack, and the SSE ones
+  in `%xmm0`-`%xmm7`, where `AbiMatch`'s `ArgsAt` and `ArgsInAt`
+  place them; a direct call of a variadic function is bounded to 22 INTEGER arguments,
+  the seventh on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
+  prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -1009,11 +1010,10 @@ first PR and agreed with lane G before its proof starts.
   operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, variadic definitions and incoming stack
-  parameters (planned to remove `Bounds`'s six-parameter limits, see
-  `Bounds.check`; its other checks stay; calls of variadic functions,
-  with outgoing stack arguments up to 22 in all, are in the slice since
-  call-stack-args).
+  with the shared classifier, and variadic definitions (incoming stack
+  parameters are in the slice since #755, `Bounds.maxParams` 22; calls
+  of variadic functions, with outgoing stack arguments up to 22 in all,
+  since call-stack-args).
 
 ## 7. Work breakdown
 
@@ -1325,7 +1325,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
     list them with their reasons). Derived: `TermInv.frame`,
     `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
-    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    `ExtIntercepted.extInj`, `RetW`, and the
     link's `guard16`, `funcLabels`, `instrSized`, `zeroInert` (see
     `emitCorrect` for where each comes from; emission's checks,
     `unitChecks`, an internal error of `emit`, are a premise of
@@ -1371,7 +1371,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
     (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    declaration to six parameters; both are premises of `Emit.total'`,
+    function and declaration to 22 parameters (six until stack
+    parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).

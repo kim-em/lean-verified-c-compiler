@@ -44,8 +44,7 @@ Derived too (lane E5):
   likewise `EntryIface.entry` (`findByAddr_entry_of`) and
   `ExtIntercepted.addr` (`abiAddr_ctxOf`);
 * from emission's checks (`unitChecks`, `Proof/Emit/EmitChecks.lean`):
-  `CallPlaced.noUndefInternal` and parameters that fit the argument
-  registers (`regsFit`: `ParamsFit`, `CallPlaced.regsFit`,
+  `CallPlaced.noUndefInternal` and parameters that fit, per bank (`regsFit`: `ParamsFit`,
   `EntryIface.regsFit`); a call's argument counts and widths
   (`callArgsOk`) are `Placed.callsOk`;
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
@@ -284,7 +283,7 @@ theorem match_frameOK {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : O
   obtain ⟨-, -, -, l, b, k, -, -, -, -, hpos⟩ := hm
   rcases hpos with hb | he | hc
   · exact hb.2.2.2.frameOK
-  · exact he.2.2.2.2.2.2.frameOK
+  · exact he.2.2.2.2.2.2.2.frameOK
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hc
     exact hr.frameOK
 
@@ -335,7 +334,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      regsFit := hPL, stackLo := hlo, guardRW := hRW }
+      stackLo := hlo, guardRW := hRW }
     (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA
