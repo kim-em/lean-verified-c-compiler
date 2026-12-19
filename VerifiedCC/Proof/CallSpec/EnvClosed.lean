@@ -527,7 +527,7 @@ theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
     (h : ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
       (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
-      spec.pre ⟨log, args, ops, m.envView⟩ →
+      spec.pre ⟨log, args, ops, m.sharedView⟩ →
       CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops) :
     CImplements L E sym spec :=
   fun stk m log fa args ops hs hw hi ha hc hp hd =>

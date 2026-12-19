@@ -24,6 +24,7 @@ area_list=(
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -4880,6 +4881,149 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
 if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
   fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
 fi # tracker
+
+if area theorems; then
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
+# program module is the unit lean-cc compiles now (SKIP on a host whose
+# system headers are not those the module lists), and each proof that
+# scripts/tracker/theorems.toml names proves its statement with the
+# standard axioms only; with each row's proofs rotated (swapped, for
+# two), each is refused, for the reason that its type is another
+# statement.
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
+  passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
+    fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+done
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
+  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
+  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+out, expect = [], []
+for r in rows:
+    ps = r.get("proofs", [])
+    if len(ps) < 2:
+        continue
+    r = dict(r, proofs=ps[1:] + ps[:1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      "the proof's declared type is not the statement\n")
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# Each row with proofs, its program said to be in another module (one of
+# the library's shared modules, a different one for each row, so the
+# rows stay distinct): each proof is refused, as about another module's
+# program.
+taken = {r.get(k) for r in rows for k in ("ast", "file")}
+others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
+          if f"TrackerTheorems/{m}.lean" not in taken]
+out, expect = [], []
+for r in rows:
+    if not r.get("proofs"):
+        continue
+    if not others:
+        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
+    m = others.pop(0)
+    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"{ns}.program is not declared in {mod}\n")
+with open(sys.argv[5], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[6], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# Each row with proofs, its statements (and proofs) in the other order:
+# each statement is refused, as not the generic statement of its place.
+templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
+out, expect = [], []
+for r in rows:
+    if len(r.get("proofs", [])) != 2:
+        continue
+    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p, t in zip(r["statements"], r["proofs"], templates):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"the statement is not {t} {ns}.program FACT\n")
+with open(sys.argv[7], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[8], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# The verdicts each checker owes: one per row (theorem-ast.py), one per
+# statement (theorem-proofs.py).
+with open(sys.argv[9], "w", encoding="utf-8") as f:
+    f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
+PY
+read -r want_ast want_proofs < "$out/theorems-counts"
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
+  if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
+done
+for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
+    otherstmt:"a statement other than its place's generic statement is refused"; do
+  nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    # No proved row to perturb (a table of draft rows only): nothing to refuse.
+    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
+    pass "theorems: $nd"
+  else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
+# theorem-ast.py's header list takes absolute paths only: a header line
+# whose path has lost its leading slash makes the list malformed (a FAIL),
+# not a header this host lacks (a SKIP).
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$root/TrackerTheorems/Fib/Program.lean" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+h = "0" * 64
+good = f"System headers: 1\n    {h}  /usr/include/stdio.h\n\n"
+bad = f"System headers: 1\n    {h}  usr/include/stdio.h\n\n"
+ok = ta.listed_headers(good) == [(h, "/usr/include/stdio.h")] and ta.listed_headers(bad) is None
+# The document line: one generated literal, of the recorded digest.
+with open(sys.argv[2], encoding="utf-8") as f:
+    mod = f.read()
+i = mod.index("  ast_document% ") + len("  ast_document% ") + 1
+other = mod[:i] + ("a" if mod[i] != "a" else "b") + mod[i + 1:]
+ok = ok and ta.document_ok(mod) is None and ta.document_ok(other) is not None \
+    and ta.document_ok(mod.replace("  ast_document% ", "  ast_document% \"\" ++ ", 1)) is not None
+# Regeneration overwrites only the row's generated module: one whose
+# document changed is that, a hand-written one quoting its title is not.
+hand = "/-\n# fib: the program (generated; do not edit)\n-/\ndef program := 1\n"
+ok = ok and ta.wrapper(other) == ta.wrapper(mod) and ta.wrapper(hand) != ta.wrapper(mod)
+# ... and one whose header list grew from none, or shrank to none, is too.
+row = {"program": "fib", "namespace": "N", "src": "s.c"}
+none_ = ta.module_text(row, "d", [], "lean-cc x", "0" * 64)
+some_ = ta.module_text(row, "d", [("1" * 64, "/usr/include/a.h"), ("2" * 64, "/usr/include/b.h")], "lean-cc x", "0" * 64)
+ok = ok and ta.wrapper(none_) == ta.wrapper(some_)
+sys.exit(0 if ok else 1)
+PY
+then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
+else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
+fi # theorems
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
