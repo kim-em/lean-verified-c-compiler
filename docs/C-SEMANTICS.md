@@ -120,7 +120,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `cd0ea7c5` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `0a61b58d` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -5045,12 +5045,16 @@ typedef that sets no bound (*Excluded* below).
   fixed-stride subtraction of `Row **` pointers is refused for it
   (`vmPtrDiffFixed`, *Intake refusals for VLAs*). <a id="c17-123"></a>*More defined than C17 (6.7.6.2p6): forbids* assuming that variably modified operands whose types must be compatible have equal evaluated lengths (folding a comparison, or a difference's scaling, on that assumption).
 * **`__builtin_alloca`** (`Step.alloca`, `allocaUB`, `Red.allocaUnfold`,
-  `IsAlloca`). The frontend knows no `alloca` and rejects the call
-  (`unsupported.builtin`). An embedder that declares it
-  (`Options.builtins`, with the declaration `allocaDecl`:
-  `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
-  node, `.builtin .embedder args "__builtin_alloca"`, with its operand
-  converted to `unsigned long` (`frontend_alloca`). **Model choice:**
+  `IsAlloca`). Since lean-c-frontend#365 the frontend has a node of its
+  own for the call, `Builtin.alloca` (also for `__builtin_alloca_with_align`,
+  its `_and_max` form and GCC's `alloca` spelling), which these rules do
+  not cover: it is stuck (`bitWidthOk`), the intake refuses it
+  (`slice.builtin`, `frontend_alloca`) and the driver's profile refuses
+  it first (`profile.alloca`), until milestone 9 admits it. An embedder
+  that declares it (`Options.builtins`, with the declaration
+  `allocaDecl`: `void *__builtin_alloca(unsigned long)`) still gets an
+  embedder builtin node, `.builtin .embedder args "__builtin_alloca"`,
+  with its operand converted to `unsigned long`. **Model choice:**
   the semantics gives that node, in a unit whose `builtins` contain
   `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
@@ -5312,7 +5316,8 @@ operand or the intake to refuse it (lean-c-frontend
   allows forming the pointer.
 
 `alloca` through the libc name (a macro for `__builtin_alloca` in
-glibc's `<alloca.h>`) is the builtin once the embedder declares it.
+glibc's `<alloca.h>`) is the embedder builtin once the embedder declares
+it, and the frontend's `Builtin.alloca` otherwise (refused, as above).
 `IsAlloca` checks the declaration the frontend used, the first of the
 unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
 with another declaration of that name first (one taking an `int`, say)

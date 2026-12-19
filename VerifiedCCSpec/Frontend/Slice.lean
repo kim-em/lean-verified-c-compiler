@@ -949,6 +949,13 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage until the function returns. The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
