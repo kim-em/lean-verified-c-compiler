@@ -36,10 +36,13 @@ sizes" are the address size and, for `sub`, `add`, `call` and `ret`, the
 operation size; the probe may have any operand width (emission's reads a
 byte).
 
-It is not trusted: the guarantee itself will be a statement over the
-target semantics (`StackFrontier`, docs/design/HARDENING.md). S1b1 will
-prove that the register classifier `Instr.regWrites` agrees with
-Kraken's semantics, and S1b2 that this criterion implies the guarantee.
+It is not trusted: the guarantee itself is a statement over the
+target semantics (`Open.StackFrontier`, `VerifiedCCSpec/Target/X64/StackFrontier.lean`,
+and its statement about the compiler, `Main.StackFrontierStatement`).
+`Proof/Emit/RegWrites.lean` (S1b1) proves that the register classifier
+`Instr.regWrites` agrees with Kraken's semantics, and
+`Proof/Emit/StackFrontier.lean` (S1b2) that this criterion implies the
+guarantee (`frontier_of_probed`).
 `Proof/Emit/StackClash.lean` proves it of every code section `emit`
 produces from a placement that keeps values out of `%rsp`
 (`emit_stackProbed`), and so of every code section of every object

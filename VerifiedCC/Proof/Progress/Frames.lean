@@ -122,6 +122,20 @@ theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev :
     MemOKAt fl L m cur (recordEv stk ev) :=
   ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
 
+theorem ActOK.recordRet {a : Act} {m : Mem} (h : ActOK L a m) : ActOK L a m.recordRet := by
+  cases h; constructor <;> assumption
+
+theorem FrameOKAt.recordRet {m : Mem} {f : Frame} (h : FrameOKAt fl L m f) : FrameOKAt fl L m.recordRet f := by
+  cases f with
+  | internal => exact ⟨h.1.recordRet, h.2⟩
+  | pending => exact ⟨h.1.recordRet, h.2⟩
+  | asm => exact h.elim
+
+/-- Recording a return's mask (`Mem.recordRet`) keeps `MemOKAt`. -/
+theorem MemOKAt.recordRet {m : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt fl L m cur stk) :
+    MemOKAt fl L m.recordRet cur stk :=
+  ⟨h.1.recordRet, h.2.1, fun f hf => (h.2.2 f hf).recordRet⟩
+
 /-- Suspending the current full expression at a call. -/
 theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} (hp : Plug e fe (.hole fps) e') (hP : L.units[a.unit]? = some P)

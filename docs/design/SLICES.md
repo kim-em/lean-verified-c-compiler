@@ -8,9 +8,16 @@ later slices follow the same route.
 
 ## One cumulative intake
 
-The main theorems (`VerifiedCCSpec/Correctness.lean`) quantify over the
-units of the intake, `InSlice p ∧ Typed p ∧ Scoped p` (with
-`Bounds` and `Names` for totality). A slice **widens these predicates
+The intake, `InSlice p ∧ Typed p ∧ Scoped p` (`Main.Intake`,
+`VerifiedCCSpec/Correctness.lean`), is the premise on the units of
+Theorem 2' (`NoStuckStatement`), and, with `Bounds` and `Names`, the
+source-unit predicate of totality in its intake form,
+`TotalIntakeStatement` (which also asks a valid tag, `TagOk`); its
+other form, `TotalWTStatement`, takes the frontend's `WellTyped` with
+`InSlice`, `Bounds` and `Names`, and derives the typing and scoping
+facts. The refinement and safe-program statements (`RefinesAt`,
+`SafeAt`) have no intake premise; they keep their other premises (the
+link and load premises, and for `SafeAt` the source's safety). A slice **widens these predicates
 in place**; it does not add a parallel `InSlice2`. The names stay those
 of the first slice: `InSlice` is "the slice this compiler accepts", not
 "milestone 3's slice".
@@ -308,9 +315,20 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   alignment, or 16 for an array of at least 16 bytes (global or
   automatic, `C.localAlign`), never more than 16 (`checkCompObj`,
   `checkAlign`); an automatic object of structure or union type, or an
-  array of them, has an initialiser (`checkCompInit`), and is zeroed
-  first (`Step.initAgg`, `C.initPre`), so its padding is never
-  indeterminate; no structure or union reachable from the type of a
+  array of them, declared with an initialiser is zeroed first
+  (`Step.initAgg`, `C.initPre`), so its padding is determinate after
+  the zeroing (a byte copy from an uninitialised object, later or from
+  one of the initialiser's own expressions, or a scalar store of an
+  indeterminate value, can bring `.undef` bytes into it,
+  docs/C-SEMANTICS.md `c17-149`, and a character load of a copied
+  pointer fragment gives `undef` once its pointee dies, `c17-143`); one without an initialiser,
+  meeting the conditions above and the slice's other type and layout
+  checks (`memberOk`: no const, volatile, enumerated, `_Bool`, atomic or complex member), is admitted unless it holds a union by
+  value at any depth or is `register`-like
+  (`checkCompInit`; since the aggregates unblocker's PR A,
+  docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
+  integer reads of its members with a byte holding `.undef`);
+  no structure or union reachable from the type of a
   global or function the unit defines or uses, through pointer members
   too, has an enumerated member or a member holding a complex or
   atomic type (`checkLinkReach`, `linkFree`; of an unused
@@ -376,9 +394,9 @@ lvalue conversion of a whole structure or union (`struct-assign.c`,
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
-keeps only the effective alignment), uninitialised automatic structures
-and unions (`struct-uninit-padding.c`,
-`struct-union-uninit.c`), `volatile` members (`struct-volatile-member.c`),
+keeps only the effective alignment), uninitialised automatic unions, structures holding one, and
+`register`-like structures (`struct-union-uninit.c`,
+`struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
 enumerated members reached through a pointer member
 (`struct-enum-through-pointer.c`), and compound literals.
 
@@ -749,24 +767,32 @@ which changes which unsequenced accesses are undefined.
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
-there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
-`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
-  `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
-  pointer other than `void *` to a pointer type of a stricter alignment
-  (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
-  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
-  approximated by `Ty.size`, in which a structure or union counts as 1,
-  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
-  checks the destination's alignment at a known address, which the
-  intake cannot show, so the check refuses whatever the value: for an
-  aligned `int *`, whose round trip through `unsigned char *` C17
-  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
-  not aligned for `int` (a foreign caller's), the conversion back is
-  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
-  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
-  it is in, where for a misaligned value the model is more defined
-  (`c17-4`). A cast of a pointer to its
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, and
+so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `(int *)v` and `(unsigned char *)&x` are in. A conversion between
+  two pointer types of the slice whose source pointee is not `void` and
+  whose destination pointee is an integer or pointer type of a larger
+  `Ty.size` (`(int *)cp` for a `char *cp`, `(long *)ip`, and `(int *)`
+  of a `struct S { long x; } *`, a structure source counting 1) is no
+  longer refused by `Slice.checkBackCast` since #755 PR 2 (#221's round
+  17 refused it by that size comparison); the other intake checks still
+  apply (`(int *)g.bytes` of a union's byte array member stays
+  `slice.union-addr`), and a structure or union destination is judged by
+  `Slice.checkBackCast`'s recognised forms (`Slice.checkCompCast`, below,
+  is gone since #755 PR 3): `Conv.ptrToPtr` checks the
+  destination's alignment in every placement the memory permits, so a
+  value aligned in all of them converts and one misaligned in all of
+  them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
+  placement misaligns (`(int *)buf` of an unrevealed `unsigned char
+  buf[8]`, recorded alignment 1, unless a placement or a comparison has
+  fixed its alignment) has no step, where C17 defines the placements
+  that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
+  (blocking, issue #433), a class already admitted through a checked
+  conversion from an equal-alignment source. Through `void *`
+  (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
+  later operation that needs the alignment (an `int` load), not at a
+  null comparison or a one-byte copy, so the direct spelling is less
+  defined than that one. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
@@ -827,9 +853,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   between the conversions that hides the chain's start (a literal `+ 0`
   or `- 0` does not: for `struct s { int a; }` and a structure `struct
   o { struct s in; int z; } g`, `(struct s *)((char *)(void *)&g.in +
-  0)` is a round trip, refused by `Slice.checkCompCast` alone, as
-  `struct s`'s alignment 4 exceeds `char`'s; with `struct s { char a;
-  }` it is in, and with a union `g` `slice.union-addr` refuses it too) (`(union u *)&g.i`, `(union u *)(void
+  0)` is a round trip, in since #755 PR 3 (`Slice.checkCompCast`
+  refused it, as `struct s`'s alignment 4 exceeds `char`'s), and with a
+  union `g` `slice.union-addr` refuses it) (`(union u *)&g.i`, `(union u *)(void
   *)&g.i`, `(struct s *)g.b`, `(union u *)((unsigned char *)&g.i + 1 -
   1)`, `((union u *)&h)`, `(struct s *)&x`). C17 6.7.2.1p15 and p16 make
   many of these point to an enclosing or first-member object, so a
@@ -837,41 +863,26 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   semantics classifies by syntax as a possible representation access
   (`C.ptrCast`): a spurious unsequenced conflict. The list is
   conservative; subobject provenance (ledger decision 52) widens it.
-* `Slice.checkCompCast` (issue #418; decision 72): a conversion to a
-  pointer to a structure or union, or to an array (of arrays) of them,
-  from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) is refused (`slice.conv`) when the
-  structure's or union's alignment, from the unit's composite table, is
-  stricter than the source pointee's (`objAlign` and its `Quals.align`):
-  `(struct S *)(char *)sp`, `(struct hdr *)bytes` for an `unsigned char
-  *bytes` (tests/intake/reject/struct-char-roundtrip.c,
-  struct-from-bytes.c). The check compares the pointee types'
-  alignments (the destination's `compAlign` from the unit's table, the
-  source's `srcAlign`, an estimate: the larger of its kept `Quals.align`
-  and its `objAlign`, which falls back to 1 where it has no layout, as
-  for an enumerated type or `long double`, whose pointers other checks
-  refuse anyway), not the value's:
-  `Conv.ptrToPtr` checks the value's alignment for the destination
-  (`C.ptrAlign`), which the intake cannot show, so it refuses the
-  conversion whatever the value's history. For a suitably aligned value,
-  whose round trip through the less aligned type C17 6.3.2.3p7 defines,
-  the refusal is conservative (issue #361); for a misaligned original
-  (an `sp` at an odd address, from an implementation-defined integer
-  conversion, 6.3.2.3p5), the conversion back to `struct S *` is
-  undefined in C17 by 6.3.2.3p7, as in the model (`Conv.ptrToPtr`). Going through `void *` removes this refusal (as a bridge for a
-  type-changing cast it is sound only for an address known to be suitably
-  aligned: C17 6.3.2.3p7 makes a misaligned result undefined whatever
-  its history, a genuine round trip of a misaligned pointer to the type
-  included, where the model gives the equal pointer of 6.3.2.3p1 and is
-  more defined, C-SEMANTICS `c17-4`), though the conversion
-  must still pass `Slice.checkBackCast` (`(struct S *)(void *)&x` for an
-  `int x` is refused there). An incomplete destination counts as alignment 1
-  (its natural alignment in `C.ptrAlign`: it passes this check, and
-  `checkBackCast` judges it too, subject to the remaining intake gates:
-  a `volatile struct O *` destination is `slice.type`), an incomplete source pointee as 1
-  (conservative: refused when the destination's alignment exceeds 1;
-  `(struct B *)p` for a `struct O *p` and a `struct B { char c; }` is
-  in); `(struct base *)dp` for a `struct derived *dp`
-  whose first member is a `struct base` is in
+* `Slice.checkCompCast` (issue #418; decision 72; removed by #755 PR 3)
+  refused a conversion to a pointer to a structure or union, or to an
+  array (of arrays) of them, from a pointer to an object type other than
+  (possibly qualified) `void` whose pointee it estimated less aligned
+  than the structure or union (`(struct S *)(char *)sp`, `(struct hdr
+  *)bytes` for an `unsigned char *bytes`), comparing the pointee types'
+  alignments, not the value's, so it refused also a suitably aligned
+  value, whose round trip C17 6.3.2.3p7 defines (issue #361). The two
+  conversions shown are in now (tests/intake/accept/struct-from-bytes.c),
+  a pointer to an array of structures staying `slice.type`, and
+  `checkBackCast`'s recognised forms still applying (`(struct S *)(void
+  *)&x` for an `int x` is refused there, as is the bare decay `(struct
+  S *)buf` of an `unsigned char buf[8]`): `Conv.ptrToPtr` checks the value's alignment for
+  the destination (`C.ptrAlign`) in every placement the memory permits,
+  so a value some permitted placement misaligns has no step where C17
+  defines the placements that align it (C-SEMANTICS `c17-129`, a class
+  already admitted through a checked conversion from a source of equal
+  alignment; through `void *`, unchecked, a member access checks only
+  the member's alignment, `c17-4`). `(struct base *)dp` for a `struct
+  derived *dp` whose first member is a `struct base` is in
   (tests/intake/accept/struct-base-cast.c).
 * `slice.pun` (interim, Codex rounds 14 to 16 on #221; decision 72;
   `Slice.tcIn`, `Slice.goodPun`, checked with `Slice.checkCondArms`): an
@@ -1201,32 +1212,40 @@ semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
 the seventh argument on, to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
-before the call); the emitted code sets `%al` to 0 before every call
-(no vector registers, psABI 3.5.7).
+before the call); the emitted code sets `%al` before every call to its
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
+shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  arguments in all (`slice.call`: with integer and pointer arguments
-  only, six go in registers and the rest on the stack, in the 128-byte
-  outgoing argument area, which is the target's argument window,
-  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
-  the internal floats flag, under which a floating fixed parameter would
-  take a vector register instead), and a trailing argument whose type is not
+  INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
+  argument but a floating scalar as INTEGER, one of a type outside the
+  slice, such as a structure, included; `slice.call`, counted per
+  class since floats S2b2b: six INTEGER ones go in registers and the
+  rest on the stack, in the 128-byte outgoing argument area, which is
+  the target's argument window, ABI-MATCH.md 4, so at most 16 there;
+  with the internal floats flag a floating named parameter takes a
+  vector register and counts against the eight SSE ones; with the
+  shipped flag off there is none), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
   definitions, the used declarations and the calls' function types, at
-  22, so a call through a 23-parameter variadic prototype also gets
-  `bounds.params`; one through a seven-parameter prototype is in the
-  intake, its foreign callee refused by the link's arity gate,
-  `LinkError.arity`, six fixed parameters, until abi-match PR C3).
+  22 INTEGER and eight SSE ones, so a call through a variadic prototype
+  of 23 INTEGER parameters also gets `bounds.params`; one through a
+  prototype of seven INTEGER parameters is in the intake, its foreign
+  callee refused by the link's arity gate, `LinkError.arity`, six fixed
+  INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
+  `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
+  so seven fixed SSE parameters fit both, though the flags-off C intake
+  refuses them).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
-  widths), and the linked-image check gives a variadic
+  widths and register classes), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 
@@ -1239,7 +1258,8 @@ its output and its library calls compared with gcc's), the Lean tests
 definition), `variadic-many.c` (23 arguments), `variadic-double.c` and
 `variadic-struct.c`, and the ABI test's varargs calls
 (`tests/abi/varargs/`, TESTING.md, with stack arguments and a callee
-that overwrites them). Missing: calls passing more than 22 arguments
-(the tracker's `bounds`), floating
+that overwrites them). Missing: calls passing more than 22 INTEGER or
+eight SSE arguments (`unclassified` on the tracker since `bounds` was
+retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).

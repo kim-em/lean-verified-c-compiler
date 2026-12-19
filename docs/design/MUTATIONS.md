@@ -1362,7 +1362,7 @@ hunks of `open-exit-toplevel` and `open-boot-name` follow the new text). The spa
 | `open-scribble-none` | Target/X64/Open | Scribble: private bytes may not change unlisted | OpenTests `scribble_changes_private` |
 | `open-exit-toplevel` | Target/X64/Open | Step.exit: only with nothing pending | OpenTests `exit_pending` |
 | `open-idle-any` | Target/X64/Open | Step.envIdle: also with nothing pending | OpenTests `idle_needs_pending` |
-| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_calls_main` |
+| `open-boot-name` | Target/X64/Open | CStep.boot: the startup call's event is at address 0, not `main`'s | OpenTests `boot_of_open` (#645 PR C1; was `boot_calls_main`) |
 | `open-mainret` | Target/X64/Open | CStep.mainRet: the return of `main` is not a call of `exit` | OpenTests `mainRet_exits` |
 | `open-exit-returns` | Target/X64/Open | CStep.step: a call of `exit` may return | OpenTests `exit_never_returns` |
 | `open-foreign-code` | Target/X64/Open | image: every text piece is foreign code | OpenTests `fixture_open_image` |
@@ -1935,8 +1935,8 @@ reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
 are no symbols or objects of the unit and are not checked. The slice
-rejects every static function without a body, whatever its `definition`
-field says.
+rejects every used static function without a body (one in `C.usedSyms`
+of the checked unit), whatever its `definition` field says.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -2502,7 +2502,7 @@ earlier ones were updated for the changed texts: `m4s-r1-union-init`
 | `m4s-r3-enum-reach-seen` | Frontend/Slice | reachAllGo: an entry visited once per path to it | tests/lean/StructsTests `comp_shared_linear` | not measured |
 | `m4s-r3-enum-reach-unit` | Frontend/Slice | checkLinkReach: no walk | tests/lean/StructsTests `enum_reach_unit` | not measured |
 | `m4s-r3-enum-reach-roots` | Frontend/Slice | checkLinkReach: the globals are no roots | tests/lean/StructsTests `enum_reach_unit` | not measured |
-| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser | tests/lean/StructsTests `comp_init` | not measured |
+| `m4s-r3-comp-init-struct` | Frontend/Slice | checkCompInit: a structure local without an initialiser (since the aggregates unblocker's PR A, the reverse: a local of entry 0, a structure holding no union, refused) | tests/lean/StructsTests `comp_init` | not measured |
 
 **Rebased onto PR #56.** The structure and union checks of statements
 (`Slice.compStmt`) reach the bodies of the new `do` and `for` loops.
@@ -3466,7 +3466,7 @@ sixth review of PR #142).
 | `m4vb-ownvols-label` | Target/X64/Link | ownVols: entries at labels of no instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-instrlabels-size` | Target/X64/Link | instrLabels: a sized label before an instruction kept | OpenVolTests `own_vols` | not measured |
 | `m4vb-component-vols` | Target/X64/Obj | component: the object's table dropped | OpenVolTests `component_vols` | not measured |
-| `m4vb-outa-read` | Target/X64/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
+| `m4vb-outa-read` | Target/Lift | OutA.readOk: a granted read not recorded | OpenVolTests `outA_records_read` | not measured |
 | `m4vb-bounds-volatile` | Frontend/Bounds | checkGlobal: a volatile object not refused | tests/lean/IntakeTests `bounds_volatile_rejected` | not measured |
 
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
@@ -5572,13 +5572,15 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 
-Every `Step.init*` rule of a declared object now takes the first
-pending step only, so the order mutations make a rule take the last
-step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
+Every `Step.init*` rule of a declared object that writes a pending
+initialisation step makes the first pending step's write only
+(`Step.initAgg`'s whole-object prefill comes before the steps; a later value may be evaluated first, below), so the
+order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
 literal's evaluations are split from its writes: its value is evaluated
-by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
+by `Red.litPick` (any pending store; one with the implicit conversion
+as if by assignment only as the first pending step's, since #688), kept by `Red.litEval` and held by
 `Red.litHold` (`litHold`: for every store of the same expression, a GNU
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
@@ -5589,7 +5591,9 @@ steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
 `cl-zero-agg-foot` was added, and `cl-zero-parts` and
 `cl-zero-parts-fam` were removed with `zeroParts`. The intake refuses designators that
 put the list out of layout order when a value may have a side effect or
-read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+read an object (`Slice.checkInitOrder`: at first because the frontend's
+steps were in layout order, until lean-c-frontend#166; it is kept as the
+guard of the cases where GCC's order differs):
 `s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
 `s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
 `s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
@@ -5603,14 +5607,48 @@ read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `bf-init-zero` (whose rules changed, their hunks not): all killed in
 their named tests.
 
+A declared object's values are evaluated in any order (issue #688): any
+store's value, the first's included, may be evaluated before the steps
+ahead of it (one with the implicit conversion as if by assignment,
+`convAtWrite`, only as the head step's; none while a GNU
+range temporary's assignment is pending) (`Step.initEarly`, `Step.initSlotsEarly`) and held
+(`Step.initHoldV`); the slots are then taken in list order, a pending
+step as `initRest`'s first (`Step.initSlotsStep`), a held value written
+(`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), a zero step over an array
+with volatile parts split in place (`Step.initSlotsSplit`); with no slot
+left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
+`io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
+mutations were added, one or more per rule. A value whose outermost node is the frontend's
+implicit conversion as if by assignment (`convAtWrite`) is evaluated
+early only as the head step, in a declaration
+(`io-early-conv`, `io-slots-early-conv`) and in a compound literal
+(`cl-pick-conv`, `cl-bf-pick-conv`).
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
+| `io-early-next` | C/Step | Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
+| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
+| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temp_no_early` | |
+| `io-early-head` | C/Step | Step.initEarly: the first step's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_first_held` | |
+| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_slots_head_held` | |
+| `io-early-conv` | C/Step | Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier pending write, where its conversion could fail before that write | C/SemTestsR1 `init_conv_waits` | |
+| `io-slots-early-conv` | C/Step | Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier held value's pending write | C/SemTestsR1 `init_slots_conv_waits` | |
+| `io-store-ok-vol` | C/InitOrder | VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated early, though only a structure or union's write there has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | |
+| `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
+| `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
+| `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |
+| `io-held-void` | C/Step | Step.initSlotsHeld: the held value is not the one stored | C/SemTestsR1 `init_held_store` | |
+| `io-heldbf-float` | C/Step | Step.initSlotsHeldBF: a held bit-field value is written as a floating one | C/SemTestsBitfields `bf_held_store` | |
+| `io-slots-nil` | C/Step | Step.initSlotsNil: the end of the slots is undefined | C/SemTestsR1 `init_slots_done` | |
 | `cl-agg-keep` | C/Expr | Red.litStartAgg: a literal evaluated again zeroes the determinate bytes no step writes | C/SemTestsCompLit `lit_reeval_partial_starts` | |
 | `cl-eval-fp` | C/Expr | Red.litEval: the footprint before the evaluation is dropped | C/SemTestsCompLit `lit_inits_no_conflict` | C/SemTestsCompLitBF `lit_bf_store_keeps_fp` |
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `cl-pick-conv` | C/Expr | Red.litPick: a value with the implicit conversion as if by assignment is picked behind an earlier pending write, where its conversion could fail before that write | C/SemTestsCompLit `lit_conv_waits` | |
+| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLitBF `lit_bf_conv_waits` | |
 | `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
 | `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
@@ -6030,6 +6068,23 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
 
+## Aggregates PR A: automatic structures without an initialiser
+
+`Slice.checkCompInit` admits an automatic structure, or an array of
+them, declared without an initialiser, unless it holds a union by value
+at any depth, or the table lacks an entry its by-value walk needs
+(`deepAll` fails for both), or it is `register`-like (`C.regLikeIn`;
+docs/C-SEMANTICS.md, `c17-146`). `m4s-r1-union-init` was updated for the changed text (`some
+c`), and `m4s-r3-comp-init-struct` now refuses a local of entry 0
+alone (a structure holding no union) without an initialiser, which the
+change admits.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `agg-a-union-unchecked` | Frontend/Slice | checkCompInit: a union, or a structure holding one, needs no initialiser unless `register`-like (the `regLikeIn` check survives) | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-union-shallow` | Frontend/Slice | checkCompInit: only the object's own entry asked to be no union | tests/lean/StructsTests `comp_init` | not measured |
+| `agg-a-reglike-unchecked` | Frontend/Slice | checkCompInit: a `register`-like structure needs no initialiser | tests/lean/StructsTests `comp_init` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
@@ -6091,9 +6146,7 @@ conversions between pointer types of the slice pass the type check
 | `vp-backcast-roundtrip` | Frontend/Slice | checkBackCast: a round trip not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-backcast-null` | Frontend/Slice | checkBackCast: a null pointer constant not recognised (`p == (void *)0` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-nullstart-chain` | Frontend/Slice | nullStart: a chain of pointer conversions not followed | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-off` | Frontend/Slice | checkBackCast: a conversion to a stricter alignment from a pointer other than `void *` accepted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-void` | Frontend/Slice | checkBackCast: a conversion from `void *` to a stricter alignment refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `vp-align-equal` | Frontend/Slice | checkBackCast: a conversion from a pointer other than `void *` to an equal alignment refused (`(int *)p` of an `unsigned *p`) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `vp-align-restored` | Frontend/Slice | checkBackCast: the scalar size refusal restored (before #755 PR 2: `(int *)(unsigned char *)p` refused) | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-lvalue` | Frontend/Slice | directBase: a pointer read from an object not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-call` | Frontend/Slice | directBase: a call's result not a recognised base | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-direct-chain` | Frontend/Slice | directBase: a chain of conversions not followed (`(struct s *)(void *)p` refused) | tests/lean/VoidPtrTests `voidptr_conversions` | not measured |
@@ -6961,10 +7014,13 @@ from its composite table, an enumerated type's from its compatible type
 the natural alignment falls back to 1 where neither gives one (an
 incomplete structure, union or GNU enumerated type, an `_Atomic` of an
 incomplete structure or union).
-`Slice.checkCompCast` refuses a conversion to a pointer to a structure or
-union, or to an array (of arrays) of them, from a pointer to an object type other than (possibly qualified) `void` (a function pointer is refused elsewhere) whose
-pointee type is less aligned as `Slice.srcAlign` estimates it (falling
-back to 1 where `objAlign` has no layout; PR #441).
+`Slice.checkCompCast` refused (PR #441, until #755 PR 3) a conversion to
+a pointer to a structure or union, or to an array (of arrays) of them,
+from a pointer to an object type other than (possibly qualified) `void`
+whose pointee type it estimated less aligned. #755 PR 3 removes it with
+`Slice.srcAlign`: `ca-slice-src-size`, `ca-slice-dst-size` and
+`ca-slice-compcast` are retired with it, and `ca-slice-compcast-restored`
+restores the refusal.
 
 The program parameter of `Conv`, `VolRMW` and `AtomicRMWNew` moves the
 hunk text of 28 earlier mutations (the `Conv`, `VolRMW` and atomic rules
@@ -6984,9 +7040,7 @@ and `vla-rowalign-quals` to `rowAlign`'s new place in `C/Value.lean`;
 | `ca-rowalign-enum` | C/Value | rowAlign: without the unit's enumeration table, so a misaligned char * converts to an enumerated-type pointer | C/SemTestsConvAlign `enum_conv_ub` | not measured |
 | `ca-red-conv-unit` | C/Expr | Red.conv: converts with an empty program, not the acting unit's, so a misaligned char * casts to a structure pointer | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
 | `ca-red-conv-unit0` | C/Expr | Red.conv: converts with unit 0's program, not the acting unit's | C/SemTestsConvAlign `red_struct_conv_no_step` | not measured |
-| `ca-slice-src-size` | Frontend/Slice | Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `ca-slice-dst-size` | Frontend/Slice | Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
-| `ca-slice-compcast` | Frontend/Slice | Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted | tests/lean/VoidPtrTests `voidptr_outside` | tests/intake/reject/struct-char-roundtrip.c, struct-from-bytes.c (not measured) |
+| `ca-slice-compcast-restored` | Frontend/Slice | Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 
 ## The indeterminate-read fix, C1 (CHOICE-ORACLE.md section 9, #267)
 
@@ -7182,9 +7236,15 @@ operations), and the turns and progress of `total`. `ContractOK` has
 none: a response it refuses either has no entry step (the arguments'
 shape fails, `CallInShape`, or the whole operation list has neither an
 outcome, `EnvOps`, nor a violation, `EnvBadOps`) or reaches
-`.envWrong` (`Step.envBad`), which has no further step, so each
-obligation is satisfied or vacuous there and dropping the premise
-changes no conclusion.
+`.envWrong` (`Step.envBad`), which has no further step; it cannot take
+the placement fallback, which asks `ContractOK` itself
+(`Step.envPlaceUB`), and `CImplementsFrom` admits only a call whose
+operations have an outcome the contract permits (`ContractOK` itself).
+Dropping it also admits a call that the contract permits on the view before its operations,
+whose operations have no outcome, can reach `wrong` by `Step.envPlaceUB`
+(`ep_step`); `CallInTotal.safe` excuses that step and the state has no
+successor. So each obligation is satisfied or vacuous there and dropping the premise changes no
+conclusion.
 Each mutation is killed by a test of
 `VerifiedCC/C/SemTestsCallSpec.lean` (or, for the six `cs-minv-`
 mutations, `VerifiedCC/C/SemTestsMInv.lean`; for those this table names
@@ -7263,7 +7323,9 @@ identifiers of the table were run together in one batch (`python3
 scripts/mutation_check.py -j 4` followed by the 57 identifiers, with
 `LAKE_ARTIFACT_CACHE=false`): 57/57 killed by the named test.
 The placement exception of `safe` (`EnvPlaceStep`) is tested here at
-entry (`h_seven`: dropping it is killed by `h_total`; widening it to any
+entry (`h_total`, whose `safe` case takes it for a call in whose
+operations cannot be placed, `Step.envPlaceUB`; `h_seven` uses
+`h_total`: dropping it is killed by `h_total`; widening it to any
 step by `hN_unsafe`); the nested case, a callback attempted with a
 nonempty waiting stack, is tested with the callback fixtures (#519,
 `ep_nested`, a `CallInTotal` judgment of that one attempt; its mutant
@@ -7276,7 +7338,7 @@ its own fixture and mutant in #519.
 | `cs-invdepth-flat` | C/CallSpec | invDepth: a callIn opens no invocation, so a callback's retOut closes the call | C/SemTestsCallSpec `invDepth_cases` | not measured |
 | `cs-incall-none` | C/CallSpec | InCall: no trace is inside the call, so safe, noStuck, halt, trap and total (through its InCall antecedent; InfExec.Progress itself is intact) say nothing, and KeepsInv.yield neither (ret, through invDepth, still checks a return) | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-safe-drop` | C/CallSpec | CallInTotal.safe: a call may reach undefined behaviour | C/SemTestsCallSpec `hN_unsafe` | not measured |
-| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_seven admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
+| `cs-safe-envplace-drop` | C/CallSpec | CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, `Step.envPlaceUB`) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe) | C/SemTestsCallSpec `h_total` | not measured |
 | `cs-safe-envplace-wide` | C/CallSpec | EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused | C/SemTestsCallSpec `hN_unsafe` | not measured |
 | `cs-envplace-wait-drop` | C/CallSpec | EnvPlaceStep: the step need not be from a waiting configuration (nor its memory the configuration's), so a computing state's step with an environment label whose operations fail for want of a placement is excused | C/SemTestsCallSpec `envPlace_needs_wait` | not measured |
 | `cs-envplace-label-drop` | C/CallSpec | EnvPlaceStep: the failing operations need not be the step's own label's, so a silent turn from a waiting memory in which some response's read would fail is excused | C/SemTestsCallSpec `envPlace_needs_label` | not measured |
@@ -7420,6 +7482,23 @@ named test.
 | `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
 | `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
 
+## Milestone 14: per-return snapshot masks (#699, #789)
+
+The contracts and the function specifications see the history projected
+(`Mem.histView`: each past `retOut`'s snapshot restricted to the mask its
+return recorded, `Mem.retMasks`) and erased (`Event.eraseLog`);
+docs/C-SEMANTICS.md, *The projected history*.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p699-retout-record` | C/Step | Step.retOut: the return records no mask | C/SemTestsSnap `return_addr_step` | not measured |
+| `p699-retout-hist-raw` | C/Step | Step.retOut: the pending call's history receives the full snapshot | C/SemTestsSnap `callback_return_after_free` | not measured |
+| `p699-toplevel-raw-history` | C/Step | ContractOK: the top-level caller's contract sees the raw history | C/SemTestsSnap `private_past_byte_unseen` | not measured |
+| `p699-asm-pre-raw-history` | C/Step | Step.asmS0UB: a block's precondition sees the raw history | C/SemTestsAsm `asm_pre_past_private_unseen` | not measured |
+| `p699-initmem-masks` | C/Program | InitMem: a startup memory may already hold masks | C/SemTestsSnap `initMem_no_mask` | not measured |
+| `p699-mainret-keeps-mask` | C/Closed | CStep.mainRet: the implicit exit keeps the mask of the retOut it replaces | C/SemTestsR1 `main_return_calls_exit` | not measured |
+| `p789-invview-witness` | C/CallSpec | invView: a specification sees the invocation's trace with its layout witnesses | C/SemTestsCallSpecCb `invView_erased` | not measured |
+
 ## The switch to machine events (decision 50, PR C2c)
 
 `Target/X64/Open.lean` labels its steps with machine events
@@ -7510,7 +7589,7 @@ each killed by the named test.
 | `decls-extern` | Target/X64/Open | declsFit: a used foreign function may lie in foreign data | Target/OpenTests `decls_extern_not_text` | not measured |
 | `decls-ext` | Target/X64/Open | declsFit: only the externals, not the interface's foreign functions, must lie in foreign code | Target/OpenTests `decls_ext_not_text` | not measured |
 | `ifaceof-objaligns` | Target/X64/Open | Open.ifaceOf: no incomplete declaration's alignment is listed (objAligns := []) | Target/OpenTests `iface_incomplete_align` | not measured |
-| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
+| `r6-exit-frame-rsp` | Target/X64/Open | exitCtl: the synthetic exit frame records the post-main rsp (the geometric window where a call in's return slot may lie grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes) | Target/OpenTests `exit_bound` | not measured |
 | `r6-extcall-no-slot` | Target/X64/Open | Open.Step.callOut: 8 bytes more than the return slot are required above rsp (rsp + 16 ≤ top), so a valid call out with rsp = top - 8, its slot mapped, is refused | Compile/OpenLoadedTests `tc_call_out` | not measured |
 | `r7-cc-iface-ext` | Target/X64/Open | Open.ifaceOf: the units' interface lists no foreign function | Target/OpenTests `iface_two_units` | not measured |
 | `m4-trap-open-step` | Target/X64/Open | Open.Step.trap: the invalid-opcode exception is the permitted fault | Target/OpenTests `ud2_traps` | not measured |
@@ -7535,6 +7614,28 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
+## Parameters and arguments per register class (floats S2b2b, #692, F16)
+
+`Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` count a
+signature's parameters and a variadic call's arguments per register
+class (`Slice.sseTy`: `float` and `double` are SSE): 22 INTEGER (six in
+registers, the rest on the stack) and
+eight SSE parameters, 22 INTEGER and eight SSE arguments. `va-call-bound`'s
+and `va-callarity-bound`'s hunks follow the INTEGER count. Run of
+2026-12-19 (`scripts/mutation_check.py -j 4` on these eight, without
+the artifact cache): see the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `f16-sse-ty` | Frontend/Slice | sseTy: no type is of class SSE | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-total` | Frontend/Bounds | tooMany: every parameter counts as INTEGER | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-int` | Frontend/Bounds | tooMany: a 23rd INTEGER parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-bounds-sse` | Frontend/Bounds | tooMany: a ninth SSE parameter passes | tests/lean/IntakeTests `bounds_params_per_class` | not measured |
+| `f16-va-total` | Frontend/Slice | checkVaArgs: every argument counts as INTEGER | tests/lean/IntakeTests `variadic_per_class` | not measured |
+| `f16-va-sse` | Frontend/Slice | checkVaArgs: a ninth SSE argument passes | tests/lean/IntakeTests `variadic_per_class` | not measured |
+| `f16-callarity-total` | Frontend/Typed | callArity: every argument counts as INTEGER | IR/Lc/LowerTests `typed_callArity_per_class` | not measured |
+| `f16-callarity-sse` | Frontend/Typed | callArity: a ninth SSE argument passes | IR/Lc/LowerTests `typed_callArity_per_class` | not measured |
+
 ## Literal addresses in static initialisers (strings PR 3)
 
 Registered, not run (the merge policy runs mutations weekly on the
@@ -7546,3 +7647,38 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 |---|---|---|---|---|
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
+
+## The stack frontier (milestone 11, S1b2)
+
+Run once, on the PR (2026-12-19, 3/3 killed). The named tests are in
+`StackFrontierTests.lean`, which does not import `frontier_of_probed`'s
+proof, so a mutant reaches them and not a proof that no longer fits it.
+The second case's lower bound (`guardLo ≤ %rsp`) has no mutation: the
+tests' states have empty memory, and from them a step whose successor
+faults in the guard on every step leaves `%rsp` in the guard anyway (the
+probe's read starts at `%rsp`). A state with mapped bytes just below the
+guard would tell it apart (a `ret` from `guardLo - 12` popping the
+address of a `ret`, which then, from `%rsp = guardLo - 4`, below the
+guard, reads across `guardLo` and faults in it); no test builds one
+yet.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `sf-floor-guard` | Target/X64/StackFrontier | StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo) | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `sf-no-fault` | Target/X64/StackFrontier | StackFrontier: a step into the guard need not be followed by the fault | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
+| `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet | Proof/Emit/StackFrontierTests `codeAt` | not measured |
+
+## The call in's stack bottom and the heap-aware free stack (#645 PR C1)
+
+Registered and run once on the PR (all killed by their named test).
+`open-scribble-none` keeps the `¬ FreeStack` antecedent, and
+`open-boot-name` moved to `boot_of_open`, a positive lifting of an open
+startup step at `main`'s address.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `open-callin-lo` | Target/X64/Open | Step.callIn: the event's stack bottom is 0, not `I.base.stackLo` | Target/OpenTests `callIn_lo` | not measured |
+| `open-freestack-heap` | Target/X64/Open | FreeStack: a live allocation in the stack is free stack | Target/OpenTests `scribble_keeps_heap` | not measured |
+| `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
+| `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
+| `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |

@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Kraken
-import VerifiedCCSpec.Target.X64.Lift
+import VerifiedCCSpec.Target.Lift
 import VerifiedCCSpec.Spike.Lang
 
 /-!
@@ -715,8 +715,9 @@ theorem opAddrOff_zero (I : Image) (aw : Width) (a : AddrExpr) (r : Reg64s) (p :
 (`Operation.wordOffset`), addresses, at address size `aw` (registers `r`,
 span `p`), the stack slot it names: the address Kraken accesses
 (`opAddrOff`) equals `rsp + disp` at the 64-bit address size, that is, the
-address of `a` without its index (`{a with idx := none}`), without
-displacement and without truncation. So neither the index
+address of `a` without its index (`{a with idx := none}`; its
+displacement `disp` kept), without the word offset `off` and without
+truncation. So neither the index
 (`index * scale` contributes `0` modulo `2 ^ 64`, as Kraken computes it),
 nor the word offset of `btc [m], r` (it contributes `0` modulo
 `2 ^ aw.bits`), nor the truncation to a narrower address size moves the
@@ -784,8 +785,10 @@ pointer `rsp`: for `push` and `call` (any operand), the refused write of
 the span starting at `rsp - n`, the `n`-byte pushed value (the return
 address for `call`); for `pop` (any operand), the refused read of the span
 starting at `rsp`; for `ret`, the refused read of the return address's
-span at `rsp`. These are all of Kraken's instructions with an implicit
-stack access. The fault is identified by its kind (read or write) and the
+span at `rsp`. These are the implicit stack accesses this relation
+covers, not all of Kraken's: `leave` also reads memory implicitly (at
+`rbp`), and it is not a stack access here (`Operation.memOperands` gives it
+`none`), so its fault is not one. The fault is identified by its kind (read or write) and the
 start of its span, so a fault of the instruction's explicit memory operand
 (the read of `push [m]` or `call [m]`, the write of `pop [m]`) is not one,
 whatever its address. The implicit access uses all of `rsp` whatever the

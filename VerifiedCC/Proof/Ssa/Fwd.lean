@@ -137,14 +137,14 @@ theorem step_fwd (_hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Eve
       | cons hf _ =>
         cases hf with
         | pending _ => exact ⟨_, .extRet hops hof⟩
-    | @callIn _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
+    | @callIn _ _ _ _ _ _ _ _ fn _ _ _ _ _ _ _ hc ht hops hof hbp heb =>
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht
         exact hall _ _ _ hfi
       obtain ⟨eb', heb'⟩ := entry'_of_ok hok
       exact ⟨_, .callIn ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
         (bindParams_congr (func_slotDecl fn).symm hbp) heb'⟩
-    | @callInUB _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno =>
+    | @callInUB _ _ _ _ _ _ _ _ fn _ _ _ hc ht hops hof hno =>
       exact ⟨_, .callInUB ((contractOK_rel hstk _).mpr hc) ((callInTarget_ssa gs).mpr ⟨fn, ht, rfl⟩) hops hof
         (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn) hb⟩)⟩
     | exit hc hops => exact ⟨_, .exit ((contractOK_rel hstk _).mpr hc) hops⟩

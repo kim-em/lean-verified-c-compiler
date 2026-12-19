@@ -25,7 +25,8 @@ Compound literals:
   `lit_incr_defined` (`++(int){1}` is defined),
   `lit_ptr_runs` (the frontend's `(T **){&*q}`, a pointer stored);
 * `lit_any_order`, `lit_both_picks` (the stores' values evaluated in any
-  order, 6.7.9p23), `lit_write_waits`, `lit_write_first` (the writes in
+  order, 6.7.9p23; a converted value only at the head step,
+  `lit_conv_waits`), `lit_write_waits`, `lit_write_first` (the writes in
   list order, 6.7.9p19, each once its value is held),
   `lit_separate_not_shared` (two `i++` written separately: each evaluated),
   `lit_hold_keeps_held` (a value held before stays),
@@ -137,7 +138,7 @@ block 1, `i`. -/
 def litMem (w : Bool := true) : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .undef) w)
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def litN (steps : Array InitStep) : ExprNode := .compoundLit litName steps
 def litSrc (ty : QualType) (steps : Array InitStep) : RExpr := .src (.mk (litN steps) ty .lvalue default)
@@ -242,7 +243,7 @@ theorem lit_int_runs :
       ∀ m, Red (XL intTy) (.op (litN ⟨[]⟩) intTy [.val .void [⟨true, 0, 0, 4, true, false, false, .plain⟩]]) m
         (.loc (.blk 0 0) [⟨true, 0, 0, 4, true, false, false, .plain⟩]) m :=
   ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact noAssign_seven),
-    .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     .litEval,
     hold1,
     ⟨_, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
@@ -301,7 +302,9 @@ def stA (a : Ast.Expr) : InitStep := .store #[.element 0] a
 def stB (b : Ast.Expr) : InitStep := .store #[.element 1] b
 
 /-- **The stores are evaluated in any order** (6.7.9p23: the
-initialisers' evaluations are indeterminately sequenced), the effects
+initialisers' evaluations are indeterminately sequenced; a value with
+the implicit conversion as if by assignment only first,
+`lit_conv_waits`), the effects
 before each settled: in `(int[2]){a, b}`, with no value held, the first
 step evaluates `a` or `b`, the other store's slot still open. So `int i
 = 0; ((int[2]){i++, i++})[0]` is 0 or 1. -/
@@ -327,14 +330,51 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨.inr rfl, rfl⟩
   | litZeroBF _ _ hs => simp [stA] at hs
 
-/-- Both picks, for `a = 1`: the first store's value or the second's. -/
-theorem lit_both_picks (a b : Ast.Expr) :
+/-- Both picks, for `a = 1`: the first store's value or the second's,
+when `b` has no implicit conversion (`convAtWrite b = false`; else only
+the first, `lit_conv_waits`). -/
+theorem lit_both_picks (a b : Ast.Expr) (hb : convAtWrite b = false) :
     Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
       (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty [] (.src a), op1 int2Ty, op1 int2Ty]) litMem ∧
     Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
       (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stB b]⟩) int2Ty [] (.src b), op1 int2Ty, op1 int2Ty]) litMem :=
-  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)),
-    .litPick (i := 1) rfl rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))⟩
+  ⟨.litPick (i := 0) rfl rfl rfl (pickAligned _ 0 (Nat.dvd_zero 4)) rfl rfl (slots_open (slots_open slots_nil)) (fun _ => rfl),
+    .litPick (i := 1) rfl rfl rfl (pickAligned _ 4 (Nat.dvd_refl 4)) rfl rfl (slots_open (slots_open slots_nil))
+    (fun h => absurd h (by rw [hb]; decide))⟩
+
+/-- A value with the frontend's implicit conversion as if by assignment
+to `int`, of `x`. -/
+def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+
+/-- **A converted value is picked only first** (`convAtWrite`): in
+`(int[2]){a, x}`, with `x` a `double`, the implicit conversion of `x`
+(6.7.9p11) belongs to element 1's write, after `a`'s write, so with no
+value held the first step evaluates `a`, never the second value. -/
+theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
+    (h : Red (XL int2Ty) (.op (litN #[stA a, stB (cvI x)]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) litMem
+      r' m') :
+    r' = .op (litN #[stA a, stB (cvI x)]) int2Ty
+        [.seqd (litN ⟨[stA a]⟩) int2Ty fp.settle (.src a), op1 int2Ty, op1 int2Ty] ∧ m' = litMem := by
+  cases h with
+  | pendLift hl => simp [liftThrough, litN] at hl
+  | @litPick x' steps hs ty fp m lv path e off sty i _ hst =>
+    rcases i with _ | _ | i <;> simp [stA, stB] at hst
+    · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := hst
+      have hc : convAtWrite (cvI x) = true → 1 = 0 := by assumption
+      exact nomatch hc rfl
+  | litZero _ _ hs => simp [stA] at hs
+  | litZeroAgg _ _ hs => simp [stA] at hs
+  | litString _ _ hs => simp [stA] at hs
+  | @litPickBF x' steps hs ty fp m lv path e off bf i hlv hst =>
+    rcases i with _ | _ | i <;> simp [stA, stB] at hst
+    · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := hst
+      have hbf : bfSubobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) lv.type
+          [.element 1] = some (off, bf) := by assumption
+      cases hlv
+      exact (bfNone hbf rfl).elim
+  | litZeroBF _ _ hs => simp [stA] at hs
 
 /-- **The writes are made in list order** (6.7.9p19): with the value of
 `b` held and that of `a` not, nothing is written; the only step
@@ -626,7 +666,7 @@ def twTy : QualType := .mk (.composite 0) {} none
 def XT : Ctx := { L := LT, act := actOf twTy }
 def twBlk : Block := obj16 (fun j => if j = 0 then .int 120 else .undef)
 def twMem : Mem :=
-  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1,
+  { blocks := fun b => if b = 0 then some twBlk else none, next := 1, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `(struct tw){.tag = 'x', .w = L"a"}`, the string step of `w`: a wide
@@ -1011,14 +1051,14 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
     exact ⟨_, _, rfl, h⟩
   have hal1 : Mem.Aligned init0 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨.litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact he),
-    .litPick (i := 0) rfl rfl rfl (pa _ hal0) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pa _ hal0) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     .litEval, hold1,
     .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl (.mk (.blk rfl rfl rfl (by decide) hal0) rfl rfl)
       slots_nil,
     .litDone rfl,
     SemTestsJump.goto_back_keeps log E stk init0,
     .litStart rfl rfl rfl (noVol_int _) (noRange1 _ fun _ _ h => by cases h; exact he),
-    .litPick (i := 0) rfl rfl rfl (pa _ hal1) rfl rfl (slots_open slots_nil),
+    .litPick (i := 0) rfl rfl rfl (pa _ hal1) rfl rfl (slots_open slots_nil) (fun _ => rfl),
     _, .litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
       (.mk (.blk hb rfl rfl (by decide) hal1) hb rfl) slots_nil, ?_, .litDone rfl⟩
   simp [Mem.update, Mem.commit]
@@ -1029,7 +1069,7 @@ is indeterminate any more. -/
 def oldMem : Mem :=
   { blocks := fun b => if b = 0 then some (obj16 (fun _ => .int 1))
       else if b = 1 then some (obj16 (fun _ => .int 0)) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **A literal evaluated again** in its object's lifetime with more
 than one step, as `(int[2]){a, b}` in a loop's controlling expression

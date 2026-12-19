@@ -140,7 +140,7 @@ theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c
     (stk : List Frame) (m : Mem) :
     CStep SemTestsVla.LV E (.run (.expr (SemTestsVla.allocE (2 ^ 47) fp) c k SemTestsVla.actA stk m) log) none
       (.run .wrong (log ++ [])) :=
-  .step (SemTestsVla.alloca_huge_ub log E fp c k stk m) (fun h => by cases h) (fun _ _ _ _ _ h => by cases h)
+  .step (SemTestsVla.alloca_huge_ub log E fp c k stk m) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
 /-- `CStep.step`'s reveal witness: `asm_place_ub`, lifted. -/
@@ -148,7 +148,7 @@ theorem cstep_reveal_witness (L : Linked) (E : EnvSpec) (log : List Event) (info
     (k : Cont) (a : Act) (stk : List Frame) :
     CStep L E (.run (.expr (.val (.int 0) []) (.asmOp info #[] #[SemTestsDeep.asmIntIn] [none] 0) k a stk
       SemTestsDeep.mFullR) log) none (.run .wrong (log ++ [])) :=
-  .step (SemTestsDeep.asm_place_ub L E log info k a stk) (fun h => by cases h) (fun _ _ _ _ _ h => by cases h)
+  .step (SemTestsDeep.asm_place_ub L E log info k a stk) (fun h => by cases h) (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
 
 /-- For each `alloc` or `reveal` entry, a test in which the rule fires for
@@ -191,6 +191,9 @@ def excluded : List Name := [
   ``Step.nullFor, ``Step.nullStop, ``Step.exprS, ``Step.block, ``Step.initS, ``Step.initAgg, ``Step.initNil,
   ``Step.initStore, ``Step.initZero, ``Step.initZeroVol, ``Step.initZeroSplit, ``Step.initString,
   ``Step.initStoreBF, ``Step.initZeroBF, ``Step.initBFV, ``Step.initBFIndet, ``Step.iteS, ``Step.whileS,
+  -- The order of an initialiser list's values (issue #688): no UB rule.
+  ``Step.initEarly, ``Step.initSlotsEarly, ``Step.initHoldV, ``Step.initSlotsStep, ``Step.initSlotsHeld,
+  ``Step.initSlotsHeldBF, ``Step.initSlotsSplit, ``Step.initSlotsNil,
   ``Step.doS, ``Step.forS, ``Step.forNone, ``Step.breakS, ``Step.continueS, ``Step.retNone, ``Step.retSome,
   ``Step.switchS, ``Step.labelS, ``Step.caseS, ``Step.defaultS, ``Step.nullSwitch, ``Step.gotoLeave,
   ``Step.gotoS, ``Step.vlaBoundS, ``Step.vlaBoundV, ``Step.vlaAllocS, ``Step.vlaAllocV, ``Step.vlaFreeS,

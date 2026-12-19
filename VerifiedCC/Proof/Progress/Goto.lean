@@ -117,7 +117,7 @@ theorem GoodKAt.base : ∀ {B : List String} {k : Cont}, GoodKAt fl P a B k →
   | _, .stop, h => h.elim
   | _, .seq _ k, h => GoodKAt.base (k := k) h.2
   | _, .loopWhile _ _ k, h | _, .loopDo _ _ k, h | _, .loopFor _ _ _ _ k, h => GoodKAt.base (k := k) h.2
-  | _, .initRest _ _ _ k, h => GoodKAt.base (k := k) h.2.2
+  | _, .initRest _ _ _ k, h | _, .initSlots _ _ _ k, h => GoodKAt.base (k := k) h.2.2
   | _, .endSwitch k, h => GoodKAt.base (k := k) h
   | _, .endBlock bs k, ⟨xs, B', rfl, hxs, hk⟩ => by
     rcases hk with ⟨rfl, rfl, rfl, hon⟩ | hk

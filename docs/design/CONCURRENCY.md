@@ -1005,7 +1005,7 @@ environment, during the call, start a new thread whose first action, for a compi
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
-  routine's address. This is the existing `Event.callIn fa args ops top`,
+  routine's address. This is the existing `Event.callIn fa args ops lo top`,
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `thrd_create`, or handed to a foreign component). **Every callback is invoked through its API's
@@ -3545,8 +3545,8 @@ and after a failing relaxed one it races (5.1.2.4p11, p35).
 during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
-ordered like any other), since `Mem.envView` holds each location's
-modification-order tip, which a peer on TSO may not yet see
+ordered like any other), since the shared view it is given
+(`Mem.sharedView`) projects the current backing bytes of the shared objects wherever they have an integer value (`intByte`), which is not what a peer on TSO may read (its store buffers can hold other values)
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
@@ -3554,11 +3554,28 @@ in state another thread can change (the bytes of locations it can
 access, and the liveness and bookkeeping of blocks it can free or
 allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
-bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
-`Mem.envView`, which already erases `extDefs` so that a contract cannot
-tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-environment*). PR C3 erases `journal` in `envView` too, with the lemma
-`env_view_ignores_journal`. Otherwise a contract could distinguish two
+bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
+`Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`pre` takes the arguments as `Mem.argView` presents them, `allowed` the
+pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
+`clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
+view*). It does show some bookkeeping: the variadic records of shared
+areas (`SharedView.vaSlot`, the promoted type and unit of a slot, and
+`SharedView.vaLive`), so two memories with the same bytes can differ
+there, and a locality proof must account for those records. It must
+also hold the raw argument values fixed and compute each memory's
+`ArgView` separately (`Mem.argView`): a peer that ends an argument's
+allocation changes its projection (`PtrView.blocks`) without changing
+the argument, and a peer's revealing or sharing changes projections
+through unchanged bytes (a shared byte holding a fragment of a pointer
+to an unrevealed static gets a `SharedView.byte` value once a peer
+converts that static's address to an integer, 6.3.2.3p6), as does a
+peer's commitment of a pointer ambiguity (an unresolved pointer
+argument with two candidates projects to one block once a peer's use
+commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
+`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+PR C3 keeps `journal` out of both, with lemmas that each ignores it
+(`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,
@@ -3918,7 +3935,7 @@ Steps:
   memory it is given is `mem` overlaid with `t`'s buffer, newest entry
   winning: a load sees the thread's own buffered writes (forwarding).
   The step runs through the existing lifting's interpreter
-  (`Target/X64/Lift.lean`: `Out`, permissions checked, faults kept
+  (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
   collects the write spans from the `require_write_access` hooks that
   Kraken's `MachineData.store` issues, in order, and reads the written
@@ -3932,13 +3949,21 @@ Steps:
     `mem` is unchanged.
 
   **Volatile accesses make their events here.** The sequential lifting
-  matches `Event.vol` through the compiler's checked correspondence from
-  each volatile access to the instruction and PC that performs it
-  (PLAN.md, *Volatile accesses*; `Open.Step.vol` and the image's `vol`
-  table). The TSO instruction rule uses the same correspondence. **The
-  volatile ranges include every live TLS instance**: the check that
-  unmarked instructions do not touch volatile memory (`Open.NoVolTouch`,
-  over `Open.Image.volRanges`) covers fixed image ranges only, while a
+  matches `Event.vol` against the memory accesses each machine step
+  labels (`Open.memLabel`: those of `Open.Step.exec`, and the accesses an
+  instruction made before it faulted, `Open.Step.hwFault`, `guard`,
+  `trap`, `unimpl`), instruction by instruction (`Abi.AccsMatch`,
+  PLAN.md, *Volatile accesses*): an access is the next volatile event, of
+  the same kind, address and bytes (`vol`; a locked `xchg`'s read and
+  write match one volatile write, `xchg`), or touches no volatile range
+  of the boundary's context (`skip`), or touches one and ends the block
+  with `C.Event.forbidden` (`forbidden`). The TSO instruction rule labels
+  its accesses the same way, and the concurrent matcher (6.2) extends
+  these rules: with the live TLS ranges, below, and with the checked
+  exception for recorded inline atomic instructions, which `skip` alone
+  would refuse. **The volatile ranges include every live TLS
+  instance**: the context's volatile ranges (`Abi.Ctx.volRanges`, from
+  `Open.volRangesOf`) are fixed image ranges only, while a
   spawned thread's `volatile _Thread_local` object lives at its `fsBase`
   plus the symbol's offset. The concurrent state keeps, for each live
   thread, the volatile ranges of its TLS instance, added at `spawn` (and
@@ -3947,11 +3972,14 @@ Steps:
   non-volatile is the exception** (1.4, decision 72): a foreign volatile flag or `_Atomic` object reached through `void *` (1.4, N1) gets no `Event.vol`, though
   its target access touches a volatile range, fixed or live TLS. The
   image records the instructions that lower inline atomic operations,
-  the inline flag operations among them, in a table like `vol`. Such an
-  instruction may touch a volatile range with no volatile event, and it
-  is matched to the source step's atomic label at that address (the
-  inline flag lowering's too, an atomic store or exchange of the flag's
-  byte), neither erased nor matched as a volatile event. **Each entry is
+  the inline flag operations among them, in a table. Such an
+  instruction may touch a volatile range with no volatile event. The
+  trace matcher erases that access only at a PC and span the table
+  records (6.2), not as an ordinary access and not as a volatile event,
+  and that the instruction is the source step's atomic access at that
+  address (the inline flag lowering's too, an atomic store or exchange
+  of the flag's byte) is a simulation obligation of the per-thread
+  proof (7.2), not something the matcher sees. **Each entry is
   tied to checked lowering evidence**: the lowering emits the table from
   the atomic node it lowers, with that node's site, and the image
   checker verifies that every entry is the instruction of an inline
@@ -3965,10 +3993,10 @@ Steps:
   relaxed flag that decides whether a genuine volatile load runs, with
   the skipped branch as the alternative). Unrecorded instructions keep
   the check. When thread `t`
-  executes an instruction that the correspondence marks, the step emits
-  `(t, Event.vol …)` with the address, width and value of the marked
-  access, the value read (through the buffer) or written (as it enters
-  the buffer). The source emits the event when the access executes too
+  executes an instruction whose access matches a volatile event (`vol`),
+  the step's access carries the address, width and value that
+  `(t, Event.vol …)` is matched by, the value read (through the buffer)
+  or written (as it enters the buffer). The source emits the event when the access executes too
   (3.3), and the simulation of 5.3 places a buffered store in the
   source's order at the instruction, not at the drain. So the events
   line up, and a single-threaded race-free volatile load has the same
@@ -4278,7 +4306,8 @@ every data access goes through `MachineData.load`/`store`, which issue
 touching `dmem`; the `lock` flag is on `Instr.regular`; `xchg` and
 `mfence` are separate operations. So **the model is defined in this
 repository, over the unchanged fork** (D5):
-`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Lift.lean` and `Open.lean`,
+`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Open.lean`, over the
+target-neutral lifting `VerifiedCCSpec/Target/Lift.lean`,
 documented in `docs/TARGET-SEMANTICS.md`. This fits `lean-verified-asm`'s
 PLAN ("a concurrency model such as x86-TSO is out of scope" there), and
 PLAN.md's "built on the Kraken fork" is reworded to "built on the Kraken
@@ -4288,7 +4317,7 @@ The model's correctness rests on a **footprint theorem** about Kraken's
 step, **as the lifting interprets it**. The raw `Effects` tree does not
 preserve the mapping (`nonmem_load` and `nonmem_store` take a
 replacement `DataMem`); the lifting's `Out` interpreter
-(`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
+(`Target/Lift.lean`) ends those branches in a fault, so the theorem
 is stated over the `Out` outcomes, successful and failing, with
 `nonmem_*` terminal; the conclusions about final memory are for the
 successful ones; a failing one caused by a memory access identifies its
@@ -4796,7 +4825,8 @@ statements are stated the same way, over thread-tagged events:
   (`Tso.MainTls`) and the template's volatile offsets. So one thread's
   access to another's volatile TLS through a pointer is matched against
   that instance's ranges and cannot be erased as an ordinary access, the
-  post-switch form of today's `Open.NoVolTouch`. **The exception for the
+  post-switch form of today's `skip` and `forbidden` cases of
+  `Abi.AccsMatch` over the fixed ranges. **The exception for the
   recorded inline atomic instructions (5.2) is a checked case of
   `Abi.AccsMatch.skip`**: the image's table of inline atomic instructions
   goes into `X`, the machine's `mem` event carries the PC, and `skip`
@@ -5445,7 +5475,7 @@ base. Arrows show what each depends on.
 | **C4c** | the environment's atomic operations (the widths N5 accepts for `libatomic`: 1, 2, 4 and 8 bytes, naturally aligned) and races (2.6); the channels (2.2); the thread-aware `C.Conc.EnvSpec` and its one-thread lift (2.5); a concurrent contract for every library function the concurrency profile admits (thread-aware, each performing every concurrent-only operation the call needs, 2.3's `tlsPriv` included; adapting a sequential contract that reads no earlier event is an implementation choice, not 2.5's one-thread lift); example contracts, each with its accesses' origins, for `thrd_create` (completion before start) and `thrd_join`, mutexes, `cnd_wait`, `call_once`, `malloc`/`free`/`realloc`, `thrd_exit` with its three phases (2.1), `__errno_location` (`tlsShare`), and `libatomic`'s sized entry points (`__atomic_load_4` and the like) and the lock-free query, and, **once C6's site checks land**, every generated call to the four generic symbols (until then refused at intake, 1.2.13, 6.2); C4c also adds the dropped-`volatile`-event entries (1.4) to `docs/C-SEMANTICS.md`, *Known imprecisions* | yes | C4a, C4b (the `scF` check of a failed compare-exchange's read, 2.6, and the out-of-line fence's `afence`, 6.2); kim-em/lean-c-frontend#228 for the generic forms (landed, pinned on main by #526); a frontend change admitting the sized entry points' direct spelling (1.1), without which the sized contracts stay staged with no admitted call; ABI-MATCH's PR C (decision 50:b's switch) for the address-matched foreign call (6.2), a post-switch stage of C4c that C6's pre-switch statements do not use |
 | **C4d** | litmus tests and the decision procedure; frontend-generated tests for `atomic_init` (D13) | no | C4b, C4c; the frontend request of section 11 for R10 only if D13 is reopened and (b) chosen |
 | **C4e** | the axiomatic transcription and the soundness theorem: first for the channel-free core, then with the channel and `spawn` witnesses (3.1) | no | C4b; C4c for the witnessed part |
-| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); volatile events through the checked correspondence (5.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
+| **C5** | `Target/X64/Tso.lean` (5.2–5.4), per-thread stacks and static TLS areas and the `spawn` checks (2.4); environment operation lists with in-step drains, deallocation and the overlay's domain (5.2, 5.5); the per-instruction access labels and the TLS layout that volatile matching needs (5.2; the thread-aware matching, `Abi.AccsMatch` extended, is C6's, 6.2); `docs/TARGET-SEMANTICS.md` section; the footprint lemma for the emitted instructions; the checked TLS link template (6.2): the static TLS resolver in `Target/X64/Link.lean`, each thread-local symbol's thread-pointer offset, layout and initial image, foreign definitions included, which C6 uses to build the initial source instances | yes | C1, C2e (parallel with C4) |
 | **C5c** | the grouped `libatomic` operations: covered by the one-step premise (TRUST.md); the grouped library operation lists (5.2) against their contracts | no | C4c, C5 |
 | **C5b** | TSO litmus tests (the SDM's examples); hardware litmus harness, nightly | no | C5 |
 | **C6** | `ConcCorrectness.lean`: the three statements, `ConcImageStart`, the driver transition that enables the concurrency profile together with its `Intake` gates (for validation only: the profile opens to users last, with C9, after C7d's refinement proof, PLAN.md *Milestones*) (1.2.13, 1.4, 2.2, 2.3, 2.6, refused before lowering where they must be; Part A 7.1's drain after an escaping aggregate's prefill (the obligation Part A 7.3 binds to C6) and Part A 1.4's N8 refusal; the round-124 refusals among them, which the profile's enabling depends on, together with a tested refusal or semantic fix for every decision-72 blocker that 12 lists (2.2's stated restrictions, #414's and #428's included, and 1.2.21's early unwind among them); the admissions of atomic operations are enabled only once milestone 9's lowering of them has landed, so `Intake` admits nothing the compiler cannot lower; under the profile only, it also lifts the slice's refusal of thread-local globals, admitting static TLS (2.4), and stops the driver predefining `__STDC_NO_THREADS__`, 6.10.8.3), and, once decision 50:b's switch (ABI-MATCH PR C) has landed, the thread-aware lift `Abi.TEvMatch` with `RefinesBy`/`ImprovesBy`/`SameBy` (6.2); statement-deps goldens; `docs/TRUST.md` (single-copy atomicity, environment mapping, the scope of the sequential statements, bound to the sequential profile, 6.1); the concurrent snapshot relation for `retOut` (6.2: candidates only, the bytes every buffer overlay leaves fixed or the returning thread's view; until it lands the concurrency statements erase the snapshot), proved in C7d, with the buffered-peer return as its regression | statements | C4b, C4c (its first stage: no generic-helper sites, `sites = []`, and no sized direct spelling or post-switch dispatch, 6.2), C4e (the corollary's hypothesis predicate, which C6's exclusion checks use), C5 (C4b so that the goldens fingerprint the fence and `seq_cst` rules); ABI-MATCH's PR C if it lands first |

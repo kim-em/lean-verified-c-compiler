@@ -317,7 +317,7 @@ def pBlk0 : Block :=
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `pmem` with block 1 placed at `a`. -/
 def pmemAt (a : Nat) : Mem := pmem.update 1 { SemTestsVolatile.bBlk1 with addr := some a }
@@ -892,8 +892,8 @@ theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   .initStore rfl (fun _ h => nomatch h)
 
 /-- A step that reads the temporary may not run before the one that sets
-it: GCC evaluates the value once, before its stores, and every step is
-the first remaining one (C17 6.7.9p19). -/
+it: GCC evaluates the value once, before its stores, and the writes are
+in list order (C17 6.7.9p19). -/
 theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     ¬ Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rGet) (.init 0 4 intTy) (.initRest 0 tableTy [.store #[.element 0] rSet] k) actR stk m) := by
@@ -903,6 +903,20 @@ theorem range_temp_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
   cases h with
   | initStore => cases hs
   | _ => cases hs
+
+/-- **Nor is the reading value evaluated early** while the assigning
+store is pending (`RangeTemp`, `Step.initEarly`): from the range's two
+steps, the only step evaluates the temporary's assignment for its write. -/
+theorem range_temp_no_early (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event) (s : State)
+    (h : Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) l s) :
+    s = .expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m := by
+  unfold rSteps at h
+  cases h with
+  | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
+  | initStore hsub =>
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR.unit) tableTy [.element 0] = some (0, intTy))
+    rfl
+  | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
 /-- A second range's temporary, at block 2. -/
 def rVar1 : LocalVar := { name := "__range.1", source := "", type := intTy, align := 4, loc := default }
@@ -923,8 +937,9 @@ def rSteps2 : List InitStep :=
   [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 2] rSet1, .store #[.element 3] rGet1]
 
 /-- Nor does the second range's assigning store run before the stores of
-the first: the steps are taken in list order (C17 6.7.9p19), the
-evaluations with them. -/
+the first: the steps are taken in list order (C17 6.7.9p19), and no
+value is evaluated early while a store that assigns a range's temporary
+is pending (`RangeTemp`, `Step.initEarly`). -/
 theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) l s) :
     s = .expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy (rSteps2.drop 1) k) actR2 stk m := by
@@ -934,6 +949,7 @@ theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Me
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
     rfl
+  | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
 /-! ### `#pragma` -/
 

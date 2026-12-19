@@ -521,8 +521,9 @@ cutoff. A row is `failed` when the compiler actually diagnoses one of the
 limits listed here, which is the compiler unable to take the source, not
 the slice refusing it. Other bounds the compiler diagnoses are the
 slice's and stay rejections: `[bounds.params]`, for one, is the
-verified subset's limit of 22 parameters, whatever their types, on
-every function defined or used and every called function type (an
+verified subset's limit of 22 parameters of class INTEGER and eight of
+class SSE, counted apart, on every function defined or used and every
+called function type (an
 unused declaration is not checked; distinct from how the ABI assigns argument
 registers, and from C17 5.2.4.1's minimum parameter count)) or an unreadable source
 (`[cpp.file-not-found]`), whatever the exit status, and even when a rejection

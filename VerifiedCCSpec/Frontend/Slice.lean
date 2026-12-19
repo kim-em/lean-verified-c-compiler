@@ -368,7 +368,8 @@ floating type, a later step. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
-the frontend refuses. -/
+this intake refuses (it has no slice type), though the pinned frontend
+elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .float) q _ => if plainQuals q then some .float else none
   | .mk (.float .double) q _ => if plainQuals q then some .double else none
@@ -476,9 +477,9 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them, a
-stricter alignment and structure or union destinations outside its
-recognised forms, and `checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkBackCast` refuses some of them,
+structure or union destinations outside its recognised forms, and
+`checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1311,21 +1312,24 @@ classifies by syntax as a possible representation access (`C.ptrCast`):
 a spurious unsequenced conflict. The list is conservative, refusing
 defined forms too; subobject provenance (ledger decision 52) widens it.
 
-Also (#221, Codex round 17; decision 72): a conversion from a pointer
-to an object type other than `void` to a pointer to an integer or
-pointer type of a stricter alignment (`Ty.size`, which is the alignment
-of a scalar of the slice; a structure or union, or `void`, counts as 1,
-so a structure or union destination is never stricter, and a structure
-or union source ties with any one-byte destination: `(char *)sp` and
-`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the
-destination's alignment at the value, which the intake cannot show, so
-the check refuses whatever the value: for a pointer to `T` aligned for
-`T`, whose round trip through `unsigned char *` C17 6.3.2.3p7 defines, a
-conservative refusal (issue #361); for one not aligned for `T` (from a
-foreign caller) the conversion back is undefined in C17 (6.3.2.3p7) as
-in the model (docs/C-SEMANTICS.md, `c17-4`, *Known imprecisions*). A
-conversion from `void *` checks no alignment (`fromVoidPtr`; more
-defined than C17 for a misaligned value, `c17-4`). -/
+A conversion between two pointer types of the slice whose source pointee
+is not `void` and whose destination pointee is an integer or pointer type
+of a larger `Ty.size` (`(unsigned *)b` for an `unsigned char *b`; a
+structure or union source counted 1, so `(int *)` of a `struct S { long
+x; } *` too) is not refused here (since #755 PR 2; #221's round 17
+refused it by that size comparison): `C.Conv.ptrToPtr` checks the
+destination's alignment in every placement the memory permits
+(`Mem.Aligned`). A value aligned in all of them converts and one
+misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
+that some permitted placement misaligns has no step, though C17 defines
+the conversion in the placements that align it (an unrevealed `unsigned
+char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
+C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #433), a class the
+intake already admitted through a checked conversion from a source of
+equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
+*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
+`fromVoidPtr`) the loss comes only at a later operation that needs the
+destination's alignment, such as an `int` load. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
@@ -1333,14 +1337,6 @@ def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Re
       reject "slice.conv" loc
         s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
-  | .pointerToPointer, _ =>
-    match QualType.slice? e.ty, QualType.slice? dst with
-    | some (.ptr t), some (.ptr d) =>
-      if t != .void && t.size < d.size then
-        reject "slice.conv" loc
-          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
-      else ok
-    | _, _ => ok
   | _, _ => ok
 
 mutual
@@ -1534,31 +1530,57 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
-/-- The most arguments a call passes: six in the integer argument
-registers and up to sixteen more on the stack, in the caller's 128-byte
-outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
-A call of a variadic function, which can pass more than its type's
-parameters (or only them, C17 6.5.2.2p7), is bounded by this here
-(`checkVaArgs`, `Typed.callArity`), as a total count, though with the
-floats flag a floating fixed parameter would go in a vector register.
-`Bounds` bounds the parameters of the unit's definitions, of the
-declarations it uses and of its calls' function types by the same count
-(`Bounds.maxParams`), so a fixed-arity call passes at most this many
-too. -/
+/-- The most INTEGER-class arguments a call passes: six in the integer
+argument registers and up to sixteen more on the stack, in the caller's
+128-byte outgoing argument area (psABI §3.2.3; `Open.argWindow`,
+`Frame.outArea`). A call of a variadic function, which can pass more
+than its type's parameters (or only them, C17 6.5.2.2p7), is bounded by
+this here (`checkVaArgs`, `Typed.callArity`). Arguments are counted per
+register class (`intCount`, `sseCount`): a floating one (with the floats
+flag) goes in a vector register, at most `maxSseArgs` of them. `Bounds`
+bounds the parameters of the unit's definitions, of the declarations it
+uses and of its calls' function types by the same counts
+(`Bounds.maxParams`, `maxSseArgs`), so a fixed-arity call passes at most
+these many too. -/
 def maxCallArgs : Nat := 22
+
+/-- The most SSE-class (`float`, `double`) arguments a call passes, or
+parameters a function has: eight, all in `%xmm0`-`%xmm7` (psABI
+§3.2.3); none goes on the stack, which the slice does not compile. -/
+def maxSseArgs : Nat := 8
+
+/-- A parameter or argument type of class SSE (psABI §3.2.3): `float`
+or `double` (`QualType.flt?`); every other type of the slice is of
+class INTEGER. -/
+def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome
+
+/-- The number of types of `ts` counted against the INTEGER limit: those
+not of class SSE (`sseTy`). Every such type the slice admits is of class
+INTEGER; a type outside the slice (a `_Complex` one, say, which the ABI
+may pass in SSE registers) is counted here too, and has its own type
+refusal, so the class the count diagnostics name holds of every
+argument and parameter that passes the intake. -/
+def intCount (ts : List QualType) : Nat := (ts.filter (!sseTy ·)).length
+
+/-- The number of types of class SSE in `ts` (`sseTy`). -/
+def sseCount (ts : List QualType) : Nat := (ts.filter sseTy).length
 
 /-- The trailing arguments of a call through a variadic function type
 `fty` (those past its named parameters, `Slice.callType`): each has a
 scalar type of the slice after the default argument promotions (C17
-6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
-zero before a call, `Frame.alZero`), and not a structure or union
-(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
-all. -/
+6.5.2.2p7), not a floating type, whatever `floats` says, and not a
+structure or union (`C.VarAggs`); and the call passes, at the types of
+`callType`, at most `maxCallArgs` arguments of class INTEGER and
+`maxSseArgs` of class SSE (its named floating ones, with the floats
+flag). -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.variadic then
-    (if args.size ≤ maxCallArgs then ok else
+    (if intCount (callType fty args).params ≤ maxCallArgs then ok else
       reject "slice.call" loc
-        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}") ++
+        s!"a call of the variadic function '{name}' passes {intCount (callType fty args).params} arguments of class INTEGER; the slice passes at most {maxCallArgs}") ++
+    (if sseCount (callType fty args).params ≤ maxSseArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {sseCount (callType fty args).params} arguments of class SSE; the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
       (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
@@ -1614,13 +1636,14 @@ position, so `x` is evaluated once per element. GCC's documentation
 promises only that its side effects happen once; GCC can recompute a
 side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
-performs an initialiser's steps in the frontend's order (`Step.initStore`:
-the first pending step), each value evaluated at its store, so
-`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
-++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
-an order it permits for that list puts the increment between the two
-reads of `i`, giving the elements values the one evaluation of the
-written `i` cannot give them (found while writing PR #174). C17 itself
+makes an initialiser's writes in the frontend's order (`Step.initStore`:
+the first pending step) and evaluates its values in any order
+(`Step.initEarly`: C17 6.7.9p23 leaves them indeterminately sequenced;
+a value with the implicit conversion as if by assignment, `convAtWrite`, only as the head step),
+so `int a[3] = {[0 ... 1] = i, [2] = ++i}` with `int i` is treated as the expanded list `{i, i,
+++i}`: an execution evaluates the increment between the two reads of
+`i`, giving the elements values the one evaluation of the written `i`
+cannot give them (found while writing PR #174). C17 itself
 gives no order for the extension's two evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
@@ -1817,16 +1840,18 @@ refuses those, and two values a position made up by the frontend, offset
 0, shares are refused there too). An
 integer-to-pointer conversion takes the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
-evaluations of the values indeterminately sequenced, while the semantics
-evaluates them in list order (`Step.initStore`). In
+evaluations of the values indeterminately sequenced. In
 `int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
 with private `static int a[2], b[2];` and `b` placed just after `a`, the
 first value is the integer of `&b[1]`: list order gives `v[0]` no
 provenance (`b` is not yet exposed), so a later `*v[0]` is undefined,
 and evaluating the second value first gives it `b`'s, so `*v[0]` reads
-`b[1]`: the semantics would lose a defined execution. Refused,
-conservatively (a read or a call counts as possibly exposing), in layout
-order too; a value an override drops is not retained, so it does not count. -/
+`b[1]`. The refusal dates from when the semantics took only list order,
+which lost that defined execution; the semantics now has both
+(`Step.initEarly`, issue #688), and the refusal stays, conservatively,
+until it is lifted (#768). A read or a call counts as
+possibly exposing, in layout order too; a value an override drops is not
+retained, so it does not count. -/
 def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   let vs := steps.filterMap fun | .store _ v => some v | _ => none
   match vs.find? (Expr.anyNode fun | .conv .intToPointer .. => true | _ => false) with
@@ -1836,7 +1861,9 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
-follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
+follows for the writes (`Step.initStore`: the first pending step; the
+values' evaluations are in any order, `Step.initEarly`, a converted
+value only as the head step's). GCC 11 (`-O0`)
 can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
@@ -1876,7 +1903,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
   match intToPtrSiblingAt? steps.toList with
   | some pos => reject "slice.init-order" pos
-      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and such an initialiser is refused, conservatively"
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
@@ -2836,68 +2863,27 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
       reject "slice.type" loc "pointer arithmetic on a pointer to a structure or union outside the slice"
   | _ => ok
 
-/-- The alignment the intake gives a pointer conversion's source pointee:
-the larger of its kept `Quals.align` and its object alignment with the
-unit's table (`C.objAlign`), which defaults to 1 for an incomplete
-structure or union, an array of unknown length, `void` and the types
-without one there (enumerated types, `long double` and the complex types
-the frontend alone lays out), before the maximum with `Quals.align`; the
-message reports that estimate, not their alignment (conservative: `checkCompCast` refuses
-more; other checks refuse such pointers too). -/
-def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
-  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
-
-/-- The tag a diagnostic names for a structure or union type, or an array
-of them (`struct S`, `union <anonymous>`), if `t` is one. -/
-def compTag? (cs : Array Composite) (t : CType) : Option String :=
-  (CType.heldComp? t).bind fun c => (cs[c]?).map fun e =>
-    (if e.isUnion then "union " else "struct ") ++ e.tag.getD "<anonymous>"
-
-/-- A pointer-to-pointer conversion to a pointer to a structure or union,
-or to an array of them, from a pointer to an object type other than
-`void` whose alignment as `srcAlign` estimates it is less than the
-structure's or union's (its table entry; an incomplete entry contributes
-1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72, as `checkBackCast` does for the scalars). The
-check compares pointee type alignments only (the destination's
-`compAlign`, the source's `srcAlign`): it cannot show the value aligned
-for the stricter type, and `C.Conv.ptrToPtr` judges the value's
-alignment, so it refuses the conversion whatever the value. For a
-suitably aligned value (`(struct S *)(char *)sp` for an aligned `sp`),
-whose round trip C17 6.3.2.3p7 defines, the refusal is conservative
-(issue #361). A conversion
-from a source at least as aligned (`(struct base *)dp`), or from `void
-*`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
-passes this check; it may still be refused by `checkBackCast` (`(union
-u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
-provenance). The innermost element type is found by `CType.heldComp?`
-(`struct S`, `struct S [2][3]`). A function pointee has no object
-alignment (C17 6.2.8p1): such a conversion is refused elsewhere, not here. -/
-def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
-  | .conv .pointerToPointer e _ _ =>
-    match e.ty.ty, ty.ty with
-    | .pointer s, .pointer d =>
-      match CType.heldComp? d.ty with
-      | some c =>
-        let sa := srcAlign cs s
-        let da := (VerifiedCC.C.compAlign cs c).getD 1
-        let tags := match compTag? cs s.ty, compTag? cs d.ty with
-          | some a, some b => s!"; {a} to {b}"
-          | none, some b => s!"; to {b}"
-          | _, _ => ""
-        if s.ty != .void && !(s.ty matches .function _) && sa < da then
-          reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}{tags}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
-        else ok
-      | none => ok
-    | _, _ => ok
-  | _ => ok
+/- A conversion to a pointer to a structure or union of a stricter
+alignment than its source pointee's is not refused here (since #755 PR
+3; `Slice.checkCompCast`, decision 72, refused it whatever the value by
+comparing the pointee types' alignments): `C.Conv.ptrToPtr` checks the
+destination's alignment in every placement the memory permits. A value
+aligned in all of them converts and one misaligned in all of them is
+undefined, as in C17 (6.3.2.3p7); a value that some permitted placement
+misaligns has no step, where C17 defines the placements that align it
+(SemTestsR1 `direct_struct_unrevealed_ub`): less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue
+#433), a class already admitted through a checked conversion from a
+source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
+a member access checks only the member's alignment (`c17-4`), so that
+spelling is more defined. `checkBackCast`'s recognised forms still
+apply to such a destination (subobject provenance). -/
 
 mutual
-/-- The member accesses of an expression (`checkMember`), and its
-conversions to pointers to structures and unions (`checkCompCast`). -/
+/-- The composite-layout checks of an expression: its member accesses
+(`checkMember`) and its pointer arithmetic on structures and unions
+(`checkPtrComp`). -/
 def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node ty _ loc => compNode cs loc node ++ checkCompCast cs loc ty node
+  | .mk node _ _ loc => compNode cs loc node
 
 def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .member e c i => checkMember cs loc c i ++ compExpr cs e
@@ -3085,25 +3071,71 @@ def stmtListInits : List Stmt → List String
 end
 
 /-- An automatic object of a structure or union type, or of an array of
-them, is initialised at its declaration: an initialised structure or
-union is zeroed first (`C.Step.initS`), the choice this semantics makes
-for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
-bytes beyond its member stored), which a character-typed lvalue or a
-union's other members can read. An object never initialised would leave
-them indeterminate in this semantics: a character read of such a byte
-picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
-`register`-like object, whose character member read loads `.undef`
-(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
-other member, a `_Bool`) gives an indeterminate value whose use is
-undefined, where C has unspecified values (an explicit restriction of
-the step). Member
-stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
-the padding stays defined. -/
-def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
+them, declared without an initialiser (`.init x #[]`). Reaching the
+declaration either zeroes it (`C.Step.initAgg`, which the compiler
+takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
+6.7.9p10). On the second path, its bytes hold `.undef` until a store
+writes them or a scalar character lvalue load picks them
+(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+structure value, `C.Red.memberVal`, and a bit-field read take no pick).
+While a byte still holds `.undef`:
+* a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
+  member never stored: 6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5; padding
+  after a store: 6.2.6.1p6), except in a `register`-like object (`C.regLikeIn`, of the
+  enclosing object's block), whose character member read loads
+  `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
+  here;
+* a union's other member reads the bytes beyond the member stored that
+  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
+  unspecified; bytes an earlier store wrote keep their values): a
+  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
+  enumerated type has no load rule, `C.chunkOf`) or a pointer access
+  decodes them to `mixed`, a
+  one-byte `_Bool` one to `undef` (a character one picks,
+  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+  (`deepAll`), is refused here, and so is one for which the table lacks
+  a by-value entry (`deepAll` fails too; completeness is
+  `checkCompObj`'s);
+* a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
+  a character, `_Bool` or enumerated type) of a member any of whose
+  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
+  (arithmetic, a comparison, a branch, passing or returning it) is
+  undefined where C17 gives an unspecified value (a copy into an object of
+  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  for members as for scalars; an object pointer member's read gives
+  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  using an indeterminate value (*Not yet kept out*, *Using an
+  indeterminate value*), as for a pointer scalar.
+Stores to ordinary scalar members write only their member's bytes
+(`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
+initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
+is determinate after that zeroing. It can read as indeterminate again
+through a byte copy of a pointer's fragment into it, once the pointee
+dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
+from one of the list's own expressions, or a scalar store of an
+indeterminate value through a character view) brings them back
+(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+(`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
+bytes outside padding are the value's, and its padding bytes are chosen
+concrete bytes, which may differ from the value's (`C.PadStore`, C17
+6.2.6.1p6, 6.7.9p13). Padding is the enclosing object's (`C.PadAt`): a
+nested member's padding byte is padding only if every member covering
+it, at each level, covers it as padding (in a union, a byte that is
+padding in one member but another member's value byte is copied from
+the value). -/
+def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
+    (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
-  | some _ => if inits.contains v.name then ok else
-      reject "slice.init" v.loc
-        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+  | some c => if inits.contains v.name then ok else
+      let nm := if v.source.isEmpty then v.name else v.source
+      if !deepAll cs (fun d => !d.isUnion) c then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
+      else if C.regLikeIn fb v then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
+      else ok
   | none => ok
 
 /-- The structures and unions of a function definition: its objects'
@@ -3116,7 +3148,7 @@ def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := fal
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
-    b.locals.foldl (fun acc v => acc ++ checkCompInit inits f.name v) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
     compStmt cs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names

@@ -41,7 +41,7 @@ theorem goodK_seekIn {P : Program} {a : Act} {l : String} :
   | _, .loopWhile _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
   | _, .loopDo _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
   | _, .loopFor _ _ _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2
-  | _, .initRest _ _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2.2
+  | _, .initRest _ _ _ k, h | _, .initSlots _ _ _ k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h.2.2
   | _, .endSwitch k, h => by simp only [Cont.seekIn]; exact goodK_seekIn (k := k) h
   | _, .endBlock _ k, h => by
     simp only [Cont.seekIn]
@@ -268,6 +268,37 @@ theorem bfSubobject_subobject {T : Target} {cs : Array Composite} :
         obtain ⟨-, a, b, hb, -⟩ := h
         simp [ih _ _ hb]
 
+/-- A good store with a store rule (`InitStoreOK`), whose value may be
+evaluated out of list order (`Step.initEarly`): in the slice it is no
+bit-field store, and its value is a good expression. -/
+theorem GoodStepAt.storeOK (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty : QualType}
+    {path : Array SubobjectStep} {e : Ast.Expr} (hP : L.units[a.unit]? = some P)
+    (h : GoodStepAt fl P a B ty (.store path e)) (hok : InitStoreOK L.target (L.comps a.unit) ty path) :
+    Typed.expr (ctxOf P a) e fl = true ∧ scE B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+  rw [hU.target, comps_of_unit hP] at hok
+  rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
+  · exact (h.store hsub).2
+  · exfalso
+    have h₁ := h.1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hPc, bfSubobject_subobject hbf] at h₁ <;> cases h₁
+
+/-- The subobject of a good store has an access and is not volatile:
+the context `.init` of its value is good. -/
+theorem GoodStepAt.initCtx (hU : UnitsAt fl L) {P : Program} {a : Act} {B : List String} {ty sty : QualType}
+    {path : Array SubobjectStep} {e : Ast.Expr} {off : Nat} (hP : L.units[a.unit]? = some P)
+    (h : GoodStepAt fl P a B ty (.store path e))
+    (hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty)) :
+    (accessOf L.target sty).isSome = true ∧ sty.quals.volatile = false := by
+  rw [hU.target, comps_of_unit hP] at hsub
+  obtain ⟨hsl, -⟩ := h.store hsub
+  rw [hU.target]
+  rcases hsl with hsl | hsl
+  · exact ⟨(scalar_access hsl).2, (scalar_access hsl).1⟩
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
+    exact ⟨flt_access hk, (flt?_inv hk).2.2⟩
+
 /-- **Preservation.** -/
 theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hs : SInvAt fl L s) :
     SInvAt fl L s' := by
@@ -412,6 +443,70 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     simp only [Typed.initStep] at h₁
     rw [hT, hPc, bfSubobject_subobject hbf] at h₁
     cases h₁
+  -- The order of an initialiser list's values (issue #688).
+  | @initEarly b ty s₀ s₁ rest pre path e post k a stk m heq hok _ =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
+    have hrest : ∀ st ∈ pre ++ .store path e :: post, GoodStepAt fl P a B ty st := fun st h =>
+      hsteps st (heq ▸ h)
+    have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
+    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl hsl => ?_, hst, hb⟩, hk⟩
+    rcases List.mem_append.1 hsl with hsl | hsl
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+      exact hrest st (List.mem_append_left _ hst')
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+      exact hrest st (List.mem_append_right _ (List.mem_cons_of_mem _ hst'))
+  | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
+    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, GoodSlotAt fl P a B ty sl := fun sl h =>
+      hsl sl (heq ▸ h)
+    have hst : GoodStepAt fl P a B ty (.store path e) := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
+    obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk (hst.storeOK hU hP hok)
+    refine ⟨hm, hact, P, B, hP, h₁, h₂, .inr h₃, ⟨fun sl h => ?_, hst, hb⟩, hk⟩
+    rcases List.mem_append.1 h with h | h
+    · exact hrest sl (List.mem_append_left _ h)
+    · exact hrest sl (List.mem_append_right _ (List.mem_cons_of_mem _ h))
+  | initHoldV =>
+    obtain ⟨hm, hact, P, B, hP, -, -, -, ⟨hsl, hst, hb⟩, hk⟩ := hs
+    refine ⟨hm, hact, P, B, hP, goodS_null, .inl ⟨fun sl h => ?_, hb, hk⟩⟩
+    rcases List.mem_append.1 h with h | h
+    · exact hsl sl (List.mem_append_left _ h)
+    · rcases List.mem_cons.1 h with rfl | h
+      · exact hst
+      · exact hsl sl (List.mem_append_right _ h)
+  | initSlotsStep =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
+    refine ⟨hm, hact, P, B, hP, goodS_null, .inl ⟨fun st h => ?_, hb, fun sl h => hsl sl (List.mem_cons_of_mem _ h), hb, hk⟩⟩
+    rw [List.mem_singleton] at h
+    subst h
+    exact hsl _ (List.mem_cons_self ..)
+  | @initSlotsHeld b ty path e v fp rest k a stk m off sty hsub _ =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
+    have hst : GoodStepAt fl P a B ty (.store path e) := hsl _ (List.mem_cons_self ..)
+    exact ⟨hm, hact, P, B, hP, .val, rfl, .inr trivial, hst.initCtx hU hP hsub,
+      fun sl h => hsl sl (List.mem_cons_of_mem _ h), hb, hk⟩
+  | @initSlotsHeldBF b ty path e v fp rest k a stk m off bf hbf =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hbf
+    have h₁ := (show GoodStepAt fl P a B ty (.store path e) from hsl _ (List.mem_cons_self ..)).1
+    have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+    have hPc : (ctxOf P a).P = P := rfl
+    cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hPc, bfSubobject_subobject hbf] at h₁ <;> cases h₁
+  | @initSlotsSplit b ty path rest k a stk m off sty q n hsub _ hv =>
+    obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
+    obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
+    rw [hU.target, comps_of_unit hP] at hsub
+    have := (show GoodStepAt fl P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
+    rw [hv] at this; cases this
+  | initSlotsNil =>
+    obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
+    replace hk := goodK_of hk (by nostop)
+    exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk.2.2⟩
   | iteS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)
@@ -654,7 +749,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
     obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := _) (cur := []) (by simpa using hm₁)
     obtain ⟨hm₃, -⟩ := hm₂.pres (exposeClosure_pres hcl)
-    exact hm₃.recordEv _
+    exact (hm₃.recordEv _).recordRet
   | retOutUB => trivial
   | retOutShareUB => trivial
   | trap => trivial
@@ -732,7 +827,7 @@ def InitMemUpTo (L : Linked) (m : Mem) : Prop :=
 theorem InitMemUpTo.of_initMem {m : Mem} (h : InitMem L m) : InitMemUpTo L m := by
   have e : ({ m with constraints := [] } : Mem) = m := by
     have hc := h.constraints
-    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial⟩
+    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial, trivial⟩
   exact ⟨e ▸ h, h.placed⟩
 
 /-- A startup memory, up to recorded placement facts, satisfies the invariant. -/

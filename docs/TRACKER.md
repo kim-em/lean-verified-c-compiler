@@ -21,7 +21,7 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
-| `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
+| `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule without `also` that fits wins; unless it is marked `alone`, each `also` rule that fits adds its unblocker too, when it is not one already credited, so a diagnostic naming two restricted features with different unblockers needs both (the file's header gives the fields). Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/stale_prs.py` | flags each `prs` entry of `unblockers.toml` that is no longer an open PR (merged, closed, or unreadable through `gh pr view`); the tracker workflow runs it in a job of its own (`stale-prs`), which no publishing job needs, as a warning annotation that never stops the page from publishing |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
@@ -708,7 +708,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `bounds` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack, an implementation limit as the parameter bounds are; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a floating scalar as INTEGER, one of a type outside the slice, such as a structure, included), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` is refused by its type alone, apart from the counts, so 22 INTEGER arguments and a trailing `double` get `slice.type` and no `slice.call`; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -716,8 +716,8 @@ an enumerated type`) counts under each of their unblockers: a rule marked
 program's only blocker. These rules (field `type`) read only the types
 the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
 `slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
-text they also quote. A refusal that names its own cause (an alignment, a
-size, provenance, a volatile string destination; field `alone`) counts
+text they also quote. A refusal that names its own cause (subobject
+provenance, a volatile string destination; field `alone`) counts
 under its first match only. `long double _Complex` is
 `unsupported` alone, like `long double`; `complex` is `float _Complex`
 and `double _Complex`.
@@ -734,8 +734,10 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-is `bounds` only past its limits, so the demos print with, for
-example, `putchar`, `puts`, `fputs`, or `printf` with a literal format. A demo that needs a compiler
+is refused past the intake's limits or for an argument type outside the
+slice (`printf("%f", 1.25)`), so the demos print with, for example,
+`putchar`, `puts`, `fputs`, or `printf` with a literal format and
+arguments of the slice's types. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
@@ -757,10 +759,22 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`. A demo that compiles is replaced if its
+arguments, going to `bounds`; and `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
-converted back to a word pointer.
+converted back to a word pointer, and `words.c`, once the intake took
+that conversion (#755 PR 2), by `records.c`, a byte pointer converted
+back to a pointer to a structure of a stricter alignment
+(`Slice.checkCompCast`, removed by #755 PR 3).
+The intake's remaining limits, which no collected program reaches
+(`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
+a variadic call of more than 22 arguments the slice counts as INTEGER,
+every one but a floating scalar, or eight SSE ones; a pointer
+subtraction of an element of 2^63 bytes or more), are mapped to
+`unclassified` by their rules in `unblockers.toml` (a `bounds.size`
+diagnostic is an implementation-limit failure for the collector,
+`BUG_CODE` in `collect.py`, not a refusal).
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

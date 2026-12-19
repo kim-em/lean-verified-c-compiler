@@ -54,8 +54,14 @@ for d in os.listdir("/proc"):
   return 0
 }
 trap sweep EXIT
-pass() { passes=$((passes+1)); echo "PASS bench: $1"; }
-fail() { fails=$((fails+1)); echo "FAIL bench: $1"; }
+# The completion trailer tests/run.sh checks (#649): each result line adds
+# a byte to this file (from a subshell too), and the last line printed is
+# "bench: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
+results="$t/results.count"; : > "$results"
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS bench: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL bench: %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP bench: %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
@@ -1009,7 +1015,7 @@ if [ -x "$cc" ]; then
     && pass "codegen-baseline with lean-cc: a compiled row, a rejected row ([bounds.params]), a failed row (missing include), an overflowing bound rejected, an object past the size bound failed, exit 1" \
     || fail "codegen-baseline with lean-cc (rc=$rc): $(tail -n 3 "$rc_/err")"
 else
-  echo "SKIP bench: per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
+  skip "per-pass compile time and codegen-baseline with lean-cc (lean-cc not built)"
 fi
 
 # --- compare.py.
@@ -1667,7 +1673,7 @@ cp '$cb/tiny.o' \"\$o\"; echo \"{\\\"passes\\\": [{\\\"pass\\\": \\\"compileUnit
   command -v ar > /dev/null && fstubs="$fstubs archive"
 else
   fstubs=
-  echo "SKIP bench: codegen-baseline accepting stubs (no assembler)"
+  skip "codegen-baseline accepting stubs (no assembler)"
 fi
 for k in reject refusal overflow ovfcheck boolinit vis hidlib hidsys forcon warnincl; do
   rc=0; cbrun $k --seeds 0 --reps 2 --out "$cb/rej-$k.tsv" 2> /dev/null || rc=$?
@@ -2478,4 +2484,5 @@ mrc=0; (cd "$root" && CDPATH=. bench/micro/measure.sh --help > /dev/null 2>&1) |
 [ $mrc -eq 0 ] && pass "micro measure: the wrapper runs with CDPATH set" || fail "micro measure: CDPATH (rc=$mrc)"
 
 echo "bench: $passes passed, $fails failed"
+echo "bench: $(wc -c < "$results" | tr -d ' ') results"
 [ "$fails" -eq 0 ]

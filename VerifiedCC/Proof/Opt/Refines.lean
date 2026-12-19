@@ -10,21 +10,28 @@ import VerifiedCCSpec.Sem.Behaviour
 docs/design/OPT.md, section 2.1. `Opt.Refines MO T t S s` is
 `Sem.Refines T t S s` with every escape through undefined behaviour of
 the source a **genuine** one: the source reaches undefined behaviour by
-a step from a state that `MO` does not mark as a model-only failure (one
-the model has where the admitted source profile defines the behaviour).
+a step from a state that `MO` does not mark. `MO` is a predicate on
+states, consulted at the state a failing step leaves. The passes'
+marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), marks a
+`Cfg.lts` state `(c, log)` when `c` is not genuine (`Genuine gs c`):
+when no operand among those a successful step of its next instruction
+or terminator needs is in one of an exact list of undefined cases. A step into undefined behaviour from a marked state is a
+model-only failure: one the model has where the admitted source
+profile defines the behaviour, or an undefined case the list leaves out
+deliberately (`ftoi` out of range, say).
 An environment contract violation stays an escape, and a target fault
 stays permitted after a trace the source can produce, as in
 `Sem.Beh.Improves`.
 
 * `Opt.Refines.refines`: it implies `Sem.Refines`, the form the chain's
-  links take. (`Main/Compose.lean`'s link over the schedule is PR
-  1b-ii's; while the schedule is empty the composition uses
-  `Compile.middleAt_eq`.)
+  links take. (`Main/Compose.lean` links the chain over the schedule
+  through `run_refines`' `Sem.Refines` conjunct.)
 * `Opt.Refines.refl`: every program refines itself (an escape is not
   needed).
 * `Opt.Refines.trans`: two of them compose **under the premise**
-  `Opt.NoModelOnly S MO s` on the last source only, that no model-only
-  failure is reachable from it. The first link's genuine escape lands at
+  `Opt.NoModelOnly S MO s` on the last source only, that `s` is not an
+  undefined-behaviour state (`¬ S.ub s`) and no model-only failure is
+  reachable from it. The first link's genuine escape lands at
   a failure of the middle program, which the second link may match with
   the same failure of the source; the premise makes that one genuine.
   Through the schedule (`Opt.run_refines`) every composition's last

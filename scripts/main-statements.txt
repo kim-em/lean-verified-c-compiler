@@ -1,6 +1,7 @@
 # The statements of the milestone-3 main theorems
 # (VerifiedCCSpec/Correctness.lean: definitions `…Statement (compile :
-# Compiler) : Prop`, or of a premise too), one per line as "MODULE NAME".
+# Compiler) : Prop`, or of a premise too) and of the hardening guarantees
+# (VerifiedCCSpec/Hardening.lean, milestone 11), one per line as "MODULE NAME".
 # Read by scripts/statement-deps.sh, which tracks what each one depends
 # on (tests/statement-deps/), and by scripts/check-axioms.sh, which
 # cross-checks the lists: each one is proved (a theorem in
@@ -15,3 +16,4 @@ VerifiedCCSpec.Correctness VerifiedCC.Main.RefinesStatement
 VerifiedCCSpec.Correctness VerifiedCC.Main.NoStuckStatement
 VerifiedCCSpec.Correctness VerifiedCC.Main.SafeStatement
 VerifiedCCSpec.Correctness VerifiedCC.Main.TotalWTStatement
+VerifiedCCSpec.Hardening VerifiedCC.Main.StackFrontierStatement

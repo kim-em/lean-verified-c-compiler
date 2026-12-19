@@ -52,10 +52,10 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F10 | Signed zeros | exact, as in IEEE 754. No folding or rewrite may change the sign of a zero |
 | F11 | Memory | a new chunk, `Chunk.flt f` with `f` a format (`.f32` or `.f64`). Its bytes are the little-endian bit pattern, so they are the same bytes as an unsigned integer of its width |
 | F12 | ABI events | a new `AbiVal.sse w v` constructor, so C events carry the register class, which the source's types give; the machine label has none, and the relation reads each value where a value of its class goes. SSE arguments are read from `%xmm0`–`%xmm7`, or, once those are used up, from their stack slots (section 8), and SSE results from `%xmm0` (by the lifting when this was written; since decision 50's PR C2c by the boundary relation, `Abi.AbiMatch`, where the classifier places them; for a call in, the stack slots are read inside the inbound window below `top`) |
-| F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
+| F13 | Classifier | the trusted boundary (`Abi.AbiMatch`) uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`); emission computes its own placement (`Frame.intArgs`, `sseArgs`, `argSrcs`, `stackArgs`, `stackParams`), and the emission proof relates the two (`Target/AbiClassify.lean`), so an ABI extension changes both. When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | planned (S2b2b): parameters at most 6 INTEGER in registers plus up to 16 on the stack and 8 SSE, counted per bank; a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack, and at most 8 SSE arguments, all in registers, with no SSE argument on the stack. Shipped: a call passes at most 22 arguments, all INTEGER, the seventh on the stack (the outgoing area, since call-stack-args; only a variadic call passes more than its parameters). The intake and emission count 22 parameters in total, the seventh on the stack (since stack parameters, #755; section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); incoming INTEGER stack parameters are compiled since #755, and SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs`, `Typed.callArity`, emission's `callArgsOk`; only a variadic call passes more than its parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected; every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -140,11 +140,13 @@ When the pins move (lane R is doing the first repin now):
 `.double`, maps to binary32 or binary64 (`Target.floatFormat`). Sizes
 and alignments come from `Target.floatLayout`, never recomputed (4/4 and
 8/8). The compiler's intake refuses uses of `long double` values, not
-its layout (`sizeof`, a union member). In the C
-semantics its values follow its target format (`fltFmt`): none on the
-default target, where the frontend rejects them (x87 extended), and
-binary64's on `x86_64_linux_ldbl64`, none for AArch64's binary128,
-which the frontend accepts; the ABI excludes it on every target
+its layout (`sizeof`, a union member). The pinned frontend has `long double` values on every target
+(`Target.floatSupported`: binary64, AArch64's binary128, and the x87
+extended format on the default target, so a literal such as `1.0L`
+reaches the AST). The compiler's C semantics has a narrower domain:
+its values follow its target format (`C.fltFmt`), none on the default
+target (x87 extended) and none for binary128, binary64's on
+`x86_64_linux_ldbl64`; the ABI excludes it on every target
 (`abiFmt`).
 
 **Values (F2).** `C.Val` gets two constructors:
@@ -690,15 +692,20 @@ a `float` of the same width travel in different registers.
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
-`CallLayout.al` only when `sig.variadic` is true. The core clears `%al`
-before every call (`xor %eax, %eax`, decision 50's PR C2b), which is a
-valid bound only for a call that passes no vector argument. So
+`CallLayout.al` only when `sig.variadic` is true. The core sets `%al`
+before every call to the number of its SSE arguments (`Frame.alSet`,
+since S2b2b; decision 50's PR C2b cleared it), an exact and so valid
+bound for a prototyped call, but unprototyped calls are not admitted. So
 `Slice`'s existing rejection of unprototyped function types ("the
 slice needs prototypes") is kept for every function type, float-free
 ones and K&R definitions included. Admitting unprototyped calls belongs
-with the varargs slice, whose pending work is computing `%al` from the
-SSE count of the actual arguments, an exact and therefore valid upper
-bound.
+with the varargs slice. Computing `%al` from the SSE count of the
+actual arguments, an exact and therefore valid upper bound, is done:
+emission sets it on every call (`alSet`, since S2b2b). What stays pending
+is the compiler's intake and lowering of unprototyped calls; the C
+semantics already has them (`C.CallStep.internal` through `ArgsOK` and
+`BindParams`, which apply the default argument promotions and the
+exceptions of C17 6.5.2.2p6 for a K&R definition, C-SEMANTICS.md).
 
 **The lifting** (`Target/X64/Open.lean`, trusted), as planned and built
 by floats PR 2. Decision 50's PR C2c removed it again: the target has no
@@ -746,10 +753,14 @@ where the classifier does (docs/design/ABI-MATCH.md):
   return, so existing scripts keep their meaning. The exact syntax is
   checked in implementation. `Link.lean`, `ImageCheck` and the driver are trusted, so this
   is part of the TRUSTED lifting commit.
-  The compiler's intake (`Bounds`'s `[bounds.params]`) and the
-  interface construction use the same predicate (imported, not
-  restated), so a signature the intake admits always has a boundary
-  step. **So do emission's checks.** `Backend/X64/Emit.lean` caps, by
+  As planned, the compiler's intake (`Bounds`'s `[bounds.params]`) and
+  the interface construction were to share one predicate. As built
+  there are separate conditions: the intake's per-bank `Bounds`, the
+  checked link's per-bank gates on a foreign callee's fixed parameters
+  (`LinkError.arity`, `ImageCheck.sseProblems`), and the open boundary's
+  `Abi.AbiMatch`; a used foreign prototype with seven fixed INTEGER
+  parameters passes the intake and fails the link. **Emission's checks
+  are a fourth.** `Backend/X64/Emit.lean` caps, by
   the total count against `argRegs.length` (six), the parameters of
   every defined function and of every declaration (`unitChecks`), and
   the arguments of every call (`callArgsOk`) at six when this was
@@ -774,17 +785,22 @@ where the classifier does (docs/design/ABI-MATCH.md):
   (`callArgsOk`) keeps the stack: at most 6 + 16 INTEGER arguments, the
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
-  The call check is the same predicate at the intake's two call gates,
-  `Slice.checkVaArgs` and `Typed.callArity`, which today count 22
-  arguments in total; `Typed.callArity` checks the count, and the
-  trailing argument types are checked by the type checks
-  (`Slice.checkVaArgs` for a variadic call's trailing arguments), which
-  stay. The proof that the checks pass on every admitted unit,
-  `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`), is updated with
-  them: its premises become the intake's per-bank predicate for
-  signatures and the call bound for calls, instead of `Bounds`'s total
-  count of 22; `Emit.total` takes its conclusion as a premise, and
-  `Proof/Emit/EmitChecks.lean` extracts facts from it. Three tests pin it: 6 `long`
+  The intake's two call gates share the per-class upper bounds, 22
+  INTEGER and 8 SSE arguments (`Slice.intCount`, `Slice.sseCount`;
+  landed in S2b2b), and differ otherwise: `Typed.callArity` also checks
+  the named-argument minimum (a call passes at least the prototype's
+  parameters, C17 6.5.2.2p2), `Slice.checkVaArgs` also refuses a
+  trailing argument whose type, after the default argument promotions
+  the frontend has already applied (a `float` is passed as `double`,
+  C17 6.5.2.2p7), is outside the slice's trailing types, and the
+  named arguments' types are checked against the prototype by
+  `Typed.argList` (C17 6.5.2.2p7). The proof that the checks pass on every admitted unit is
+  `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`, with the floats
+  flag off, from the flags-off facts of `sigOf?`), whose result
+  `Emit.total` takes as its `unitChecks` premise (`Proof/Emit/EmitChecks.lean`
+  extracts the per-check facts from a successful emission); its premises
+  are the intake's per-bank predicate for signatures and the call bound
+  for calls, instead of `Bounds`'s total count of 22. Three cases pin it: 6 `long`
   and 8 `double` parameters, called in both directions; an internal
   (`static`) definition with 22 INTEGER parameters and one `double` (23
   in all), called from the same unit, which the signature check admits
@@ -798,11 +814,25 @@ where the classifier does (docs/design/ABI-MATCH.md):
   the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
-  total count is killed by them.
+  total count is killed by them. These end-to-end tests need floating
+  signatures through the intake, so they land with S3 (floats switched
+  on): S2b2b, which builds with the floats flag off, pins the per-bank
+  counts by the intake's unit tests (`bounds_params_per_class`,
+  `variadic_per_class`, `typed_callArity_per_class`), emission's
+  (`declF`, `fltFunUnit`) and the `f16-*` mutants. S3 owes the test
+  named here: `abi/s3-22int-double`, the internal definition with 22
+  INTEGER parameters and one `double`, plus the foreign variadic call.
+  S3 also owes the update of Theorem 1's docstring in
+  `VerifiedCCSpec/Correctness.lean` ("at most 22 parameters per defined
+  function, used declaration and called function type", accurate while
+  every admitted parameter is INTEGER) to the per-class limit, 22
+  INTEGER and eight SSE.
 
-These are new cases plus one changed parameter type, so the
-statement-deps goldens change. The commit is marked TRUSTED and explains
-this.
+The statement-deps goldens change through `Bounds.tooMany`,
+`Slice.checkVaArgs` and `Typed.callArity` (their per-class counts,
+`Slice.intCount`, `Slice.sseCount`, `Slice.sseTy`); no `AbiVal` or
+`AbiSlot` parameter type changes. The commit is marked TRUSTED and
+explains this.
 
 **Status (floats PR 2, the ABI at the target).** Landed (and, but for
 `AbiVal.sse` and the TRUST.md premises, removed from the target by
@@ -827,7 +857,8 @@ interim rules narrowed to `long double`, which has no ABI value
 (`noAbiTy`): `FltCallOut`'s first case, `CallStep.external`'s and
 `Step.retOutUB`'s result premises and `ArgsReadable`. `Step.callInFltUB`
 and `ParamsLaidOut` are gone: on the default target a `long double`
-parameter has no size, so they never applied. `long double` is excluded
+parameter has a layout (16 bytes, C17 6.5.3.4p2) but no ABI value (no
+`abiFmt`), so the boundary excludes it and they never applied. `long double` is excluded
 by type, not format (`abiFmt`, shared with the target's `abiSlot`): on
 `x86_64_linux_ldbl64` it has a layout and GCC passes it as SSE, but its
 ABI transfer is deliberately unsupported, so a callback with such a
@@ -925,16 +956,15 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then the emitter sets `%al` to 0 before every call
-  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  Since S2b2b the emitter sets `%al` before every call to the number of
+  its SSE arguments (`Frame.alSet`: `xor eax, eax` for none), an exact
+  and so valid bound (psABI 3.5.7, `AlOk`). The shipped slice's calls of
   variadic functions pass integer and pointer arguments only (floating
   types are refused, `Slice.checkFunType`, and trailing floating
   arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
   floats flag the intake admits a variadic call with a floating named
-  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
-  calls needs `%al` to be an upper bound, at most 8, on the vector
-  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
-  `AlOk`; the exact count is one such bound).
+  argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
+  counts that named SSE argument.
   Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
@@ -986,25 +1016,25 @@ Not yet:
   intake refuses both;
 - `lower` of floating expressions (floats PR 3b): see the status of
   floats PR 3b-1 below;
-- selection (step 6). `Select.funcFltFree` is part of `FuncExtra`, which
-  the pipeline decides after linearisation. It requires no floating
-  operation, and no floating type in a signature, parameter, block
-  parameter, edge argument or returned value. A temporary of a floating
-  type that only moves between memory and temporaries is allowed, since
-  it selects at its width. Lowered code passes the check
-  (`LinChecks.lin_fltFree`).
+- the intake of floating programs (S3b): selection itself is done
+  (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
+  floating operations, floating types where the ABI passes them, and
+  floating block parameters and edge arguments out of the selected code; S3a drops it and proves `Select.correct` for
+  floating code (section 16, the S3a note), and `FuncExtra` has no
+  floating condition.
   Floating temporaries get the register numbers 5 modulo 6
   (`Select.tempId`). The other temporaries and the scratch registers
   keep their numbers. The argument registers' numbers double, which
   grows `spillAll`'s area only when an argument register has the
   highest number. The pipeline runs the register allocator
   (`Regalloc.unit`) before emission, and it renames the registers.
-  Emission refuses a floating signature, because it passes everything
-  in the INTEGER registers. `unitChecks` checks defined functions and
-  declarations, and, since S2b2a, a call's floating argument or result
-  (`callArgsOk`), until S2b2b; `Mx.Func.Ok` no longer refuses one
-  (its `sigNoFlt` is gone). Emission's totality with the flag belongs to this
-  step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
+  Since S2b2b emission passes a floating parameter, argument or
+  result in the SSE registers ("As built: the ABI at emission" below);
+  `unitChecks` counts defined functions' and declarations' parameters
+  per class (`regsFit`) and bounds a call's arguments per class
+  (`callArgsOk`); `Mx.Func.Ok` no longer refuses one (its `sigNoFlt`
+  is gone). Emission's totality with the flag is S3's (section 11),
+  with the `sigOf?` changes; as built: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
   used only by `Proof/Emit/TotalSource.lean`) take the typing without
   the flag, and `CallGood` asks for `sigOf?` without it, as emission's
   float-free signatures do (`sigOf?_fltFree`);
@@ -1519,20 +1549,26 @@ gives `CallReadyAt` or a handoff, a match and its invariant, with no
 target step; and
 `rel_progress` a related pair whose target is not final (3b-2h4 and the
 assembly's parts A, B and C). Still open: the step-by-step run
-listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
-register bank. It counts parameters of any type against 22 in a
+listed above. `Frontend.Bounds` counts the parameters per register
+bank since S2b2b: at most 22 INTEGER (since #755) and eight SSE ones in a
 definition, a declaration that is used, or a call's type
-(`Bounds.tooMany`, since #755), so seven `double` parameters pass the
-count, and 23 `double` parameters, which no bank passes, are refused by
-it. A definition with seven `double` parameters that passes the count
-is refused today by the intake's type check (`Slice.checkTy`,
-`slice.type`), which the shipped pipeline's `lower` runs (it takes no
-flag). It lowers through the separate `lowerAt true`. If the pipeline
-called `lowerAt true` with nothing else changed, the next gate,
-`checkLowered`, would refuse it first, since it runs `Frontend.Typed.check`
-at the flag off; only a floating CFG that reached `checkLinearised`
-would be refused there (the selection's `ShapeExtra`, whose `FuncExtra`
-includes `Select.funcFltFree`). The pin flip must move all three.
+(`Bounds.tooMany`), so seven `double` parameters pass the count and a
+ninth is refused. A definition with seven `double` parameters that
+passes the count is refused until S3 by the intake's type check
+(`Slice.checkTy`, `slice.type`), which the shipped pipeline's `lower`
+runs (it takes no flag). It lowers through the separate `lowerAt true`.
+If the pipeline called `lowerAt true` with nothing else changed, the
+next gate, `checkLowered`, would refuse it first, since it runs
+`Frontend.Typed.check` at the flag off. Until S3a a CFG with a floating
+operation, or with a floating type in a signature, parameter, block
+parameter, edge argument or returned value (such as this definition's),
+that reached `checkLinearised` was refused there too (the selection's
+`ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`; a
+floating load and store was allowed). S3a drops that condition, so of
+the compiler pipeline's three gates the pin flip (S3b) has two left to
+move; the driver's `sourceCheck` and the statements (`Main.Intake`,
+`TotalWTStatement`) move with them, all through the two shared pins
+(section 16, the S3a note).
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -1667,10 +1703,9 @@ NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
 in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
 semantics has no value, so the tile's soundness never needs it to run
 (`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
-through `exprTile` and `selInstr_flat`); `Select.correct` still takes
-`ShapeExtra`, whose `funcFltFree` rules out every function with a
-floating operation, and lifting it (S3) has to carry the rules through
-that simulation. Each floating operation's table signature has a baseline
+through `exprTile` and `selInstr_flat`), and since S3a `Select.correct`
+carries them through the simulation: `ShapeExtra` no longer rules out
+floating code. Each floating operation's table signature has a baseline
 rule (`Rules/Baseline.lean`). Since S2b2a there are no refused
 signatures: S2b2a adds fixed signatures for a call's floating result
 and a floating return (a call's argument types are not part of its
@@ -1690,8 +1725,8 @@ unchanged: floating values spill to the same 8-byte slots, which need no
 and every SSE instruction emitted has register operands only, so no SSE
 memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
 only within one instruction's sequence, never across instructions or
-calls. The pipeline's `funcFltFree` keeps the floating instructions out
-of the selected code until S3, which drops it.
+calls. Until S3a the pipeline's `funcFltFree` kept the floating
+instructions out of the selected code; S3a drops it.
 
 **As built: emission (#692, S2a).** Each floating instruction has a
 sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
@@ -1737,6 +1772,52 @@ the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.
+
+**As built: the ABI at emission (#692, S2b2b).** Each argument and
+parameter is classified by its class flag (`Mx.Arg.flt`,
+`Mx.Func.pflt`), and the banks are counted apart (`Frame.argSrcs`,
+`intArgs`, `sseArgs`): an INTEGER one with `g` INTEGER ones before it
+(zero-based) is in register `g` of `rdi` … `r9` when `g < 6`, and
+otherwise in stack eightbyte `k = g - 6`, at `8 * k` above the argument
+area's start; an SSE one with `s` SSE ones before it is in `%xmm{s}`,
+never on the stack. The sequences:
+- prologue: each parameter with a register (`paramSrcs`) moves from it
+  into `rax` (`movq %xmm{s}, %rax` for an SSE one, `Frame.srcMove`), is
+  zero-extended from its width and stored to its home (`paramMove`);
+  then each INTEGER parameter past the sixth (`Frame.stackParams`,
+  indexed by INTEGER position) is loaded at its own width from its
+  eightbyte `k` at entry `rsp + 8 + 8 k` into its home (`stackParamMove`);
+- call: the stack arguments and the INTEGER register arguments as
+  before (both over `intArgs`), then (for an indirect call, after the
+  target into `r10`) each SSE argument loaded into `rax` and moved by
+  `movq` into its `%xmm` register (`sseMoves`), then `%al` set to the
+  number of SSE arguments (`alSet`: `xor eax, eax` for none, else
+  `mov rax, n % 256`), then `call`; an SSE result is moved from `%xmm0` to
+  `rax` (`callRet`) before the usual zero-extension and store;
+- return: the value is loaded into `rax` and, for a function of SSE
+  result class (`Mx.Func.rflt`), also moved into `%xmm0` (`retLd`), so
+  `rax` and `%xmm0` both hold it.
+No vector register is callee-saved and the emission scratch
+`%xmm13`–`%xmm15` is never an argument register, so the SSE moves sit
+between the INTEGER moves and the call with nothing in between that
+writes `%xmm0`–`%xmm7` (the argument moves keep the vector registers
+already filled, and `alSet` keeps them all, `ZKeep`, the new
+`RegEffect.zmms`; the return sequence above writes `%xmm0`). Emission's
+checks are per class: a defined function or declaration has at most 22
+INTEGER parameters (six in registers, up to 16 on the stack) and eight
+SSE ones, all in registers (`regsFit`), a call at most 22 INTEGER and
+eight SSE arguments, and an SSE argument or result is of 32 or 64 bits
+(`sseWidthOk`, `callArgsOk`): the scalar SSE values of the ABI relation
+(`Abi.abiTy`) have no other width, so such a call has no ABI placement,
+and selection never makes one; a direct call of a function the unit
+declares but does not define has the declaration's widths and classes
+(`callDeclared`; a direct call of a function the unit defines is checked
+against the definition by `Mx.argsFit`, and goes wrong, `callBad`, when
+it does not fit). The intake bounds the same counts (`Bounds.tooMany`,
+`Slice.checkVaArgs`, `Typed.callArity`, over `Slice.sseTy`), so a
+floating signature it admits passes emission's checks. The pipeline
+still lowers with the flag off, so no compiled program has a floating
+signature until S3.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -1847,18 +1928,19 @@ excludes.
 | truncating conversions agree where defined | `Proof/Emit` | `Theory/ToIntBasic.lean`: `C.Double.cvtt32_of_toInt32?`, `cvtt64_of_toInt64?`, and the `Single` ones (exist) |
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
-| f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission share one argument classification (pending: intake and emission count 22 parameters in total since #755, and a call passes up to 22 INTEGER arguments, the seventh on the stack, since call-stack-args; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/TotalUnit.lean`, `Proof/Emit/EmitChecks.lean` | two checks over that classification (section 8): the per-bank predicate (6 INTEGER in registers plus 16 on the stack, 8 SSE) shared by `Bounds` and emission's `unitChecks` for signatures (planned as `AbiSig.fitsSig`, distinct from the foreign boundary's count-based checks, `ImageCheck.ForeignFn`'s counts with `ForeignFn.arity`/`LinkError.arity` and `ImageCheck.sseProblems`; when this was written it was planned as the register predicate `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures), and `callArgsOk`'s call bound (6 + 16 INTEGER, 8 SSE in registers) for calls; `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) re-proved from both premises, its conclusion still `Emit.total`'s premise |
+| f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 value reaches its home zero-extended. From an SSE register: by `movd` (the 32-bit `movOut`, which zero-extends) after an SSE operation, or by `movq` followed by `mov eax, eax` (a parameter or call result); on the GPR paths, by the 32-bit operation itself (`fneg`'s `xor` at 32 bits, `fnegCore`) or by `zext` (a same-format conversion); then a 64-bit GPR store, whatever the scratch register held. Existing guards: `Proof/Emit/Tests.lean`'s `mixUnit` checks the printed `movq %xmm0, %rax; movl %eax, %eax` and store of one kept `float` call result, and `CallInTests`' `mixed_sse_payloads` checks the decoding of an entry snapshot (no prologue run, no spill read). The stored-value spill test (section 12) is pending |
+| intake, interface, boundary and emission share one argument classification (landed in S2b2b: intake and emission count per bank, 22 INTEGER parameters and arguments, the seventh and later on the stack, and 8 SSE ones in registers; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/TotalUnit.lean` | the compiler's caps (6 INTEGER in registers plus 16 on the stack, 8 SSE, all in registers) are two checks on two inputs: `Bounds.tooMany` on the C `QualType`s (`Slice.intCount`, `Slice.sseCount`), and emission's `regsFit` on an Mx signature's class flags (`pflt`) and `callArgsOk` on a call's `Mx.Arg.flt`. `Abi.AbiMatch` is no cap: it applies the classifier to the ABI values, whose placement domain is wider (it describes a ninth SSE argument on the stack, `Abi.ArgsAt`, which emission never makes); within the caps, emission's placement agrees with it (`AbiClassify`). When this was written a shared `AbiSig.fitsSig` was planned; decision 50's PR C2c removed the target's signatures. That lowering's output passes emission's checks is proved with the floats flag off (`unitChecks_of_lower`, from the flags-off facts of `sigOf?`); the flag-on discharge is S3's |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
-| the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, pending; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| the main theorems | statements change, as of S2b2b, through the per-class counts of `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` (`Slice.intCount`, `Slice.sseCount`), not `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them (proved with floats off; the flag-on totality is S3's) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 
 **Differential testing** (`tests/difftest`; PLAN.md, *Testing* 1). This
 needs the driver to compile floats (today it checks the intake at
-`false`, and emission refuses floating signatures), `gen_slice.py`
+`false` until S3 switches floats on; emission accepts
+floating signatures since S2b2b), `gen_slice.py`
 features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
 - **Program shapes:** float and double locals, globals with
   initialisers, parameters, results and structure members (the intake
@@ -2026,9 +2108,15 @@ features `+float` and `+double`, and a bump of `GENERATOR_VERSION`.
 driver to compile floats). `gen_abi.py`
 gains `float`/`double` parameters and results, and float callbacks.
 - **Signatures:** INTEGER and SSE arguments are interleaved in random
-  order, up to 6 + 8 once the intake, emission and the checked link
-  count per bank (up to 6 in total until then). All-SSE signatures
-  with exactly 8 SSE arguments are included then. When stack arguments arrive, 9 or more SSE arguments,
+  order. A foreign callee's fixed parameters are at most 6 INTEGER and
+  8 SSE (the checked link counts fixed parameters per bank); a call's
+  actual arguments, its variadic ones included, are at most 22 INTEGER
+  and 8 SSE (`callArgsOk` counts all of them), so a foreign variadic
+  call such as `int g(double, ...)` with 22 trailing `int`s is in range
+  and kept (the 23-argument case above); between the units' functions
+  the parameters too are up to 22 + 8 (the intake and emission count
+  per bank since S2b2b, INTEGER ones past the sixth on the stack). All-SSE signatures with exactly 8 SSE arguments are
+  included. When SSE stack arguments arrive, 9 or more SSE arguments,
   and an exhausted SSE bank with INTEGER registers left.
 - **`abi_clobber` and `probe.c`:**
   - put garbage in bits 32–127 (`float`) or 64–127 (`double`) of every
@@ -2037,10 +2125,13 @@ gains `float`/`double` parameters and results, and float callbacks.
   - return `float` results with garbage above bit 31 of `%xmm0`. This
     catches a caller that consumes those bits. It cannot detect an
     internal spill that keeps them (`movq` where `movd` belongs) when
-    every later use reads 32 bits, so the f32 vreg invariant is tested
-    separately (checked in implementation): an emission test compiles
+    every later use reads 32 bits, so the f32 vreg invariant is to be
+    tested separately (pending, not yet written): an emission test compiles
     units with more live `float` values than free registers and checks
-    that every binary32 spill is section 9's `movd` and 64-bit store;
+    that every binary32 spill stores a zero-extended value (section 9's
+    `movd`, or `movq` then `mov eax, eax` for a value from its SSE
+    argument or result register) by a 64-bit store; this is apart from
+    the existing incoming-payload test (`CallInTests`' `mixed_sse_payloads`);
   - set the MXCSR status flags before calls, to show that nothing
     depends on them;
   - check with `stmxcsr` around each call that the compiled code
@@ -2521,7 +2612,46 @@ it to be closed.
    selection of the floating operations (section 9, "As built"); S2a is
    emission of the floating instructions, the unsigned 64-bit sequences
    included (section 9, "As built: emission"); S2b is the floating ABI at
-   calls, returns and parameters; S3 drops `funcFltFree`.
+   calls, returns and parameters; S3 switches floats on, in two PRs
+   (the S3a note below).
+
+   **As built (2026-12-19): S3 is split into S3a and S3b.** S3a drops
+   `Select.funcFltFree` from `FuncExtra` (so from `ShapeExtra.check`,
+   which `checkLinearised` runs) and proves `Select.correct` for
+   floating code: the simulation passes floating parameters, call
+   arguments and results and returned values as SSE values
+   (`Cfg.FVal.abi`, `Mx.abiOf`; `Proof/Select/Entry.lean`, `Args.lean`,
+   `Terms.lean`, `Correct.lean`), and floating block parameters and edge
+   arguments as any temporary. The intake is unchanged: the pipeline
+   still runs `lower` at the flag off and `checkLowered` at the flag
+   off, so no lowered program has floating code yet. The flag-off facts
+   stay: the lowering's invariant (`exprFltFree` and `instrFltFree` in
+   `Proof.Lower.SlotsLt` and `IOk`), and the signature facts emission's
+   totality uses (`sigFltFree` through `Proof.Lower.sigOf?_fltFree`, in
+   `Proof/Emit/TotalUnit.lean` and `TotalSource.lean`). SSA
+   construction still leaves floating temporaries unrenamed
+   (`Compile/Ssa.lean`); renaming them is a later change. S3b flips the
+   pins. They are the two shared definitions `Slice.check := checkAt
+   false` and `Typed.check := checkAt false` (docs/TRUST.md, *The floats
+   slice's flag*), which every place the flag-off intake is decided or
+   stated reads:
+   - the compiler: `lower` (`Slice.check`, through `sourceRejections`,
+     and `Typed.check`) and `checkLowered` (`Frontend.Typed.check`);
+   - the driver: `Compile.sourceCheck`, which `Driver/Frontend.lean` runs
+     before the compiler (`sourceRejections`, so `Slice.check`, then
+     `Typed.check`);
+   - the statements: `Main.Intake` (`Slice.InSlice ∧ Frontend.Typed ∧ …`)
+     and `TotalWTStatement` (`WellTyped ∧ Slice.InSlice`), in
+     `VerifiedCCSpec/Correctness.lean`, so a floating unit is outside
+     both totality statements and the refinement ones until the pins
+     move. The two definitions are in every statement's closure (the
+     statement-deps goldens change), and docs/TRUST.md's account of the
+     flag changes with them;
+   - emission's totality at the flag (`sigOf?`, `CallGood`), the ABI
+     tests (`abi/s3-22int-double`, a foreign variadic
+     `int v(double, ...)` call with 22 INTEGER arguments) and
+     `Correctness.lean`'s docstring on the bounds (22 INTEGER and 8
+     SSE).
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

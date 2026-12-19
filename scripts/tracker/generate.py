@@ -1555,7 +1555,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                'the verified C compiler. <code>lean-cc</code> has only verified compilation: a program '
                'outside what its verified pipeline covers (its <em>intake</em>) is refused, with the '
                'reasons below, each grouped under its kind: the planned work that removes it, a '
-               'refusal by design, or <em>unclassified</em> when the reason is not known.</p>')
+               'refusal by design, or <em>unclassified</em> when the reason is not known or is an '
+               'intake limit with no unblocker of its own.</p>')
     out.append(f'<p class="is-center"><span class="tag is-large bg-success">{n_ok} compile</span> '
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +

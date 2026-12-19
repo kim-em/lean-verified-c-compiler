@@ -32,11 +32,12 @@ at 4096:
   `unannounced_envBad`: under it, the return without the announcement is
   a contract violation of the environment (`envWrong`), not undefined
   behaviour of the units;
-* target: `announce_target`: the same operations are a listed operation
-  sequence of the target's environment (`Open.Ops`) over the loaded bytes
-  `7, 0, 0, 0` outside the read-only data, recording the allocation and
-  leaving every byte as it was: the real execution, with these operations
-  as its trace, is a target behaviour.
+* target: `announce_target`, a test of the target's memory-operation
+  relation: the same operations are a listed operation sequence of the
+  target's environment (`Open.Ops`) over the loaded bytes `7, 0, 0, 0`
+  outside the read-only data, recording the allocation and leaving every
+  byte as it was. It is not a target return step: those facts hold of a
+  machine state with no pending return as well.
 -/
 
 namespace VerifiedCC.Target.ForeignStaticTests
@@ -187,7 +188,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [] 0, .callIn 0x10 [] [] 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -218,12 +219,12 @@ theorem unannounced_envBad (m : Mem) :
       ∀ s', Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
   refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
-  · simp [ContractOK, getFrame, getSpec, announceOps]
+  · simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf]
   · cases h with
-    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
+    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps, Mem.histView, histViewOf] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
-    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf] at hc
 
 /-! ### The target side -/
 
