@@ -37,7 +37,7 @@ sources*):
 | Intel SDM | Vol. 1, order number 253665-093US, and Vol. 2 (combined), 325383-093US (September 2026); Vol. 1's *Control-flow Enforcement Technology* chapter and Vol. 2's `ENDBR64`, `CALL`, `RET`, `JMP` | what IBT tracks and what a shadow stack checks (section 3, CET) |
 | DWARF 5 | as recorded | line programs, location lists, expressions, compilation units (D1b2, D1b3, D2) |
 | DWARF 4 | DWARF Debugging Information Format, Version 4 (June 10, 2010) | `.debug_loc` location lists, for `-gdwarf-4` (D2e1) |
-| GCC manual | 11.5, *Instrumentation Options*, *Debugging Options*, *x86 Options*, *Common Predefined Macros*; and 14.2 for `__FILE_NAME__` (added in GCC 12) | the options' meaning and the macros they define, compared with the host gcc 11.5 (and gcc 14.2 for `__FILE_NAME__`) as black boxes |
+| GCC manual | 11.5, *Instrumentation Options*, *Debugging Options*, *x86 Options*, *Common Predefined Macros*, *Object Size Checking*; and 14.2 for `__FILE_NAME__` and `__builtin_dynamic_object_size` (both added in GCC 12) | the options' meaning and the macros they define, compared with the host gcc 11.5 (and gcc 14.2 for those two) as black boxes |
 | GNU binutils | 2.41 (`as` and `ld` manuals: `-mx86-used-note`, `-z ibt`, `-z shstk`, `-z cet-report`) | how the assembler writes the property note and how the linker merges it |
 | glibc | 2.34 (the host's), its manual's *Source Fortification* and the headers `features.h`, `sys/cdefs.h`, `bits/stdio2.h`, `bits/string_fortified.h` | when fortification is active and what each wrapper checks (F2a–F2c, F3) |
 | Linux kernel | `Documentation/arch/x86/shstk.rst` as of Linux 6.12 (the build hosts' kernel) | how user shadow stacks are enabled and reported (C2b) |
@@ -299,14 +299,14 @@ metadata that premise does not cover.
     `add`, `call` and `ret` have the 64-bit operation size, while the
     probe may have any operand width (emission's reads a byte). The
     probe's form is exact: its memory operand is exactly `[rsp]` (base
-    `%rsp`, no index, displacement 0, no segment), its only access is that
-    read, so it cannot fault elsewhere first. A direct or register `call`
-    makes no access before its push at `%rsp - 8`, so the push is the
+    `%rsp`, no index, displacement 0, no segment), its only data-memory
+    access is that read, so once fetched it cannot fault elsewhere first.
+    A direct or register `call` makes no data-memory access before its push at `%rsp - 8`, so the push is the
     access that reaches the guard; a `call` through memory could fault on
     its operand first and is excluded. Proved: every code
     section `emit` produces from an assignment that keeps values out of
-    `%rsp` is `StackProbed` (with a value homed in `%rsp`, `emit`
-    succeeds and emits a `mov rsp, …`), and so every code section
+    `%rsp` is `StackProbed` (with a used value homed in `%rsp`,
+    `emit` can succeed and emit a `mov rsp, …`), and so every code section
     `compileObj` produces, whose assignment is `place`'s.
   - *The guarantee, trusted:* `StackFrontier`, over the target semantics,
     for a placed and runnable image with the stack premises
@@ -323,7 +323,8 @@ metadata that premise does not cover.
     compiled code never moves `%rsp` below the guard without faulting in
     it. Proved: `StackProbed` code satisfies `StackFrontier` (with a
     proof that the register classifier `StackProbed` uses agrees with
-    Kraken's semantics), hence so does all emitted code. It makes no claim
+    Kraken's semantics), hence so does every code section `compileObj`
+    produces, and every one `emit` produces under the placement premise. It makes no claim
     about accesses below the guard that do not move `%rsp`: the source
     simulation establishes that covered accesses are valid (an access
     through an invalid pointer is undefined, C17 6.5.3.2p4).
@@ -335,7 +336,10 @@ metadata that premise does not cover.
     `+0x28` are mapped, readable and outside every region the simulation
     relates, and the span is reserved in the premises every environment
     operation goes through: the common memory-operation premise
-    (`EnvMem`, which `Scribble`, `envStep` and termination use), the
+    (`EnvMem`, which `envStep`, the returns of calls out and termination
+    use, and which is an unlisted change (`Scribble`), the listed
+    operations (`Ops`) and a second `Scribble`; the reservation covers
+    all three), the
     allocation premise (`Open.footprint` and the source side's
     allocation announcements, which may not announce the span), and the
     machine data `extRet` and `callIn` supply (which keep `%fs`). No
@@ -394,12 +398,17 @@ metadata that premise does not cover.
     emission synthesizes, starts with `endbr64`. The predicate quantifies
     over the emitted transfers, not over a list of label kinds. Data labels are
     not code targets and need none (`int x; int *p = &x;` is an address
-    constant, C17 6.6p9, of a data object). A reference to a function
-    the unit does not define is classified foreign: the obligation that
-    the resolved address starts with `endbr64` is the linked program's,
-    including a canonical PLT entry or other linker-generated stub that
-    an indirect call may land at (`-z ibtplt`), not only the defining
-    object's; a linked claim is made only with that evidence;
+    constant, C17 6.6p9, of a data object). `IbtOk` is object-local.
+    The linked obligation is over the resolved destination of each
+    reference, not over the input definition: the resolved address
+    starts with `endbr64`, whether it is a function the unit does not
+    define, a prevailing foreign definition of a name the unit defines
+    weakly (the GNU weak-definition resolution docs/C-SEMANTICS.md
+    already models for direct calls), or a canonical PLT entry or other
+    linker-generated stub an indirect call may land at (`-z ibtplt`).
+    That obligation is the linked program's, not only the defining
+    object's, and a linked claim is made only with that evidence (the
+    linked fixtures include the weak case);
   - `ShstkOk`, over covered entries and activations: a legal entry is a
     call by our code of one of our functions, or a call in (`callIn`) at
     the entry of one of our functions (an entry elsewhere is outside the
@@ -433,10 +442,14 @@ metadata that premise does not cover.
 - **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12, Q13; a sketch, section 5).
   The design facts so far:
   - today's `Red.objectSize` answers "unknown" for modes 0 and 1, so
-    the capacity comparisons pass; arithmetic guards that do not use
-    the size (`__fread_chk`'s overflow check of `size * nmemb`) and
-    the level-2 format checks (`%n` in a writable format) do not
-    depend on it. A known-size rule is a TRUSTED change of the C
+    the capacity comparisons pass; the level-2 format checks (`%n` in
+    a writable format) do not depend on it, and an arithmetic guard
+    that does not use the size (`__fread_chk`'s overflow check of
+    `size * nmemb`) applies only where the wrapper reaches the checked
+    entry point: under the pinned headers an unknown size routes
+    `fread`'s wrapper to plain `fread` (GCC 11.5 at `-O2
+    -D_FORTIFY_SOURCE=2` calls `fread` for an unbounded pointer
+    parameter, and `__fread_chk` for a known local buffer). A known-size rule is a TRUSTED change of the C
     semantics;
   - the existing `Contract.chk` overapproximates the checking
     functions (a late abort after work, `ChkLate`, even on a call C17
@@ -453,9 +466,13 @@ metadata that premise does not cover.
     format's mapping (it asks the loader, `_dl_readonly_area`, and may
     fall back to `/proc/self/maps`), not on `Image.perms`, so the
     admitted domain is restricted: a `%n` through a string-literal
-    format in our `.rodata`, under the run-time premise that glibc
-    classifies it read-only; any other `%n` format at level 2 gets a
-    contract that allows the abort, a case on Q12's list;
+    format in our `.rodata` is admitted under the run-time premise that
+    glibc classifies it read-only; any other format containing `%n` at
+    level 2 (a named `static const` array, which may also be read-only,
+    or a writable one) is refused at admission unless the design note
+    gives it a contract carrying glibc's classification as a stated
+    premise, so no format glibc accepts gets a contract that allows the
+    abort; a `%n` glibc does abort on is a case on Q12's list;
   - the main theorems cover only programs with `C.Linked.WF`, whose
     `noInlineOnly` excludes live inline-only bodies, and the inline
     resolution model asks a used inline-only body's external definition
@@ -488,17 +505,17 @@ metadata that premise does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca` | S2a, S2b (dynamic allocations probed, with their exhaustion proof); P4 (the protector for functions with dynamic allocations) | semantics in progress; compiler slice not started |
+| milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after that slice) | semantics in progress; compiler slice not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet) | D1b1–D1b3, and everything in D2 that needs a line or a compilation unit | not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
 | lean-verified-asm: debug-section emission on the printed path (section 8) | D2e1 | not requested |
 | lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__` (with `#line` names), `__FILE_NAME__` and `__BASE_FILE__`, each from R3's input spelling | R3 | not requested |
 | lean-c-frontend: statement positions for statements without an expression | D1b4 | not requested |
-| lean-c-frontend: each declaration's physical origin and system-header status (section 8) | R2b | not requested |
+| lean-c-frontend: each declaration's physical origin path (section 8) | R2b | not requested |
 | function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) | in review |
 | milestone 12's SQLite build through `lean-cc` | R4 | not started |
 
@@ -550,7 +567,10 @@ design note before its first PR*.
 - **S1b2. TRUSTED: the guarantee; the dated exception ends.** Needs S1b1.
   `StackFrontier` (section 3, with its domain) in `VerifiedCCSpec`, with
   its statement about the compiler; adjacency in the model's directives
-  bound to adjacency of the placed instructions (`ObjSection.Models`);
+  bound to adjacency of the placed instructions (`ObjSection.Models`,
+  with the placement and runnable hypotheses, `PlacedAt` and
+  `ORunnable`, as in `grow_fault`, to identify the instruction fetched
+  after the step);
   the proof for `compileObj`. Tests: a state at the top of the address
   space outside the domain; a `call` from `%rsp = stackLo` faulting on
   its push; a fitting frame ending exactly at `stackLo`. docs/TRUST.md
@@ -560,7 +580,8 @@ design note before its first PR*.
   PR when S1b2 merges. The flag stays recorded and changes no code
   (every frame is probed).
 - **S2a. Dynamic allocations, the code.** Part of milestone 9's VLA and
-  `alloca` slice; not TRUSTED. Its allocation sequence probes every page,
+  `alloca` compiler slice (its allocation sequence), after their C
+  semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
   arithmetic, exact-page boundaries, an allocation that does not fit
   reaching the witnessed guard fault, and restoration on the scope exits
@@ -607,8 +628,8 @@ and mixed units (section 2).
   epilogue compares the slot with `%fs:0x28` before its restores,
   addressing the slot by the same large-offset forms as the other frame
   accesses (no signed-32-bit assumption), and on a match falls through.
-  Proofs: `Emit.correct` with the slot invariant of section 3, and
-  `Emit.total`, for the matching path.
+  Proofs: `Emit.correct` with the slot invariant of section 3, for the
+  matching path; `Emit.total` for the whole emitted function.
 - **P2b2. The failure block.** Needs P2b1. The mismatch branch in the
   backend's own form (`lea`, `cmov`, `jmp r11`) to a failure block placed
   in the function after its trampolines. Its `lea`'s RIP-relative
@@ -623,13 +644,21 @@ and mixed units (section 2).
   C1a and C1b, whichever lands first. The failure block calls
   `__stack_chk_fail` from inside the intact frame, with `%rsp` where the
   body keeps it (16-byte aligned for calls), as GCC does: the frame, the
-  canary slot and the return-address slot are not released or written,
-  so the CFI rows of the body apply and a debugger stopped in the helper
-  recovers the protected function's caller (checked in the `unwind`
-  area), `ShstkOk`'s slot rule holds, and no `%rsp` adjustment is made,
-  so the block is `StackProbed` (tested with the protector, stack-clash
-  protection and SHSTK together). At an exact fit the call's push faults
-  in the guard, which is the finite stack's ordinary outcome.
+  canary slot and the return-address slot are not released or written
+  by our code. The failure call is a call out, so a protected function
+  reserves the outgoing argument area (`outAreaOf` counts it, as
+  `callsOut` does an IR call): otherwise, in a protected leaf (under
+  `-fstack-protector-all`) with no area, the pending call's
+  `envBound` window would cover the canary and the return address
+  (tested on a protected leaf). Where the function has CFI rows
+  (`cfiFits`, section 2), the body's rows apply in the block, and a
+  debugger stopped in the helper recovers the protected function's
+  caller (checked in the `unwind` area); `ShstkOk`'s slot rule holds;
+  and no `%rsp` adjustment is made, so the block is `StackProbed`
+  (checked in the model here; the end-to-end fixture with the
+  protector, stack-clash protection and SHSTK together belongs to the
+  last of P3, S1b2 and C2b to merge). At an exact fit the call's push
+  faults in the guard, which is the finite stack's ordinary outcome.
 - **P2b3. The failure-edge theorem.** Needs P2b2. Section 3's three
   statements: arrival and the outcome under the progress premise, from a
   well-formed activation at the mismatch edge; and the edge-specific
@@ -658,11 +687,14 @@ and mixed units (section 2).
   abort status, run with ordinary stack headroom (the library's own path
   needs more than the call's entry); a corpus with protection on giving
   the same output as without.
-- **P4. Dynamic allocations under the protector.** Needs P3 and
-  milestone 9's VLA and `alloca` slice. Functions with a VLA or `alloca`
-  join the `-strong` set, with the slot, invariant and failure-edge
-  proofs over dynamic frames. Until P4, a unit with a dynamic allocation
-  compiled with a protector option is refused.
+- **P4. TRUSTED: dynamic allocations under the protector.** Needs P3
+  and milestone 9's VLA and `alloca` slice. Functions with a VLA or
+  `alloca` join the `-strong` set, with the slot, invariant and
+  failure-edge proofs over dynamic frames (which can merge first as an
+  untrusted PR); the admission change, lifting the refusal of a unit
+  with a dynamic allocation under a protector option, is TRUSTED (the
+  intake and replay boundary of section 3). Until P4, such a unit is
+  refused.
 
 ### C: control-flow protection
 
@@ -739,7 +771,7 @@ sketched:
 | F0 | known object sizes for `__builtin_object_size` and `__builtin_dynamic_object_size`, keeping the operand unevaluated | TRUSTED | nothing (Q8) |
 | F1 | the object-size builtins through the intake (milestone 4's builtins slice) | TRUSTED | F0 |
 | F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
-| F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction and the provider premise | TRUSTED | F2a (Q12) |
+| F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction (section 3: other `%n` formats refused, not given an abort-permitting contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
 | F3 | activation (Q9's predefined macros, recorded and replayed) and the end-to-end matrix tests | TRUSTED | F2c (Q9) |
 | F4 | level 3, or level 3 documented as giving level 2 | TRUSTED on Q13 (a) | F3 (Q13) |
@@ -768,9 +800,10 @@ sketched:
   presumed name, the largest valid `#line` operand (2147483647), and a
   sequence with no instructions.
 - **D1b3. TRUSTED: `-g` in the driver, records and replay.** Needs D1b2.
-  PLAN.md gives line tables to milestone 14; D1b1–D1b4 implement that
-  deliverable on its behalf and are gated by its exit criterion (the
-  Meson `-g` build), and the work below depends on them. Levels and
+  PLAN.md gives line tables to milestone 14, which owns the deliverable;
+  D1b1–D1b4 implement it on its behalf, D1b3 (the slice that accepts
+  `-g`) carries its exit criterion (the Meson `-g` build), and the work
+  below depends on them. Levels and
   versions are independent settings, as GCC 11.5 has them (determined
   against it and documented): the level from `-g0`, `-g1`, `-g2`, `-g`,
   `-ggdb` (the last wins; `-g0` turns debug information off; `-g1` is
@@ -784,13 +817,19 @@ sketched:
   directory without touching other names (with `as` 2.41, `.file 0` sets
   `.debug_line`'s directory 0 but not the CU's `DW_AT_comp_dir`, and a
   `--debug-prefix-map` rule for the directory also remaps a `.file` name
-  under it), so D1b3 sets `.file 0` and passes `as` the single rule
+  under it), so D1b3 passes `as` the single rule
   `--debug-prefix-map=<working directory>=<its mapped spelling>`, a
-  recorded spelling that need not exist on the host, and refuses, with a
-  stated reason, only a map under which some mapped file name still
-  starts with the physical working directory (where that rule would map
-  it twice). Tested with a destination absent from the host, in the
-  two-root and the `-S` fixtures, and with the refused case. Under `-S`, the `.s` carries the
+  recorded spelling that need not exist on the host, and, under DWARF 5
+  only, also sets `.file 0` (with `as` 2.41 a `.file 0` makes the line
+  table and the compilation unit version 5 even under `--gdwarf-4`, so
+  DWARF 4 and older omit it and take the directory from the rule
+  alone). It refuses, with a stated reason, a map under which some
+  mapped file name still starts with the physical working directory
+  (where that rule would map it twice), and a working directory
+  containing `=` (which `as` splits the rule at). Tested with a
+  destination absent from the host, in the two-root and the `-S`
+  fixtures, with both sections' versions asserted under each
+  `-gdwarf-N`, and with the refused cases. Under `-S`, the `.s` carries the
   mapped names and directory it can carry; the DWARF version is an
   assembler option, and docs/DRIVER.md names the assembler invocation
   that reproduces `-c`'s object from the `.s`. The debug settings are
@@ -848,7 +887,9 @@ sketched:
   `__TIMESTAMP__` is the modification time, in local time, of the file
   that contains its expansion, so the mtimes of the sources and headers
   that expand it and the time zone are inputs: a test fixes them, with
-  an included header that expands the macro, and compares; the
+  an included header that expands the macro, giving the header and the
+  primary source different mtimes and asserting the header's, and
+  compares; the
   identical-inputs rule in docs/DRIVER.md lists them. Without
   `SOURCE_DATE_EPOCH`, `__DATE__` and `__TIME__` are the wall clock and
   no output that uses them is claimed reproducible. Expected differences
@@ -876,7 +917,7 @@ sketched:
 | S1a, P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA slice |
+| S2a | milestone 9's VLA semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice) |
 | S2b | S2a, S1b2 |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1 |
@@ -926,9 +967,9 @@ exception).
 | `-fcf-protection=none` | accepted, changes nothing | C1c: turns IBT off, last wins; C2b: also SHSTK |
 | `-fcf-protection=check` | refused | refused (GCC's link-time consistency check under LTO, which has no meaning here) |
 | `-mshstk` | refused | refused (`__SHSTK__` and the builtins are not supported) |
-| `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf`, `-g0` | refused (`-g0` accepted) | D1b3: levels and versions as independent settings |
-| `-gdwarf-N` | refused | D1b3: the versions the host `as` writes on the printed path |
-| `-g3` | refused | refused (no macro information) |
+| `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings |
+| `-gdwarf-N` | parsed, as above (it raises the level where GCC's does) | D1b3: the versions the host `as` writes on the printed path |
+| `-g3` | parsed, as above | C code generation refused (no macro information) |
 | `-fdebug-prefix-map=` | accepted, maps nothing | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on, a wrapper's object-size nodes are refused at intake | F3; until a wrapper's F2c lands it stays refused under any macro setting |
@@ -984,7 +1025,9 @@ close while one fails or while a ruling it depends on is pending:
   P4 too.
 - **CET:** C1c, C2a and C2b merged, every mode's bits checked on the
   assembled objects, for units with and without code.
-- **`_FORTIFY_SOURCE`:** F3 merged, and F4 or Q13's ruling; every
+- **`_FORTIFY_SOURCE`:** F3 merged, Q13 ruled and F4 merged in the
+  form the ruling selects (level 3 implemented, or documented as giving
+  level 2 with its diagnostic); every
   checked entry of F2a's matrix with its check shown present and
   exercised; zero fallbacks (Testing item 7): a wrapper outside the
   matrix, or a case Q12 does not admit, is an explicit refusal. The
@@ -995,7 +1038,9 @@ close while one fails or while a ruling it depends on is pending:
   (or, if milestone 8 has no inliner by then, a scope ruling); Testing
   item 5 with zero wrong values, an availability target per corpus
   (pending Q11) and zero validator rejections (Testing item 7); every
-  claimed format read back. The design note states the exact criteria.
+  claimed format read back; the location validator's time and peak
+  memory measured per pass, within PLAN.md's compile-time target. The
+  design note states the exact criteria.
 - **Reproducibility:** R1 to R4 merged, the `repro` area passing in
   CI, with the time inputs of R1 (the epoch, the mtimes of every file
   that expands `__TIMESTAMP__` and the time zone) fixed or normalised on
@@ -1039,8 +1084,11 @@ scheduled; the repin is that PR's predecessor (section 5,
   `__BASE_FILE__` the primary input), keeping the presumed location.
   Needed by R3.
 - **lean-c-frontend, declaration origins:** each declaration's physical
-  origin and system-header status in the interface the sidecar records.
-  Needed by R2b.
+  origin (the path of its expansion-site file) in the interface the
+  sidecar records. The pin's `DeclLoc.provenance` already carries the
+  system-header status and a digest of that file, which R2b consumes,
+  but not its path, so two physical headers with identical bytes and
+  one presumed name are not told apart. Needed by R2b.
 - **lean-c-frontend, statement positions:** positions for statements
   without an expression. Needed by D1b4.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
@@ -1110,9 +1158,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   size where the object is known (F0), which changes the results of
   admitted programs from "unknown" to GCC's where GCC folds; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
-  capacity comparisons never fire (arithmetic guards such as
-  `__fread_chk`'s overflow check and the level-2 format checks still
-  apply), documented.
+  capacity comparisons never fire (the level-2 format checks still
+  apply; a wrapper that routes an unknown size to the unchecked
+  function, as `fread`'s does, loses its arithmetic guard too),
+  documented.
   Recommendation: (a), since PLAN.md names fortify as working "through
   the object-size builtins".
 - **Q9 (Kim): the predefined macros of an optimisation level.** glibc
