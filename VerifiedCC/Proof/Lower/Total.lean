@@ -162,7 +162,7 @@ theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
   split
   · rename_i heq
     simp only [QualType.ty] at heq; subst heq
-    simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
+    simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
   · rfl
 
 theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
