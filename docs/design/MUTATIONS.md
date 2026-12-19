@@ -7218,8 +7218,9 @@ a read of a fragment of a pointer to an unrevealed block reveals it at
 either of two addresses with the same low byte. `cs-symaddr-some` is
 killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
 `cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
-be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
-holds after the reveal at 68, not at 324). `cs-symaddr-onedef-inside`
+be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (which applies
+`CImplementsFrom` through its every-outcome invariant premise; the
+invariant holds after the reveal at 68, not at 324, `o_inv_not_every`). `cs-symaddr-onedef-inside`
 asks the one-definition clause only of the outcomes, so that operations
 with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `cs-admits-none` makes

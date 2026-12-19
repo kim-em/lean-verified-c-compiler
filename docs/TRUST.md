@@ -1025,13 +1025,19 @@ are written to be read.
     `Step.callIn` starts one when its entry premises hold; its entry
     checks and their precedence are `Step.callIn`'s and
     `EnvViolation`'s);
-  - the specification sees memory as a contract's precondition does
-    (`Mem.envView`): the whole source memory but the definitions
-    external calls bound (`extDefs`), private blocks included,
-    until the shared projection of memory-aware contracts (#237)
-    replaces it for both (the response checks, `Contract.allowed`,
-    receive no `Mem` argument, though they may see a `retOut`'s
-    snapshot in the trace);
+  - the specification sees memory as the shared view
+    (`Mem.sharedView`, #237, #239): the live blocks shared with the
+    environment and their bytes, by address, with no private block,
+    of the waiting memory before the entry's operations (`CallEntry.mem`)
+    and of the waiting memory the matching `retOut` reaches (`post`).
+    It is the view the response checks (`Contract.allowed`,
+    `EnvSpec.topLevel`) receive; an external precondition
+    (`Contract.pre`) also receives it, but taken after the call shares
+    its arguments' blocks, with the arguments presented with their
+    provenance (`Mem.argView`), where a specification has the ABI
+    arguments of the `callIn`. Facts about private storage are the
+    invariant `Inv`'s, over the raw memory. A past `retOut`'s snapshot
+    in the trace can still show bytes that were private (#699);
   - the configurations are any waiting ones whose top frame is no
     internal one (`CallerStack`), whose memory is well formed (`MInv`:
     blocks below `next`, live blocks not dead, a consistent placement;

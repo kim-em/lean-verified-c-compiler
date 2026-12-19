@@ -11243,10 +11243,21 @@ are about the open semantics `openLTS` in an environment `E`.
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
-  invocation's trace up to them. Memory is seen as a contract's
-  precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, receive no `Mem` argument,
-  though they may see a `retOut`'s snapshot in the trace).
+  invocation's trace up to them. Memory is the shared view
+  (`Mem.sharedView`, *The shared view*; #239): the live blocks shared
+  with the environment and their bytes, by address, as the response
+  checks (`Contract.allowed`, `EnvSpec.topLevel`) see it, of the waiting
+  memory before the entry's operations and of the waiting memory the
+  matching `retOut` reaches. The two interfaces differ otherwise: an
+  external precondition (`Contract.pre`) receives the arguments as unit
+  values with their provenance (`Mem.argView`) and the view after the
+  call shares their blocks, while a specification receives the ABI
+  arguments of the `callIn`. A specification sees no private block;
+  facts about private storage (a private `static` the function reads)
+  are `CImplementsFrom`'s invariant, over the raw memory. One exception
+  remains until #699: a past `retOut`'s snapshot in the trace covers the
+  target's whole data memory, so a predicate that reads one can see
+  bytes that were private then.
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the
