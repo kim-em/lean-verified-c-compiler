@@ -715,8 +715,8 @@ an enumerated type`) counts under each of their unblockers: a rule marked
 program's only blocker. These rules (field `type`) read only the types
 the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
 `slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
-text they also quote. A refusal that names its own cause (an alignment, a
-size, provenance, a volatile string destination; field `alone`) counts
+text they also quote. A refusal that names its own cause (an alignment,
+provenance, a volatile string destination; field `alone`) counts
 under its first match only. `long double _Complex` is
 `unsupported` alone, like `long double`; `complex` is `float _Complex`
 and `double _Complex`.
@@ -759,7 +759,10 @@ demo, compiles), its one refusal left, a call of more than 22
 arguments, going to `bounds`. A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
-converted back to a word pointer.
+converted back to a word pointer, and `words.c`, once the intake took
+that conversion (#755 PR 2), by `records.c`, a byte pointer converted
+back to a pointer to a structure of a stricter alignment
+(`Slice.checkCompCast`).
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

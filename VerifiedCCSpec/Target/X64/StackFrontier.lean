@@ -15,7 +15,7 @@ The stack premise is the modelled stack `[stackLo, top)` with the guard
 state).
 
 `StackFrontier I s ctl h` is the guarantee at one running state of the
-open process (docs/design/HARDENING.md, section 3, in plan PR #758): every step from it to
+open process (docs/design/HARDENING.md, section 3): every step from it to
 a running state leaves `%rsp` at or above `stackLo`, or in the guard at
 an instruction of our code that has a step and every step of which is
 the permitted guard fault (`Open.Step.guard`: a refused access whose

@@ -103,9 +103,13 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, .free a :: ops => heapAfter (unrecord a h) ops
   | h, _ :: ops => heapAfter h ops
 
-/-- The bytes `[lo, sp)`: the free stack below the bound `sp`, the
-environment's while it has control in today's semantics (as
-`Target.Open.Scribble`'s `[stackLo, bound)`). -/
+/-- The bytes `[lo, sp)`: the geometric free stack below the bound `sp`,
+the environment's while it has control in today's semantics. With the
+same bottom and bound it contains `Target.Open.FreeStack`, which also
+leaves out the live recorded allocations; where the target's bound is
+larger (a pending call out's argument window, `Open.envBound`), the
+emission proof covers the difference (`Proof.Emit.EnvMirror`,
+`envMirror_below`). -/
 @[simp] def below (lo sp a : Nat) : Prop := lo ≤ a ∧ a < sp
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
