@@ -77,12 +77,28 @@ theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Arr
       fty args = true)
     (hd : fs.toList.find? (·.symbol == f) = some d) : Slice.CallDefOK d fty args := by
   simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
-  rcases h with h | h
+  rcases h with h | ⟨-, h⟩
   · exact .inl h
   · right
     split at h
     · exact ⟨_, ‹_›, h⟩
     · cases h
+
+/-- A direct call of `d` that is not through a prototype of a function
+declared with one: its type is compatible with `d`'s (`C.funCompat`), and
+without a prototype has no parameters. -/
+theorem Slice.unprotoCall_compat {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {l₂ : SrcPos} {d : FunctionDecl}
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+      fty args = true)
+    (hd : fs.toList.find? (·.symbol == f) = some d) (hn : ¬ (d.type.prototyped = true ∧ fty.prototyped = true)) :
+    (fty.prototyped = true ∨ fty.params = []) ∧ C.funCompat d.type fty = true := by
+  simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | ⟨⟨⟨hp, hc⟩, -⟩⟩
+  · exact absurd h hn
+  · refine ⟨?_, hc⟩
+    simpa [Bool.or_eq_true, List.isEmpty_iff] using hp
 end
 
 

@@ -218,7 +218,8 @@ no read-modify-write is in progress in `e₁` (`C.RExpr.rmwOpen`, so the
 call may start); C's catch-up evaluates no operand the lowered code evaluates after the
 call); the call's type lowers to
 `sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
-destination has (`DstTy`); and the expression
+destination has (`DstTy`); a direct callee is the one its source
+expression names (`CalleeOf`); and the expression
 suspended at the call matches the code after the instruction. At the
 flag `fl` of the lowering (`AbiTyRAt fl`, `sigOf?` at `fl`). -/
 def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
@@ -235,7 +236,7 @@ def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us 
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
     Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
     Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig ∧
-    DstTy dst sig.ret ∧
+    DstTy dst sig.ret ∧ CalleeOf X.E fn f ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'

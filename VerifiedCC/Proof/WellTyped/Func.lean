@@ -242,7 +242,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hft := funType_parts (funType_of_checkFunction hcf)
   unfold Slice.checkFunction at hcf
   simp only [rej_append, isEmpty_append, hb] at hcf
-  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨hknr, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
+  obtain ⟨⟨⟨⟨-, -⟩, -⟩, hinl⟩, ⟨⟨⟨⟨⟨hknr, hunp⟩, hps⟩, hls⟩, hst⟩, -⟩⟩ := hcf
   have hknr := ite_not_ok hknr
   have hinl := ite_not_ok hinl
   rw [← Array.foldl_toList] at hps hls
@@ -286,22 +286,48 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
         have := (hok v hv).2.2.1
         cases h : C.objSize Target.x86_64_linux p.composites v.type.ty <;> simp_all
       ret := by
-        have := hft.2
+        have := hft
         simp only [Typed.sliceSig, Bool.and_eq_true, Bool.or_eq_true] at this
         exact this.2 }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
     List.mem_append_left _ (List.mem_flatMap.2 ⟨f, hf, by simp [hb, hx]⟩)
   have hpar := hFW.params
-  obtain ⟨hlen, hcompat⟩ := hpar.1 hft.1
-  have herase : ∀ pa ∈ b.params.toList, pa.incoming.ty.erase = pa.var.type.ty.erase := fun pa h => by
-    have := (hpar.2 pa h).2; rw [hknr] at this; exact this.1
-  have hsig := hft.2
+  have hsig := hft
   simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true] at hsig
-  have hmap := params_slice b.params.toList f.type.params (by simpa using hlen) hcompat herase
-    (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1) hsig.1
+  -- The type the definition is entered at (`Slice.defType`): its own,
+  -- or, without a prototype, its parameters' declared types.
+  have hdef : b.params.toList.map (fun pa => Slice.QualType.slice? pa.var.type) =
+        (Slice.defType f b).params.map Slice.QualType.slice? ∧
+      ∀ q ∈ (Slice.defType f b).params, (Slice.QualType.slice? q).isSome = true := by
+    by_cases hpro : f.type.prototyped = true
+    · rw [Slice.defType_of_prototyped hpro]
+      have hk : b.knr = false := by simpa [hpro] using hknr
+      obtain ⟨hlen, hcompat⟩ := hpar.1 hpro
+      have herase : ∀ pa ∈ b.params.toList, pa.incoming.ty.erase = pa.var.type.ty.erase := fun pa h => by
+        have := (hpar.2 pa h).2; rw [hk] at this; exact this.1
+      exact ⟨params_slice b.params.toList f.type.params (by simpa using hlen) hcompat herase
+        (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1) hsig.1, hsig.1⟩
+    · have hd : Slice.defType f b = .mk f.type.ret (b.params.toList.map (·.var.type)) f.type.variadic true := by
+        simp [Slice.defType, hpro]
+      rw [hd]
+      refine ⟨by
+        show _ = List.map Slice.QualType.slice? (List.map (fun x => x.var.type) b.params.toList)
+        rw [List.map_map]; rfl, ?_⟩
+      simp only [hpro, Bool.false_eq_true, ite_false] at hunp
+      rw [← Array.foldl_toList] at hunp
+      have hall := (foldl_empty _ (fun pa : Param =>
+        (Slice.checkTy pa.var.loc s!"a parameter of '{f.name}'" pa.var.type).rejections)
+        (fun acc pa => rej_append _ _) _ _ hunp).2
+      intro q hq
+      obtain ⟨pa, hpa', rfl⟩ := List.mem_map.1 hq
+      have h1 := hall pa hpa'
+      unfold Slice.checkTy at h1
+      split at h1
+      · rename_i t ht; simp [ht]
+      · simp [reject_ne] at h1
   unfold Typed.func
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq]
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, ?_⟩, hmap⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩, labelsOk_of hFW⟩
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, ?_⟩, hdef.1⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩, labelsOk_of hFW⟩
   · intro pa h
     have := hpa pa h
     simp only [rej_append, isEmpty_append] at this
@@ -315,12 +341,13 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp only [Option.any_some, decide_eq_true_eq] at hsz
       simp [hpos, hdvd, hsz]
   · intro pa h
-    have hm : Slice.QualType.slice? pa.var.type ∈ f.type.params.map Slice.QualType.slice? := by
-      rw [← hmap]; exact List.mem_map_of_mem h
+    have hm : Slice.QualType.slice? pa.var.type ∈ (Slice.defType f b).params.map Slice.QualType.slice? := by
+      rw [← hdef.1]; exact List.mem_map_of_mem h
     obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
-    rw [← he]; exact hsig.1 q hq
-  · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true]
-    exact ⟨⟨⟨by simp [notVariadic_of_checkFunction hb hcf₀], hft.1⟩, hsig.1⟩, Bool.or_eq_true_iff.1 hsig.2⟩
+    rw [← he]; exact hdef.2 q hq
+  · simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, Slice.defType_variadic,
+      Slice.defType_prototyped, Slice.defType_ret]
+    exact ⟨⟨⟨by simp [notVariadic_of_checkFunction hb hcf₀], trivial⟩, hdef.2⟩, Bool.or_eq_true_iff.1 hsig.2⟩
   · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst

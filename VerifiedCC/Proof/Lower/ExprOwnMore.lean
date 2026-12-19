@@ -400,10 +400,10 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ptrCompound hl hr hal hx hvi => simpa using MRAt.ptrCompound hl hr (.inl rfl) hal hx hvi
   | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MRAt.incDec hl hs₁ hs₂ hal hk
   | ptrIncDec hl hal => simpa using MRAt.ptrIncDec hl hal
-  | call hcal hargs hsig hres hvo =>
+  | call hcal hargs hsig hres hvo hco =>
     rcases hres with ⟨hret, rfl, rfl, rfl⟩ | ⟨t, hret, rfl, rfl, rfl⟩
-    · simpa using MRAt.callVoid hcal hargs (.inl rfl) hsig hret hvo
-    · simpa using MRAt.callVal hcal hargs (.inl rfl) hsig hret hvo
+    · simpa using MRAt.callVoid hcal hargs (.inl rfl) hsig hret hvo hco
+    · simpa using MRAt.callVal hcal hargs (.inl rfl) hsig hret hvo hco
   | fltConv hck h hs hb hst hv => simpa using MRAt.fltConv hck h hs hb hst hv
   | fneg h hk => simpa using MRAt.fneg h hk
   | farith ha hb hk ho => simpa using MRAt.farith ha hb (.inl rfl) hk ho

@@ -9,6 +9,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
+import VerifiedCC.Proof.Lower.FunBlocks
 
 /-!
 # The overall relation of `Lower.correct`
@@ -174,6 +175,8 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   typed : TInvAt ps fl s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
+  /-- Every function block is its symbol's (`FunBlocks.lean`). -/
+  funs : ∀ m, memOf s = some m → FunBlocks (srcL ps) m
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false

@@ -2900,7 +2900,10 @@ parameter's) or defines by an exception of 6.5.2.2p6 (a signed argument
 for the corresponding unsigned parameter, or the reverse, its value
 representable in both; a pointer to a character type for a pointer to
 `void`, or the reverse) is refused, and so is such a call that is not
-direct (`Typed.calleeCompat` asks every call of the slice to be). A call
+direct (`Typed.calleeCompat` asks every call of the slice to be). The
+call's type is also compatible with the callee's declared type
+(`C.funCompat`, as `Typed.calleeCompat` asks), and, without a prototype,
+has no parameter list (as the frontend gives it, docs/AST.md). A call
 through a prototype of a function declared with one is not checked here.
 -/
 def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : Array Expr) : Bool :=
@@ -2909,6 +2912,7 @@ def unprotoCallOk (fs : Array FunctionDecl) (fn : Expr) (fty : FunType) (args : 
     match fs.toList.find? (·.symbol == f) with
     | some d =>
       d.type.prototyped && fty.prototyped ||
+      (fty.prototyped || fty.params.isEmpty) && C.funCompat d.type fty &&
       match d.body with
       | some b => C.funCompat (defType d b) (callType fty args)
       | none => false

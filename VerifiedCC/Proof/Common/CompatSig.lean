@@ -93,6 +93,48 @@ theorem sigOf?_compat (T : Target) {f g : FunType} (h : C.funCompat f g = true) 
     have hfr := isFnPtr_compat hr
     cases r <;> cases r' <;> simp_all [C.tyCompat]
 
+/-- **Compatible types lower alike**, at either flag. -/
+theorem styOf?_compatAt (T : Target) (fl : Bool) {t t' : CType} (h : C.tyCompat t t' = true) :
+    styOf? T t fl = styOf? T t' fl := by
+  cases fl
+  · exact styOf?_compat T h
+  · cases t <;> cases t' <;> simp_all [C.tyCompat, styOf?]
+    all_goals rename_i k k'
+    all_goals first
+      | (obtain rfl := IntKind.eq_of_beq' h; rfl)
+      | (cases k <;> cases k' <;> first | rfl | exact absurd h (by decide))
+
+theorem mapM_styOf?_compatAt (T : Target) (fl : Bool) :
+    ∀ {ps ps' : List QualType}, C.paramsCompat ps ps' = true →
+      ps.mapM (fun q => styOf? T q.ty fl) = ps'.mapM (fun q => styOf? T q.ty fl)
+  | [], [], _ => rfl
+  | .mk t _ _ :: qs, .mk t' _ _ :: qs', h => by
+    simp only [C.paramsCompat, Bool.and_eq_true] at h
+    rw [List.mapM_cons, List.mapM_cons, mapM_styOf?_compatAt T fl h.2]
+    simp only [QualType.ty, styOf?_compatAt T fl h.1]
+  | [], _ :: _, h => by simp [C.paramsCompat] at h
+  | _ :: _, [], h => by cases ‹QualType› <;> simp [C.paramsCompat] at h
+
+/-- **Compatible prototyped function types have the same signature**, at
+either flag. -/
+theorem sigOf?_compatAt (T : Target) (fl : Bool) {f g : FunType} (h : C.funCompat f g = true)
+    (hf : f.prototyped = true) (hg : g.prototyped = true) : sigOf? T f fl = sigOf? T g fl := by
+  obtain ⟨⟨r, rq, rw⟩, ps, v, p⟩ := f
+  obtain ⟨⟨r', rq', rw'⟩, ps', v', p'⟩ := g
+  simp only [FunType.prototyped] at hf hg
+  subst hf hg
+  simp only [C.funCompat, C.qtCompat, Bool.and_eq_true, ite_true, Bool.true_and] at h
+  obtain ⟨⟨-, hr⟩, -, hps⟩ := h
+  have hm := mapM_styOf?_compatAt T fl hps
+  simp only [sigOf?, FunType.params, FunType.ret, QualType.ty] at hm ⊢
+  rw [hm, map_isFnPtr_compat hps]
+  by_cases hv : r = .void
+  · subst hv; rw [tyCompat_void_left hr]
+  · have hv' : r' ≠ .void := fun h' => hv (by subst h'; exact tyCompat_void_right hr)
+    have hs := styOf?_compatAt T fl hr
+    have hfr := isFnPtr_compat hr
+    cases r <;> cases r' <;> simp_all [C.tyCompat]
+
 /-! ### Across units, through a relation of composite entries (`C.tyCompatIn`)
 
 Across units an enumerated type is compatible with its compatible integer

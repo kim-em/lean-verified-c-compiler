@@ -424,7 +424,7 @@ theorem used_decl_checked {p : Program} (h : InSlice p) {f : FunctionDecl} (hf :
 
 /-- A checked function's type is prototyped, unless it is a static
 function the unit defines (`checkFunction`'s prototype clause). -/
-theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejections.isEmpty = true) :
+theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
     f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h

@@ -193,6 +193,6 @@ theorem correct_of_facts (F : ExprFacts) (G : StmtFacts F) (H : SliceFacts) : Co
   refine (bsim F G hS E).refines (i := 0) ?_
   refine ⟨rfl, .inr ⟨.wait [] m₀, .refl _, .wait .nil (fun _ => trivial) (MemEq.refl _), ?_⟩⟩
   exact ⟨Progress.sInv_init hm, fun m h => (by cases h; exact (H.init (m₀ := { m₀ with constraints := [] }) hl ht hm.1 : CStep.ObjPos _)), (fun _ h => nomatch h), (fun _ h => nomatch h),
-    fun _ h => nomatch h⟩
+    (fun _ h => nomatch h), fun m h => by cases h; exact (funBlocks_init hm.1 : FunBlocks _ { m₀ with constraints := [] })⟩
 
 end VerifiedCC.Proof.Lower

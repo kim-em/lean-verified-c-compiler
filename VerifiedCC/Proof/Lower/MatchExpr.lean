@@ -496,10 +496,12 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   | callVoid {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = none → ArgsTy fl args.toList vs →
+      CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   | callVal {fl fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig t} :
       MCalleeAt fl kf n cc callee n₁ → MArgsAt fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
       sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig → sig.ret = some t → ArgsTy fl args.toList vs →
+      CalleeOf X fn callee →
       MRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
@@ -768,12 +770,12 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
       rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
     · cases pre <;> exact .some (.temp (by first | omega | simp))
-  | _, _, _, _, _, .callVoid hc ha _ _ _ _ => by
+  | _, _, _, _, _, .callVoid hc ha _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCalleeAt.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgsAt.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), .none⟩
-  | _, _, _, _, _, .callVal hc ha _ _ _ _ => by
+  | _, _, _, _, _, .callVal hc ha _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := MCalleeAt.bounds hc
     obtain ⟨h₄, h₅, -⟩ := MArgsAt.bounds ha
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append

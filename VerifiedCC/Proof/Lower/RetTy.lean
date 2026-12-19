@@ -48,7 +48,7 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     simp only [Typed.stmt, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨he, hs⟩, hty⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-    have hsig := sigOf?_ret (func_inv hA.fn).2.1 hτ
+    have hsig := sigOf?_ret (func_inv hA.fn).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
     obtain ⟨v, rfl, hv⟩ := lowR_valOk hT e hl he τ (hty.trans hτ)
     rw [hsig]; exact congrArg some hv
   | true =>
@@ -60,10 +60,10 @@ theorem retR_start {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
       obtain ⟨v, rfl, hv1⟩ := hok.1 τ hτ
-      rw [hsig hv, styOf?_sliceFl hτ, ← hv1]; rfl
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, styOf?_sliceFl hτ, ← hv1]; rfl
     · obtain ⟨κ, hκ⟩ := Option.isSome_iff_exists.mp hs
       have hv : a.fn.type.ret.ty ≠ .void := by rw [flt?_ty hκ]; simp
       obtain ⟨v, rfl, hv1⟩ := hok.2 κ hκ
-      rw [hsig hv, hv1]; rfl
+      rw [hsig (by rw [Frontend.Slice.defType_ret]; exact hv), Frontend.Slice.defType_ret, hv1]; rfl
 
 end VerifiedCC.Proof.Lower
