@@ -428,7 +428,8 @@ theorem frontend_lit_range_shared : True := by
 `(int[2]){[0 ... 1] = ++i}`: the frontend evaluates `++i` once into an
 unnamed temporary `__range.N`, assigned by the first store and read by
 the second. The semantics evaluates a literal's values in any order
-(`Red.litPick`; a declared object's too, `Step.initEarly`), so without a
+(`Red.litPick`; a declared object's too, `Step.initEarly`; a converted
+value, `convAtWrite`, only as the first pending one), so without a
 guard a store could read the temporary before it is assigned. The
 semantics refuses a literal whose store assigns it (`RangeTemp`,
 `SemTestsCompLit.lit_range_temp_stuck`), the shape checked here, and the

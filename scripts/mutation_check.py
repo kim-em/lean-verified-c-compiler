@@ -9071,7 +9071,7 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →",
                  "= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = i) →")],
-         test=(C_TESTS_CL, "lit_conv_waits")),
+         test=(C_TESTS_CLBF, "lit_bf_conv_waits")),
     dict(id="cl-bf-store-write",
          what="Red.litStoreBF: the bit-field initialisation's write is not in the footprint",
          file=C_EXPR,

@@ -301,7 +301,9 @@ def stA (a : Ast.Expr) : InitStep := .store #[.element 0] a
 def stB (b : Ast.Expr) : InitStep := .store #[.element 1] b
 
 /-- **The stores are evaluated in any order** (6.7.9p23: the
-initialisers' evaluations are indeterminately sequenced), the effects
+initialisers' evaluations are indeterminately sequenced; a value with
+the implicit conversion as if by assignment only first,
+`lit_conv_waits`), the effects
 before each settled: in `(int[2]){a, b}`, with no value held, the first
 step evaluates `a` or `b`, the other store's slot still open. So `int i
 = 0; ((int[2]){i++, i++})[0]` is 0 or 1. -/
@@ -342,8 +344,8 @@ to `int`, of `x`. -/
 def cvI (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
 
 /-- **A converted value is picked only first** (`convAtWrite`): in
-`(int[2]){a, (int)x}` with the conversion implicit, the conversion
-belongs to element 1's write, after `a`'s in every C17 order, so with no
+`(int[2]){a, x}`, with `x` a `double`, the implicit conversion of `x`
+(6.7.9p11) belongs to element 1's write, after `a`'s write, so with no
 value held the first step evaluates `a`, never the second value. -/
 theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     (h : Red (XL int2Ty) (.op (litN #[stA a, stB (cvI x)]) int2Ty [.val .void fp, op1 int2Ty, op1 int2Ty]) litMem
@@ -361,12 +363,14 @@ theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
   | litZero _ _ hs => simp [stA] at hs
   | litZeroAgg _ _ hs => simp [stA] at hs
   | litString _ _ hs => simp [stA] at hs
-  | @litPickBF x' steps hs ty fp m lv path e off bf i _ hst =>
+  | @litPickBF x' steps hs ty fp m lv path e off bf i hlv hst =>
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
     · obtain ⟨rfl, rfl⟩ := hst
-      have hc : convAtWrite (cvI x) = true → 1 = 0 := by assumption
-      exact nomatch hc rfl
+      have hbf : bfSubobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) lv.type
+          [.element 1] = some (off, bf) := by assumption
+      cases hlv
+      exact (bfNone hbf rfl).elim
   | litZeroBF _ _ hs => simp [stA] at hs
 
 /-- **The writes are made in list order** (6.7.9p19): with the value of

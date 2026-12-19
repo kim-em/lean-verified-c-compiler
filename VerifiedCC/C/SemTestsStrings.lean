@@ -766,8 +766,9 @@ theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (by decide), ?_⟩
   decide
 
-/-- `struct S x = { 0, "ab" }` with the zero step of `a` still pending:
-the string step writes `s` and leaves the other step to be taken. -/
+/-- A string step of `s` first, then the zero step of `a` (hand-built
+steps: an implicit zero after the string, C17 6.7.9p10, p21): the string
+step writes `s` and leaves the other step to be taken. -/
 theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0) :
     ∃ m', Step LC E log
       (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .zero #[.member 0 0]] k) a [] mC) none
@@ -777,7 +778,7 @@ theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (
 
 /-- **A string step is written before a later store** (C17 6.7.9p19,
 #175): with the string step of `s` first and a store of `a` after it, as
-for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every step from that
+for `struct S x = {.s = "ab", .a = f()};`, every step from that
 state is the string step's, which exists, or the evaluation of the
 store's value before it (6.7.9p23 and its footnote: the evaluation order
 need not be that of the initialisation; `Step.initEarly`), whose store

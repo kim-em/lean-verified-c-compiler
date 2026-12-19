@@ -160,9 +160,13 @@ def RangeTemp (steps : List InitStep) : Prop :=
     steps[i]? = some (InitStep.store p (.mk (.assign (.mk (.var (.local t)) ty₁ cat₁ loc₁) rhs) ty cat loc)) ∧
     t.startsWith "__range." = true
 
-/-- Whether an initialiser's outermost node is the frontend's implicit
-conversion as if by assignment (C17 6.7.9p11, 6.5.16.1p2: `assign`,
-`toBool` and the pointer conversions, not from a cast). That conversion
+/-- Whether an initialiser's outermost node has the shape of the
+frontend's implicit conversion as if by assignment (C17 6.7.9p11,
+6.5.16.1p2: `assign`, `toBool` and the pointer conversions, not from a
+cast). A conservative test of the shape: a value whose own elaboration
+ends in such a node (a builtin's `_Bool` result, as
+`__atomic_test_and_set`'s) matches too, and is guarded though its
+initialisation converts nothing. That conversion
 belongs to the initialisation, the write, and it can fail (the missing
 value of a call, 6.9.1p12; a floating value out of the integer type's
 range, 6.3.1.4p1), so a value with it is evaluated early only as the

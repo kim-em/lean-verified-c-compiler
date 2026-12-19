@@ -216,7 +216,7 @@ theorem lit_bf_zero_runs :
     bfRead_ints rfl rfl (by decide)⟩
 
 /-- **The bit-field's store is picked from any place** among the pending
-stores (6.7.9p23), after the store of `b` here, with the footprint of the
+stores (6.7.9p23; a converted value only first, `lit_bf_conv_waits`), after the store of `b` here, with the footprint of the
 steps taken settled (they are sequenced before it). -/
 theorem lit_bf_any_order (fp : Footprint) :
     Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] one]) bfsTy [.val .void fp, o, o])
@@ -353,6 +353,28 @@ theorem lit_bf_float_ub :
   ⟨.litStoreBFUB rfl rfl rfl bfs_a
       (fun ⟨_, _, h, _, hf, _⟩ => by cases h; exact absurd (hf rfl) (by decide)) (fun h => by cases h) slots_nil,
     (bf_store_none _ _ _ (fun _ _ _ h _ hf _ => by cases h; exact absurd (hf rfl) (by decide)) rfl)⟩
+
+/-- **A converted bit-field value is picked only first** (`convAtWrite`):
+in `(struct bfs){.b = 1, .a = x}`, with `x` a `double`, the conversion of
+`x` to `int a:3`'s declared type belongs to `a`'s write, after `b`'s, so
+with no value held `x` is not evaluated first (`Red.litPickBF`; a store
+to `a`, no subobject, is not `Red.litPick`'s either). -/
+theorem lit_bf_conv_waits (fp : Footprint) :
+    ¬ Red (XV bfsTy) (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy [.val .void fp, o, o])
+        litMem
+      (.op (litN #[.store #[.member 5 1] one, .store #[.member 5 0] fltI]) bfsTy
+        [.seqd (litN ⟨[.store #[.member 5 0] fltI]⟩) bfsTy fp.settle (.src fltI), o, o]) litMem := by
+  intro h
+  cases h with
+  | @litPick x steps hs ty fp m lv path e off sty i hlv hst =>
+    have hsub : subobject (XV bfsTy).L.target ((XV bfsTy).L.comps (XV bfsTy).act.unit) lv.type
+        [.member 5 0] = some (off, sty) := by assumption
+    cases hlv
+    exact bfNone hsub bfs_a_sub
+  | @litPickBF x steps hs ty fp m lv path e off bf i _ hst =>
+    rcases i with _ | _ | i <;> simp at hst
+    have hc : convAtWrite fltI = true → 1 = 0 := by assumption
+    exact nomatch hc rfl
 
 /-- **A floating initialiser that fits the field is stored**: `(struct
 bfs){.a = 3.75}`, converted (truncated, 6.3.1.4p1) to 3, which fits `int

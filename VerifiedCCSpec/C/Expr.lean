@@ -1633,10 +1633,13 @@ format has no rule). -/
 
   The evaluations of the initialisers are indeterminately sequenced
   (6.7.9p23), and the initialisation occurs in initialiser list order
-  (p19), the frontend's order being taken as the list's (its steps are in
-  layout order; docs/C-SEMANTICS.md, *Known imprecisions*). So the
+  (p19), the frontend's order being the list's for the explicit
+  initialisers (since lean-c-frontend 63fa194), an implicit zero step at
+  its place among them (docs/C-SEMANTICS.md, *Known imprecisions*). So the
   evaluations and the writes are split: any pending store's value may be
-  evaluated, at any time before its write (`Red.litPick`), and is then
+  evaluated, at any time before its write (`Red.litPick`; one with the
+  implicit conversion as if by assignment, `convAtWrite`, only as the
+  first pending step's), and is then
   held (`Red.litEval`, `Red.litHold`); the writes are made one at a
   time, the first pending step's first (`Red.litStore`, `Red.litZero`,
   ...), each once its value is held. A GNU range designator's stores,
@@ -1823,7 +1826,8 @@ format has no rule). -/
   declared object, the writes in the footprint as a bit-field store's
   (`bfFoot`), settled as `Red.litStore`'s write is. -/
   /-- Evaluate the value of a pending store to a bit-field whose value is
-  not held, any of them (6.7.9p23), as `Red.litPick`; the value is held
+  not held, any of them (6.7.9p23), as `Red.litPick` (a converted value
+  only as the first pending step's); the value is held
   by `Red.litEval` and `Red.litHold`. A bit-field is written byte by byte
   (`Mem.BFWrite`), so no access or alignment is asked. -/
   | litPickBF {x steps hs ty fp m lv path e off bf} {i : Nat} : X.act.localVar x = some lv →

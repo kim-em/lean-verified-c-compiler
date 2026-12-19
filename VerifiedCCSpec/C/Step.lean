@@ -1448,7 +1448,8 @@ inductive Step : State → Option Event → State → Prop
   evaluations of the initialisers, which 6.7.9p23 leaves indeterminately
   sequenced, are made in any order: each just before its store (list
   order, `initStore`), or earlier, its value then held until its store's
-  turn (`initEarly` to `initSlotsNil`).
+  turn (`initEarly` to `initSlotsNil`; a value with the implicit conversion as if by assignment, `convAtWrite`, only as the first remaining store, and none
+  while a GNU range temporary's assignment is pending).
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
@@ -1649,7 +1650,9 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk m)
   /-- `initEarly` among the remaining slots: the value of any store not
-  yet evaluated, the first remaining slot's included, is evaluated. -/
+  yet evaluated, the first remaining slot's included, is evaluated, under
+  `initEarly`'s premises (a converted value, `convAtWrite`, only as the
+  first remaining slot's). -/
   | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
       sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
       ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = []) →

@@ -661,7 +661,9 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
 
 /-! The order of the values' evaluations (C17 6.7.9p23, issue #688):
 any store's value may be evaluated before the steps ahead of it, and is
-then held until its store's turn. -/
+then held until its store's turn; a value with the implicit conversion
+as if by assignment (`convAtWrite`) only as the first remaining store's
+(`init_conv_waits`). -/
 
 def e2 : Ast.Expr := ex (.intConst 2)
 
@@ -683,8 +685,9 @@ theorem init_hold_keeps (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
       (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp] k) a stk m) :=
   .initHoldV
 
-/-- **Once a value is held, any later pending value** may be evaluated
-too (`Step.initSlotsEarly`), past the held one. -/
+/-- **Once a value is held, any later pending value** with no implicit
+conversion may be evaluated too (`Step.initSlotsEarly`), past the held
+one (a converted one waits, `init_slots_conv_waits`). -/
 theorem init_slots_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (v : Val) (fp : Footprint) :
     Step L2 E log (.stmt .null (.initSlots b tableTy [.step st0, .held #[.element 1] e1 v fp, .step st2] k) a stk m) none
@@ -747,8 +750,9 @@ def stc (x : Ast.Expr) : InitStep := .store #[.element 1] (cv x)
 conversion of `mark()`'s value belongs to `a[1]`'s initialisation, after
 `exit(0)` in every C17 order, so if `mark` returns without a value (its
 use undefined, 6.9.1p12) the program still exits. From the steps of
-`{0, (int)x}` with the conversion implicit, the first step takes the
-first store (written at once or held), never the second. -/
+`{0, x}`, with `x` of another arithmetic type (its implicit conversion,
+6.7.9p11), the first step takes the first store (written at once or
+held), never the second. -/
 theorem init_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (x : Ast.Expr) (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, stc x] k) a stk m) l s) :
@@ -773,8 +777,10 @@ def big : Ast.Expr := .mk (.floatConst (.binary64 0x46293E5939A08CEA)) (.mk (.fl
 
 /-- **Nor a floating value converted to an integer type**: in `int a[2]
 = { (exit(0), 0), 1e30 };` the conversion of `1e30` is undefined
-(6.3.1.4p1) but comes only with `a[1]`'s initialisation, after `exit(0)`,
-so the second value is not evaluated first. -/
+(6.3.1.4p1) but belongs to `a[1]`'s initialisation (6.7.9p11), after
+`exit(0)`. C17 may evaluate the constant first and never convert it; the
+model, whose conversion is the value's outermost node, does not evaluate
+the second value first at all. -/
 theorem init_conv_float_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest b tableTy [st0, stc big] k) a stk m) l s) :
@@ -785,8 +791,8 @@ theorem init_conv_float_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
 
 /-- **A converted value at the head is still evaluated early**: it is
 the first remaining store, so its write may follow at once and its
-conversion is where every C17 order makes it; holding it lets the later
-values be evaluated before its write. -/
+conversion is where the C17 order that writes it at once makes it;
+holding it lets the later values be evaluated before its write. -/
 theorem init_conv_head_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (x : Ast.Expr) :
     Step L2 E log (.stmt .null (.initRest b tableTy [.store #[.element 0] (cv x), st1] k) a stk m) none

@@ -5570,13 +5570,16 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 
-Every `Step.init*` rule of a declared object makes the first pending
-step's write only (a later value may be evaluated first, below), so the
+Every `Step.init*` rule of a declared object that writes a pending
+initialisation step makes the first pending step's write only
+(`Step.initAgg`'s zeroing of a structure's other bytes comes before the
+steps; a later value may be evaluated first, below), so the
 order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
 literal's evaluations are split from its writes: its value is evaluated
-by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
+by `Red.litPick` (any pending store; one with the implicit conversion
+as if by assignment only as the first pending step's, since #688), kept by `Red.litEval` and held by
 `Red.litHold` (`litHold`: for every store of the same expression, a GNU
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
@@ -5587,7 +5590,9 @@ steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
 `cl-zero-agg-foot` was added, and `cl-zero-parts` and
 `cl-zero-parts-fam` were removed with `zeroParts`. The intake refuses designators that
 put the list out of layout order when a value may have a side effect or
-read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+read an object (`Slice.checkInitOrder`: at first because the frontend's
+steps were in layout order, until lean-c-frontend#166; it is kept as the
+guard of the cases where GCC's order differs):
 `s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
 `s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
 `s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
@@ -5603,7 +5608,9 @@ their named tests.
 
 A declared object's values are evaluated in any order (issue #688): any
 store's value, the first's included, may be evaluated before the steps
-ahead of it (`Step.initEarly`, `Step.initSlotsEarly`) and held
+ahead of it (one with the implicit conversion as if by assignment,
+`convAtWrite`, only as the first remaining store's; none while a GNU
+range temporary's assignment is pending) (`Step.initEarly`, `Step.initSlotsEarly`) and held
 (`Step.initHoldV`); the slots are then taken in list order, a pending
 step as `initRest`'s first (`Step.initSlotsStep`), a held value written
 (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), a zero step over an array
@@ -5640,7 +5647,7 @@ early only as the first remaining store, in a declaration
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
 | `cl-pick-conv` | C/Expr | Red.litPick: a value with the implicit conversion as if by assignment is picked behind an earlier pending write, where its conversion could fail before that write | C/SemTestsCompLit `lit_conv_waits` | |
-| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLit `lit_conv_waits` | |
+| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLitBF `lit_bf_conv_waits` | |
 | `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
 | `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
