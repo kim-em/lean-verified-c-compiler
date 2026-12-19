@@ -1420,7 +1420,11 @@ frontend folds `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
 null-pointer arithmetic; `bool` is the `_Bool` keyword. All are refused
 outside `sizeof`. -/
 theorem bool_init_typeof : True := by
-  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") (some [(1, 10)])
+  -- The frontend refuses the null-pointer arithmetic itself where the
+  -- object is no `_Bool` (lean-c-frontend#357, `init.not-constant`); the
+  -- cast is still refused on an address it accepts.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") none
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
@@ -1439,8 +1443,11 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
   run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
-  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
-  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
+  -- An address outside `a` in a conditional's arm is the frontend's
+  -- refusal since lean-c-frontend#357; one inside it is still this check's.
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);") none
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 1);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 1);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18), (5, 9)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
   run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
   trivial
@@ -1459,9 +1466,12 @@ in it (written, through a typedef name, or by `typeof`) is refused
 (`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
 not. -/
 theorem bool_init_comp : True := by
-  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") (some [(2, 36)])
-  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 100) } };") (some [(3, 40)])
-  run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 100) };") (some [(3, 27)])
+  -- An address outside `a` in a member is the frontend's refusal since
+  -- lean-c-frontend#357.
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") none
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 1), a };") (some [(2, 36)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 1) } };") (some [(3, 40)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 1) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
   trivial

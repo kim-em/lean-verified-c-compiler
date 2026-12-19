@@ -43,9 +43,9 @@ source and check that it gives them:
   semantics' `gotoS` and `switchV` do not check the constraint and rely
   on this (a jump over a typedef that sets no bound is not rejected,
   lean-c-frontend#150);
-* `__builtin_alloca` is rejected unless the embedder declares it; with
-  `allocaDecl` declared it is an embedder builtin of that name, with its
-  operand converted to `unsigned long` and a `void *` result, and the
+* `__builtin_alloca` is the frontend's `Builtin.alloca` node (since
+  lean-c-frontend#365), with its operand converted to `unsigned long` and
+  a `void *` result; the profile class `alloca` rejects it, and the
   intake refuses it (`slice.builtin`, `frontend_alloca`);
 * a variably modified parameter is `[*]` in the function's type and has a
   variable bound in its body, whose first statement sets the bound; the
@@ -486,24 +486,25 @@ theorem frontend_aligned_row : True := by
     check (ptrAlign Target.x86_64_linux default row == 32) "ptrAlign"
   trivial
 
-/-- `__builtin_alloca`: rejected without its declaration; with it, an
-embedder builtin of its name, of type `void *`, with one operand of type
-`unsigned long`, which the compiler's intake refuses (`slice.builtin`). -/
+/-- `__builtin_alloca` (lean-c-frontend#365): the frontend's own node
+`Builtin.alloca none none`, of type `void *`, with one operand converted
+to `unsigned long`; rejected under the profile class `alloca`, which the
+driver selects (`profile.alloca`); and refused by the intake
+(`slice.builtin`). -/
 theorem frontend_alloca : True := by
   run_tac do
     let src := "int f(int n) { void *p = __builtin_alloca(n); return p != 0; }"
-    expectRejected {} src "unsupported.builtin"
+    expectRejected { profile := .ofList [.alloca] } src "profile.alloca"
     expectOk do
-      let (_, b) ← fnOf { builtins := #[allocaDecl] } "f" src
+      let (_, b) ← fnOf {} "f" src
       let ss : Array Stmt ← blockOf b.body
       let some (Stmt.init "p" steps) := ss[0]? | .error "not the init of p"
       let some (InitStep.store _ e) := steps[0]? | .error "not a store"
-      let .builtin .embedder args nm _ := e.node | .error "not an embedder builtin"
-      check (nm == allocaName) s!"name {nm}"
+      let .builtin (.alloca none none) args _ _ := e.node | .error "not the alloca builtin"
       check (e.ty == .mk (.pointer (.mk .void {} none)) {} none) "result type"
       check (args.map (·.ty) == #[ulongQ]) "operand type"
     expectOk do
-      let .ok p := parseWith { builtins := #[allocaDecl] } src | .error "rejected"
+      let .ok p := parseWith {} src | .error "rejected"
       let ids := (VerifiedCC.Frontend.Slice.check p).map (·.id)
       check (ids.contains "slice.builtin") s!"intake: {ids}"
   trivial

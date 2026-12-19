@@ -218,8 +218,22 @@ fallback, and refuses a use. Complex types are not rejected by the
 profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
-preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+preprocessing pass predefines the same (`profileCppArgs`).
+
+Also refused by the profile, for now:
+* `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
+  GCC's `alloca` spelling of it, which the semantics has no rule for
+  until milestone 9 (the frontend then makes `__has_builtin` 0 for them;
+  the slice refuses the node too, `slice.builtin`);
+* `nestedTagBody` (lean-c-frontend#361, a stopgap of its #347): a tag
+  body the frontend still declares out of source order (in the operands
+  of the atomic builtins, and of `__builtin_va_start` after the first),
+  so that its scope is not misread (#844);
+* `arraySelfInit`, the stopgap's other class, which since
+  lean-c-frontend#371 refuses nothing; kept so that it refuses again if
+  the frontend ever gives it cases. -/
+def frontendProfile : LeanCFrontend.Profile :=
+  .ofList [.annexF, .vla, .atomics, .alloca, .nestedTagBody, .arraySelfInit]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
