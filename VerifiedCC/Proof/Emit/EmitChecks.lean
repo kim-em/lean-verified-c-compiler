@@ -26,6 +26,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -183,7 +185,7 @@ theorem obj_placeable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
 theorem piecesPlaceable_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hf : ∀ c ∈ foreign, c.foreign = true) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hf : ∀ c ∈ foreign, c.foreign = true) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = []) : PiecesPlaceable L := by
   intro p hp
   cases hpf : p.foreign

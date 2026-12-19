@@ -855,6 +855,24 @@ example {flag : Bool} (hv : (pureVal ⟨L, a⟩ m (.mk (if flag then .intConst 2
   c_exec
   exact .done ⟨_, rfl⟩
 
+/-- A caller's hypothesis named `hc` is not shadowed by the branch
+hypotheses `c_exec` names itself. -/
+example {e : Expr} (hv : (pureVal ⟨L, a⟩ m e).isSome)
+    (hc : Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt .null k a stk m)) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null .null) k a stk m) := by
+  c_exec
+  all_goals exact hc
+
+/-- The invariant is the caller's: its `m'` is the caller's memory, not
+the successor memory `int x;` introduces. -/
+example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4)
+    {J : Mem → Mem → Prop} {m' : Mem} (hJ : ∀ x, J m' x) :
+    Exec L E log (fun _ => True)
+      (.stmt (.init "x" #[]) (.seq [.label "l" (.while (lit 0 1) .null)] k) a stk m) := by
+  c_exec using loop "l" (inv := fun mm => J m' mm) (variant := fun _ => 0)
+  all_goals first | exact hJ _ | (intro _ _; exact .done (.inl trivial))
+
 end Edges
 
 end VerifiedCC.LogicTests

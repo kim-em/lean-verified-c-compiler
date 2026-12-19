@@ -10,7 +10,11 @@ import VerifiedCCLogic.Stmt
 `x = e`, for a non-volatile integer variable `x` (a frontend type
 `.int k` other than `_Bool`, `intTy`; not an enumerated type) whose object is a cell
 (`CellAt`) and a pure expression `e` (`pureVal`): it evaluates silently
-to the value of `e`, which the cell then holds (`exec_assign`). On the
+to the value `v` of `e`, and stores `v` in the cell (`storeMem`), which
+then reads back as `wrapInt s n v` (`cellVal_storeMem'`): `v` itself
+when it is representable in the cell, as it is for a frontend
+assignment, whose right operand has been converted to the variable's
+type (C17 6.5.16.1p2) (`exec_assign`). On the
 way it passes through the forms of `AS`: the source, the node with its
 operands partly evaluated (`PE`), and, if the store is deferred
 (`Red.defer`), the pending store over the value. The store is made
@@ -403,8 +407,9 @@ theorem step_AS_exists {E : EnvSpec} {log : List Event} (ha : Asg ⟨L, a⟩ m l
     exact step_of_red not_exprConflict_pend rfl .here (.pendFire (by simpa [asgPend] using hb) hok.2.1)
   | done => simp [RExpr.done] at hd
 
-/-- **An assignment evaluates silently to the value it stores**, which
-the cell then holds. -/
+/-- **An assignment evaluates silently to the value it stores**
+(`storeMem m b n v`; the cell reads back `wrapInt s n v`, which is `v`
+when `v` is representable, module documentation). -/
 theorem exec_assign {E : EnvSpec} {log : List Event} (ha : Asg ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {c : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm c) :
     Exec L E log (fun st => ∃ fp, st = .expr (.val (.int v) fp) c k a stk (storeMem m b n v))

@@ -464,6 +464,13 @@ theorem AllI.one {w : Width} (op : Operation w) : AllI [i64 op] := fun d hd => b
 theorem AllI.two {w w' : Width} (op : Operation w) (op' : Operation w') : AllI [i64 op, i64 op'] := fun d hd => by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hd; rcases hd with rfl | rfl <;> exact ⟨_, rfl⟩
 
+def isInstrB : Directive → Bool
+  | .instr _ => true
+  | _ => false
+theorem AllI.of_all {code : Code} (h : code.all isInstrB = true) : AllI code := by
+  intro d hd
+  have := List.all_eq_true.mp h d hd
+  cases d <;> simp_all [isInstrB]
 theorem allI_ldImm (R : Reg64) (v : BitVec 64) : AllI (ldImm R v) := by
   unfold ldImm; split
   · exact AllI.two _ _
@@ -555,6 +562,24 @@ theorem allI_instr (c : SCtx) (i : Mx.Instr) (hc : ∀ f args ret, i ≠ .call f
       (allI_zext _ _)).append (allI_stV _ _ _)
   | call => exact absurd rfl (hc _ _ _)
   | callInd => exact absurd rfl (hci _ _ _)
+  | fbin f op =>
+    exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
+      (allI_stV _ _ _)
+  | fneg => exact ((allI_ldV _ _ _).append ((allI_ldImm _ _).append (allI_aluCore _ _))).append (allI_stV _ _ _)
+  | fcvt f f' =>
+    exact ((allI_ldV _ _ _).append (AllI.of_all (by cases f <;> cases f' <;> rfl))).append (allI_stV _ _ _)
+  | itof w sg f =>
+    exact ((allI_ldV _ _ _).append (AllI.of_all (by cases w <;> cases sg <;> cases f <;> rfl))).append
+      (allI_stV _ _ _)
+  | ftoi f w sg =>
+    exact ((allI_ldV _ _ _).append (AllI.of_all (by cases f <;> cases w <;> cases sg <;> decide))).append
+      (allI_stV _ _ _)
+  | fsetcc f op =>
+    exact (((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> cases op <;> rfl))).append
+      (allI_stV _ _ _)
+  | ftest f =>
+    exact (((allI_ldImm _ _).append (allI_ldV _ _ _)).append (AllI.of_all (by cases f <;> rfl))).append
+      (allI_stV _ _ _)
 
 
 /-! ## A straight-line instruction at a body position -/
@@ -1019,13 +1044,6 @@ theorem rem_mx (sg : Bool) (w : Bits) (old a b : BitVec 64) :
     have := BitVec.toInt_srem (Mx.low w a) (Mx.low w b)
     simp only [Mx.low, BitVec.truncate_eq_setWidth] at this ⊢
     rw [← this, setWidth_ofInt (Bits.n_le w), BitVec.ofInt_toInt]
-def isInstrB : Directive → Bool
-  | .instr _ => true
-  | _ => false
-theorem AllI.of_all {code : Code} (h : code.all isInstrB = true) : AllI code := by
-  intro d hd
-  have := List.all_eq_true.mp h d hd
-  cases d <;> simp_all [isInstrB]
 theorem allI_divCore (sg : Bool) (w : Bits) : AllI (divCore sg w) :=
   AllI.of_all (by cases w <;> cases sg <;> rfl)
 

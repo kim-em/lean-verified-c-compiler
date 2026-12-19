@@ -40,7 +40,10 @@ it does not prove are left as goals, after the main one.
   and the other `h₂ : valOf … = 0`; with a condition inside the first
   branch, that branch's sub-branches take `h₂` and `h₃`, and the second
   branch of the outer condition `h₄`. A branch closed as decided uses
-  its name too. Unnamed ones are `hc`.
+  its name too. Unnamed ones, and the binders of a successor memory
+  (`int x;`), are inaccessible (`rename_i`, `‹_›`).
+* The invariant and the variant are elaborated where `c_exec` is
+  called, so the names in them are the caller's.
 * An expression outside the rules (`return n--;`, a call) stops
   `c_exec` there, with the goal left as it is.
 * `c_exec (disch := tac)` discharges side conditions with `tac`.
@@ -466,9 +469,11 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
     let mut mg := mg
     if ty.isForall then
       if branchRules.contains rule then
-        let (n, rest) := match names with
-          | n :: rest => (n, rest)
-          | [] => (`hc, [])
+        -- An unnamed branch hypothesis is inaccessible, so that it cannot
+        -- shadow a hypothesis of the caller's.
+        let (n, rest) ← match names with
+          | n :: rest => pure (n, rest)
+          | [] => do pure (← mkFreshUserName `hc, [])
         names := rest
         let (h, mg') ← mg.intro n
         -- A branch whose condition is decided the other way is closed.
@@ -476,7 +481,7 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
         mg := mg'
       else
         let n ← forallTelescopeReducing ty fun xs _ => pure xs.size
-        let (_, mg') ← mg.introNP n
+        let (_, mg') ← mg.introN n
         mg := mg'
     let (m', s', ns) ← run cfg mg true names seen
     names := ns
@@ -508,8 +513,19 @@ elab_rules : tactic
       | `(cExecOpt| (names := [$ids,*])) => names := ids.getElems.toList.map (·.getId)
       | `(cExecOpt| (disch := $t)) => disch := t
       | _ => throwUnsupportedSyntax
-    let cfg : CExec.Cfg := { loop, names, disch }
     let g ← getMainGoal
+    -- The invariant and the variant are elaborated here, in the caller's
+    -- context, so that the names in them are the caller's and not those of
+    -- binders `c_exec` introduces on the way.
+    let loop ← match loop with
+      | some (s, i, v) => g.withContext do
+        let mem := mkConst ``VerifiedCC.C.Mem
+        let iE ← Term.elabTermEnsuringType i (some (← mkArrow mem (mkSort Level.zero)))
+        let vE ← Term.elabTermEnsuringType v (some (← mkArrow mem (mkConst ``Nat)))
+        Term.synthesizeSyntheticMVarsNoPostponing
+        pure (some (s, ← Term.exprToSyntax (← instantiateMVars iE), ← Term.exprToSyntax (← instantiateMVars vE)))
+      | none => pure none
+    let cfg : CExec.Cfg := { loop, names, disch }
     let (main, side, _) ← CExec.run cfg g false names []
     replaceMainGoal (main ++ side)
 

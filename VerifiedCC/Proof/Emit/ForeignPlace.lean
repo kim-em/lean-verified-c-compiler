@@ -21,6 +21,8 @@ in the canonical half (`inPiece_bounds`).
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Target VerifiedCC.Target.X64
 
 /-- An object of `F.objs` is one the interface declares, so its
@@ -106,7 +108,7 @@ theorem pieces_disjoint {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Pi
 /-- A range inside a piece of a loaded link is positive, canonical, and
 off the stack and the 16 bytes below it. -/
 theorem inPiece_bounds {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (hld : Open.LinkLoaded L st F s₀) {p : Link.Piece} (hp : p ∈ L.pieces) {a n : Nat}
+    (hld : Open.LinkLoaded L st F s₀ prof) {p : Link.Piece} (hp : p ∈ L.pieces) {a n : Nat}
     (h1 : p.base ≤ a) (h2 : a + n ≤ p.hi) :
     0 < a ∧ a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a) := by
   have hpc := hld.link.pieces p hp

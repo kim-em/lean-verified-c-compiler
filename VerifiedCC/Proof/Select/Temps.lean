@@ -29,19 +29,6 @@ open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 def RegsOn (S : List (Nat × Sty)) (θ : TempVals) (ρ : Regs) : Prop :=
   ∀ t (x : Temp t), (x.idx, t) ∈ S → low (width t) (ρ (tempReg x)) = θ t x
 
-/-- A value at `Mx`'s width of `t` as a flat value of type `t`. -/
-def ofW : {t : Sty} → BitVec (width t).n → BitVec t.width
-  | .int _ _, v => v
-  | .ptr, v => v
-  | .flt .f32, v => v
-  | .flt .f64, v => v
-
-theorem toW_ofW : ∀ {t : Sty} (v : BitVec (width t).n), toW (ofW v) = v
-  | .int _ _, _ => rfl
-  | .ptr, _ => rfl
-  | .flt .f32, _ => rfl
-  | .flt .f64, _ => rfl
-
 /-- Two flat temporary files agree on `S`. -/
 def Agree (S : List (Nat × Sty)) (e₁ e₂ : FTemps) : Prop := ∀ i t, (i, t) ∈ S → e₁ t i = e₂ t i
 
@@ -295,9 +282,9 @@ variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {S :
   {opt : List Rules.Rule}
 
 theorem exprTile_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) {t : Sty} {e : Expr t} {v : BitVec t.width}
-    (hS : ∀ p ∈ e.temps, p ∈ S) (he : fa.eval FL e = some v) (hef : exprFltFree e = true) (k : Nat) :
+    (hS : ∀ p ∈ e.temps, p ∈ S) (he : fa.eval FL e = some v) (k : Nat) :
     TileOK P FL R a m (selExpr opt e k) k (width t) (toW v) :=
-  exprTile opt h.merged hef ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
+  exprTile opt h.merged ((eval_congr (mergeT_agree S fa.temps a.regs) hS).trans he) k
 
 theorem selInstr_on {fa : Cfg.FAct} {a : Act} (h : ActOn S fa a) (i : IR.Instr) (hS : ∀ p ∈ i.temps, p ∈ S)
     (hs : Rules.Legal i) {temps : FTemps} {m' : FMem} (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m'))

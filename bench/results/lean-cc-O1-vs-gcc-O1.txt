@@ -1,4 +1,4 @@
-BASE: gcc-O1 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O1)
+BASE: gcc14-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
 NEW:  lean-cc-O1 (lean-cc 0.1.0 (lean-verified-c-compiler); flags -O1)
 ratio = NEW / BASE; summary = geometric mean
 
@@ -16,14 +16,14 @@ bg-binarytrees                 -         -       -  excluded: missing or failed 
 sqlite-speedtest1              -         -       -  excluded: missing or failed in NEW
 lua-tables                     -         -       -  excluded: missing or failed in NEW
 lua-objects                    -         -       -  excluded: missing or failed in NEW
-fib                       0.4602    1.9355   4.206  > 2x; not in the targets
-hanoi                     0.4111    2.0494   4.985  > 2x; not in the targets
+fib                       0.4603    1.9360   4.206  > 2x; not in the targets
+hanoi                     0.4113    2.0495   4.982  > 2x; not in the targets
 runtime geomean                                  -  over 0 workloads (the targets' suite); worst -
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
-fib                               1.183            2.415            1.000            4.701                -  (not in the targets)
-hanoi                             1.229            2.442            1.000            3.928                -  (not in the targets)
+fib                               1.257            2.415            1.000            4.701                -  (not in the targets)
+hanoi                             1.302            2.442            1.000            3.928                -  (not in the targets)
 geomean (targets)                     -                -                -                -                -
 
 targets (BASE is the pinned gcc -O1 baseline):

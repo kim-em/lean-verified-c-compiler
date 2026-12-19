@@ -205,6 +205,39 @@ theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Boo
     have hx : a'.regs (σ x) = a.regs x := hu x (by simp [Instr.uses])
     rw [readOp_rename FL R hs m w y (fun v hv => hu v (by simp [Instr.uses, hv])), hx]
     cases readOp FL R a m w y <;> first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | fbin f op d x y =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses]), hu y (by simp [Instr.uses])]
+    exact ⟨rfl, upd_set _ _ _ _⟩
+  | fneg f d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    cases Res.ofOption ((C.fltNeg f (fltVal f (fget f (a.regs x)))).bind (fltBits f)) <;>
+      first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | fcvt f f' d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    exact ⟨rfl, upd_set _ _ _ _⟩
+  | itof w sg f d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    cases Res.ofOption (fltBits f (intToFltS sg f (ival sg (low w (a.regs x))))) <;>
+      first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | ftoi f w sg d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    cases Res.ofOption (fltToIntS w sg f (fltVal f (fget f (a.regs x)))) <;>
+      first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | fsetcc f op d x y =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses]), hu y (by simp [Instr.uses])]
+    cases Res.ofOption (C.fltCmp f op.op (fltVal f (fget f (a.regs x))) (fltVal f (fget f (a.regs y)))) <;>
+      first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
+  | ftest f d x =>
+    simp only [Instr.rename, exec]
+    rw [hu x (by simp [Instr.uses])]
+    cases Res.ofOption (C.fltTruth (fltVal f (fget f (a.regs x)))) <;>
+      first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
   | call f args ret => trivial
   | callInd f args ret => trivial
 

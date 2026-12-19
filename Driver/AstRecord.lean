@@ -27,12 +27,14 @@ The record is not trusted for soundness. `checkWith` (`lean-cc
 --check-ast-record=REC OBJ`) recomputes everything in it that the object
 and the embedded post-intake unit determine: the object's digest, the
 unit's digest and canonical encoding, the unit's compilation
-(`CUnit.compileProgram`, which returns `compileUnit`'s `Obj`; the main
+(`CUnit.compileProgram`, at the identity's level,
+`config.codegen.optLevel`, which returns `compileUnit`'s `Obj`; the main
 theorems' `Compile.compileObj` projects it to their `Object` with
 `X64.Obj.toObject`, `CUnit.compileProgram_eq`) and
 the printed assembly's digest, and the object's own unit record
-(`.note.vcc.unit`, `UnitRecord`), whose hash and tag must be those of the
-replayed compilation. The intake is replayed from the record's
+(`.note.vcc.unit`, `UnitRecord`), whose hash, tag and level must be those
+of the replayed compilation, and whose visibility (a source note's) must
+be the record's `config.codegen.visibility`. The intake is replayed from the record's
 pre-intake AST and intake inputs: a C source's system files, or a frozen
 unit's manifest and pinned record (`FrozenIntake.intake`), never from
 source.
@@ -45,15 +47,18 @@ open LeanCFrontend VerifiedCC
 /-- The record's format word. -/
 def formatName : String := "vcc-ast-record"
 
-/-- The record's format version: 3 since the visibility became a theorem
-input (`Opts.hiddenDefault`) and the note `vcc-unit-4` (#245); 2 since
-the profile names its edition (`config.profile.std`), which version 1's
-did not. A record of another version is refused (`producerOf`) before
-its other fields are read; no older version is read compatibly
-(greenfield), and this lean-cc's version 3 also requires the PIC fields
+/-- The record's format version: 2 since the profile names its edition
+(`config.profile.std`), which version 1's did not; 3 since the
+visibility became a theorem input (`Opts.hiddenDefault`, #245); 4 since
+the proof identity names the optimisation level too
+(`config.codegen.optLevel`, `identity`, #424), which version 3's left
+as provenance, and a frozen unit is compiled and replayed at it. A
+record of another version is refused (`producerOf`) before its other
+fields are read; no older version is read compatibly (greenfield), and
+this lean-cc's version 4 also requires the PIC fields
 (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). -/
-def formatVersion : Nat := 3
+def formatVersion : Nat := 4
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -117,9 +122,6 @@ having one value each. -/
 def profileOf? (j : Json) : Option C.Profile :=
   [C.Std.c99, .c17].findSome? fun e =>
     if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
-
-def optLevelName : OptLevel → String
-  | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
 
 def visibilityName : Visibility → String
   | .default => "default" | .hidden => "hidden" | .internal => "internal" | .protected => "protected"
@@ -197,6 +199,13 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's code model is not the one of its PIE and PIC levels"
   unless s.note.pie == s.pieLevel && s.note.pic == s.picLevel do
     throw "the unit record's PIE or PIC level is not the compile's"
+  -- The record names the level by `opts` (`identity`), which the note
+  -- and the code-generation settings must agree with (the check compares
+  -- the note's level with the record's).
+  unless s.note.level == s.opts.optLevel do
+    throw "the unit record's optimisation level is not the compile's"
+  unless s.codegen.optLevel == s.opts.optLevel do
+    throw "the code-generation settings' optimisation level is not the compile's"
   -- The record names `Opts.hiddenDefault` by `codegen.visibility`, which
   -- is default or hidden (`hiddenOf` reads no other).
   unless s.codegen.visibility == .default || s.codegen.visibility == .hidden do
@@ -359,8 +368,10 @@ def codeModelName : VerifiedAsm.CodeModel → String
 encodings of the theorems' own inputs for the unit, the post-intake unit
 (`unit.document`) and its `Compile.Opts` (the tag, `config.unitTag.tag`,
 the profile, `config.profile`, the code model of the PIE and PIC
-levels, `CUnit.codeModelOf` of `config.codegen.pie` and `.pic`, and
-`hiddenDefault`, whether `config.codegen.visibility` is `hidden`). Provenance is left out: the
+levels, `CUnit.codeModelOf` of `config.codegen.pie` and `.pic`,
+`hiddenDefault`, whether `config.codegen.visibility` is `hidden`, and
+the optimisation level, `config.codegen.optLevel`: version 4;
+docs/design/OPT.md, *Separate links replay the level*). Provenance is left out: the
 pre-intake AST and the intake inputs (which the check replays,
 `checkWith`), what the tag is derived from, the levels beyond their code
 model and the other code-generation settings, how the record was produced (`producer`, `toolchain`, `pins`)
@@ -375,19 +386,39 @@ it is: a caller compares records the check accepted (whose documents
 are canonical) or documents it encoded itself
 (`Ast.JsonCodec.encodeChecked`, of a program it has checked the same way:
 `Frozen.roundTrip`); two encodings of one AST spelled differently have
-different identities. -/
-def identity (j : Json) : Except String String := do
+different identities.
+
+This is the encoding alone, of members a caller supplies as theorem
+inputs (no format or version is read): a record is compared by
+`identity`, which first requires this lean-cc's format and version. -/
+def identityOfInputs (j : Json) : Except String String := do
   unless noRepeats j do throw "the record repeats a member name"
   let doc ← strField j ["unit", "document"]
   let some prof := profileOf? (← field j ["config", "profile"])
     | throw "the record's profile is not one this lean-cc knows"
   let (pie, pic) ← levelsOf j
   let hidden ← hiddenOf j
+  let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
+    | throw "the record's optimisation level is not one this lean-cc knows"
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
                     ("codeModel", .str (codeModelName (CUnit.codeModelOf pie pic))),
-                    ("hiddenDefault", .bool hidden)])]).render
+                    ("hiddenDefault", .bool hidden),
+                    ("optLevel", .str (optLevelName lvl))])]).render
+
+/-- **The proof identity of a record** (`identityOfInputs`), for a record
+of this lean-cc's format and version only: the members of another
+version have another meaning (main's version 3, #469, whose
+`config.codegen.optLevel` was provenance, its `-O0` unit compiled with the optional rules, so it is
+not version 4's `-O0` input), and are not read as this version's. -/
+def identity (j : Json) : Except String String := do
+  unless noRepeats j do throw "the record repeats a member name"
+  unless (match j.get? "format" with | some (.str f) => f == formatName | _ => false) do
+    throw "the file is not an AST record"
+  unless isNat j ["version"] formatVersion do
+    throw s!"an AST record of another version than this lean-cc's ({formatVersion}) has no identity here"
+  identityOfInputs j
 
 /-- Do two records name the same unit (`identity`: the same post-intake
 program, by `Frozen.roundTrip`, and the same `Compile.Opts`)? As
@@ -428,15 +459,19 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
     | throw "the record's profile is not one this lean-cc compiles under"
   let (pie, pic) ← levelsOf j
   let hidden ← hiddenOf j
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden q
+  -- The level the identity names (`identity`), which the unit is
+  -- recompiled at and which the object's note must also record.
+  let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
+    | throw "the record's optimisation level is not one this lean-cc compiles at"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden lvl q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
   -- The object's own unit record: the one compilation that made it.
   let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
   let d ← UnitRecord.decode n
-  ensure (d.tag == tag && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
-    "the object's unit record names another tag or assembly than the record's unit compiles to"
+  ensure (d.tag == tag && d.level == lvl && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
+    "the object's unit record names another tag, optimisation level or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
   -- the dialect, the PIE and PIC levels, the visibility and the
   -- preprocessing inputs. (`codegen`'s other settings change no compiled
@@ -509,16 +544,20 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   ensure (pic == 0) "the record's PIC level is not 0, the only one a frozen unit is compiled at"
   ensure ((← strField j ["config", "codegen", "visibility"]) == visibilityName .default)
     "the record's visibility is not the default, the only one a frozen unit is compiled with"
-  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false q
+  -- The level the identity names (`identity`), which the unit is
+  -- recompiled at and which the object's note must also record.
+  let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
+    | throw "the record's optimisation level is not one this lean-cc compiles at"
+  let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false lvl q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
     "the record's unit compiles to other assembly than the record names"
-  let note : UnitRecord.FrozenNote := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, ns, root, path }
+  let note : UnitRecord.FrozenNote := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, level := lvl, ns, root, path }
   if let some notes := notes then
     let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
     let d ← UnitRecord.decodeFrozen n
     ensure (d == note)
-      "the object's unit record names another tag, assembly, PIE level, namespace, root or path than the record's unit compiles to"
+      "the object's unit record names another tag, assembly, PIE level, optimisation level, namespace, root or path than the record's unit compiles to"
   return (note, ob, prof)
 
 /-- Are the record `j`'s members its producer's: no top-level `top` and no
@@ -673,17 +712,17 @@ def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe versio
       checkSource j sys p q doc (notes.getD [])
       pure none
     | .inr (m, r) => some <$> checkFrozen j m r p q doc notes
-  -- The informational code-generation settings: present, of their types,
-  -- `optLevel` among its spellings (its value is not otherwise checked: it
-  -- changes no compiled code). `visibility` is a theorem input, read above
-  -- (`hiddenOf`: default or hidden; a frozen record's must be default,
-  -- `checkFrozen`).
+  -- The informational code-generation settings, present:
+  -- `functionSections` and `dataSections` of their type (their values are
+  -- not otherwise checked: they change no compiled code). `visibility` is
+  -- a theorem input, read above (`hiddenOf`: default or hidden; a frozen
+  -- record's must be default, `checkFrozen`), and `optLevel` is checked
+  -- by the producer's replay (`checkSource`, `checkFrozen`: the level the
+  -- unit is recompiled at).
   let cg ← field j ["config", "codegen"]
-  let isStr (k : String) (ok : List String) := match cg.get? k with | some (.str v) => ok.contains v | _ => false
   let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
-  ensure (isStr "optLevel" ([OptLevel.O0, .O1, .O2, .O3, .Os, .Og].map optLevelName) &&
-      isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types (optLevel one of its spellings)"
+  ensure (isBool "functionSections" && isBool "dataSections")
+    "the record's code-generation settings are not all present, of their types"
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"

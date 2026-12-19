@@ -1121,6 +1121,16 @@ loaded).
 | `chk-wx` | LinkCheck | a writable executable section passes | LinkTests `check_text_writable` |
 | `chk-outside` | LinkCheck | a section may lie outside the model's range of its kind | LinkTests `check_rodata_writable` |
 
+The link profile (PIC PR 5, 2026-12-18, not in the run above; each run
+once with `scripts/mutation_check.py -j 4`, 4/4 killed):
+
+| Mutation | File | Change | Named test |
+|---|---|---|---|
+| `link-env-ret-lib` | Link | a `lib` link asks for the return label | LinkTests `lib_env_not_checked` |
+| `link-env-ret-any` | Link | no profile asks for the return label | LinkTests `env_not_foreign` |
+| `link-lib-exports` | Link | `toImageAs`: a `lib` image exports the link's functions (`Boundary.envAddr` then requires a resolvable return label) | LinkTests `lib_exports_none` |
+| `link-exe-exports` | Link | `toImageAs`: no image exports anything | LinkTests `exe_exports` |
+
 ### PR 10, first review: linking
 
 The fixes of PR 10's first review to the linking model have their own
@@ -5927,8 +5937,9 @@ on them.
 
 The intake refusals of `Slice.checkD72` (docs/C-SEMANTICS.md, *The
 decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
-`slice.ptr-bytes`, `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
-`Slice.check`. Each mutant was run once (`scripts/mutation_check.py -j
+`slice.builtin-rmw` and `slice.call-order`, and the pass's place in
+`Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
+went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 4`, without the artifact cache) and killed by the named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -5951,23 +5962,33 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 | `m72-call-order-sure` | Frontend/Slice | Slice.FullFacts.seq: a call in an operand that may be skipped counts as settling the writes before it | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-many` | Frontend/Slice | Slice.fullChecks: an expression past the cap (64 accesses or 64 nested writes, counted before merging) passes the call-order check | tests/lean/StructsTests `d72_call_order` | not measured |
 | `m72-call-order-size` | Frontend/Slice | Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object | tests/lean/StructsTests `d72_call_order` | not measured |
-| `m72-ptr-bytes-union` | Frontend/Slice | Slice.unionPtrBad: a union holding a pointer is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes` | tests/run.sh (not measured) |
-| `m72-ptr-bytes-memcpy` | Frontend/Slice | Slice.memcpyPtrOk: a copy onto a pointer from other bytes is admitted (slice.ptr-bytes) | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | tests/run.sh (not measured) |
-| `m72-ptr-bytes-range` | Frontend/Slice | Slice.Expr.inPtrHolder: a member of a structure or union holding a pointer is not seen, so a copy past it is admitted | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-deref` | Frontend/Slice | Slice.Expr.inPtrHolder: a dereference of a pointer computed from a pointer holder's member is not followed | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-derefaddr` | Frontend/Slice | Slice.copyWithin: the offset inside &*p is not measured on (the bound is the dereferenced lvalue's own) | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-offset` | Frontend/Slice | Slice.copyWithin: pointer arithmetic by a constant does not move the offset | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-chain` | Frontend/Slice | Slice.memcpyPtrOk: only the pointee under the conversion to `void *` is checked, so a cast such as `(char *)&q` hides a pointer | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
-| `m72-ptr-bytes-range-src` | Frontend/Slice | Slice.d72Node: a `__builtin_memcpy`'s source is not checked for a copy past a member | tests/lean/StructsTests `d72_ptr_bytes_node` | not measured |
-| `m72-ptr-bytes-range-cond` | Frontend/Slice | Slice.copyWithin: one arm of a conditional staying within suffices | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
 | `m72-union-addr-decay` | Frontend/Slice | Slice.d72Node: a union member array's decay is not checked (`slice.union-addr`) | tests/lean/StructsTests `d72_union_addr` | not measured |
-| `m72-ptr-bytes-range-sub` | Frontend/Slice | Slice.copyWithin: a known subtraction moves the offset forward | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-range-conv` | Frontend/Slice | Slice.Expr.intLit?: an index under a conversion that changes its value keeps the literal's value | tests/lean/StructsTests `d72_ptr_bytes_range` | not measured |
-| `m72-ptr-bytes-memcpy-mult` | Frontend/Slice | Slice.memcpyPtrOk: the length need not be a multiple of the type's size | tests/lean/StructsTests `d72_ptr_bytes_memcpy` | not measured |
-| `m72-ptr-bytes-incomplete` | Frontend/Slice | Slice.compHoldsPtr: an incomplete structure or union counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
-| `m72-ptr-bytes-deep` | Frontend/Slice | Slice.compHoldsPtr: only the composite's own members are looked at, not those it holds by value | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
-| `m72-ptr-bytes-array` | Frontend/Slice | Slice.CType.ptrElem: an array of pointers counts as holding no pointer | tests/lean/StructsTests `d72_ptr_bytes` | not measured |
 | `m72-check-hooked` | Frontend/Slice | Slice.checkAt: the decision-72 refusals are not part of the intake | tests/lean/StructsTests `d72_checked` | tests/run.sh (not measured) |
+
+## #440 PR 3b: conversions between pointers and integers
+
+The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
+the `Slice.tcIn` and `Slice.punBase` arms for a conversion from an
+integer, `Slice.directBase`'s lack of one, `Slice.checkStaticInit`'s refusal of
+a retained pointer-to-integer conversion and `Expr.readsNothing`'s
+classification of both conversions as impure for the initialiser checks,
+and `Slice.intToPtrSiblingAt?`'s refusal of an integer-to-pointer conversion
+beside another impure value of the same initialiser (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*). Each mutant but
+`m440b-inttoptr-sibling` was run once (`scripts/mutation_check.py -j 4`,
+without the artifact cache) and killed by the named test;
+`m440b-inttoptr-sibling`, added in review, has not been run (its killing
+test is the one it is listed with, to be confirmed by the weekly run).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `m440b-ptrtoint-bool` | Frontend/Slice | Slice.ptrToIntConv: a pointer-to-integer conversion to _Bool is admitted | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-inttoptr-src` | Frontend/Slice | Slice.intToPtrConv: any operand type converts to a pointer | tests/lean/IntakeTests `conv_ptr_int_edges` | not measured |
+| `m440b-tcin-inttoptr` | Frontend/Slice | Slice.tcIn: a conversion from an integer is not type-changing, so a member access through it passes slice.pun | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-punbase-inttoptr` | Frontend/Slice | Slice.punBase: a conversion from an integer is not a base, so an element access through it is refused | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-directbase-wide` | Frontend/Slice | Slice.directBase: a conversion from an integer is a direct base, so checkBackCast admits (struct S *)(int *)n | tests/lean/IntakeTests `intToPtr_pun` | not measured |
+| `m440b-pure-conv` | Frontend/Slice | Expr.readsNothing: a conversion between a pointer and an integer is pure, so an out-of-order initialiser or a GNU range may reorder or replicate it | tests/lean/IntakeTests `ptr_int_conv_impure` | not measured |
+| `m440b-inttoptr-sibling` | Frontend/Slice | Slice.intToPtrSiblingAt?: an integer-to-pointer conversion with another impure value of the same initialiser is admitted | tests/lean/IntakeTests `intToPtr_sibling` | not measured |
+| `m440b-static-ptrtoint` | Frontend/Slice | Slice.checkStaticInit: a pointer-to-integer conversion in a static initializer is admitted | tests/lean/IntakeTests `static_ptrToInt_rejected` | not measured |
 
 ## `void *` in the intake (milestone 4, decision 46)
 
@@ -6946,6 +6967,7 @@ they follow the move and were not rerun.
 | `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-notreg` | C/AddrTaken | regLikeIn: a local the frontend marks notRegisterable (an erased address use or alignment specifier) is register-like | C/SemTestsIndet `frontend_regLike_erased` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
 | `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |

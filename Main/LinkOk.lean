@@ -20,6 +20,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Main.LinkOk
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Target VerifiedCC.Compile VerifiedCC.Proof.Emit
 
 /-! ## The source's names -/
@@ -331,7 +333,7 @@ section link
 variable {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
 
 /-- A component of the link that is not foreign is one of ours. -/
-theorem idx_cases (hF : ForeignFor units foreign envRet) {i : Nat} {c : Link.Component}
+theorem idx_cases (hF : ForeignFor units foreign envRet prof) {i : Nat} {c : Link.Component}
     (h : (ours ++ foreign)[i]? = some c) :
     (i < ours.length ∧ ours[i]? = some c) ∨ (ours.length ≤ i ∧ foreign[i - ours.length]? = some c ∧ c.foreign = true) := by
   rcases mem_append_idx h with h | ⟨hl, h⟩
@@ -344,7 +346,7 @@ theorem mem_defsOf_of {cs : List Link.Component} {c : Link.Component} (hc : c �
   exact ⟨i, hi, mem_defsOf.mpr ⟨c, hi, hd, rfl⟩⟩
 
 /-- At most one strong definition of each name: `multiplyDefined`. -/
-theorem strong_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) (l : Label) :
+theorem strong_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) (l : Label) :
     ((Link.defsOf (ours ++ foreign) l).filter (!·.2.weak)).length ≤ 1 := by
   rw [strong_length, List.flatMap_append, List.filter_append, List.length_append]
   by_cases hl : l ∈ definedNames units
@@ -390,13 +392,13 @@ theorem foreign_idx {j : Nat} {c : Link.Component} (hc : foreign[j]? = some c) :
   rw [List.getElem?_append_right (by omega)]; simpa using hc
 
 /-- Our definitions win resolution. -/
-theorem winner_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {i : Nat} {c : Link.Component}
+theorem winner_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat} {c : Link.Component}
     (hc : ours[i]? = some c) {d : Link.SymDef} (hd : d ∈ c.defs) :
     Link.winner (ours ++ foreign) d.name = some (i, d) :=
   winner_strong (mem_defsOf.mpr ⟨c, ours_idx hc, hd, rfl⟩) (hO.strong c (List.mem_of_getElem? hc) d hd)
     (strong_le hO hF _)
 
-theorem winner_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {l : Label}
+theorem winner_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {l : Label}
     (hl : l ∈ definedNames units) : ∃ i c d, ours[i]? = some c ∧ d ∈ c.defs ∧ d.name = l ∧
       Link.winner (ours ++ foreign) l = some (i, d) := by
   obtain ⟨c, hc, d, hd, rfl⟩ := hO.definedHas l hl
@@ -404,7 +406,7 @@ theorem winner_defined (hO : OursOk units ours) (hF : ForeignFor units foreign e
   exact ⟨i, c, d, hi, hd, rfl, winner_ours hO hF hi hd⟩
 
 /-- The winner of a name the units do not define is a foreign definition. -/
-theorem winner_not_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {l : Label}
+theorem winner_not_defined (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {l : Label}
     (hl : l ∉ definedNames units) {i : Nat} {d : Link.SymDef} (h : Link.winner (ours ++ foreign) l = some (i, d)) :
     ours.length ≤ i ∧ ∃ c, foreign[i - ours.length]? = some c ∧ d ∈ c.defs ∧ d.name = l := by
   obtain ⟨c, hc, hd, hn⟩ := mem_defsOf.mp (winner_mem h)
@@ -489,7 +491,7 @@ theorem erased_foreign_eq (hO : OursOk units ours) (j : Nat) (c : Link.Component
       simp only [Option.map_some, h1, h2]
 
 /-- Our components lose no label. -/
-theorem not_erased_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {i : Nat}
+theorem not_erased_ours (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {i : Nat}
     {c : Link.Component} (hc : ours[i]? = some c) (l : Label) : Erased (ours ++ foreign) i c l = false := by
   unfold Erased
   cases hany : c.defs.any (·.name == l)
@@ -501,7 +503,7 @@ theorem not_erased_ours (hO : OursOk units ours) (hF : ForeignFor units foreign 
     simp [Link.preempted, hw]
 
 /-- A foreign label that is a name the units define is erased. -/
-theorem erased_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {j : Nat}
+theorem erased_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {j : Nat}
     {c : Link.Component} (hc : foreign[j]? = some c) {l : Label} (hl : l ∈ c.labels)
     (hd : l ∈ definedNames units) : Erased (ours ++ foreign) (ours.length + j) c l = true := by
   obtain ⟨d, hdc, hn⟩ := hF.definedLabels c (List.mem_of_getElem? hc) l hl hd
@@ -515,7 +517,7 @@ theorem erased_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign e
 
 /-- **The labels the link keeps of a foreign piece**: those the foreign
 components' own resolution keeps, less the names the units define. -/
-theorem erase_labels_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {j : Nat}
+theorem erase_labels_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {j : Nat}
     {c : Link.Component} (hc : foreign[j]? = some c) {p : Link.Piece} (hp : p ∈ c.pieces) :
     (Link.erase (ours ++ foreign) (ours.length + j) p c).labels =
       (Link.erase foreign j p c).labels.filter (· ∉ definedNames units) := by
@@ -658,7 +660,7 @@ theorem flatMap_congr' {α β : Type} {f g : α → List β} : ∀ {l : List α}
     rw [h x List.mem_cons_self, flatMap_congr' fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
 /-- The link keeps of the foreign components exactly `keptLabels`. -/
-theorem keptOf_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) :
+theorem keptOf_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) :
     keptOf (ours ++ foreign) foreign ours.length = keptLabels units foreign := by
   unfold keptOf keptLabels
   rw [List.zipIdx_eq_map_add, List.flatMap_map]
@@ -669,7 +671,7 @@ theorem keptOf_foreign (hO : OursOk units ours) (hF : ForeignFor units foreign e
   exact flatMap_congr' fun p hp => erase_labels_foreign hO hF hc hp
 
 /-- The labels of the placed pieces are distinct. -/
-theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) :
+theorem placed_labels_nodup (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) :
     ((placedPieces (ours ++ foreign)).flatMap Link.Piece.labels).Nodup := by
   have he : (placedPieces (ours ++ foreign)).flatMap Link.Piece.labels =
       keptOf (ours ++ foreign) ours 0 ++ keptOf (ours ++ foreign) foreign ours.length := by
@@ -699,7 +701,7 @@ theorem content_dir (k : Link.SecKind) (d : Link.SDir)
 
 /-- Every directive of a placed piece: one of its component's (labels
 or opaque bytes for a foreign one), or opaque bytes from erasure. -/
-theorem placed_dir (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) {q : Link.Piece}
+theorem placed_dir (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) {q : Link.Piece}
     (hq : q ∈ placedPieces (ours ++ foreign)) :
     ∃ i c p, (ours ++ foreign)[i]? = some c ∧ p ∈ c.pieces ∧ q = Link.erase (ours ++ foreign) i p c ∧
       ∀ d ∈ q.dirs, (c ∈ ours ∧ d ∈ p.dirs) ∨ (∃ l, d = ⟨.label l, 0⟩) ∨ d.directive = .byteArray ByteArray.empty := by
@@ -727,7 +729,7 @@ theorem dups_nil {ls : List Label} (h : ls.Nodup) :
   rw [List.pairwise_iff_getElem] at this
   exact this j i (by omega) hil hj' (hjl.trans hil'.symm)
 
-theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
+theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof)
     (hhi : ∀ p ∈ (ours ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47)
     (hap : ((ours ++ foreign).flatMap (·.pieces)).Pairwise Apart)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
@@ -799,7 +801,7 @@ theorem wf_of (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
 
 /-- **Our modifiable objects are after the `.rodata` hull**: at a
 `.data` or `.bss` piece of the link. -/
-theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
+theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof)
     (L : Link.Linked) (hp : L.pieces = Link.sortBy (·.base) (placedPieces (ours ++ foreign)))
     (hwf : L.wfErrors = []) {c : Link.Component} (hc : c ∈ ours) {x : Label × Nat} (hx : x ∈ c.writable)
     {a : Int64} (ha : L.addr x.1 = some a) : (L.hull .rodata).2 ≤ a.toBitVec.toNat := by
@@ -870,7 +872,7 @@ theorem writable_after (hO : OursOk units ours) (hF : ForeignFor units foreign e
       rw [hzk] at this
       rcases hqk with h | h <;> rw [h] at this <;> simp [Link.SecKind.rank] at this
 
-theorem externs_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet) (ns : List Label) :
+theorem externs_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof) (ns : List Label) :
     ∀ x ∈ List.filterMap (fun (x : Bool × Link.SymDef) =>
         if (x.1 && x.2.func) = true then Option.map (fun n => (x.2.name, n)) x.2.arity else none)
       (List.filterMap (fun l => Option.map (fun (x : Nat × Link.SymDef) =>
@@ -901,10 +903,10 @@ theorem externs_le (hO : OursOk units ours) (hF : ForeignFor units foreign envRe
 end link
 
 theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign : List Link.Component} {envRet : Label}
-    (hO : OursOk units ours) (hF : ForeignFor units foreign envRet)
+    (hO : OursOk units ours) (hF : ForeignFor units foreign envRet prof)
     (hhi : ∀ p ∈ (ours ++ foreign).flatMap (·.pieces), p.hi ≤ 2 ^ 47)
     (hap : ((ours ++ foreign).flatMap (·.pieces)).Pairwise Apart) :
-    ∃ L, Link.link (ours ++ foreign) envRet = .ok L ∧ ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
+    ∃ L, Link.link (ours ++ foreign) envRet prof = .ok L ∧ ∀ n, n ∈ L.exported ↔ n ∈ definedFuns units := by
   unfold Link.link
   simp only []
   refine ⟨_, ite_eq_left_iff.mpr fun h => absurd ?_ h, ?exp⟩
@@ -1009,8 +1011,11 @@ theorem link_ok {units : List (Opts × LeanCFrontend.Ast.Program)} {ours foreign
             simp [Option.isSome_iff_ne_none.mp this, hfunc]
     · rfl
   case env =>
-    obtain ⟨hnd, j, c, hj, p, hp, hk, hl⟩ := hF.envRetLabel
+    cases prof
+    case lib => simp
+    obtain ⟨hnd, j, c, hj, p, hp, hk, hl⟩ := hF.envRetLabel rfl
     have hc := List.mem_of_getElem? hj
+    simp only [show (Link.Profile.exe == Link.Profile.lib) = false from rfl, Bool.false_or]
     rw [ite_eq_left]
     apply List.any_eq_true.mpr
     refine ⟨Link.erase (ours ++ foreign) (ours.length + j) p c, ?_, ?_⟩

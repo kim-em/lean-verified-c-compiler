@@ -26,7 +26,7 @@ Every error of `compileUnit` is a `CompileError`
   below).
 
 No other failure is representable (COMPILER-ARCH.md, decision D5):
-`linearise`, `ssa` and `select` are total functions with no error type, and the
+`linearise`, `ssa` and the selector (`selectFor o`) are total functions with no error type, and the
 `Backend` interface (`Backend/Target.lean`) gives only `emit` an error
 branch; between the passes, the pipeline's decidable checks (rows 6 to
 8) are internal errors, so that correctness may assume what they check
@@ -210,7 +210,15 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   `ImageCheck.sharedLoadProblems`, whose diagnostic asks for
   `-z relro -z now`; docs/design/CODE-MODELS.md, section 10);
 * the reading of the linker map of the driver's own checked links
-  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`; #467): a recorded
+  (`UnitRecord.mapNoteRows`, `UnitRecord.mapOwners`, `UnitRecord.mapRows`;
+  #467), which for a `-shared` link also refuses every foreign object
+  that gives the link an input section but GCC's CRT objects (each
+  once), a file with records whose bytes in
+  the image are more than its units' pieces (but for read-only call
+  frame information, opaque foreign bytes), and CRT routines or
+  initialiser and finaliser entries other than the CRT's own
+  (`link.shared.foreign`, PIC PR 6b; docs/DRIVER.md, *Shared objects*,
+  whose refusals of options are recorded restrictions too): a recorded
   restriction, refused rather than read, is any map shape the reader does
   not fully understand. A link whose linker script discards, moves or
   renames an input `.note.vcc.unit` section (of any file, a foreign note
@@ -223,7 +231,8 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
   row per input section, and the reader, which counts the object's
   records once per row, cannot tell those rows from two copies of the
   object, so the image appears to lack copies (#467's eleventh review).
-  Accepted: the driver's own GNU ld links, PIE and non-PIE, with
+  Accepted: the driver's own GNU ld links, PIE and non-PIE and
+  `-shared`, with
   `--gc-sections` and `--emit-relocs`. Links the driver does not make
   (gcc/ld, lld) take the record-based path instead: `--check-image=FILE`
   reads the image's records with no map (docs/DRIVER.md, *Units the link

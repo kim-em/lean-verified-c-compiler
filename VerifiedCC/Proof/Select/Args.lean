@@ -77,7 +77,7 @@ theorem selArgs_ok {fa : Cfg.FAct} :
       have h1 : ∀ p ∈ e.temps, p ∈ S := fun p hp => hS p (by simp [hp])
       have h2 : ∀ p ∈ es.flatMap (·.2.temps), p ∈ S := fun p hp =>
         hS p (by simp only [List.flatMap_cons]; exact List.mem_append_right _ hp)
-      have ha := toReg_ok (exprTile_on (P := P) (R := R) (m := m) (opt := opt) h h1 hv hF.1.2 k)
+      have ha := toReg_ok (exprTile_on (P := P) (R := R) (m := m) (opt := opt) h h1 hv k)
       change TileOK _ _ _ _ _ (toRegT (ET opt t e k)) _ _ _ at ha
       obtain ⟨⟨ie, r, k₁⟩, ht⟩ : ∃ x, toReg (ET opt t e k) = x := ⟨_, rfl⟩
       simp only [toRegT, ht] at ha
