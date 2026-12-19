@@ -3082,8 +3082,9 @@ While a byte still holds `.undef`:
   decodes them to `mixed`, a
   one-byte `_Bool` one to `undef` (a character one picks,
   `C.Mem.LoadChar`): an object that holds a union by value, at any depth
-  (`deepAll`), is refused here, and so is one whose layout the table does
-  not give (a missing entry, for which `deepAll` fails too);
+  (`deepAll`), is refused here, and so is one for which the table lacks
+  a by-value entry (`deepAll` fails too; completeness is
+  `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
   a character, `_Bool` or enumerated type) of a member any of whose
   bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
