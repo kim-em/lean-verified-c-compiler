@@ -93,7 +93,12 @@ returning); no `stdout` replaced by a stream with user callbacks
 (glibc's `fopencookie`). Their effects are not in the contract, which
 lists none, so the guarantee ends where such code runs. This is one
 premise, of which the stream's orientation and buffer, and the signals,
-above, are instances.
+above, are instances. Likewise all the state of the library that
+`putchar` reads or writes is its own, outside the memory the operations
+model: the stream's control object (glibc's `_IO_2_1_stdout_`, which a
+unit could declare and read), its buffer and its error indicator (C17
+7.21.1p2, 7.21.7.3p3); a unit that names that state makes it modeled
+memory, and is outside the contract.
 
 *Type.* The contract gives `putchar`'s type (`putcharTy`), so a call is
 checked against it (`ExtDefOK`): a unit that declares `putchar` with
@@ -111,12 +116,14 @@ def putchar : Contract where
 /-- **The top-level caller of a hosted program** (`EnvSpec.topLevel`):
 its first response, with the empty trace, calls a function of the units
 with no arguments; with a trace whose last event is the return of that
-call with an `int` (`retOut`), it ends the process with that value as
-its status (C17 5.1.2.2.3: returning from the initial call of `main` is
-equivalent to calling `exit` with its value; 7.22.4.4p5). Neither
+call with an `int` (`retOut`), it ends the process, the event's value
+(`.exit s`) being that 32-bit `int`, the argument to `exit` (C17
+5.1.2.2.3: returning from the initial call of `main` is equivalent to
+calling `exit` with its value; the status the host then observes is
+implementation-defined, 7.22.4.4p5: on Linux its low 8 bits). Neither
 response lists a read of memory the operations model (`NoReads`, a
 premise, below). No other response is allowed: no second call in, no
-`abort`, no `exit` before the call returns, and no other status.
+`abort`, no `exit` before the call returns, and no other value.
 
 *A single-entry, no-argument startup.* The contract does not name the
 function called: it is any function the environment can call, one the
@@ -136,7 +143,7 @@ buffers, say), is not modeled, and its exit processing may read it. What
 startup and `exit` write to files is not said. And, as for `putchar`, no
 foreign code runs inside them (`putchar`'s contract, *No foreign code*:
 no constructor, no `atexit` handler but the library's own, so `exit`
-ends the process with `main`'s value), and no signal ends the process
+ends the process with `main`'s value as its argument), and no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
 outside the contract. Neither event depends on the shared view: startup
