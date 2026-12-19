@@ -366,7 +366,12 @@ scan can miss a reference that only a typed static initializer keeps
 (#503). The driver's intake then refuses the pruned unit, because it runs
 the frontend's checker on it again (`FrozenIntake.checkPruned`).
 `SystemFiles.intake` is the slice intake alone, without that check, so a
-consumer that needs the pruned unit to be well typed checks it.
+consumer that needs the pruned unit to be well typed checks it. The driver
+shares only the classification and the pruning with it. The driver's
+decision on a frozen unit is the whole of `Driver.FrozenIntake` (its
+target and typing gates, the check of the pruned unit) followed by the
+compiler's `Compile.sourceCheck`, which also checks bounds, names, typing
+and scoping.
 
 **Trusted tooling outside the specification.** The linked-image check
 (`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,

@@ -12,8 +12,11 @@ A frozen unit is a program the frontend elaborated in a pinned
 environment, as `include_c` gives it (`Embed.Included`: the program and
 its `Pinned.Record`), and its intake is the slice intake
 (`Slice.intake`) with the system files of this module (`isSystem`, and
-`intake` here). The driver's frozen path (`Driver.FrozenIntake`) runs the
-same definition, with the checks it adds around it.
+`intake` here). The driver's frozen path (`Driver.FrozenIntake`) shares
+the classification and the pruning (`systemFiles`, `Slice.prune`). Its
+decision is its own: target and typing gates before them, and the
+compiler's source checks (`Compile.sourceCheck`: bounds, names, typing,
+scoping) after.
 
 The classifier (`systemFiles` and its helpers) is over lists and the
 frontend's records, and its own definitions use structural recursion
@@ -44,7 +47,10 @@ of the manifest and the record alone, so it replays exactly
   through: system for a root with `system`, user otherwise;
 * a file found beside its includer (a quoted include resolved from the
   includer's directory, whose result can be in another directory:
-  `"sub/b.h"` or `"../other/b.h"`) is system only if its includer is, and the record names the
+  `"sub/b.h"` or `"../other/b.h"`) is system only if its includer is
+(taking the record's lookup history as complete: an includer path the
+record neither seeds from a search entry nor reaches by beside hits
+makes no file user), and the record names the
   hit, not the includer: any included file of that directory may be it
   (the hit itself when its lookup path is in that directory: not
   `sys/sub/b.h`, found as `"sub/b.h"` from `sys/`). The files that may be user are a least
@@ -88,8 +94,9 @@ of the manifest and the record alone, so it replays exactly
   `__has_include("../sys/h.h")` say, is left out of the included paths,
   though the record shows it and its identity), and no file with the primary file's
   identity is, nor, when the record lacks the identity of either, one
-  with its bytes: both files' first read digests are present and equal
-  (a missing digest vetoes nothing). A file these
+  with its bytes: each file's first recorded digest (reads without a
+  digest are skipped) is present, and the two are equal (a file with no
+  digest vetoes nothing). A file these
   rules make user is no includer's system evidence: the fixed point is
   recomputed with it user until no rule removes another.
 
@@ -257,7 +264,8 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- the spellings left. A canonical identity is system
   -- only if every included lookup path of it is, and it is not the primary file's: its
   -- identity, or, when the record lacks either file's identity, its bytes
-  -- (both first read digests present and equal). Known, distinct
+  -- (each path's first recorded digest, skipping reads without one, both
+  -- present and equal). Known, distinct
   -- identities disable only the byte fallback: two such files with equal
   -- bytes are treated as distinct (hard links to one file can have
   -- distinct recorded identities), and the header's stays system unless

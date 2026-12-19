@@ -98,7 +98,8 @@ fi
 # a copy shares nothing with it. Each copy is inventoried before it is
 # changed. A header changed by a byte no longer matches the list (cmp's
 # status 1, a difference, not 2, a failed comparison), and an added
-# symbolic link is refused by name.
+# symbolic link is refused by name; an added regular file (a copy of a
+# listed header) no longer matches the list.
 if [ "$inventoried" != yes ]; then
   fail "frozen-kernel: the elaboration and the controls are not run: the fixture is not inventoried"
   echo "frozen-kernel: $passes passed, $fails failed"; exit 1
@@ -129,6 +130,15 @@ if cp -R "$dir" "$out/linked" && inventory "$out/linked" "$out/linked0.txt" 2>> 
 else
   fail "frozen-kernel: control: an added symbolic link in the fixture is not refused by name"
 fi
+control=no
+if cp -R "$dir" "$out/added" && inventory "$out/added" "$out/added0.txt" 2>> "$out/inventory.err" \
+   && cmp -s "$out/added0.txt" "$out/actual.txt" && cp "$dir/src/local.h" "$out/added/src/extra.h" \
+   && inventory "$out/added" "$out/added.txt" 2>> "$out/inventory.err"; then
+  cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/added.txt"; [ $? -eq 1 ] && control=yes
+fi
+[ "$control" = yes ] && [ "$listed_ok" = yes ] \
+  && pass "frozen-kernel: control: an added regular file in the fixture no longer matches the list" \
+  || fail "frozen-kernel: control: an added regular file still matches the list, or the copy failed"
 
 echo "frozen-kernel: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

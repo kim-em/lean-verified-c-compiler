@@ -10,7 +10,8 @@ hand, reduced by the kernel. tests/lean/FrozenTests.lean checks the
 rules by evaluation on more records, and is complementary: the
 first-observation precedence (`first_identity_counts`,
 `first_digest_counts`) and the lookup-spelling identity fallback
-(`missing_identity_veto`) are checked only here. Those three, and the
+(`missing_identity_veto`) are checked only here. Those three,
+`absolute_name_user`, and the
 ports of FrozenTests' second-veto and user-propagation cases, are
 supplementary kernel regression checks that no registered mutation
 names. The others are the named tests of the mutations of `SystemFiles`.
@@ -58,6 +59,17 @@ theorem main_identity_veto :
 theorem main_bytes_veto :
     SystemFiles.systemFiles manifest
       (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")]) = [] := by
+  decide +kernel
+
+-- An absolute name is user before anything else: joining the system
+-- root `sys` and `/h.h` spells the hit `sys//h.h`, which a search through
+-- that entry would otherwise give (control: the relative name).
+theorem absolute_name_user :
+    SystemFiles.roleOf manifest "/h.h" none 0 "sys//h.h" = .user ∧
+    SystemFiles.roleOf manifest "/h.h" (some "sys") 0 "sys//h.h" = .user := by
+  decide +kernel
+
+example : SystemFiles.roleOf manifest "h.h" none 0 "sys/h.h" ≠ .user := by
   decide +kernel
 
 -- A recorded hit the search list from its start cannot give (a
