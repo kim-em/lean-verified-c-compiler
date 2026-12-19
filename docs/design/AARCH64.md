@@ -11,8 +11,9 @@ listed under *Inputs*. Some AArch64 work is already in the tree: the
 frontend's `Target.aarch64_linux` profile, and the C semantics'
 explicit AAPCS64 restrictions with their tests (`docs/C-SEMANTICS.md`:
 the AAPCS64 `va_list` restriction, and the AArch64 floating-point
-restriction on complex division, which follows GCC's contraction
-policy, C17 6.5p8). This plan
+restriction on complex division, which admits the fused arithmetic
+inside libgcc's `__divdc3` helper, separately from source-expression
+contraction under C17 6.5p8; see F2). This plan
 says:
 - which parts of the pipeline are target-independent today and which
   are x86-64-specific;
@@ -605,9 +606,17 @@ gets it wrong, not because the plan prescribes an answer.
     segment whose difference is `2P`; and the ELF gABI's own rule, with
     loader-page congruence valid in each: a non-power-of-two
     `p_align = 3` with `p_vaddr − p_offset = 3P` (negative), and
-    `p_align = 0` and `1` (controls).
+    `p_align = 0` and `1` (controls). The gABI states the power-of-two
+    and modulo-`p_align` conditions with "should", so both negatives
+    (this one and the `2P` one) assert S3's strict validation rule,
+    a checker policy, not a gABI requirement.
 - **The stack and its guard.** `sp` alignment: Kraken's `unaligned_sp`
-  effect is a fault. The exhaustion premise must be stated for a fixed
+  effect is a fault. S3 states an untagged loader premise (no MTE
+  tagging of the stack, so `sp` carries no tag that could differ from
+  the inactive region's, AAPCS64's universal stack constraints);
+  `-march=armv8-a` constrains the emitted instructions, not the
+  loader, so the premise is stated, and admitting MTE would add a
+  same-address, different-tag fixture. The exhaustion premise must be stated for a fixed
   guard, as x86-64's is (docs/TRUST.md). Cases:
   - an ordinary Linux main stack, which grows when a probe hits the page
     below its present mapping while the kernel permits expansion, and
@@ -697,6 +706,11 @@ gets it wrong, not because the plan prescribes an answer.
   S4 decides whether phase B also admits the freestanding profile, and
   what the driver does for the others. Cases:
   - a fully static glibc link, with `IRELATIVE`;
+  - a dynamically linked non-PIE executable in the hosted lane that
+    calls a non-preemptible IFUNC defined in a foreign object, so the
+    executable itself carries `R_AARCH64_IRELATIVE` (SYSVABI64's IFUNC
+    requirements for static linkers), from the hosted reader to S4's
+    chosen handling or refusal;
   - `-z lazy`, by its effective setting, in the hosted lane (a
     freestanding link with C input or replayed records takes the
     checked freestanding path on x86-64, and a foreign-only one is the
@@ -1143,7 +1157,12 @@ integer function.
   both types (a `UINT_MAX` read as `int` is the negative, and an
   `unsigned int` `INT_MAX` read as `int` the positive, so a rule that
   checks only the supplied type is caught),
-  character pointers and `void *`). The machine payload has no C type
+  character pointers and `void *`). Two fetches in one expression keep
+  the repository's choice (docs/C-SEMANTICS.md: cursor updates are
+  outside the expression footprint, so they are not an unsequenced
+  write): `va_arg(ap, int) - va_arg(ap, int)` with unnamed arguments
+  `11, 22` has the permitted outcomes `-11` and `11` (C17 6.5p2,
+  7.16.1.1p2), and the compiled result must be one of them. The machine payload has no C type
   tag, so the steps are: access and validate the list record (for a
   helper's `va_arg(*p, int)` with `p == 0`, the null/live pair is the
   rejection control; the pin elaborates the operand `*p` as `&*p`,
@@ -1231,7 +1250,10 @@ integer function.
   large sizes, and proved here. A select uses the `csel` instruction
   directly. When asm milestone 19's verified blocks land, using them is
   an optimisation. The copy's tests cover a 9-byte copy whose two
-  endpoints are both unaligned, in a fixture that establishes and checks
+  endpoints are both unaligned with different nonzero residues (source
+  7 and destination 1 mod 8, so a lowering that aligns the destination
+  and assumes the source aligned is caught; C17 7.24.2.1 gives no
+  shared-alignment precondition), in a fixture that establishes and checks
   both address residues mod 8, with the source end against a guard page
   and destination canaries, so an extra word read or written is caught,
   and a read trace over the whole source interval, so that a first
@@ -1247,7 +1269,8 @@ integer function.
   a fully unrolled copy too (what the x86-64 lowering emits today), so
   a selection-level assertion checks that it takes the loop lowering,
   with a small-copy control, and a
-  large copy whose size is not a multiple of 8, with both source
+  large copy whose size is not a multiple of 8, with the same
+  different residues and both source
   endpoints protected or traced, for the loop's tail; a semantic negative for an overlapping
   copy (`__builtin_memcpy(a + 1, a, 8)`, C17 7.24.2.1p2); a
   zero-length copy whose operands have side effects, with valid
@@ -1310,10 +1333,11 @@ integer function.
     transition and its precedence (the
     guard fault after the call-in event is the positive case, and an
     unrelated out-of-extent adjustment the violation). AAPCS64's
-    constraint holds at all times, so B4 states either that the
-    exhaustion sequence ends in a terminal exception of the compiler's
-    exhaustion model, outside the ABI guarantee from the decrement on,
-    or that its probing sequence keeps the extent until the fault; no access to the inactive
+    constraint holds at all times, so B4 states that the exhaustion
+    sequence ends in a terminal exception of the compiler's exhaustion
+    model, outside the ABI guarantee from the decrement through the
+    fault (an unrelated out-of-extent adjustment keeps the violation
+    verdict); no access to the inactive
     stack interval `[T.limit, T.SP)` through any base register (an
     address in `x9` in that interval is mapped and escapes the SP
     alignment check, but is on the inactive stack). The positive
@@ -1559,6 +1583,11 @@ integer function.
     AArch64 the designated stack cases have at least nine arguments,
     since eight integer arguments fit in registers (the forced ranges
     can select eight for `callee_0` and seven for its callback). The
+    forced writable pointer (`gen_abi.py`, argument index 7, today in
+    `x7` on AArch64) moves to a stack position for the selected target,
+    with the callee's write through it observed, and the generator's two
+    register-versus-stack site labels (`j < 6`, `a < 6`) take the same
+    target boundary. The
     area ports `abi.py`'s assembly probe (`abi_asm.S`, x86-64 source
     the AArch64 assembler rejects) to a target-selected one, with a
     control that makes its callee-save check fail, and adds a phase
@@ -1703,7 +1732,11 @@ integer function.
     unwinder walks emitted frames and must print the all-GCC build's
     backtrace. That fixture calls libgcc's `_Unwind_Backtrace`
     directly, so a second one calls the public `backtrace()` under
-    `-g` (PLAN.md's debugging item), with the same expected frames. Its controls are behavioural: without the CFI the walk
+    `-g` (PLAN.md's debugging item). `backtrace()` can also return the
+    probe's own frame and startup frames, which `_Unwind_Backtrace`'s
+    callback drops, so the fixture resolves the addresses and asserts
+    the exact contiguous tested sequence through `main`, with the
+    surrounding frames handled explicitly. Its controls are behavioural: without the CFI the walk
     stops early, and a mutation that makes a CFI row the fixture reaches
     wrong makes it go wrong (if the back end uses
     `.cfi_remember_state`/`.cfi_restore_state`, the existing check that
@@ -1923,7 +1956,10 @@ reviewed differences.
   (section 2.3), inserted under today's condition: a final `-nostdlib`
   link that contains C compiled in the invocation or discovered unit
   records, so that an assembly-only link with its own `_start` gets no
-  second one.
+  second one. B5b also owns the `-g` change: today `verifiedUnhonoured`
+  (Driver/Build.lean) refuses `-g` for a C input, so B5b makes the
+  AArch64 target honour it with the debug information B4 supplies, and
+  the unwinding gate compiles ordinary C input under `-g`.
 - **B6.** The AArch64 theorems proved (refinement, no unexpected stuck
   states, safety, and totality under `Opts.TagOk` and the decidable
   supported-options premise of section 1 (non-PIE code models), in its
@@ -1959,7 +1995,11 @@ larger domain.
   `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
   the source or IR boundary, and at the upper edge runtime binary64
   `4294967295.5` gives `UINT_MAX` while `4294967296.0` is undefined and
-  asserted the same way, C17 6.3.1.4p1), integer-to-float
+  asserted the same way, C17 6.3.1.4p1; for `int`, binary64
+  `-2147483648.75` gives `INT_MIN` and `-2147483649.0` is undefined;
+  runtime NaN and both infinities converted to an integer type are
+  undefined, asserted the same way, under the ordinary-C profile's
+  C17 4p2), integer-to-float
   conversion against AArch64 under the rounding premise (runtime
   `16777217` and `16777219` to `float`: the first tells
   round-to-nearest-even from round-up, the second, for which
@@ -2061,7 +2101,10 @@ larger domain.
   `alloca` after a VLA's stack mark, the VLA's scope left, another
   allocation, then a read of the first `alloca` object.
   The existing block-exit and return controls carry over, with the
-  matrix row, proofs and gates.
+  matrix row, proofs and gates. Runtime bounds are tested too (C17
+  6.7.6.2p5): a positive `int a[n]` whose `n` changes after the
+  declaration, with `sizeof a` observing the original size, and
+  semantic negatives for runtime bounds `0` and `-1`.
 - Direct ELF output (asm 22).
 - The concurrency theorem, if Q4 includes it.
 
