@@ -15,7 +15,8 @@ live object `n` (block 0, 4 bytes) begins. `Mem.IntToPtr` rebuilds the
 address as `n`'s start (`rebuilt_into_neighbour`). While `n` lives, the
 rebuilt pointer compares unequal to null (`rebuilt_ne_null_live`). Once
 `n` has died, no `Mem.PtrEq` outcome exists for it against null
-(`rebuilt_null_after_death_stuck`), so `Red.ptrEq` has no step, although
+(`rebuilt_null_after_death_stuck`), so `Red.ptrEq` has no normal
+reduction, although
 in C17 the original pointer is still one past a live object, and
 `p != 0` is defined and true (6.2.4p2, 6.5.6p8, 6.5.9p6):
 docs/C-SEMANTICS.md, *Restrictions*, 7, and `docs/TRUST.md`'s
@@ -62,7 +63,8 @@ theorem rebuilt_ne_null_live : (nm true).PtrEq (.blk 0 0) (.addr 0) false := by
 
 /-- **Once `n` has died, the test against null has no outcome**: every
 `Mem.PtrEq` rule needs both pointers live (`Mem.LivePtr`), so the
-comparison is stuck where C17 defines it. -/
+comparison has no normal reduction (`Red.ptrEq`) and the source goes
+`wrong` (`RedUB.placed`), where C17 defines it. -/
 theorem rebuilt_null_after_death_stuck (r : Bool) : ¬ (nm false).PtrEq (.blk 0 0) (.addr 0) r := by
   intro h
   have hl : ¬ Mem.LivePtr (nm false) (.blk 0 0) := by
@@ -93,7 +95,8 @@ theorem load_live_into_neighbour : Mem.Decode (nm true) .ptr pBytes (nm true).bu
   .ptrInts rfl (pBytes_reveal _) rfl rebuilt_into_neighbour
 
 /-- The control: a fresh load after `n` has died finds no candidate and
-rebuilds empty provenance, whose test against null is defined (false). -/
+rebuilds empty provenance, whose comparison with null is defined:
+`q == 0` is false (`fresh_ne_null_dead`). -/
 theorem load_dead_empty : Mem.Decode (nm false) .ptr pBytes (nm false).bumpAmb (.ptr (.addr (BitVec.ofNat 64 0x2000))) :=
   .ptrInts rfl (pBytes_reveal _) rfl (.none (fun b blk a h => by
     obtain ⟨hb, ha, -⟩ := h
@@ -105,5 +108,19 @@ theorem fresh_ne_null_dead : (nm false).PtrEq (.addr (BitVec.ofNat 64 0x2000)) (
   have h := Mem.PtrEq.known (m := nm false) (p := .addr (BitVec.ofNat 64 0x2000)) (q := .addr 0)
     (a₁ := 0x2000) (a₂ := 0) trivial trivial (fun b o₁ o₂ h => by cases h.1) rfl rfl
   simpa using h
+
+/-- The saved copy: the loaded pointer stored whole (its eight
+fragments, as `Mem.encode` writes a pointer) and reloaded after `n` has
+died is still `n`'s start (`Mem.Decode.ptrWhole`), the value whose
+comparison with null `rebuilt_null_after_death_stuck` shows has no
+outcome. -/
+theorem saved_reload_dead :
+    Mem.Decode (nm false) .ptr ((List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)) (nm false) (.ptr (.blk 0 0)) :=
+  .ptrWhole (by decide)
+
+theorem saved_null_dead_stuck (r : Bool) :
+    (∃ v, Mem.Decode (nm false) .ptr ((List.range 8).map fun i => (.frag (.blk 0 0) i : AByte)) (nm false) v ∧
+      ∀ p, v = .ptr p → ¬ (nm false).PtrEq ((nm false).norm p) (.addr 0) r) :=
+  ⟨_, saved_reload_dead, fun p h => by cases h; exact rebuilt_null_after_death_stuck r⟩
 
 end VerifiedCC.C.SemTestsRebuiltNull
