@@ -316,7 +316,7 @@ def toBSim (sim : MxBSim T S) (MO : σ → Prop) : BSim MO T S where
 
 /-- **No escape through the source's undefined behaviour**: an `Mx`
 simulation gives `Opt.Refines MO` for every marking, `fun _ => True`
-(every failure model-only) included. -/
+(every step into undefined behaviour model-only) included. -/
 theorem refines_all (sim : MxBSim T S) {i : Nat} {t : τ} {s : σ} (h : sim.R i t s) (MO : σ → Prop) :
     Opt.Refines MO T t S s :=
   (sim.toBSim MO).refines (i := i) h

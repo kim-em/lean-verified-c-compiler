@@ -29,8 +29,10 @@ sites (`funcWitnesses`), and a witness holds in a function when it is
 one of them (`Witness.holds`). `Cfg.Ok` gives each block its own label,
 so the site is the block's.
 
-**Cost.** Each pass over the unit is linear in its size, its loops
-in constant stack (`bodyWitnesses` compiles to `bodyWitnessesTR`), up to the
+**Cost.** Each pass over the unit is linear in its size, the loop
+over a block's instructions in constant stack (`bodyWitnesses` compiles
+to `bodyWitnessesTR`; an expression's references, `exprRefs`, still take
+stack proportional to its depth), up to the
 hash sets' expected constant time: `planOf` enumerates every function's
 sites once, with the unit's definitions as a set, and keeps the first
 witness of each key with a set of the keys seen; `keepsPlan` enumerates

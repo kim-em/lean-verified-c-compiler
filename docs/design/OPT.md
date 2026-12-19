@@ -421,8 +421,8 @@ falsify the premise), deliberately: signed
 a conservative choice of the list), every failure an indeterminate
 operand causes (an independent listed failure beside one, `x + (1 / 0)`,
 stays genuine)
-(`c17-147`, the C99-only `c17-127`, and the lost fragments of `c17-143`,
-`c17-144`, `c17-146`), restriction 2's passing or returning of an
+(`c17-147`, the C99-only `c17-127`, the lost fragments of `c17-143` and
+`c17-144`, and `c17-146`'s indeterminate member read), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
 call failure for another reason, and placement failures (`allocUB`,
 `callInUB`). `genuine_step` checks the list is exact: from a genuine
@@ -868,9 +868,11 @@ must match both. In `Cfg` a contract sees memory only as the
 top-level caller's, on an empty stack, at the shared view
 (`Cfg.ContractOK`, `Mem.sharedView`); with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,
-`C.ContractOK`, at the shared view) and inline assembly's precondition
-(`Mem.envView`) are C-level observations, related to `Cfg` by the
-chain's other links. A relation that lets unshared memory differ must
+`C.ContractOK`, at the shared view) are C-level observations, related to
+`Cfg` by the chain's other links; inline assembly's precondition
+(`Mem.envView`) is the C semantics' alone, since a unit with assembly is
+refused at intake (`slice.asm`), and no link covers it until an intake
+extension does. A relation that lets unshared memory differ must
 keep the top-level contract's shared view equal and, separately, match
 the callees' and the environment's steps on the differing memories.
 

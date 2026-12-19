@@ -130,7 +130,8 @@ try:
     check("a zero denominator: inconclusive", rc == 3 and "denominator is not positive" in out, (rc, out))
     # Inconclusive is distinct from holds even when the conclusive set holds.
     rc, out = case(1100, 1100, 1070, 1070, base_status="2")
-    check("inconclusive never exits 0", rc == 3, (rc, out))
+    check("a cap with both sets inconclusive aggregates to inconclusive, never exit 0", rc == 3
+          and "per pass at O1: the 5 % cap inconclusive" in out, (rc, out))
     # compileUnit decides nothing.
     p0 = table("O0", [("tests/a.c", 1000, 1), ("gen/x.c", 1000, 1)])
     pr = table("O1", [("tests/a.c", 1010, 900), ("gen/x.c", 1010, 900)])
@@ -180,6 +181,13 @@ try:
     check("a figure that rounds to its cap is marked", rc == 1
           and "per pass at O1 tests: wall_ns +5.000 % (above the cap)" in out
           and "per pass at O1 gen: wall_ns +5.000 % over" in out, (rc, out))
+    # A figure just below the cap is marked so, and holds.
+    p0 = table("O0", rows(big, big))
+    pr = table("O1", rows(big + 100000, big + 100000))
+    base = table("O1", rows(big + 50001, big + 50001))
+    rc, out = run("--p0", p0, "0", "--pr", ALL, pr, "0", "--base", "O1", base, "0")
+    check("a figure just below its cap is marked and holds", rc == 0
+          and "per pass at O1 tests: wall_ns +5.000 % (below the cap)" in out, (rc, out))
     # Across caps: the per-pass cap inconclusive, the all-passes cap failing.
     rc, out = case(1300, 1300, 1270, 1270, base_status="1")
     check("per pass inconclusive, all passes failing: fails, exit 1", rc == 1
@@ -193,9 +201,10 @@ try:
     check("--p0-levels: per pass at Og against P_0, all passes once", rc == 0
           and "per pass at Og tests: wall_ns +2.000 %" in out and "all passes at Og" not in out
           and out.count("the 20 % cap") == 1, (rc, out))
-    # A change to the baseline only: no --pr at all.
+    # Every level's PR pipeline -O0's (no optional work enabled at any
+    # level): no --pr at all.
     rc, out = run("--p0", P0, "0", "--p0-levels", ALL, "--base", "O0,O1,O2,O3,Os,Og", table("O0", rows(980, 980)), "0")
-    check("a baseline-only change with no --pr: per pass once, no all-passes check", rc == 0
+    check("every PR pipeline -O0's, no --pr: per pass once, no all-passes check", rc == 0
           and "per pass at O0,O1,O2,O3,Os,Og: the 5 % cap holds" in out and "the 20 % cap" not in out, (rc, out))
     # An all-passes-only pipeline: Os has no --base, and fails the 20 % cap.
     prs = table("Os", rows(1100, 1250))
@@ -213,8 +222,10 @@ try:
     p0 = table("O0", rows(1000, 1000) + [("tests/c.c", 100)])
     rc, out = run("--p0", p0, "0", "--pr", ALL, table("O1", rows(1100, 1100)), "0",
                   "--base", "O1", table("O1", rows(1070, 1070)), "0")
-    check("a file absent from some runs: that set inconclusive", rc == 3
-          and "per pass at O1 tests: wall_ns" in out and "ok in one run but not in all (first tests/c.c)" in out, (rc, out))
+    check("a file absent from some runs: that set inconclusive, its figure over the paired files", rc == 3
+          and "per pass at O1 tests: wall_ns +3.000 % over 2 paired file(s), inconclusive" in out
+          and "all passes at O1,O2,O3,Os,Og tests: wall_ns +10.000 % over 2 paired file(s), inconclusive" in out
+          and "ok in one run but not in all (first tests/c.c)" in out, (rc, out))
     # A net saving: the PR at 900 against a base and P_0 at 1000.
     rc, out = case(900, 900, 1000, 1000)
     check("a net saving is negative and holds", rc == 0 and "per pass at O1 tests: wall_ns -10.000 %" in out

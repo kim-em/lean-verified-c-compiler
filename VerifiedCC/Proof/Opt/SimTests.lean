@@ -143,8 +143,9 @@ def simEnvId : Opt.MxBSim envL envL where
 example : Opt.Refines (fun _ => True) envL false envL false := simEnvId.refines_all (i := 0) rfl _
 
 /-- A target that emits the event and terminates (`tgtV`) against `envL`,
-with every source state marked: the environment violation after the
-event is a genuine escape. -/
+with every source state marked: the marking governs only steps into
+undefined behaviour, and the environment violation after the event is a
+genuine escape. -/
 def simEnvEscape : Opt.BSim (fun _ => True) tgtV envL where
   R _ t s := t = false ∧ s = false
   final h hf := by obtain ⟨rfl, -⟩ := h; cases hf
@@ -304,11 +305,30 @@ example : ¬ Opt.StkRel onlyZero [.internal (some ⟨.cint, ⟨1⟩⟩) [] .trap
 temporary 1 changed: related, and its return's shape rule agrees. -/
 def pend (a : Act) (dst : ATemp) : List Frame := [.pending "f" [] [] (some ⟨.cint, false⟩) (some dst) [] .trap a]
 
+/-- The same call with a pointer result. -/
+def pendP (a : Act) (dst : ATemp) : List Frame := [.pending "f" [] [] (some ⟨.ptr, false⟩) (some dst) [] .trap a]
+
+theorem pendP_rel (dst : ATemp) : Opt.StkRel onlyZero (pendP (a₁ a) dst) (pendP a dst) := by
+  refine .cons (.pending fun v => ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, fun x hx => ?_⟩) .nil
+  subst hx
+  simp only [Act.setDst, a₁, Temps.set]
+  split <;> simp_all
+
 theorem pend_rel (dst : ATemp) : Opt.StkRel onlyZero (pend (a₁ a) dst) (pend a dst) := by
   refine .cons (.pending fun v => ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl⟩, fun x hx => ?_⟩) .nil
   subst hx
   simp only [Act.setDst, a₁, Temps.set]
   split <;> simp_all
+
+/-- A return the environment makes to the source, its operations
+permitted and its result (a pointer, say, decoded after an allocation of
+the environment's) converted in the resulting memory, is one it makes to
+the output, into related running states. -/
+example (dst : ATemp) {m m₁ m₂ : C.Mem} {r : Option C.AbiVal} {ops} {v : C.Val} {E : C.EnvSpec}
+    (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ (some ⟨.ptr, false⟩) r m₂ v) :
+    ∃ s', Step instrSem [] E log (.wait (pendP (a₁ a) dst) m) (some (.extRet r ops)) s' ∧
+      Opt.SRel onlyZero s' (.run [] .trap (a.setDst (some dst) v) [] m₂) :=
+  (pendP_rel a dst).extRet hops habi
 
 /-- A 32-bit integer result has the shape of `int`, on both stacks. -/
 example (dst : ATemp) : RetShape (pend (a₁ a) dst) (some (.mk 32 0)) :=

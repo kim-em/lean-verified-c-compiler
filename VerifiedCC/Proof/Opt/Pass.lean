@@ -28,9 +28,9 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly gs`: the failures `Opt.Refines`' escapes may not use
-  (`Proof/Opt/Refines.lean`): every one but the exact list of genuine
-  failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
+* `ModelOnly gs`: the steps into undefined behaviour `Opt.Refines`'
+  escapes may not use (`Proof/Opt/Refines.lean`): every one but the
+  exact list of genuine failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
   cases on determinate operands. An exact match, a target `ub tr`
   matched by the source's own `ub tr`, is no escape and is always
   allowed.

@@ -51,11 +51,12 @@ for a shift, each operand's own promoted type and the left one's width,
 since lowering (`Compile/Lower.lean`, `arithExpr`) builds it at the C
 computation type, its operands converted first. Lowering also
 synthesizes signed 64-bit operators of its own (the negated offset of
-`p - i`, the counters of a zero-initialisation); their listed cases
-would need a displacement or count of `2 ^ 63`, beyond every object's
-bound, so a defined source execution never requires them (a source
-execution that reaches one has already made its C pointer subtraction
-undefined, 6.5.6p8). A hand-built `Cfg`
+`p - i`, the counters of a zero-initialisation). The negation's listed
+case needs a displacement of `2 ^ 63`, beyond every object's bound, so a
+defined source execution never requires it (one that reaches it has
+already made its C pointer subtraction undefined, 6.5.6p8). A counter
+is incremented only while it is below its signed loop bound
+(`zeroBody`), so never overflows. A hand-built `Cfg`
 expression at a narrower type (a `.b8` shift of 1 by 8) is genuine by
 this list though no C expression lowers to it: the list classifies
 `Cfg` transitions, and that one is undefined in the IR as written.
@@ -78,7 +79,8 @@ operand's listed case makes the node genuine).
 * every failure an indeterminate operand (`undef`, `mixed`) causes,
   whatever the operator (an independent listed failure beside one,
   `x + (1 / 0)` with `x` indeterminate, stays genuine): `c17-147`, the C99-only `c17-127` and the lost
-  fragments of `c17-143`, `c17-144` and `c17-146` (docs/C-SEMANTICS.md)
+  fragments of `c17-143` and `c17-144`, and `c17-146`'s indeterminate
+  member read (docs/C-SEMANTICS.md)
   are model-only failures of this kind. A C99 unit that reaches
   `c17-127`'s failure (`unsigned char x; return x + 1;`, an unspecified
   value in C99) reaches a model-only failure, so it falsifies

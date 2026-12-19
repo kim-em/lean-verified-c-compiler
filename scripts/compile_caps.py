@@ -23,8 +23,11 @@ pipeline in that build.
   PR build other than -O0's (never O0: that is `--p0`). The all-passes
   cap is checked once for each `--pr`. Every level O1, O2, O3, Os and Og
   is in exactly one `--pr` or in `--p0-levels`, so that every pipeline is
-  accounted for; with all of them in `--p0-levels` (a change to the
-  baseline only), no `--pr` is given.
+  accounted for. Only where every level's PR pipeline is -O0's (no
+  optional pass or selection rule enabled at any level, so all of them
+  in `--p0-levels`) is no `--pr` given; a baseline change in a build
+  that still enables optional work at a level needs that level's
+  `--pr`.
 * `--base LEVELS` (at least once): the base build, for the levels whose
   pipeline the PR's pass joins, O0 included (a baseline change at -O0).
   The per-pass cap is checked at each level listed, against the PR run

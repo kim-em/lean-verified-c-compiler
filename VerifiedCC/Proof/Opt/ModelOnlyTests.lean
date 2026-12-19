@@ -115,6 +115,54 @@ theorem out_of_range_not (h : ρ ⟨_, tx⟩ = .int 2147483648) : ¬ ExprUB X ρ
   | binL ha => cases ha
   | binR hb => cases hb
 
+/-! The shift's width is its left operand's: a 64-bit `1` shifted by a
+32-bit count of 64 is genuine, and by 32 is not (6.5.7p3). -/
+
+def i64 (v : Int) : Expr (.int .b64 true) := .const (BitVec.ofInt 64 v)
+
+example : ExprUB X ρ (.shift .shl (i64 1) (i32 64)) := .shift rfl rfl (by decide) (by decide) (by decide)
+
+theorem shl64_32_not : ¬ ExprUB X ρ (.shift .shl (i64 1) (i32 32)) := by
+  intro hu
+  cases hu with
+  | shift ha hb _ _ hn =>
+    simp only [Expr.eval, i32, constVal, Option.some.injEq, C.Val.int.injEq] at hb
+    subst hb
+    revert hn; decide
+  | shiftL ha => cases ha
+  | shiftR hb => cases hb
+
+/-- Out-of-range operands in the other guarded positions are no
+witnesses either: a shift count, a shifted value, a negated value. -/
+theorem out_of_range_count_not (h : ρ ⟨_, tx⟩ = .int (-2 ^ 40)) : ¬ ExprUB X ρ (.shift .shl (i32 1) (.temp tx)) := by
+  intro hu
+  cases hu with
+  | shift _ hb _ hy =>
+    simp only [Expr.eval, h, Option.some.injEq, C.Val.int.injEq] at hb
+    subst hb
+    exact absurd hy (by decide)
+  | shiftL ha => cases ha
+  | shiftR hb => cases hb
+
+theorem out_of_range_shifted_not (h : ρ ⟨_, tx⟩ = .int (2 ^ 40)) : ¬ ExprUB X ρ (.shift .shl (.temp tx) (i32 40)) := by
+  intro hu
+  cases hu with
+  | shift ha _ hx =>
+    simp only [Expr.eval, h, Option.some.injEq, C.Val.int.injEq] at ha
+    subst ha
+    exact absurd hx (by decide)
+  | shiftL ha => cases ha
+  | shiftR hb => cases hb
+
+theorem out_of_range_neg_not (h : ρ ⟨_, tx⟩ = .int (-2 ^ 40)) : ¬ ExprUB X ρ (.un .neg (.temp tx)) := by
+  intro hu
+  cases hu with
+  | neg ha hx =>
+    simp only [Expr.eval, h, Option.some.injEq, C.Val.int.injEq] at ha
+    subst ha
+    exact absurd hx (by decide)
+  | un ha => cases ha
+
 /-- A signed left shift into the sign bit by an in-range count,
 `1 << 31`: undefined in C17 (6.5.7p4), defined by GCC (c17-137), so not
 listed. -/

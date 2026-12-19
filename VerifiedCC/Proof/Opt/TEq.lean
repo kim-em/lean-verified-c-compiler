@@ -38,13 +38,15 @@ then have:
 Memory never differs, so every observation of it agrees. A pending
 call's return is a step only if its operations are permitted
 (`Mem.EnvOps`) and its result converts in the resulting memory
-(`OfAbiRet`). In `Cfg`, a
+(`OfAbiRet`); `StkRel.extRet` matches it. In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
 empty stack, at the shared view (`Cfg.ContractOK`, `Mem.sharedView`);
 with a call pending, `Cfg` checks no contract of the library. The library's clauses
-(`C.ExtPreOK`, `C.ContractOK`, at the shared view) and inline assembly's
-precondition (`Mem.envView`) are observations of the C semantics, which
-the chain's other links relate to `Cfg`. Callees and the environment's
+(`C.ExtPreOK`, `C.ContractOK`, at the shared view) are observations of
+the C semantics, which the chain's other links relate to `Cfg`. Inline
+assembly's precondition (`Mem.envView`) is the C semantics' alone: a
+unit with assembly is refused at intake (`slice.asm`), so no link covers
+it until an intake extension does. Callees and the environment's
 steps read and change the memory itself. A relation that lets unshared
 memory differ must keep the top-level contract's shared view equal and
 match the callees' and the environment's steps on the differing
@@ -157,6 +159,21 @@ theorem StkRel.retShape {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' st
   | nil => exact Iff.rfl
   | cons hf _ =>
     cases hf <;> rcases r with _ | ⟨_, _⟩ | ⟨_, _⟩ | _ | ⟨_, _⟩ <;> exact Iff.rfl
+
+/-- **A pending call's return on related stacks**: the source's return,
+its operations permitted and its result converted in the resulting
+memory, is matched by the output's, with the same event, into related
+running states (the suspended relation, at the converted value). -/
+theorem StkRel.extRet {K : Corr} {R : InstrSem} {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event}
+    {f args hist rt dst body term a stk m r ops m₁ m₂ v} {stk' : List Frame}
+    (h : StkRel K stk' (.pending f args hist rt dst body term a :: stk))
+    (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) :
+    ∃ s', Step R gs E log (.wait stk' m) (some (.extRet r ops)) s' ∧
+      SRel K s' (.run body term (a.setDst dst v) stk m₂) := by
+  cases h with
+  | cons hf hs =>
+    cases hf with
+    | pending hp => exact ⟨_, .extRet hops habi, .run (hp v) hs⟩
 
 /-- A related stack is empty exactly when the other is. -/
 theorem StkRel.nil_iff {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' stk) : stk' = [] ↔ stk = [] := by

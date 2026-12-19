@@ -110,6 +110,21 @@ def plan₁ : Std.HashSet Witness := (UnitCtx.ofUnit g₁).plan
 #guard !keepsPlan plan₁ (fnWith "second" [callTo "puts"] retPuts) (fnWith "second" [callTo "puts"] (.ret none))
 #guard !keepsPlan plan₁ (fnWith "first" [callTo "puts"] (.ret none)) (fnWith "first" [nop] (.ret none))
 
+/-! ### Two keys at one site
+
+`f(&g)` holds a call witness and an address witness at one position;
+dropping the argument loses the address witness though the call stays. -/
+
+def callWith (f : String) (g : String) : Inst :=
+  .op (.call none (.direct { name := f }) { params := [.ptr], ret := none } [⟨.ptr, .sym { name := g }⟩])
+
+def g₅ : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [mainF [callWith "f" "g"]] }
+
+#guard planOf g₅ ==
+    [⟨{ name := "f" }, true, { name := "main" }, 0, 0⟩, ⟨{ name := "g" }, false, { name := "main" }, 0, 0⟩]
+#guard !keepsPlan (UnitCtx.ofUnit g₅).plan (mainF [callWith "f" "g"])
+    (mainF [.op (.call none (.direct { name := "f" }) { params := [.ptr], ret := none } [⟨.ptr, .null⟩])])
+
 /-! ### Blocks
 
 `twoBlocks` has blocks 5 and 7, each with one instruction at position

@@ -291,8 +291,9 @@ example (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := rfl
 Small transition systems: a target that terminates at once; a source
 that takes one silent step into undefined behaviour (`srcU`) or into an
 environment contract violation (`srcE`); and a target that is undefined
-at once. With every failure marked model-only (`fun _ => True`, as
-`ModelOnly` marks every `Cfg` failure outside its genuine list), the source's undefined behaviour is no escape for
+at once. With every step into undefined behaviour marked model-only
+(`fun _ => True`, as `ModelOnly` marks every such `Cfg` step outside its
+genuine list), the source's undefined behaviour is no escape for
 `Opt.Refines`, though it is for `Sem.Refines`; an environment violation
 still is, and an exact `ub []` match needs none. -/
 
