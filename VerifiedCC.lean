@@ -398,6 +398,7 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.AbiEvents
 import VerifiedCC.Proof.CStep.CallInMono
 import VerifiedCC.Proof.CStep.RetAligned
+import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis

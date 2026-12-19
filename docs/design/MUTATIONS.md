@@ -7435,6 +7435,35 @@ docs/C-SEMANTICS.md, *The projected history*.
 | `p699-mainret-keeps-mask` | C/Closed | CStep.mainRet: the implicit exit keeps the mask of the retOut it replaces | C/SemTestsR1 `main_return_calls_exit` | not measured |
 | `p789-invview-witness` | C/CallSpec | invView: a specification sees the invocation's trace with its layout witnesses | C/SemTestsCallSpecCb `invView_erased` | not measured |
 
+## Milestone 14: the views at the last handoffs (#699, the second view)
+
+`Contract.allowed` and `EnvSpec.topLevel` receive the view at the last
+handoff (`Mem.lastView`, the head of `Mem.handoffViews`) as well as the
+current one; docs/C-SEMANTICS.md, *The view at the last handoff*. The
+hunks of 27 earlier mutations were re-anchored on the new signatures;
+their changes are as before.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `h699-external-push` | C/Step | CallStep.external: the call out pushes no view | C/SemTestsEnvMem `pre_sees_shared_buffer` (also C/SemTestsHandoff `external_pushes`) | not measured |
+| `h699-extret-pop` | C/Step | Step.extRet: the return pops no view | C/SemTestsHandoff `extRet_pops` | not measured |
+| `h699-asmenter-push` | C/Step | Step.asmEnter: the block's start pushes no view | C/SemTestsHandoff `asmEnter_pushes` | not measured |
+| `h699-asms0-push` | C/Step | Step.asmS0: the start of a block without operands pushes no view | C/SemTestsHandoff `asmS0_pushes` | not measured |
+| `h699-asmret-pop` | C/Step | Step.asmRet: the block's end pops no view | C/SemTestsHandoff `asmRet_pops` | not measured |
+| `h699-recordret-view` | C/Step | Step.retOut: the return records its mask but keeps the context's old view | C/SemTestsHandoff `retOut_records` | not measured |
+| `h699-initmem-views` | C/Program | InitMem: a startup memory may hold any views | C/SemTestsHandoff `initMem_last` | not measured |
+| `h699-contractok-last` | C/Step | ContractOK: a pending call's contract gets the current view as the view at the call | C/SemTestsHandoff `delta_allowed` | not measured |
+| `h699-extret-last` | C/Step | Step.extRet: the return's contract gets the current view as the view at the call | C/SemTestsHandoff `delta_returns` | not measured |
+| `h699-toplevel-last` | C/Step | ContractOK: the top-level contract gets the current view as the view at the last return | C/SemTestsHandoff `top_changed_refused` | not measured |
+| `h699-mainret-views` | C/Closed | CStep.mainRet: the call of exit continues with main's views, pushing none | C/SemTestsR1 `main_return_calls_exit` | not measured |
+| `h699-callentry-last` | C/CallSpec | CallInTotal.ret: post's entry gets the view after the return as the view at the last handoff | C/SemTestsCallSpecObs `flag_observed` | not measured |
+| `h699-lc-external-push` | Lc/Sem | Lc.CallStep.external: the call out pushes no view | Lc/SemTestsHandoff `lc_external_pushes` | not measured |
+| `h699-lc-extret-pop` | Lc/Sem | Lc.Step.extRet: the return pops no view | Lc/SemTestsHandoff `lc_extRet_pops` | not measured |
+| `h699-lc-toplevel-last` | Lc/Sem | Lc.ContractOK: the top-level contract gets the current view as the view at the last return | Lc/SemTestsHandoff `lc_top_changed_envBad` | not measured |
+| `h699-cfg-external-push` | Cfg/Sem | Cfg.CallStep.external: the call out pushes no view | Cfg/SemTestsHandoff `cfg_external_pushes` | not measured |
+| `h699-cfg-extret-pop` | Cfg/Sem | Cfg.Step.extRet: the return pops no view | Cfg/SemTestsHandoff `cfg_extRet_pops` | not measured |
+| `h699-cfg-toplevel-last` | Cfg/Sem | Cfg.ContractOK: the top-level contract gets the current view as the view at the last return | Cfg/SemTestsHandoff `cfg_top_changed_envBad` | not measured |
+
 ## The switch to machine events (decision 50, PR C2c)
 
 `Target/X64/Open.lean` labels its steps with machine events

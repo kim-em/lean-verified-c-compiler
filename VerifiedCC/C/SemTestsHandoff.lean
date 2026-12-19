@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsEnvMem
-import VerifiedCC.Proof.CStep.HandoffAligned
+import VerifiedCC.Proof.CStep.HandoffFrame
 
 /-!
 # Regression tests of the C semantics: the view at the last handoff (#699)
@@ -14,7 +14,7 @@ program and the environment in the current context (`Mem.lastView`, the
 head of the ghost `Mem.handoffViews`), and now (`Mem.sharedView`);
 docs/C-SEMANTICS.md, *The view at the last handoff*. Tests of the
 definitions; this file also imports the proof module
-`VerifiedCC.Proof.CStep.HandoffAligned` for its frame lemmas (`hv_*`).
+`VerifiedCC.Proof.CStep.HandoffFrame` for its frame lemmas (`hv_*`).
 
 * the rules: a call out pushes the memory's view
   (`external_pushes`), as does an `asm` block's start (`asmEnter_pushes`,
