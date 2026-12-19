@@ -4872,36 +4872,93 @@ if [ "$blocks" = "$want_blocks" ]; then
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
-#     branches: one row per `.error` branch of `X64.emit`, and every name a
-#     row cites is a declaration (#717: row 5 named a check emit no longer
-#     made and a theorem that does not exist, and the duplicate-definition
-#     branch had no row). The control: the census without row 5a fails.
+#     branches (#717: row 5 named a check emit does not make and a theorem
+#     that does not exist, and the duplicate-definition branch had no row).
+#     Each `if H : COND then` of `X64.emit`, with its `.error` (any
+#     payload), has exactly one row, the one whose Branch column cites a
+#     name of COND, and every name a row cites is a declaration (by its full
+#     name, namespaces tracked, or a suffix of one). The controls: the
+#     census without row 5a; with row 5 in place of row 5a; with an
+#     unknown qualified name; and emit with a fourth branch, of another
+#     payload.
 IFS= read -r -d '' census_py <<'PY' || true
 import os, re, sys
 root, doc = sys.argv[1], open(sys.argv[2]).read()
-src = open(os.path.join(root, "VerifiedCC/Backend/X64/Emit.lean")).read()
+# argv: the repository, the census, and optionally emit's source (a control's).
+src = open(sys.argv[3] if len(sys.argv) > 3 else os.path.join(root, "VerifiedCC/Backend/X64/Emit.lean")).read()
 body = re.search(r"^def emit \(.*?(?=^\S)", src, re.M | re.S)
-branches = len(re.findall(r'\.error \(\.internal "emit"', body.group(0))) if body else 0
+body = body.group(0) if body else ""
+# The branches: each `if H : COND then` of emit's body, with its `.error`
+# (any payload) in its else; a branch is named by COND's dotted words.
+guards = [set(re.findall(r"[A-Za-z_][\w']*", c)) for c in re.findall(r"^\s*if \w+ : (.*?) then\s*$", body, re.M)]
+errors = len(re.findall(r"\.error\b", body))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
-bad = [] if branches >= 1 and len(rows) == branches else [f"{len(rows)} census rows for emit, {branches} error branches"]
-decls = ""
-for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", ".lake/packages/lean-verified-asm/VerifiedAsm"):
-    for dp, _, fs in os.walk(os.path.join(root, d)):
-        decls += "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read() for f in fs if f.endswith(".lean"))
+bad = []
+if not guards or errors != len(guards) or len(rows) != errors:
+    bad.append(f"{len(rows)} census rows for emit, {errors} error branches, {len(guards)} guards")
+cites = lambda r: re.findall(r"`([A-Za-z_][\w.']*)`", r)
+# Each branch is the one cited, by a name in its Branch column, in exactly one row; and each row cites one branch.
+match = [[i for i, g in enumerate(guards) if any(n.split(".")[-1] in g for n in cites(r.split(" | ")[2]))] for r in rows]
+for r, m in zip(rows, match):
+    if len(m) != 1:
+        bad.append(f"row {r.split(' | ')[0][2:]} names {len(m)} of emit's branches")
+for i, g in enumerate(guards):
+    if sum(m == [i] for m in match) != 1:
+        bad.append(f"the branch on {' '.join(sorted(g))} has {sum(m == [i] for m in match)} rows")
+# Declarations, by full name (namespace blocks tracked), and structure fields.
+decls = set()
+for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", "Driver", ".lake/packages/lean-verified-asm"):
+    for dp, dns, fs in os.walk(os.path.join(root, d)):
+        dns[:] = [x for x in dns if x not in (".lake", "tests")]
+        for f in fs:
+            if not f.endswith(".lean"):
+                continue
+            ns, struct = [], None
+            for l in open(os.path.join(dp, f), encoding="utf-8", errors="replace"):
+                m = re.match(r"namespace ([\w.']+)\s*$", l)
+                if m:
+                    ns.append(m[1]); continue
+                m = re.match(r"end ([\w.']+)\s*$", l)
+                if m and ns and ns[-1] == m[1]:
+                    ns.pop(); continue
+                m = re.match(r"(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial|unsafe) )*(def|theorem|abbrev|structure|inductive|class|opaque|axiom) ([\w.']+)", l)
+                if m:
+                    full = ".".join(ns + [m[2]])
+                    decls.add(full)
+                    struct = full if m[1] in ("structure", "class") else None
+                    continue
+                if struct and re.match(r"\S", l):
+                    struct = None
+                m = re.match(r"  ([\w']+) :", l)
+                if struct and m:
+                    decls.add(f"{struct}.{m[1]}")
+def known(n):
+    return any(d == n or d.endswith("." + n) for d in decls)
 for r in rows:
-    for name in re.findall(r"`([A-Za-z_][\w.']*)`", r):
-        last = re.escape(name.split(".")[-1])
-        if not re.search(rf"^\s*(?:@\[[^\]]*\]\s*)?(?:private |protected |noncomputable )*(?:def|theorem|abbrev|structure|inductive|class)\s+(?:[\w.']*\.)?{last}(?![\w'])"
-                         rf"|^\s+{last}\s*:", decls, re.M):
-            bad.append(f"`{name}` names no declaration")
-print("; ".join(bad) if bad else f"{len(rows)} rows for {branches} branches")
+    for n in cites(r):
+        if not known(n):
+            bad.append(f"`{n}` names no declaration")
+print("; ".join(bad) if bad else f"{len(rows)} rows for {errors} branches")
 sys.exit(1 if bad else 0)
 PY
-mkdir -p "$out/census"; grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$root/docs/COMPLETENESS.md" > "$out/census/no-5a.md"
-if census=$(python3 -I -c "$census_py" "$root" "$root/docs/COMPLETENESS.md") \
-   && ! python3 -I -c "$census_py" "$root" "$out/census/no-5a.md" > "$out/census/no-5a.out" 2>&1 && has 'census rows for emit' < "$out/census/no-5a.out"; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing declarations; without row 5a it fails"
-else fail "completeness: emission's census rows: ${census:-} / the control without row 5a: $(head -c 300 "$out/census/no-5a.out")"; fi
+mkdir -p "$out/census"; cdoc="$root/docs/COMPLETENESS.md"
+grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$cdoc" > "$out/census/no-5a.md"
+awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { sub(/^\| 5 /, "| 5a ", r5); print r5; next } { print }' "$cdoc" > "$out/census/dup-5.md"
+sed 's/`checkSpec`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
+python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+k = s.index("\ndef emit (")
+k = s.index("\n  let e := emitUnit o u alloc\n", k) + len("\n  let e := emitUnit o u alloc\n")
+open(sys.argv[2], "w").write(s[:k] + '  if hv : e.frames.length < 1000000 = true then\n' + s[k:].replace("\n\n", "\n  else .error (.internal \"validate\" \"too many frames\")\n\n", 1))
+PY
+census_ctl() { # DOC WANT [SRC]: the check fails on DOC (and emit's source SRC) with a message containing WANT
+  ! python3 -I -c "$census_py" "$root" "$1" ${3:+"$3"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
+if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
+   && census_ctl "$out/census/dup-5.md" "has 2 rows" && census_ctl "$out/census/unknown.md" "names no declaration" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean"; then
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing declarations; it fails without row 5a, with row 5 twice, with an unknown name, and for a fourth branch"
+else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- The test scripts make their scratch under $TMPDIR when it is set
 #     (default /var/tmp), never directly under /var/tmp, where a caller's
@@ -4909,34 +4966,81 @@ else fail "completeness: emission's census rows: ${census:-} / the control witho
 #     The control: planted scripts with each hard-coded form are found, and
 #     the forms that honour $TMPDIR are not.
 IFS= read -r -d '' scratch_py <<'PY' || true
-import os, re, sys
+import ast, os, re, sys
 # argv: a directory to leave out (tests/out), then the trees to read.
-sh = re.compile(r"\bmktemp\b.*(?<!:-)/var/tmp\b")
-py = re.compile(r"\b(?:mkdtemp|mkstemp|TemporaryDirectory|NamedTemporaryFile)\([^)]*\bdir\s*=\s*['\"]/var/tmp")
+VT = re.compile(r"(?<!:-)/var/tmp(?=/|[\s\"')]|$)")
+def sh_lines(text):
+    """Logical lines (backslash continuations joined), comments removed
+    (a # that starts a word outside quotes)."""
+    logical, start, acc = [], 1, ""
+    for n, raw in enumerate(text.split("\n"), 1):
+        if not acc:
+            start = n
+        if raw.endswith("\\"):
+            acc += raw[:-1] + " "
+        else:
+            logical.append((start, acc + raw)); acc = ""
+    for n, l in logical:
+        out, q, i = [], None, 0
+        while i < len(l):
+            c = l[i]
+            if q:
+                if c == "\\" and q == '"' and i + 1 < len(l):
+                    out.append(l[i:i + 2]); i += 2; continue
+                q = None if c == q else q
+            elif c in "'\"":
+                q = c
+            elif c == "\\" and i + 1 < len(l):
+                out.append(l[i:i + 2]); i += 2; continue
+            elif c == "#" and (i == 0 or l[i - 1] in " \t;|&("):
+                break
+            out.append(c); i += 1
+        yield n, "".join(out)
+TEMP = {"mkdtemp", "mkstemp", "TemporaryDirectory", "NamedTemporaryFile", "SpooledTemporaryFile"}
+def py_hits(text):
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as e:
+        return [f"unparsed ({e.msg})"]
+    hits = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+            for k in node.keywords:
+                if name in TEMP and k.arg == "dir" and isinstance(k.value, ast.Constant) \
+                   and isinstance(k.value.value, str) and VT.fullmatch(k.value.value.rstrip("/") or "/"):
+                    hits.append(node.lineno)
+    return hits
 skip, bad = os.path.realpath(sys.argv[1]), []
 for top in sys.argv[2:]:
     for dp, dns, fs in os.walk(top):
         dns[:] = [d for d in dns if os.path.realpath(os.path.join(dp, d)) != skip]
         for f in fs:
-            if f.endswith((".sh", ".py")):
-                path = os.path.join(dp, f)
-                for n, l in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
-                    if not l.lstrip().startswith("#") and (sh if f.endswith(".sh") else py).search(l):
-                        bad.append(f"{path}:{n}")
+            path = os.path.join(dp, f)
+            if f.endswith(".sh"):
+                text = open(path, encoding="utf-8", errors="replace").read()
+                bad += [f"{path}:{n}" for n, l in sh_lines(text) if re.search(r"\bmktemp\b", l) and VT.search(l)]
+            elif f.endswith(".py"):
+                bad += [f"{path}:{n}" for n in py_hits(open(path, encoding="utf-8", errors="replace").read())]
 print(" ".join(sorted(bad)))
 PY
 mkdir -p "$out/scratch-lint"
-# (The planted lines are made from vt, so that this file has none.)
+# The planted lines are made from vt, so that this file has none: a call
+# continued onto the next line, and (Python) one over two lines and one
+# with a nested call before dir=, are found; the TMPDIR forms, one with a
+# comment naming /var/tmp, and siblings of /var/tmp are not.
 vt=/var/tmp
-printf 'd=$(mktemp -d %s/x.XXXXXX)\n' "$vt" > "$out/scratch-lint/bad.sh"
-printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\n' "$vt" > "$out/scratch-lint/bad.py"
-printf 'd=$(mktemp -d "${TMPDIR:-/var/tmp}/x.XXXXXX")\n' > "$out/scratch-lint/good.sh"
-printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "/var/tmp")\n' > "$out/scratch-lint/good.py"
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\n' "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
+printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
+printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\n' "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
+want_ctl="$out/scratch-lint/bad.py:2 $out/scratch-lint/bad.py:3 $out/scratch-lint/bad.py:5 $out/scratch-lint/bad.sh:1 $out/scratch-lint/bad.sh:2"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
-if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$out/scratch-lint/bad.py:2 $out/scratch-lint/bad.sh:1" ]; then
-  pass "scratch: the test scripts make their scratch under \$TMPDIR (default /var/tmp); the planted hard-coded forms are found"
-else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl)"; fi
+if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
+  pass "scratch: the test scripts make their scratch under \$TMPDIR (default /var/tmp); the planted hard-coded forms are found, the TMPDIR forms and siblings are not"
+else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl; want $want_ctl)"; fi
 
 # --- The sub-harness wrapper (sub_harness) fails a harness that exits 0
 #     without its completion trailer (#649): one that ran nothing, one
@@ -4944,22 +5048,24 @@ else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the c
 #     finished one, SKIPs only included. Each case runs in a subshell
 #     with its own counts.
 mkdir -p "$out/sub-harness"
-sh_case() { # NAME RC WANT-FAILS LINES...: sub_harness on a log of LINES, exit RC, adds WANT-FAILS failures
+sh_case() { # NAME RC WANT LINES...: sub_harness on a log of LINES (none: an empty file), exit RC;
+  # WANT is "PASSES FAILS REPLAYED": what it adds to the counts, and how many lines it prints
   local name=$1 rc=$2 want=$3 got; shift 3
-  printf '%s\n' "$@" > "$out/sub-harness/$name.log"
-  got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > /dev/null; echo "$fails")
-  if [ "$got" = "$want" ]; then pass "sub_harness: $name: $want failures"
-  else fail "sub_harness: $name: $got failures, not $want"; fi
+  if [ $# -eq 0 ]; then : > "$out/sub-harness/$name.log"; else printf '%s\n' "$@" > "$out/sub-harness/$name.log"; fi
+  got=$(passes=0 fails=0; sub_harness "case $name" fake "$out/sub-harness/$name.log" "$rc" > "$out/sub-harness/$name.out"
+        echo "$passes $fails $(grep -cE '^(PASS|FAIL|SKIP) fake: ' "$out/sub-harness/$name.out")")
+  if [ "$got" = "$want" ]; then pass "sub_harness: $name: adds $want (passes, failures, replayed lines)"
+  else fail "sub_harness: $name: adds $got (passes, failures, replayed lines), not $want"; fi
 }
-sh_case "an empty exit 0" 0 1
-sh_case "an exit 0 with results but no trailer (stopped early)" 0 1 "PASS fake: a" "PASS fake: b"
-sh_case "a trailer that miscounts" 0 1 "PASS fake: a" "PASS fake: b" "fake: 3 results"
-sh_case "a trailer of 0 results" 0 1 "fake: 0 results"
-sh_case "a trailer that is not the last line" 0 1 "PASS fake: a" "fake: 1 results" "more"
-sh_case "a finished harness" 0 0 "PASS fake: a" "# note" "SKIP fake: b" "fake: 2 results"
-sh_case "a finished harness of SKIPs only" 0 0 "SKIP fake: a" "fake: 1 results"
-sh_case "a failing finished harness" 1 1 "PASS fake: a" "FAIL fake: b" "fake: 2 results"
-sh_case "a crash with no FAIL line" 2 1 "PASS fake: a" "fake: 1 results"
+sh_case "an empty exit 0" 0 "0 1 0"
+sh_case "an exit 0 with results but no trailer (stopped early)" 0 "2 1 2" "PASS fake: a" "PASS fake: b"
+sh_case "a trailer that miscounts" 0 "2 1 2" "PASS fake: a" "PASS fake: b" "fake: 3 results"
+sh_case "a trailer of 0 results" 0 "0 1 0" "fake: 0 results"
+sh_case "a trailer that is not the last line" 0 "1 1 1" "PASS fake: a" "fake: 1 results" "more"
+sh_case "a finished harness" 0 "1 0 2" "PASS fake: a" "# note" "SKIP fake: b" "fake: 2 results"
+sh_case "a finished harness of SKIPs only" 0 "0 0 1" "SKIP fake: a" "fake: 1 results"
+sh_case "a failing finished harness" 1 "1 1 2" "PASS fake: a" "FAIL fake: b" "fake: 2 results"
+sh_case "a crash with no FAIL line" 2 "1 1 1" "PASS fake: a" "fake: 1 results"
 fi # scripts
 
 if area scripts; then
@@ -5588,7 +5694,9 @@ EOF
   lake_link=()
 }
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
-elif ! lake_dir=$(mktemp -d "${TMPDIR:-/var/tmp}/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
+# The scratch parent as an absolute path (a relative TMPDIR would not
+# resolve from the package directory the fixture's commands run in).
+elif ! lake_parent=$(cd -- "${TMPDIR:-/var/tmp}" && pwd -P) || ! lake_dir=$(mktemp -d "$lake_parent/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
   fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
 else
   # The scratch directory goes however the area ends, a hangup, an

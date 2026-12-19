@@ -31,11 +31,12 @@ export TMPDIR=${TMPDIR:-/tmp}
 fails=0
 # The completion trailer tests/run.sh checks (#649): each result line adds
 # a byte to this file (from a subshell too), and the last line printed is
-# "abi: N results", N the number of result lines.
+# "abi: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
 results="$out/results.count"; : > "$results"
-pass() { printf . >> "$results"; echo "PASS abi: $1"; }
-fail() { printf . >> "$results"; fails=$((fails+1)); echo "FAIL abi: $1"; }
-skip() { printf . >> "$results"; echo "SKIP abi: $1"; }
+pass() { printf . >> "$results"; printf 'PASS abi: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL abi: %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP abi: %s\n' "${1//$'\n'/ }"; }
 py() { python3 -I "$@"; }
 abi() { py "$here/abi.py" "$@"; }
 SEEDS=${ABI_QUICK_SEEDS:-0:100}

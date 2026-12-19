@@ -36,7 +36,7 @@ fails=0
 # a byte to this file (from a subshell too), and the last line printed is
 # "difftest: N results", N the number of result lines.
 results="$out/results.count"; : > "$results"
-pass() { printf . >> "$results"; echo "PASS difftest: $1"; }
+pass() { printf . >> "$results"; printf 'PASS difftest: %s\n' "${1//$'\n'/ }"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
 # as_text: standard input as ASCII, whatever the locale: each byte that
@@ -88,7 +88,7 @@ log_reasons() {
 # The informational line every corpus run prints for each exclusion of
 # tests/MANIFEST, which used to fill the FAIL line, is the one dropped.
 corpus_drop='^difftest: corpus: excluded by tests/MANIFEST: '
-skip() { printf . >> "$results"; echo "SKIP difftest: $1"; }
+skip() { printf . >> "$results"; printf 'SKIP difftest: %s\n' "${1//$'\n'/ }"; }
 py() { python3 -I "$@"; }
 # The self-tests assume a two-way comparison (or bring their own stand-in
 # interpreter), so a configured $INTERP_UNDER_TEST is kept out of them; it
@@ -107,8 +107,18 @@ field() { py -c 'import json,sys; print(eval(sys.argv[2], {"d": json.load(open(s
 # means no failing case, not that every case ran against the reference:
 # a compile-only or reference-rejects case exits 0 too (#748), so the
 # line counts each class rather than claiming agreement.
+# The evidence is read first: a log without the slice tally, or a summary
+# that is missing or malformed, is a failure, not an empty PASS line.
 corpus_pass() {
-  pass "corpus $(grep -o "$1: [0-9]* of [0-9]* in the slice" "$2.log") ($(field "$2" 'd["slice_check"]') check), zero failing cases: $(field "$2" '", ".join(f"{v} {k}" for k, v in sorted(d["counts"].items())) or "none tested"')"
+  local tally text
+  tally=$(grep -m1 -o "$1: [0-9]* of [0-9]* in the slice" "$2.log" 2>/dev/null)
+  if [ -n "$tally" ] && text=$(py -c 'import json, sys
+d = json.load(open(sys.argv[1] + "/summary.json"))
+c = d["counts"]
+assert d["slice_check"] in ("frontend", "lexical") and isinstance(c, dict) and d["failures"] == 0
+print(f"({d['slice_check']} check), zero failing cases: " + (", ".join(f"{v} {k}" for k, v in sorted(c.items())) or "none tested"))' "$2" 2>/dev/null)
+  then pass "corpus $tally $text"
+  else fail "corpus $1 with gcc exited 0 without its evidence (the slice tally in $2.log, or a well-formed summary.json with no failures)"; fi
 }
 SEEDS=${DIFFTEST_QUICK_SEEDS:-0:60}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
@@ -117,8 +127,8 @@ icc="python3 -I $here/fake_interp.py"
 
 # --- Unit tests.
 py "$here/harness_test.py" > "$out/unit.log" 2>&1; urc=$?
-grep -E '^(PASS|FAIL) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\) difftest unit: /\1 difftest: unit: /'
-head -c "$(grep -cE '^(PASS|FAIL) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
+grep -E '^(PASS|FAIL|SKIP) ' "$out/unit.log" | sed 's/^\(PASS\|FAIL\|SKIP\) difftest unit: /\1 difftest: unit: /'
+head -c "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/unit.log")" /dev/zero | tr '\0' . >> "$results"
 fails=$((fails + $(grep -c '^FAIL ' "$out/unit.log")))
 [ "$urc" -ne 0 ] && ! grep -q '^FAIL ' "$out/unit.log" && fail "unit tests exited $urc: $(tail -3 "$out/unit.log")"
 
@@ -490,13 +500,15 @@ else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 # The summary records each selected file's exit statuses (tests/MANIFEST,
 # docs/TESTING.md): the runs of the reference and of the compiler under
 # test, for the cases that ran; none for the compile-only file (#748).
-if summary "$d" "sorted((s['class'], s['statuses']) for s in d['selected'], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str)"
+if summary "$d" "sorted([(s['class'], s['statuses']) for s in d['selected']], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str)"
 then pass "corpus mode: the summary records each selected file's exit statuses"
 else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
 # A corpus run's PASS line counts the classes: with a compile-only file it
 # says so, never that every case agreed with gcc (#748).
-cp_line=$(corpus_pass dir "$d")
-if [[ $cp_line == *"zero failing cases: 2 agree, 1 compile-only" ]] && [[ $cp_line != *"all agree"* ]] && [[ $cp_line == *"dir: 3 of 4 in the slice"* ]]
+# (In a subshell, its line captured: results=/dev/null keeps it out of
+# this run's result count.)
+cp_line=$(results=/dev/null corpus_pass dir "$d")
+if [[ $cp_line == "PASS difftest: corpus dir: 3 of 4 in the slice ("*") check), zero failing cases: 2 agree, 1 compile-only" ]]
 then pass "corpus mode: the corpus PASS line reports the class counts, not agreement (a compile-only file is counted as one)"
 else fail "corpus mode: the corpus PASS line on a corpus with a compile-only file: $cp_line"; fi
 # A string-initialised array in a corpus: the real slice check takes it,

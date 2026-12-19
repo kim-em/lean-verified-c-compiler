@@ -56,11 +56,12 @@ for d in os.listdir("/proc"):
 trap sweep EXIT
 # The completion trailer tests/run.sh checks (#649): each result line adds
 # a byte to this file (from a subshell too), and the last line printed is
-# "bench: N results", N the number of result lines.
+# "bench: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
 results="$t/results.count"; : > "$results"
-pass() { printf . >> "$results"; passes=$((passes+1)); echo "PASS bench: $1"; }
-fail() { printf . >> "$results"; fails=$((fails+1)); echo "FAIL bench: $1"; }
-skip() { printf . >> "$results"; echo "SKIP bench: $1"; }
+pass() { printf . >> "$results"; passes=$((passes+1)); printf 'PASS bench: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; fails=$((fails+1)); printf 'FAIL bench: %s\n' "${1//$'\n'/ }"; }
+skip() { printf . >> "$results"; printf 'SKIP bench: %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.

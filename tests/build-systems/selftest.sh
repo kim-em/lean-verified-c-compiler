@@ -370,6 +370,17 @@ link_checked "$T" 0 demo && bad "link_checked: one unchecked link of demo among 
 link_checked "$T" 4 demo && bad "link_checked: a build that appended no link of demo passes" || ok "link_checked: no link of the program after the mark fails"
 tl_line notdemo 1 >> "$T"
 link_checked "$T" 4 demo && bad "link_checked: a link of notdemo counts as one of demo" || ok "link_checked: another program whose name ends in the name is not a link of it"
+# A compile whose output is named like the program is not a link of it; a
+# link whose last -o names another file is not; a joined -oFILE is.
+T2="$D/t2.jsonl"
+{ printf '{"args":["-c","probe.c","-o","demo"],"passes":[{"pass":"host:assemble","ns":1}],"peak_rss_kb":1}\n'; tl_line demo 1; } > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: a compile record with -o demo is not an unchecked link of demo" || bad "link_checked: a compile record counted as a link"
+printf '{"args":["a.o","-o","demo","-o","other"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: a link whose last -o is another file counts as one of demo" || ok "link_checked: the last -o is the link's output"
+printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with a joined -odemo passes" || ok "link_checked: a joined -odemo is a link of demo (unchecked: fails)"
+printf 'not json\n' >> "$T"
+link_checked "$T" 2 test-mini && bad "link_checked: a report line that is not JSON is ignored" || ok "link_checked: a report line that is not a report line fails"
 
 # --- The negative probe reached the linker.
 inv probe-link; fake_rec "$I" 1 "/usr/bin/ld: conftest.o: in function \`main':\nconftest.c:(.text+0x5): undefined reference to \`mini_no_such_function'\ncollect2: error: ld returned 1 exit status\n"

@@ -562,13 +562,37 @@ verify_record() {
 times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 
 # link_checked TIMES MARK PROG: a line of the time report TIMES after its
-# first MARK lines is a link of PROG (an -o argument naming it), and every
-# such line has a check-image pass: that build's own links of PROG all ran
-# the linked-image check, whatever an earlier build's did.
+# first MARK lines is a link of PROG, and every such line has a
+# check-image pass: that build's own links of PROG all ran the
+# linked-image check, whatever an earlier build's did. A link is an
+# invocation with no -c, -S, -E or -fsyntax-only whose effective output
+# (the last -o FILE or -oFILE) has the basename PROG (the toy projects'
+# programs have distinct basenames); a line that is not a report line
+# fails.
 link_checked() {
-  local links
-  links=$(tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | grep -E "\"-o\",\"([^\"]*/)?$3\"")
-  [ -n "$links" ] && ! printf '%s\n' "$links" | has -v '"pass":"check-image"'
+  tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | python3 -I -c 'import json, os, sys
+prog, links, bad = sys.argv[1], 0, False
+for line in sys.stdin:
+    try:
+        r = json.loads(line)
+        args, passes = r["args"], [p["pass"] for p in r["passes"]]
+    except (ValueError, KeyError, TypeError):
+        bad = True
+        continue
+    if any(a in ("-c", "-S", "-E", "-fsyntax-only") for a in args):
+        continue
+    out, i = None, 0
+    while i < len(args):
+        if args[i] == "-o" and i + 1 < len(args):
+            out, i = args[i + 1], i + 2
+            continue
+        if args[i].startswith("-o") and len(args[i]) > 2:
+            out = args[i][2:]
+        i += 1
+    if out is not None and os.path.basename(out) == prog:
+        links += 1
+        bad = bad or "check-image" not in passes
+sys.exit(0 if links and not bad else 1)' "$3"
 }
 
 # rebuilt_after NAME TREE STAMP MIN: every object under TREE is newer

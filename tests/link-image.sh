@@ -16,11 +16,12 @@ rm -rf "$out"; mkdir -p "$out" "$out/stage-root"
 nfail=0
 # The completion trailer tests/run.sh checks (#649): each result line adds
 # a byte to this file (from a subshell too), and the last line printed is
-# "link-image: N results", N the number of result lines.
+# "link-image: N results", N the number of result lines (each one line: a
+# message's newlines become spaces).
 results="$out/results.count"; : > "$results"
-pass() { printf . >> "$results"; echo "PASS link-image: $1"; }
-fail() { printf . >> "$results"; echo "FAIL link-image: $1"; nfail=$((nfail + 1)); }
-skip() { printf . >> "$results"; echo "SKIP link-image: $1"; }
+pass() { printf . >> "$results"; printf 'PASS link-image: %s\n' "${1//$'\n'/ }"; }
+fail() { printf . >> "$results"; printf 'FAIL link-image: %s\n' "${1//$'\n'/ }"; nfail=$((nfail + 1)); }
+skip() { printf . >> "$results"; printf 'SKIP link-image: %s\n' "${1//$'\n'/ }"; }
 # has GREP-ARGS: grep -q of standard input that reads all of it (#58).
 # Under pipefail, `PRODUCER | grep -q` fails with the producer's SIGPIPE
 # (exit 141) when grep stops at a match while the producer still writes.
