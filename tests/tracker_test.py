@@ -3057,6 +3057,23 @@ try:
         del os.environ["BENCH_MANIFEST"]
     check("collect: a repository-only collection with an unreadable manifest override records a null fingerprint",
           mrc_ == 0 and mj_["inputs"]["manifest_sha256"] is None and mj_["inputs_checked"] is False)
+    # An override through a symlink and then "..": the file the filesystem
+    # (and so bench/fetch.sh) opens is fingerprinted, not the lexical one.
+    os.makedirs(os.path.join(work, "mf", "deep"), exist_ok=True)
+    with open(os.path.join(ROOT, "tests", "MANIFEST"), "rb") as f:
+        mf_bytes_ = f.read()
+    with open(os.path.join(work, "mf", "MANIFEST"), "wb") as f:
+        f.write(mf_bytes_)
+    if not os.path.lexists(os.path.join(work, "mflink")):
+        os.symlink(os.path.join(work, "mf", "deep"), os.path.join(work, "mflink"))
+    os.environ["BENCH_MANIFEST"] = os.path.join(work, "mflink", "..", "MANIFEST")
+    try:
+        _, mlj_ = run_collect("exit 0\n", "cml.json")
+    finally:
+        del os.environ["BENCH_MANIFEST"]
+    check("collect: a manifest override through a symlink and '..' fingerprints the file bench/fetch.sh opens",
+          not os.path.exists(os.path.join(work, "MANIFEST"))
+          and mlj_["inputs"]["manifest_sha256"] == hashlib.sha256(mf_bytes_).hexdigest())
     # The per-unit `coded` field is new in schema 2: a version-1 file has
     # no such field, so the generator refuses it rather than misread it.
     check("collect: writes the schema the generator reads (version 3)",

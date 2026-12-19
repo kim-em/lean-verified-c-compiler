@@ -1355,9 +1355,13 @@ def _collect(argv):
     # The configuration and the protocol's runner, checked before they are
     # read (clean_at); a path that fails here is not linked even if it is
     # clean by the end. An empty BENCH_MANIFEST is the default, as
-    # bench/fetch.sh takes it.
+    # bench/fetch.sh takes it. Any other is resolved once (symlinks before
+    # "..", as the filesystem does), so the manifest that is parsed and
+    # hashed is the one bench/fetch.sh verifies against.
     if os.environ.get("BENCH_MANIFEST") == "":
         del os.environ["BENCH_MANIFEST"]
+    elif "BENCH_MANIFEST" in os.environ:
+        os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     commit = git.stdout.strip() if git.returncode == 0 else None
     # The configuration's path in this repository, or None (a --programs
