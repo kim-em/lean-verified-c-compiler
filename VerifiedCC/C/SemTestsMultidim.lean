@@ -23,8 +23,11 @@ the frontend gives for indexing and `sizeof` (`frontend_index`), the
 paths of nested initialisers with designators (`frontend_init_paths`) and
 the sizes and bytes of static arrays of arrays (`frontend_static`). The
 driver's link check of such globals is in `tests/lean/DriverTests.lean`
-(`link_check_multidim`). The intake still refuses arrays of arrays
-(`Slice.QualType.object?`).
+(`link_check_multidim`). The intake admits arrays of arrays of the
+slice's integer and pointer types since aggregates PR C
+(`Slice.QualType.object?`, tests/lean/MultidimTests.lean), and still
+refuses an automatic initialisation step whose path meets one
+(`Slice.rowsOnPath`).
 -/
 
 namespace VerifiedCC.C.SemTestsMultidim
@@ -268,6 +271,81 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- The block of the foreign `static struct S { long tag; int data[]; } s;`
+of c17-153: 8 bytes, 8-aligned, its flexible member `data` empty, at
+offset 8. -/
+def flexObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
+/-- `int [1]` and `int (*)[1]`. -/
+def row1 : QualType := .mk (.array intTy (.fixed 1)) {} none
+def row1PtrTy : QualType := .mk (.pointer row1) {} none
+/-- `*p` for `int (*p)[1] = row();`, a row designator, as the frontend
+gives the unary `*` of a local pointer (`.deref` not from a subscript,
+over the lvalue conversion of `p`), and its decay. -/
+def flexRowLv : Ast.Expr :=
+  .mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) row1PtrTy .lvalue default) false false)
+    row1PtrTy .rvalue default) false) row1 .lvalue default
+def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false
+
+/-- **c17-153, pinned: the decay of `*p` through a pointer to an empty
+flexible array member has no step.** A foreign unit returns
+`(int (*)[1])(void *)&s.data`, offset 8 of `s`'s 8-byte block, and the
+compiled `int f(void) { int (*p)[1] = row(); return p != 0 && *p != 0; }`
+decays `*p` (C17 6.3.2.1p3). C17 defines that decay (6.7.2.1p18: the
+empty member behaves as one element, and only an access to it, or a
+pointer past it, is undefined), but `decayExtent` asks the row's 4 bytes,
+which the block does not have there, so the source is undefined: less
+defined than C17 (docs/C-SEMANTICS.md, c17-153, the fix tracked in its
+issue). A redex-only test: it starts from the decay with the pointer
+already in hand, after the foreign handoff (the result's decoding,
+`OfAbi.ptr`, is the ABI's for any pointer, and is not what c17-153 is
+about). When the fix lands, this test is to be inverted. -/
+theorem flex_row_decay_stuck (r' : RExpr) (m' : Mem) :
+    ¬ Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj r' m' := by
+  intro h
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay hext hr =>
+    have : decayExtent ctxA.L ctxA.act flexObj flexRowLv = (4, 4) := rfl
+    rw [this] at hext; cases hext
+    cases hr with
+    | blk hb _ _ hle => simp [flexObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- **A decay commits nothing (c17-108)**: whatever its operand, a decay's
+step gives back the designator's pointer, an unresolved ambiguous one
+included (`*row()` for a foreign `int (*row(void))[2]` returning `&b`
+where `a` ends at `b`), and leaves the memory as it was, so two such
+decays leave two fresh ambiguities, which `Mem.SameObj.ambLink` relates
+(SemTestsPtrBytes `sameObj_distinct_amb`: `p < q` is defined, as in C17
+6.5.8p5). -/
+theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Ptr} {fp : Footprint}
+    {m m' : Mem} {r : RExpr} (h : Red ctxA (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m r m') :
+    r = .val (.ptr p) fp ∧ m' = m := by
+  cases h with
+  | arrayDecay => exact ⟨rfl, rfl⟩
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
+/-- Two live object blocks, `a` (block 0, 8 bytes) and `b` (block 1, a
+24-byte `int [2][3]`), and the pointer `.amb 0 1 5` both one past `a` and
+the start of `b`, with no recorded choice: a state after `Mem.IntToPtr`
+has issued identifier 5 (`ambNext` is past it), as for a foreign `int
+(*row(void))[3]`'s result `b` (its decay, `&b[0]`) where `a` ends at `b`. -/
+def twoObj : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 8 8 (.object true) .unit none false)
+      else if b = 1 then some (blk0 24 16 (.object true) .unit none false) else none,
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
+    ambNext := 6 }
+
+/-- **The decay of a row through an unresolved ambiguous pointer steps,
+and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's
+(`Mem.Resolve.amb`: 12 bytes of `b` at its start, aligned for `int`), the
+result is the same ambiguous pointer, and the memory is unchanged, no
+choice recorded (C17 6.3.2.1p3). -/
+theorem amb_row_decay :
+    Red ctxA (decayR (.amb 0 1 5)) twoObj (.val (.ptr (.amb 0 1 5)) []) twoObj :=
+  .arrayDecay rfl (.amb rfl rfl rfl (by decide) (aligned_of _ 1 _ 0 4 rfl (by decide) (by decide)))
 
 /-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
 evaluates neither operator, and `a + 2` is the one-past pointer of
@@ -615,6 +693,27 @@ theorem frontend_index : True := by
       "&(*(add12(decay(a):ptr([3]int), 2)):[3]int)",
       "&(*(add4(decay(*(add12(decay(a):ptr([3]int), 2)):[3]int):ptr(int), 0)):int)", "0"]
     match fBody src1 with
+    | .ok b => expectEq ((exprs b.body).map shape) want
+    | .error e => throwError m!"{e}"
+  trivial
+
+/-- `p + 1`, `q - p`, `sizeof *p` and `p[1][0]` for `int (*p)[3]`
+parameters (aggregates PR C, where `int (*)[3]` became a slice type). -/
+def src5 : String :=
+  "int f(int (*p)[3], int (*q)[3]) { int (*r)[3] = p + 1; long d = q - p; long s = sizeof *p; " ++
+  "int x = p[1][0]; return 0; }"
+
+/-- **A row pointer's stride is the frontend's, a row's 12 bytes**: `p +
+1` and `p[1]` add 12, `q - p` divides by 12 (6.5.6p8, p9), and `sizeof
+*p` is 12, folded (6.5.3.4p2). The intake's `Slice.Ty.size` of the
+pointee (`Ty.arr`, a placeholder 1) is no input to these nodes, nor to
+the lowering, which takes the scale from the node (`Lower`'s `ptrAdd` and
+`ptrDiff` cases), so it cannot stand in for 12. -/
+theorem frontend_row_stride : True := by
+  run_tac do
+    let want := ["add12(lv(p), 1)", "diff12(lv(q), lv(p))", "assign(sizeof=12):long",
+      "lv(*(add4(decay(*(add12(lv(p), 1)):[3]int):ptr(int), 0)):int)", "0"]
+    match fBody src5 with
     | .ok b => expectEq ((exprs b.body).map shape) want
     | .error e => throwError m!"{e}"
   trivial

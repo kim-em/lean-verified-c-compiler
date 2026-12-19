@@ -21516,6 +21516,45 @@ MUTATIONS += [
          test=(C_TESTS_CB, "g_cb_progress")),
 ]
 
+
+# Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
+# #709; docs/design/SLICES.md, *Arrays of arrays and pointers to arrays*).
+MULTIDIM_TESTS = "tests/lean/MultidimTests.lean"
+MUTATIONS += [
+    dict(id="mdc-elem-zero",
+         what="Slice.QualType.elem?: an array of length 0 is a pointer's target, so int (*)[0] is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if sliceQuals q then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-elem-quals",
+         what="Slice.QualType.elem?: an array level's qualifiers are not checked, so a pointer to a volatile-qualified array type is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if n > 0 then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-object-count",
+         what="Slice.QualType.object?: an array of arrays counts its outer elements only (int [2][3] is 2 ints, not 6)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.object? e).map (fun (t, _) => (t, n))")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-object-depth",
+         what="Slice.QualType.object?: only one-dimensional arrays are objects of the slice (an array of arrays is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.slice? e).map (·, n)")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-decay-any",
+         what="Slice.checkConv: an array decays to a pointer to any slice type (int [2][3] to int *)",
+         file=SLICE,
+         hunks=[("if QualType.elem? e == some e' then ok else", "if true then ok else")],
+         test=(MULTIDIM_TESTS, "decay_row")),
+    dict(id="mdc-ptr-target",
+         what="Slice.CType.slice?: a pointer's target is a slice type only, not an array (int (*)[3] is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("  | .pointer q => (QualType.elem? q).map .ptr\n", "  | .pointer q => (QualType.slice? q).map .ptr\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+]
+
 # --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---
 STACKFRONTIER = "VerifiedCCSpec/Target/X64/StackFrontier.lean"
 STACKFRONTIER_TESTS = "VerifiedCC/Proof/Emit/StackFrontierTests.lean"

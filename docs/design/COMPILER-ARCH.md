@@ -656,8 +656,13 @@ the target of its simulation).
   milestone 7, `place` on the allocated unit's colours: the heaviest in
   the allocatable callee-saved registers, saved by the prologue and
   restored by each return, the rest in spill slots): the frame
-  (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  (`Frame.ofFunc`, the backend's layout: slots at their offsets, spill
+  slots, the return address at `B - 8`, `B` being the caller's `rsp` at
+  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`;
+  emission builds only unprotected frames today, and milestone 11's P2b1
+  wires protection into it), the stack protector's canary at `[B - 16, B - 8)`, above
+  every slot; `frameOf`, the flat semantics' view of its size and slot
+  offsets, projects the unprotected frame; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
   is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each
