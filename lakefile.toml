@@ -71,7 +71,7 @@ root = "FrozenFixture"
 # measurement tool, not `lean-cc`. Not a default target.
 [[lean_exe]]
 name = "opt-timer"
-srcDir = "tools/lean"
+srcDir = "tests/lean"
 root = "OptTimer"
 
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
