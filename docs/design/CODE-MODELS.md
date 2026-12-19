@@ -1336,7 +1336,13 @@ names another, and that PR may refine, merge or replace them.
   frame after it resumes. In it, the host makes a listed update to the
   first export's shared local before the second call. Another fixture
   announces one caller buffer and passes it to two successive exports,
-  and the second sees only the first's writes.
+  and the second sees only the first's writes. These four fixtures (a
+  caller's buffer, one buffer to two exports, the reentrant callback
+  with a host-local buffer, and the host function that passes a local
+  buffer and returns before deeper calls) are run tests of
+  `tests/run.sh`, a gcc host calling a library from the checked
+  `-shared` link: they check the outputs the machine gives. Their
+  coverage by the theorem comes with #645's PR C.
 
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
