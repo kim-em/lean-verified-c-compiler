@@ -216,7 +216,8 @@ decreasing_by unfold shrinkMax at *; omega
 def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
-  krItems ((params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax)
+  krItems ((params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax) ++
+  krItems ((params.drop argRegs.length).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 
 /-- The epilogue with its CFI, bracketed by `.cfi_remember_state` and
 `.cfi_restore_state`. -/
@@ -538,21 +539,25 @@ result of class SSE (`Mx.Arg.flt`, the result's class: emission passes
 everything in the INTEGER registers and the outgoing stack slots until
 #692's S2b2b passes SSE arguments in `%xmm0`-`%xmm7` and an SSE result
 in `%xmm0`). The count check is on the count only: a call of one of the
-unit's own functions passing more arguments than it has parameters (at
-most six) goes wrong in `Mx` (`Mx.Step.callBad`), so emission's proof,
-whose simulation ends at a wrong source state, needs nothing of it after
-the call, though such a call in a function with no outgoing area
-(`Frame.callsOut` is false) would store its stack arguments over the
-frame; a caller of the raw API is to exclude it, as lowering does
-(`Bounds`, `Typed.callArity`). -/
+unit's own functions passing more arguments than it has parameters goes
+wrong in `Mx` (`Mx.Step.callBad`), so emission's proof, whose simulation
+ends at a wrong source state, needs nothing of it after the call. A
+direct call passing more than six arguments makes its function keep an
+outgoing area (`Frame.callsOut`), whatever its callee. -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args ret | .callInd _ args ret =>
       decide (args.length ≤ maxArgs) && args.all (!·.flt) && ret.all (!·.2.1)
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
-(`Proof/Emit/EmitChecks.lean`): every function has at most six
-parameters (the argument registers; the source's `Bounds`), returns
+(`Proof/Emit/EmitChecks.lean`), and emission's acceptance checks:
+every function has at most `maxArgs`
+(22) parameters (six in the argument registers, the rest on the stack, as
+a call passes them; the source's `Bounds`; an acceptance check, which
+`unitChecks_of_lower` establishes from the source bound for a compiled
+unit, not a premise of the simulation, whose entry
+handles a parameter list of any length; the simulation's count premise
+is the call bound below, `callArgs_of`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
 passes at most `maxArgs` (22) arguments, none of class SSE and with no
@@ -561,7 +566,8 @@ non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
 its declaration's widths, or, for a variadic declaration, starts with
 its parameters' widths and has its result's (`callDeclared`), and every entry of
-`u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
+`u.decls` has at most `maxArgs` parameters (an acceptance check, like
+the definitions' count; for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no
 floating type (emission passes everything in the INTEGER registers and
@@ -573,11 +579,11 @@ failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
-  u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
+  u.funcs.all (fun f => decide (f.params.length ≤ maxArgs) &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
-  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length) &&
+  u.decls.all (fun d => decide (d.sig.params.length ≤ maxArgs) &&
     (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
@@ -1133,9 +1139,23 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most 22 arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 parameters, return widths, internal calls, encodable instructions, at most 22 arguments, declarations of at most 22 parameters, object alignments, declared calls, no floating signature)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
+
+/-- Emission leaves the outcome counts empty: the pipeline attaches them
+(`Backend.report`). -/
+theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.passes = [] := by
+  unfold emit at h
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  · cases h
 
 /-- The labels an emitted unit's sections define. -/
 def Obj.labels (o : Obj) : List String :=

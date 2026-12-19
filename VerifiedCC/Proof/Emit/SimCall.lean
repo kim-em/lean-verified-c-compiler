@@ -492,10 +492,6 @@ structure CallPlaced (E : ECtx) : Prop where
   (`Mx.Ok`). -/
   entry : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → ∃ b, fn.block fn.entry = some b
   paramsNodup : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs → (fn.params.map (·.2)).Nodup
-  /-- Every function has at most six parameters (`Emit.unitChecks`), so a
-  call of one passes no stack argument. -/
-  params6 : ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
-    fn.params.length ≤ Backend.X64.argRegs.length
   /-- The layout's stack is the image's. -/
   stackLo : E.FL.stackLo = E.I.base.stackLo
   /-- No byte of the guard is read-only (a refused push into it is a
@@ -541,13 +537,15 @@ theorem pushed_df (d : MachineData) (v : BitVec 64) : (pushed d v).df = d.df := 
 
 /-! ## The callee's entry -/
 
-/-- The value of argument number `j` of width `w` for the callee: its
+/-- The value of the argument at zero-based index `j` (the `j + 1`-th),
+of width `w`, for the callee: its
 argument register's, zero-extended (as the prologue stores it); beyond
-the sixth, the source's own. -/
+the sixth, the source's own, zero-extended (as the prologue loads it
+from its stack slot). -/
 def argVal (d : MachineData) (a : Mx.Act) (args : List Mx.Arg) (j : Nat) (w : Bits) : BitVec 64 :=
   match Backend.X64.argRegs[j]? with
   | some R => Val.zext w (d.regs.get64 R)
-  | none => ((args[j]?).map fun x => a.regs x.reg).getD 0
+  | none => Val.zext w (((args[j]?).map fun x => a.regs x.reg).getD 0)
 
 /-- A home outside registers `rs` that are neither `rsp` nor
 allocatable. -/
@@ -590,6 +588,8 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     (hfit : E.FL.stackLo + fr.size ≤ Bridge.Flat.frameBase a.sp) (hb' : fn.block fn.entry = some b')
     (hargs : Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true) (hfl : fn.pflt.all (!·) = true)
     (hlow : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
+    (hstk : ∀ j x, (args.drop Backend.X64.argRegs.length)[j]? = some x →
+      StackParam (pushed d RA).dmem (a.sp + 8 * j) x.w (Val.zext x.w (a.regs x.reg)))
     (hT : T = E.addr (E.pl.entry u (un.funcs.idxOf fn))) :
     ∃ ρ, Mx.ArgsIn fn.params (Mx.abiArgs a.regs args) ρ ∧
       Match E (.run ⟨pushed d RA, T⟩ ctl h)
@@ -652,7 +652,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     unfold argVal
     split
     · rename_i R hR; rw [low_zext]; exact hlow (y, R) (mem_zip_of_getElem? hy hR)
-    · rw [hy]; rfl
+    · rw [hy]; simp only [Option.map_some, Option.getD_some]; rw [low_zext]
   subst ha'
   refine ⟨hhp, by rw [pushed_df]; exact hdf, ?_, fn.entry, b', 0, hb', (List.drop_zero).symm, rfl,
     Nat.zero_le _, .inr (.inl ?_)⟩
@@ -664,7 +664,7 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
       rw [this] at hx; simp at hx
     · rw [pushed_out d RA hsp8 (by omega)]
       exact hMA x (by simp [hx.2.1, hx.2.2])
-  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show T = E.addr (E.pl.entry u (fidx E _))
     rw [hT]; simp [fidx, Mx.enter, hu]
   · show ((pushed d RA).regs.get64 .rsp).toNat + 8 = _
@@ -674,6 +674,24 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     simp only [ρ]
     rw [paramRegs_param _ _ _ j w v hnd hp, pushed_reg _ _ (argRegs_ne_rsp hr)]
     simp [argVal, hr]
+  · rintro j ⟨w, v⟩ hp
+    have hp' : fn.params[Backend.X64.argRegs.length + j]? = some (w, v) := hp
+    have hfw := argsFit_width _ _ _ _ hargs
+    have hjl : Backend.X64.argRegs.length + j < args.length := by
+      rw [← hfw.1]; exact (List.getElem?_eq_some_iff.mp hp').1
+    obtain ⟨x, hx⟩ : ∃ x, args[Backend.X64.argRegs.length + j]? = some x :=
+      ⟨_, List.getElem?_eq_getElem hjl⟩
+    have hxw : x.w = w := hfw.2 _ (w, v) x hp' hx
+    have hR : Backend.X64.argRegs[Backend.X64.argRegs.length + j]? = none := by simp
+    show StackParam (pushed d RA).dmem (Bridge.Flat.frameBase a.sp + 8 * j) w (ρ v)
+    rw [hB]
+    simp only [ρ]
+    rw [paramRegs_param _ _ _ _ w v hnd hp']
+    unfold argVal
+    rw [hR, hx]
+    simp only [Option.map_some, Option.getD_some]
+    have := hstk j x (by rw [List.getElem?_drop]; exact hx)
+    rwa [hxw] at this
   · intro v hv hne
     have hρv : ρ v = homeRegs fn (E.al fn) (pushed d RA).regs.get64 M' sp' v := paramRegs_other fn.params _ _ v hne
     refine homeIn_of (fun S hS => ?_) (fun k hk => ?_)
@@ -919,7 +937,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
     (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
     (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
     (henv : EnvForeign E.I ctl)
-    (hsrc : Plus E.src s₀ [.extCall g vs] s')
+    (hsrc : Plus E.src s₀ [.extCall g vs (Abi.outWitness t.data E.I.base.top)] s')
     (hm : Match E (.wait t (.ext (Saved.of t.data.regs) ra (.at t.pc) :: ctl) h) s') :
     Ev E.EM (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
   have hin : ¬ Open.InnerRet ctl t.pc := by
@@ -935,7 +953,7 @@ theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
   | unimpl hn => exact absurd hn hours
   | @callOut _ _ _ ra' _ _ hra' _ _ =>
     rw [hra] at hra'; cases hra'
-    exact .inl ⟨[.extCall g vs], _, Abi.EvMatch.one ⟨hX.addr g t.pc haddr, hargs, hal, hdf, halign⟩, hsrc, hm⟩
+    exact .inl ⟨[.extCall g vs _], _, Abi.EvMatch.one ⟨hX.addr g t.pc haddr, hargs, hal, hdf, halign, rfl⟩, hsrc, hm⟩
   | retOut hpc => exact absurd ⟨_, _, _, rfl, hpc⟩ hin
 
 /-- **Straight-line code, then a call instruction**: if every state at the
@@ -1134,6 +1152,52 @@ theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {
   obtain ⟨l, s', hst, hl, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
   exact ⟨hLf, pc, haddr, hours, l, hl, hst⟩
 
+/-- A stack argument's slot holds a value: it lies in the address space. -/
+theorem SlotHolds.lt {M : DataMem} {A : Nat} {w : Bits} {v : BitVec 64} (h : SlotHolds M A w v) : A + 8 ≤ 2 ^ 64 := by
+  obtain ⟨X, -, hb⟩ := h
+  have h7 := hb 7 (by omega)
+  unfold byte at h7
+  split at h7
+  · omega
+  · cases h7
+
+theorem natOfBytes_leBytes : ∀ (n x : Nat), C.natOfBytes (Abi.leBytes x n) = x % 2 ^ (8 * n)
+  | 0, x => by simp [Abi.leBytes, C.natOfBytes, Nat.mod_one]
+  | n + 1, x => by
+    have e : Abi.leBytes x (n + 1) = BitVec.ofNat 8 x :: Abi.leBytes (x / 256) n := by
+      simp only [Abi.leBytes, List.range_succ_eq_map, List.map_cons, List.map_map, Nat.pow_zero, Nat.div_one,
+        List.cons.injEq, true_and]
+      apply List.map_congr_left
+      intro i _
+      simp only [Function.comp, Nat.pow_succ, Nat.div_div_eq_div_mul, Nat.mul_comm]
+    rw [e, C.natOfBytes, natOfBytes_leBytes n, BitVec.toNat_ofNat,
+      show 8 * (n + 1) = 8 + 8 * n by omega, Nat.pow_add, Nat.mod_mul]
+
+/-- **A stack argument's slot holds the parameter's value at its width**,
+zero-extended (`StackParam`, as the callee's prologue loads it). -/
+theorem SlotHolds.stackParam {M : DataMem} {A : Nat} {w : Bits} {v : BitVec 64} (h : SlotHolds M A w v) :
+    StackParam M A w (Val.zext w v) := by
+  have hA := h.lt
+  obtain ⟨X, hX, hb⟩ := h
+  have h8 : w.bytes ≤ 8 := by cases w <;> decide
+  refine ⟨by omega, Abi.leBytes X.toNat w.bytes, AbiClassify.mapM_range_some _ fun k hk => hb k (by omega), ?_⟩
+  have hX' : X.toNat % 2 ^ w.n = v.toNat % 2 ^ w.n := by
+    have := congrArg BitVec.toNat hX; simpa [Mx.low, BitVec.toNat_setWidth] using this
+  apply BitVec.eq_of_toNat_eq
+  simp only [Mx.ofBytes, Bridge.Flat.ofBytes, natOfBytes_leBytes, Val.zext, BitVec.toNat_ofNat,
+    BitVec.truncate_eq_setWidth, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth, ← bits_n_eq, hX']
+
+/-- **The stack arguments at the callee's first instruction**, after the
+push of the return address, which is below them. -/
+theorem CallState.stackParams {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData} (hst : CallState E h a stk ctl m args d)
+    (hlo : 8 ≤ a.sp) (RA : BitVec 64) :
+    ∀ j x, (args.drop Backend.X64.argRegs.length)[j]? = some x →
+      StackParam (pushed d RA).dmem (a.sp + 8 * j) x.w (Val.zext x.w (a.regs x.reg)) := by
+  intro j x hj
+  have hsp8 : (d.regs.get64 .rsp).toNat = (a.sp - 8) + 8 := by rw [hst.rsp]; omega
+  exact ((hst.stack j x hj).congr fun i hi => pushed_out _ _ hsp8 (.inr (by omega))).stackParam
+
 /-- **A direct call at its `call` instruction** (the arguments moved). -/
 theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
@@ -1211,7 +1275,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
       obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
-        hRA hu hfn hfr hfits hb' hargs (hP.intSig u un fn hu hfn).1 hst.low rfl
+        hRA hu hfn hfr hfits hb' hargs (hP.intSig u un fn hu hfn).1 hst.low (hst.stackParams (by omega) _) rfl
       exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callInt hfd hfr hargs hfits hb' hρ), hm⟩
     · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callFault hfd hfr hargs (by omega)), ?_⟩
       show PFault E _ ctl
@@ -1468,9 +1532,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     · exact callsOut_call hb hk (hC.noUndefInternal _ _ _ _ hcall hfd)
         (findDirect_none_ne hrest.frameOK.1 hfd)
     · obtain ⟨un', hu', hfn', -⟩ := hC.direct _ _ _ _ hfd
-      have := (argsFit_width _ _ _ _ (hfit u fn hfd)).1
-      have := hC.params6 u un' fn hu' hfn'
-      omega
+      exact callsOut_many hb hk (by simpa [Backend.X64.argRegs] using h6)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
@@ -1575,7 +1637,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     by_cases hfits : E.FL.stackLo + (frameOf fn (E.al fn)).size ≤ Bridge.Flat.frameBase a.sp
     · obtain ⟨b', hb'⟩ := hC.entry u un fn hu hfn
       obtain ⟨ρ, hρ, hm⟩ := entry_match hC hN hP.valid hst.shape hst.df hhp hst.agree hst.rsp hst.homes hst.rest hcs
-        hRA hu hfn hfr hfits hb' hargs (hP.intSig u un fn hu hfn).1 hst.low rfl
+        hRA hu hfn hfr hfits hb' hargs (hP.intSig u un fn hu hfn).1 hst.low (hst.stackParams (by omega) _) rfl
       exact .inl ⟨_, plus_one (L := E.src) (Mx.Step.callIndInt hsym hfd hfr hargs hfits hb' hρ), hm⟩
     · refine .inl ⟨.fault, plus_one (L := E.src) (Mx.Step.callIndFault hsym hfd hfr hargs (by omega)), ?_⟩
       show PFault E _ ctl

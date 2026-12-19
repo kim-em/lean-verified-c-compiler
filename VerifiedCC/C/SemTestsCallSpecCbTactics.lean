@@ -17,6 +17,33 @@ resolve where they are used.
 
 namespace VerifiedCC.C.SemTestsCallSpecCb
 
+open VerifiedCC.C in
+/-- A response whose erased form (`Event.erase`, as the contracts see
+it) is a call in is that call in, at some stack top. -/
+theorem erase_eq_callIn {e : Event} {fa args ops} (h : e.erase = .callIn fa args ops 0) :
+    ∃ w, e = .callIn fa args ops w := by
+  cases e <;> simp_all
+
+open VerifiedCC.C in
+/-- The erasure keeps an `asmRet`. -/
+theorem erase_eq_asmRet {e : Event} {outs ops label} (h : e.erase = .asmRet outs ops label) :
+    e = .asmRet outs ops label := by
+  cases e <;> simp_all
+
+open VerifiedCC.C in
+/-- The erasure keeps an `exit`. -/
+theorem erase_eq_exit {e : Event} {st ops} (h : e.erase = .exit st ops) : e = .exit st ops := by
+  cases e <;> simp_all
+
+set_option hygiene false in
+/-- Inverts an equation `h : ev.erase = e'` the contract gives: `ev` is
+`e'` (at some stack top, for a call in), or `h` is impossible. -/
+macro "erase_cases " h:ident : tactic => `(tactic| first
+  | (obtain ⟨_, rfl⟩ := erase_eq_callIn $h)
+  | (obtain rfl := erase_eq_asmRet $h)
+  | (obtain rfl := erase_eq_exit $h)
+  | cases $h:ident)
+
 set_option hygiene false in
 /-- Refutes a negated hypothesis, among the six most recent inaccessible
 ones (`rename_i`), with `t`. -/
@@ -29,9 +56,9 @@ set_option hygiene false in
 macro "not_allowed" : tactic => `(tactic| (
   first
     | (obtain ⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩ := ‹(cbE.asm _).allowed _ _ _ _› <;>
-        first | (cases h1; done) | (cases h2; done))
+        first | (cases h1; done) | (erase_cases h2; done))
     | (obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _› <;>
-        first | (cases h1; done) | (cases h2; done))))
+        first | (cases h1; done) | (erase_cases h2; done))))
 
 set_option hygiene false in
 /-- An `envPlaceUB` step in `cbE` at a pending `asm` block (where
@@ -39,6 +66,6 @@ set_option hygiene false in
 operations, which have an outcome. -/
 macro "place_ok" : tactic => `(tactic| (
   obtain ⟨⟨h1, h2⟩ | ⟨⟨_, h1⟩, h2⟩ | ⟨h1, h2⟩, -⟩ := ‹ContractOK LPQ cbE _ _ _ _› <;>
-    first | (cases h1; done) | (cases h2; cases ‹envRespOps _ = some _›; all_goals neg_hyp ⟨_, .nil⟩)))
+    first | (cases h1; done) | (erase_cases h2; cases ‹envRespOps _ = some _›; all_goals neg_hyp ⟨_, .nil⟩)))
 
 end VerifiedCC.C.SemTestsCallSpecCb

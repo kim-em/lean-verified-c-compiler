@@ -24,7 +24,11 @@ parts from register and stack facts:
 * `argsAt_of_regs`: `ArgsAt vs d top` when the low `w` bits of each
   argument register, and of each stack slot `rsp + 8 + 8 * (i - 6)`, are
   the argument's value (`argGpr`);
-* `argsInAt_of_regs`: likewise `ArgsInAt vs d top`, for a call in;
+* `argsInAt_of_regs`: likewise `ArgsInAt vs d top`, for a call in of
+  at most six; `argsInAt_of_slots`, for any number, each stack argument
+  either passed (`IntArg`), its value bytes readable and holding it, or
+  not passed (`AbiVal.unread`, `IntArgIn`), its value bytes not
+  readable;
 * `alOk_of_al_zero`: `AlOk vs d` when `%al` is `0` (as the emitter's
   `alZero` leaves it before every call, `Proof.Emit.al_zero_of_rax`);
 * `retAt_of_rax`: `RetAt (some (.mk w v)) d` when the low `w` bits of
@@ -46,6 +50,17 @@ def IntArg : AbiVal → Prop
   | .mk w _ => w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64
   | _ => False
 
+/-- An INTEGER scalar of a call in's arguments: a passed one (as
+`IntArg`), or an INTEGER slot of the same widths the environment did not
+pass (`AbiVal.unread`). -/
+def IntArgIn : AbiVal → Prop
+  | .mk w _ | .unread false w => w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64
+  | _ => False
+
+theorem intArgIn_of {v : AbiVal} (h : IntArg v) : IntArgIn v := by
+  match v, h with
+  | .mk _ _, h => exact h
+
 /-- The `i`-th INTEGER argument register's value (`%rdi, %rsi, %rdx,
 %rcx, %r8, %r9`), as `regVal` reads it. Only for `i < 6`: from 6 on there
 is no such register, and this is `%r9`'s value (the lemmas here all
@@ -66,26 +81,35 @@ takes one eightbyte slot (alignment 8, size rounded up to 8). -/
 def IntTy (t : CType) : Prop :=
   classifyType t = [.integer] ∧ t.size ≤ 8 ∧ slotAlign t = 8 ∧ VerifiedAsm.Call.Layout.alignUp t.size 8 = 8
 
-theorem abiTy_intArg {v : AbiVal} (h : IntArg v) :
+theorem abiTy_intArgIn {v : AbiVal} (h : IntArgIn v) :
     ∃ t, abiTy v = some t ∧ IntTy t ∧ t.size = valWidth v / 8 := by
   match v, h with
-  | .mk w _, h =>
+  | .mk w _, h | .unread false w, h =>
     rcases h with rfl | rfl | rfl | rfl
     all_goals exact ⟨_, rfl, ⟨by decide, by decide, by decide, by decide⟩, by simp only [valWidth]; rfl⟩
 
-theorem mapM_abiTy_ints : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArg v) →
+theorem abiTy_intArg {v : AbiVal} (h : IntArg v) :
+    ∃ t, abiTy v = some t ∧ IntTy t ∧ t.size = valWidth v / 8 :=
+  abiTy_intArgIn (intArgIn_of h)
+
+theorem mapM_abiTy_intsIn : ∀ {vs : List AbiVal}, (∀ v ∈ vs, IntArgIn v) →
     ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ IntTy t ∧ t.size = valWidth v / 8
   | [], _ => ⟨[], rfl, rfl, fun _ _ h => by simp at h⟩
   | v :: vs, h => by
-    obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArg (h v (List.mem_cons_self ..))
-    obtain ⟨tys, hm, hl, hi⟩ := mapM_abiTy_ints (vs := vs) fun x hx => h x (List.mem_cons_of_mem _ hx)
+    obtain ⟨t, ht, hit, hsz⟩ := abiTy_intArgIn (h v (List.mem_cons_self ..))
+    obtain ⟨tys, hm, hl, hi⟩ := mapM_abiTy_intsIn (vs := vs) fun x hx => h x (List.mem_cons_of_mem _ hx)
     refine ⟨t :: tys, ?_, by simp [hl], ?_⟩
     · simp [List.mapM_cons, ht, hm]
     · intro i x hx
       cases i with
       | zero => simp at hx; subst hx; exact ⟨t, rfl, hit, hsz⟩
       | succ i => simpa using hi i x (by simpa using hx)
+
+theorem mapM_abiTy_ints {vs : List AbiVal} (h : ∀ v ∈ vs, IntArg v) :
+    ∃ tys, vs.mapM abiTy = some tys ∧ tys.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, tys[i]? = some t ∧ IntTy t ∧ t.size = valWidth v / 8 :=
+  mapM_abiTy_intsIn fun v hv => intArgIn_of (h v hv)
 
 /-- One INTEGER type, with an INTEGER register left (`st.gp < 6`) and the
 SSE count within its bound (`st.sse ≤ 8`, which `fitsInRegs` also
@@ -211,12 +235,12 @@ theorem placeArgs_ints' : ∀ (tys : List CType) (st : PlaceState), (∀ t ∈ t
 
 /-- **The classifier's layout of the slice's arguments, any number**: the
 `i`-th INTEGER scalar at `intLoc i`, no vector register used. -/
-theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
-    (hint : ∀ v ∈ vs, IntArg v) :
+theorem classify_intsIn {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
+    (hint : ∀ v ∈ vs, IntArgIn v) :
     (classify ⟨none, tys, false⟩).sseUsed = 0 ∧ (classify ⟨none, tys, false⟩).args.length = vs.length ∧
       ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
         some ⟨t, [.integer], intLoc i (valWidth v / 8)⟩ ∧ t.size = valWidth v / 8 := by
-  obtain ⟨tys', hm', hl', hi'⟩ := mapM_abiTy_ints hint
+  obtain ⟨tys', hm', hl', hi'⟩ := mapM_abiTy_intsIn hint
   rw [hm] at hm'
   cases hm'
   have hall : ∀ t ∈ tys, IntTy t := by
@@ -234,6 +258,13 @@ theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy
   refine ⟨t, ?_, hsz⟩
   rw [hp.2.2 i t ht]
   simp [initState, hsz]
+
+theorem classify_ints' {vs : List AbiVal} {tys : List CType} (hm : vs.mapM abiTy = some tys)
+    (hint : ∀ v ∈ vs, IntArg v) :
+    (classify ⟨none, tys, false⟩).sseUsed = 0 ∧ (classify ⟨none, tys, false⟩).args.length = vs.length ∧
+      ∀ (i : Nat) v, vs[i]? = some v → ∃ t, (classify ⟨none, tys, false⟩).args[i]? =
+        some ⟨t, [.integer], intLoc i (valWidth v / 8)⟩ ∧ t.size = valWidth v / 8 :=
+  classify_intsIn hm fun v hv => intArgIn_of (hint v hv)
 
 /-! ## Bytes of a register -/
 
@@ -332,6 +363,39 @@ theorem argsInAt_of_regs {vs : List AbiVal} {d : MachineData} {top : Nat}
     simp only [argBytes, piecesBytes, regVal_intArgReg d hlt]
     have hsz : w / 8 ≤ 8 := by omega
     simp [hsz, valBytes_of_low hw hX, valWidth]
+
+/-- **`ArgsInAt` of a call in's INTEGER arguments, any number**: each of
+the first six passed and the low bits of its argument register
+(`argGpr`), and each further one, at `8 (i - 6)` above the caller's
+`%rsp`, either passed, its value bytes below `top` and mapped holding
+it, or not passed (`AbiVal.unread`) and its value bytes not so. -/
+theorem argsInAt_of_slots {vs : List AbiVal} {d : MachineData} {top : Nat}
+    (hint : ∀ v ∈ vs, IntArgIn v)
+    (hreg : ∀ (i : Nat) v, vs[i]? = some v → i < 6 →
+      ∃ (w : Nat) (x : BitVec w), v = .mk w x ∧ argGpr d i % 2 ^ w = x.toNat)
+    (hstk : ∀ (i : Nat) v, vs[i]? = some v → 6 ≤ i →
+      (v.isUnread = true ∧ ¬ (d.regs.rsp.toNat + 8 + 8 * (i - 6) + valWidth v / 8 ≤ top ∧
+          (memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (i - 6)) (valWidth v / 8)).isSome)) ∨
+        (v.isUnread = false ∧ d.regs.rsp.toNat + 8 + 8 * (i - 6) + valWidth v / 8 ≤ top ∧
+          memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * (i - 6)) (valWidth v / 8) = some (valBytes v))) :
+    ArgsInAt vs d top := by
+  obtain ⟨tys, hm, -, -⟩ := mapM_abiTy_intsIn hint
+  obtain ⟨-, hl, hi⟩ := classify_intsIn hm hint
+  refine ⟨tys, hm, hl, fun i v a hv ha => ?_⟩
+  obtain ⟨t, ht, htsz⟩ := hi i v hv
+  rw [ht] at ha
+  cases ha
+  by_cases hlt : i < 6
+  · obtain ⟨w, x, rfl, hX⟩ := hreg i v hv hlt
+    have hw : w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64 := hint _ (List.mem_of_getElem? hv)
+    refine .inr ⟨rfl, by simp [Readable, intLoc, hlt], ?_⟩
+    simp only [argBytes, intLoc, hlt, ite_true, piecesBytes, regVal_intArgReg d hlt]
+    have hsz : w / 8 ≤ 8 := by omega
+    simp [hsz, valBytes_of_low hw hX, valWidth]
+  · simp only [Readable, InWindow, argBytes, intLoc, hlt, ite_false, htsz]
+    rcases hstk i v hv (by omega) with h | ⟨hu, hw, hb⟩
+    · exact .inl h
+    · exact .inr ⟨hu, ⟨hw, by rw [hb]; rfl⟩, hb⟩
 
 /-- **`AlOk` with `%al = 0`** for the slice's arguments, which use no
 vector register. -/

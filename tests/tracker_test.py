@@ -34,6 +34,8 @@ import time
 from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(ROOT, "scripts", "tracker", "classics", "fib.c"), "rb") as _f:
+    FIB_SHA = hashlib.sha256(_f.read()).hexdigest()
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import collect  # noqa: E402
 import generate as gen  # noqa: E402
@@ -61,7 +63,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("words", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -69,8 +71,8 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706).
-LEAN_OK = ["times", "ptrdiff"]
+# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755).
+LEAN_OK = ["times", "ptrdiff", "rgb"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1368,8 +1370,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1378,7 +1380,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff classic, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff and rgb classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1513,7 +1515,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -1548,7 +1550,8 @@ try:
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
-            dict(name="fib", title="Fib", kind="classic", record="repo", bench=[], units=["a.c"],
+            dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["scripts/tracker/classics/fib.c"],
+                 defs=["-DFIB_MAX=38"], unit_sha256=[FIB_SHA],
                  results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
                                       "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
@@ -2150,6 +2153,75 @@ try:
           and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
+    fibrow_ = re.search(r'(?s)<a href="p/fib.html">.*?</tr>', text["index.html"])
+    check("generate: the Theorem column: fib's statements and the proofs named, on the index and its page,"
+          " the page saying what the theorem is about; no theorem cell content for a program with no row",
+          fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
+          and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
+          and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
+          and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
+          and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
+          and "<code>CSpec</code>" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and "proofs named" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
+          and "<th>Theorem</th>" not in text["p/coremark.html"])
+    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
+    cell_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r")
+    cell2_ = gen.theorem_cell(thm_, {"commit": "def5678"}, "https://github.com/o/r")
+    check("theorem_cell: a row with no proof named says so; a link only at the revision the lines were read at",
+          "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
+          and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
+          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
+    body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
+                 "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
+    sp_ = gen.statement_span(body_src_, "S", "x")
+    check("statement_body: the statement from its def line, as written (spacing, comments and line breaks kept), not"
+          " an example in its doc; a column-0 comment does not end it",
+          gen.statement_body(body_src_, sp_[2], sp_[1])
+          == "def S : Prop /- := -/ :=\n/- a column-0 comment -/\n  -- c\n  A  \"x  y\"")
+    src_ = "\n".join(["/- a plain comment -/", "def S : Prop :=", "  True ∧", "", "    True", "", "/-- doc", "-/",
+                       "def T : Prop :=", "  True", "theorem t : T := trivial"])
+    lit_src_ = ('def S : Prop :=\n  P r#"a\n"#\n\ndef U : Prop :=\n  Q "b\n"\n\ntheorem t : S := x\n')
+    sp1_, sp2_ = gen.statement_span(lit_src_, "S", "x"), gen.statement_span(lit_src_, "U", "x")
+    check("statement_span: a multiline literal's closing line, at column 0, is the statement's, not the next item",
+          sp1_ == (1, 3, 1) and sp2_ == (5, 7, 5)
+          and gen.statement_body(lit_src_, sp1_[2], sp1_[1]) == 'def S : Prop :=\n  P r#"a\n"#')
+    nb_src_ = "def S : Prop :=\n  True\n/-- A nearby definition -/ def T : Prop := False\n"
+    nb2_src_ = "def S : Prop :=\n  True\n/- a\n-/ def T : Prop := False\n"
+    amb_src_ = "def S : Prop :=\n/- c -/ True\n"
+    try:
+        gen.statement_span(amb_src_, "S", "x")
+        amb_ok_ = False
+    except gen.DataError:
+        amb_ok_ = True
+    check("statement_span: a column-0 comment then a command ends the statement; a column-0 comment then other"
+          " code is refused as ambiguous",
+          gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
+          and amb_ok_)
+    thf_ = {"fib": dict(bench=["fib"], src="f.c", src_sha="a" * 64, defs=["-DN=1"])}
+    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"])
+    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines has its theorem; another program named alike, another source or digest, other defines, or none recorded, has none",
+          gen.theorem_of(thf_, okp_) is not None
+          and gen.theorem_of(thf_, dict(okp_, bench=[])) is None
+          and gen.theorem_of(thf_, dict(okp_, units=["g.c"])) is None
+          and gen.theorem_of(thf_, dict(okp_, name="hanoi")) is None
+          and gen.theorem_of(thf_, dict(okp_, units=["./f.c"])) is not None
+          and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
+          and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+    check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
+          " the next top-level item does",
+          gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
+    lits_ = [("namespace A\ndef quote : Char := '\"'\ndef S : Prop := True\nend A\n", (3, 3)),
+             ('namespace A\ndef r := r#"a " \ndef S : Prop := False"#\ndef S : Prop :=\n  True\nend A\n', (4, 5)),
+             ("namespace A\nmutual\ndef f : Nat := 0\nend\ndef S : Prop := True\nend A\n", (5, 5)),
+             ("namespace A\n/-- doc\n  /- note -/\n-/\ndef S : Prop := True\nend A\n", (2, 5)),
+             ("namespace A\ndef x' := 1\ndef S : Prop := x' = 1\nend A\n", (3, 3)),
+             ("namespace O\ndef S : Prop := True\nend O\nnamespace A\ndef S : Prop := True\nend A\n", (5, 5))]
+    check("statement_lines: a character or raw string literal, a mutual block, a comment nested in the doc"
+          " comment, a primed name and another namespace's definition are read right",
+          all(gen.statement_lines(t, "S", "x", "A") == want for t, want in lits_))
     check("generate: an unstable gcc reference shows why",
           "unstable (timed run crashed)" in gen.program_html(
               dict(name="u", title="U", kind="classic", record="repo", units=[], diagnostics=[], other_errors=[],
@@ -2228,14 +2300,15 @@ try:
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
     # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages.
+    # px at 1280 px); every level is on the program pages. The fifth text
+    # column is the Theorem column (#698).
     thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
     heads2 = re.findall(r"<th[ >]", thead2)
     nums2 = re.findall(r'<th class="num">', thead2)
     check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
           "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
           len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
-          and len(heads2) == 4 + 3 + 6 + 1)
+          and len(heads2) == 5 + 3 + 6 + 1)
     pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', m.group(2))]
