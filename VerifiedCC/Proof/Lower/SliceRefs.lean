@@ -48,6 +48,12 @@ theorem RC.sub {r : Result} {l l' : List String} (h : RC r l) (hs : ∀ s ∈ l'
 theorem RC.reject {id : String} {loc : SrcPos} {msg : String} (l : List String) : RC (reject id loc msg) l :=
   fun h => nomatch h
 
+theorem RC.cmpR {loc : SrcPos} {a b : Expr} {r : Result} {l : List String} (h : RC r l) :
+    RC (checkCmpR loc a b r) l := by
+  unfold checkCmpR; split
+  · exact RC.reject l
+  · exact h
+
 theorem RC.refer (s : String) : RC (refer s) [s] := by
   intro _ x hx; rw [List.mem_singleton] at hx; subst hx; exact Array.mem_singleton.2 rfl
 
@@ -146,7 +152,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .unary _ k e, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .logNot e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .arith _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .cmp _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
+  | .cmp _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (RC.cmpR (expr_rc b))
   | .ptrAdd a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrDiff a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .logAnd a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)

@@ -1246,9 +1246,10 @@ and aggregate trailing arguments, and variadic definitions
 
 The intake accepts pointers to function types (`Slice.Ty.fn`, with its
 parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
-prototyped, non-variadic function type with plain qualifiers whose
-result is `void`, and whose result and parameters are otherwise integer
-types or pointer chains ending in an integer type or `void` (`int`,
+prototyped, non-variadic function type with plain qualifiers. Its
+result is `void` or a signature type, and its parameters are signature
+types: integer types or pointer chains ending in an integer type or
+`void` (`int`,
 `long *`, `char **`, `const void *`; `Slice.Ty.fnSigOk`: no structure,
 union or function pointer at any depth, so `int (*)(struct S *)` is
 refused). A call through one passes at most `Slice.maxCallArgs` (22)

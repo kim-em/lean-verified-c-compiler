@@ -2592,8 +2592,10 @@ theorem fnptr_slice_types :
   decide +kernel
 
 /-- Every pointer conversion from or to a function pointer is refused
-(fn-ptr F3b's, `ptrToPtrConv`): between two function types, and with
-`void *`. -/
+(`ptrToPtrConv`): between two function types, fn-ptr F3b's to lift; and
+with `void *` either way, which F3b keeps refused (no C17 conversion,
+6.3.2.3p1, p8; J.5.7's extension), but for the null pointer constant
+`(void *)0`, whose frontend conversion F3b's fix admits. -/
 theorem fnptr_conv_refused :
     ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
       ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
@@ -2659,6 +2661,19 @@ F3b; only `(void *)0` against a function pointer names F3b. -/
   (fun ms => ms.any (fun m => holds m "('&fp')" && holds m "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 == fp; }").map
   (fun ms => ms.any (holds · "until fn-ptr F3b") && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 != fp; }").map
+  (fun ms => ms.any (holds · "until fn-ptr F3b") && !ms.any (holds · "J.5.7")) == some true
+-- Implicit conversions of a function pointer to `void *` other than in
+-- `(void *)0 == p` (constraint violations GCC accepts) are J.5.7's.
+#guard (msgs? "int f(int x) { return x; } int main(void) { void *v = f; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; void *vp; int main(void) { return vp == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return ((const void *)0) == fp; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+-- An identity cast of a refused function pointer type keeps its reason.
+#guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map

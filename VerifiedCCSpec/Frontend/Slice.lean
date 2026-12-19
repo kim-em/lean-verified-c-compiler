@@ -280,7 +280,8 @@ inductive Ty where
   values or lvalues of a function type: `ptr (fn ..)` is a pointer to a
   function, whose value is the decay of a function designator
   (6.3.2.1p4), and a function designator is only a callee or such a
-  decay's operand (`checkCallee`, `checkFnDecay`). -/
+  decay's operand (`checkCallee`; `checkConv`'s `.functionDecay` arm and
+  `checkFnDesignator`). -/
   | fn (ret : Ty) (params : TyList)
   deriving DecidableEq, Repr
 
@@ -825,14 +826,23 @@ def nullVoidConst : Expr → Bool
   | .mk (.conv .nullToPointer _ _ _) (.mk (.pointer (.mk .void pq _)) q _) _ _ => plainQuals q && plainQuals pq
   | _ => false
 
-/-- Whether a conversion of `e` (`fromCast` from the cast syntax) is one
-the frontend gives for a null pointer constant compared with, or cast
-to, a pointer to a function (`checkConv`'s `nullSrc`, for the
-messages): the constant `(void *)0` itself (`nullVoidConst`), or, not
-from a cast, a pointer to a function converted to `void *`, as the
-frontend converts the right operand of `(void *)0 == p`. -/
-def convNull (e : Expr) (fromCast : Bool) : Bool :=
-  nullVoidConst e || (!fromCast && CType.isFnPtr e.ty.ty)
+/-- Whether a comparison's operands are `(void *)0 == p` for a pointer
+to a function `p`, which the frontend gives as the constant compared
+with `p` converted to `void *` (not from a cast), rather than as the
+constant's conversion (C17 6.3.2.3p3, 6.5.9p2). -/
+def nullCmpRev (a b : Expr) : Bool :=
+  nullVoidConst a && match b with
+    | .mk (.conv .pointerToPointer x false _) bty _ _ => CType.isFnPtr x.ty.ty && CType.isVoidPtr bty.ty
+    | _ => false
+
+/-- The check `r` of a comparison's right operand `b`, unless the
+comparison is `(void *)0 == p` (`nullCmpRev`), which is refused as such,
+fn-ptr F3b's with the frontend's fix (its conversion of `p` to `void *`
+is not walked). -/
+def checkCmpR (loc : SrcPos) (a b : Expr) (r : Result) : Result :=
+  if nullCmpRev a b then
+    reject "slice.conv" loc "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which the frontend gives as the function pointer converted to 'void *' rather than as the constant's conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until fn-ptr F3b"
+  else r
 
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): a
 pointer to a function's is fn-ptr F3b's, with its other conversions. -/
@@ -849,8 +859,8 @@ slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
 a scalar to `_Bool`. A function designator's decay (C17 6.3.2.1p4) is
 admitted to a pointer to its own function type of the slice (`Ty.fn`,
 fn-ptr F3a), as a callee (`checkCallee`) or as a value. `nullSrc` says
-the conversion is one the frontend gives for a null pointer constant
-(`convNull`), for the messages. -/
+the operand is the null pointer constant `(void *)0`
+(`nullVoidConst`), for the messages. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
     (nullSrc : Bool := false) : Result :=
   match k with
@@ -884,13 +894,13 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       -- The frontend converts a null pointer constant `(void *)0` compared
       -- with a function pointer, or cast to one, by `pointerToPointer`, not
       -- by `nullToPointer` (C17 6.3.2.3p3): fn-ptr F3b's, with the
-      -- frontend's fix. Any other conversion between a pointer to a
-      -- function and one to an object or `void` is no C17 conversion
-      -- (6.3.2.3p1, p8) but a common extension (J.5.7).
+      -- frontend's fix (`(void *)0 == p`, where it converts `p`, is
+      -- `checkCmpR`'s). Any other conversion between a pointer to a
+      -- function and one to an object or `void`, by a cast or implicitly
+      -- (a constraint violation then, 6.5.16.1p1, 6.5.9p2, 6.5.15p3), is
+      -- no C17 conversion (6.3.2.3p1, p8) but a common extension (J.5.7).
       reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until fn-ptr F3b"
-      else if nullSrc && CType.isVoidPtr dst.ty then
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', an implicit conversion of a pointer to a function to 'void *', which the frontend gives when a function pointer is compared with a 'void *' operand: against the null pointer constant '(void *)0' (C17 6.3.2.3p3, 6.5.9p2) outside the slice until fn-ptr F3b, against any other a constraint violation (6.5.9p2)"
       else
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice")
     | _, _ =>
@@ -1568,15 +1578,18 @@ def calleeDirect : Expr → Bool
 /-- The reason a node whose own type is refused (`checkExpr`, which then
 walks no further) has from its operation as well, for the messages:
 arithmetic on a pointer to a function (a GNU extension), a conversion
-from or to one (`checkConv`'s reason: F3b's, J.5.7's or F5's), and the
+from or to one (`checkConv`'s reason: F3b's, J.5.7's or F5's; an identity
+cast of one, `identityMsg`, F3b's), and the
 address of a function (`&f`, F3b's). -/
 def refusedOpWhy (loc : SrcPos) (ty : QualType) : ExprNode → Result
   | .ptrAdd p _ _ _ | .ptrCompoundAssign p _ _ _ | .ptrIncDec _ _ p _ =>
     if CType.isFnPtr p.ty.ty then checkNoVoidArith loc p else ok
-  | .conv k e fc _ =>
+  | .conv .cast e _ _ =>
+    if CType.isFnPtr e.ty.ty && e.ty.ty == ty.ty then reject "slice.conv" loc (identityMsg e.ty) else ok
+  | .conv k e _ _ =>
     if (k == .pointerToPointer || k == .pointerToInt || k == .intToPointer) &&
         (CType.isFnPtr e.ty.ty || CType.isFnPtr ty.ty) then
-      checkConv loc k e.ty ty (nullSrc := convNull e fc)
+      checkConv loc k e.ty ty (nullSrc := nullVoidConst e)
     else ok
   | .addrOf e =>
     match e.ty.ty with
@@ -1653,7 +1666,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator loc e fl
-  | .conv k e fc _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (convNull e fc) ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (nullVoidConst e) ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -1684,12 +1697,12 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if cmpKind k then ok else
       reject "slice.expr" loc
         s!"a comparison of '{QualType.show a.ty}' values outside the supported integer and pointer comparisons") ++
-      checkFnCmp loc op a ++ checkExpr a ++ checkExpr b
+      checkFnCmp loc op a ++ checkExpr a ++ checkCmpR loc a b (checkExpr b)
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp op k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
       reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
-      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkExpr b (floats := true)
+      checkFnCmp loc op a ++ checkExpr a (floats := true) ++ checkCmpR loc a b (checkExpr b (floats := true))
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
   -- operands: a constraint violation (6.5.6p3 asks pointers to complete
