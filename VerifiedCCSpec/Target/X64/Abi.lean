@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Event
+import VerifiedCCSpec.Target.X64.Open
 import X86Asm.Call.Classify
 
 /-!
@@ -14,7 +15,7 @@ machine event (`X64Event`) to a block of C events, and the theorems
 compare the open target semantics' traces with the C semantics' through
 it (`Sem.RefinesBy`, `Sem/Match.lean`):
 
-* a call out of our code is the C event `extCall f vs` when it reaches
+* a call out of our code is the C event `extCall f vs sp` when it reaches
   the address the link gives `f`, the arguments `vs` are where the System
   V psABI (§3.2.3) puts them, as the shared classifier
   (`X86Asm.Call.classify`, lean-verified-asm) places them, in the argument
@@ -22,11 +23,12 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   vector registers used (§3.5.7; every call out, as for a call that may reach
   a variadic function: decision 50, Q2), the stack is aligned
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
-  flag is clear (§3.2.1, §3.2.2);
-* a call into our code is `callIn fa vs ops` at the address `fa`, with
+  flag is clear (§3.2.1, §3.2.2), with the layout witness `sp` the end
+  of the argument window (`outWitness`);
+* a call into our code is `callIn fa vs ops top` at the address `fa`, with
   the arguments where the psABI puts them (an argument in a stack slot
-  the environment could not pass is `AbiVal.unread`) and the same
-  operations, or, for a definition the C semantics may call in to
+  the environment could not pass is `AbiVal.unread`), the same
+  operations and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
   (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
 * a return is `extRet v ops` or `retOut v mem` with the result in the
@@ -106,7 +108,7 @@ covered definition the C semantics may call in to (`C.CallInTarget`,
 `C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
 incoming ones (`Param.incoming`: a K&R `float` parameter receives a
 `double`); a call in to no target admits any shape, and is matched by
-the canonical `callIn fa [] ops`. -/
+the canonical `callIn fa [] ops (inWitness d)`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType
   | .mk w _ | .unread false w =>
     if w = 8 then some (.scalar (.int .b1 false)) else if w = 16 then some (.scalar (.int .b2 false))
@@ -250,13 +252,31 @@ def RetAt : Option AbiVal → MachineData → Prop
     | .regs ps => piecesBytes d ps 0 = some (valBytes v)
     | _ => False
 
+/-- **A call out's layout witness** (`C.Event.extCall`), with `d` the
+machine data at the callee's entry and `top` the top of the stack: the
+end of the call's argument window, `rsp + 8 + Open.argWindow`, cut at
+the top of the stack, the bound up to which the environment may change
+the stack unlisted while the call is the innermost pending one
+(`Open.envBound`). -/
+def outWitness (d : MachineData) (top : Nat) : Nat := min (d.regs.rsp.toNat + 8 + Open.argWindow) top
+
+/-- **A call in's layout witness** (`C.Event.callIn`), with `d` the
+machine data at the callee's first instruction: the call's stack top,
+the caller's `%rsp` before the call, `rsp + 8` past the return slot. -/
+def inWitness (d : MachineData) : Nat := d.regs.rsp.toNat + 8
+
 /-- **The C event `c` is the machine event `t`.** A call out reaches the
 address the link gives `f`, with the arguments where the psABI puts
 them, `%al` set, the direction flag clear and the stack aligned (`rsp + 8`
 a multiple of 16 at the callee's entry). A call in is at `fa`, with its
 arguments where the psABI puts them. A return has its result in the
 psABI's registers, and a return to the environment carries the data
-memory at the return, byte by byte (#36's snapshot part). The
+memory at the return, byte by byte (#36's snapshot part). The layout
+witnesses are the machine's (docs/design/CODE-MODELS.md, section 10): a
+call out's is the end of its argument window (`outWitness`), a call
+in's its stack top (`inWitness`). The closed machine's return from
+`main` (`mainExit`) carries no stack pointer, and leaves the witness of
+its `exit` call free. The
 environment's operations and an exit status are
 equal. The closed model's return from `main` is the C call `exit(status)`.
 
@@ -273,16 +293,17 @@ violation, unless a read among its operations disagrees with memory
 before any operation that is a violation, which makes the response
 impossible, as for every response of an admissible shape. -/
 def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
-  | .extCall f vs, .callOut pc d top =>
-    X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0
-  | .callIn fa vs ops, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top
+  | .extCall f vs sp, .callOut pc d top =>
+    X.addr f = some pc ∧ ArgsAt vs d top ∧ AlOk vs d ∧ d.df = false ∧ (d.regs.rsp.toNat + 8) % 16 = 0 ∧
+      sp = outWitness d top
+  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d
   | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops, .extRet d ops' => ops = ops' ∧ RetAt v d
   | .retOut v mem, .retOut d => RetAt v d ∧ mem = X64.byte d.dmem
   | .envStep ops, .envStep ops' => ops = ops'
   | .exit s ops, .exit s' ops' => s = s' ∧ ops = ops'
   | .abort ops, .abort ops' => ops = ops'
-  | .extCall f vs, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]
+  | .extCall f vs _, .mainExit s => f = "exit" ∧ vs = [.mk 32 s]
   | _, _ => False
 
 /-- The access `a` touches a byte of a range of `rs`: both are nonempty

@@ -130,10 +130,10 @@ correctness theorems*: undefined behaviour after the trace prefix that
 includes it); see the proof's cases. -/
 theorem callIn_ub_has_event (L : Linked) (E : EnvSpec) (stk : List Frame) (m : Mem) (l : Option Event)
     (h : Step L E log (.wait stk m) l .wrong) :
-    (∃ f args ops, l = some (.callIn f args ops)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨
+    (∃ f args ops top, l = some (.callIn f args ops top)) ∨ (∃ r ops, l = some (.extRet r ops)) ∨
       (∃ outs ops, l = some (.asmRet outs ops none)) ∨ ∃ ev ops, l = some ev ∧ envRespOps ev = some ops := by
   cases h with
-  | callInUB => exact .inl ⟨_, _, _, rfl⟩
+  | callInUB => exact .inl ⟨_, _, _, _, rfl⟩
   | extRetNoreturnUB => exact .inr (.inl ⟨_, _, rfl⟩)
   | asmStoreUB | asmRetVolUB => exact .inr (.inr (.inl ⟨_, _, rfl⟩))
   | envPlaceUB h => exact .inr (.inr (.inr ⟨_, _, rfl, h⟩))

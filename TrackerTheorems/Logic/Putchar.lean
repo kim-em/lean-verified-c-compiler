@@ -42,6 +42,12 @@ theorem PutcharRet.not_placeFail {c r : BitVec 32} {ops : List EnvOp} (h : Putch
     {m : Mem} : ¬ m.EnvPlaceFail A ops := by
   rcases h with ⟨-, rfl⟩ | ⟨-, rfl | rfl⟩ <;> intro hf <;> (repeat cases hf; rename_i hf) <;> cases hf
 
+/-- A response with its layout witness erased (`Event.erase`) is a
+return exactly when the response is: a return has no witness. -/
+theorem erase_eq_extRet {ev : Event} {v : Option AbiVal} {ops : List EnvOp} :
+    ev.erase = .extRet v ops ↔ ev = .extRet v ops := by
+  cases ev <;> simp
+
 /-- **The steps of a pending `putchar` call** (module documentation). -/
 theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : BitVec 32} {hist : List Event}
     {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
@@ -73,7 +79,8 @@ theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : Bit
   | envStep hal => simp [hE, Libc.putchar] at hal
   | envPlaceUB hro hok _ hpf =>
     simp only [ContractOK, hE, Libc.putchar] at hok
-    obtain ⟨c', hc', r, ops, rfl, hr⟩ := hok
+    obtain ⟨c', hc', r, ops, he, hr⟩ := hok
+    rw [erase_eq_extRet] at he; subst he
     simp only [List.cons.injEq, AbiVal.mk.injEq, and_true] at hc'
     obtain ⟨-, rfl⟩ := hc'
     simp only [envRespOps, Option.some.injEq] at hro; subst hro
@@ -126,11 +133,11 @@ unchanged but for the definition the call binds. -/
 theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (hx : CallsExternal m r) (hcl : m.EnvClosed) (hs : CallStep L E log r c k a stk m l s) :
-    ∃ fn args fty gen ty kids e' p vs fps sym abis h t knr,
+    ∃ fn args fty gen ty kids e' p vs fps sym abis sp h t knr,
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
       valsOf kids = some (.ptr p :: vs, fps) ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m abis ∧
-      l = some (.extCall sym abis) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m.bindExt sym h t knr) := by
+      l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m.bindExt sym h t knr) := by
   cases hs with
   | internal hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
@@ -145,7 +152,7 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     obtain ⟨-, hvs, hints⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
     have e₁ := toAbiList_ints hints hta; subst e₁
     have e₂ := exposeClosure_ints hvs hcl hcl'; subst e₂
-    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, rfl, rfl⟩
+    exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, rfl, rfl⟩
 
 /-- `putchar`'s result as an `int`: the memory unchanged, the value the
 result's bits as a signed integer. -/
