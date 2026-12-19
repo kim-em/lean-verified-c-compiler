@@ -28,6 +28,7 @@ slots                      each at a multiple of its alignment (at most 16), in 
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
+outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if the function may call out)
 B - size                   rsp during the body; size is a multiple of 16
 ```
 
@@ -148,6 +149,30 @@ def edgeCount (f : Mx.Func) : Nat :=
     | .br _ _ _ _ t e => max n (max t.args.length e.args.length)
     | .ret _ | .trap => n) 0
 
+/-- The bytes of the outgoing argument area: 128, the target model's
+`Open.argWindow` (`VerifiedCC.Proof.Emit.outArea_eq`). During a call
+out, the environment may change the `Open.argWindow` bytes above the
+call's return slot (the callee owns its stack arguments, psABI
+§3.2.3), so a function that may call out keeps nothing there: the area
+is the frame's bottom, `[rsp, rsp + outArea)` during the body, and it
+holds only the stack arguments of the call being made. -/
+def outArea : Nat := 128
+
+/-- The function may call out: it has an indirect call, or a direct call
+of an external-linkage symbol other than itself (a call of a function of
+the units, `Mx.Step.callInt`, needs no area, but which of them that is
+lies outside the unit). A call of an internal-linkage symbol is of the
+unit's own function (`Mx.Step.callExt` asks `f.internal = false`). -/
+def callsOut (f : Mx.Func) : Bool :=
+  f.blocks.any fun (_, b) => b.body.any fun
+    | .call g _ _ => !g.internal && g != f.name
+    | .callInd _ _ _ => true
+    | _ => false
+
+/-- The function's outgoing argument area: `outArea` bytes if it may
+call out (`callsOut`), else none. -/
+def outAreaOf (f : Mx.Func) : Nat := if callsOut f then outArea else 0
+
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
 def layoutSlots : Nat → List SlotDecl → List (SlotId × Nat) × Nat
   | cur, [] => ([], cur)
@@ -181,7 +206,7 @@ def Frame.ofFunc (f : Mx.Func) (a : Assignment) : Frame :=
   let spillBase := saveBase + 8 * sv.length
   let spills := spillCount f a
   let edgeBase := spillBase + 8 * spills
-  { size := roundUp (edgeBase + 8 * edgeCount f) 16, slots, saves, spillBase, spills, edgeBase }
+  { size := roundUp (edgeBase + 8 * edgeCount f + outAreaOf f) 16, slots, saves, spillBase, spills, edgeBase }
 
 /-- The frame layout the flat semantics sees (`Bridge.FrameLayout`). -/
 def frameOf (f : Mx.Func) (a : Assignment) : Bridge.FrameLayout :=
@@ -282,11 +307,18 @@ def argExt (a : Mx.Arg) (R : Reg64) : Code :=
   | .b16, false => zext .b16 R
   | _, _ => []
 
-/-- The arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, each
-extended (`argExt`); at most six (further arguments are not passed:
-`Bounds` excludes them, and `Slice.checkVaArgs` for a variadic call). -/
+/-- The first six arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`,
+each extended (`argExt`); the rest are on the stack (`stackArgs`). -/
 def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
   (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
+
+/-- The arguments past the sixth on the stack (psABI §3.2.3): the argument
+at zero-based index `6 + j` extended (`argExt`) through `rax` into the eightbyte at
+`[rsp + 8 j]`, the outgoing argument area (`outArea`: at most 16 of them,
+`Slice.maxCallArgs`, `Emit.callArgsOk`). `rax` holds no virtual register
+(`allocatable`), and `alZero` sets it again before the call. -/
+def stackArgs (c : FCtx) (args : List Mx.Arg) : Code :=
+  (args.drop argRegs.length).zipIdx.flatMap fun (a, j) => c.ldV .rax a.reg ++ argExt a .rax ++ stRsp (8 * j) .rax
 
 /-- The result of a call: zero-extended from its width into its home. -/
 def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
@@ -311,12 +343,12 @@ def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .ra
 `callSeq`, then `f` into `r10` (caller-saved, not an argument register),
 `%al := 0` (`alZero`), `call r10`. -/
 def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+  stackArgs c args ++ argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
 
-/-- A System V call of `target`: the arguments (`argMoves`), `%al := 0`
-(`alZero`), `call`, the result zero-extended from its width into its
-home. -/
+/-- A System V call of `target`: the stack arguments (`stackArgs`), the
+register arguments (`argMoves`), `%al := 0` (`alZero`), `call`, the
+result zero-extended from its width into its home. -/
 def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
+  stackArgs c args ++ argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
 
 end VerifiedCC.Backend.X64

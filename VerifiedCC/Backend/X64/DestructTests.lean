@@ -298,15 +298,15 @@ theorem call_kept_moves (c : SCtx) (f : SymRef) (args : List Mx.Arg) (v : Mx.VRe
 
 /-- Every call sets `%al` to `0` (`alZero`, `xor eax, eax`) just before
 the `call` (psABI §3.5.7; decision 50), direct or indirect, after the
-argument moves and, for an indirect call, after the target's load into
+stack arguments' stores and the argument moves and, for an indirect call, after the target's load into
 `r10`, so the zeroing cannot clobber an argument or the target. -/
 theorem call_sets_al (c : SCtx) (f : SymRef) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.call f args r) = argMoves c.toFCtx args ++
+    c.instr (.call f args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++
       [alZero, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
   rfl
 
 theorem callInd_sets_al (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.callInd g args r) = argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
+    c.instr (.callInd g args r) = stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.toFCtx.ldV .r10 g ++
       [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c.toFCtx (Mx.Instr.retReg r) :=
   rfl
 
