@@ -148,7 +148,7 @@ compiled with Lake's
 
 | # | Project | Units `lean-cc` compiles | Most common unblockers (units) | Beyond the unblockers |
 |---|---|---|---|---|
-| 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit)¹ | the tests' non-PIC compile and `-no-pie` link (3.0) |
+| 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit; the tracker also puts its identity cast under void-ptr)¹ | the tests' non-PIC compile and `-no-pie` link (3.0) |
 | 1 | zlib 1.3.1, the library and `make test`'s `example.c` and `minigzip.c` | 3/17 | aggregates 10, fn-ptr 8, void-ptr 7, bounds 6, enums-abi 5 | `testshared`'s `-fPIC` build |
 | 2 | SQLite 3.55.0: `sqlite3.c`, `shell.c`, `speedtest1.c` | 0/3 | see 3.2 | the `driver` checks, atomics, compile time |
 | 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl |
@@ -172,7 +172,11 @@ more detail:
 `ini.c` needs function-pointer parameters, indirect calls and the
 function-pointer casts (`(ini_reader)fgets`, and the same-type
 `.cast` of `ini_reader_string`), which are fn-ptr F3a (#752) and F3b,
-and one uninitialised automatic structure, aggregates PR A (#718).
+and one uninitialised automatic structure, aggregates PR A (#718). F3b
+keeps the refusal of the identity cast `(ini_reader)ini_reader_string`
+(C17 6.5.4p5 gives it no effect): that is issue #808, which every
+identity pointer cast waits for, so `ini.c` (which compiles
+`ini_parse_string` whatever the tests run) needs #808 too.
 PLAN.md (milestone 5) lists these, and ordinary string-literal intake
 and lowering, which have landed since (`docs/C-SEMANTICS.md`, *String
 literals*). The Meson harness today
@@ -194,8 +198,9 @@ coverage qualification carries over: inih's file-based tests call
 `fgets` through `ini_reader`, whose stream parameter is `void *`, not
 `FILE *`, a call through an incompatible function type (C17 6.3.2.3p8,
 6.5.2.2p9), so passing them does not claim theorem coverage of that
-call. **inih is the first real project expected to compile**, and
-nothing in this plan is needed for it beyond the work already owned.
+call. **inih is the first real project expected to compile**, once
+F3a, F3b, aggregates PR A and #808 land; nothing in this plan is needed
+for it beyond that work.
 
 ### 3.1 zlib
 
@@ -500,11 +505,12 @@ flag reading depends on the flags at such a transfer (it raises a flag,
 calls compiled code, a callback, and tests the flag after it returns)
 is outside the premise too. A foreign flag observation that depends on
 no such transfer (it clears and raises the tested flags in foreign code
-after the callback returns) does not violate the premise, so the run
+after the callback returns) does not violate the flag premise, so the run
 can still be one the theorems cover (the callback and the foreign
 call's return in its trace), provided the foreign code itself meets
-C17's `FENV_ACCESS` rule (7.6.1p2); only a test that runs no compiled
-unit is outside `lean-cc`'s theorems altogether. A test that sets another rounding
+C17's `FENV_ACCESS` rule (7.6.1p2) and the run meets the other premises
+(the callback entered with the default control bits, below); a test
+that runs no compiled unit is outside `lean-cc`'s theorems altogether. A test that sets another rounding
 mode and then calls compiled code runs outside the theorems' premise
 that compiled code is entered with the default control bits
 (`docs/PROFILE.md`, *Floating point*). A test whose own code needs
@@ -701,10 +707,10 @@ the table's last two rows are the option-only lanes (`-g`,
 | floats | 4 (floats) | S2b2b, then S3 (no PRs yet) | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to decision 50's ABI PRs, musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
-| bounds | — | issue #361 | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 for the parameter counts; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
+| bounds | — | PR #776 in flight (`Bounds.maxParams` 22, the incoming stack loads, 22-parameter acceptance and 23-parameter refusal tests; the checked foreign call-out ceiling stays); issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: the checked interop tests, whose foreign call-outs need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
-| void-ptr | 4 | none open (`void *` and #440's conversions merged) | SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | no PR here: the identity cast is small and unowned (section 6, *After these*) |
+| void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
 | jumps | 4 (`goto`) | issue #72 | SQLite, Redis, curl, musl | |
 | provenance | — | issue #361 | Redis (63), musl, CPython, SQLite, Expat | |
 | d72-unions | — | issues #435 (member addresses), #455 (member-aware access tracking) | SQLite (159 `slice.union-addr`, 11 `slice.union-unseq`), Redis, curl, musl, Lua | D4 |
@@ -819,7 +825,7 @@ exact scope, the plan cites where that scope is written, and the PR
 works from the citation.
 
 **Toward the first M12 project compiling (SQLite).** inih comes first,
-from owned work alone (3.0). The first project milestone 12 names that
+from owned work and #808 (3.0). The first project milestone 12 names that
 can compile is SQLite. RC-15 and RC-1 are the routes for the refusals
 observed at its first two stages (RC-1's effect on them is that PR's
 result; RC-2 concerns Redis, musl and CPython); RC-7 to RC-11, RC-13
@@ -869,7 +875,7 @@ authority.
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
 | RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks | a day |
 | RC-7 | Intake: calls with no arguments through a declaration without a prototype (`char f (); … f ()`; C17 6.5.2.2p6, 6.7.6.3p14), as Autoconf 2.71 writes them | none | a day; may split |
-| RC-8 | Bounds: definitions, declarations and calls with fixed prototypes of up to 22 INTEGER-class parameters (incoming stack arguments; #724), the counterpart of #743's calls out | for its checked interop tests: decision 50's C3 and #552, or their changes made here | a day; may split into intake and ABI |
+| RC-8 | Bounds: what #776 (in flight: `Bounds.maxParams` 22 and the incoming stack loads, with its acceptance and refusal tests) leaves, the checked interop tests in both directions with GCC for definitions of up to 22 INTEGER-class parameters (#724), the counterpart of #743's calls out | #776; for the checked foreign call-outs, decision 50's C3 and #552 | a day; may split into intake and ABI |
 | RC-9 | Aggregates D: non-volatile bit-field members of the types C17 6.7.2.1p5 requires, and their expressions, through the intake (`BitField.lean` exists) | #709's PR A | a day |
 | RC-10 | Aggregates E: flexible array members (C17 6.7.2.1p18) in one PR; `const` members in another | #709's PR A; for `const`, its semantics (C17 6.7.3p6) | a day each |
 | RC-11 | Enums: objects of enumerated types and their conversions, then their passing (two PRs), with the frontend's recorded compatible type (C17 6.7.2.2p4) | none | a day each |
@@ -970,8 +976,8 @@ After these, `sqlite3.c`, `shell.c` and `speedtest1.c` are expected to
 stop at what this list leaves: the part of the 3,907 aggregate
 diagnostics (aggregates or members outside the slice; 3.2) that no PR
 here addresses, d72-unions (D4), provenance and the alignment
-conversions (#361), jumps (#72), the identity pointer casts and other
-void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
+conversions (#361), jumps (#72), the identity pointer casts (#808) and
+the other void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
 the PRs above leave, `shell.c`'s gnu-ext (104), and `__int128` unless
 built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend, the
 links and the image checks, the shell's tests, `speedtest1`'s run with
