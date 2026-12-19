@@ -151,7 +151,7 @@ theorem const_reg_holes {w : Bits} {s : Bool} {c : BitVec w.n} {t₂ : Sty} {b :
 theorem aluSwap_sound (w : Bits) (s : Bool) (op : IntBin) (alu : Mx.Alu) (hop : commAlu op = some alu) :
     RuleSound (.bin w s op (.const w s) .reg) none (aluSwapCode alu w) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a b
   split at hm
@@ -161,13 +161,13 @@ theorem aluSwap_sound (w : Bits) (s : Bool) (op : IntBin) (alu : Mx.Alu) (hop : 
     rename_i c
     subst hm
     obtain ⟨rb, rfl, -, hrb⟩ := const_reg_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vb, hvb, -⟩ := hv
     simp only [Option.some.injEq] at hva
     subst hva
     have hrb' : low w₁ (act.regs rb) = toW vb := hrb vb hvb
-    simp only [flatVal, eval_flatVal h hvb (by flt_sub), Option.bind_eq_bind, Option.bind_some] at hf
+    simp only [flatVal, eval_flatVal h hvb, Option.bind_eq_bind, Option.bind_some] at hf
     replace hf : binVal s₁ op₁ c (toW vb) = some (toW v) := hf
     refine single_out (y := (toW (t := .int w₁ s₁) v).setWidth 64) ?_ (low_setWidth _ _)
     cases op₁ <;> simp only [commAlu, reduceCtorEq, Option.some.injEq] at hop <;> subst hop <;>
@@ -213,7 +213,7 @@ theorem cmpVal_mirror {n : Nat} (s : Bool) (op : Cmp) (x y : BitVec n) :
 theorem cmpSwap_sound (w : Bits) (s : Bool) (op : Cmp) :
     RuleSound (.cmp w s op (.const w s) .reg) none (cmpSwapCode w (cmpCond s (cmpMirror op))) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a b
   split at hm
@@ -223,13 +223,13 @@ theorem cmpSwap_sound (w : Bits) (s : Bool) (op : Cmp) :
     rename_i c
     subst hm
     obtain ⟨rb, rfl, -, hrb⟩ := const_reg_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vb, hvb, -⟩ := hv
     simp only [Option.some.injEq] at hva
     subst hva
     have hrb' : low w₁ (act.regs rb) = toW vb := hrb vb hvb
-    simp only [flatVal, eval_flatVal h hvb (by flt_sub), Option.bind_eq_bind, Option.bind_some] at hf
+    simp only [flatVal, eval_flatVal h hvb, Option.bind_eq_bind, Option.bind_some] at hf
     replace hf : (if cmpVal s₁ op₁ c (toW vb) = true then (1 : BitVec 32) else 0) = toW v :=
       Option.some.inj hf
     refine single_out (y := (toW (t := .cint) v).setWidth 64) ?_ (low_setWidth _ _)

@@ -462,4 +462,52 @@ theorem pic_static_unresolved_link : True := by
     | .error es => expectEq (es.any fun e => match e with | .undefinedRef _ "g" => true | _ => false) true
   trivial
 
+/-! ### The code model with the optimisation level
+
+The two are independent: under `.pic` at `-O1` a scaled index `p[i]`
+is one indexed `lea` (`Rules.opt`'s ptrAddLea) and at `-O0` an `imulq`,
+and the aliases are those of `-O0`. -/
+
+/-- The source `s` compiled under the code model `cm` at the level `l`,
+as the lines of its assembly, or one diagnostic line. -/
+def asmAt (cm : VerifiedAsm.CodeModel) (l : OptLevel) (s : String := src) : List String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse s with
+  | .error e => [s!"parse error {e}"]
+  | .ok p =>
+    match compileUnit { opts cm "u1" with optLevel := l } p with
+    | .error e => [s!"compile error {reprStr e}"]
+    | .ok o => o.asm.print.splitOn "\n"
+
+/-- A scaled index. -/
+def idxSrc : String := "long at(long *p, long i) { return p[i]; }"
+
+/-- Whether a line is an indexed `lea` with scale 8. -/
+def isIdxLea (l : String) : Bool := l.startsWith "\tlea" && (l.splitOn ",8)").length == 2
+
+#guard (asmAt .pic .O1 idxSrc).any isIdxLea && !(asmAt .pic .O1 idxSrc).any (·.startsWith "\timulq")
+#guard (asmAt .pic .O0 idxSrc).any (·.startsWith "\timulq") && !(asmAt .pic .O0 idxSrc).any isIdxLea
+#guard (asmAt .pie .O1 idxSrc).any isIdxLea && (asmAt .nonPic .O2 idxSrc).any isIdxLea
+-- The aliases do not depend on the level.
+#guard (labels (asmAt .pic .O1)).filter (isAliasOf "u1") == (labels (asmAt .pic .O0)).filter (isAliasOf "u1")
+#guard ((labels (asmAt .pic .O1)).filter (isAliasOf "u1")).length == 2
+-- The code model's other effect, the call targets (`callLabel`: an own
+-- external function by its alias, an undefined one and a static one by
+-- name), is the same at both levels; the code model changes nothing
+-- else in the emitted references (`hasAlias`), so a global's address is
+-- `w(%rip)` at both levels, under the level's own scaled-index code.
+#guard [OptLevel.O0, .O1].all fun l => callsOf (asmAt .pic l) "f:" == ["\tcall .Lvu1_1_a", "\tcall imp", "\tcall u1.st"]
+
+/-- A scaled index into a global array the unit defines. -/
+def idxGlobSrc : String := "long w[4];\nlong at(long i) { return w[i]; }"
+
+#guard (asmAt .pic .O1 idxGlobSrc).any (·.startsWith "\tlea w(%rip), ") && (asmAt .pic .O1 idxGlobSrc).any isIdxLea
+  && !(asmAt .pic .O1 idxGlobSrc).any (·.startsWith "\timulq")
+#guard (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\tlea w(%rip), ") && (asmAt .pic .O0 idxGlobSrc).any (·.startsWith "\timulq")
+  && !(asmAt .pic .O0 idxGlobSrc).any isIdxLea
+
+/-- The compiler API's default level is `-O0` (`Opts.optLevel`): options
+that leave it out select no optional rule. -/
+example : ({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts).optLevel = .O0 := rfl
+example : Backend.X64.rulesFor ({ unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts) = [] := rfl
+
 end VerifiedCC.Compile.CodeModelTests

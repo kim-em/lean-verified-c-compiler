@@ -684,8 +684,11 @@ the first weak one in link order (`winner`); every name one of our units
 mentions and does not define has a definition (`undefinedRef`). A losing
 definition is preempted: its label is erased (`erase`), so the name
 resolves to the winner everywhere. Every definition names a label of its
-component (`defNotLabel`); the environment's return label is a label of
-a foreign `.text` piece (`envRet`); every foreign function one of our
+component (`defNotLabel`); for an executable (`link cs envRet`, the
+default profile `.exe`) the environment's return label is a label of a
+foreign `.text` piece (`envRet`), while a shared object's link
+(`link cs envRet .lib`) asks for none and takes a fresh label that
+resolves nowhere (`freshLabel`); every foreign function one of our
 units refers to has an ABI arity (`noArity`, PR 10's fourth review: it
 is otherwise no external of the image, and a call of it gets stuck;
 every name a unit mentions counts, its own weak functions included,
@@ -834,14 +837,16 @@ allocated non-executable sections as `RawImage.dataByte` says. Tests:
 `Target/LinkTests.lean`.
 
 **The image read from the file** (`Target/Elf.lean`, `File.toRawImage`):
-an x86-64 executable of the kinds `Target/Elf.lean` lists: an
+an x86-64 ELF image of the kinds `Target/Elf.lean` lists: an
 `ET_EXEC`, static or dynamically linked with eager binding, or a PIE
-read at its link addresses (no shared object or indirect functions;
+read at its link addresses, or a shared object under the checker's
+shared-object profile (*Shared objects* in docs/TRUST.md; no indirect functions;
 thread-local storage only another object's, *Foreign thread-local
 storage* there), its `PT_LOAD` segments disjoint at page
 granularity; each allocated section of the loader's view in one
 segment (see `File.rawSections`, `File.tlsErrors`); with its segment's permissions, which grant what its flags ask
-for; the entry point executable;
+for; an executable's entry point executable (a shared object's
+`e_entry` is not validated as a startup address);
 read-only notes and the dynamic linking metadata left out (loader
 metadata, `File.dynMeta`), as is lld's `.relro_padding` under the
 conditions of `File.relroPadding`: the notes and metadata only where
@@ -869,7 +874,8 @@ refused without a checked `main` whatever the flags; a `-nostdlib` link
 of objects with neither, which supply their own `_start`, gets the
 note). A partial
 link (`-r`) makes an object, checked when `lean-cc` links it into an
-executable that meets those rules; a link `lean-cc` does not run (Lake's
+executable that meets those rules, or into a shared object under
+`-shared` (docs/DRIVER.md, *Shared objects*); a link `lean-cc` does not run (Lake's
 own `clang`, say) gets neither, and can be given to the standalone
 check, `lean-cc --check-image=FILE`, afterwards, which accepts the
 configurations docs/DRIVER.md lists (*Checking separate links*,
@@ -1461,10 +1467,12 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   (`Bounds`); `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
-  weak references or shared objects of ours, and no PLT or RELRO as
+  weak references, and no PLT or RELRO as
   section kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
-  them in an eagerly bound executable: a PLT entry is a foreign call
+  them in an eagerly bound executable or shared object (a shared
+  object's `R_X86_64_JUMP_SLOT` fields on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,
+  *Shared objects*): a PLT entry is a foreign call
   target, the environment's (docs/design/LINKING.md, *Dynamically linked
   executables*), and the pages `PT_GNU_RELRO` protects are checked to meet none of our
   pieces, no code and no object our units mention (its extent, or, of
@@ -1534,14 +1542,17 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
 another object's thread-local storage). It reads a shared object
   (`ET_DYN` without `PT_INTERP`) under the checker's shared-object
   profile (PIC PRs 4a and 4b; docs/TRUST.md, *Shared objects*), which
-  the standalone `lean-cc --check-image` checks; the driver's `-shared`
-  delivery path is PIC PR 6's. A PIE or shared object given
+  the standalone `lean-cc --check-image` checks, and so does the
+  driver's checked `-shared` link (PIC PR 6b; docs/DRIVER.md, *Shared
+  objects*). A PIE or shared object given
   to `lean-cc --check-image` is checked at its link addresses; a
   passing full check (not `--loader-only`) gives the `AtBias` facts at
   every bias `BiasOk` admits (`PieTransfer.checkFile_nil_at`,
   docs/design/CODE-MODELS.md). For a hosted link within the check's
   scope, the driver's post-link check reads a dynamically linked
-  `ET_EXEC` executable or a PIE; a link outside it (`Driver.uncheckedReason`: lazy binding,
+  `ET_EXEC` executable or a PIE, or under `-shared` a shared object
+  (with no start symbol and `_fini` as the return label); an
+  executable's link outside it (`Driver.uncheckedReason`: lazy binding,
   `-static`, …) is not checked, gets a note, and is refused under
   `-fvcc-require-image-check` (docs/DRIVER.md; #169's twenty-third and
   #187's twelfth reviews).

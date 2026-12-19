@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimTerm
+import VerifiedCC.Proof.Emit.SimFlt
 
 /-!
 # Memory operands and `store`
@@ -539,6 +540,8 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | div => exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
   | call f args ret => exact absurd rfl (hc f args ret)
   | callInd g args ret => exact absurd rfl (hci g args ret)
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
+    exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

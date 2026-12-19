@@ -38,7 +38,7 @@ EXPECTED = os.path.join(REPO, "bench", "expected.tsv")
 SCHEMA = "lvcc-bench-results/1"
 # The measurement protocol's version (docs/BENCHMARKS.md). compare.py
 # --targets accepts only results recorded under this version in target mode.
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 # The idle rule (docs/BENCHMARKS.md, *Quiet host*): every load average at
 # most IDLE_START_MAX when the run starts, and at most IDLE_END_MAX when it
 # ends. The end allows for the benchmark's own pinned process, which by

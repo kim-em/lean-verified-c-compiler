@@ -1,0 +1,878 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic
+import LeanCFrontend.Frontend
+
+/-! Tests of `VerifiedCCLogic` (milestone 14, #241): a scalar loop proved
+with `c_exec` against `C.Step`, its non-vacuity, and a check that the
+frontend gives the AST the proof is about. -/
+
+namespace VerifiedCC.LogicTests
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic
+
+/-- The program. -/
+def twiceSrc : String :=
+  "int twice(int n) { int s = 0; loop: while (n > 0) { s = s + 2; n = n - 1; } return s; }"
+
+def tInt : QualType := .mk (.int .int) {} none
+def pos (c : Nat) : SrcPos := { file := "twice.c", line := 1, col := c, offset := c - 1 }
+def var (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (pos c)
+def rd (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (var x c) false false) tInt .rvalue (pos c)
+def lit (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (pos c)
+
+def cond : Expr := .mk (.cmp .gt (.signed 32) (rd "n" 44) (lit 0 48) false) tInt .rvalue (pos 46)
+def addS : Expr := .mk (.arith .add (.signed 32) (rd "s" 57) (lit 2 61) false) tInt .rvalue (pos 59)
+def subN : Expr := .mk (.arith .sub (.signed 32) (rd "n" 68) (lit 1 72) false) tInt .rvalue (pos 70)
+def incS : Expr := .mk (.assign (var "s" 53) addS) tInt .rvalue (pos 55)
+def decN : Expr := .mk (.assign (var "n" 64) subN) tInt .rvalue (pos 66)
+def loopBody : Stmt := .block #[] #[.expr incS, .expr decN]
+
+/-- The body of `twice`, as the frontend gives it (the `#guard` on
+`frontendBody?` below). -/
+def body : Stmt :=
+  .block #["s"] #[.init "s" #[.store #[] (lit 0 28)], .label "loop" (.while cond loopBody), .ret (some (rd "s" 84))]
+
+def lvS : LocalVar := { name := "s", source := "s", type := tInt, align := 4, loc := pos 24 }
+def lvN : LocalVar := { name := "n", source := "n", type := tInt, align := 4, loc := pos 15 }
+
+def twiceBody : FunctionBody := { params := #[{ var := lvN, incoming := tInt }], locals := #[lvS], body := body }
+
+/-! ### The frontend's AST -/
+
+def parse' (file src : String) : Except (List String) Ast.Program :=
+  let opts : LeanCFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect file src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def parse (src : String) : Except (List String) Ast.Program := parse' "twice.c" src
+
+/-- The frontend gives `twiceSrc` the body `twiceBody`. -/
+def frontendBody? : Option FunctionBody :=
+  match parse twiceSrc with
+  | .ok p => (p.functions.toList.find? (·.name == "twice")).bind (·.body)
+  | .error _ => none
+
+#guard frontendBody? == some twiceBody
+
+/-! ### The proof -/
+
+theorem hacc {L : Linked} (hT : L.target = Target.x86_64_linux) : accessOf L.target tInt = some (.int 4 true, 4) := by
+  rw [hT]; rfl
+
+theorem hsize {L : Linked} (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
+    objSize L.target cs tInt.ty = some 4 := by
+  rw [hT]; rfl
+
+example (T : Target) (cs : Array Composite) : volRanges T cs 4 tInt = [] := by rfl
+example : localKind tInt = .object true := by rfl
+
+theorem wrap4 {v : Int} (h1 : -2147483648 ≤ v) (h2 : v < 2147483648) : wrapInt true 4 v = v :=
+  wrapInt_signed (by simpa using h1) (by simpa using h2) (by decide)
+
+/-- The loop's invariant: `n` is some `i` between 0 and its first value
+`N`, and `s` is `2 * (N - i)`. -/
+def Inv (bn bs : BlockId) (N : Int) (m : Mem) : Prop :=
+  ∃ i, 0 ≤ i ∧ i ≤ N ∧ cellVal m bn 4 true 4 = some i ∧ cellVal m bs 4 true 4 = some (2 * (N - i))
+
+/-- The variant: `n`. -/
+def Var (bn : BlockId) (m : Mem) : Nat := ((cellVal m bn 4 true 4).getD 0).toNat
+
+theorem twice_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = twiceBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt body k a stk m) := by
+  refine exec_block hroom ?_
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom
+  have hlv' : lv = lvS := by simp [Act.localVar, hb, twiceBody, lvN, lvS] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  refine exec_nullSeq ?_
+  refine exec_init (b := m.next) (lv := lvS) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
+    rfl rfl (hacc hT) rfl ?_ (v := 0) rfl ?_
+  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  refine exec_nullSeq (exec_label ?_)
+  -- Facts about the activation.
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, twiceBody, lvS, lvN, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, twiceBody, lvS, lvN, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hit : intTy tInt = true := rfl
+  refine exec_loop (Inv bn m.next N) (Var bn) ?_ _ ?_
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    refine exec_while (x := if 0 < i then 1 else 0) ?_ ?_ ?_
+    · simp [cond, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · intro hx
+      have hi : 0 < i := if h : 0 < i then h else by simp [h] at hx
+      unfold loopBody incS decN
+      refine exec_block (xs := #[]) .nil (exec_nullSeq ?_)
+      have hS : 2 * (N - i) + 2 < 2 ^ 31 := by omega
+      refine exec_assignStmt (b := m.next) (n := 4) (s := true) (al := 4) (v := 2 * (N - i) + 2)
+        ⟨⟨_, _, _, rfl, hbS, hit, hdS, hacc hT⟩, cellAt_of_cellVal hcs, ?_⟩ (exec_nullSeq ?_)
+      · simp [addS, rd, lit, var, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+      have hne : bn ≠ m.next := hfresh
+      have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+      have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+      refine exec_assignStmt (b := bn) (n := 4) (s := true) (al := 4) (v := i - 1)
+        ⟨⟨_, _, _, rfl, hbN, hit, hdN, hacc hT⟩, cellAt_storeMem_ne hne hcN, ?_⟩ (exec_nullSeqEnd ?_)
+      · simp [subN, rd, lit, var, pureVal, hrN, cellVal_storeMem_ne hne, hci, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+      refine exec_nullEnd (exec_nullWhile (.done (.inr ⟨_, rfl, ⟨i - 1, by omega, by omega, ?_, ?_⟩, ?_⟩)))
+      · simp only [Mem.freeAll]
+        rw [cellVal_storeMem' (cellAt_storeMem_ne hne hcN), wrap4 (by omega) (by omega)]
+      · simp only [Mem.freeAll]
+        rw [cellVal_storeMem_ne hne.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+      · simp only [Var, Mem.freeAll]
+        rw [cellVal_storeMem' (cellAt_storeMem_ne hne hcN), wrap4 (by omega) (by omega), hci]
+        simp; omega
+    · intro hx
+      have hi : i = 0 := by
+        have : ¬ 0 < i := fun h => by simp [h] at hx
+        omega
+      subst hi
+      refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
+      simp [rd, var, pureVal, hrS, hcs]
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (volRanges L.target (L.comps a.unit) 4 lvS.type)
+        (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
+      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+theorem twice_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = twiceBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt body k a stk m) := by
+  have hroom' := hroom
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
+  have hlv' : lv = lvS := by simp [Act.localVar, hb, twiceBody, lvN, lvS] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, twiceBody, lvS, lvN, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, twiceBody, lvS, lvN, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvS) (volRanges L.target (L.comps a.unit) 4 lvS.type)
+      (localKind lvS.type) Owner.unit (regLikeIn a.body lvS)).1 m.next 4 4 :=
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  c_exec using loop "loop" (inv := Inv bn m.next N) (variant := Var bn)
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+    have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+    have hit : intTy tInt = true := rfl
+    have hadd : 0 < i → intArith .add true 32 (2 * (N - i)) 2 = some (2 * (N - i) + 2) := fun _ =>
+      intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+    have hsub : intArith .sub true 32 i 1 = some (i - 1) := intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+    have hv1 : 0 < i → valOf L (a.bind "s" m.next) mm addS = 2 * (N - i) + 2 := fun h => by
+      simp [valOf, addS, rd, lit, var, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd h]
+    have hv2 : ∀ v, valOf L (a.bind "s" m.next) (storeMem mm m.next 4 v) subN = i - 1 := fun v => by
+      simp [valOf, subN, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub, cellVal_storeMem_ne hfresh]
+    c_exec (names := [hpos, hzero])
+    all_goals try simp [valOf, cond, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hpos
+    all_goals try simp [valOf, cond, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hzero
+    · -- `n` is 0: the loop exits, and `return s` gives `2 * N`.
+      have hi : i = 0 := by omega
+      subst hi
+      have hv : valOf L (a.bind "s" m.next) mm (rd "s" 84) = 2 * N := by simp [valOf, rd, var, pureVal, hrS, hcs]
+      rw [hv]; exact .done (.inl ⟨_, _, _, rfl⟩)
+    · simp [cond, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · simp [addS, rd, lit, var, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd hpos]
+    · exact cellAt_storeMem_ne hfresh hcN
+    · simp [subN, rd, lit, var, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub, cellVal_storeMem_ne hfresh]
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      refine ⟨i - 1, by omega, by omega, ?_, ?_⟩
+      · simp only [Mem.freeAll]
+        rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega)]
+      · simp only [Mem.freeAll]
+        rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      simp only [Var, Mem.freeAll]
+      rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega), hci]
+      simp; omega
+    · simp [rd, var, pureVal, hrS, hcs]
+  · rw [show ∀ mm, valOf L (a.bind "s" m.next) mm (lit 0 28) = 0 from fun _ => rfl]
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-! ### Non-vacuity
+
+A concrete link, activation and memory meet every premise of
+`twice_c_exec`, with `n = 3`; and the judgment then refutes any other
+result, here 7. -/
+
+def LW : Linked := { target := .x86_64_linux, units := [], profile := fun _ => Profile.base }
+def aW : Act := { unit := 0, fn := default, body := twiceBody, locals := fun x => if x = "n" then some 0 else none,
+                  va := none }
+/-- Block 0 is `n`, holding 3. -/
+def mW : Mem := storeMem (Mem.empty.alloc 4 4 []).1 0 4 3
+
+theorem mW_n : cellVal mW 0 4 true 4 = some 3 := by
+  have h := cellVal_storeMem' (s := true)
+    (cellAt_alloc (m := Mem.empty) (size := 4) (align := 4) (owner := .unit) (rl := false) (n := 4) (al := 4)
+      (by decide) (by decide) (by decide) (by decide)) 3
+  rw [wrap4 (by decide) (by decide)] at h
+  exact h
+
+theorem mW_next : mW.next = 1 := by rw [mW, storeMem_next]; rfl
+
+theorem mW_blocks (b : BlockId) (blk : Block) (h : mW.blocks b = some blk) :
+    b = 0 ∧ blk.size = 4 ∧ blk.align = 4 ∧ blk.addr = none := by
+  obtain ⟨blk₀, h₀, hs, ha, hd⟩ := storeMem_shape h
+  simp only [Mem.alloc, Mem.update, Mem.empty] at h₀
+  by_cases hb : b = 0
+  · simp only [hb, ite_true, Option.some.injEq] at h₀
+    subst h₀; exact ⟨hb, hs, ha, hd⟩
+  · simp [hb] at h₀
+
+/-- `s` fits: the allocation keeps a consistent placement. -/
+theorem aW_room : ∃ a' m' bs, AllocLocals LW aW mW ["s"] a' m' bs := by
+  refine ⟨_, _, _, .cons (lv := lvS) (n := 4) rfl rfl ⟨fun b => 16 * (b + 1), ?_⟩ .nil⟩
+  refine consistent_spread (by decide) (fun b blk h => ?_) ?_ ?_
+  · simp only [Mem.alloc, Mem.update] at h
+    split at h
+    · rename_i hb
+      cases h
+      rw [mW_next] at hb
+      rw [alloc_next, mW_next]
+      refine ⟨by simp [hb], rfl, ?_, ?_, by decide⟩ <;> decide
+    · obtain ⟨rfl, hs, ha, hd⟩ := mW_blocks b blk h
+      rw [alloc_next, mW_next]
+      exact ⟨by simp, hd, by omega, by rw [ha], by omega⟩
+  · show (storeMem _ _ _ _).constraints = []
+    rw [storeMem_constraints]; rfl
+  · show 16 * (mW.next + 1 + 1) ≤ _
+    rw [mW_next]; decide
+
+/-- **Non-vacuity**: the premises of `twice_c_exec` hold for `n = 3`, so
+`twice(3)` returns 6 on every execution, and not 7. -/
+theorem twice_nonvacuous {E : EnvSpec} {log : List Event} {k : Cont} :
+    Exec LW E log (fun st => ∃ k' a'' m'', st = .ret (.int 6) k' a'' [] m'') (.stmt body k aW [] mW) ∧
+      ¬ Exec LW E log (fun st => ∃ k' a'' m'', st = .ret (.int 7) k' a'' [] m'') (.stmt body k aW [] mW) := by
+  obtain ⟨a', m', bs, hroom⟩ := aW_room
+  have h6 := twice_c_exec (N := 3) (bn := 0) rfl rfl rfl mW_n (by decide) (by decide) (by rw [mW_next]; decide)
+    hroom (k := k) (stk := []) (E := E) (log := log)
+  refine ⟨h6, fun h7 => ?_⟩
+  obtain ⟨t, ⟨k₁, a₁, m₁, rfl⟩, ⟨k₂, a₂, m₂, h⟩⟩ :=
+    exec_ret_agree h6 h7 (fun _ ⟨_, _, _, h⟩ => ⟨_, _, _, _, h⟩) (fun _ ⟨_, _, _, h⟩ => ⟨_, _, _, _, h⟩)
+      (fun ⟨_, _, _, h⟩ => by cases h) (fun ⟨_, _, _, h⟩ => by cases h)
+  simp at h
+
+
+/-! ### A function specification -/
+
+/-- `twice` as a specification: on x86-64, for units with no composite
+types, it returns twice its argument `N` when `0 ≤ N` and `2 * N < 2 ^ 31`. -/
+def twiceSpec : FunSpec where
+  body := twiceBody
+  names := []
+  binds := { target := .x86_64_linux, comps := #[], globals := [] }
+  pre L a m := ∃ bn N, a.locals "n" = some bn ∧ cellVal m bn 4 true 4 = some N ∧ 0 ≤ N ∧ 2 * N < 2 ^ 31 ∧
+    bn ≠ m.next ∧ ∃ a' m' bs, AllocLocals L a m ["s"] a' m' bs
+  post a m stk st := ∃ bn, a.locals "n" = some bn ∧
+    ∃ k' a'' m'', st = .ret (.int (2 * (cellVal m bn 4 true 4).getD 0)) k' a'' stk m''
+
+theorem twiceSpec_holds : twiceSpec.Holds := by
+  intro L E log a k stk m hb hB ⟨bn, N, hn, hN, h0, hmax, hfresh, a', m', bs, hroom⟩
+  have hT : L.target = .x86_64_linux := congrArg Bindings.target hB
+  refine (twice_c_exec hT hb hn hN h0 hmax hfresh hroom).mono fun st ⟨k', a'', m'', h⟩ => ⟨bn, hn, k', a'', m'', ?_⟩
+  rw [hN]; exact h
+
+/-! ### Equal bodies, other bindings
+
+Two units, each `static int x = …; static int f(void) { return x; }`:
+the bodies of `f` are equal, but `x` denotes a different object in each,
+so a specification of one `f` listing `x` does not apply to the other. -/
+
+def unitSrc (v : Nat) : String := s!"static int x = {v}; static int f(void) \{ return x; }"
+
+def unitOf (v : Nat) : Option Program :=
+  match parse (unitSrc v) with
+  | .ok p => some p
+  | .error _ => none
+
+def fBody? (P : Program) : Option FunctionBody := (P.functions.toList.find? (·.name == "f")).bind (·.body)
+
+def twoUnits : Option Linked := do
+  let P₁ ← unitOf 1
+  let P₂ ← unitOf 2
+  pure { target := .x86_64_linux, units := [P₁, P₂], profile := fun _ => Profile.base }
+
+def sameBodies : Option Bool := do
+  let L ← twoUnits
+  let b₁ ← (L.units[0]?).bind fBody?
+  let b₂ ← (L.units[1]?).bind fBody?
+  pure (b₁ == b₂)
+
+-- The two bodies of `f` are equal.
+#guard sameBodies == some true
+-- Its `x` is block 0 in unit 0 and block 2 in unit 1 (after unit 0's
+-- `f`): the bindings differ.
+#guard (twoUnits.map fun L => ((bindingsOf L 0 ["x"]).globals.map (·.2.1), (bindingsOf L 1 ["x"]).globals.map (·.2.1)))
+  == some ([some 0], [some 2])
+
+
+/-! ### Integer conversions and unsigned remainder
+
+`return (int)((unsigned long)n % 10);`, as the frontend gives it: the
+casts and the usual arithmetic conversion of `10` are `pureVal`'s. -/
+
+def posD (c : Nat) : SrcPos := { file := "d.c", line := 1, col := c, offset := c - 1 }
+def tUL : QualType := .mk (.int .ulong) {} none
+def digitE : Expr :=
+  .mk (.conv .cast
+    (.mk (.arith .rem (.unsigned 64)
+      (.mk (.conv .cast (.mk (.conv .lvalue (.mk (.var (.local "n")) tInt .lvalue (posD 44)) false false) tInt .rvalue
+        (posD 44)) true false) tUL .rvalue (posD 44))
+      (.mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue (posD 48)) false false) tUL .rvalue (posD 48)) false)
+      tUL .rvalue (posD 46)) true false) tInt .rvalue (posD 46)
+
+def digitBody? : Option Stmt :=
+  match parse' "d.c" "int d(int n) { return (int)((unsigned long)n % 10); }" with
+  | .ok p => ((p.functions.toList.find? (·.name == "d")).bind (·.body)).map (·.body)
+  | .error _ => none
+
+#guard digitBody? == some (.block #[] #[.ret (some digitE)])
+
+theorem digit_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {n : Int}
+    (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : 0 ≤ n) (h1 : n < 2 ^ 31) :
+    pureVal ⟨L, a⟩ m digitE = some (n % 10) := by
+  have h1 : intTy tInt = true := rfl
+  have h2 : intTy tUL = true := rfl
+  have h3 : tInt.ty = .int .int := rfl
+  have h4 : tUL.ty = .int .ulong := rfl
+  have wl : Target.x86_64_linux.intWidth .ulong = 64 := by decide
+  have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
+  have hu : ∀ x : Int, 0 ≤ x → x < 2 ^ 31 → convInt Target.x86_64_linux .ulong x = x := fun x a b =>
+    convInt_unsigned (by decide) (by decide) a (by rw [wl]; omega)
+  have hs : ∀ x : Int, 0 ≤ x → x < 10 → convInt Target.x86_64_linux .int x = x := fun x a b =>
+    convInt_signed (by decide) (by decide) (by decide) (by rw [wi]; omega) (by rw [wi]; omega)
+  simp [digitE, pureVal, hr, intConvKind, Ast.Expr.ty, arithIntOf, intArith, hT, h1, h2, h3, h4,
+    hu n h0 (by omega), hu 10 (by decide) (by decide)]
+  exact hs _ (Int.emod_nonneg _ (by decide)) (Int.emod_lt_of_pos _ (by decide))
+
+/-- `return (int)((unsigned long)n % 10);` returns `n % 10` for
+`0 ≤ n < 2 ^ 31`. -/
+theorem digit_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : 0 ≤ n)
+    (h1 : n < 2 ^ 31) :
+    Exec L E log (fun st => st = .ret (.int (n % 10)) k a stk m) (.stmt (.ret (some digitE)) k a stk m) :=
+  exec_ret (digit_val hT hr h0 h1) (.done rfl)
+
+
+/-! ### A `for` loop
+
+`int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }`,
+as the frontend gives it, proved with the `for` rules. -/
+
+def posF (c : Nat) : SrcPos := { file := "tf.c", line := 1, col := c, offset := c - 1 }
+def varF (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posF c)
+def rdF (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varF x c) false false) tInt .rvalue (posF c)
+def litF (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posF c)
+def condF : Expr := .mk (.cmp .gt (.signed 32) (rdF "n" 35) (litF 0 39) false) tInt .rvalue (posF 37)
+def subF : Expr := .mk (.arith .sub (.signed 32) (rdF "n" 46) (litF 1 50) false) tInt .rvalue (posF 48)
+def stepF : Expr := .mk (.assign (varF "n" 42) subF) tInt .rvalue (posF 44)
+def addF : Expr := .mk (.arith .add (.signed 32) (rdF "s" 57) (litF 2 61) false) tInt .rvalue (posF 59)
+def bodyF : Stmt := .expr (.mk (.assign (varF "s" 53) addF) tInt .rvalue (posF 55))
+def tfStmt : Stmt :=
+  .block #["s"] #[.init "s" #[.store #[] (litF 0 25)], .for (some condF) (some stepF) bodyF .none, .ret (some (rdF "s" 71))]
+def lvSF : LocalVar := { name := "s", source := "s", type := tInt, align := 4, loc := posF 21 }
+def lvNF : LocalVar := { name := "n", source := "n", type := tInt, align := 4, loc := posF 12 }
+def tfBody : FunctionBody := { params := #[{ var := lvNF, incoming := tInt }], locals := #[lvSF], body := tfStmt }
+
+#guard (match parse' "tf.c" "int tf(int n) { int s = 0; for (; n > 0; n = n - 1) s = s + 2; return s; }" with
+  | .ok p => (p.functions.toList.find? (·.name == "tf")).bind (·.body)
+  | .error _ => none) == some tfBody
+
+theorem tf_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = tfBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt tfStmt k a stk m) := by
+  refine exec_block hroom ?_
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom
+  have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  refine exec_nullSeq ?_
+  refine exec_init (b := m.next) (lv := lvSF) (by simp [Act.bind]) (by simpa [Act.localVar, Act.bind] using hlv)
+    rfl rfl (hacc hT) rfl ?_ (v := 0) rfl ?_
+  · exact cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  refine exec_nullSeq ?_
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hit : intTy tInt = true := rfl
+  refine exec_loopFor (Inv bn m.next N) (Var bn) ?_ _ ?_
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    refine exec_for (x := if 0 < i then 1 else 0) ?_ ?_ ?_
+    · simp [condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · intro hx
+      have hi : 0 < i := if h : 0 < i then h else by simp [h] at hx
+      have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+      have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+      refine exec_assignStmt (b := m.next) (n := 4) (s := true) (al := 4) (v := 2 * (N - i) + 2)
+        ⟨⟨_, _, _, rfl, hbS, hit, hdS, hacc hT⟩, hcS, ?_⟩ ?_
+      · simp [addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+      refine exec_nullForAssign (b := bn) (n := 4) (s := true) (al := 4) (v := i - 1)
+        ⟨⟨_, _, _, rfl, hbN, hit, hdN, hacc hT⟩, cellAt_storeMem_ne hfresh hcN, ?_⟩
+        (.done (.inr ⟨_, rfl, ⟨i - 1, by omega, by omega, ?_, ?_⟩, ?_⟩))
+      · simp [subF, rdF, litF, varF, pureVal, hrN, cellVal_storeMem_ne hfresh, hci, hit, Ast.Expr.ty, arithIntOf]
+        exact intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+      · rw [cellVal_storeMem' (cellAt_storeMem_ne hfresh hcN), wrap4 (by omega) (by omega)]
+      · rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+      · simp only [Var]
+        rw [cellVal_storeMem' (cellAt_storeMem_ne hfresh hcN), wrap4 (by omega) (by omega), hci]
+        simp; omega
+    · intro hx
+      have hi : i = 0 := by
+        have : ¬ 0 < i := fun h => by simp [h] at hx
+        omega
+      subst hi
+      refine exec_nullSeq (exec_ret (x := 2 * N) ?_ (.done (.inl ⟨_, _, _, rfl⟩)))
+      simp [rdF, varF, pureVal, hrS, hcs]
+  · have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+        (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+        m.next 4 4 :=
+      cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-- `tf` again, with `c_exec`. -/
+theorem tf_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = tfBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : 2 * N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int (2 * N)) k' a'' stk m'') (.stmt tfStmt k a stk m) := by
+  have hroom' := hroom
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
+  have hlv' : lv = lvSF := by simp [Act.localVar, hb, tfBody, lvNF, lvSF] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tfBody, lvSF, lvNF, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSF)
+      (volRanges L.target (L.comps a.unit) 4 lvSF.type) (localKind lvSF.type) Owner.unit (regLikeIn a.body lvSF)).1
+      m.next 4 4 :=
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  c_exec using loop "for" (inv := Inv bn m.next N) (variant := Var bn)
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+    have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+    have hit : intTy tInt = true := rfl
+    have hadd : 0 < i → intArith .add true 32 (2 * (N - i)) 2 = some (2 * (N - i) + 2) := fun _ =>
+      intArith_add_signed ⟨by simp; omega, by simp; omega⟩
+    have hsub : intArith .sub true 32 i 1 = some (i - 1) := intArith_sub_signed ⟨by simp; omega, by simp; omega⟩
+    have hv1 : 0 < i → valOf L (a.bind "s" m.next) mm addF = 2 * (N - i) + 2 := fun h => by
+      simp [valOf, addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd h]
+    have hv2 : ∀ v, valOf L (a.bind "s" m.next) (storeMem mm m.next 4 v) subF = i - 1 := fun v => by
+      simp [valOf, subF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub,
+        cellVal_storeMem_ne hfresh]
+    c_exec (names := [hpos, hzero])
+    all_goals try simp [valOf, condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hpos
+    all_goals try simp [valOf, condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hzero
+    · have hi : i = 0 := by omega
+      subst hi
+      have hv : valOf L (a.bind "s" m.next) mm (rdF "s" 71) = 2 * N := by simp [valOf, rdF, varF, pureVal, hrS, hcs]
+      rw [hv]; exact .done (.inl ⟨_, _, _, rfl⟩)
+    · simp [condF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · simp [addF, rdF, litF, varF, pureVal, hrS, hcs, hit, Ast.Expr.ty, arithIntOf, hadd hpos]
+    · exact cellAt_storeMem_ne hfresh hcN
+    · simp [subF, rdF, litF, varF, pureVal, hrN, hci, hit, Ast.Expr.ty, arithIntOf, hsub, cellVal_storeMem_ne hfresh]
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      refine ⟨i - 1, by omega, by omega, ?_, ?_⟩
+      · rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega)]
+      · rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+    · have hcN' : CellAt (storeMem mm m.next 4 (2 * (N - i) + 2)) bn 4 4 := cellAt_storeMem_ne hfresh hcN
+      rw [hv1 hpos, hv2]
+      simp only [Var]
+      rw [cellVal_storeMem' hcN', wrap4 (by omega) (by omega), hci]
+      simp; omega
+    · simp [rdF, varF, pureVal, hrS, hcs]
+  · rw [show ∀ mm, valOf L (a.bind "s" m.next) mm (litF 0 25) = 0 from fun _ => rfl]
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-! ### `++` and `--`
+
+`int tc(int n) { int s = 0; for (; n > 0; n--) ++s; return s; }`, as the
+frontend gives it, proved with `c_exec`: a postfix decrement as the `for`
+step and a prefix increment as the body. -/
+
+def posC (c : Nat) : SrcPos := { file := "tc.c", line := 1, col := c, offset := c - 1 }
+def varC (x : String) (c : Nat) : Expr := .mk (.var (.local x)) tInt .lvalue (posC c)
+def rdC (x : String) (c : Nat) : Expr := .mk (.conv .lvalue (varC x c) false false) tInt .rvalue (posC c)
+def litC (v : Int) (c : Nat) : Expr := .mk (.intConst v) tInt .rvalue (posC c)
+def condC : Expr := .mk (.cmp .gt (.signed 32) (rdC "n" 35) (litC 0 39) false) tInt .rvalue (posC 37)
+def stepC : Expr := .mk (.incDec false false (varC "n" 42) (.signed 32) tInt false) tInt .rvalue (posC 43)
+def bodyC : Stmt := .expr (.mk (.incDec true true (varC "s" 49) (.signed 32) tInt false) tInt .rvalue (posC 47))
+def tcStmt : Stmt :=
+  .block #["s"] #[.init "s" #[.store #[] (litC 0 25)], .for (some condC) (some stepC) bodyC .none,
+    .ret (some (rdC "s" 59))]
+def lvSC : LocalVar := { name := "s", source := "s", type := tInt, align := 4, loc := posC 21 }
+def lvNC : LocalVar := { name := "n", source := "n", type := tInt, align := 4, loc := posC 12 }
+def tcBody : FunctionBody := { params := #[{ var := lvNC, incoming := tInt }], locals := #[lvSC], body := tcStmt }
+
+#guard (match parse' "tc.c" "int tc(int n) { int s = 0; for (; n > 0; n--) ++s; return s; }" with
+  | .ok p => (p.functions.toList.find? (·.name == "tc")).bind (·.body)
+  | .error _ => none) == some tcBody
+
+/-- The invariant of `tc`'s loop: `n` is some `i` between 0 and `N`, and
+`s` is `N - i`. -/
+def InvC (bn bs : BlockId) (N : Int) (m : Mem) : Prop :=
+  ∃ i, 0 ≤ i ∧ i ≤ N ∧ cellVal m bn 4 true 4 = some i ∧ cellVal m bs 4 true 4 = some (N - i)
+
+theorem tc_c_exec {L : Linked} {E : EnvSpec} {log : List Event} (hT : L.target = Target.x86_64_linux) {a : Act}
+    (hb : a.body = tcBody) {bn : BlockId} (hn : a.locals "n" = some bn) {m : Mem} {N : Int}
+    (hN : cellVal m bn 4 true 4 = some N) (h0 : 0 ≤ N) (hmax : N < 2 ^ 31) (hfresh : bn ≠ m.next)
+    {a' m' bs} (hroom : AllocLocals L a m ["s"] a' m' bs) {k : Cont} {stk : List Frame} :
+    Exec L E log (fun st => ∃ k' a'' m'', st = .ret (.int N) k' a'' stk m'') (.stmt tcStmt k a stk m) := by
+  have hroom' := hroom
+  obtain ⟨lv, sz, hlv, hsz, rfl, rfl, rfl⟩ := allocLocals_one hroom'
+  have hlv' : lv = lvSC := by simp [Act.localVar, hb, tcBody, lvNC, lvSC] at hlv; exact hlv.symm
+  subst hlv'
+  change objSize _ _ tInt.ty = _ at hsz
+  rw [hsize hT] at hsz; cases hsz
+  have hdS : declVol ⟨L, a.bind "s" m.next⟩ (.local "s") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tcBody, lvSC, lvNC, tInt]; rfl
+  have hdN : declVol ⟨L, a.bind "s" m.next⟩ (.local "n") = false := by
+    simp [declVol, Act.localVar, Act.bind, hb, tcBody, lvSC, lvNC, tInt]; rfl
+  have hbS : refBlock ⟨L, a.bind "s" m.next⟩ (.local "s") = some m.next := by simp [refBlock, Act.bind]
+  have hbN : refBlock ⟨L, a.bind "s" m.next⟩ (.local "n") = some bn := by simp [refBlock, Act.bind, hn]
+  have hrS : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "s") tInt = cellVal mm m.next 4 true 4 :=
+    fun mm => readVal_eq rfl hdS hbS (hacc hT)
+  have hrN : ∀ mm, readVal ⟨L, a.bind "s" m.next⟩ mm (.local "n") tInt = cellVal mm bn 4 true 4 :=
+    fun mm => readVal_eq rfl hdN hbN (hacc hT)
+  have hA : accessOf L.target tInt = some (.int 4 true, 4) := hacc hT
+  have hcA : CellAt (m.alloc 4 (localAlign L.target (L.comps a.unit) lvSC)
+      (volRanges L.target (L.comps a.unit) 4 lvSC.type) (localKind lvSC.type) Owner.unit (regLikeIn a.body lvSC)).1
+      m.next 4 4 :=
+    cellAt_alloc (m := m) (size := 4) (align := 4) (by decide) (by decide) (by decide) (by decide)
+  c_exec using loop "for" (inv := InvC bn m.next N) (variant := Var bn)
+  · rintro mm ⟨i, hi0, hiN, hci, hcs⟩
+    have hit : intTy tInt = true := rfl
+    have hcS : CellAt mm m.next 4 4 := cellAt_of_cellVal hcs
+    have hcN : CellAt mm bn 4 4 := cellAt_of_cellVal hci
+    have hcv : ∀ x : Int, -2 ^ 31 ≤ x → x < 2 ^ 31 → convInt L.target .int x = x := fun x h1 h2 => by
+      have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
+      rw [hT]; exact convInt_signed (by decide) (by decide) (by decide) (by rw [wi]; omega) (by rw [wi]; omega)
+    have hS : cellOf mm m.next 4 true 4 = N - i := by simp [cellOf, hcs]
+    have hI : 0 < i → incOf L.target true true 32 .int (N - i) = N - i + 1 := fun h => by
+      simp [incOf, hcv (N - i) (by omega) (by omega), intArith_add_signed (w := 32) (x := N - i) (y := 1)
+        ⟨by simp; omega, by simp; omega⟩]
+    have hc1 : ∀ v, cellVal (storeMem mm m.next 4 v) bn 4 true 4 = some i := fun v => by
+      rw [cellVal_storeMem_ne hfresh, hci]
+    have hD : incOf L.target false true 32 .int i = i - 1 := by
+      simp [incOf, hcv i (by omega) (by omega), intArith_sub_signed (w := 32) (x := i) (y := 1)
+        ⟨by simp; omega, by simp; omega⟩]
+    c_exec (names := [hpos, hzero])
+    all_goals try simp [valOf, condC, rdC, litC, varC, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hpos
+    all_goals try simp [valOf, condC, rdC, litC, varC, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum] at hzero
+    · have hi : i = 0 := by omega
+      subst hi
+      have hv : valOf L (a.bind "s" m.next) mm (rdC "s" 59) = N := by simp [valOf, rdC, varC, pureVal, hrS, hcs]
+      rw [hv]; exact .done (.inl ⟨_, _, _, rfl⟩)
+    · simp [condC, rdC, litC, varC, pureVal, hrN, hci, hit, Ast.Expr.ty, cmpIsInt, cmpNum]
+    · rw [hS, hcv (N - i) (by omega) (by omega)]
+      simp [intArith_add_signed (w := 32) (x := N - i) (y := 1) ⟨by simp; omega, by simp; omega⟩]
+    · simp only [cellOf, hc1, Option.getD_some, hcv i (by omega) (by omega)]
+      simp [intArith_sub_signed (w := 32) (x := i) (y := 1) ⟨by simp; omega, by simp; omega⟩]
+    · have hcN' : ∀ v, CellAt (storeMem mm m.next 4 v) bn 4 4 := fun v => cellAt_storeMem_ne hfresh hcN
+      simp only [hS, hI hpos, cellOf, hc1, Option.getD_some, hD, hcv (N - i + 1) (by omega) (by omega),
+        hcv (i - 1) (by omega) (by omega)]
+      refine ⟨i - 1, by omega, by omega, ?_, ?_⟩
+      · rw [cellVal_storeMem' (hcN' _), wrap4 (by omega) (by omega)]
+      · rw [cellVal_storeMem_ne hfresh.symm, cellVal_storeMem' hcS, wrap4 (by omega) (by omega)]
+        congr 1; omega
+    · have hcN' : ∀ v, CellAt (storeMem mm m.next 4 v) bn 4 4 := fun v => cellAt_storeMem_ne hfresh hcN
+      simp only [hS, hI hpos, cellOf, hc1, Option.getD_some, hD, hcv (N - i + 1) (by omega) (by omega),
+        hcv (i - 1) (by omega) (by omega)]
+      simp only [Var]
+      rw [cellVal_storeMem' (hcN' _), wrap4 (by omega) (by omega), hci]
+      simp; omega
+    · simp [rdC, varC, pureVal, hrS, hcs]
+  · rw [show ∀ mm, valOf L (a.bind "s" m.next) mm (litC 0 25) = 0 from fun _ => rfl]
+    refine ⟨N, h0, Int.le_refl N, ?_, ?_⟩
+    · rw [cellVal_storeMem_ne hfresh, cellVal_alloc_ne hfresh, hN]
+    · rw [cellVal_storeMem' hcA, wrap4 (by decide) (by decide)]; simp
+
+
+/-! ### `c_exec` at its edges -/
+
+section Edges
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+
+/-- `while (0) ;` is run to its exit: the branch where `0 ≠ 0` is closed,
+not followed round the loop. -/
+example : Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.while (lit 0 1) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+/-- `while (1) ;` with no invariant: `c_exec` stops at the loop's test the
+second time it meets it, rather than unrolling the loop forever. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.while (lit 1 1) .null) k a stk m)) :
+    Exec L E log Q (.stmt (.while (lit 1 1) .null) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A postcondition that looks like a pass's but is not: `c_exec` does
+not take its second disjunct for the loop's return edge. -/
+example : Exec L E log (fun st => st = .stmt .null k a stk m ∨
+      ∃ m', st = .stmt (.while (lit 0 1) .null) k a stk m' ∧ False ∧ True)
+    (.stmt (.label "l" (.while (lit 0 1) .null)) k a stk m) := by
+  c_exec
+  exact .done (.inl rfl)
+
+/-- `int x;` is run by `exec_initNone`: the memory after it is the one
+before, or that with the object's 4 bytes (not fewer) made
+indeterminate. -/
+example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4) :
+    Exec L E log (fun st => st = .stmt .null k a stk m ∨ ∃ blk, m.blocks b = some blk ∧ blk.alive ∧ 4 ≤ blk.size ∧
+      st = .stmt .null k a stk (m.update b (Mem.setBytes blk 0 (List.replicate 4 .undef))))
+      (.stmt (.init "x" #[]) k a stk m) := by
+  c_exec
+  rename_i hr
+  rcases hr with rfl | ⟨blk, hblk, hal, hsz, rfl⟩
+  · exact .done (.inl rfl)
+  · exact .done (.inr ⟨blk, hblk, hal, hsz, rfl⟩)
+
+/-- `return n--;` is outside `pureVal`: `c_exec` leaves the goal as it is
+rather than applying `exec_ret_auto` with an unprovable side condition. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some stepC)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some stepC)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A `for` step that is not a constructor: no rule, and the goal left. -/
+example {Q : State → Prop} {st : Option Expr}
+    (h : Exec L E log Q (.stmt .null (.loopFor none st .null .none k) a stk m)) :
+    Exec L E log Q (.stmt .null (.loopFor none st .null .none k) a stk m) := by
+  c_exec
+  exact h
+
+def tShort : QualType := .mk (.int .short) {} none
+
+/-- The integer promotion of a `short` (C17 6.3.1.1p2) is in `pureVal`. -/
+example (hT : L.target = Target.x86_64_linux) :
+    pureVal ⟨L, a⟩ m (.mk (.conv .intPromotion (.mk (.intConst 5) tShort .rvalue (pos 1)) false false) tInt .rvalue
+      (pos 1)) = some 5 := by
+  have wi : Target.x86_64_linux.intWidth .int = 32 := by decide
+  have h5 : convInt L.target .int 5 = 5 := by
+    rw [hT]; exact convInt_signed (by decide) (by decide) (by decide) (by rw [wi]; omega) (by rw [wi]; omega)
+  have ht : intTy tShort = true := rfl
+  have hi : tInt.ty = .int .int := rfl
+  simp [pureVal, intConvKind, Ast.Expr.ty, ht, hi, h5]
+
+/-- `*p = 2;` and `++*p;` assign through a pointer, outside the rules:
+`c_exec` leaves the goal as it is. -/
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
+      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
+      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      k a stk m) := by
+  c_exec
+  exact h
+
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
+      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      .rvalue (pos 1))) k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
+      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      .rvalue (pos 1))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (n) { if (n) ; else x = 1; }`: the inner `else` is decided by the
+outer test and closed, and no witness of the assignment is left
+unassigned (the declaration would have metavariables). -/
+example (hv : (pureVal ⟨L, a⟩ m (rd "n" 1)).isSome) :
+    Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m')
+      (.stmt (.ite (rd "n" 1) (.ite (rd "n" 1) .null (.expr (.mk (.assign (var "x" 1) (lit 1 1)) tInt .rvalue (pos 1))))
+        .null) k a stk m) := by
+  c_exec
+  all_goals exact .done ⟨_, rfl⟩
+
+def tDouble : QualType := .mk (.float .double) {} none
+def tVolInt : QualType := .mk (.int .int) { volatile := true } none
+
+/-- `return (double)1;` converts to a floating type, outside `pureVal`:
+the goal is left. -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .cast (lit 1 1) false false) tDouble .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A read of a `volatile int` is outside `pureVal`, and an assignment
+to one outside `exec_assign`: the goals are left. -/
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
+      false) tInt .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) false
+      false) tInt .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+example {Q : State → Prop}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) (lit 1 1)) tVolInt
+      .rvalue (pos 1))) k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local "x")) tVolInt .lvalue (pos 1)) (lit 1 1)) tVolInt
+      .rvalue (pos 1))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (n) s = s + 2;` with `n` known to be 0: the branch that assigns
+is closed by that hypothesis, though nothing gives the cell of `s`. -/
+example (hz : pureVal ⟨L, a⟩ m (rd "n" 1) = some 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite (rd "n" 1) (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+/-- The same with the value hypothesis named `hc`, the name `c_exec`
+gives a branch hypothesis it is not given a name for. -/
+example (hc : pureVal ⟨L, a⟩ m (rd "n" 1) = some 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite (rd "n" 1) (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+/-- `if (e) ; else s = s + 2;` with `e`'s value some `i ≠ 0`: the
+`else` branch is closed. -/
+example {e : Expr} {i : Int} (hv : pureVal ⟨L, a⟩ m e = some i) (hi : i ≠ 0) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null (.expr incS)) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+def lvVol : LocalVar := { name := "x", source := "x", type := tVolInt, align := 4, loc := pos 1 }
+def tS : QualType := .mk (.composite 0) {} none
+def lvS0 : LocalVar := { name := "s", source := "s", type := tS, align := 4, loc := pos 1 }
+
+/-- `volatile int x = 1;` is outside `exec_init`: the goal is left. -/
+example {Q : State → Prop} {b : BlockId} (_hb : a.locals "x" = some b) (_hlv : a.localVar "x" = some lvVol)
+    (h : Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `struct S s;` is outside `exec_initNone` (it may be zeroed,
+`initAgg`): the goal is left. -/
+example {Q : State → Prop} {b : BlockId} (_hb : a.locals "s" = some b) (_hlv : a.localVar "s" = some lvS0)
+    (h : Exec L E log Q (.stmt (.init "s" #[]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "s" #[]) k a stk m) := by
+  c_exec
+  exact h
+
+def divZ : Expr := .mk (.arith .div (.signed 32) (lit 1 1) (lit 0 1) false) tInt .rvalue (pos 1)
+
+/-- `return 1 / 0;` is undefined: no rule applies, and the goal is left. -/
+example {Q : State → Prop} (h : Exec L E log Q (.stmt (.ret (some divZ)) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some divZ)) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `int x = 1;` with no object for `x`: no rule applies, and the goal is
+left. -/
+example {Q : State → Prop} (_hn : a.locals "x" = none)
+    (h : Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m)) :
+    Exec L E log Q (.stmt (.init "x" #[.store #[] (lit 1 1)]) k a stk m) := by
+  c_exec
+  exact h
+
+/-- Branches decided by a value and an arithmetic fact, or by a value
+equality written the other way round. -/
+example {e : Expr} {i : Int} (hv : pureVal ⟨L, a⟩ m e = some i) (hi : i = 1) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null (.expr incS)) k a stk m) := by
+  c_exec
+  exact .done rfl
+
+example {e : Expr} (hz : some 0 = pureVal ⟨L, a⟩ m e) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e (.expr incS) .null) k a stk m) := by
+  c_exec
+  exact .done rfl
+  simp [← hz]
+
+/-- An expression whose node is stuck on a variable is unknown, not
+outside the rules: with its value given, `return` runs. -/
+example {flag : Bool} (hv : (pureVal ⟨L, a⟩ m (.mk (if flag then .intConst 2 else .intConst 3) tInt .rvalue (pos 1))).isSome) :
+    Exec L E log (fun st => ∃ v, st = .ret (.int v) k a stk m)
+      (.stmt (.ret (some (.mk (if flag then .intConst 2 else .intConst 3) tInt .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact .done ⟨_, rfl⟩
+
+/-- A caller's hypothesis named `hc` is not shadowed by the branch
+hypotheses `c_exec` names itself. -/
+example {e : Expr} (hv : (pureVal ⟨L, a⟩ m e).isSome)
+    (hc : Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt .null k a stk m)) :
+    Exec L E log (fun st => st = .stmt .null k a stk m) (.stmt (.ite e .null .null) k a stk m) := by
+  c_exec
+  all_goals exact hc
+
+/-- The invariant is the caller's: its `m'` is the caller's memory, not
+the successor memory `int x;` introduces. -/
+example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.localVar "x" = some lv)
+    (hcomp : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps a.unit) lv.type.ty = some 4)
+    {J : Mem → Mem → Prop} {m' : Mem} (hJ : ∀ x, J m' x) :
+    Exec L E log (fun _ => True)
+      (.stmt (.init "x" #[]) (.seq [.label "l" (.while (lit 0 1) .null)] k) a stk m) := by
+  c_exec using loop "l" (inv := fun mm => J m' mm) (variant := fun _ => 0)
+  all_goals first | exact hJ _ | (intro _ _; exact .done (.inl trivial))
+
+end Edges
+
+end VerifiedCC.LogicTests

@@ -96,6 +96,10 @@ structure Replay where
   doc : String
   unit : Ast.Program
   profile : C.Profile
+  /-- The optimisation level its note binds and its replay compiled at
+  (`FrozenNote.level`, the record's `config.codegen.optLevel`): a theorem
+  input (`Compile.Opts.optLevel`), so no default. -/
+  optLevel : Compile.OptLevel
 
 /-- **The comparison** of the image's replayed frozen units `rs` (in the
 image's note order, which comes from the image, not the certificate)
@@ -104,7 +108,10 @@ of units, each the certificate's program (by `key` of the canonical
 texts first, a lookup key whose mismatch refuses, then structurally,
 `Ast.Program`'s derived `BEq`, which decides) and profile. The result is
 the unit list as `LinkedFrom` takes it, each program with its record's
-tag and code model and the profile (`Compile.Opts`). `key` is a seam for
+tag, code model and optimisation level, the default visibility of a
+frozen compile (`hiddenDefault := false`, as `Frozen.compile` and
+`AstRecord.checkFrozen` compile), and the profile (`Compile.Opts`): the
+options the replay compiled under. `key` is a seam for
 the tests (a collision injected at the lookup boundary); `lean-cc` uses
 SHA-256. -/
 def check (cert : List Entry) (rs : List Replay) (key : String → String := Sha256.hashString) :
@@ -117,6 +124,9 @@ def check (cert : List Entry) (rs : List Replay) (key : String → String := Sha
       s!"the image's frozen unit {i}, {r.name}, is not the certificate's unit {i} (another post-intake program)"
     AstRecord.ensure (c.profile == r.profile)
       s!"the image's frozen unit {i}, {r.name}, is compiled under another profile than the certificate's unit {i}"
-  return rs.map fun r => ({ unitTag := r.tag, profile := r.profile, codeModel := r.codeModel }, r.unit)
+  return rs.map fun r =>
+    let o : Compile.Opts :=
+      { unitTag := r.tag, profile := r.profile, codeModel := r.codeModel, hiddenDefault := false, optLevel := r.optLevel }
+    (o, r.unit)
 
 end Driver.ImageCert

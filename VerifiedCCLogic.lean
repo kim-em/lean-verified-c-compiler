@@ -1,0 +1,35 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic.Exec
+import VerifiedCCLogic.Cells
+import VerifiedCCLogic.Pure
+import VerifiedCCLogic.ExprStep
+import VerifiedCCLogic.Stmt
+import VerifiedCCLogic.Assign
+import VerifiedCCLogic.IncDec
+import VerifiedCCLogic.Rules
+import VerifiedCCLogic.Tactic
+import VerifiedCCLogic.FunSpec
+
+/-!
+# Proof tools for C units (milestone 14, #241)
+
+Not trusted: nothing the compiler or the specification imports uses
+this library (`scripts/logic-imports.sh`). It imports the specification
+only.
+
+* `Exec`: every execution from a state reaches a postcondition by
+  silent steps, never undefined, stuck or making an event on the way.
+* `exec_pure`, `exec_assign`: pure integer expressions and assignments
+  to integer variables, evaluated once and for all against `C.Step`.
+  "Integer" here is the frontend's `.int k` other than `_Bool`
+  (`intTy`), with an access chunk: enumerated types are not covered.
+* `exec_incDec`: prefix and postfix `++` and `--` on an integer
+  variable (as above), signed overflow undefined (the rule's
+  side condition).
+* `Rules`: the statement rules `c_exec` applies.
+* `FunSpec`: specifications of function bodies, reused across units
+  only when the bodies and their resolved bindings are equal.
+-/

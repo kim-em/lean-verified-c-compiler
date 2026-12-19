@@ -461,6 +461,16 @@ link = true
 run = true
 
 [[program]]
+name = "cells"
+title = "Lisp-style cells (a union holding a pointer)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["cells.c"]
+link = true
+run = true
+
+[[program]]
 name = "mandel"
 title = "Mandelbrot set as text, 200 iterations (double)"
 kind = "classic"
@@ -502,7 +512,6 @@ root = "scripts/tracker/classics"
 srcs = ["arena.c"]
 link = true
 run = true
-witness = "void-ptr"
 
 [[program]]
 name = "bytes"
@@ -648,17 +657,6 @@ run = true
 witness = "driver"
 
 [[program]]
-name = "cells"
-title = "Lisp-style cells (a union holding a pointer)"
-kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["cells.c"]
-link = true
-run = true
-witness = "d72-ptr-bytes"
-
-[[program]]
 name = "endian"
 title = "Bytes of integers through a union"
 kind = "classic"
@@ -690,6 +688,17 @@ srcs = ["ptrdiff.c"]
 link = true
 run = true
 witness = "ptr-diff"
+
+[[program]]
+name = "revcast"
+title = "Reversing words (redundant pointer casts)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["revcast.c"]
+link = true
+run = true
+witness = "void-ptr"
 
 [[program]]
 name = "rgb"

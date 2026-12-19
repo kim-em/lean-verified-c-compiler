@@ -305,6 +305,93 @@ def copyRule : Rule where
       exact ⟨by rw [h1.1, h2.1]; rfl, by rw [h1.2, h2.2]; rfl⟩
   scratch_ssa := copyCode_ssa
 
+/-! ### Floating point (docs/design/FLOATS.md, section 9) -/
+
+/-- A floating constant: its bits as an immediate. -/
+def fconstRule (f : C.FFmt) : Rule where
+  name := "fconst"
+  pat := .fconst f
+  side := none
+  code := fconstCode
+  sound := fconst_sound f
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := fconstCode_ssa f
+
+def fnegRule (f : C.FFmt) : Rule where
+  name := "fneg"
+  pat := .fneg f .reg
+  side := none
+  code := fnegCode f
+  sound := fneg_sound f
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := fnegCode_ssa f
+
+def fcmpRule (f : C.FFmt) (op : Cmp) : Rule where
+  name := "fcmp"
+  pat := .fcmp f op .reg .reg
+  side := none
+  code := fcmpCode f op
+  sound := fcmp_sound f op
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := fcmpCode_ssa f op
+
+def ftruthRule (f : C.FFmt) : Rule where
+  name := "ftruth"
+  pat := .ftruth f .reg
+  side := none
+  code := ftruthCode f
+  sound := ftruth_sound f
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := ftruthCode_ssa f
+
+def itofRule (w : Bits) (s : Bool) (f : C.FFmt) : Rule where
+  name := "itof"
+  pat := .itof w s f .reg
+  side := none
+  code := itofCode w s f
+  sound := itof_sound w s f
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := itofCode_ssa w s f
+
+/-- A floating value to an integer type other than `_Bool` (that one is
+the truth value, `ftruthRule`): undefined when the truncated value
+is out of the type's range, or for a NaN or an infinity (C17 6.3.1.4p1,
+4p2), where the source is undefined too (`ftoi_sound`). -/
+def ftoiRule (f : C.FFmt) (w : Bits) (s : Bool) : Rule where
+  name := "ftoi"
+  pat := .ftoi f w s .reg
+  side := none
+  code := ftoiCode f w s
+  sound := ftoi_sound f w s
+  code_ne_nil := fun h => nomatch h
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := ftoiCode_ssa f w s
+
+def farithRule (f : C.FFmt) (op : FBin) : Rule where
+  name := "farith"
+  pat := .farith f op .reg .reg
+  side := none
+  code := farithCode f op
+  sound := farith_sound f op
+  code_ne_nil := fun _ _ _ _ _ => by simp [farithCode]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := farithCode_ssa f op
+
+def fconvRule (f f' : C.FFmt) : Rule where
+  name := "fconv"
+  pat := .fconv f f' .reg
+  side := none
+  code := fconvCode f f'
+  sound := fconv_sound f f'
+  code_ne_nil := fun _ _ _ _ _ => by simp [fconvCode]
+  refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
+  scratch_ssa := fconvCode_ssa f f'
+
 /-! ### The table -/
 
 /-- The baseline rule of a table signature. -/
@@ -331,6 +418,14 @@ def baselineFor : TSig → Rule
   | .intToPtr w s => intToPtrRule w s
   | .ptrTruth => ptrTruthRule
   | .copy => copyRule
+  | .fconst f => fconstRule f
+  | .fneg f => fnegRule f
+  | .fcmp f op => fcmpRule f op
+  | .ftruth f => ftruthRule f
+  | .itof w s f => itofRule w s f
+  | .ftoi f w s => ftoiRule f w s
+  | .farith f op => farithRule f op
+  | .fconv f f' => fconvRule f f'
 
 /-- The baseline rules, in the order of `Sigs.table`. -/
 def baseline : List Rule := Sigs.table.map baselineFor
@@ -350,7 +445,8 @@ theorem baselineFor_covers (s : TSig) : (baselineFor s).pat.covers s = true := b
     split <;> simp [aluRule, divRule, Pat.covers, Pat.anyAt]
   | _ => simp [baselineFor, tempRule, constRule, shiftRule, unRule, cmpRule, lnotRule, convRule, symRule, slotRule,
       nullRule, setRule, loadRule, storeRule, initRule, ptrAddRule, ptrCmpRule, ptrDiffRule, ptrToIntRule,
-      intToPtrRule, ptrTruthRule, copyRule, Pat.covers, Pat.anyAt]
+      intToPtrRule, ptrTruthRule, copyRule, fconstRule, fnegRule, fcmpRule, ftruthRule, itofRule, ftoiRule,
+      farithRule, fconvRule, Pat.covers, Pat.anyAt]
 
 /-! ### Fixed rules -/
 

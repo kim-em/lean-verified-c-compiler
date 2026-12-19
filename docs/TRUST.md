@@ -51,6 +51,17 @@ local root) built in a private scratch directory. The
 module paths moved; the namespaces did not (`VerifiedCC.C.*`,
 `VerifiedCC.Target.*`, `VerifiedCC.Main.RefinesStatement`, …).
 
+**The proof tools are not trusted.** The library `VerifiedCCLogic`
+(`VerifiedCCLogic/`, milestone 14, #241: the execution judgment
+`Exec`, the symbolic executor `c_exec` over `C.Step`, and function
+specifications) proves things *about* C units against the
+specification; nothing a statement mentions is in it, and its theorems
+are checked by the kernel like any other. `scripts/logic-imports.sh`
+(run by `scripts/audit.sh`) checks that it imports only itself, the
+specification and the declared dependencies, and that no module of
+`VerifiedCCSpec`, `VerifiedCC`, `Main` or `Driver` imports it, with a
+self-test on planted imports.
+
 **The compiler the theorems are about.** The statements quantify over a
 compiler, `compile : Compiler` (`Opts → Ast.Program → Except
 CompileError Object`), so its body is not part of what they depend on.
@@ -68,17 +79,20 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p)`:
-  the profile, the code model and the effective visibility it is given
-  (`hidden`: `-fvisibility=hidden`, #245) reach the `Opts` of the
-  statements; that the driver gives the profile its flags, its `-std=`
-  or a record select (`Codegen.profile`, `Options.withStd`, a record's
-  dialect), the code model of the PIE and PIC levels they select
-  (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
-  of a record's levels, a mapping `tests/lean/DriverTests.lean`
-  checks), and the visibility its flags or a record select
-  (`Codegen.hidden`, a record's visibility), is outside this check), with the standard axioms only,
+  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  the profile, the code model, the effective visibility (`hidden`:
+  `-fvisibility=hidden`, #245) and the optimisation level it is given
+  reach the `Opts` of the statements; that the driver gives the profile
+  its flags, its `-std=` or a record select (`Codegen.profile`,
+  `Options.withStd`, a record's dialect), the code model of the PIE and
+  PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
+  `Options.picLevel`, or of a record's levels, a mapping
+  `tests/lean/DriverTests.lean` checks), the visibility its flags or a
+  record select (`Codegen.hidden`, a record's visibility), and the
+  optimisation level its flags or a record select (`Codegen.optLevel`, a
+  record's level), is trusted driver behaviour outside this check, *The
+  optimisation level* below), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -199,6 +213,45 @@ to the image check with each unit's source. That an object's tag is
 the `unitTag` it was compiled with is proved (`Proof.Emit.emit_tag`,
 used by `Main/Start.lean`), so the driver's tag and the label prefix of
 the object it links agree.
+
+**The optimisation level.** The statements quantify over the `Opts` of
+each unit, its optimisation level (`Opts.optLevel`) included, so they
+hold for units compiled at any level and for links of units compiled
+at different levels. What the driver is trusted for, and not proved, is
+which level reaches `compileProgram`:
+- that `compileToAsm` passes the level the command line selects
+  (`Codegen.optLevel`), and likewise a frozen compile (`frozenArgs`,
+  `Frozen.compile`, which passes `Settings.optLevel` to `CUnit.emitText`
+  and writes it into the frozen note); the equations of `main-compiler.txt` cover
+  compiler calls after the level is chosen, as with the tag;
+- the unit records' level: that the record writer (`CUnit.recordOf`)
+  stores the level the unit was compiled at, that the replay reader
+  (`UnitRecord.decode`, `CUnit.compileRecorded`) recompiles at the level
+  it reads, and that the explicit-source image check (`--check-image
+  … -O<level> --c-unit=FILE.c`) associates each source with the level
+  given before it. The audit equations do not cover the level a record
+  writer stores;
+- the AST record (`Driver/AstRecord.lean`, docs/LVCC-COMPILE.md): that
+  its proof identity's level is the one passed to `Compile.Opts`, that
+  its checker recompiles at the identity's level and checks that level
+  against the object's unit note (a source unit's or a frozen one's) (a consumer's premise names the
+  identity's `Compile.Opts`). It keeps the asm library's printer and
+  host-assembler assumptions, and the record writer's association of
+  the unit note with the assembler's output, for the object's bytes.
+The linked-image check (section 4) compares the checked units' linked
+code and data with their verified compilation: for a unit compiled in
+the same invocation (`lean-cc -O1 main.c -o app`), the in-memory
+compilation itself, at the level the command line chose, with nothing
+recompiled, so that check says nothing about the level the unit's note
+records for a later replay (the record writer's obligation above); for
+a replayed unit, its recompilation at the level the record names; for
+an explicit source (`--c-unit`), its compilation at the level given
+before it. Each establishes agreement with that compilation, not that the level is the one the command line chose
+(a unit whose code is the same at two levels passes at either, and a
+driver that chooses and records the same unintended level passes its
+own check); those remain the obligations above. It covers the checked
+units' linked code and data, not the C library's, and record contents
+stay untrusted.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
@@ -435,9 +488,10 @@ second conjunct says that units each satisfying `Accepted`, with unit
 tags the asm library accepts (`Opts.TagOk`) and distinct from each
 other, that link as C units (`C.Linked.WF`), compile together
 (`units.mapM compile = .ok objs`) to objects that the model's linker
-links (`Link.link (placedComps objs bases ++ foreign) envRet = .ok L`)
-with any foreign components fit for them (`ForeignFor units foreign
-envRet`), at any placement apart from them (`Placed objs bases
+links, for either link profile `prof` (`Link.Profile`, an executable or
+a shared object: `Link.link (placedComps objs bases ++ foreign) envRet
+prof = .ok L`), with any foreign components fit for them (`ForeignFor
+units foreign envRet prof`), at any placement apart from them (`Placed objs bases
 foreign`), and that the link exports exactly the functions of external
 linkage the units define (`∀ n, n ∈ L.exported ↔ n ∈ definedFuns
 units`; PR #234's fourth review, the coordinator's ruling (B)): a
@@ -501,9 +555,9 @@ alignment specifiers across units). The premises:
   name the units define), none in the compiler's namespace
   (`Reserved`), and a foreign label that is a name the units define
   only as the label of a (weak) definition, which the units' definitions
-  preempt (`duplicateLabel`); the environment's return label, no name
-  the units define, a surviving label of a foreign `.text` piece
-  (`envRet`); opaque pieces of labels and `Link.blank` bytes only
+  preempt (`duplicateLabel`); for an executable, the environment's
+  return label, no name the units define, a surviving label of a
+  foreign `.text` piece (`envRet`); opaque pieces of labels and `Link.blank` bytes only
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
@@ -2346,7 +2400,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-4`) and the AST record carry the visibility, and the
+  (`vcc-unit-5`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -2711,17 +2765,28 @@ at its link addresses, together with the reader's PIE rules
   shared library's function, a weak object or an `SHN_ABS` one is
   refused there).
 
-### Shared objects (milestone 6, PIC PRs 4a and 4b)
+### Shared objects (milestone 6, PIC PRs 4a, 4b, 5 and 6b)
 
 The reader and the check of a shared object (`gcc -shared
 -Wl,-z,now`; docs/design/CODE-MODELS.md, section 10): a file of which
 `Elf.File.isShared` holds (`ET_DYN` without `PT_INTERP`, a syntactic
 test) and which the reader then accepts, with its dynamic linking
 information and without `DF_1_PIE` (with `DF_1_PIE` it is a static PIE,
-refused). No correctness statement covers a shared object yet: the
-library statement is PR 5's (D4), and the driver does not link one with
-`-shared` before PR 6. What the check establishes of one, and the
-facts it trusts, are recorded here for that statement.
+refused). The statements cover a shared object as the profile `lib`
+(`Link.Profile`, PIC PR 5, D4; `VerifiedCCSpec/Correctness.lean`,
+*Executables and shared objects*), for the start only: the caller-owned
+stack buffers that change the transitions after the start are #645's.
+The driver links one with `-shared` (PR 6b; docs/DRIVER.md, *Shared
+objects*), and checks it with this reader and check (the checker's
+shared-object profile) and with the checks on its link below;
+`--check-image` checks one linked elsewhere. Two profiles meet here:
+the check models the image with `Link.link` under its default `exe`
+profile and the placeholder return label `_fini`
+(`CheckImage.sharedEnvRet`), and the statements' `lib` profile asks for
+no return label; `LibLink.link_lib_of_ok` turns the check's successful
+link into the `lib` link, with the same pieces and a fresh label. What
+the checks establish of one, and the facts the statement trusts, are
+recorded here.
 
 - **What is read.** The file is read as a PIE is, at bias 0, with the
   PIE's bias relocations but for an `R_X86_64_64` naming the file's own
@@ -2799,7 +2864,8 @@ facts it trusts, are recorded here for that statement.
     not, docs/COMPLETENESS.md). What the slot holds when protection
     starts is the loader's binding only if nothing wrote it after the
     loader filled it and before protection. Two conditions of
-    docs/design/CODE-MODELS.md, section 10 (both PR 5's to state) cover
+    docs/design/CODE-MODELS.md, section 10 (premises of the library
+    statement, *Premises of the library statement* below) cover
     that: no call into our units before relocation ends and the
     `PT_GNU_RELRO` range is protected (`_dl_protect_relro` runs after
     the last relocation write), and the checked
@@ -2839,9 +2905,11 @@ facts it trusts, are recorded here for that statement.
     nonempty one has a size that is a multiple of 8, lies inside one
     allocated section with file contents and meets none of our pieces.
     Not checked here: that they are GCC's CRT code, the
-    authenticated objects the driver links. That is PR 6's, with the link
-    map (`link.shared.foreign`); until then the standalone check trusts
-    the foreign code those tags name as the environment's.
+    authenticated objects the driver links. The driver's `-shared` link
+    checks that each target is in a CRT object's code, with the link
+    map (`link.shared.foreign`, PIC PR 6b, below); the standalone check
+    of a library linked elsewhere trusts the foreign code those tags
+    name as the environment's.
 - **Trusted, beyond the PIE case:**
   - **glibc 2.34 protects the `PT_GNU_RELRO` range of a shared object**
     (`mprotect(PROT_READ)`, `_dl_protect_relro`) after relocating it and
@@ -2893,21 +2961,51 @@ facts it trusts, are recorded here for that statement.
     default version) finds an export where the hash walk the check
     models finds it, `STB_GLOBAL` and of a type glibc looks up, as for
     a PIE's own objects (*The dynamic loader*).
-  - **The environment's return label** of the check (`--env-ret`'s
-    label if given, else `__vcc_env_ret` if the image defines it, else
-    `_fini`, `CheckImage.sharedEnvRet`) is a placeholder for the
+  - **The environment's return label** of the standalone check
+    (`--env-ret`'s label if given, else `__vcc_env_ret` if the image
+    defines it, else `_fini`, `CheckImage.sharedEnvRet`; the driver's
+    `-shared` passes `_fini` whatever the image defines) is a placeholder for the
     guarantee: the check uses it as it does an executable's (`Link.link`
     places it, `BoundaryAddrs.extRet` checks it, so a label at a declared
     foreign function's address fails), but no guarantee about a shared
-    object will read it, since each call in has its own return
-    address.
-- **Premises, not yet stated; PR 5's D4 statement takes them**
-  (docs/design/CODE-MODELS.md, section 10):
-  - the library profile's return label: each call in returns to its own
-    return address, in the environment's code outside the image or in
-    the authenticated CRT code inside it, in place of Theorem 1's
-    `ForeignFor.envRetLabel` (`VerifiedCCSpec/Correctness.lean`) and
-    `Link.link`'s return label;
+    object reads it: a `lib` link asks for no return label (`Link.link`,
+    `ForeignFor.envRetLabel`) and takes a fresh one that resolves
+    nowhere in place of the one it is given (`Link.freshLabel`,
+    `Link.link_lib_envRet`), so the load's boundary asks nothing of it,
+    and a `lib` image has no exported function, so the milestone-2
+    call-in protocol does not apply (`Link.Linked.toImageAs`).
+- **Premises of the library statement** (PR 5; docs/design/CODE-MODELS.md,
+  section 10), trusted facts about the real load and its environment,
+  not hypotheses of the theorems:
+  - the return addresses: each call in returns to its own return
+    address, in the environment's code outside the image or in foreign
+    code inside it (`Open.ForeignRet`, which admits any address of the
+    model's foreign executable ranges, the linker's own bytes and
+    padding among them), in place of an
+    executable's return label; the environment enters our units only by
+    such a call (in a library the driver's `-shared` linked, the only
+    foreign code inside the image that calls in is the authenticated
+    CRT's, below: the rest of it, the linker's bytes, calls nothing; in
+    one linked elsewhere, any foreign code the standalone check
+    accepted may), never by a tail jump that keeps a return address of
+    ours (docs/design/CODE-MODELS.md, *Callbacks by tail jump*);
+  - the start: the statement's initial state is the library's after
+    `ld.so` has relocated it and applied its `PT_GNU_RELRO` protection,
+    before `ld.so` dispatches any initialiser of this load (a newly
+    loaded dependency's included; a constructor already running, one
+    that called `dlopen`, is the environment's), and no call into our
+    units happens before then (an IFUNC resolver run during relocation,
+    say). Our pieces then hold the checked view at the load's bias, not
+    the file's bytes: instructions `Elf.codeByteAt`, data `Elf.dataByteAt`
+    of the bias relocations (a relocated pointer word holds the bias plus
+    its addend; `PieTransfer.AtBias.init`). Foreign ranges are not in that
+    equality: the filled import slots hold the loader's bindings and the
+    loader metadata its own contents, under the binding and preservation
+    premises of *Relocations, protection and initialisers* and below;
+  - one loaded instance, from that start until a `dlclose` unloads it
+    (a later load is a fresh start), and one caller stack: every call
+    into our units, those from initialisers and finalisers included,
+    runs on the stack `st` the statement fixes (`Open.Step.callIn`);
   - the loader environment: `LD_PROFILE` unset, and no active auditing
     however the auditor was loaded (`LD_AUDIT`, the host's `DT_AUDIT`, a
     `DT_DEPAUDIT`);
@@ -2928,10 +3026,71 @@ facts it trusts, are recorded here for that statement.
     exports, as a dependency's IFUNC resolver could return), which stays
     mapped and executable at each use (docs/design/CODE-MODELS.md,
     section 10).
-- **Not yet checked**: the refusal of a foreign object other than
-  GCC's authenticated CRT objects (`link.shared.foreign`), which also
-  authenticates the initialiser and finaliser targets, is the
-  driver's, with the link map (PR 6). `tests/link-image.sh` loads
+- **Checked by the driver's `-shared` link** (PIC PR 6b; docs/DRIVER.md,
+  *Shared objects*), not by the standalone check, from the link map
+  (`link.shared.foreign`, `Driver/Main.lean`,
+  `CheckImage.sharedProvenanceProblems`):
+  - every file the map shows giving an input section is a file with
+    lean-cc unit records or one of GCC's `crti.o`, `crtbeginS.o`,
+    `crtendS.o` and `crtn.o`, compared by real path with the files the
+    host gcc names with no option of the invocation and with
+    `GCC_EXEC_PREFIX`, `COMPILER_PATH` and `LIBRARY_PATH` cleared
+    (`Build.sharedCrtObjects`); `-B`, `--sysroot`, `-nostartfiles`,
+    `-nostdlib`, a linker script of the user's (by option, as an input
+    that is neither ELF nor an archive, or named by `-l:FILE` or found
+    by `-lNAME` in a `-L` directory of the user's, and any script the
+    map says the link loaded outside gcc's and ld's own library
+    directories), and those variables set,
+    are refused, so the link selects its CRT objects as that lookup does;
+  - each nonempty input section a file with records gives to an
+    allocated output section is exactly pieces of the checked image's
+    units in the model (found by address), one after another, but for
+    an input section `.eh_frame` or `.eh_frame_hdr` in the output
+    section of its name, wholly within a section the image reader keeps
+    and the loader maps neither writable nor executable, which is
+    opaque foreign bytes as in *Call frame information*: the link places
+    no other bytes of such a file in the image (a partial link with a
+    foreign object's bytes outside that exception, a common symbol
+    alone, are refused), though the file may hold more in
+    sections the image does not load (debug information, say);
+  - each of GCC's four CRT objects gives the link input sections and is
+    in it once (by real path); the output `.init` and `.fini` are
+    `crti.o`'s part then `crtn.o`'s right after it, alone and filling
+    the section, and `DT_INIT` and `DT_FINI` name their start; the
+    target of each entry of `DT_INIT_ARRAY` and `DT_FINI_ARRAY` lies in
+    a CRT object's input sections in executable output sections. The link takes only the
+    linker options the driver lists (`Build.sharedLdOptions`,
+    `Build.sharedZKeywords`; `--defsym`, `--allow-multiple-definition`,
+    `-z muldefs`, `--remap-inputs`, `-init` and `-fini` are not among
+    them), so the tables are the CRT's input sections (the files with
+    records hold none, by the rule above), whose entries the CRT's
+    relocations fix;
+  - the image is a shared object.
+  Trusted: that GNU ld's map lists every input section the link placed,
+  with its file, address and size, consistent with the image's sections
+  (no separate check reconciles the two; as for an executable's link,
+  *Checking separate links* in docs/DRIVER.md); that the files the host
+  gcc names are its genuine CRT objects (compared by path, not by
+  contents); that a file with records adds no symbol that matters
+  beyond its pieces (the rule above reads sections, not symbol tables;
+  the export check reads the image's `.dynsym`); and that bytes the link adds
+  of its own, beyond the import stubs and slots the reader models and
+  the checks above establish (a PLT entry our call reaches, its GOT
+  slot, *Relocations, protection and initialisers*), and the data
+  statements of a toolchain linker script the link loads from gcc's or
+  ld's own library directories (the C library's `libc.so`), are reached by nothing the check accepts but the loader's
+  and the CRT's own uses. Every unit is compiled as PIC, and the link has
+  `-z now`, `-z relro` and `-Bsymbolic-functions` (D1), the last
+  binding the library's calls of its own functions; options that would
+  undo the binding (`-Bno-symbolic`, `--dynamic-list`, the other
+  `-Bsymbolic` variants) are refused. The outcome needs no trust in the
+  flags: the shared-object check itself requires eager binding, the
+  `R_X86_64_JUMP_SLOT` fields wholly on the pages `PT_GNU_RELRO` protects, and no `R_X86_64_JUMP_SLOT`
+  for a name the library's `.dynsym` defines (D1, above), and the byte
+  comparison checks where each modelled call of ours goes. The CRT's
+  own references (`crti.o`'s `__gmon_start__`) are the exception D1
+  states.
+- **Not proved**: `tests/link-image.sh` loads
   checked libraries with `dlopen(RTLD_LAZY)` and runs them (an import
   from a separate dependency, our relocated `R_X86_64_RELATIVE` word,
   a library with `e_entry` outside every loadable segment), and checks
@@ -3061,9 +3220,12 @@ every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
 its inputs (a frozen unit's replayed from its AST record,
 `-fvcc-frozen-record=`, and the link refused without it): freestanding (`-nostdlib`) or with the host C library, a PIE
-or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding. A partial link (`-r`)
+or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
+every `-shared` link, which is refused instead of linked unchecked
+(docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
 makes an object, not an executable, and is checked when it is linked
-into one. Not checked, and said so on standard error, never silently: a
+into one or, by the driver's `-shared`, into a shared object. Not checked, and said so on standard error, never silently, in
+an executable's link (under `-shared` each is refused): a
 static glibc (`-static`), lazy binding (`-z lazy`); a final link with no C
 compiled in the invocation and no record in its inputs; a link that
 includes none of the recorded units, or units with no code or data.
@@ -3112,8 +3274,13 @@ gcc links by default or as the user's `-pie` or `-no-pie` asks
 (`Driver.hostLinkArgs`: `CheckImage.dynLinkFlags`, `-Wl,-z,now
 -Wl,--emit-relocs`, and no `-pie` or `-no-pie` of the driver's; the
 check reads the kind from the image's ELF type, either checked; the environment's
-return label is then `_start`, `CheckImage.envRetFor`; *The dynamic
-loader* and *Position-independent executables* above).
+return label is then `__vcc_env_ret` if the image defines it, else
+`_start`, `CheckImage.envRetFor`; *The dynamic
+loader* and *Position-independent executables* above). Under `-shared`
+the link (with the host C library, or without it under `-nolibc` or
+`-nodefaultlibs`) makes a shared object, with
+`-shared -Wl,-z,relro -Wl,-Bsymbolic-functions` added, checked as one
+(*Shared objects* above; docs/DRIVER.md, *Shared objects*).
 
 The check is on the delivery path in time, too (PR 21's fourth review):
 the driver links to a staging path in a private (owner-only) directory
@@ -3176,8 +3343,9 @@ the output holds the image that passed or is left as it was (a separately reques
 the user's to avoid; docs/DRIVER.md, *Inputs*); a link to `/dev/null`
 is as docs/DRIVER.md, *Staging*, says (PR 21's fifth review).
 
-The deviation is limited to the links the user explicitly asks to be
-outside the check's scope (`Driver.uncheckedReason`): a **static
+The deviation is limited to the executable links the user explicitly asks to be
+outside the check's scope (`Driver.uncheckedReason`; under `-shared`
+each is refused instead): a **static
 glibc** (`-static`: IRELATIVE relocations, which the
 reader refuses; its own `PT_TLS`, which it sets up itself, is not why) and **lazy binding** (the user's `-z lazy`, as
 `-Wl,-z,lazy` or `-Xlinker -z -Xlinker lazy`), each decided on the
@@ -3212,9 +3380,12 @@ fails the link, as does an input the link included (by its map) whose
 record is not in the image (the map read by the columns GNU ld prints;
 a row that cannot be read fails the link). A link that includes none of
 the recorded units, or whose units have no code or data, checks nothing,
-which `-fvcc-require-image-check` refuses. A record's options reach no
+which `-fvcc-require-image-check` refuses, as `-shared` always does. A record's options reach no
 subprocess unless the frontend takes them. What stays trusted is that an object without a record
-(gcc's, or a lean-cc object whose note was removed) is foreign, as
+(gcc's, or a lean-cc object whose note was removed) is foreign (in an
+executable's link; under `-shared` such an object's input sections,
+other than GCC's CRT objects', are refused, docs/DRIVER.md, *Shared
+objects*), as
 before. A shared library with a record is refused. A final link for
 which the build plan compiles no C in the invocation and whose inputs
 carry no record is not checked: the driver notes it
@@ -3447,9 +3618,10 @@ None of them is used by `spike_correct`:
   primitives;
 - the remaining linker and loader facts: TLS (but another object's
   `PT_TLS`, *Foreign thread-local storage* above), position-independent code,
-  lazy binding, and the shared-object correctness statement and
-  driver delivery (PIC PRs 5 and 6; what the standalone shared-object
-  check already relies on is under *Shared objects* above) (milestone 3 models static non-PIC
+  lazy binding, and the shared-object statement beyond its start (the
+  start-only library statement, PIC PR 5, and the checked `-shared`
+  delivery, PIC PR 6b, are in use: their trusted facts are under
+  *Shared objects* above; the work after the start is #645) (milestone 3 models static non-PIC
   linking with relocations, `.rodata` permissions and preemption,
   `Target/X64/Link.lean`, and lane D eagerly bound non-PIE dynamic linking,
   *The dynamic loader* above);

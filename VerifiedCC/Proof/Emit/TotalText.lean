@@ -285,6 +285,67 @@ theorem shiftCore_ok' (op : Mx.ShiftOp) (w : Bits) : ICode R (shiftCore op w) :=
 theorem cmpCore_ok (w : Bits) : ICode R (cmpCore w) := by
   cases w <;> simp only [cmpCore, kw, ICode_cons, ICode_nil, and_true] <;> dir_ok
 
+/-- A closed instruction the checker accepts, by evaluation. -/
+theorem dOk_of_eval {i : _root_.Instr}
+    (h : ((X86Asm.X86.instrIssues i).isEmpty && (X86Asm.X86.instrModRefs i).isEmpty &&
+      (X86Asm.X86.instrPltRefs i).isEmpty && (X86Asm.X86.instrDiffs i).isEmpty &&
+      (X86Asm.X86.instrRefs i).isEmpty) = true) : DOk R (.instr i) := by
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact ⟨h1, h2, h3, h4, by simp [h5]⟩
+
+/-- The floating cores' instructions (`Seq.lean`, *Floating point*). -/
+macro "fdir_ok" : tactic => `(tactic| first | exact dOk_of_eval (by decide +kernel) | (dir_ok; done))
+
+theorem fbinCore_text (f : C.FFmt) (op : FBin) : ICode R (fbinCore f op) := by
+  cases f <;> cases op <;> simp only [fbinCore, fbinOp, toX, ofX, ICode_cons, ICode_nil, and_true] <;>
+    refine ⟨?_, ?_, ?_, ?_⟩ <;> fdir_ok
+
+theorem fnegCore_text (f : C.FFmt) : ICode R (fnegCore f) :=
+  ICode_append.mpr ⟨ldImm_ok _ _, aluCore_ok' _ _⟩
+
+theorem fcvtCore_text (f f' : C.FFmt) : ICode R (fcvtCore f f') := by
+  cases f <;> cases f' <;> simp only [fcvtCore, fbits] <;> first
+    | exact zext_ok _ _
+    | (simp only [toX, ofX, ICode_cons, ICode_nil, and_true]; refine ⟨?_, ?_, ?_⟩ <;> fdir_ok)
+
+theorem cvtsiTail_text (f : C.FFmt) : ICode R [isse (cvtsiOp f x14 .rax), ofX f .rax x14] := by
+  cases f <;> simp only [cvtsiOp, ofX, ICode_cons, ICode_nil, and_true] <;> refine ⟨?_, ?_⟩ <;> fdir_ok
+
+theorem u64ToFltCore_text (f : C.FFmt) : ICode R (u64ToFltCore f) := by
+  cases f <;> simp only [u64ToFltCore, cvtsiOp, fbinOp, ofX, ICode_cons, ICode_nil, and_true] <;>
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> fdir_ok
+
+theorem itofCore_text (w : Bits) (sg : Bool) (f : C.FFmt) : ICode R (itofCore w sg f) := by
+  unfold itofCore
+  split
+  · exact ICode_append.mpr ⟨sextRax_ok _, cvtsiTail_text _⟩
+  · split
+    · exact u64ToFltCore_text _
+    · exact ICode_append.mpr ⟨zext_ok _ _, cvtsiTail_text _⟩
+
+theorem fltToU64Core_text (f : C.FFmt) : ICode R (fltToU64Core f) := by
+  unfold fltToU64Core
+  refine ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨?_, ldImm_ok _ _⟩, ?_⟩,
+    ldImm_ok _ _⟩, ?_⟩ <;>
+  cases f <;> simp only [toX, fbinOp, cvttOp, ucomiOp, ICode_cons, ICode_nil, and_true] <;>
+    first | (refine ⟨?_, ?_, ?_, ?_⟩ <;> fdir_ok) | fdir_ok
+
+theorem ftoiCore_text (f : C.FFmt) (w : Bits) (sg : Bool) : ICode R (ftoiCore f w sg) := by
+  unfold ftoiCore
+  split
+  · exact fltToU64Core_text _
+  · refine ICode_append.mpr ⟨?_, zext_ok _ _⟩
+    cases f <;> simp only [toX, cvttOp, ICode_cons, ICode_nil, and_true] <;> refine ⟨?_, ?_⟩ <;> fdir_ok
+
+theorem fsetccCore_text (f : C.FFmt) (op : Cmp) : ICode R (fsetccCore f op) := by
+  unfold fsetccCore
+  refine ICode_append.mpr ⟨ICode_append.mpr ⟨?_, ?_⟩, zext_ok _ _⟩
+  · cases f <;> cases h : fcmpSwap op <;> simp only [toX, ucomiOp, ite_true, ite_false, Bool.false_eq_true,
+      ICode_cons, ICode_nil, and_true] <;> refine ⟨?_, ?_, ?_⟩ <;> fdir_ok
+  · cases op <;> simp only [fcmpSet, ICode_cons, ICode_nil, and_true] <;>
+      first | dir_ok | (refine ⟨?_, ?_, ?_⟩ <;> dir_ok)
+
 theorem instr_ok {c : SCtx} {i : Mx.Instr}
     (hs : ∀ g ∈ instrSyms i, R (symLabel c.o g))
     (ha : ∀ g, hasAlias c.o g = true → g ∈ c.fns → R (aliasLabel c.o (c.fns.idxOf g))) : ICode R (c.instr i) := by
@@ -335,6 +396,16 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
       exact ha f h.1 h.2
     · exact hs f (by simp [instrSyms])
   | callInd f args ret => exact callIndSeq_ok (c := c.toFCtx) _ _ _
+  | fbin f op d a b =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ld _ _⟩, fbinCore_text _ _⟩, st _ _⟩
+  | fneg f d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, fnegCore_text _⟩, st _ _⟩
+  | fcvt f f' d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, fcvtCore_text _ _⟩, st _ _⟩
+  | itof w sg f d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, itofCore_text _ _ _⟩, st _ _⟩
+  | ftoi f w sg d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ftoiCore_text _ _ _⟩, st _ _⟩
+  | fsetcc f op d a b =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ld _ _⟩, fsetccCore_text _ _⟩, st _ _⟩
+  | ftest f d a =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ldImm_ok _ _, ld _ _⟩, fsetccCore_text _ _⟩, st _ _⟩
 
 theorem jumpTo_ok {l : String} (hl : R l) : ICode R (jumpTo l) := by
   simp only [jumpTo, ICode_cons, ICode_nil, and_true]

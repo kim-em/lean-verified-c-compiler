@@ -405,6 +405,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty
+  -- A pointer to an object type of the slice to an integer type other
+  -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
+  -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
+  | .conv .pointerToInt e _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
+  | .conv .intToPointer e _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
   | .conv k e _ _, fl => intConv k && expr X e fl && isIntTy e && (qIsIntTy ty && !qIsBool ty)

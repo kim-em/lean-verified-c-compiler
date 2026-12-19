@@ -606,4 +606,47 @@ theorem storeCode_refs_of {pat : Pat} (t : Sty) (hk : pat.holeKinds = [.addr, .e
     simp only [Match.syms, hh, List.flatMap_cons, List.mem_append]
     exact .inr (.inl (h2 g hg))
 
+/-! ### Floating point -/
+
+theorem fconstCode_ssa (f : C.FFmt) : ScratchSsa (.fconst f) fconstCode := by
+  intro m hb k os hs d hd
+  simp only [DestFor, Pat.defines, Bool.false_eq_true, ↓reduceIte] at hd; subst hd
+  exact { le := Nat.le_refl _, writes := trivial, once := List.nodup_nil, reads := trivial, out := trivial }
+
+theorem fnegCode_ssa (f : C.FFmt) : ScratchSsa (.fneg f .reg) (fnegCode f) :=
+  one_ssa rfl rfl fun _ ra k => ⟨_, rfl, rfl, by simp [Instr.uses, Operands.reg, Operands.opnd]⟩
+
+theorem ftruthCode_ssa (f : C.FFmt) : ScratchSsa (.ftruth f .reg) (ftruthCode f) :=
+  one_ssa rfl rfl fun _ ra k => ⟨_, rfl, rfl, by simp [Instr.uses, Operands.reg, Operands.opnd]⟩
+
+theorem itofCode_ssa (w : Bits) (s : Bool) (f : C.FFmt) : ScratchSsa (.itof w s f .reg) (itofCode w s f) :=
+  one_ssa rfl rfl fun _ ra k => ⟨_, rfl, rfl, by simp [Instr.uses, Operands.reg, Operands.opnd]⟩
+
+theorem ftoiCode_ssa (f : C.FFmt) (w : Bits) (s : Bool) : ScratchSsa (.ftoi f w s .reg) (ftoiCode f w s) :=
+  one_ssa rfl rfl fun _ ra k => ⟨_, rfl, rfl, by simp [Instr.uses, Operands.reg, Operands.opnd]⟩
+
+theorem fcmpCode_ssa (f : C.FFmt) (op : Cmp) : ScratchSsa (.fcmp f op .reg .reg) (fcmpCode f op) := by
+  intro m hb k os hs d hd
+  simp only [DestFor, Pat.defines, Bool.false_eq_true, ↓reduceIte] at hd; subst hd
+  have hk := binds_shaped hb hs
+  obtain ⟨ra, ob, rfl, -, -, hreg⟩ := two_shape hk (.inr rfl)
+  obtain ⟨rb, rfl⟩ := hreg rfl
+  exact scratch_one_tmp rfl (by simp [Instr.uses, Operands.reg, Operands.opnd, Oper.vregs, Opnd.vregs])
+
+theorem farithCode_ssa (f : C.FFmt) (op : FBin) : ScratchSsa (.farith f op .reg .reg) (farithCode f op) := by
+  intro m hb k os hs d hd
+  obtain ⟨_, x, rfl⟩ := destFor_defines rfl hd
+  have hk := binds_shaped hb hs
+  obtain ⟨ra, ob, rfl, -, -, hreg⟩ := two_shape hk (.inr rfl)
+  obtain ⟨rb, rfl⟩ := hreg rfl
+  exact scratch_one_dest rfl (by simp [Instr.uses, Operands.reg, Operands.opnd, Oper.vregs, Opnd.vregs])
+
+theorem fconvCode_ssa (f f' : C.FFmt) : ScratchSsa (.fconv f f' .reg) (fconvCode f f') := by
+  intro m hb k os hs d hd
+  obtain ⟨_, x, rfl⟩ := destFor_defines rfl hd
+  have hk := binds_shaped hb hs
+  simp only [Pat.holeKinds, forall2_cons_left, forall2_nil_left, KindShaped] at hk
+  obtain ⟨_, _, rfl, ⟨r, rfl, -⟩, rfl⟩ := hk
+  exact scratch_one_dest rfl (by simp [Instr.uses, Operands.reg, Operands.opnd, Oper.vregs, Opnd.vregs])
+
 end VerifiedCC.Backend.X64.Rules

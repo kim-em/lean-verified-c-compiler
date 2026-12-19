@@ -246,9 +246,12 @@ the target of its simulation).
   (`WellTyped.scoped_of_typed`), and both from
   `WellTyped Target.x86_64_linux p` and `InSlice p`
   (`WellTyped.typed_of`, `WellTyped.scoped_of_wt`, `Proof/WellTyped/`).
-* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*:
-  `Slice.InSlice p → Frontend.Bounds p → Frontend.Names p →
-  Frontend.Typed p → Progress.Scoped p → ∃ q, lower p = .ok q ∧ Lc.Ok q`.
+* **Totality.** `Lower.total` *(proved, `Proof/Lower/Total.lean`)*, at
+  either value of the lowering's flag `fl`:
+  `Slice.InSliceAt fl p → Frontend.Bounds p → Frontend.Names p →
+  Frontend.TypedAt fl p → Progress.Scoped p → ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`.
+  At `false` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
+  (definitionally); `true` is the floats slice's (docs/design/FLOATS.md).
   `Frontend.Typed` is a decidable predicate on the AST (see its
   definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
   Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,
@@ -491,7 +494,11 @@ the target of its simulation).
   counterpart and the program is undefined from startup.
 * **Totality.** Nothing to compute: the bridge changes no program.
 
-### 3.4 Instruction selection (lane D): `select : Cfg.Unit → Mx.Unit`
+### 3.4 Instruction selection (lane D): `selectFor o : Cfg.Unit → Mx.Unit`
+
+(Since milestone 8's PR 1a the pipeline's selector is `selectFor o`,
+`selectWith (rulesFor o)` for the unit's options `o`: `select`, with
+`Rules.opt`, at every nonzero level, and no optional rule at `-O0`.)
 
 * **What it does.** Each temporary becomes one virtual register, each
   block parameter an `Mx` block parameter, slots are kept. Each `Cfg`
@@ -527,10 +534,12 @@ the target of its simulation).
   `fltFree_*` lemmas tie that tag to `funcFltFree`, the executable
   check the pipeline runs before selection (`checkLinearised`, through
   `ShapeExtra.check` and `FuncExtra.check`; `FuncExtra.fltFree` is its
-  proof field). That check rejects more than the refused signatures: a
-  call returning an integer with a floating parameter has a fixed
-  signature and is still refused, so the refused list does not
-  enumerate every floating rejection.
+  proof field). That check rejects more than the refused signatures:
+  every floating operation (a table signature with a baseline rule,
+  whose floating `Mx` instructions emission takes; S3 of #692 lifts
+  this), and a call returning an integer
+  with a floating parameter, which has a fixed signature, so the
+  refused list does not enumerate every floating rejection.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -545,10 +554,16 @@ the target of its simulation).
   `Select.correct_with` proves selection correct for any list of
   optional rules, with no premise on the list (the rules carry their
   proofs; the units' premises are `Select.correct`'s, below); `Backend/X64/RulesTests.lean`
-  checks signature completeness and coverage. The floating operations,
-  calls returning a floating value and floating returns have refused
-  signatures (`Rules.Sigs.refused`), which selection does not lower and
-  the pipeline refuses before selection (`FuncExtra.fltFree`).
+  checks signature completeness and coverage. The floating operations
+  have baseline rules over `Mx`'s floating instructions (`fbin`,
+  `fneg`, `fcvt`, `itof`, `ftoi`, `fsetcc`, `ftest`; docs/design/FLOATS.md
+  section 9), which emission takes (`SCtx.instr`, proved in
+  `Proof/Emit/SeqFlt.lean`); a floating constant is the exception, an
+  immediate of its bits with no instruction.
+  Calls returning a floating value and floating returns have refused
+  signatures (`Rules.Sigs.refused`), which selection does not lower.
+  The pipeline refuses all of them before selection
+  (`FuncExtra.fltFree`).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events and environment rules
@@ -559,11 +574,19 @@ the target of its simulation).
   register holds its temporary's flat value (its low bits, at the
   temporary's width); positions related tile by tile; index = the `Mx`
   instructions left in the current tile.
-* **Statement.** `Select.correct` *(proved, `Proof/Select/Correct.lean`)*:
+* **Statement.** `Select.correct_units O` *(proved, `Proof/Select/Correct.lean`)*:
   for units with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, `FL.WF gs`, and an
   `f₀` that maps the stack `[FL.stackLo, FL.top)` (`InitRel`'s
-  `stackMapped`), `Refines (Mx.lts (gs.map select) FL) (Mx.init FL f₀)
-  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`; and `Select.slots`:
+  `stackMapped`), `Refines (Mx.lts (selUnits O gs) FL) (Mx.init FL f₀)
+  (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`, where `selUnits O gs` selects
+  unit `u` with the optional rules `O u`. Since milestone 8's PR 1a the
+  pipeline selects each unit with its own options' rules (`selectFor o` =
+  `selectWith (rulesFor o)`: `[]` at `-O0`, `Rules.opt` otherwise), so the
+  chain uses `O u = rulesFor` of unit `u`'s options. Its specialisations:
+  `correct_per` (pairs of options and units), `correct_pairs` (pairs of
+  rule lists and units), and, for one list `opt` for every unit,
+  `correct_with opt` over `gs.map (selectWith opt)` and `Select.correct`
+  (`opt = Rules.opt`, `gs.map select`). And `Select.slots`:
   selection keeps every function's slots and signature. `ShapeExtra`
   (decided by `ShapeExtra.check`, which the pipeline runs) is, with
   `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
@@ -879,7 +902,9 @@ requires).
 ### How they compose
 
 With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `ms = select <$> gs`, the allocated, destructed units `as = prepare <$> ms` (`prepare =
+(the middle end, `Compile.middle`), `ms = selUnits (rulesOf os) gs`
+(each unit `u` selected with the rules of its own options, `rulesFor` of
+`os[u]`, `os = units.map (·.1)`; before milestone 8's PR 1a, `select <$> gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
 of `hc`; `compileWith` unfolds to them, the back end's `emit` allocating
 and destructing first), `FL = Emit.layout L objs st` and
@@ -889,7 +914,7 @@ and destructing first), `FL = Emit.layout L objs st` and
 Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (E)
 Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, then
                                                             Alloc.correct    (milestone 7)
-Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct   (D)
+Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct_units (D)
 Cfg.flatLTS gs FL               ⊑  Cfg.lts gs E             Bridge.correct   (C), FL.WF from Emit.correct,
                                                             InitRel and m₀ from Bridge.init
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
@@ -966,10 +991,10 @@ first PR and agreed with lane G before its proof starts.
   language, selection and emission, and its own target semantics; the
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
-  `Sty.flt`, binary32 and binary64; selection has refused signatures for
-  the floating operations, calls returning a floating value and
-  floating returns, `Rules.Sigs.refused`, and the pipeline's check
-  before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
+  `Sty.flt`, binary32 and binary64; selection lowers the floating
+  operations and has refused signatures for calls returning a floating
+  value and floating returns, `Rules.Sigs.refused`, and the pipeline's
+  check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, varargs and stack arguments (planned to
   remove `Bounds`'s six-parameter limits, see `Bounds.check`; its other
@@ -1200,8 +1225,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   `Cfg.flatLTS`, `Mx.lts`, each from `(.wait [] m₀, [])` or `Mx.init`),
   and `Chain.refines` uses the lanes' theorems: `Proof.Lower.correct`,
   `Linearise.correct`, `Linearise.ok`, `Bridge.correct`,
-  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`, `Select.correct`,
-  `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
+  `Linearise.freshAllocs`, `Bridge.InitRel.stackMapped`,
+  `Select.correct_units` (each unit with its own options' rules; before
+  milestone 8's PR 1a, `Select.correct`), `Select.ok_of_cfgOk`, `Proof.Emit.emitCorrect` and
   `Proof.Iface.ifaceMx`. The one field of `Chain` left is `bridge_init`
   (lane C's `Bridge.init` for a loaded linked image; see 3.3), which
   `Main/Start.lean` proves from three pieces: `StartMemPiece` (a startup
@@ -1243,7 +1269,10 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     revealed block of the units a violation, C test
     `env_alloc_over_unit_bad`), and `TermStep.RetNoneVoid` (lane D2: the
     flat and `Mx` semantics leave a missing return value arbitrary).
-  - `Select.correct` (lane D2) takes `∀ g ∈ gs, Cfg.Ok g ∧
+  - `Select.correct_units` (lane D2; `Select.correct` before milestone
+    8's PR 1a; its corollaries for one rule list are `Select.correct_with`,
+    `correct_with []` for `-O0`, and `Select.correct`, `Rules.opt` for the
+    other levels) takes `∀ g ∈ gs, Cfg.Ok g ∧
     ShapeExtra g`, `FL.WF gs` and the stack mapped in `f₀`: `Linearise.ok`,
     `Main.shapeExtra_of_pipeline` (the pipeline's check after
     linearisation, `Compile.checkLinearised`), `layout_wf` and

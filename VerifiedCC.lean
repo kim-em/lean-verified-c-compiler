@@ -81,6 +81,7 @@ import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
 import VerifiedCC.Target.PieTransfer
+import VerifiedCC.Target.LibLink
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.ImageTests
 import VerifiedCC.Target.ElfTests
@@ -157,6 +158,7 @@ import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.WellTyped.Scoped
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Lower.Rvalue
+import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.Stmt
 import VerifiedCC.Proof.Lower.Total
 import VerifiedCC.Proof.Lower.GotoPaths
@@ -197,6 +199,7 @@ import VerifiedCC.Proof.Emit.Scratch
 import VerifiedCC.Proof.Emit.Names
 import VerifiedCC.Proof.Select.Flat
 import VerifiedCC.Proof.Emit.SeqInstr
+import VerifiedCC.Proof.Emit.SeqFlt
 import VerifiedCC.Proof.Emit.TotalOk
 import VerifiedCC.Proof.Emit.SeqTerm
 import VerifiedCC.Proof.Emit.WfSim
@@ -211,6 +214,7 @@ import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
 import VerifiedCC.Proof.Emit.SimInstr
+import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
