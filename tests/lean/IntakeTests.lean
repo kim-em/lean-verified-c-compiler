@@ -649,6 +649,15 @@ theorem string_unit_decl :
       strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }) = ["slice.string"] := by
   decide +kernel
 
+-- On source, a declaration whose assembler name is a literal's makes the
+-- frontend rename the literal (`.str.0.1`), which `litName` refuses.
+#guard (ids? "extern int x __asm__(\".str.0\"); int f(void) { return \"hi\"[0]; }").map
+  (·.contains "slice.string") == some true
+-- A literal reads nothing (`ExprNode.readsNothing`): a designated or a
+-- GNU range initialiser of literals is in the slice.
+#guard ids? "int f(void) { struct S { char *p; int n; } s = {.n = 1, .p = \"hi\"}; return s.p[0] + s.n; }" == some []
+#guard ids? "int f(void) { char *p[2] = {[0 ... 1] = \"hi\"}; return p[0][0] + p[1][0]; }" == some []
+
 #guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
 #guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
 #guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false

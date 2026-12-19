@@ -1049,8 +1049,9 @@ entries are as the compiler emits them (no symbol a declaration of the
 unit or an earlier literal has, nonempty, fewer than `2 ^ 32` code
 units, 1, 2 or 4 bytes wide with every code unit in range, named
 `.str.N` with `N` decimal); the frontend gives every literal such an
-entry, so only a declaration given a literal's name as its assembler
-name (`extern int x __asm__(".str.0");`) can be refused here. tests/intake/accept/string-expr.c and
+entry, except that when a declaration's assembler name is a literal's
+(`extern int x __asm__(".str.0");`) it renames the literal (`.str.0.1`),
+which `Slice.litName` refuses. tests/intake/accept/string-expr.c and
 tests/intake/accept-libc/strings.c are in the slice. A literal's address
 in a static initialiser (`const char *s = "hi";` at file scope) stays
 refused, `names.symbol` (tests/intake/reject/string-static-init.c),

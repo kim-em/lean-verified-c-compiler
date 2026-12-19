@@ -4081,7 +4081,8 @@ One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
 killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
 conditions on a literal, `Slice.stringsOk`, by the kernel-checked
 `string_unit_checked`, `string_unit_names` and `string_unit_decl` of
-tests/lean/IntakeTests).
+tests/lean/IntakeTests, and the name and size conditions by the emission
+proofs that use them, below).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

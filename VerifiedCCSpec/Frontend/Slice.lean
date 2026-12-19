@@ -697,14 +697,14 @@ def isPlainVoidPtrTy : QualType → Bool
 mutual
 /-- Does evaluating the expression read no object and have no side
 effect? Built from constants (integer and floating), objects designated but not read (no
-lvalue conversion), and the operators other than assignments, `++`,
+lvalue conversion; a string literal's array object among them), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
 read memory. Its value is then fixed for the whole initialiser. -/
 def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
 def ExprNode.readsNothing : ExprNode → Bool
-  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
+  | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
   | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
@@ -2088,14 +2088,15 @@ compiler emits it (the read-only global `Compile.Lower.strGlobal`, of
 `C.StrBlock`'s size and contents): its symbol names nothing the unit
 declares (`C.Linked.resolve` would denote that symbol, not the literal)
 and no earlier literal of the unit (`C.Linked.strBlock` takes the first),
-it has a code unit (the terminating null; a block of the slice has a
-positive size), its element type is 1, 2 or 4 bytes wide, and each code
-unit fits that width. The frontend gives every literal a fresh `.str.N`,
-which no C identifier spells, with its code units in range, so this
-refuses no unit it elaborates whose names are C identifiers; a
-declaration given the assembler name `.str.N` (GNU `__asm__`, as in
-`int x __asm__(".str.0");`) is refused here when a literal has
-that name. -/
+it has a code unit (a block of the slice has a positive size; the
+frontend appends the terminating null), its element type is 1, 2 or 4
+bytes wide, and each code unit fits that width. The frontend gives every
+literal a fresh `.str.N`, which no C identifier spells, with its code
+units in range, so this refuses no unit it elaborates. When a
+declaration's assembler name is `.str.N` (GNU `__asm__`, as in
+`int x __asm__(".str.0");`), the frontend renames the literal
+(`.str.0.1`), which `litName` refuses; this check refuses an AST that
+keeps the clash. -/
 def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
   let w := (Target.x86_64_linux.intLayout d.elem).size
   (C.declLinkage p d.symbol).isNone && !((p.strings.toList.take i).any (·.symbol == d.symbol)) &&

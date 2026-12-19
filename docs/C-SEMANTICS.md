@@ -9200,9 +9200,10 @@ startup memory holds them like any other static initialiser.
   earlier literal of the unit, an empty one, one of `2 ^ 32` code
   units or more, one whose element type is not 1, 2 or 4 bytes wide or
   whose code units do not fit it, or one not named `.str.N` with `N`
-  decimal (`Slice.litName`); the frontend gives none of these but the
-  first, and that one only for a declaration given a literal's name as
-  its assembler name (`extern int x __asm__(".str.0");`). A
+  decimal (`Slice.litName`); the frontend gives none of these, except
+  that when a declaration's assembler name is a literal's
+  (`extern int x __asm__(".str.0");`) it renames the literal
+  (`.str.0.1`), which `Slice.litName` refuses. A
   literal's address in a static initialiser (`static char *p = "hi";`)
   stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
   identifier), until the compiler emits such relocations. An array
