@@ -883,7 +883,9 @@ design note before its first PR*.
   under the flag. The flag lives only in
   `Codegen` today: neither the ordinary nor the frozen unit note has a
   field for it, and `replayDriverOptions` reconstructs no such setting.
-  So 7a records the effective setting in both notes and
+  So 7a records the effective setting in both notes and in the AST
+  record's configuration (a standalone frozen-sidecar check has an AST
+  record and no object note), and
   reconstructs it on every replay path, so that the compile path, record replay,
   the checked link and a standalone image check all re-check the
   refusal from the recorded setting; a unit whose note lacks the field
@@ -910,9 +912,10 @@ design note before its first PR*.
   entry's push cannot reach the guard (`B` is 16-byte aligned, the
   return word at `B - 8` is in the stack and `stackLo` is 16-byte
   aligned, so `B ≥ stackLo + 16`), so the tests take the lowest legal
-  entry (`B = stackLo + 16`), where the push's own store is at
-  `stackLo` and succeeds, the anchor `mov` succeeds, the next `sub`
-  succeeds, and the probe that follows it faults, the test naming that
+  entry (`B = stackLo + 16`), with a static frame larger than the
+  16-byte header (so the prologue has a `sub`, on every path), where
+  the push's own store is at `stackLo` and succeeds, the anchor `mov`
+  succeeds, the next `sub` succeeds, and the probe that follows it faults, the test naming that
   probe as the faulting instruction; a test of the state-local push classifier on a
   synthetic state is labelled as such. All
   four have the same exactness and their own negative witnesses (the
@@ -1050,7 +1053,11 @@ and mixed units (section 2).
   uses a signature the frontend leaves as a call, `extern void
   *alloca(unsigned int)` with `-fno-builtin-alloca`, for which GCC 11.5
   emits `call alloca` and the strong protector's check; the builtin
-  node's coverage is in the staged dynamic tests), or a call of a function returning a structure or union in
+  node's coverage is in the staged dynamic tests: the source `alloca`
+  acceptance and replay case under a protector option goes to the
+  later of P4 and 7c, and, if P4 is still pending when 7c lands, 7c
+  adds the diagnostic-specific interim refusal under the retargeted
+  predicate), or a call of a function returning a structure or union in
   memory (the psABI's MEMORY class: GCC 11.5 protects
   `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
   return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
@@ -1519,7 +1526,7 @@ exception).
 
 | Flag | Today | Then |
 |---|---|---|
-| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. Milestone 9's 7a (docs/design/VLA.md) records the setting in both unit notes, reconstructs it on replay and installs the refusal as a driver gate, vacuous until an admission, so every path re-checks it and totality is unchanged; from milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
+| `-fstack-clash-protection` | accepted, dated exception; no code change | S1b2: accepted, the guarantee; still no code change. Milestone 9's 7a (docs/design/VLA.md) records the setting in both unit notes and the AST record's configuration, reconstructs it on replay and installs the refusal as a driver gate, vacuous until an admission, so every path re-checks it and totality is unchanged; from milestone 9's TRUSTED VLA admission (7b, after S2a and S1b2) to S2b: a dynamic allocation refused under it, and the static theorems carry a no-dynamic-allocation premise |
 | `-fstack-protector`, `-strong`, `-all` | refused | P3; a dynamic allocation refused under them until P4 (a driver gate P3 installs, re-run on replay) |
 | `-fno-stack-protector` | accepted, changes nothing | P3: turns protection off, last wins |
 | `-fstack-protector-explicit` | refused | refused (no `stack_protect` attribute in the frontend) |
@@ -1729,7 +1736,9 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **lean-c-frontend, `__builtin_alloca`:** the builtin's registration
   (glibc's `alloca` macro expands to it, and the pinned frontend
   refuses it in elaboration, section 2), and its repin. Milestone 9's
-  request (lean-c-frontend#365), landed in the frontend as 0a61b58d
+  request (lean-c-frontend#365, required for 7c; the same repin can
+  independently supply 7b's #219 prerequisite, pre-7b-3, if it runs that
+  PR's checks), landed in the frontend as 0a61b58d
   (PR #377: `Builtin.alloca (align max)`, and a `--reject=alloca`
   profile class that the driver passes from the repin until 7c); the
   repin is queued behind #749's pin bump. A predecessor of its `alloca`
