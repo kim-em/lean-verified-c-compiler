@@ -106,6 +106,7 @@ import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target

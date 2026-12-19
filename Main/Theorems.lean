@@ -19,7 +19,10 @@ each proved: `StartBuild.startMemPiece` (`Main/StartMem.lean`),
 (`Main/DataImage.lean`). With lane A's source progress
 (`C.progress_units`), Theorem 2 (`RefinesStatement`), Theorem 2'
 (`NoStuckStatement`) and the safe-program corollary (`SafeStatement`)
-hold with no hypothesis.
+hold with no hypothesis. Theorems 2 and 2' and the corollary are proved for
+any schedule whose passes meet the contract (`Opt.run_refines`); totality
+only for a schedule where `middleAt_eq` holds (today's, empty; issue
+#770, docs/design/OPT.md, section 2.4).
 -/
 
 namespace VerifiedCC.Main
@@ -43,7 +46,11 @@ theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compi
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
 within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts; the objects of
-linked such units link with any foreign components fit for them. -/
+linked such units link with any foreign components fit for them.
+Its proof reads the units `middle` gives (`middleAt_totality`), so
+it holds only for a schedule where `middleAt_eq` does (today's, empty);
+issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
+schedule before the first pass. -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 
 /-- **Theorem 1 (totality) against the frontend's judgement**: every unit
@@ -52,7 +59,9 @@ Linux, in the first slice and within its implementation limits
 (`Bounds`, `Names`), compiles, for every unit tag the asm library
 accepts, and the objects of linked such units link. `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
-(`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). -/
+(`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
+`compile_total`, proved only for a schedule where `middleAt_eq` holds
+(issue #770). -/
 theorem compile_total_wt : TotalWTStatement Compile.compileObj :=
   Links.TotalStatement.mono (fun _ ⟨hw, hs, hb, hn⟩ =>
     ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩) compile_total

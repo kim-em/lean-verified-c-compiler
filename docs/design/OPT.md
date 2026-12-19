@@ -321,7 +321,7 @@ indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
 through the whole schedule under the premise, and concludes
-`Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
+`Sem.Refines` without it. `Main/Compose.lean` (since PR 1b-ii-a) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
 whose premise the main theorems do not take (with today's conservative
 `ModelOnly`, a reachable integer division by zero, C17 6.5.5p5, already falsifies it). The
@@ -359,8 +359,8 @@ exact forms:
   `Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`.
 
 `Opt.Pre` has `ok`, `nodup` and `prog` (`ProgCommon`: `ProgOk`'s slot
-sizes, calls and returns, per unit); its `slots` field, the slot
-discipline, comes with section 2.2 in PR 1b-ii. `Opt.Start` states its
+sizes, calls and returns, per unit), and, since PR 1b-ii-a, `slots`, the
+slot discipline (section 2.2). `Opt.Start` states its
 facts of the units' headers (`unitHead`: each function's blocks
 dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
 `sym` (each symbol's block has an entry in the block table, below
@@ -388,9 +388,8 @@ list of passes meeting the contract) takes `Pre` of every input unit and
 `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
-theorems take neither the premise nor `Opt.Refines`: from PR 1b-ii,
-`Main/Compose.lean` consumes the `Sem.Refines` conjunct (today it
-rewrites with `middleAt_eq`, below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
+theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
+`Main/Compose.lean` consumes the `Sem.Refines` conjunct (below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
 state for now, so `Opt.Refines ModelOnly` permits no escape through the
 source's undefined behaviour, only through an environment contract
 violation: a pass may not yet use the source's undefined behaviour as an
@@ -410,10 +409,31 @@ narrowing it only weakens what `correct` must show.
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
 validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
-from `middle lc` to `middleAt o lc`. With today's empty schedule
-`middleAt o lc = middle lc` by definition (`middleAt_eq`), and
-`Main/Compose.lean` uses that: the link of the chain over
-`Opt.run_refines`, generic in the schedule, is PR 1b-ii's.
+from `middle lc` to `middleAt o lc`.
+
+*As implemented (PR 1b-ii-a, 2026-12-19).* The chain of Theorem 2
+(`Main.Chain.refines'`) is stated over the units after the passes,
+`middles os lcs` (unit `u` at `middleAt (optsAt os u)`,
+`Proof/Opt/Post.lean`), with the link `Opt.run_refines` between the
+bridge and SSA construction, and no proof of it reads the schedule. The
+headers the passes keep (F7) carry the rest: `middleAt o lc` is
+`middle lc` with each function replaced by `postFunc o lc f` of the same
+name, signature, slots and parameters (`middleAt_unit`,
+`postFunc_name`, …; `heads_middles`), so `FuncSymsUnique`, the symbols,
+the startup memory's pieces, the data image and the interface hold of
+the units after the passes. `Pre` of each pass input is `pre_middle`
+(from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
+passes through the headers), `Opt.Start` is `Main.start_of_initRel`
+(from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
+`FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. Every file
+of the chain sets `attribute [local irreducible] Compile.Opt.schedule`,
+so no proof there can use the fact that the schedule is empty. Totality
+(Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
+`Main/Links.lean`) is not yet generic: it reads `middle`'s units through
+one lemma, `Main.middleAt_totality` (`middleAt_eq`), which holds only
+while the schedule is empty, so totality is proved only for such a
+schedule. Section 2.4's obligations make it generic: issue #770, PR
+1b-ii-c, before 1c.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -427,15 +447,16 @@ unit at a level that skips a pass is one that `Some` leaves as it is.
 `Opt.run_refines` *(proved, PR 1b-i)* composes the links over the global
 order, for the units' own levels, and so covers every mixture: its
 unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes
-from PR 1b-ii, by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
+(since PR 1b-ii-a), by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
 under `NoModelOnly`, by `Opt.Refines.trans`. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
 (M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
-startup memory that `Main/Compose.lean` will derive from `C.InitMem`
-when it links the chain over `Opt.run_refines` (PR 1b-ii): each symbol's block is the one symbol resolution gives; a
+startup memory that `Main/Compose.lean` derives (`start_of_initRel`,
+from the bridge's initial relation and `C.InitMem`) when it links the
+chain over `Opt.run_refines` (PR 1b-ii-a): each symbol's block is the one symbol resolution gives; a
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
@@ -653,7 +674,7 @@ there (its `SilentBad` escape), but the output's later states have no
 reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
-once *(to prove, PR 1)*. A **slot discipline** for a function is an
+once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
 annotation of each label with the set of its slots that have a live
 instance there. It is checked to be:
 
@@ -682,6 +703,31 @@ unreachable predecessors too. A pass whose
 candidate output fails the check falls back (F6). With this route in
 place the SSA construction's reachability lemma is no longer needed for
 `FreshAllocs'`; it stays, since nothing else changes.
+
+*As implemented (PR 1b-ii-a, 2026-12-19).* `Compile/Opt/Slots.lean`
+checks an annotation `A : Label → List SlotId` (`funcOk`, `tailOk`)
+with inclusion where the description above has equality: the entry's
+set includes every parameter slot, and the set at the end of a block is
+included in each successor's set (unreachable predecessors too). An
+`alloc ss` names `ss` without duplicates, none in the set at that point,
+and adds them; `free ss` removes `ss` from the set, with no requirement
+that they are in it (a `free` of a slot with no live instance only
+shrinks the over-approximation). The checked annotation
+over-approximates the slots with a live instance, so inclusion suffices
+for freshness. `FuncDisc f` is the existence of such an annotation and
+`SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
+`SlotDisc.check` decides it from the annotation `infer` computes (a
+worklist propagation from the entry seeded with the parameters, then
+from each block left unannotated, seeded with the empty set,
+terminating by a measure, no fuel), with `SlotDisc.check_sound`; the
+inference is not proved complete. `Proof/Opt/Slots.lean` proves
+`freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
+by an invariant of every reachable state (each activation's live slots
+are within the annotation at its point, `Disc`);
+`Proof/Opt/SlotsLinearise.lean` proves `linearise_slotDisc` of every
+`Lc.Ok` unit and `Proof/Opt/SlotsSsa.lean` `ssa_slotDisc`, so
+`pre_middle` (`Proof/Opt/Middle.lean`) gives `Pre.slots` of the middle
+end's output. Tests: `Compile/Opt/SlotsTests.lean`.
 
 ### 2.3 Proved passes and validated passes
 
@@ -838,6 +884,13 @@ input falls back to that input, and `ShapeExtra` is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
+
+*As implemented through PR 1b-ii-a:* totality is proved only for the
+schedule where `middleAt_eq` holds, which today is the empty pass list.
+`Main.total_of_passes` reads the units after the middle end through one
+lemma, `Main.middleAt_totality`, and that lemma is `middleAt_eq`. The
+obligations above, which make totality generic in the schedule, are
+issue #770 (PR 1b-ii-c). That PR must land before 1c adds the first pass.
 
 ### 2.5 An `Mx` pass
 
@@ -1421,7 +1474,13 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    `Pre.slots`, the link of `Main/Compose.lean` over `Opt.run_refines`
    for any schedule, the model-only classification, `Opt.BSim` and
    `Opt.MxBSim`, `Opt.TEq`, the witness plan's computation and check, and
-   the compile-time cap calculator. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   the compile-time cap calculator. 1b-ii lands in three parts
+   (2026-12-19): 1b-ii-a the slot discipline, `Pre.slots` and the
+   Theorem 2 chain over `Opt.run_refines` for any schedule; 1b-ii-b the
+   model-only classification, `Opt.BSim`, `Opt.MxBSim`, `Opt.TEq`, the
+   witness plan and the cap calculator; 1b-ii-c (issue #770) totality
+   for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
+   order, before 1c. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated

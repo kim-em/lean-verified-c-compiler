@@ -45,6 +45,9 @@ four and eight bytes, little-endian, as integers of those widths are
 is its restriction, not the startup semantics' or this proof's.
 -/
 
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
+
 namespace VerifiedCC.Main
 
 variable {prof : VerifiedCC.Target.Link.Profile}
@@ -340,6 +343,7 @@ theorem find?_filter_of {α : Type} {p k : α → Bool} (hk : ∀ x, p x = true 
 
 section
 variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {opt : List Rules.Rule} {O : Nat → List Rules.Rule}
+  {o : Opts}
 
 /-- A symbol of internal linkage of unit `u` is defined there
 (`C.Linked.WF.localDef`), by an object or a function of that name. -/
@@ -396,7 +400,7 @@ against `C.declLinkage`). -/
 theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String} (hused : (C.usedSyms P).contains sym = true)
     {l : Linkage} (hl : C.declLinkage P sym = some l) (hs : C.symOf u sym l ∈ (srcL ps).syms) :
-    refInternal (prepare (selectWith opt (middle U))) sym = (l != .external) := by
+    refInternal (prepare (selectWith opt (middleAt o U))) sym = (l != .external) := by
   have hU' := (lower_ok hU).2.2
   obtain ⟨gs, hpw, hgs⟩ := unit_globals hU'
   -- No literal's global has the name: a literal's symbol is no declaration's.
@@ -421,6 +425,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
     rw [hg0] at hl; cases hl
     obtain ⟨y0, hy0, hgy⟩ := hglob.1 g0 hg0
     simp only [refInternal]
+    rw [(unit_select_middleAt (opt := opt) o U).1, (unit_select_middleAt (opt := opt) o U).2.1]
     show (match U.globals.find? (·.name.name == sym) with
       | some g => g.name.internal
       | none => _) = _
@@ -432,21 +437,23 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
     have hf0m := List.mem_of_find?_eq_some hf0
     have hf0s : f0.symbol = sym := by simpa using List.find?_some hf0
     have hgn := hglob.2 hg0
-    have hfuncs : (prepare (selectWith opt (middle U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc opt (middleFunc f)) :=
-      (unit_select_linearise U).2.2
+    have hfuncs : (prepare (selectWith opt (middleAt o U))).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc opt (postFunc o U f)) :=
+      (unit_select_middleAt o U).2.2
     simp only [refInternal]
+    rw [(unit_select_middleAt (opt := opt) o U).1, (unit_select_middleAt (opt := opt) o U).2.1]
     show (match U.globals.find? (·.name.name == sym) with
       | some g => g.name.internal
       | none => _) = _
     rw [hfind, hgn]; dsimp only
     rw [hfuncs, List.find?_map]
-    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc opt (middleFunc f))) with
+    cases hfn : U.funcs.find? ((fun fn : Mx.Func => fn.name.name == sym) ∘ fun f => prepareFunc (Select.selFunc opt (postFunc o U f))) with
     | some fn =>
       have hm := List.mem_of_find?_eq_some hfn
       have hn : fn.name.name = f0.symbol := by
-        have := List.find?_some hfn; simp only [Function.comp, beq_iff_eq] at this; rw [hf0s]; exact this
+        have := List.find?_some hfn; simp only [Function.comp, beq_iff_eq, (funcA_post o U fn).1] at this
+        rw [hf0s]; exact this
       simp only [Option.map_some]
-      show fn.name.internal = _
+      rw [(funcA_post o U fn).1]
       rw [func_named hU' ht hf0m hm hn]; rfl
     | none =>
       simp only [Option.map_none]
@@ -474,8 +481,7 @@ theorem refInternal_eq {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = 
             have := List.find?_eq_none.1 hfn fn hfm
             apply this
             simp only [Function.comp_apply, beq_iff_eq]
-            show fn.name.name = sym
-            rw [func_name hffn]; exact hfs
+            rw [(funcA_post o U fn).1, func_name hffn]; exact hfs
 
 theorem status_ne {g : GlobalVar} (h : g.status ≠ .declaration) : (g.status != .declaration) = true := by
   revert h; cases g.status <;> decide
@@ -490,7 +496,7 @@ selected lowering (`Proof.Emit.DefIn`). -/
 theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lower P = .ok U)
     (hwf : (srcL ps).WF) {sym : String} {l : Linkage} (hl : l ≠ .external)
     (hs : (⟨some u, sym⟩ : C.Sym) ∈ (srcL ps).syms) :
-    Proof.Emit.DefIn (prepare (selectWith opt (middle U))) (Lower.refOf sym l) := by
+    Proof.Emit.DefIn (prepare (selectWith opt (middleAt o U))) (Lower.refOf sym l) := by
   have hU' := (lower_ok hU).2.2
   have hr : ∀ l', l' ≠ .external → Lower.refOf sym l' = Lower.refOf sym l := by
     intro l' hl'; cases l <;> cases l' <;> simp_all [Lower.refOf] <;> decide
@@ -498,34 +504,34 @@ theorem defIn_of {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P
   · obtain ⟨y, hy, hgy⟩ := mem_of_global hU' hg (by simp only [kept, status_ne hst, Bool.true_or])
     obtain ⟨hn, -, -, hi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 (hi.2 hst)
-    exact .inr ⟨y, hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
+    exact .inr ⟨y, globals_ms_mem hy, items, hitems, by rw [hn, hgs, hr _ hgl]⟩
   · obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (unit_funcs hU') f hf b hb
-    refine .inl ⟨prepareFunc (Select.selFunc opt (middleFunc fn)), ?_, ?_⟩
-    · rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hfn
-    · show fn.name = _
+    refine .inl ⟨prepareFunc (Select.selFunc opt (postFunc o U fn)), ?_, ?_⟩
+    · rw [(unit_select_middleAt o U).2.2]; exact List.mem_map_of_mem hfn
+    · rw [(funcA_post o U fn).1]
       rw [func_name hffn, hfs, hr _ hfl]
 
 /-- **A string literal of a lowered unit, as an initialiser's name,
 resolves to the unit's internal object of the literal** (`refInternal`). -/
 theorem refInternal_lit {P : Ast.Program} {U : Lc.Unit} (hU : lower P = .ok U) {d : StringData}
-    (hd : d ∈ P.strings.toList) : refInternal (prepare (selectWith opt (middle U))) d.symbol = true := by
+    (hd : d ∈ P.strings.toList) : refInternal (prepare (selectWith opt (middleAt o U))) d.symbol = true := by
   obtain ⟨y, hf, hi⟩ := Proof.Emit.lit_find (Proof.Lower.lower_strings hU) (lower_ok hU).2.2 hd
   unfold refInternal
   simp only [prepare]
-  rw [(select_linearise U).1, hf]
+  rw [(select_middleAt o U).1, hf]
   exact hi
 
 /-- **The address an initialiser's name resolves to**: the block the C
 semantics resolves `sym` to in unit `u` is at the address of the label
 `refLabel` gives it. -/
 theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked} {st : Target.Link.Linked.Stack}
-    (he : (os.zip ((Select.selUnits O (lcs.map middle)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
-    (hlen : os.length = ((Select.selUnits O (lcs.map middle)).map prepare).length)
+    (he : (os.zip ((Select.selUnits O (middles os lcs)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = ((Select.selUnits O (middles os lcs)).map prepare).length)
     {u : Nat} {P : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P) (hU : lcs[u]? = some U) (hPU : lower P = .ok U)
     (ht : Frontend.Typed P) (hwf : (srcL ps).WF) {sym : String}
     (hused : (C.usedSyms P).contains sym = true) {b : Nat} (hb : (srcL ps).resolve u sym = some b) :
     ∃ s, (srcL ps).statics[b]? = some s ∧
-      (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middle U))) sym) := by
+      (Emit.layout L objs st).symAddr s = Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middleAt (optsAt os u) U))) sym) := by
   unfold C.Linked.resolve at hb
   rw [hP] at hb
   cases hl : C.declLinkage P sym with
@@ -549,14 +555,14 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
       rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
         List.getElem?_eq_getElem hilt]
       simp [hxu, hxs]
-    · have hri := refInternal_lit (opt := O u) hPU hd
+    · have hri := refInternal_lit (opt := O u) (o := optsAt os u) hPU hd
       rw [hxs] at hri
       obtain ⟨gs, -, hgs⟩ := unit_globals (lower_ok hPU).2.2
       have hy : Lower.strGlobal Target.x86_64_linux ((srcL ps).strs[i]).2 ∈ U.globals := by
         rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨_, hd, rfl⟩)
       obtain ⟨items, hyi⟩ := Option.isSome_iff_exists.1
         (Proof.Lower.strGlobal_init Target.x86_64_linux ((srcL ps).strs[i]).2)
-      have h := Proof.Emit.ourObj_symAddr (L := L) (st := st) he hlen (ms_get_of hU) hy hyi
+      have h := Proof.Emit.ourObj_symAddr (L := L) (st := st) he hlen (ms_get_of hU) (globals_ms_mem hy) hyi
       rw [Proof.Lower.strGlobal_name, hxs] at h
       simp only [refLabel, hri]
       exact h
@@ -568,8 +574,8 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     cases hb
     refine ⟨C.symOf u sym l, Proof.Lower.statics_getElem?_syms (by
       rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf]), ?_⟩
-    have hri := refInternal_eq (opt := O u) hP hPU ht hwf hused hl hs
-    have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middle U))) sym =
+    have hri := refInternal_eq (opt := O u) (o := optsAt os u) hP hPU ht hwf hused hl hs
+    have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u) (middleAt (optsAt os u) U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
       simp only [refLabel, hri]; rfl
     rw [hlab, Proof.Emit.layout_symAddr, ← symOfRef_refOf',
@@ -580,7 +586,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
       intro e; subst e; exact absurd hi (by simp [Lower.refOf]; decide)
     have hs' : C.symOf u sym l = ⟨some u, sym⟩ := by simp [C.symOf, hle]
     rw [hs'] at hs
-    exact Proof.Emit.defIn_label_mem heo (defIn_of hP hPU hwf hle hs)
+    exact Proof.Emit.defIn_label_mem heo (defIn_of (o := optsAt os u) hP hPU hwf hle hs)
   · cases hb
 
 /-- A name an address word of a defined object's initialiser refers to is
@@ -614,7 +620,7 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     (hsy : (srcOf .x86_64_linux units).syms[b]? = none) (hs0 : (srcOf .x86_64_linux units).statics[b]? = some s)
     (hb : m₀.blocks b = some blk) (ha : (Emit.layout L objs st).symAddr s = some a) (hi : i < blk.size) :
     ∃ w, Proof.Emit.flatOf s₀ (a + i) = some w ∧
-      Bridge.ByteRel (Bridge.startTa (lcs.map middle) (Emit.layout L objs st)) m₀ (blk.contents i) w := by
+      Bridge.ByteRel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st)) m₀ (blk.contents i) w := by
   rw [Proof.Lower.statics_lit hsy] at hs0
   obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.1 hs0
   have hlen0 := List.getElem?_eq_none_iff.1 hsy
@@ -633,7 +639,7 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     rw [← hw]; rfl
   have hysz : (Lower.strGlobal Target.x86_64_linux x.2).size = x.2.units.size * w := by rw [← hw]; rfl
   obtain ⟨he, hlen⟩ := emit_of_pipeline hp
-  have hu := ms_get_of (O := rulesOf (units.map (·.1))) hU
+  have hu := ms_get_of (O := rulesOf (units.map (·.1))) (os := units.map (·.1)) hU
   obtain ⟨obj, hobj', heo⟩ := Proof.Emit.objs_get _ _ _ he hlen x.1 _ hu
   obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
   have hlen' : obj.sections.length ≤ bc.length := by have := hbs x.1 obj bc hobj' hbc; omega
@@ -648,9 +654,9 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
       have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
       rw [beq_iff_eq.1 hdn] at this; simp [this]
   obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-    (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' hy hyi hkeep
+    (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
   have hsa : (Emit.layout L objs st).symAddr ⟨some x.1, x.2.symbol⟩ = some A := by
-    rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu hy hyi]; rfl
+    rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi]; rfl
   rw [ha] at hsa; cases hsa
   -- The startup bytes are the items' abstract bytes.
   have hcl' : ∀ l : List Nat, ∃ cl, (l.map (DataItem.int w ·)).mapM (C.initItemBytes (srcOf .x86_64_linux units) x.1) =
@@ -694,16 +700,19 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
     simp at this
   · have haddr : ∀ sy off b', DataItem.addr sy off ∈ (x.2.units.map (DataItem.int w ·)).toList →
         (srcOf .x86_64_linux units).resolve x.1 sy = some b' → 0 ≤ off ∧
-        ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (lcs.map middle) (Emit.layout L objs st) b' = some a ∧
+        ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st) b' = some a ∧
           off.toNat ≤ blk.size ∧
-          Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middle U))) sy) = some a := by
+          Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) sy) = some a := by
       intro sy off b' hm
       rw [Array.toList_map] at hm
       obtain ⟨v, -, hv⟩ := List.mem_map.1 hm
       cases hv
-    obtain ⟨tl, htl, hrel⟩ := items_rel (Bridge.startTa (lcs.map middle) (Emit.layout L objs st)) m₀ _ hcl haddr
+    have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st)) m₀
+      (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) x.1)
+      (un := prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) _ hcl
+    obtain ⟨tl, htl, hrel⟩ := key haddr
     have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) x.1)
-        (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middle U))) (Lower.strGlobal Target.x86_64_linux x.2) (x.2.units.map (DataItem.int w ·)) =
+        (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) (Lower.strGlobal Target.x86_64_linux x.2) (x.2.units.map (DataItem.int w ·)) =
         some (tl.flatten ++ List.replicate ((Lower.strGlobal Target.x86_64_linux x.2).size -
           Proof.Emit.initLen (x.2.units.map (DataItem.int w ·))) 0) := by
       simp only [Proof.Emit.globalBytes, htl, Option.map_some]
@@ -727,8 +736,8 @@ theorem dataImagePiece : DataImagePiece := by
   obtain ⟨hp, hblen, hbs, -, -, hlink, hwf, hld⟩ := hP
   intro b s blk a i hs hb hobj ha hi
   have hlow : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  have hsyms : IR.Cfg.syms (lcs.map middle) = (srcOf .x86_64_linux units).statics := by
-    rw [syms_middle, Linearise.syms_linearise]; exact Proof.Lower.lower_syms hlow
+  have hsyms : IR.Cfg.syms (middles (units.map (·.1)) lcs) = (srcOf .x86_64_linux units).statics := by
+    rw [syms_middles, syms_middle, Linearise.syms_linearise]; exact Proof.Lower.lower_syms hlow
   have hs0 : (srcOf .x86_64_linux units).statics[b]? = some s := by rw [← hsyms]; exact hs
   cases hsy : (srcOf .x86_64_linux units).syms[b]? with
   | none => exact dataImage_lit hp hblen hbs hlink hld hlow hm₀ hsy hs0 hb ha hi
@@ -764,7 +773,7 @@ theorem dataImagePiece : DataImagePiece := by
       obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_getElem? hPu)
       exact (hp.2.2.2.1 x hx).1
     obtain ⟨he, hlen⟩ := emit_of_pipeline hp
-    have hu := ms_get_of (O := rulesOf (units.map (·.1))) hU
+    have hu := ms_get_of (O := rulesOf (units.map (·.1))) (os := units.map (·.1)) hU
     obtain ⟨obj, hobj', heo⟩ := Proof.Emit.objs_get _ _ _ he hlen u _ hu
     obtain ⟨bc, hbc, hc⟩ := Proof.Emit.comps_get (foreign := foreign) hblen hobj'
     have hlen' : obj.sections.length ≤ bc.length := by have := hbs u obj bc hobj' hbc; omega
@@ -777,9 +786,9 @@ theorem dataImagePiece : DataImagePiece := by
         have := Proof.Emit.not_preempted hlink hc hd (Proof.Emit.emit_defs_strong heo d hd)
         rw [beq_iff_eq.1 hdn] at this; simp [this]
     obtain ⟨A, hA, hnbss, hbss⟩ := Proof.Emit.Emit.data_of hlink hld.link.init
-      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' hy hyi hkeep
+      (Proof.Emit.labelPlacement hld.link.wf) hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep
     have hsa : (Emit.layout L objs st).symAddr s = some A := by
-      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu hy hyi, hyn, symOfRef_refOf', hsym]
+      rw [← hA, ← Proof.Emit.ourObj_symAddr he hlen hu (globals_ms_mem hy) hyi, hyn, symOfRef_refOf', hsym]
     rw [ha] at hsa; cases hsa
     -- The startup bytes are the items' abstract bytes.
     obtain ⟨cl, hcl, hbsf⟩ : ∃ cl, ((g.init.map (·.flat)).getD #[.zeros y.size]).toList.mapM
@@ -808,12 +817,12 @@ theorem dataImagePiece : DataImagePiece := by
           · simp
       have h0 : bs[i] = .int 0 := zeros_bytes _ hz hcl _ (by rw [← hbsf]; exact List.getElem_mem hil)
       exact ⟨0, hbss hk i (Nat.lt_of_lt_of_le hi' (Nat.le_max_right _ _)), by rw [hci, h0]; rfl⟩
-    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' hy hyi hkeep hk
+    · have hsome := addr_items_sym hlink hld.link.init hc heo rfl hlen' (globals_ms_mem hy) hyi hkeep hk
       have haddr : ∀ sy off b', DataItem.addr sy off ∈ ((g.init.map (·.flat)).getD #[.zeros y.size]).toList →
           (srcOf .x86_64_linux units).resolve u sy = some b' → 0 ≤ off ∧
-          ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (lcs.map middle) (Emit.layout L objs st) b' = some a ∧
+          ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st) b' = some a ∧
             off.toNat ≤ blk.size ∧
-            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (selectWith (rulesOf (units.map (·.1)) u) (middle U))) sy) = some a := by
+            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) sy) = some a := by
         intro sy off b' hm hres
         cases hgi : g.init with
         | none => rw [hgi] at hm; simp at hm
@@ -828,9 +837,12 @@ theorem dataImagePiece : DataImagePiece := by
           refine ⟨h0, blk'', S', hblk, ?_, by omega, hS'⟩
           rw [Bridge.startTa_eq (s := s'') (by unfold Bridge.symAt; rw [hsyms]; exact hs''),
             hfl, hS']
-      obtain ⟨tl, htl, hrel⟩ := items_rel (Bridge.startTa (lcs.map middle) (Emit.layout L objs st)) m₀ _ hcl haddr
+      have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st)) m₀
+        (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) u)
+        (un := prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) _ hcl
+      obtain ⟨tl, htl, hrel⟩ := key haddr
       have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) u)
-          (prepare (selectWith (rulesOf (units.map (·.1)) u) (middle U))) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
+          (prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
           some (tl.flatten ++ List.replicate (y.size - Proof.Emit.initLen ((g.init.map (·.flat)).getD #[.zeros y.size])) 0) := by
         simp only [Proof.Emit.globalBytes, htl, Option.map_some]
       have hfl := bytesRel_flatten _ _ hrel

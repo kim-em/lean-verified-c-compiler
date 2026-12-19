@@ -18,6 +18,9 @@ defines has the size of every declaration of it with one, and `Typed`
 gives every one a size).
 -/
 
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
+
 namespace VerifiedCC.Main
 
 variable {prof : VerifiedCC.Target.Link.Profile}
@@ -28,7 +31,7 @@ open VerifiedCC.Proof.Iface (lower_get_left kept mem_of_global global_ok funcsOf
   mem_objDecls objDecls_inv mem_funDecls funDecls_inv funDefs_inv objDefs_iff kept_of_def)
 
 section
-variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit}
+variable {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {os : List Opts}
 
 /-- A function type with a signature of the slice has a lowered signature. -/
 theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) :
@@ -61,23 +64,23 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) 
   · have hv := Proof.Lower.void_of_isVoidTy hr
     rw [hv]; rfl
 
-theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (lcs.map middle) = (srcL ps).statics :=
-  (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
+theorem syms_eq (hl : ps.mapM lower = .ok lcs) : IR.Cfg.syms (middles os lcs) = (srcL ps).statics :=
+  (syms_middles os lcs).trans <| (syms_middle lcs).trans ((Linearise.syms_linearise lcs).trans (Proof.Lower.lower_syms hl))
 
-theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (lcs.map middle)[u]? = some (middle U) := by
-  simp [hU]
+theorem gs_get {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : (middles os lcs)[u]? = some (middleAt (optsAt os u) U) :=
+  middles_get hU
 
 omit [Profiles ps] in
 /-- A kept object of a unit is a lowered global of its symbol, of its type's size. -/
 theorem global_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {g : GlobalVar} (hg : g ∈ P.globals.toList) (hk : kept P g = true) {n : Nat}
     (hn : C.objSize Target.x86_64_linux P.composites g.type.ty = some n) :
-    (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (lcs.map middle) := by
+    (C.symOf u g.symbol g.linkage, n) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
   obtain ⟨hname, hsz, -, -⟩ := global_ok hgy
   rw [hn] at hsz; cases hsz
-  have := Bridge.global_mem_symsOf (gs := lcs.map middle) (gs_get hU) (y := y) hy
+  have := Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) (y := y) ((middleAt_globals _ U).symm ▸ hy)
   rwa [hname, cfg_symOfRef_refOf] at this
 
 omit [Profiles ps] in
@@ -95,31 +98,31 @@ symbol, of its code units' size. -/
 theorem lit_symsOf (hl : ps.mapM lower = .ok lcs) {L : C.Linked} (hu : L.units = ps) {x : Nat × StringData}
     (hx : x ∈ L.strs) :
     ((⟨some x.1, x.2.symbol⟩ : C.Sym), x.2.units.size * C.unitSize Target.x86_64_linux x.2.elem) ∈
-      Bridge.symsOf (lcs.map middle) := by
+      Bridge.symsOf (middles os lcs) := by
   obtain ⟨P, hP, hd⟩ := Proof.Lower.strs_mem hx
   rw [hu] at hP
   obtain ⟨U, hU, -, hy⟩ := lit_global hl hP hd
-  exact Bridge.global_mem_symsOf (gs := lcs.map middle) (gs_get hU) hy
+  exact Bridge.global_mem_symsOf (gs := middles os lcs) (gs_get hU) ((middleAt_globals _ U).symm ▸ hy)
 
 omit [Profiles ps] in
 /-- A defined function of a unit is a lowered function of its symbol. -/
 theorem func_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) {b : FunctionBody} (hb : f.body = some b) :
-    (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (lcs.map middle) := by
+    (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
   unfold Bridge.symsOf
-  refine List.mem_flatMap.2 ⟨(middle U, u), List.mk_mem_zipIdx_iff_getElem?.2 (gs_get hU), ?_⟩
+  refine List.mem_flatMap.2 ⟨(middleAt (optsAt os u) U, u), List.mk_mem_zipIdx_iff_getElem?.2 (gs_get hU), ?_⟩
   simp only [Bridge.unitSymSizes, List.mem_append, List.mem_map]
-  refine .inr ⟨middleFunc fn, by rw [middle_eq]; exact List.mem_map_of_mem hfn, ?_⟩
-  simp only [middleFunc_name, func_name hfb, cfg_symOfRef_refOf]
+  refine .inr ⟨postFunc (optsAt os u) U fn, by rw [middleAt_unit]; exact List.mem_map_of_mem hfn, ?_⟩
+  simp only [postFunc_name, func_name hfb, cfg_symOfRef_refOf]
 
 omit [Profiles ps] in
 /-- A used declaration of a `Typed` unit is a lowered declaration of its symbol. -/
 theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P)
     {f : FunctionDecl} (hf : f ∈ P.functions.toList) (hb : f.body = none)
     (hu : (C.usedSyms P).contains f.symbol = true) :
-    (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (lcs.map middle) := by
+    (C.symOf u f.symbol f.linkage, 1) ∈ Bridge.symsOf (middles os lcs) := by
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨-, ht, hunit⟩ := lower_ok hlow
   have hok : Frontend.Typed.usedDeclsOk P = true := by
@@ -133,9 +136,9 @@ theorem decl_symsOf (hl : ps.mapM lower = .ok lcs) {u : Nat} {P : Ast.Program} (
     rw [unit_decls hunit, List.mem_filterMap]
     exact ⟨f, hf, by simp [hb, List.contains_iff_mem.1 hu, hsig]⟩
   unfold Bridge.symsOf
-  refine List.mem_flatMap.2 ⟨(middle U, u), List.mk_mem_zipIdx_iff_getElem?.2 (gs_get hU), ?_⟩
+  refine List.mem_flatMap.2 ⟨(middleAt (optsAt os u) U, u), List.mk_mem_zipIdx_iff_getElem?.2 (gs_get hU), ?_⟩
   simp only [Bridge.unitSymSizes, List.mem_append, List.mem_map]
-  refine .inl (.inr ⟨_, hd, ?_⟩)
+  refine .inl (.inr ⟨_, (middleAt_decls _ U).symm ▸ hd, ?_⟩)
   simp only [cfg_symOfRef_refOf]
 
 /-- Where a symbol of the linked source comes from: a kept object, or a
@@ -168,7 +171,7 @@ theorem mem_funDefs {s : C.Sym} {u : Nat} {f : FunctionDecl} {b : FunctionBody}
 (`C.Linked.WF`). -/
 theorem startSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ s ∈ (srcL ps).syms, ∀ blk, C.InitBlock (srcL ps) s blk →
-      (s, blk.size) ∈ Bridge.symsOf (lcs.map middle) := by
+      (s, blk.size) ∈ Bridge.symsOf (middles os lcs) := by
   intro s hs blk hib
   cases hib with
   | fnUnit hd _ _ hsize =>
@@ -218,7 +221,7 @@ linearised units (`Bridge.symsOf`). -/
 theorem startSize : ∀ (prof : VerifiedCC.Target.Link.Profile) (units : List (Opts × Ast.Program)) lcs objs bases foreign envRet L st s₀,
     StartPremises prof units lcs objs bases foreign envRet L st s₀ →
     ∀ s ∈ (srcOf .x86_64_linux units).syms, ∀ blk, C.InitBlock (srcOf .x86_64_linux units) s blk →
-      (s, blk.size) ∈ Bridge.symsOf (lcs.map middle) := by
+      (s, blk.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
   intro prof units lcs objs bases foreign envRet L st s₀ hP
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hP.1.1
   exact startSize_of hl hP.2.2.2.2.2.2.1

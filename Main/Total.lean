@@ -26,6 +26,13 @@ and SSA destruction: `Destruct.namesOk'_prepare`,
 `Destruct.unitChecks_prepare`, `Destruct.prepare_ok`). The statement's
 link conjunct follows from the first (`Links.total_of_compiles`: the
 compiled objects of linked units link, `Main/Links.lean`).
+
+The proofs read the units `middle` gives, through
+`middleAt_totality` (`Main/Compose.lean`), so totality holds only for a
+schedule where `middleAt_eq` does (today's, empty). Issue #770 (PR
+1b-ii-c; docs/design/OPT.md, section 2.4) makes it generic in the
+schedule: `Opt.run_refs`, emission's facts over `Opt.Refs`, and
+placeability of the passes' output.
 -/
 
 namespace VerifiedCC.Main

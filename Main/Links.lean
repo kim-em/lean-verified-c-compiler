@@ -809,9 +809,10 @@ theorem Setting.ps_get (hS : Setting units lcs objs bases) {i : Nat} {o : Opts} 
 /-- Unit `i` of the allocated selected units of the link is `mOf o U`:
 the link's selection uses unit `i`'s options' rules (`rulesOf`). -/
 theorem At.ms_get {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
-    ((Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map prepare)[i]? = some (mOf o U) := by
+    ((Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map prepare)[i]? =
+      some (mOf o U) := by
   have h : rulesOf (units.map (·.1)) i = rulesFor o := by simp [rulesOf, optsOf, List.getElem?_map, hA.unit]
-  rw [ms_get_of hA.lc, h]; rfl
+  rw [ms_get_of hA.lc, h, middleAt_totality]; rfl
 
 theorem Setting.objs_len (hS : Setting units lcs objs bases) : objs.length = lcs.length := by
   have he := emit_of_pipeline hS.pipe
@@ -830,13 +831,13 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   have he := emit_of_pipeline hS.pipe
   obtain ⟨obj, ho, hem⟩ := objs_get _ _ _ he.1 he.2 i _ (ms_get_of hU)
   have hopt : optsOf (units.map (·.1)) i = o := by simp [optsOf, List.getElem?_map, hu]
-  simp only [rulesOf, hopt] at hem
+  simp only [rulesOf, hopt, middleAt_totality] at hem
   obtain ⟨b, hb⟩ : ∃ b, bases[i]? = some b := ⟨_, List.getElem?_eq_getElem (by rw [hS.blen]; exact hi)⟩
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
   · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middle_ok (hS.pipe.2.2.2.2.1 _ hmem))
-      (hS.pipe.2.2.2.2.2 _ hmem).1)
+      (hS.pipe.2.2.2.2.2 _ (by rw [middles_totality]; exact List.mem_map_of_mem hmem)).1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
 theorem placedComps_get {i : Nat} {obj : Obj} {b : List Nat} (ho : objs[i]? = some obj) (hb : bases[i]? = some b) :
@@ -1110,7 +1111,8 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     rw [hjx.1, hPu] at hP'
     cases hP'
     refine .inl ?_
-    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) hA.low hd
+    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) (o := o) hA.low hd
+    rw [middleAt_totality] at hri
     rw [hjx.2] at hri
     have hlab : refLabel o (mOf o U) s =
         symLabel o (Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2).name := by
@@ -1130,7 +1132,9 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     split at hblk
     · exact ⟨hdl, by assumption⟩
     · cases hblk
-  have hri : refInternal (mOf o U) s = _ := DataImageProof.refInternal_eq (opt := rulesFor o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+  have hri : refInternal (mOf o U) s = (l != .external) := by
+    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+    rw [middleAt_totality] at h; exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
   · subst hext
@@ -1142,7 +1146,9 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   · refine .inl ?_
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
-    exact defIn_uLabels (DataImageProof.defIn_of hP hA.low hwf hext hsl')
+    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) hP hA.low hwf hext hsl'
+    rw [middleAt_totality] at h
+    exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
   cases a; cases b

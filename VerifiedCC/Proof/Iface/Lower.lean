@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Select.Syms
 import VerifiedCCSpec.Target.X64.Open
@@ -32,6 +33,9 @@ linearisation and the selection:
 
 Owner: lane A.
 -/
+
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 namespace VerifiedCC.Proof.Iface
 
@@ -227,18 +231,61 @@ theorem funcA_lin {opt : List Rules.Rule} (f : Lc.Func) :
   refine ⟨rfl, rfl, ?_⟩
   rw [Destruct.prepareFunc_params_fst, (selFunc_lin (opt := opt) f).2.2, List.map_map]; rfl
 
-/-- Unit `u` of the allocated selected linearisations, unit `u` selected
-with optional rules `O u`. -/
-theorem ms_get {O : Nat → List Rules.Rule} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
-    (h : ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u) (middle U)) := by
+/-- The selected middle-end output of a unit after the passes at options
+`o`, for any optional rules `opt`: its globals and declarations, and the
+selection of each of its functions after the passes (`postFunc`). -/
+theorem select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
+    (selectWith opt (middleAt o U)).globals = U.globals ∧ (selectWith opt (middleAt o U)).decls = U.decls ∧
+      (selectWith opt (middleAt o U)).funcs = U.funcs.map fun f => Select.selFunc opt (postFunc o U f) := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [selectWith, middleAt_unit, List.map_map, Function.comp_def]
+
+theorem selFunc_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
+    (Select.selFunc opt (postFunc o U f)).name = f.name ∧ (Select.selFunc opt (postFunc o U f)).sig = f.sig ∧
+      (Select.selFunc opt (postFunc o U f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) := by
+  simp [Select.selFunc]
+
+/-- As `unit_select_linearise`, after the passes at options `o`. -/
+theorem unit_select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
+    (prepare (selectWith opt (middleAt o U))).globals = U.globals ∧
+      (prepare (selectWith opt (middleAt o U))).decls = U.decls ∧
+      (prepare (selectWith opt (middleAt o U))).funcs =
+        U.funcs.map fun f => prepareFunc (Select.selFunc opt (postFunc o U f)) := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [prepare, selectWith, middleAt_unit, List.map_map, Function.comp_def]
+
+theorem funcA_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
+    (prepareFunc (Select.selFunc opt (postFunc o U f))).name = f.name ∧
+      (prepareFunc (Select.selFunc opt (postFunc o U f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) =
+        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
+  refine ⟨(selFunc_post (opt := opt) o U f).1, (selFunc_post (opt := opt) o U f).2.1, ?_⟩
+  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, List.map_map]; rfl
+
+theorem mem_decls_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
+    (h : d ∈ (prepare (selectWith opt (middleAt o U))).decls) : d ∈ U.decls := by
+  rwa [(unit_select_middleAt o U).2.1] at h
+
+theorem mem_globals_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
+    (h : y ∈ (prepare (selectWith opt (middleAt o U))).globals) : y ∈ U.globals := by
+  rwa [(unit_select_middleAt o U).1] at h
+
+theorem globals_ms_mem {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {y : Lc.Global}
+    (h : y ∈ U.globals) : y ∈ (prepare (selectWith opt (middleAt o U))).globals := by
+  rwa [(unit_select_middleAt o U).1]
+
+/-- Unit `u` of the allocated selected units after the passes, unit `u`
+selected with optional rules `O u`. -/
+theorem ms_get {O : Nat → List Rules.Rule} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
+    (h : ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un) :
+    ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u) (middleAt (optsAt os u) U)) := by
   simp only [Select.selUnits, List.getElem?_map, List.getElem?_mapIdx, Option.map_eq_some_iff] at h
-  obtain ⟨m, ⟨g, ⟨U, hU, rfl⟩, rfl⟩, rfl⟩ := h
+  obtain ⟨m, ⟨g, hg, rfl⟩, rfl⟩ := h
+  obtain ⟨U, hU, rfl⟩ := middles_get_inv hg
   exact ⟨U, hU, rfl⟩
 
-theorem ms_get_of {O : Nat → List Rules.Rule} {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
-    ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some (prepare (selectWith (O u) (middle U))) := by
-  simp [Select.selUnits, List.getElem?_map, h]
+theorem ms_get_of {O : Nat → List Rules.Rule} {os : List Opts} {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit}
+    (h : lcs[u]? = some U) :
+    ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some (prepare (selectWith (O u) (middleAt (optsAt os u) U))) := by
+  simp [Select.selUnits, List.getElem?_map, middles_get h]
 
 /-! ### Types of the slice -/
 
