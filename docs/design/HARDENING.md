@@ -167,8 +167,11 @@ it then compiles only if it calls no wrapper that uses an object-size
 builtin, which the intake refuses (section 6). Activation, in this plan,
 means the setting lean-cc defines itself (F3).
 
-**What the objects carry.** A lean-cc object has the sections its unit
-needs among `.text`, `.rodata`, `.data` and `.bss`, the unit note
+**What the objects carry.** A lean-cc object's model has the sections
+its unit needs among `.text`, `.rodata`, `.data` and `.bss` (the emitter
+drops empty parts; GNU `as` 2.41 still writes empty `.text`, `.data` and
+`.bss` section headers, so a unit without code is told by content, not
+by the headers), the unit note
 `.note.vcc.unit`, `.note.GNU-stack`, an `.eh_frame` when some function
 gets CFI. The compiler writes no property note. On the build hosts
 (binutils 2.41), `as` adds a `.note.gnu.property` with only the "x86 ISA
@@ -361,7 +364,15 @@ metadata that assumption does not cover.
     `%rsp` is at least `stackLo`, or it is in the guard
     (`[guardLo, stackLo)`) and the next instruction is ours and its
     step from the new state is a fault at an address in the guard; a
-    step that faults is terminal and no `%rsp` is claimed for it. (With
+    step that faults is terminal and no `%rsp` is claimed for it. This
+    state-local form is for the static forms. A dynamic frame's restore
+    reloads `%rsp` from a saved mark, which a state with `%rsp` in the
+    stack and the guard unmapped can hold below the guard, so for S2b's
+    dynamic forms the single-step statement adds an invariant as a
+    premise (every saved mark of a live dynamic frame lies in the
+    modelled stack, and a probe loop's state is the allocation
+    sequence's), established along related reachable states; the
+    whole-execution form below carries it by reachability. (With
     `%rsp ≤ top ≤ 2 ^ 47`, an `add` of a nonnegative 64-bit immediate
     cannot wrap, at equality too.) The whole-execution form: on a covered
     execution, whose related states keep `%rsp` in the modelled stack,
@@ -402,8 +413,10 @@ metadata that assumption does not cover.
     (`TotalStatement`, through `ForeignFor`) quantifies over links whose
     foreign components define `foreignSyms`, the source's external symbol references
     (`Correctness.lean`), which include `__stack_chk_fail` only when the
-    source itself refers to it, as a function it calls or as an object
-    it reads (`extern int __stack_chk_fail;`, a wrong-kind provider
+    source itself keeps a reference to it as an undefined external
+    symbol (`C.usedSyms`: a call, a read, an assignment destination or
+    an address in a static initializer; `extern int __stack_chk_fail;`
+    with only a store to it counts, a wrong-kind provider
     requirement; the name is reserved, C17 7.1.3p1, but today's
     admission predicate accepts it); so P1
     must add it, for a protected unit, to the definitions a foreign
@@ -537,8 +550,12 @@ metadata that assumption does not cover.
   `StackProbed`: with a used value homed in `%rsp`, `emit` can succeed
   and move `%rsp` off the slot; a placed, runnable image; related
   states), with the corollary for `compileObj`, which discharges the
-  compiler-side ones (`place`). The main theorems are unchanged
-  (`endbr64` is a no-operation in Kraken). The bits are read back from
+  compiler-side ones (`place`). The main theorems' simulation is
+  unchanged (`endbr64` is a no-operation in Kraken). Admission can
+  change: if C1a is the PR that installs the binding code-size bound and
+  that bound refuses a unit the intake admits today, C1a narrows the
+  trusted intake and re-establishes `Main.total_intake` on the smaller
+  domain (section 3's admission rule). The bits are read back from
   the assembled object's note, not only from the program, so a printer
   or assembler that writes other bits is caught. Not claimed: that
   anything is enforced at run time. Three separate things: the linker's
@@ -555,11 +572,17 @@ metadata that assumption does not cover.
 - **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12, Q13; a sketch, section 5).
   The design facts so far:
   - today's `Red.objectSize` answers "unknown" for modes 0 and 1, so
-    the byte-capacity comparisons pass (except where a wrapper derives
-    a bound from the unknown size: at level 2 the `swprintf` and
-    `vswprintf` wrappers pass `SIZE_MAX / sizeof(wchar_t)`, and a
-    requested bound above it aborts, C17 7.29.2.3, 7.29.2.7; on Q12's
-    list if those wrappers are admitted); the level-2 format checks (`%n` in
+    the byte-capacity comparisons pass, except in the wrappers that
+    convert the unknown-size sentinel into an element bound by dividing
+    it by `sizeof(wchar_t)` on the checked arm, where a requested bound
+    above the derived one aborts: at level 2 `swprintf` and `vswprintf`
+    (C17 7.29.2.3, 7.29.2.7), and `mbsrtowcs`, `mbstowcs` and POSIX's
+    `mbsnrtowcs`, whose checked arm the pinned frontend's
+    `__builtin_constant_p` elaboration (below) selects at level 1 as
+    well as 2 (a request above the derived bound with an empty source
+    and room for the terminator aborts, though C17 7.29.6.4.1p2 and
+    7.22.8.1p2 define the call); all on Q12's list if those wrappers
+    are admitted; the level-2 format checks (`%n` in
     a writable format) do not depend on it, and an arithmetic guard
     that does not use the size (`__fread_chk`'s overflow check of
     `size * nmemb`) applies only where the wrapper reaches the checked
@@ -630,7 +653,9 @@ metadata that assumption does not cover.
   object in its lifetime whose source value at that state is
   determinate (under docs/C-SEMANTICS.md's indeterminate-value rules,
   C17 6.2.4p6 and 6.7.9p10, so an uninitialised automatic object's slot
-  before its first assignment claims nothing, whatever bytes it holds);
+  claims nothing while its source value stays indeterminate, whatever
+  bytes it holds; a character read, `LoadChar.pick`, or a `memcpy` into
+  it can make it determinate without an assignment);
   outside the lifetime, or without a determinate value, the entry says
   the variable is unavailable and gives no location. Proved, in the PRs
   sketched in section 5 (D2b1 onwards): a validator's soundness at every
@@ -648,6 +673,7 @@ metadata that assumption does not cover.
 | Dependency | Needed by | State |
 |---|---|---|
 | milestone 9, VLAs and `alloca`: their C semantics and the IR and lowering of the allocation | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after that slice) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice not started |
+| milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
 | milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | not started |
@@ -737,7 +763,14 @@ design note before its first PR*.
   choice), so restoring a VLA's saved stack mark must not release a
   live `alloca` allocation; `alloca_survives_break` and the mixed
   VLA/`alloca` case are its witnesses), which the companion's fitting-reservation theorem does
-  not give. S2a keeps to emission and proofs. Admitting a dynamic
+  not give. S2a keeps to emission and proofs, and keeps its dynamic
+  sequences behind an entry point `emit` does not call: S1a's landed
+  `emit_stackProbed` quantifies over every successful `emit` on an
+  `Mx.Unit`, below the C intake, so a dynamic restore reachable from
+  `emit` would falsify it (and S1b2's `emit` corollary) before any C
+  source is admitted. The admission PR below is the one that makes them
+  reachable from `emit`, and it adds the no-dynamic-allocation premise
+  to `emit_stackProbed` and S1b2's `emit` corollary as well. Admitting a dynamic
   allocation (lifting the driver profile's VLA refusal and the intake's
   `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
   the trusted intake, so it is milestone 9's separately marked TRUSTED
@@ -754,7 +787,7 @@ design note before its first PR*.
   is not given the interim guarantee on that path. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from that admission PR
-  until S2b, S1a's `compileObj_stackProbed` and S1b2's guarantee carry
+  until S2b, S1a's `emit_stackProbed` and `compileObj_stackProbed` and S1b2's guarantee carry
   the premise that the unit has no dynamic allocation: the admission PR
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
@@ -764,7 +797,9 @@ design note before its first PR*.
   `StackProbed` gains the allocation form and the restoration form
   (with the same exactness and their own negative witnesses; the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
-  extended to dynamic frames, the no-dynamic-allocation premise is
+  extended to dynamic frames, over related reachable states (section
+  3's saved-mark and probe-loop invariant as the single-step premise;
+  the static forms keep the state-local lemma), the no-dynamic-allocation premise is
   removed, and the admission PR's refusal is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
   with `-fstack-clash-protection` is refused, from the first PR that
@@ -867,16 +902,23 @@ and mixed units (section 2).
   object, or a call of a function named `alloca` (an ordinary external
   declaration, which GCC 11.5 in GNU17 recognises as its builtin and
   protects, while the pinned frontend treats it as a normal call, C17
-  6.5.2.2), or a call of a function returning a structure or union
-  (GCC 11.5 protects `struct S g(void); int f(void) { return g().a; }`
-  at `-O0` and `-O2`, the aggregate return's lowering taking a frame
-  address, though the source has no array, address-taken object or
-  `alloca` call, C17 6.5.2.2 and 6.5.2.3p3). The selection is stated
-  as these cases, not proved a superset of GCC's `-strong` (GCC selects
-  on its own lowered form); each case is tested, the `alloca`-call and
-  aggregate-return cases included, against GCC 11.5's choice on the
-  same source, and a case GCC protects that the list misses is a
-  finding against P3;
+  6.5.2.2), or a call of a function returning a structure or union in
+  memory (the psABI's MEMORY class: GCC 11.5 protects
+  `struct S { int a, b, c, d, e; }; struct S g(void); int f(void) {
+  return g().a; }` at `-O0` and `-O2`, the aggregate return's lowering
+  taking a frame address, though the source has no array, address-taken
+  object or `alloca` call, C17 6.5.2.2 and 6.5.2.3p3; with
+  `struct S { int a; }`, returned in a register, GCC protects nothing,
+  and neither does this rule). This list is *the `-strong` selection*
+  that Q3 and the plain flag refer to. It is stated as these cases, not
+  proved a superset of GCC's `-strong` (GCC selects on its own lowered
+  form); each case is tested against GCC 11.5's choice on the same
+  source, and a case GCC protects that the list misses is a finding
+  against P3. The aggregate-return case's end-to-end fixture needs the
+  intake to admit by-value structure returns (today `Slice.checkFunType`
+  refuses them, through `checkTy`; milestone 4's ABI slice), so it lands
+  with that slice, and until then the case is tested on the selection
+  function alone;
   `-fstack-protector-all` protects every function; `-fstack-protector`
   protects the `-strong` set (pending Q3); `-fstack-protector-explicit`
   stays refused; `-fno-stack-protector` turns protection off, the last of
@@ -901,7 +943,11 @@ and mixed units (section 2).
   untrusted PR); the admission change, lifting the refusal of a unit
   with a dynamic allocation under a protector option, is TRUSTED (the
   intake and replay boundary of section 3). Until P4, such a unit is
-  refused.
+  refused, in either merge order: P3 installs that refusal in the
+  trusted intake over the dynamic-allocation forms whether or not
+  milestone 9 has admitted them yet (vacuous until then), recorded and
+  replayed with the protector setting (section 6), and milestone 9's
+  admission PR keeps it.
 
 ### C: control-flow protection
 
@@ -1223,12 +1269,12 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only); milestone 9's TRUSTED admission PR needs S2a and S1b2, records the flag in the notes and installs the refusal under `-fstack-clash-protection` in the trusted intake |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` in the trusted intake |
 | S2b | S2a, S1b2, milestone 9's admission PR |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); P3 installs the protector's refusal of dynamic allocations whichever of it and milestone 9's admission PR lands first |
 | P4 | P3, milestone 9's VLA and `alloca` slice |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
@@ -1507,11 +1553,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   class. (a) State the theorem as above and document the informal
   reading "stack-overwriting"; (b) add a UB classification and prove the
   stronger statement. Recommendation: (a).
-- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set
-  (every function with an array, or an object containing one at any
-  depth of members, or an address-taken object, or a call of a function
-  named `alloca`, which GCC recognises as its builtin), a superset of
-  GCC's selection on the frontend's source domain. GCC 11.5's selection, at
+- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong`
+  selection, as P3 defines it (section 5; the one definition, its
+  memory-class aggregate-return case included), which covers GCC's
+  plain selection on the frontend's source domain. GCC 11.5's selection, at
   its default `ssp-buffer-size` of 8, protects functions with character
   arrays of at least 8 bytes or `alloca`, counting stack allocations,
   with a recursive rule over aggregate members that also selects, at
@@ -1554,8 +1599,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   changes, since a source call of the builtin is refused today
   (`slice.builtin`) until F1 admits it; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
-  capacity comparisons do not fire (except the wide-output bound of
-  section 3; the level-2 format checks still
+  capacity comparisons do not fire (except in the wrappers that convert
+  the sentinel into an element bound, section 3: `swprintf`,
+  `vswprintf`, `mbsrtowcs`, `mbstowcs`, `mbsnrtowcs`; the level-2 format checks still
   apply; under GCC an unknown size routes `fread`'s wrapper to the
   unchecked function, losing its arithmetic guard, but under the
   pinned frontend's `__builtin_constant_p` elaboration the wrapper
@@ -1598,7 +1644,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   or `vsnprintf` with a bound larger than the known size whose output
   fits, `fread` with a request larger than the known size though the
   stream holds less, `swprintf` with a bound above
-  `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, and `%n`
+  `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
+  `mbstowcs` and `mbsnrtowcs` with a request above the bound their
+  checked arm derives the same way, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
   that list. (a) Admit them as decision-72 exceptions, each with its row
   in docs/C-SEMANTICS.md and the exact abort condition in its contract; (b) keep fortification
