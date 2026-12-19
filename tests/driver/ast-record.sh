@@ -191,7 +191,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-5\0")
+i = b.index(b"vcc-unit-6\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -238,7 +238,7 @@ if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 &
    && "$cc" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has "matches lvsp1.o" < k.log \
    && "$cc" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has "matches lvsp0.o" < k.log \
    && py 'import json; r = json.load(open("lvsp1.rec")); r["config"]["codegen"]["pie"] = 0; json.dump(r, open("lvsp1x.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility or preprocessing than the record" < k.log; then
+   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" < k.log; then
   pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
 else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
 # The level and the PIC-only model together: a -fPIC -O1 record of a
@@ -255,7 +255,7 @@ if "$cc" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["pic"] = 0; json.dump(r, open("lvcp.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["source"]["pic"] = 0; json.dump(r, open("lvcs.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility or preprocessing than the record" < k.log \
+   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvcl.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
   pass "check: a -fPIC -O1 record names pic 2, PIE level 0 and O1 and checks; its code model, its level or its provenance PIC level edited alone is refused"
@@ -344,7 +344,7 @@ refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["pro
 refused_by "an unknown intake kind before a missing AST" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "other"; del r["ast"]'
 refused_by "another producer version" "producer values (lean-cc version, executable SHA-256) are not this lean-cc's" fnv1a.rec fnv1a.o 'r["producer"]["version"] = "0.0.0-other"'
 # The other producer's members are refused (check 4).
-refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-2", "manifest": "0" * 64, "main": "src/m.c"}'
+refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-3", "manifest": "0" * 64, "main": "src/m.c"}'
 refused_by "pinned-record inputs in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["intakeInputs"]["manifest"] = "{}"'
 refused_by "a pinned record input alone in a c-source record" "other producer's (a frozen unit's record's intake input \`record\`)" fnv1a.rec fnv1a.o 'r["intakeInputs"]["record"] = "{}"'
 # A missing or unexpected intake input is named.
@@ -630,7 +630,7 @@ __attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 
 C
 if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
   mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
-  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility or preprocessing than the record" \
+  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" \
     --check-ast-record=expdefh.rec expdef.o
 else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:

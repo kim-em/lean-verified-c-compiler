@@ -354,15 +354,18 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
-# note_level OBJ: the optimisation level (field 9) of OBJ's one vcc-unit-5
-# descriptor, the NUL-terminated fields of Record.encode.
-note_level() {
+# note_field OBJ K: field K of OBJ's one vcc-unit-6 descriptor, the
+# NUL-terminated fields of Record.encode (9 the optimisation level, 11 the
+# stack-clash setting).
+note_field() {
   python3 -I -c 'import sys
 b = open(sys.argv[1], "rb").read()
-assert b.count(b"vcc-unit-5\0") == 1
-fs = b[b.index(b"vcc-unit-5\0"):].split(b"\0")
-print(fs[9].decode())' "$1"
+assert b.count(b"vcc-unit-6\0") == 1
+fs = b[b.index(b"vcc-unit-6\0"):].split(b"\0")
+print(fs[int(sys.argv[2])].decode())' "$1" "$2"
 }
+# note_level OBJ: its note's optimisation level (field 9).
+note_level() { note_field "$1" 9; }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
@@ -370,6 +373,7 @@ elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok
 elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
 elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
 elif [ "$(note_level "$work/base.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline object's unit note does not name O2 (field 9)"
+elif [ -n "$(note_field "$work/base.o" 11 2>/dev/null)" ]; then nop_ok=0; nop_err="the baseline object's unit note names a stack-clash setting (field 11)"
 elif ! as -o "$work/base-s.o" "$work/base.s" 2>"$out/cg.err" || [ "$(note_level "$work/base-s.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline -S text's unit note (assembled) does not name O2 (field 9)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
@@ -384,20 +388,36 @@ else
     # for it only the text before the note is compared, and the note must
     # name O3 (field 9 of the descriptor, in the -c object and in the
     # assembled -S text, the baseline's naming O2 in both); every other
-    # variant is the same level, note and all.
+    # variant is the same level, note and all, but for
+    # -fstack-clash-protection's, whose note names it (field 11,
+    # `stack-clash`; milestone 9's 7a), its text before the note the same.
+    elif [ "$v" = "-O2 -fstack-clash-protection" ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
+           && ! cmp -s "$work/base.s" "$work/v.s" && [ "$(note_field "$work/v.o" 11 2>/dev/null)" = stack-clash ] \
+           && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_field "$work/v-s.o" 11 2>/dev/null)" = stack-clash ]; }; then why="other assembly before the unit note (or the object's or the assembled -S text's note does not name stack-clash)"
     elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
            && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s" \
            && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ] \
            && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_level "$work/v-s.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's or the assembled -S text's note does not name O3)"
-    elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    elif [ "$v" != -O3 ] && [ "$v" != "-O2 -fstack-clash-protection" ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
     elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
     elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
     [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
   done
 fi
-[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level; one section of each kind; every frame step probed)" \
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level, -fstack-clash-protection's the setting; one section of each kind; every frame step probed)" \
   || fail "the no-op settings or -O3 change the assembly: $nop_err"
+# The recorded stack-clash setting replays (milestone 9, 7a): an object
+# compiled under -fstack-clash-protection, its note naming it, passes the
+# checked link's replay and the standalone check from its record (each
+# re-running the dynamic-allocation gate under the recorded setting).
+printf 'int main(void) { return 0; }\n' > "$work/scm.c"
+rm -f "$work/scm.o" "$work/scm"
+if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvcc-require-image-check scm.o -o scm \
+      && "$cc" --check-image=scm) > "$out/scm.log" 2>&1 \
+   && [ "$(note_field "$work/scm.o" 11 2>/dev/null)" = stack-clash ] && "$work/scm"; then
+  pass "-fstack-clash-protection: the note names it, and the checked link and --check-image replay it"
+else fail "-fstack-clash-protection replay: $(tail -2 "$out/scm.log")"; fi
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \

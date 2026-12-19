@@ -256,24 +256,30 @@ def note : UnitRecord.FrozenNote := { tag := "m_1", hash := "00", pie := 2, ns :
   | .error e => e == UnitRecord.frozenRefusal
   | .ok _ => false
 -- Each guard of the frozen reader: another format word (the previous
--- one's, and its seven-field layout), a PIE level spelled `02` or out of
--- range, an optimisation level that is no spelling, an empty tag,
--- namespace, root or path, a trailing field, a missing final NUL.
+-- ones', and their eight- and seven-field layouts), a PIE level spelled
+-- `02` or out of range, an optimisation level that is no spelling, a
+-- stack-clash field that is no spelling, an empty tag, namespace, root or
+-- path, a trailing field, a missing final NUL.
 def noteText (fs : List String) : String := String.join (fs.map (· ++ "\x00"))
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
 #guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-1", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "02", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "-O1", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "3", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "src", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "", "m.c"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", ""])).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c", "x"])).toOption.isNone
-#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption == some note
-#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O1", "p@d", "src", "m.c"])).toOption == some { note with level := .O1 }
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-2", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "02", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "-O1", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "3", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "scp", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "", "src", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "", "m.c"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", ""])).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c", "x"])).toOption.isNone
+#guard (UnitRecord.decodeFrozen ((noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"]).dropEnd 1).toString).toOption.isNone
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "", "p@d", "src", "m.c"])).toOption == some note
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O1", "", "p@d", "src", "m.c"])).toOption == some { note with level := .O1 }
+#guard (UnitRecord.decodeFrozen (noteText ["vcc-unit-frozen-3", "m_1", "00", "2", "O0", "stack-clash", "p@d", "src", "m.c"])).toOption == some { note with stackClash := true }
+#guard (UnitRecord.decodeFrozen ({ note with stackClash := true }).encode).toOption == some { note with stackClash := true }
 #guard (UnitRecord.decodeFrozen ({ note with level := .Os }).encode).toOption == some { note with level := .Os }
 
 -- The type-tree bound of the round trip (`Frozen.typeTreeSizes`).
@@ -444,6 +450,17 @@ def boundSrc (extra : Nat) : String :=
   | .ok e => match Frozen.roundTrip "p" e.program with
     | .error m => (m.splitOn s!"more than {Frozen.maxTypeTree} nodes").length == 2
     | .ok _ => false
+  | .error _ => false
+-- The stack-clash setting (milestone 9, 7a): a static unit compiles
+-- under it, and the note and the record's settings name it.
+#guard match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+  | .ok e =>
+    let i : Frozen.Input := { program := e.program, manifest := plainManifest, package := "p",
+                              record := { manifest := plainManifest.digest, main := "src/m.c", events := #[] } }
+    match Frozen.compile i { pie := 2, stackClashProtection := true }, Frozen.compile i { pie := 2 } with
+    | .ok o, .ok o' => o.note.stackClash && o.settings.codegen.stackClashProtection && !o'.note.stackClash &&
+        (UnitRecord.decodeFrozen o.note.encode).toOption == some o.note
+    | _, _ => false
   | .error _ => false
 -- The profile's edition is the manifest dialect's: C99 for `c99`, C17
 -- for `gnu11`; a C23 manifest has none lean-cc implements.
