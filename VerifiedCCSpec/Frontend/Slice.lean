@@ -3108,25 +3108,71 @@ def stmtListInits : List Stmt → List String
 end
 
 /-- An automatic object of a structure or union type, or of an array of
-them, is initialised at its declaration: an initialised structure or
-union is zeroed first (`C.Step.initS`), the choice this semantics makes
-for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
-bytes beyond its member stored), which a character-typed lvalue or a
-union's other members can read. An object never initialised would leave
-them indeterminate in this semantics: a character read of such a byte
-picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
-`register`-like object, whose character member read loads `.undef`
-(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
-other member, a `_Bool`) gives an indeterminate value whose use is
-undefined, where C has unspecified values (an explicit restriction of
-the step). Member
-stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
-the padding stays defined. -/
-def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
+them, declared without an initialiser (`.init x #[]`). Reaching the
+declaration either zeroes it (`C.Step.initAgg`, which the compiler
+takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
+6.7.9p10). On the second path, its bytes hold `.undef` until a store
+writes them or a scalar character lvalue load picks them
+(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+structure value, `C.Red.memberVal`, and a bit-field read take no pick).
+While a byte still holds `.undef`:
+* a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
+  member never stored: 6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5; padding
+  after a store: 6.2.6.1p6), except in a `register`-like object (`C.regLikeIn`, of the
+  enclosing object's block), whose character member read loads
+  `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
+  here;
+* a union's other member reads the bytes beyond the member stored that
+  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
+  unspecified; bytes an earlier store wrote keep their values): a
+  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
+  enumerated type has no load rule, `C.chunkOf`) or a pointer access
+  decodes them to `mixed`, a
+  one-byte `_Bool` one to `undef` (a character one picks,
+  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+  (`deepAll`), is refused here, and so is one for which the table lacks
+  a by-value entry (`deepAll` fails too; completeness is
+  `checkCompObj`'s);
+* a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
+  a character, `_Bool` or enumerated type) of a member any of whose
+  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
+  (arithmetic, a comparison, a branch, passing or returning it) is
+  undefined where C17 gives an unspecified value (a copy into an object of
+  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  for members as for scalars; an object pointer member's read gives
+  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  using an indeterminate value (*Not yet kept out*, *Using an
+  indeterminate value*), as for a pointer scalar.
+Stores to ordinary scalar members write only their member's bytes
+(`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
+initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
+is determinate after that zeroing. It can read as indeterminate again
+through a byte copy of a pointer's fragment into it, once the pointee
+dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
+from one of the list's own expressions, or a scalar store of an
+indeterminate value through a character view) brings them back
+(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+(`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
+bytes outside padding are the value's, and its padding bytes are chosen
+concrete bytes, which may differ from the value's (`C.PadStore`, C17
+6.2.6.1p6, 6.7.9p13). Padding is the enclosing object's (`C.PadAt`): a
+nested member's padding byte is padding only if every member covering
+it, at each level, covers it as padding (in a union, a byte that is
+padding in one member but another member's value byte is copied from
+the value). -/
+def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
+    (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
-  | some _ => if inits.contains v.name then ok else
-      reject "slice.init" v.loc
-        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+  | some c => if inits.contains v.name then ok else
+      let nm := if v.source.isEmpty then v.name else v.source
+      if !deepAll cs (fun d => !d.isUnion) c then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
+      else if C.regLikeIn fb v then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
+      else ok
   | none => ok
 
 /-- The structures and unions of a function definition: its objects'
@@ -3139,7 +3185,7 @@ def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := fal
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
-    b.locals.foldl (fun acc v => acc ++ checkCompInit inits f.name v) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
     compStmt cs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names
