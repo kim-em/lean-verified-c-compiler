@@ -145,11 +145,13 @@ structure Sig where
 chunk (`Mem.Load`); `char`, a read through a character type
 (`Mem.LoadV`, which may pick an indeterminate byte), which the IR type
 alone does not tell apart from a `_Bool`'s; `fnPtr`, a read of a pointer
-to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: integer bytes
-that are no whole pointer designate the function exposed at the address
-they spell if there is one, else the bare address, `Mem.Decode.fnInts`;
-with an indeterminate byte they read as `.mixed`, `Mem.Decode.fnIndet`), which the IR type `ptr` alone does not
-tell apart from a pointer to an object or to `void` (`Chunk.ptr`). -/
+to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: a
+whole pointer's bytes read as that pointer, `Mem.Decode.fnWhole`; other
+bytes, once their fragments are revealed, that spell an integer
+designate the function exposed at that address if there is one, else
+the bare address, `Mem.Decode.fnInts`; bytes that still spell none read
+as `.mixed`, `Mem.Decode.fnIndet`), which the IR type `ptr` alone does
+not tell apart from a pointer to an object or to `void` (`Chunk.ptr`). -/
 inductive LoadKind where
   | plain
   | char
@@ -158,9 +160,10 @@ inductive LoadKind where
 
 /-- An IR type at the ABI boundary, where a value comes from the
 environment (a parameter of a call in, the result of an external call):
-the type, and whether a pointer points to a function (`fn`: read by
-`Mem.IntToFunPtr`, as C's `OfAbi.funPtr`; otherwise by `Mem.IntToPtr`, as
-`OfAbi.ptr`). The mark means nothing for a type other than `ptr`. -/
+the type, and whether it is a pointer to a function type (`fn`, a
+property of the type, so a null pointer to a function is marked too:
+read by `Mem.IntToFunPtr`, as C's `OfAbi.funPtr`; otherwise by
+`Mem.IntToPtr`, as `OfAbi.ptr`). The mark means nothing for a type other than `ptr`. -/
 structure AbiTy where
   ty : Sty
   fn : Bool := false

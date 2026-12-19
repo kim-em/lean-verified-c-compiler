@@ -1901,6 +1901,12 @@ def extSigsAny (src : String) (d f : String) : Option (List Sig × List Sig) :=
         ((u.decls.filter (·.name.name == d)).map (·.sig), callSigs fn.body)
     | .error _ => none
 
+-- A variadic one's: the declaration marks its named parameters, the call
+-- its arguments too, a pointer to a function passed through `...` among
+-- them (C17 6.5.2.2p7).
+#guard extSigsAny "typedef int (*FP)(void); FP pick(void *, ...); FP g(void *p, FP f) { return pick(p, f); }" "pick" "g" =
+  some ([{ params := [.ptr], ret := some .ptr, fnParams := [false], fnRet := true }],
+    [{ params := [.ptr, .ptr], ret := some .ptr, fnParams := [false, true], fnRet := true }])
 -- An external function's declaration and its call carry the same marks.
 #guard extSigsAny "typedef int (*FP)(void); FP pick(FP, int *); FP g(FP f, int *p) { return pick(f, p); }" "pick" "g" =
   let s : Sig := { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, false], fnRet := true }

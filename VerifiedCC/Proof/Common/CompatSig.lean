@@ -323,6 +323,29 @@ theorem compatTy_fun_not_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunTyp
   subst hf hg
   cases p <;> simp_all [C.funCompatIn]
 
+private theorem mapM_length {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], ys, h => by simp at h; subst h; rfl
+  | x :: xs, ys, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨_, -, zs, hzs, rfl⟩ := h
+    simp [mapM_length hzs]
+
+/-- A lowered signature has a mark for every parameter (`Sig.fnParams`). -/
+theorem sigOf?_marks_length {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    s.fnParams.length = s.params.length := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; simp [fnMarks, mapM_length hm]
+    · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨_, -, rfl⟩ := h; simp [fnMarks, mapM_length hm]
+
 /-- **The signature of a call starts with its type's** (`Slice.callType`):
 the call's signature has the parameters of `sigOf? T fty` first (for a
 variadic `fty`, the trailing arguments after them), and its result,
@@ -330,7 +353,11 @@ with their marks of pointers to functions. -/
 theorem sigOf?_callType {fl : Bool} {T : Target} {fty : FunType} {args : Array Expr} {sig : Sig}
     (h : sigOf? T (Frontend.Slice.callType fty args) fl = some sig) :
     ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
-      s.fnParams <+: sig.fnParams ∧ s.fnRet = sig.fnRet := by
+      s.fnParams = sig.fnParams.take s.params.length ∧ s.fnRet = sig.fnRet := by
+  suffices h' : ∃ s, sigOf? T fty fl = some s ∧ s.params <+: sig.params ∧ s.ret = sig.ret ∧
+      s.fnParams <+: sig.fnParams ∧ s.fnRet = sig.fnRet by
+    obtain ⟨s, hs, hp, hr, hf, hfr⟩ := h'
+    exact ⟨s, hs, hp, hr, by rw [← sigOf?_marks_length hs]; exact List.prefix_iff_eq_take.1 hf, hfr⟩
   cases hv : fty.variadic
   · rw [Frontend.Slice.callType_of_not_variadic hv] at h
     exact ⟨sig, h, List.prefix_refl _, rfl, List.prefix_refl _, rfl⟩

@@ -59,10 +59,11 @@ type: a character read (`Mem.LoadV`, which may pick an indeterminate
 `plain`, and for `fnPtr` a `Mem.Load` at `fnChunk c`: at the IR type
 `ptr` (`Chunk.ptr`) that is C's chunk of a pointer to a function type
 (`Chunk.fnPtr`, as `C.chunkOf` gives it), so its bytes are read as C
-reads them: integer bytes that are no whole pointer designate the
-function exposed at the address they spell if there is one, else the
-bare address (`Mem.Decode.fnInts`), and with an indeterminate byte they
-read as `.mixed` (`Mem.Decode.fnIndet`). -/
+reads them: a whole pointer's bytes as that pointer
+(`Mem.Decode.fnWhole`); other bytes that spell an integer once their
+fragments are revealed as the function exposed at that address if there
+is one, else the bare address (`Mem.Decode.fnInts`); and bytes that
+still spell none as `.mixed` (`Mem.Decode.fnIndet`). -/
 def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → Mem → Val → Prop
   | .char => Mem.LoadV
   | .plain => Mem.Load
