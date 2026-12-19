@@ -212,8 +212,10 @@ def recordEv : List Frame → Event → List Frame
 
 /-- The response is allowed, after the trace `log`, by the top-level
 caller's contract when no call is pending (`C.ContractOK`), which sees
-the shared view `V` (`C.Mem.sharedView`) of the memory the rule gives:
-before the response, or for a `callIn` after its operations. `Lc` does
+the shared view (`C.Mem.sharedView`) of the memory `m` the rule gives
+(before the response, or for a `callIn` after its operations) and the
+trace projected by `m`'s masks and erased (`Event.eraseLog
+(m.histView log)`, #699). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
 its precondition, its permitted responses), which `C.ContractOK` and
 `C.CallStep.external` read at the calling unit's edition, which `Lc`

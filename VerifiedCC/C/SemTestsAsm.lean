@@ -563,8 +563,9 @@ theorem asm_s0_pre_ub (log : List Event) (k : Cont) (a : Act) (stk : List Frame)
     Step L neverSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a stk mem) none .wrong :=
   .asmS0UB rfl .refl (mem_placed _ _) fun ⟨_, _, h⟩ => h
 
-/-- `mem` after one return to the environment that shared only 96 (its
-mask, `Mem.retMasks`, #699). -/
+/-- `mem` with one recorded mask, the address 96 (`Mem.retMasks`, #699).
+A fixture of the projection, not a memory a return of `mem` reaches:
+that return's mask would be `mem`'s shared bytes, 48 to 51. -/
 def memM : Mem := { mem with retMasks := [fun a => a = 96] }
 
 theorem memM_placed : memM.AllPlaced := by

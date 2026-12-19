@@ -8067,7 +8067,8 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
 environment's state across calls and blocks, which the rules give the
-contracts with the layout witnesses erased (`Event.eraseLog`;
+contracts projected (`Mem.histView`, *The projected history*) and with
+the layout witnesses erased (`Event.eraseLog`;
 `Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
 and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
 obligations no rule checks), so a completed call (an
@@ -8750,9 +8751,11 @@ the copy recorded in the innermost pending frame's history
 check that receives the history receives it projected (`Mem.histView`:
 each past `retOut`'s snapshot restricted to its own return's mask, a
 masked address reading as `none`), with its layout witnesses erased
-(`Event.eraseLog`): `Contract.pre` and `allowed`; the `asm` contracts'
-`pre`, `allowed` and `trap` (`AsmContract`, `Step.asmTrap`);
-`EnvSpec.topLevel` (`ContractOK` and `Step`'s precondition sites); the
+(`Event.eraseLog`): `Contract.pre` (`CallStep.external`,
+`Step.callPreUB`, `ExtPreOK`) and `allowed` (`ContractOK`); the `asm`
+contracts' `pre`, `allowed` and `trap` (`Step.asmS`, `Step.asmS0` and
+their `UB` rules, `ContractOK`, `Step.asmTrap`); `EnvSpec.topLevel`
+(`ContractOK`'s empty stack); the
 precondition of the `exit` call that returning from `main` is
 (`CStep.mainRet`, `CStep.mainRetUB`); and the function specifications
 (`CallEntry.log`, and the invocation's trace that `post`, `ends` and

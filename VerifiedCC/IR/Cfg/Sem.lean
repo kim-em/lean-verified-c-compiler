@@ -338,7 +338,8 @@ def recordEv : List Frame → Event → List Frame
 
 /-- The response `ev` is allowed, after the trace `log`, by the
 top-level caller's contract when no call is pending, seeing the shared
-view `V` (as `Lc.ContractOK`:
+view of `m` and the trace projected by `m`'s masks and erased (as
+`Lc.ContractOK`:
 the library clauses of the external functions' contracts, which the C
 semantics reads at the calling unit's edition, are not checked). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop

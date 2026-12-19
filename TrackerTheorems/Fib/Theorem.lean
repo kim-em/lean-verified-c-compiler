@@ -66,8 +66,10 @@ theorem callIn_main {m₁ : Mem} {f u : Nat} {d : FunctionDecl} {body : Function
   obtain ⟨rfl, rfl, rfl⟩ := funDefIn_main o hdef (List.map_eq_nil_iff.1 hts)
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A trace whose erased form (`Event.eraseLog`, as the contracts see
-it) ends with a return ends with that return: a return has no witness. -/
+/-- A trace whose erased form (`Event.eraseLog`, the witness erasure;
+the contracts see it after the projection too, `histViewOf_snoc_retOut`
+below) ends with a return ends with that return: a return has no
+witness. -/
 theorem eraseLog_eq_snoc_retOut {log pre : List Event} {v : Option AbiVal} {sn : Snapshot}
     (h : Event.eraseLog log = pre ++ [.retOut v sn]) : ∃ pre', log = pre' ++ [.retOut v sn] := by
   rcases List.eq_nil_or_concat log with rfl | ⟨l', x, rfl⟩

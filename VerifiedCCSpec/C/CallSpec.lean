@@ -189,8 +189,9 @@ after them: each return's snapshot restricted to the addresses that
 return shared. Projection keeps the length, so dropping the entry's part
 leaves `t`'s. Its layout witnesses are erased (`Event.eraseLog`, #789),
 as for the contracts (`ContractOK`): a specification does not see an
-`extCall`'s `sp` or a `callIn`'s `top`. Other addresses in the trace (a
-volatile access's, a pointer argument's) are kept. -/
+`extCall`'s `sp` or a `callIn`'s `top`. Address fields outside the
+projected snapshots (a volatile access's, a pointer argument's) are
+kept. -/
 noncomputable def invView (ms : List (Nat → Prop)) (log : List Event) (ev : Event) (t : List Event) : List Event :=
   Event.eraseLog ((histViewOf ms (log ++ ev :: t)).drop (log.length + 1))
 

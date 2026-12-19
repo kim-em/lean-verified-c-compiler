@@ -73,7 +73,10 @@ theorem snapOK_exists {m : Mem} (hw : MInv m) : ∃ s, m.SnapOK s := ⟨_, snapO
 
 /-! ### Recording a return's mask (#699)
 
-`Mem.recordRet` changes only `retMasks`, which no invariant reads. -/
+`Mem.recordRet` changes only `retMasks`, which `SnapOK`, `MInv` and the
+memory views do not read (a user's `CImplementsFrom` invariant may, so
+such a proof asks that it be kept by `recordRet`, as
+`SemTestsCallSpec.h_keeps_of` does). -/
 
 theorem snapOK_recordRet {m : Mem} {s : Snapshot} : m.recordRet.SnapOK s ↔ m.SnapOK s := Iff.rfl
 

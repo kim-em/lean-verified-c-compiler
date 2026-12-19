@@ -657,8 +657,11 @@ theorem invView_pqLog (ms : List (Nat → Prop)) (t : List Event) :
   cases ms <;> simp [invView, pqLog, histViewOf, cEv]
 
 /-- **A specification sees the invocation's trace erased** (`invView`,
-#789): a callback's call in with the stack top 9 is seen with 0. -/
-theorem invView_erased : invView [] [] (.callIn 64 [] [] 5) [.callIn 80 [] [] 9] = [.callIn 80 [] [] 0] := by
+#789): a callback's call in with the stack top 9 and a call out with
+the argument window's end 0x7000 are seen with 0. -/
+theorem invView_erased :
+    invView [] [] (.callIn 64 [] [] 5) [.callIn 80 [] [] 9, .extCall "f" [] 0x7000] =
+      [.callIn 80 [] [] 0, .extCall "f" [] 0] := by
   simp [invView, histViewOf, Event.eraseLog]
 
 /-- The projection keeps the events of `p`'s run, each return's
@@ -1017,8 +1020,9 @@ theorem pq_nested : CallInTotal LPQ cbE pqSpec [] pqMem pqLog 64 [] pqOps 0 :=
 /-! ### An invariant kept by the invocation, broken by a later one
 
 `dBlk`'s byte is 0 (`DZero`) in every memory `p`'s call yields or
-returns with: `p`'s block yields in `pqMem`, and its return leaves
-`pqMem`. After that call has returned, the environment calls `p` again,
+returns with: `p`'s block yields in `pqMem`'s blocks, and its return
+leaves them (in `pqMem.recordRet.recordRet`, the same blocks with the
+callback's and `p`'s masks recorded). After that call has returned, the environment calls `p` again,
 writing 1 to the byte, and the new call's block yields with the byte at
 1 (`pq_later_breaks`). That yield is outside the first invocation
 (`KeepsInv.yield`'s `InCall` premise), so `pq_keeps` still holds. -/
@@ -1561,7 +1565,12 @@ def cbLog : Nat → List Event
   | k + 1 => cbLog k ++ (cbL (k % 5)).toList
 
 /-- The callbacks, for ever, from `p`'s pending block, in `EnvSpec.any`,
-after a call of `p` with no operations from the empty trace. -/
+after a call of `p` with no operations from the empty trace. Its memory
+(`pqMemN`) starts from `pqMem`, which holds the mask of `pqLog`'s
+return, a return this trace does not have: one mask ahead of the trace
+throughout, a configuration no run from startup reaches
+(`RetAligned`). The divergence claim reads only the turns and the depth,
+not the masks. -/
 noncomputable def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [] 0, aEv]) where
   st k := (cbS (k % 5) (k / 5), cbLog k)
   lbl k := cbL (k % 5)
