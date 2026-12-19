@@ -972,6 +972,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
   | fn => simp [Ty.size]
+  | arr => simp [Ty.size]
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -995,6 +996,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | comp => exact (slice_ne_comp hτ).elim
   | void => exact (slice_ne_voidTy hτ).elim
   | fn => exact (slice_ne_fn hτ).elim
+  | arr => exact (slice_ne_arr hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
@@ -1075,49 +1077,6 @@ theorem lower_lcOk {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) : Lc.O
     exact Proof.Iface.global_noVol hgy
   rw [hu] at hq'; cases hq'; exact hok
 
-/-- The linearisation of a lowered function has no floating type or
-operation where selection looks (`Select.funcFltFree`). -/
-theorem lin_fltFree {p : Ast.Program} {q : Lc.Unit} (hq : lower p = .ok q) (hok : Lc.Ok q)
-    {fn : Lc.Func} (h : fn ∈ q.funcs) : Backend.X64.Select.funcFltFree (lineariseFunc fn) = true := by
-  obtain ⟨N, -, hb⟩ := lin_blocks hq hok h
-  obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq h
-  have hsig : sigFltFree fn.sig = true := sigOf?_fltFree (func_inv hlow).2.1
-  have hps : ∀ q ∈ fn.params, (!q.2.isFlt) = true := by
-    intro q hq'
-    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hq'
-    obtain ⟨prm, hprm⟩ := SF.some_of_length (SF.params_length hlow) hi
-    obtain ⟨t, ht', hst⟩ := SF.func_param hlow hprm
-    rw [hi] at ht'; cases ht'
-    simp [styOf?_isFlt hst]
-  simp only [Backend.X64.Select.funcFltFree, Bool.and_eq_true, List.all_eq_true]
-  refine ⟨⟨hsig, hps⟩, fun lb hlb => ⟨⟨?_, fun i hi => ?_⟩, ?_⟩⟩
-  · rw [(hb lb hlb).1]; simp
-  · have := (hb lb hlb).2.1 i hi
-    cases i with
-    | op i => exact this.1.2.2
-    | alloc _ | free _ => rfl
-  · have := (hb lb hlb).2.2
-    cases hterm : lb.2.term with
-    | jump e =>
-      rw [hterm] at this; simp only [TermEvery] at this
-      simp [Backend.X64.Select.termFltFree, Backend.X64.Select.edgeFltFree, this]
-    | branch c t f =>
-      rw [hterm] at this; simp only [TermEvery] at this
-      simp [Backend.X64.Select.termFltFree, Backend.X64.Select.edgeFltFree, this.1.1.2, this.2.1, this.2.2]
-    | ret v =>
-      rw [hterm] at this; simp only [TermEvery] at this
-      cases v with
-      | none => rfl
-      | some e =>
-        have h1 := (this.1 e rfl).2
-        have h2 := this.2 e rfl
-        simp only [sigFltFree, Bool.and_eq_true] at hsig
-        have h3 := hsig.2
-        rw [← h2] at h3
-        simp only [Option.all_some] at h3
-        simp [Backend.X64.Select.termFltFree, Backend.X64.Select.aexprFltFree, h1, h3]
-    | trap => rfl
-
 /-- **The checks after linearisation pass on a lowered unit**
 (`Main.total_of_passes`'s `lin_checks`): lane D's `ShapeExtra` and the
 bridge's `progExtra` of its linearisation. -/
@@ -1143,8 +1102,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
     obtain ⟨N, -, hb⟩ := lin_blocks hq hok hfn
     obtain ⟨f, hf, b, hfb, hlow⟩ := lowered_func hq hfn
-    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq',
-      lin_fltFree hq hok hfn⟩
+    refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq'⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
       | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩

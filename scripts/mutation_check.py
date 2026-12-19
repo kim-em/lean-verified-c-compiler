@@ -1327,6 +1327,102 @@ MUTATIONS += [
          hunks=[('volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)',
                  'volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (rest ++ [.store path e]) k)')],
          test=(C_TESTS_R1, "init_list_order")),
+    # The order of an initialiser list's values (C17 6.7.9p23, issue #688).
+    dict(id="io-early-next",
+         what="Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23)",
+         file=C_STEP,
+         hunks=[("s₁ :: rest = pre ++ .store path e :: post →\n",
+                 "s₁ :: rest = pre ++ .store path e :: post → pre.length ≤ 1 →\n")],
+         test=(C_TESTS_R1, "init_third_first")),
+    dict(id="io-early-head",
+         what="Step.initEarly: the first step's value is not held before a later pending value is evaluated "
+              "(6.7.9p23)",
+         file=C_STEP,
+         hunks=[("s₁ :: rest = pre ++ .store path e :: post →\n",
+                 "s₁ :: rest = pre ++ .store path e :: post → pre ≠ [] →\n")],
+         test=(C_TESTS_R1, "init_first_held")),
+    dict(id="io-store-ok-vol",
+         what="VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated "
+              "early, though only a structure or union's write there has no rule (6.7.9p23)",
+         file="VerifiedCCSpec/C/InitOrder.lean",
+         hunks=[("  (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨",
+                 "  (∃ off sty, subobject T cs (if volAbove cs ty path.toList then default else ty) path.toList =\n"
+                 "    some (off, sty)) ∨")],
+         test=("VerifiedCC/C/SemTestsStructAbi.lean", "init_vol_outer_member_early")),
+    dict(id="io-early-rule",
+         what="Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early",
+         file=C_STEP,
+         hunks=[("      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →\n",
+                 "      ¬ RangeTemp (s₀ :: s₁ :: rest) →\n")],
+         test=(C_TESTS_R1, "init_early_needs_rule")),
+    dict(id="io-early-range",
+         what="Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending",
+         file=C_STEP,
+         hunks=[("      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →\n",
+                 "      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₁ :: rest) →\n")],
+         test=("VerifiedCC/C/SemTestsSmallGaps.lean", "range_temp_no_early")),
+    dict(id="io-slots-early-next",
+         what="Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early",
+         file=C_STEP,
+         hunks=[("      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK",
+                 "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre.length ≤ 1 → InitStoreOK")],
+         test=(C_TESTS_R1, "init_slots_early")),
+    dict(id="io-slots-early-head",
+         what="Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated",
+         file=C_STEP,
+         hunks=[("      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK",
+                 "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre ≠ [] → InitStoreOK")],
+         test=(C_TESTS_R1, "init_slots_head_held")),
+    dict(id="io-early-conv",
+         what="Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an "
+              "earlier pending write, where its conversion could fail before that write (6.7.9p11, 6.7.9p23)",
+         file=C_STEP,
+         hunks=[("      (convAtWrite e = true → pre = []) →\n      Step (.stmt .null (.initRest",
+                 "      (convAtWrite e = true → pre = pre) →\n      Step (.stmt .null (.initRest")],
+         test=(C_TESTS_R1, "init_conv_waits")),
+    dict(id="io-slots-early-conv",
+         what="Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind "
+              "an earlier held value's pending write",
+         file=C_STEP,
+         hunks=[("(InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = []) →",
+                 "(InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = pre) →")],
+         test=(C_TESTS_R1, "init_slots_conv_waits")),
+    dict(id="io-slots-split-drop",
+         what="Step.initSlotsSplit: the slots after the split zero step are dropped",
+         file=C_STEP,
+         hunks=[("          ((List.range n).map (fun j => .step (.zero (path.push (.element j)))) ++ rest) k) a stk m)",
+                 "          ((List.range n).map (fun j => .step (.zero (path.push (.element j))))) k) a stk m)")],
+         test=("VerifiedCC/C/SemTestsMultidim.lean", "init_slots_split")),
+    dict(id="io-hold-drop",
+         what="Step.initHoldV: the value evaluated early is dropped, not held in its slot",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initSlots b ty (pre ++ .held path e v fp :: post) k) a stk m)",
+                 "(.stmt .null (.initSlots b ty (pre ++ post) k) a stk m)")],
+         test=(C_TESTS_R1, "init_hold_keeps")),
+    dict(id="io-slots-step-drop",
+         what="Step.initSlotsStep: the slots after the first are dropped",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initRest b ty [s] (.initSlots b ty rest k)) a stk m)",
+                 "(.stmt .null (.initRest b ty [s] k) a stk m)")],
+         test=(C_TESTS_R1, "init_held_waits")),
+    dict(id="io-held-void",
+         what="Step.initSlotsHeld: the held value is not the one stored",
+         file=C_STEP,
+         hunks=[("(.expr (.val v fp) (.init b off sty) (.initSlots b ty rest k) a stk m)",
+                 "(.expr (.val .void fp) (.init b off sty) (.initSlots b ty rest k) a stk m)")],
+         test=(C_TESTS_R1, "init_held_store")),
+    dict(id="io-heldbf-float",
+         what="Step.initSlotsHeldBF: a held bit-field value is written as a floating one",
+         file=C_STEP,
+         hunks=[("(.expr (.val v fp) (.initBF b off bf (bfFromFloat e))",
+                 "(.expr (.val v fp) (.initBF b off bf true)")],
+         test=("VerifiedCC/C/SemTestsBitfields.lean", "bf_held_store")),
+    dict(id="io-slots-nil",
+         what="Step.initSlotsNil: the end of the slots is undefined",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initSlots b ty [] k) a stk m) none (.stmt .null k a stk m)",
+                 "(.stmt .null (.initSlots b ty [] k) a stk m) none .wrong")],
+         test=(C_TESTS_R1, "init_slots_done")),
     dict(id="io-string-order",
          what='Step.initString: the last pending step is taken, not the first (6.7.9p19, #175)',
          file=C_STEP,
@@ -4392,8 +4488,8 @@ MUTATIONS += [
     dict(id="m4s-r1-union-init",
          what="Slice.checkCompInit: a local structure or union needs no initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
-                 "  | some _ => if true then ok else")],
+         hunks=[("  | some c => if inits.contains v.name then ok else",
+                 "  | some c => if true then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
     dict(id="m4s-r1-compobj-arr1",
          what="Slice.checkCompObj: an array of one 16-byte structure may not be aligned to 16",
@@ -4749,10 +4845,28 @@ MUTATIONS += [
                  "  let roots := fs.flatMap funRoots")],
          test=(STRUCTS_TESTS, "enum_reach_unit")),
     dict(id="m4s-r3-comp-init-struct",
-         what="Slice.checkCompInit: a local of the first table entry (a structure, not a union) needs no initialiser",
+         what="Slice.checkCompInit: a local of the first table entry (a structure holding no union) needs an initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
-                 "  | some c => if c == 0 || inits.contains v.name then ok else")],
+         hunks=[("  | some c => if inits.contains v.name then ok else",
+                 "  | some c => if inits.contains v.name then ok else if c == 0 then reject \"slice.init\" v.loc \"\" else")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-unchecked",
+         what="Slice.checkCompInit: a union, or a structure holding one, needs no initialiser unless register-like (the regLikeIn check survives)",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if false then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-shallow",
+         what="Slice.checkCompInit: only the object's own entry is asked to be no union, not the entries it holds",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if (cs[c]?.map (·.isUnion)).getD true then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-reglike-unchecked",
+         what="Slice.checkCompInit: a register-like structure (C17 6.3.2.1p2, c17-146) needs no initialiser",
+         file=SLICE,
+         hunks=[("      else if C.regLikeIn fb v then",
+                 "      else if false then")],
          test=(STRUCTS_TESTS, "comp_init")),
 ]
 
@@ -7179,7 +7293,7 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/LowerTests.lean", 717, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
@@ -8926,8 +9040,8 @@ MUTATIONS += [
     dict(id="cl-pick-volatile",
          what='Red.litPick: a store into a volatile subobject is picked',
          file=C_EXPR,
-         hunks=[('lv.type path.toList = some (off, sty) → hasVolatile sty = false →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
-                 'lv.type path.toList = some (off, sty) →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
+         hunks=[('lv.type path.toList = some (off, sty) → hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
+                 'lv.type path.toList = some (off, sty) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
          test=(C_TESTS_CL, "lit_volatile_stuck")),
     dict(id="cl-pick-order",
          what='Red.litPick: only the first pending store may be evaluated, not any (6.7.9p23)',
@@ -8997,9 +9111,23 @@ MUTATIONS += [
     dict(id="cl-bf-pick-order",
          what="Red.litPickBF: only the first pending store may be a bit-field's, not any (6.7.9p23)",
          file=C_EXPR,
-         hunks=[('lv.type path.toList = some (off, bf) →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
-                 'lv.type path.toList = some (off, bf) → i = 0 →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
+         hunks=[('lv.type path.toList = some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
+                 'lv.type path.toList = some (off, bf) → i = 0 →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
          test=(C_TESTS_CLBF, "lit_bf_any_order")),
+    dict(id="cl-pick-conv",
+         what="Red.litPick: a value with the implicit conversion as if by assignment is picked behind an "
+              "earlier pending write, where its conversion could fail before that write",
+         file=C_EXPR,
+         hunks=[("hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →",
+                 "hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = i) →")],
+         test=(C_TESTS_CL, "lit_conv_waits")),
+    dict(id="cl-bf-pick-conv",
+         what="Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked "
+              "behind an earlier pending write",
+         file=C_EXPR,
+         hunks=[("= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →",
+                 "= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = i) →")],
+         test=(C_TESTS_CLBF, "lit_bf_conv_waits")),
     dict(id="cl-bf-store-write",
          what="Red.litStoreBF: the bit-field initialisation's write is not in the footprint",
          file=C_EXPR,
@@ -13253,7 +13381,8 @@ MUTATIONS += [
     dict(id="m4sv-initstore-volabove",
          what="Step.initStore: a structure store under a volatile outer object has a rule",
          file=C_STEP,
-         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n", "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n")],
+         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)",
+                 "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)")],
          test=(C_TESTS_SABI, "init_vol_outer_member_stuck")),
     dict(id="m4sv-extret-step-unit",
          what="Step.extRet: an external result is read with unit 0's table",
@@ -19290,11 +19419,10 @@ MUTATIONS += [
 # --- Conversions to pointers to structures, unions and enumerated types
 # (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
 # enumeration tables and the pointee's own alignment, and
-# `Slice.checkCompCast` refuses a conversion, from a pointer to an object
-# type other than (possibly qualified) `void`, whose source pointee type is
-# less aligned (as `Slice.srcAlign` estimates it, falling back to 1 where
-# `objAlign` has no layout) than the destination's structure or union type
-# (or array element's; a comparison of type alignments, not of the value's).
+# `Slice.checkCompCast` refused (until #755 PR 3) a conversion, from a
+# pointer to an object type other than (possibly qualified) `void`, whose
+# source pointee type it estimated less aligned than the destination's
+# structure or union type; `ca-slice-compcast-restored` restores it.
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",
@@ -19322,23 +19450,23 @@ MUTATIONS += [
          hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
                  "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog 0) m k")],
          test=(C_TESTS_CA, "red_struct_conv_no_step")),
-    dict(id="ca-slice-src-size",
-         what="Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted",
+    dict(id="ca-slice-compcast-restored",
+         what="Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused",
          file=SLICE,
-         hunks=[("  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)",
-                 "  max q.quals.align ((VerifiedCC.C.objSize Target.x86_64_linux cs q.ty).getD 1)")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-dst-size",
-         what="Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("        let da := (VerifiedCC.C.compAlign cs c).getD 1",
-                 "        let da := (VerifiedCC.C.objSize Target.x86_64_linux cs (.composite c)).getD 1")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-compcast",
-         what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
-         file=SLICE,
-         hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
-                 "        if s.ty != .void && !(s.ty matches .function _) && false then")],
+         hunks=[("""  | .mk node _ _ loc => compNode cs loc node
+""", """  | .mk node ty _ loc => compNode cs loc node ++
+    match node, ty.ty with
+    | .conv .pointerToPointer e _ _, .pointer d =>
+      match e.ty.ty, CType.heldComp? d.ty with
+      | .pointer s, some c =>
+        if s.ty != .void && !(s.ty matches .function _) &&
+            max s.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs s.ty).getD 1)
+              < (VerifiedCC.C.compAlign cs c).getD 1 then
+          reject "slice.conv" loc "a stricter alignment (see Slice.checkCompCast)"
+        else ok
+      | _, _ => ok
+    | _, _ => ok
+""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
@@ -20839,7 +20967,7 @@ MUTATIONS += [
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → True\n")],
          test=(C_TESTS_CS, "hN_unsafe")),
     dict(id="cs-safe-envplace-drop",
-         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_seven admits it (h_runs' call with no operations still is safe)",
+         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe)",
          file=C_CALLSPEC,
          hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → False\n")],
@@ -21361,6 +21489,68 @@ MUTATIONS += [
          hunks=[("fnDesignator e && qIsFnPtr ty && QualType.slice? ty == Slice.CType.slice? (.pointer e.ty))",
                  "fnDesignator e && qIsFnPtr ty)")],
          test=(LOWER_TESTS, "typed_fnptr_conv_addr")),
+]
+
+
+# Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
+# #709; docs/design/SLICES.md, *Arrays of arrays and pointers to arrays*).
+MULTIDIM_TESTS = "tests/lean/MultidimTests.lean"
+MUTATIONS += [
+    dict(id="mdc-elem-zero",
+         what="Slice.QualType.elem?: an array of length 0 is a pointer's target, so int (*)[0] is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if sliceQuals q then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-elem-quals",
+         what="Slice.QualType.elem?: an array level's qualifiers are not checked, so a pointer to a volatile-qualified array type is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if n > 0 then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-object-count",
+         what="Slice.QualType.object?: an array of arrays counts its outer elements only (int [2][3] is 2 ints, not 6)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.object? e).map (fun (t, _) => (t, n))")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-object-depth",
+         what="Slice.QualType.object?: only one-dimensional arrays are objects of the slice (an array of arrays is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.slice? e).map (·, n)")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-decay-any",
+         what="Slice.checkConv: an array decays to a pointer to any slice type (int [2][3] to int *)",
+         file=SLICE,
+         hunks=[("if QualType.elem? e == some e' then ok else", "if true then ok else")],
+         test=(MULTIDIM_TESTS, "decay_row")),
+    dict(id="mdc-ptr-target",
+         what="Slice.CType.slice?: a pointer's target is a slice type only, not an array (int (*)[3] is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("  | .pointer q => (QualType.elem? q).map .ptr\n", "  | .pointer q => (QualType.slice? q).map .ptr\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+]
+
+# --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---
+STACKFRONTIER = "VerifiedCCSpec/Target/X64/StackFrontier.lean"
+STACKFRONTIER_TESTS = "VerifiedCC/Proof/Emit/StackFrontierTests.lean"
+MUTATIONS += [
+    dict(id="sf-floor-guard",
+         what="StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo)",
+         file=STACKFRONTIER,
+         hunks=[("    I.base.stackLo ≤ s'.data.regs.rsp.toNat ∨\n", "    I.base.guardLo ≤ s'.data.regs.rsp.toNat ∨\n")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="sf-no-fault",
+         what="StackFrontier: a step into the guard need not be followed by the fault",
+         file=STACKFRONTIER,
+         hunks=[("      OurCode I s'.pc ∧ (∃ l', Step I (.run s' ctl' h') l' .fault) ∧\n"
+                 "      ∀ l' t, Step I (.run s' ctl' h') l' t → t = .fault)",
+                 "      OurCode I s'.pc)")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="codeat-extent",
+         what="CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet",
+         file=STACKFRONTIER,
+         hunks=[("(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 47", "(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 12")],
+         test=(STACKFRONTIER_TESTS, "codeAt")),
 ]
 
 # --- #699, per-return snapshot masks: the contracts and the function

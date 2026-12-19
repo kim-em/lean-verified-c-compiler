@@ -86,7 +86,7 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
   | .loopWhile _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .loopDo _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .loopFor _ _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
-  | .initRest _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
+  | .initRest _ _ _ k, b, h | .initSlots _ _ _ k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .endSwitch k, b, h => by simpa [Cont.base, Cont.scopes] using base_scopes k b (by simpa [Cont.base] using h)
   | .stmtExpr bs v body e c k, b, h => by
     have := base_scopes k b (by simpa [Cont.base] using h)
@@ -108,6 +108,9 @@ theorem base_scopes : ∀ (k : Cont), ∀ b ∈ k.base.scopes, b ∈ k.scopes
     simp [Cont.scopes] at this ⊢; exact .inr this
   | .endBlock bs (.initRest c x y k), b, h => by
     have := base_scopes (.initRest c x y k) b (by simpa [Cont.base] using h)
+    simp [Cont.scopes] at this ⊢; exact .inr this
+  | .endBlock bs (.initSlots c x y k), b, h => by
+    have := base_scopes (.initSlots c x y k) b (by simpa [Cont.base] using h)
     simp [Cont.scopes] at this ⊢; exact .inr this
   | .endBlock bs (.endSwitch k), b, h => by
     have := base_scopes (.endSwitch k) b (by simpa [Cont.base] using h)
@@ -132,7 +135,7 @@ theorem seekIn_scopes {l : String} : ∀ {k : Cont} {fs : List PathFrame} {t : S
     k.seekIn l = some (fs, t, f) → ∀ b ∈ f.scopes, b ∈ k.scopes
   | .stop, _, _, _, h => by simp [Cont.seekIn] at h
   | .seq _ k, _, _, _, h | .loopWhile _ _ k, _, _, _, h | .loopDo _ _ k, _, _, _, h
-  | .loopFor _ _ _ _ k, _, _, _, h | .initRest _ _ _ k, _, _, _, h | .endSwitch k, _, _, _, h =>
+  | .loopFor _ _ _ _ k, _, _, _, h | .initRest _ _ _ k, _, _, _, h | .initSlots _ _ _ k, _, _, _, h | .endSwitch k, _, _, _, h =>
     fun b hb => by simp only [Cont.scopes]; exact seekIn_scopes (k := k) h b hb
   | .endBlock _ k, _, _, _, h => fun b hb => List.mem_append_right _ (seekIn_scopes (k := k) h b hb)
   | .stmtExpr bs v body e c k, _, _, _, h => by

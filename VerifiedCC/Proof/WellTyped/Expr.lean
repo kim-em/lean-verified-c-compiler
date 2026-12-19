@@ -584,6 +584,37 @@ theorem res_cond (_hS : Setting Γ X) {x a b : Expr} {ty : QualType} {c : ValueC
       refine .inl ⟨⟨hvv, hav.void (erase_eq_void (by rw [hae, ht]; rfl))⟩, hbv.void (erase_eq_void (by rw [hbe, ht]; rfl))⟩
     · exact .inr ⟨⟨hvs, slice_eq_val hav (.inr hvs) hae⟩, slice_eq_val hbv (.inr hvs) hbe⟩
 
+/-- An element type of the slice (`Slice.QualType.elem?`: a slice type,
+or an array of a positive length of them, to any depth) has a positive
+size in the frontend's layout, where it has one. -/
+theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Slice.QualType.elem? q = some τ →
+    sizeOfTy Target.x86_64_linux P q.ty = some s → 0 < s
+  | .mk (.array e (.fixed n)) qs w, τ, s, h, hs => by
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨τ', he, -⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨et, eq, ew⟩ := e
+      simp only [QualType.ty, sizeOfTy] at hs
+      obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
+      exact Nat.mul_pos hc.2 (elem_size_pos (q := .mk et eq ew) he hs')
+    · cases h
+  | .mk (.array _ .incomplete) _ _, _, _, h, _ | .mk (.array _ (.variable _)) _ _, _, _, h, _
+  | .mk (.array _ .unspecified) _ _, _, _, h, _ => by
+    simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | .mk (.int k) _ _, _, _, h, hs => by
+    simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs
+    cases k <;> first | decide | simp_all [Slice.QualType.elem?, Slice.CType.slice?, Slice.intKindOk]
+  | .mk (.pointer _) _ _, _, _, _, hs => by
+    simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; decide
+  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _ | .mk (.float _) _ _, _, _, h, _
+  | .mk (.complex _) _ _, _, _, h, _ | .mk (.function _) _ _, _, _, h, _
+  | .mk (.composite _) _ _, _, _, h, _ | .mk .nullptr _ _, _, _, h, _ | .mk (.atomic ..) _ _, _, _, h, _ => by
+    simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+
 theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos}
     (hq : Slice.QualType.slice? e.ty = some (.ptr τ))
     (hc : (Slice.checkPtrComp P.composites loc e).rejections.isEmpty = true)
@@ -607,7 +638,7 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
   case int k =>
     simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs
-    cases k <;> first | decide | simp_all [Slice.QualType.slice?, Slice.CType.slice?, Slice.intKindOk]
+    cases k <;> first | decide | simp_all [Slice.QualType.slice?, Slice.QualType.elem?, Slice.CType.slice?, Slice.intKindOk]
   case pointer =>
     simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; decide
@@ -621,7 +652,12 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
     cases τ with
     | fn r ps => exact hnf r ps rfl
     | _ => simp [Slice.Ty.isFnPtr, Compile.Lower.isFnPtr, QualType.ty] at h'
-  all_goals simp_all [Slice.QualType.slice?, Slice.CType.slice?]
+  case array e n =>
+    simp only [Slice.CType.slice?, Option.map_eq_some_iff, Ty.ptr.injEq] at ht
+    obtain ⟨τ', hτ', -⟩ := ht
+    simp only [ptrElemSize, QualType.ty] at hs
+    exact elem_size_pos (q := .mk (.array e n) pq pw) hτ' hs
+  all_goals simp_all [Slice.QualType.slice?, Slice.QualType.elem?, Slice.CType.slice?]
 
 theorem isPointerTy_of_elemSize {T : Target} {P : Program} {t : CType} {sz : Nat}
     (h : ptrElemSize T P t = some sz) : isPointerTy t = true := by
@@ -1115,11 +1151,14 @@ def FnSig (f : FunType) : Prop :=
   (Slice.CType.slice? (.pointer (.mk (.function f) {} none))).isSome = true
 
 /-- The types a signature of the slice has, and their pointees: `void`,
-the slice types, structures and unions, and the function types of the
-slice (`FnSig`). -/
+the slice types, structures and unions, the function types of the
+slice (`FnSig`), and the arrays a pointer of the slice may point to
+(`Slice.QualType.elem?`, of the slice's qualifiers: its result depends on
+the outermost qualifiers only through `Slice.sliceQuals`, which the empty
+ones satisfy). -/
 def SigTy (t : CType) : Prop :=
   t = .void ∨ (Slice.CType.slice? t).isSome = true ∨ (∃ c, t = .composite c) ∨
-    ∃ f, t = .function f ∧ FnSig f
+    (∃ f, t = .function f ∧ FnSig f) ∨ (Slice.QualType.elem? (.mk t {} none)).isSome = true
 
 theorem qslice_ct {t : CType} {q : Quals} {w : Option String} (h : (Slice.QualType.slice? (.mk t q w)).isSome = true) :
     (Slice.CType.slice? t).isSome = true := by
@@ -1132,6 +1171,49 @@ theorem sigTy_of_sig {q : QualType} (h : Typed.sigTyOk q = true) : SigTy q.ty :=
   have hs := Typed.sigTyOk_slice h
   obtain ⟨t, qs, w⟩ := q
   exact .inr (.inl (qslice_ct hs))
+
+/-- An element type of the slice (`Slice.QualType.elem?`) has the
+slice's qualifiers, and its type is `SigTy`. -/
+theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
+    (h : (Slice.QualType.elem? (.mk t q w)).isSome = true) :
+    Slice.sliceQuals q = true ∧ SigTy t := by
+  cases t with
+  | array e n =>
+    cases n with
+    | fixed n =>
+      simp only [Slice.QualType.elem?] at h ⊢
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true] at hc
+        refine ⟨hc.1, .inr (.inr (.inr (.inr ?_)))⟩
+        simp only [Slice.QualType.elem?, Slice.sliceQuals] at h ⊢
+        simp only [hc.2, Bool.and_true] at h ⊢
+        split
+        · exact h
+        · simp_all
+      · cases h
+    | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | _ =>
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · exact ⟨‹_›, .inr (.inl h)⟩
+    · cases h
+
+/-- The element type of an array a pointer of the slice may point to
+(`SigTy`'s last case): its qualifiers are the slice's and its type is
+`SigTy`. -/
+theorem sigTy_elem_of_array {e : QualType} {n : ArrayLen}
+    (h : (Slice.QualType.elem? (.mk (.array e n) {} none)).isSome = true) :
+    (∃ k, n = .fixed k) ∧ Slice.sliceQuals e.quals = true ∧ SigTy e.ty := by
+  cases n with
+  | fixed k =>
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · obtain ⟨et, eq, ew⟩ := e
+      have := sigTy_of_elem (t := et) (q := eq) (w := ew) (by simpa using h)
+      exact ⟨⟨k, rfl⟩, this⟩
+    · cases h
+  | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
 
 theorem sigTy_of_ret {q : QualType} (h : (Typed.sigTyOk q || isVoidTy q) = true) :
     Slice.sliceQuals q.quals = true ∧ SigTy q.ty := by
@@ -1206,10 +1288,10 @@ theorem ptr_sig {a : QualType} (h : (Slice.CType.slice? (.pointer a)).isSome = t
         simp only [Bool.and_eq_true] at hc
         exact hc.1.1
       · cases h
-    exact ⟨plain_slice hp, .inr (.inr (.inr ⟨f, rfl, by rw [FnSig, ← fnPtr_slice_quals hp]; exact h⟩))⟩
+    exact ⟨plain_slice hp, .inr (.inr (.inr (.inl ⟨f, rfl, by rw [FnSig, ← fnPtr_slice_quals hp]; exact h⟩)))⟩
   all_goals
     simp only [Slice.CType.slice?, Option.isSome_map] at h
-    exact ⟨slice_quals' h, .inr (.inl (qslice_ct h))⟩
+    exact sigTy_of_elem h
 
 /-- Two qualifiers of the slice (`Slice.sliceQuals`: no alignment) with
 the same C qualifiers are the same. -/
@@ -1238,14 +1320,20 @@ theorem sliceParams_cons {a : QualType} {as : List QualType}
   · cases h
 
 theorem sigTy_ptr {q : QualType} (h : SigTy (.pointer q)) : (Slice.CType.slice? (.pointer q)).isSome = true := by
-  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ <;> first | exact h | cases h
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h <;> first | exact h | cases h |
+    simpa [Slice.QualType.elem?] using h
+
+theorem sigTy_arr {e : QualType} {n : ArrayLen} (h : SigTy (.array e n)) :
+    (Slice.QualType.elem? (.mk (.array e n) {} none)).isSome = true := by
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, -⟩ | h <;> first | exact h | cases h | simp [Slice.CType.slice?] at h
 
 theorem sigTy_fn {f : FunType} (h : SigTy (.function f)) : FnSig f := by
-  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, hf⟩
+  rcases h with h | h | ⟨_, h⟩ | ⟨_, h, hf⟩ | h
   · cases h
   · simp [Slice.CType.slice?] at h
   · cases h
   · cases h; exact hf
+  · simp [Slice.QualType.elem?, Slice.CType.slice?] at h
 
 mutual
 /-- **Compatible types of the slice's signatures are the same up to
@@ -1275,12 +1363,21 @@ theorem compat_erase {T : Target} {P : Program} {a b : CType} (ga : SigTy a) (gb
     have hqq := quals_eq_of_cvr qr qr' hq
     simp only [QualType.ty, QualType.quals] at e hqq
     simp [CType.erase, FunType.erase, QualType.erase, e, hqq, ep]
+  | .array ⟨ta, qa, wa⟩ n, .array ⟨tb, qb, wb⟩ m, ga, gb, .array hq hc hn => by
+    obtain ⟨⟨k, rfl⟩, qa', sa⟩ := sigTy_elem_of_array (sigTy_arr ga)
+    obtain ⟨⟨k', rfl⟩, qb', sb⟩ := sigTy_elem_of_array (sigTy_arr gb)
+    have e := compat_erase sa sb hc
+    simp only [QualType.ty, QualType.quals] at e qa' qb' hq
+    have hqq := quals_eq_of_cvr qa' qb' hq
+    have hkk : k = k' := by
+      rcases hn with h | h | h | h | h <;> simp_all [ArrayLen.nonConst]
+    simp [CType.erase, QualType.erase, e, hqq, hkk]
   | _, _, ga, _, .funOld _ _ => absurd (fnSig_parts (sigTy_fn ga)).1 (by simp)
   | _, _, _, gb, .funProtoOld _ _ _ => absurd (fnSig_parts (sigTy_fn gb)).1 (by simp)
   | _, _, ga, _, .funOldProto _ _ _ => absurd (fnSig_parts (sigTy_fn ga)).1 (by simp)
-  | _, _, _, gb, .intEnum _ => by simp [SigTy, Slice.CType.slice?] at gb
-  | _, _, ga, _, .enumInt _ | _, _, ga, _, .array _ _ _ | _, _, ga, _, .atomic _ => by
-    simp [SigTy, Slice.CType.slice?] at ga
+  | _, _, _, gb, .intEnum _ => by simp [SigTy, Slice.CType.slice?, Slice.QualType.elem?] at gb
+  | _, _, ga, _, .enumInt _ | _, _, ga, _, .atomic _ => by
+    simp [SigTy, Slice.CType.slice?, Slice.QualType.elem?] at ga
   termination_by structural h
 
 /-- `compat_erase` for the parameters of two function types of the slice. -/
@@ -1572,7 +1669,7 @@ theorem isVoidTy_eq_of_erase {a b : QualType} (ha : ValTy a) (hb : ValTy b) (h :
     rw [e a hva, e b hvb]
 
 theorem nonAtomic_sig {t : CType} (h : SigTy t) : t.nonAtomic = t := by
-  cases t <;> first | rfl | simp [SigTy, Slice.CType.slice?] at h
+  cases t <;> first | rfl | simp [SigTy, Slice.CType.slice?, Slice.QualType.elem?] at h
 
 theorem nonAtomic_of_slice {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : q.ty.nonAtomic = q.ty := by
   obtain ⟨t, qs, w⟩ := q
@@ -1976,7 +2073,7 @@ theorem ovf_ok {a b p : Expr} (hpv : ValTy p.ty)
         hpv.slice (fun h => by cases h)
       have hs' : (Slice.QualType.slice? ⟨.int k, qq, qw⟩).isSome = true := by
         have := qslice_ct hs
-        simpa [Slice.CType.slice?] using this
+        simpa [Slice.CType.slice?, Slice.QualType.elem?, Slice.QualType.slice?] using this
       have hsl := slice_int (P := default) hs' (k := k) rfl
       simp [Typed.ovfTargetOk, C.ovfTarget, hk, hsl]
     all_goals exact hm.2.elim

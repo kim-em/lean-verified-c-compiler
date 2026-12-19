@@ -699,7 +699,7 @@ witness = "names"
 
 [[program]]
 name = "states"
-title = "Vending machine (an initialiser naming a constant)"
+title = "Vending machine (a remainder folded in an initialiser)"
 kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
@@ -780,7 +780,6 @@ root = "scripts/tracker/classics"
 srcs = ["records.c"]
 link = true
 run = true
-witness = "bounds"
 
 [[program]]
 name = "popcount"

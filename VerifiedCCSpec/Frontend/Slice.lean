@@ -37,8 +37,11 @@ docs/design/SLICES.md).
   sizes of the frontend's `Target.x86_64_linux`), and pointers to slice
   types (`int *`, `char **`, ...), qualified by `const` and `restrict` or
   not, at any level (`sliceQuals`), but not `volatile`. Objects (globals and locals) may also be
-  one-dimensional arrays of a fixed, positive number of elements of a
-  slice type, as in the shared two-unit fixture's `int table[4]`.
+  arrays of a fixed, positive number of elements of a slice type, as in
+  the shared two-unit fixture's `int table[4]`, and, since aggregates PR
+  C, arrays of such arrays, to any depth (`int m[2][3]`,
+  `QualType.object?`); pointers may point to those arrays (`Ty.arr`:
+  `int (*)[3]`, the type `m` decays to, `QualType.elem?`).
   Objects may also be structures and unions, and one-dimensional arrays
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
@@ -49,7 +52,9 @@ docs/design/SLICES.md).
   type or `void`; they may be variadic, but a variadic function is only
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
-  pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
+  pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
+  (a structure or union member of such a type is carried by its enclosing
+  aggregate, as any member is), no
   structure or union parameters or results, no enums or floating types,
   no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
   non-variadic, with integer, pointer and function-pointer signatures, as
@@ -83,8 +88,9 @@ docs/design/SLICES.md).
   (stores, zero initialisation and string steps, an array initialised
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field, on no path
-  through an array of arrays, also inside a structure member, so no row
-  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects,
+  through an array of arrays, the object itself or inside a structure
+  member, so no row of `char m[2][4]` from a literal and no automatic
+  `int a[2][3] = {{1}}`: `rowsOnPath`; not a GNU range designator whose value has side effects,
   which the frontend holds in a `__range.N` temporary: see `checkLocal`;
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
@@ -292,6 +298,10 @@ inductive Ty where
   function designator is only a callee, such a decay's operand or the
   operand of `&` (`checkCallee`, `checkFnDesignator`, `checkNode`). -/
   | fn (ret : Ty) (params : TyList)
+  -- Arrays of arrays (aggregates PR C): an array of `n` elements of `t`
+  -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
+  -- type `int a[2][3]` decays to), never a value's type.
+  | arr (t : Ty) (n : Nat)
   deriving DecidableEq, Repr
 
 /-- The parameter types of a function type of the slice (`Ty.fn`), a
@@ -314,10 +324,12 @@ function of the slice (fn-ptr F3b-i: `void (*signal(int, void (*)(int)))(int)`)
 or to such a pointer; not a pointer to a structure or union, at any depth.
 Those are fn-ptr F3b-ii's: the structure and union types whose entries of
 the unit's table a call through a converted pointer could confuse
-(decision-72 case 2, the planned `slice.fnptr-twin`). -/
+(decision-72 case 2, the planned `slice.fnptr-twin`). A pointer to an
+array (`Ty.arr`, aggregates PR C) is such a type when its elements are
+(`int (*)[3]`). -/
 def Ty.fnSigOk : Ty → Bool
   | .int _ | .void => true
-  | .ptr t => t.fnSigOk
+  | .ptr t | .arr t _ => t.fnSigOk
   | .fn r ps => r.fnSigOk && TyList.fnSigOk ps
   | .comp _ => false
 
@@ -330,7 +342,14 @@ end
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
 `Target.x86_64_linux.intLayout`, never recomputed). A structure or union
 is never a scalar of the slice (`comp` is only a pointer's target), so
-its entry here is a placeholder. -/
+its entry here is a placeholder, and so are `void`'s and an array's
+(`arr`, also only a pointer's target).
+An `arr`'s value is never read: the readers of `Ty.size` are
+`checkAlign` (of `QualType.object?`'s element, a slice type) and
+`accessSize` (of `QualType.slice?`), and `QualType.slice?` is never an `arr`
+(`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
+and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
+`sizeofType`). -/
 def Ty.size : Ty → Nat
   | .int k => (Target.x86_64_linux.intLayout k).size
   | .ptr _ => 8
@@ -339,6 +358,9 @@ def Ty.size : Ty → Nat
   | .void => 1
   -- A placeholder too: a function type has no size (6.5.3.4p1).
   | .fn _ _ => 1
+  -- A placeholder, as for `comp`: an array is only a pointer's target
+  -- (its size is `C.objSize`'s, which nothing here reads).
+  | .arr _ _ => 1
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -404,7 +426,10 @@ def QualType.show : QualType → String
 end
 
 mutual
-/-- The slice type of a `CType` (without its own qualifiers), if it has one. -/
+/-- The slice type of a `CType` (without its own qualifiers), if it has one.
+A pointer's target is a slice type, a structure or union, `void`, or an
+array of the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR
+C). -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
@@ -415,7 +440,7 @@ def CType.slice? : CType → Option Ty
       | some r', some ps' => some (.ptr (.fn r' ps'))
       | _, _ => none
     else none
-  | .pointer q => (QualType.slice? q).map .ptr
+  | .pointer q => (QualType.elem? q).map .ptr
   | _ => none
 
 /-- The slice type of a qualified type: with the slice's qualifiers
@@ -432,6 +457,21 @@ def QualType.sliceParams? : List QualType → Option TyList
   | q :: qs => match QualType.slice? q, QualType.sliceParams? qs with
     | some t, some ts => if t.fnSigOk && plainQuals q.quals then some (.cons t ts) else none
     | _, _ => none
+
+/-- The type of an element of an array of the slice, or of a pointer's
+target (aggregates PR C, arrays of arrays): a slice type, or an array,
+with the slice's qualifiers, of a positive, fixed number of such
+elements (`Ty.arr`; C17 6.7.6.2p3: `int a[2][3]` is an array of two
+arrays of three `int`s, to any depth). Not an array of structures or
+unions (`QualType.compObject?` has the one-dimensional ones), of
+unknown or variable length, or of length 0 (a GNU extension). The
+frontend keeps an array's qualifiers on its element type, so `const int
+[2][3]` is an array of arrays of `const int`. -/
+def QualType.elem? : QualType → Option Ty
+  | .mk (.array e (.fixed n)) q _ =>
+    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none
+  -- `QualType.slice?`, unfolded (so that the recursion is structural).
+  | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
 
 /-! ### The floats slice behind its flag
@@ -450,7 +490,8 @@ floating type, a later step. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
-the frontend refuses. -/
+this intake refuses (it has no slice type), though the pinned frontend
+elaborates them. -/
 def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .float) q _ => if plainQuals q then some .float else none
   | .mk (.float .double) q _ => if plainQuals q then some .double else none
@@ -460,13 +501,18 @@ def QualType.flt? : QualType → Option FloatKind
 `Target.x86_64_linux.floatLayout`, never recomputed). -/
 def fltAlign (k : FloatKind) : Nat := (Target.x86_64_linux.floatLayout k).align
 
-/-- The object types of the slice: a slice type, or a one-dimensional
-array of a positive, fixed number of elements of a slice type (the
-frontend keeps an array's qualifiers on its element type). The result is
-the element type and the number of elements (`1` for a scalar). -/
+/-- The object types of the slice: a slice type, or an array of a
+positive, fixed number of elements of a slice type or, since aggregates
+PR C, of such arrays, to any depth (`int a[2][3]`; the frontend keeps an
+array's qualifiers on its element type). The result is the scalar
+element type and the number of scalar elements, in all dimensions (`1`
+for a scalar; `(int, 6)` for `int [2][3]`, whose layout is that of
+`int [6]`: C17 6.2.5p20, the elements of each dimension contiguous).
+An array decays to a pointer to the type `QualType.elem?` gives of its
+element (`checkConv`: `int [2][3]` to `.ptr (.arr (.int .int) 3)`). -/
 def QualType.object? : QualType → Option (Ty × Nat)
   | .mk (.array e (.fixed n)) q _ =>
-    if sliceQuals q && n > 0 then (QualType.slice? e).map (·, n) else none
+    if sliceQuals q && n > 0 then (QualType.object? e).map (fun (t, m) => (t, n * m)) else none
   | t => (QualType.slice? t).map (·, 1)
 
 /-- The object types of the slice that are structures or unions (of the
@@ -601,7 +647,8 @@ def fnPtrTyMsg (what : String) (q : QualType) : String :=
 
 /-- For the messages of a type outside the slice that holds a pointer to
 a function, but none outside the slice (`CType.fnTyOut`): that the
-function type is not the reason (a qualifier, an array of arrays is). -/
+function type is not the reason (a qualifier, an array of unknown length
+is). -/
 def fnOkNote (q : QualType) : String :=
   if CType.fnPtrHeld q.ty then ", though its function type is the slice's" else ""
 
@@ -614,12 +661,13 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, const or not, not volatile, and float and double unqualified){fnOkNote q}"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified){fnOkNote q}"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, const or not, not volatile){fnOkNote q}"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile){fnOkNote q}"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
-type, a structure or union, or a one-dimensional array of either. -/
+type, a structure or union, a one-dimensional array of either, or an
+array of arrays of a scalar type (`QualType.object?`). -/
 def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
   match QualType.object? q, QualType.compObject? q with
   | some _, _ | _, some _ => ok
@@ -627,9 +675,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     if CType.fnTyOut q.ty then reject "slice.type" loc (fnPtrTyMsg what q) else
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them other than of float and double, const or not, not volatile, and float and double unqualified){fnOkNote q}"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified){fnOkNote q}"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not volatile){fnOkNote q}"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile){fnOkNote q}"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be
@@ -679,8 +727,7 @@ def intToIntConv (src dst : QualType) : Bool :=
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
 cast (`pointerToPointer`; `checkBackCast` refuses some of them,
-structure or union destinations outside its recognised forms,
-`checkCompCast` a structure or union of a stricter alignment, and
+structure or union destinations outside its recognised forms, and
 `checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, between two pointers to object types of the slice, and between two
@@ -991,11 +1038,16 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
   | .arrayDecay =>
-    -- The operand is a variable of array type (`checkExpr` checks it), and
-    -- the result a pointer to its element.
+    -- The operand is a designator of array type (`checkExpr` checks it),
+    -- and the result a pointer to its element: a slice type, or since
+    -- aggregates PR C an array of them (`QualType.elem?`: `int a[2][3]`
+    -- decays to `int (*)[3]`, C17 6.3.2.1p3).
     match QualType.object?  src, QualType.slice? dst with
-    | some (e, _), some (.ptr e') => if e == e' then ok else
-        reject "slice.conv" loc "an array-to-pointer decay to another type"
+    | some _, some (.ptr e') => match src with
+      | .mk (.array e (.fixed _)) _ _ => if QualType.elem? e == some e' then ok else
+          reject "slice.conv" loc "an array-to-pointer decay to another type"
+      | _ => reject "slice.conv" loc
+          s!"an array-to-pointer decay of '{QualType.show src}' is outside the slice"
     | _, some (.ptr (.comp c')) => match QualType.compObject? src with
       | some (c, _) => if c == c' then ok else
           reject "slice.conv" loc "an array-to-pointer decay to another type"
@@ -1618,7 +1670,9 @@ defined forms too; subobject provenance (ledger decision 52) widens it.
 
 A conversion between two pointer types of the slice whose source pointee
 is not `void` and whose destination pointee is an integer or pointer type
-of a larger `Ty.size` (`(unsigned *)b` for an `unsigned char *b`; a
+of a larger `Ty.size`, or an array of them (`Ty.arr`, since aggregates
+PR C: `(int (*)[3])cp`; `C.Conv.ptrToPtr` asks `C.ptrAlign`, the
+element's alignment) (`(unsigned *)b` for an `unsigned char *b`; a
 structure or union source counted 1, so `(int *)` of a `struct S { long
 x; } *` too) is not refused here (since #755 PR 2; #221's round 17
 refused it by that size comparison): `C.Conv.ptrToPtr` checks the
@@ -2020,13 +2074,14 @@ position, so `x` is evaluated once per element. GCC's documentation
 promises only that its side effects happen once; GCC can recompute a
 side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
-performs an initialiser's steps in the frontend's order (`Step.initStore`:
-the first pending step), each value evaluated at its store, so
-`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
-++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
-an order it permits for that list puts the increment between the two
-reads of `i`, giving the elements values the one evaluation of the
-written `i` cannot give them (found while writing PR #174). C17 itself
+makes an initialiser's writes in the frontend's order (`Step.initStore`:
+the first pending step) and evaluates its values in any order
+(`Step.initEarly`: C17 6.7.9p23 leaves them indeterminately sequenced;
+a value with the implicit conversion as if by assignment, `convAtWrite`, only as the head step),
+so `int a[3] = {[0 ... 1] = i, [2] = ++i}` with `int i` is treated as the expanded list `{i, i,
+++i}`: an execution evaluates the increment between the two reads of
+`i`, giving the elements values the one evaluation of the written `i`
+cannot give them (found while writing PR #174). C17 itself
 gives no order for the extension's two evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
 it reads no object and has no side effect (`Expr.readsNothing`, which
@@ -2223,16 +2278,18 @@ refuses those, and two values a position made up by the frontend, offset
 0, shares are refused there too). An
 integer-to-pointer conversion takes the provenance of what is exposed
 when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
-evaluations of the values indeterminately sequenced, while the semantics
-evaluates them in list order (`Step.initStore`). In
+evaluations of the values indeterminately sequenced. In
 `int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
 with private `static int a[2], b[2];` and `b` placed just after `a`, the
 first value is the integer of `&b[1]`: list order gives `v[0]` no
 provenance (`b` is not yet exposed), so a later `*v[0]` is undefined,
 and evaluating the second value first gives it `b`'s, so `*v[0]` reads
-`b[1]`: the semantics would lose a defined execution. Refused,
-conservatively (a read or a call counts as possibly exposing), in layout
-order too; a value an override drops is not retained, so it does not count. -/
+`b[1]`. The refusal dates from when the semantics took only list order,
+which lost that defined execution; the semantics now has both
+(`Step.initEarly`, issue #688), and the refusal stays, conservatively,
+until it is lifted (#768). A read or a call counts as
+possibly exposing, in layout order too; a value an override drops is not
+retained, so it does not count. -/
 def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   let vs := steps.filterMap fun | .store _ v => some v | _ => none
   match vs.find? (Expr.anyNode fun | .conv .intToPointer .. => true | _ => false) with
@@ -2242,7 +2299,9 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
-follows (`Step.initStore`: the first pending step). GCC 11 (`-O0`)
+follows for the writes (`Step.initStore`: the first pending step; the
+values' evaluations are in any order, `Step.initEarly`, a converted
+value only as the head step's). GCC 11 (`-O0`)
 can use another order: in `int a[2] = {[1] = (a[0] = 9, 2), [0] =
 1};` list order gives `a[0] == 1` and GCC 9, and in `struct P p = {.y =
 g(), .x = h()};` GCC calls `h` first. C17 6.7.9p19 fixes the order of
@@ -2282,7 +2341,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
   match intToPtrSiblingAt? steps.toList with
   | some pos => reject "slice.init-order" pos
-      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and such an initialiser is refused, conservatively"
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
@@ -3207,7 +3266,7 @@ def maxMemberOffset : Nat := 2 ^ 62
 
 /-- Why a structure or union is outside the slice (`compOk`). -/
 def compOkMsg : String :=
-  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or pointers to functions in an array of arrays or under a pointer to an array, or such a structure or union inside) is outside the slice"
+  "a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside) is outside the slice"
 
 /-- `t` with each pointer to a function type outside the slice it holds,
 through pointers and arrays (`CType.fnTyOut`), made a pointer to
@@ -3308,7 +3367,7 @@ is outside the slice (`compOk`). -/
 def compObjMsg (cs : Array Composite) (c : Nat) (what : String) (q : QualType) : String :=
   compWhy cs c
     s!"{what} has the type '{QualType.show q}' of a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c}"
-    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or pointers to functions in an array of arrays or under a pointer to an array, or such a structure or union inside)"
+    s!"{what} has the type '{QualType.show q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside)"
 
 /-- An object of type `q`, of alignment `align`: if it is a structure or
 union, or an array of them, the structure or union is of the slice
@@ -3340,71 +3399,30 @@ def checkPtrComp (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
     if compOk cs c then ok else
       reject "slice.type" loc (compWhy cs c
         s!"pointer arithmetic on a pointer to a structure or union with a member holding a pointer to a function type outside the slice{compFnWhy cs c} is outside the slice"
-        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or pointers to functions in an array of arrays or under a pointer to an array, or such a structure or union inside)")
+        "pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, or such a structure or union inside)")
   | _ => ok
 
-/-- The alignment the intake gives a pointer conversion's source pointee:
-the larger of its kept `Quals.align` and its object alignment with the
-unit's table (`C.objAlign`), which defaults to 1 for an incomplete
-structure or union, an array of unknown length, `void` and the types
-without one there (enumerated types, `long double` and the complex types
-the frontend alone lays out), before the maximum with `Quals.align`; the
-message reports that estimate, not their alignment (conservative: `checkCompCast` refuses
-more; other checks refuse such pointers too). -/
-def srcAlign (cs : Array Composite) (q : QualType) : Nat :=
-  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)
-
-/-- The tag a diagnostic names for a structure or union type, or an array
-of them (`struct S`, `union <anonymous>`), if `t` is one. -/
-def compTag? (cs : Array Composite) (t : CType) : Option String :=
-  (CType.heldComp? t).bind fun c => (cs[c]?).map fun e =>
-    (if e.isUnion then "union " else "struct ") ++ e.tag.getD "<anonymous>"
-
-/-- A pointer-to-pointer conversion to a pointer to a structure or union,
-or to an array of them, from a pointer to an object type other than
-`void` whose alignment as `srcAlign` estimates it is less than the
-structure's or union's (its table entry; an incomplete entry contributes
-1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72; until #755 PR 2 `checkBackCast` also refused pointers to integer or pointer types by a `Ty.size` comparison, a structure or union source counting 1). The
-check compares pointee type alignments only (the destination's
-`compAlign`, the source's `srcAlign`): it cannot show the value aligned
-for the stricter type, and `C.Conv.ptrToPtr` judges the value's
-alignment, so it refuses the conversion whatever the value. For a
-suitably aligned value (`(struct S *)(char *)sp` for an aligned `sp`),
-whose round trip C17 6.3.2.3p7 defines, the refusal is conservative
-(issue #361). A conversion
-from a source at least as aligned (`(struct base *)dp`), or from `void
-*`, which `C.Conv.ptrToPtr` checks for no alignment (`fromVoidPtr`),
-passes this check; it may still be refused by `checkBackCast` (`(union
-u *)&g.i`, `(struct S *)(void *)&x` for an `int x`: subobject
-provenance). The innermost element type is found by `CType.heldComp?`
-(`struct S`, `struct S [2][3]`). A function pointee has no object
-alignment (C17 6.2.8p1): such a conversion is refused elsewhere, not here. -/
-def checkCompCast (cs : Array Composite) (loc : SrcPos) (ty : QualType) : ExprNode → Result
-  | .conv .pointerToPointer e _ _ =>
-    match e.ty.ty, ty.ty with
-    | .pointer s, .pointer d =>
-      match CType.heldComp? d.ty with
-      | some c =>
-        let sa := srcAlign cs s
-        let da := (VerifiedCC.C.compAlign cs c).getD 1
-        let tags := match compTag? cs s.ty, compTag? cs d.ty with
-          | some a, some b => s!"; {a} to {b}"
-          | none, some b => s!"; to {b}"
-          | _, _ => ""
-        if s.ty != .void && !(s.ty matches .function _) && sa < da then
-          reject "slice.conv" loc
-            s!"a conversion from '{QualType.show e.ty}' to '{QualType.show ty}', from a pointer other than 'void *', to a structure or union of a stricter alignment ({sa} below {da}{tags}), is outside the slice (see Slice.checkCompCast; for an address known to be suitably aligned, converting through 'void *' clears this alignment refusal)"
-        else ok
-      | none => ok
-    | _, _ => ok
-  | _ => ok
+/- A conversion to a pointer to a structure or union of a stricter
+alignment than its source pointee's is not refused here (since #755 PR
+3; `Slice.checkCompCast`, decision 72, refused it whatever the value by
+comparing the pointee types' alignments): `C.Conv.ptrToPtr` checks the
+destination's alignment in every placement the memory permits. A value
+aligned in all of them converts and one misaligned in all of them is
+undefined, as in C17 (6.3.2.3p7); a value that some permitted placement
+misaligns has no step, where C17 defines the placements that align it
+(SemTestsR1 `direct_struct_unrevealed_ub`): less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue
+#433), a class already admitted through a checked conversion from a
+source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
+a member access checks only the member's alignment (`c17-4`), so that
+spelling is more defined. `checkBackCast`'s recognised forms still
+apply to such a destination (subobject provenance). -/
 
 mutual
-/-- The member accesses of an expression (`checkMember`), and its
-conversions to pointers to structures and unions (`checkCompCast`). -/
+/-- The composite-layout checks of an expression: its member accesses
+(`checkMember`) and its pointer arithmetic on structures and unions
+(`checkPtrComp`). -/
 def compExpr (cs : Array Composite) : Expr → Result
-  | .mk node ty _ loc => compNode cs loc node ++ checkCompCast cs loc ty node
+  | .mk node _ _ loc => compNode cs loc node
 
 def compNode (cs : Array Composite) (loc : SrcPos) : ExprNode → Result
   | .member e c i => checkMember cs loc c i ++ compExpr cs e
@@ -3444,10 +3462,12 @@ def initFits (cs : Array Composite) (ty : QualType) (off : Nat) (sty : QualType)
 
 /-- The path `path` into an object of type `ty` meets an array of arrays
 (the object, or a subobject on the way or at its end): the semantics has
-them (`C.subobject`, `C.objSize` at any depth), the compiler does not
-yet, so the intake refuses every initialisation step that reaches one
-(a member `int m[2][3]` of a structure, say: docs/C-SEMANTICS.md, *Arrays
-of arrays*). -/
+them (`C.subobject`, `C.objSize` at any depth), and since aggregates PR
+C the intake admits objects of such types (`QualType.object?`), but it
+still refuses every initialisation step that reaches one (an automatic
+`int a[2][3] = {{1}}`, or a member `int m[2][3]` of a structure:
+docs/C-SEMANTICS.md, *Arrays of arrays*), a restriction of the intake
+kept from before, which `Typed.initStep` does not need. -/
 def rowsOnPath (cs : Array Composite) : QualType → List SubobjectStep → Bool
   | .mk (.array (.mk (.array ..) _ _) _) _ _, _ => true
   | _, [] => false
@@ -3592,25 +3612,71 @@ def stmtListInits : List Stmt → List String
 end
 
 /-- An automatic object of a structure or union type, or of an array of
-them, is initialised at its declaration: an initialised structure or
-union is zeroed first (`C.Step.initS`), the choice this semantics makes
-for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
-bytes beyond its member stored), which a character-typed lvalue or a
-union's other members can read. An object never initialised would leave
-them indeterminate in this semantics: a character read of such a byte
-picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
-`register`-like object, whose character member read loads `.undef`
-(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
-other member, a `_Bool`) gives an indeterminate value whose use is
-undefined, where C has unspecified values (an explicit restriction of
-the step). Member
-stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
-the padding stays defined. -/
-def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
+them, declared without an initialiser (`.init x #[]`). Reaching the
+declaration either zeroes it (`C.Step.initAgg`, which the compiler
+takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
+6.7.9p10). On the second path, its bytes hold `.undef` until a store
+writes them or a scalar character lvalue load picks them
+(`C.Mem.LoadChar.pick` installs the byte it picks; a member of a
+structure value, `C.Red.memberVal`, and a bit-field read take no pick).
+While a byte still holds `.undef`:
+* a scalar character lvalue load of it picks an unspecified one, as C17 has it (a
+  member never stored: 6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5; padding
+  after a store: 6.2.6.1p6), except in a `register`-like object (`C.regLikeIn`, of the
+  enclosing object's block), whose character member read loads
+  `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
+  here;
+* a union's other member reads the bytes beyond the member stored that
+  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
+  unspecified; bytes an earlier store wrote keep their values): a
+  multi-byte integer access (`C.Chunk.int n s` with `n > 1`; an
+  enumerated type has no load rule, `C.chunkOf`) or a pointer access
+  decodes them to `mixed`, a
+  one-byte `_Bool` one to `undef` (a character one picks,
+  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+  (`deepAll`), is refused here, and so is one for which the table lacks
+  a by-value entry (`deepAll` fails too; completeness is
+  `checkCompObj`'s);
+* a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
+  a character, `_Bool` or enumerated type) of a member any of whose
+  bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
+  (arithmetic, a comparison, a branch, passing or returning it) is
+  undefined where C17 gives an unspecified value (a copy into an object of
+  the same type that is not volatile, or a discard, is not): docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  for members as for scalars; an object pointer member's read gives
+  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  using an indeterminate value (*Not yet kept out*, *Using an
+  indeterminate value*), as for a pointer scalar.
+Stores to ordinary scalar members write only their member's bytes
+(`C.Mem.Store`; a bit-field store, `C.Mem.BFWrite`, has its own rule). An object
+initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
+is determinate after that zeroing. It can read as indeterminate again
+through a byte copy of a pointer's fragment into it, once the pointee
+dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
+from one of the list's own expressions, or a scalar store of an
+indeterminate value through a character view) brings them back
+(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+(`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
+bytes outside padding are the value's, and its padding bytes are chosen
+concrete bytes, which may differ from the value's (`C.PadStore`, C17
+6.2.6.1p6, 6.7.9p13). Padding is the enclosing object's (`C.PadAt`): a
+nested member's padding byte is padding only if every member covering
+it, at each level, covers it as padding (in a union, a byte that is
+padding in one member but another member's value byte is copied from
+the value). -/
+def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
+    (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
-  | some _ => if inits.contains v.name then ok else
-      reject "slice.init" v.loc
-        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+  | some c => if inits.contains v.name then ok else
+      let nm := if v.source.isEmpty then v.name else v.source
+      if !deepAll cs (fun d => !d.isUnion) c then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a union, or a structure or array that holds one (or whose layout is not known to hold none), without an initialiser; such an object needs an initialiser in this step"
+      else if C.regLikeIn fb v then
+        reject "slice.init" v.loc
+          s!"'{nm}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes, that it never assigns to and that has no alignment specifier (the intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step"
+      else ok
   | none => ok
 
 /-- The structures and unions of a function definition: its objects'
@@ -3623,7 +3689,7 @@ def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := fal
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
-    b.locals.foldl (fun acc v => acc ++ checkCompInit inits f.name v) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
     compStmt cs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names

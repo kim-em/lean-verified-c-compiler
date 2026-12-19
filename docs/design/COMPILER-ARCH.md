@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8, with its limits) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -146,7 +146,10 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   checks between the passes are fixed too: `progExtra`'s slot alignment
   (positive and dividing 16) is x86-64's frame's, and `compileWith B`
   checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
-  so a backend could not receive a unit it refuses. What `Backend`
+  so a backend could not receive a unit it refuses, and the flat layout
+  bounds the stack's top by the source's address bound
+  (`FlatLayout.WF.top`, `C.Mem.addrBound`), which excludes, for example,
+  an AArch64 stack above `2^47`. What `Backend`
   supplies today is its selection premise, the selection, the emission
   and the artifact below `Cfg`; a second target needs the intake's
   target check, the lowering's target and that check made parameters
@@ -174,8 +177,12 @@ Restricted by construction (PLAN.md, *Typed intermediate languages*):
 an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer
 operations exist only as instructions, so the memory model sees each;
 `Mx` has no flags, no pointer operations and no physical registers; an
-oversized displacement or immediate is representable and has a general
-lowering, so no bound on it is a premise. Not structural, and so stated:
+oversized frame offset or immediate is representable and has a general
+lowering, so no bound on it is a premise (a symbolic operand is not a
+frame offset: a `call` or RIP-relative `lea` of `label + k` keeps a
+fixed 32-bit field, which GNU `as` can refuse where it resolves the
+displacement itself, as for a local label in the same section, and
+which is the linker's where it emits a relocation; docs/TRUST.md). Not structural, and so stated:
 `Cfg.Ok` (see its definition, `IR/Cfg/Check.lean`; milestone 7 adds
 `Cfg.Ssa`), selection's additional `ShapeExtra` (section 3.4), `Mx.Ok`
 likewise, `FlatLayout.WF`, `Assignment.Valid`. The pipeline checks some
@@ -319,8 +326,10 @@ the target of its simulation).
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
   prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).
-  Frame sizes and displacements have a general lowering, and symbol
-  distances are premises on the link.
+  Frame sizes and frame-offset displacements have a general lowering;
+  a symbolic displacement keeps a fixed 32-bit field, whose range is
+  the assembler's where it resolves the displacement (section 2) and
+  otherwise a premise on the link (symbol distances).
 
 ### 3.2 Linearisation (lane B): `linearise : Lc.Unit → Cfg.Unit`
 
@@ -541,7 +550,7 @@ the target of its simulation).
   operations as integer ones, slot addresses as `lea` of `Base.slot`,
   symbol addresses as `lea` of `Base.sym`, `alloc`/`free` as nothing,
   calls as `Mx.call`. Total by exhaustive matching (every signature has
-  a case, a placeholder for a refused one); milestone 7 turned the
+  a case); milestone 7 turned the
   expression and straight-line instruction tiles into the baseline
   rules of the rule DSL, each carrying `RuleSound`. Branches, the other
   terminators, calls and `alloc`/`free` are instead fixed lowerings
@@ -558,11 +567,11 @@ the target of its simulation).
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692).
   The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating types a node records to `funcFltFree`, the
-  executable check the pipeline runs before selection
-  (`checkLinearised`, through `ShapeExtra.check` and
-  `FuncExtra.check`; `FuncExtra.fltFree` is its proof field), which S3
-  of #692 lifts.
+  and the floating parameter or result types in a call's signature to
+  `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
+  (`Proof.Lower.IOk`) until #692's S3b. The check before selection
+  (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
+  S3a.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -586,9 +595,9 @@ the target of its simulation).
   Calls and returns at a floating type are fixed signatures: a floating
   argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
   result class), and a return's class is the function's result type's.
-  The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
-  too: a call with a floating argument or result (`callArgsOk`), and a
+  Until S3a of #692 the pipeline refused all of them before selection
+  (`FuncExtra.fltFree`); `Select.correct` covers them since. Until S2b2b,
+  emission refused them too: a call with a floating argument or result (`callArgsOk`), and a
   function whose own signature has a floating parameter or result
   (`unitChecks`' signature check). S2b2b passes floating arguments in
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
@@ -627,8 +636,8 @@ the target of its simulation).
   `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
   from both (`Shape.of_ok`, below). See `ShapeExtra` and `FuncExtra`
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
-  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
-  and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
+  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms` and
+  `params`). The selected entry block zeroes the
   registers of the temporaries live at the entry (the flat semantics
   starts every temporary at zero, `Mx` registers hold anything) before
   storing the arguments; the relation covers only the function's
@@ -647,8 +656,13 @@ the target of its simulation).
   milestone 7, `place` on the allocated unit's colours: the heaviest in
   the allocatable callee-saved registers, saved by the prologue and
   restored by each return, the rest in spill slots): the frame
-  (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  (`Frame.ofFunc`, the backend's layout: slots at their offsets, spill
+  slots, the return address at `B - 8`, `B` being the caller's `rsp` at
+  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`;
+  emission builds only unprotected frames today, and milestone 11's P2b1
+  wires protection into it), the stack protector's canary at `[B - 16, B - 8)`, above
+  every slot; `frameOf`, the flat semantics' view of its size and slot
+  offsets, projects the unprotected frame; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
   is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each
@@ -743,9 +757,9 @@ the fixtures compile from their `.c` sources.
 as definitions (`TotalStatement`, `RefinesStatement`,
 `NoStuckStatement`, `SafeStatement`), proved from the lanes' lemmas: `Chain`
 (`Main/Compose.lean`) for refinement, no-stuck and safety (for any
-schedule whose passes meet the contract); for totality (proved only for
-a schedule where `middleAt_eq` holds: docs/design/OPT.md, section 2.4,
-issue #770), `total_of_passes` (`Main/Compose.lean`) with the link
+schedule whose passes meet the contract); for totality (proved
+for any schedule whose passes meet the contract and x86-64's
+`Opt.X64Keeps`: docs/design/OPT.md, section 2.4), `total_of_passes` (`Main/Compose.lean`) with the link
 conjunct from `Links.total_of_compiles`, combined in `Main/Total.lean`
 (`Main.total_intake`), and the `WellTyped` instance in
 `Main/Theorems.lean`; the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
@@ -815,9 +829,9 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).** (Proved only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
-2.4, issue #770.) `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+**Theorem 1 (totality).** (Proved for any schedule whose passes meet
+the contract and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section
+2.4.) `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
 in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
 `Main.srcOf T units` the C program of their sources at the C-level
 target `T` (not the `srcOf` of plain programs above):
@@ -901,7 +915,7 @@ and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** (Proved, as Theorem 2, for
 any schedule whose passes meet the contract: docs/design/OPT.md,
-sections 2.1 and 2.4, issue #770 for the difference with totality.)
+sections 2.1 and 2.4.)
 Under the premises of
 Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 `NoStuckStatement` takes `Main.Intake` of each unit, which adds `Typed`
@@ -986,11 +1000,12 @@ the first a `RefinesBy` up to the ABI event relation (`Abi.EvMatch`,
 initial states, chained by `Sem.Refines.trans` and composed with the
 first. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does; it and Theorem 2 are proved for any schedule
-whose passes meet the contract. Totality's proof (for the units `middle`
-gives, through `Main.middleAt_totality`, so only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section 2.4,
-issue #770) chains `Lower.total`, `Linearise.ok`
-(with `Ssa.ssa_ok`, and `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` for
+whose passes meet the contract. Totality's proof (for the units after
+the passes, `middleAt`, so for any schedule whose passes meet the
+contract and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section 2.4)
+chains `Lower.total`, `Linearise.ok`
+(with `Ssa.ssa_ok` and `Opt.run_pre`, and `Ssa.ssa_shapeExtra`,
+`Ssa.ssa_progExtra` and `Opt.middleAt_x64` for
 the checks after the middle end), `Select.ok` and `Emit.total` (of the allocated, destructed unit:
 allocation and destruction keep `Mx.Ok`, the names and emission's checks
 against given sections, `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`
@@ -1057,8 +1072,8 @@ first PR and agreed with lane G before its proof starts.
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
-  operations, calls and returns, and the pipeline's
-  check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
+  operations, calls and returns, proved since #692's S3a; the intake
+  admits them at S3b), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
@@ -1316,8 +1331,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   NoStuckStatement` (with `C.progress_units`) and `compile_safe :
   SafeStatement` with no obligation left as a hypothesis, from
   `Chain.ofPieces`, for any schedule whose passes meet the contract
-  (docs/design/OPT.md, section 2.1; totality's proof, unlike these, uses
-  `middleAt_eq`: section 2.4 there, issue #770). They are
+  (docs/design/OPT.md, section 2.1; totality too, with x86-64's
+  `Opt.X64Keeps`: section 2.4 there). They are
   listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
   their statements stay tracked through `scripts/main-statements.txt`
   (docs/design/HYGIENE.md).
@@ -1430,9 +1445,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     unused or uncalled seven-parameter prototype does not falsify
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    function and declaration to 22 parameters (six until stack
-    parameters, #755); both are premises of `Emit.total'`,
+    (at most six arguments per call then; since stack arguments and
+    S2b2b of #692, 22 INTEGER ones and eight SSE ones, counted apart,
+    each SSE one 32 or 64 bits), and `unitChecks` also bounds every
+    function and declaration to 22 INTEGER and eight SSE parameters
+    (`regsFit`; six INTEGER ones until stack parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).
@@ -1481,9 +1498,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `total_of_passes` takes it as `names_ok`.
   - **Totality is proved** (lane T): `Main.compile_total :
     TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
-    hypothesis, standard axioms only, for a schedule where `middleAt_eq`
-    holds (today's empty one; docs/design/OPT.md, section 2.4, issue
-    #770). Its domain is `Intake p ∧
+    hypothesis, standard axioms only, for any schedule whose passes meet
+    the contract and x86-64's `Opt.X64Keeps` (docs/design/OPT.md,
+    section 2.4). Its domain is `Intake p ∧
     Bounds p ∧ Names p`, with `Opts.TagOk` of each unit's options
     (`VerifiedCCSpec/Correctness.lean`, trusted;
     docs/C-SEMANTICS.md, *Implementation limits of totality*). The

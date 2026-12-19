@@ -9,7 +9,7 @@
  * A former bounds demo: the conversion of a byte pointer back to a
  * pointer to the word it points to (C17 6.3.2.3p7), which the intake's
  * size check refused until #755 PR 2 (Slice.checkBackCast); records.c
- * replaces it. It prints with putchar.
+ * replaced it, until #755 PR 3. It prints with putchar.
  */
 #include <stdio.h>
 

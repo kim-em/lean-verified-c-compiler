@@ -25,10 +25,10 @@ middle end with the passes (`middleAt`, through the headers it keeps:
   its parameters' types and `sigOf?` of its type (`func_inv`); every
   declaration a used declaration, with `sigOf?` of its type
   (`unit_decls`);
-* **linearisation, selection and register allocation** keep the
-  globals, the declarations and the functions' names, signatures and
-  parameters' widths (`select_linearise`, `unit_select_linearise`:
-  definitional);
+* **the middle end, the passes, selection and register allocation** keep
+  the globals, the declarations and the functions' names, signatures and
+  parameters' widths (`select_middleAt`, `unit_select_middleAt`,
+  `selFunc_post`, `funcA_post`: through the headers the passes keep);
 * **the types of the slice**: `styOf?` and `C.abiWidth` agree
   (`abiWidth_of_styOf`, `mapM_abiWidth`).
 
@@ -195,42 +195,7 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
   · simp only [hc, Bool.false_eq_true, ite_false] at hfd
     cases hfd
 
-/-! ### Linearisation and selection -/
-
-/-- The selected linearisation of a unit, for any optional rules `opt`:
-its globals and declarations, and the selection of the linearisation of
-each of its functions. -/
-theorem select_linearise {opt : List Rules.Rule} (U : Lc.Unit) :
-    (selectWith opt (middle U)).globals = U.globals ∧ (selectWith opt (middle U)).decls = U.decls ∧
-      (selectWith opt (middle U)).funcs = U.funcs.map fun f => Select.selFunc opt (middleFunc f) := by
-  refine ⟨rfl, rfl, ?_⟩
-  simp [selectWith, middle_eq, List.map_map, Function.comp_def]
-
-theorem selFunc_lin {opt : List Rules.Rule} (f : Lc.Func) :
-    (Select.selFunc opt (middleFunc f)).name = f.name ∧ (Select.selFunc opt (middleFunc f)).sig = f.sig ∧
-      (Select.selFunc opt (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
-  ⟨rfl, rfl, rfl⟩
-
-/-- The allocated selection of a unit's linearisation, for any optional
-rules `opt`: its globals and declarations, and the allocation of the
-selection of the linearisation of each of its functions (`prepare`:
-allocation renames registers and destruction turns block parameters into
-moves, neither touches names or signatures). -/
-theorem unit_select_linearise {opt : List Rules.Rule} (U : Lc.Unit) :
-    (prepare (selectWith opt (middle U))).globals = U.globals ∧
-      (prepare (selectWith opt (middle U))).decls = U.decls ∧
-      (prepare (selectWith opt (middle U))).funcs =
-        U.funcs.map fun f => prepareFunc (Select.selFunc opt (middleFunc f)) := by
-  refine ⟨rfl, rfl, ?_⟩
-  simp [prepare, selectWith, middle_eq, List.map_map, Function.comp_def]
-
-theorem funcA_lin {opt : List Rules.Rule} (f : Lc.Func) :
-    (prepareFunc (Select.selFunc opt (middleFunc f))).name = f.name ∧
-      (prepareFunc (Select.selFunc opt (middleFunc f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc opt (middleFunc f))).params.map (·.1) =
-        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
-  refine ⟨rfl, rfl, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_lin (opt := opt) f).2.2, List.map_map]; rfl
+/-! ### The middle end, the passes and selection -/
 
 /-- The selected middle-end output of a unit after the passes at options
 `o`, for any optional rules `opt`: its globals and declarations, and the
@@ -245,7 +210,12 @@ theorem selFunc_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Fu
       (Select.selFunc opt (postFunc o U f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) := by
   simp [Select.selFunc]
 
-/-- As `unit_select_linearise`, after the passes at options `o`. -/
+/-- The allocated selection of a unit's middle-end output after the
+passes at options `o`, for any optional rules `opt`: its globals and
+declarations, and the allocation of the selection of each of its
+functions after the passes (`prepare`: allocation renames registers and
+destruction turns block parameters into moves, neither touches names or
+signatures). -/
 theorem unit_select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
     (prepare (selectWith opt (middleAt o U))).globals = U.globals ∧
       (prepare (selectWith opt (middleAt o U))).decls = U.decls ∧
@@ -342,6 +312,7 @@ def stySl : Frontend.Slice.Ty → Sty
   | .comp _ => .ptr
   | .void => .ptr
   | .fn _ _ => .ptr
+  | .arr _ _ => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

@@ -508,7 +508,7 @@ theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
     rcases ptr_slice ht with ⟨_, _, _, h1, -⟩ | ⟨_, _, h1, -⟩ | ⟨_, h1, -⟩ | ⟨_, _, _, r, ps, -, h1⟩
     · cases h1
     · cases h1
-    · simp [Slice.QualType.slice?, Slice.CType.slice?] at h1
+    · simp [Slice.QualType.elem?, Slice.CType.slice?] at h1
     · cases h1; exact hnf r ps rfl
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the

@@ -81,9 +81,9 @@ private def initialised : String :=
 
 -- A GNU range initialiser with a side effect goes through a `__range.N`
 -- temporary of the enclosing block (an `int` local, assigned by the first
--- store and read by the others). The semantics may perform the stores in
--- any order, so a read could precede the assignment: outside the slice
--- (Codex review of PR 15, round 1).
+-- store and read by the others). The semantics evaluates no value early
+-- while the assignment is pending (`RangeTemp`), so no read precedes it;
+-- the temporary is still outside the slice (Codex review of PR 15, round 1).
 private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] = g()}; return a[0]; }"
 -- Refused for the temporary, and for the replicated read of it
 -- (`checkReplicated`).
@@ -2654,7 +2654,8 @@ private def sPtrQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} n
 
 /-- A pointer to a prototyped, non-variadic function of the slice's
 parameters and result is a slice type (`Ty.fn`), also one taking or
-returning a pointer to such a function (fn-ptr F3b-i); a variadic, an
+returning a pointer to such a function (fn-ptr F3b-i) or a pointer to an
+array of `int` or of such pointers (`Ty.arr`); a variadic, an
 unprototyped one, one taking a pointer to a structure (fn-ptr F3b-ii's)
 and one with a qualified parameter (`Slice.plainQuals`: the frontend
 removes those, C17 6.7.6.3p15) are not. -/
@@ -2668,7 +2669,11 @@ theorem fnptr_slice_types :
         some (.ptr (.fn (.ptr (.fn (.int .int) .nil)) .nil)) ∧
       QualType.slice? (fnPtrQ (fnTy [sPtrQ])) = none ∧
       QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [sPtrQ])])) = none ∧
-      QualType.slice? (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none := by
+      QualType.slice? (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array intQ (.fixed 3)) {} none)) {} none])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.int .int) 3)) .nil))) ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.pointer (.mk (.array (fnPtrQ (fnTy [intQ])) (.fixed 3)) {} none)) {} none])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.arr (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) 3)) .nil))) := by
   decide +kernel
 
 /-- A conversion between two pointers to functions of the slice is
@@ -2777,11 +2782,15 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
 -- The diagnostic check of a structure's other members keeps the shape of
 -- a member holding a pointer to a function type of the slice
--- (`CType.eraseFn`): a two-dimensional array of them is a second reason.
-#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+-- (`CType.eraseFn`): a pointer to an array of them of unknown length is a
+-- second reason; a two-dimensional array of them is none (`Ty.arr`).
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }"
   "a pointer to a function type outside the slice, a second blocker" == some true
-#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*(*u)[])(int); int n; }; int h(struct S *s) { return s->n; }"
   "with a member holding a pointer to a function type outside the slice" == some false
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+  "a second blocker" == some false
+#guard ids? "struct S { int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->u[1][0](s->n); }" == some []
 -- The address of a function-pointer member, and a call through it.
 #guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
 -- The null pointer constant compared with a function pointer or cast to
@@ -2842,10 +2851,9 @@ private def anyMsg? (src pat : String) : Option Bool :=
   "one of them a function type outside the slice (the target type: it points to a function type without a prototype" == some true
 #guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); F h(U u) { return (F)u; }"
   "(the source type: it points to a function type without a prototype" == some true
--- A pointer to an array of function pointers as a member is named, and an
--- array of them is said to hold one.
-#guard anyMsg? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }"
-  "or pointers to functions in an array of arrays or under a pointer to an array" == some true
+-- A pointer to an array of function pointers as a member is in the slice
+-- (`Ty.arr`), and an array of them is said to hold one.
+#guard ids? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }" == some []
 #guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }"
   "'array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
@@ -2859,7 +2867,8 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "struct S { int (*f)(); int n; }; struct S s;" "without a prototype" == some true
 -- A type holding a pointer to a function of the slice, refused for
 -- another reason, says its function type is the slice's.
-#guard anyMsg? "int (*p[2][2])(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
+#guard anyMsg? "int (*(*p)[])(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
+#guard ids? "int (*p[2][2])(int); int h(void) { return p[1][0](1); }" == some []
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "though its function type is the slice's" == some true
 
 /-- The messages of `check`, or `none` if elaboration failed. -/

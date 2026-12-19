@@ -9,7 +9,9 @@ theorems (PLAN.md, *The correctness theorems*, *Finite stack*). The main
 theorems are milestone 3's, stated in `VerifiedCCSpec/Correctness.lean`
 and proved in `Main/Theorems.lean` for the compiler `Compile.compileObj`
 (`compile_refines`, `compile_no_stuck`, `compile_safe`, `compile_total`,
-`compile_total_wt`; `scripts/main-proved.txt`). `TotalStatement` is the
+`compile_total_wt`; `scripts/main-proved.txt`). The hardening guarantees
+are milestone 11's, stated in `VerifiedCCSpec/Hardening.lean` and proved
+in `Main/Hardening.lean` (`compile_stackFrontier`, section 5). `TotalStatement` is the
 totality schema, a property of a compiler over an acceptance predicate
 `Accepted`, not a claim for every `Accepted` (`fun _ => True` would take
 in the units outside the slice the compiler refuses): it is listed in
@@ -34,13 +36,14 @@ statement mentions lives in the library `VerifiedCCSpec`
 and language, `Spike/Mem.lean` and `Spike/Lang.lean`, which the C memory
 and the target's events still use), the x86-64 target model
 (`Target/X64/`: `Kraken.lean`, `Machine.lean`, `Link.lean`, `Open.lean`,
-the first target instance, over the target-neutral lifting
-`Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
+`StackFrontier.lean`, the first target instance, over the target-neutral
+lifting `Target/Lift.lean` and its Kraken import `Target/Kraken.lean`), the intake's acceptance
 predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 `Scoped`), the object interface (`Target/X64/Obj.lean`: `Object`,
 `ObjSection`, `Object.component`, and `Object.Models`, which relates an
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
-`CompileError`) and the statements (`Correctness.lean`). The library
+`CompileError`) and the statements (`Correctness.lean`, and
+`Hardening.lean` for the hardening guarantees). The library
 imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
@@ -452,10 +455,14 @@ would fit:
   6.5.2.2 and 7.16.1.1 define, is outside the domain (no rule,
   `C.VaCallOut`); calls to foreign functions (`CallStep.external`) do
   not ask it; and `C.fltFmt` gives AArch64's binary128 `long double`
-  no format, so `C.scalarSize` none, and a unit that uses a `long
-  double` object (only its address, say, which C17 6.5.3.2 allows)
-  fails the link premise (`C.Linked.WF.objTypes`), as x86-64 Linux's x87
-  one does. A statement instantiated at
+  no format, so `C.scalarSize` none, and a unit that defines a `long
+  double` global object, or declares and uses one (only its address,
+  say, which C17 6.5.3.2 allows), fails the link premise
+  (`C.Linked.WF.objTypes` and `defTypes`, which ask it of the linked
+  global objects only, a block-scope `static` included, which the
+  frontend makes a global), as x86-64 Linux's x87 one does; a `long
+  double` automatic local is outside the compiler's intake instead
+  (`Slice`, which refuses the type). A statement instantiated at
   `Target.aarch64_linux` is not a claim of AArch64 conformance of the
   source semantics;
 - the acceptance predicates: `Slice` (sizes from
@@ -480,9 +487,9 @@ well-formed initial memory (`Mem.WF`, implied by `InitRel`) the source
 semantics never gets stuck. Nothing new is trusted: the statement is about
 the same semantics.
 
-**Totality's domain.** (Totality is proved only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
-2.4, issue #770.) `TotalStatement compile Accepted`
+**Totality's domain.** (Totality is proved for any schedule whose
+passes meet the contract and x86-64's `Opt.X64Keeps`:
+docs/design/OPT.md, section 2.4.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
 unit satisfying `Accepted`, under options satisfying `Opts.TagOk`, and
 that the objects of linked such units link (*Totality's link conjunct*,
@@ -743,9 +750,9 @@ correctness proofs read `DefCovered` from `InSlice`. Mutants
 PR 21's fourth review). `TotalWTStatement compile := TotalStatement compile (fun p =>
 WellTyped x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p)` states it
 for the pinned frontend's judgement (`LeanCFrontend.Check.WellTyped`), and
-`Main.compile_total_wt` proves it (issue #28; as all of totality, only
-for a schedule where `middleAt_eq` holds, docs/design/OPT.md, section
-2.4, issue #770): it follows from
+`Main.compile_total_wt` proves it (issue #28; as all of totality, for
+any schedule whose passes meet the contract and `Opt.X64Keeps`,
+docs/design/OPT.md, section 2.4): it follows from
 `TotalIntakeStatement` with `WellTyped ∧ InSlice → Typed ∧ Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, below), which needs
 neither `Bounds` nor `Names`. The one conjunct of `Typed` the judgement
@@ -1003,14 +1010,17 @@ are written to be read.
     `rsp`, with or without an index, is a stack access when the address
     Kraken computes for it is `rsp + disp` at the 64-bit address size,
     so neither the index nor the truncation moves it; the base must still
-    be `rsp`. Since the eighteenth review `btc [m], r`, which accesses
-    the word holding bit `r` counted from `m`, has its operand `m` and a
+    be `rsp`. Since the eighteenth review a bit test with a register
+    bit index (`bt`, `bts`, `btr` or `btc [m], r`), which accesses the
+    word holding bit `r` counted from `m`, has its operand `m` and a
     word offset (`Operation.offsetReg` `:578`, `Operation.wordOffset`
     `:589`, read off Kraken's `wordOff` and `effAddr` in
     `Operation.interp`): it is a stack access when the operand's address
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
-    `rcx = 64` is not; Kraken has no other bit-test operation.
+    `rcx = 64` is not, and likewise for `bt`, `bts` and `btr`; a bit
+    test with an immediate bit index has word offset 0
+    (`Operation.offsetReg` is `none` for it).
 - **The memory invariant `C.MInv`** (`VerifiedCCSpec/C/MInv.lean`;
   moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
   is below `next`, live blocks have not died, and some placement is
@@ -1505,15 +1515,23 @@ assumes of the other code in the process:
   produces it, `openLTS_abiEvents`). The guarantee is about our
   instructions' accesses on the matched part of the trace: the
   environment's operations (an `EnvOp.read` of a volatile range, say)
-  are matched with its events by `AbiMatch`, not by `AccsMatch`. **Known restriction: the ranges are addresses, not
-  objects** (the coordinator's ruling Q1:a during PR C2's planning).
-  `Main.ImageMem` pins only the revealed blocks to their link addresses,
-  so the source may place an unshared `static volatile` object at
-  another such object's linked address, and a target accessing the
-  wrong object still matches. Until #29 pins every symbol's block to its
-  link address, the guarantee for an unshared static volatile object is
-  per address, not per object. The slice refuses `volatile`, so no
-  compiled unit has one yet.
+  are matched with its events by `AbiMatch`, not by `AccsMatch`. The
+  ranges are addresses, and since #29 (ledger decision 49:d) they are
+  the objects' too: `ImageStart`'s memory pins the block of every
+  static object whose label the link places, revealed or not, to that
+  address (`Main.pin`, `Main.pins`), so the source cannot place an
+  unshared `static volatile` object at another such object's linked
+  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
+  declaration completes) the range is its symbol's extent
+  (`volRangesOf`, `volsFit`), which need not be its block's size (the
+  environment's choice, `C.InitBlock.objEnv`): the per-object
+  guarantee covers the bytes of the range inside the pinned block, and
+  the bytes of the range past it are matched by address only (the
+  source may place another object there).
+  (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
+  guarantee for an unshared static volatile object was per address, not
+  per object: the coordinator's ruling Q1:a during PR C2's planning.)
+  The slice refuses `volatile`, so no compiled unit has one yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -1608,10 +1626,27 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare and no unit defines is defined by a foreign object symbol at
+  declare with a size and use (`F.objs`: a symbol no unit uses is not
+  listed, and a used one contributes every unit's sized declaration of
+  it, used there or not, so `declsFit` checks each one's alignment) and
+  no unit defines is defined by a
+  foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the other declared objects; every
+  non-`.text` piece, disjoint from the declared extents of the other
+  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
+  only by `volsFit`, below, when volatile ranges are selected); an object
+  our units declare and use only as an array of unknown length (`extern
+  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
+  by `declsFit` and `objsFit` only for an address that is a multiple of
+  its declarations' alignment (`declsFit` (d)), so its block's size
+  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
+  volatile ranges are selected, `volsFit`, below, also checks such a
+  symbol's extent (nonzero, a multiple of its element's size where the
+  element is a scalar, else of 1, and apart
+  from the selected volatile ranges of other labels, whether or not the object is
+  volatile; for one with a volatile part that extent is its volatile
+  range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
@@ -2417,7 +2452,8 @@ prototype of its name in `protos` is declared
 numbers of INTEGER and SSE arguments of its fixed parameters, those the prototype specifies (all of
 them, unless it is variadic, `printf`), and its result's class
 (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
-review; it stays until PR C3 removes the arity-dependent checks). The
+review; PR C3, which removes the link model's arity gates, does not
+remove it, docs/design/ABI-MATCH.md, section 10). The
 link model's arity of a foreign function is its INTEGER count, which
 `LinkError.arity` bounds by six; the check refuses a contract with more
 than eight SSE arguments (`sseProblems`; not part of `checkFile_nil`,
@@ -2744,9 +2780,15 @@ executables*) passes the linked-image check when the reader
     rules give that address; PR 21's tenth review), and a `PT_PHDR`
     (from which glibc computes the load bias, 0 for `ET_EXEC`) to be that
     table at that address (PR 21's seventh review);
-  - gives `__dso_handle`, whose symbol records size 0, an extent: see
+  - (the checker's ELF reader, not glibc's loader, `Elf.File.rawSymbols`)
+    gives `__dso_handle`, whose symbol records size 0, an extent of 8
+    where it is a defined global or weak `.symtab` symbol whose 8 bytes
+    lie in an allocated section that is not thread-local: see
     `Elf.File.dsoHandleSize` (trusted, as the symbol table's other
-    extents are; #169's nineteenth review);
+    extents are; #169's nineteenth review). A shared object's local
+    `__dso_handle` of size 0 gets none: the reader keeps a local symbol
+    only of nonzero size (`Elf.File.localCandidate`), so it has no
+    model extent;
   - makes `PT_GNU_RELRO` read-only after relocation, from the page
     holding its start to the page holding its end, exclusive (glibc's
     `_dl_protect_relro` rounds both ends down, so a trailing partial page
@@ -3807,30 +3849,67 @@ relocations against `.text`. These unwind tables are
   stack for its frame, its probe faults, the behaviour is
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
-- **`-fstack-clash-protection`, a temporary exception (decision 62:b of
-  2026-12-17; PLAN.md, *Hardening options*, noted 2026-12-18).** Until
-  milestone 11 the driver accepts the flag, which `leanc` passes
-  (`v4.37.0` and `v4.38.0-rc1`, x86-64 Linux), and emits no stack probes
-  for it beyond those every compiled prologue already has
-  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md). Nothing above
-  depends on the flag. A compiled prologue grows its frame in steps of
-  at most `guardSize` (4096 bytes, `Backend/X64/Frame.lean`), each
-  probed. On a covered entry to a compiled prologue, with the prologue
-  placed and runnable, the memory in the modelled shape (`MemShape`,
-  `Proof/Emit/Correct.lean`), `%rsp` inside the modelled stack and the
-  guard unmapped and at least 4096 bytes wide (`GuardBig`,
-  `Proof/Emit/SimCallIn.lean`, and the well-formed executable,
-  `ExeGood`, `Proof/Emit/Exec.lean`, which `grow_fault` takes; a wider
-  modelled guard does not widen the compiler's steps), a frame that
-  does not fit faults in the guard (`grow_fault`,
-  `Proof/Emit/SimCallIn.lean`), so exhaustion stays a witnessed fault.
-  What waits is the flag's own guarantee for the allocations it covers
-  (PLAN.md, *Hardening options*: the probes provably never skip the
-  guard page the stack premise assumes), which milestone 11 gives,
-  ending the exception. Foreign code's frames, and Linux growing the main
-  thread's stack past the modelled mapping, are limits of the current
-  theorem's premises, not of the flag, which governs only the compiled
-  code's allocations.
+- **`-fstack-clash-protection`: the stack frontier (milestone 11, S1b2;
+  `compile_stackFrontier` ends the temporary exception of decision 62:b
+  of 2026-12-17; emission, unchanged, probes every frame it emits).**
+  The driver accepts the flag, which `leanc` passes (`v4.37.0` and
+  `v4.38.0-rc1`, x86-64 Linux), and records it
+  (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md); it changes no
+  code, as every compiled frame is probed whatever its setting: a
+  prologue grows its frame in steps of at most `guardSize` (4096 bytes,
+  `Backend/X64/Frame.lean`), each `sub rsp, k` followed at once by its
+  probe `cmp byte [rsp], 0`. The guarantee is a theorem about the
+  compiler: `Main.StackFrontierStatement` (`VerifiedCCSpec/Hardening.lean`),
+  proved as `compile_stackFrontier` (`Main/Hardening.lean`;
+  `scripts/main-proved.txt`). For every object `compileObj` produces,
+  every code section of it placed and runnable in an open image
+  (`Open.CodeAt`, `VerifiedCCSpec/Target/X64/StackFrontier.lean`: the
+  section's directives are the executable's at consecutive indices, the
+  executable ends at or below `2 ^ 47` (as `X64.Loaded.extent` asks), and
+  each instruction of the section has a positive size, may be fetched at
+  its address (`Fetch`), is in our code (`Open.OurCode`) and is not the
+  return address of `ctl`'s head when that is a pending call in's frame,
+  `Open.InnerRet`), whose guard is at least
+  `Open.guardMin` (4096) bytes wide (`Open.Boundary.guard`), and every
+  running state at an instruction of the section with the memory
+  canonical (`X64.Canonical`: the code and `top` at most `2 ^ 47`,
+  nothing mapped at or above it), the guard unmapped in that state's own
+  memory (the guard's width alone is not enough, and `X64.Loaded.guard`
+  is of the initial state) and `%rsp` in `[stackLo, top]`, the frontier
+  holds there (`Open.StackFrontier`): every step to a running state
+  leaves `%rsp` at or above `stackLo`, or in the guard at an address of
+  our code (the probe that follows the step) from which a step exists
+  and every step is the permitted guard fault (`Open.Step.guard`). A
+  step that faults is terminal and no `%rsp` is claimed for it; from
+  `%rsp = top` an `add` of a nonnegative immediate cannot wrap
+  (`top ≤ 2 ^ 47`). The domain is the static frames of today's slice:
+  emission has no dynamic allocation, so every frame `compileObj` emits
+  has the size `Frame.ofFunc` fixes when the function is compiled; the
+  dynamic allocations (variable-length arrays, `alloca`) are milestone
+  11's S2, with milestone 9's slice for them. The guarantee proved is
+  this state-local frontier: `Open.CodeAt` and the unmapped guard are
+  premises of the statement, not derived from linking (`LinkedFrom`,
+  `LinkLoaded`), and whether the states of an execution meet its
+  premises (`%rsp` in the stack, the guard still unmapped) is not part
+  of it. The whole-execution form, in which every reachable state of a
+  linked and loaded program keeps the frontier, is milestone 11's S2b,
+  with its reachability work. It makes no claim about an access below
+  the guard that does not move `%rsp` (under the main theorems'
+  premises the accesses of a related, defined source execution are
+  valid: an evaluated indirection through an invalid pointer is
+  undefined, C17 6.5.3.2p4, and `&*p` evaluates none, 6.5.3.2p3; a
+  prefix ending in undefined behaviour certifies no access). The proof is S1a's syntactic criterion
+  (`StackProbed`, `compileObj_stackProbed`, `Proof/Emit/StackClash.lean`),
+  S1b1's classifier against Kraken (`step_keeps` and how the criterion's
+  forms move `%rsp`, `Proof/Emit/RegWrites.lean`) and
+  `frontier_of_probed` (`Proof/Emit/StackFrontier.lean`). Besides, on a
+  covered entry to a compiled prologue whose frame does not fit, the
+  probes fault in the guard (`grow_fault`, `Proof/Emit/SimCallIn.lean`,
+  under the memory in the modelled shape, `MemShape`), so exhaustion
+  stays a witnessed fault under the main theorems. Foreign code's
+  frames, and Linux growing the main thread's stack past the modelled
+  mapping, are limits of the premises, not of the flag, which governs
+  only the compiled code's allocations.
 - **Stack-bound certificate.** None yet. The spike's theorem permits
   exhaustion at any depth.
 - **Address-space exhaustion, heap failure, alignment.** In the spike,

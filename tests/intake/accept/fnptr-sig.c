@@ -44,6 +44,12 @@ static void put(int v) {
 static int npick;
 static unop cpick(void) { npick = npick + 1; return dbl; }
 
+/* Arrays of arrays of function pointers and a pointer to a row of them
+   (in the slice with the arrays of arrays, Slice.Ty.arr), one as a
+   parameter. */
+static int (*grid[2][2])(int) = {{inc, dbl}, {dbl, inc}};
+static int rowcall(int (*(*row)[2])(int), int i, int x) { return (*row)[i](x); }
+
 int main(void) {
   struct ops l = { dbl, inc, { inc, dbl }, 1 };
   struct ops2 w = { { inc, inc, { inc, inc }, 0 }, inc };
@@ -77,5 +83,6 @@ int main(void) {
   put(u.f(4) + apply(u.f, 1));
   r = &*cpick();
   put((r == dbl) + 10 * npick);
+  put(grid[0][1](3) + grid[1][1](3) + rowcall(grid + 1, 0, 4) + rowcall(&grid[0], 0, 9));
   return 0;
 }
