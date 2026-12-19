@@ -20969,7 +20969,7 @@ MUTATIONS += [
          what="CImplementsFrom: the call need not re-establish the invariant",
          file=C_CALLSPEC,
          hunks=[("    CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top\n",
-                 "    CallInTotal L E spec stk m log fa args ops top ∧ True\n")],
+                 "    CallInTotal L E spec stk m log fa args ops lo top ∧ True\n")],
          test=(C_TESTS_CS, "h_cimpl_breaks_priv")),
     dict(id="cs-cimpl-callerstack-drop",
          what="CImplementsFrom: a waiting stack with an internal frame on top is not excluded",
