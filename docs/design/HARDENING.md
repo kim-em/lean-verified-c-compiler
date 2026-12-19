@@ -106,8 +106,12 @@ memory in the modelled shape, `%rsp` inside the modelled stack and the
 guard unmapped and at least 4096 bytes wide, a frame that does not fit
 faults in the guard by a stack access (docs/TRUST.md, *The finite
 stack*). There is no dynamic stack allocation yet: VLAs and `alloca` are
-milestone 9. A VLA reaches the intake and is refused there
-(`slice.vla`); glibc's `alloca` macro expands to `__builtin_alloca`,
+milestone 9. In ordinary compilation a VLA is refused before the
+intake: the driver's frontend profile (`Driver.frontendProfile`, which
+also defines `__STDC_NO_VLA__`, C17 6.10.8.3p1) makes the frontend refuse
+it while elaborating the bound (`int f(int n) { int a[n]; return sizeof
+a; }` is refused there); the intake's `slice.vla` refuses VLA nodes in an
+AST a caller supplies; glibc's `alloca` macro expands to `__builtin_alloca`,
 which the frontend refuses in elaboration (`unsupported.builtin`) before
 the intake (whose `slice.builtin` refusal applies only when an embedder
 supplies the declaration), so milestone 9's handoff includes the
@@ -254,7 +258,9 @@ classification are of logical names only). Not covered: objects of
 ordinary (non-frozen) sources across roots, archives, checked
 executables, and compiles under the translation-time macros. The unit tag,
 which is part of the emitted labels and section anchors, is the stem
-and a hash of the source's canonical path (`CUnit.tagOf`), so one source
+and a hash of the source's canonical path (`CUnit.tagOf` gives the base,
+which `uniqueTag` suffixes to tell apart a source given twice, or a
+collision, within one invocation), so one source
 copied to two directories compiles to different assembly; the unit note
 also records the source's path, canonical path and working directory
 (the sentinel `/` for an absolute source with no relative operands
@@ -266,7 +272,12 @@ replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
 preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
 is the modification time, in local time, of the file that contains the
 expansion (`timestampOf`; an included header's own time when the header
-expands it), which the frontend's host records. A frozen package's
+expands it). Ordinary compilation does not record that value: the
+driver builds the preprocessor's host with no recorder (`ioHost` with
+`record := none`), the unit record keeps the assembly's hash and the
+replay inputs (`recordOf`), and the replay recomputes the expansion, so a
+header whose mtime changed after compilation makes the record stale
+rather than replaying the saved time. A frozen package's
 preprocessed AST instead carries the date, time and timestamp the
 pinned manifest supplies (`Pinned.Manifest`, which may give a timestamp
 unrelated to any mtime) for its file-backed package inputs (the
@@ -373,9 +384,12 @@ metadata that assumption does not cover.
     `%rsp` and makes further calls) has the stack it needs, separate from
     the call-entry headroom the compiled code is proved to give. The
     main theorems quantify over links whose foreign components define
-    `foreignSyms`, the source's uses (`Correctness.lean`), which include
-    `__stack_chk_fail` only when the source itself declares and calls it
-    (a reserved name, C17 7.1.3, left to the implementation); so P1
+    `foreignSyms`, the source's external symbol references
+    (`Correctness.lean`), which include `__stack_chk_fail` only when the
+    source itself refers to it, as a function it calls or as an object
+    it reads (`extern int __stack_chk_fail;`, a wrong-kind provider
+    requirement; the name is reserved, C17 7.1.3p1, but today's
+    admission predicate accepts it); so P1
     must add it, for a protected unit, to the definitions a foreign
     component owes when it is absent, and reconcile its arity, ABI and
     provider requirements with a source import of it when present. The
@@ -444,8 +458,10 @@ metadata that assumption does not cover.
     linker-generated stub an indirect call may land at (`-z ibtplt`).
     That obligation is the linked program's, not only the defining
     object's, and a linked claim is made only with that evidence (the
-    linked fixtures include the weak case with both competing
-    definitions foreign and our unit referring to the resolved symbol:
+    linked fixtures, hand-built objects in C1c and end-to-end C through
+    function pointers in C2b after F3a/F3b, include the weak case with
+    both competing definitions foreign and our unit referring to the
+    resolved symbol:
     the intake refuses a `weak` attribute on a definition of ours, and
     `C.Linked.WF.noFunAttrs` excludes it). A tracked destination can
     also come from the environment at run time (a function pointer a
@@ -585,7 +601,7 @@ metadata that assumption does not cover.
 | lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__` (with `#line` names), `__FILE_NAME__` and `__BASE_FILE__`, each from R3's input spelling | R3 | not requested |
 | lean-c-frontend: statement positions for statements without an expression | D1b4 | not requested |
 | lean-c-frontend: each declaration's physical origin path (section 8) | R2b | not requested |
-| function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) | in review |
+| function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) and the end-to-end foreign tracked-destination fixtures (C1c tests those on hand-built objects) | in review |
 | milestone 12's SQLite build through `lean-cc` | R4 | not started |
 
 C1a to C1c have no function-pointer dependency: C1a pads every function
@@ -657,12 +673,14 @@ design note before its first PR*.
   arithmetic, exact-page boundaries, an allocation that does not fit
   reaching the witnessed guard fault, and restoration on the scope exits
   it supports), which the companion's fitting-reservation theorem does
-  not give. S2a also installs, in the same PR, the refusal of a unit
-  with a dynamic allocation under `-fstack-clash-protection` (a
-  refusal, so not TRUSTED), and is the first PR allowed to admit a
-  dynamic allocation with that refusal in place: if any earlier
-  milestone-9 PR would admit a VLA or `alloca`, it carries the refusal
-  itself, and the refusal is a prerequisite of that admission.
+  not give. S2a keeps to emission and proofs, and installs the refusal
+  of a unit with a dynamic allocation under `-fstack-clash-protection`
+  (a refusal, not TRUSTED) ahead of any admission. Admitting a dynamic
+  allocation (lifting the driver profile's VLA refusal and the intake's
+  `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
+  the trusted intake, so it is milestone 9's separately marked TRUSTED
+  PR, whichever comes first, with S2a's refusal (or the same refusal
+  carried in it) a prerequisite.
 - **S2b. TRUSTED: the guarantee for dynamic allocations.** Needs S2a and
   S1b2. `StackProbed` gains the allocation form (with the same exactness
   and its own negative witnesses), and `StackFrontier`'s domain is
@@ -821,17 +839,23 @@ and mixed units (section 2).
   separately from `-S` output, or merged by a partial link (which can
   carry the unit records forward while the linker's merge drops a bit),
   is not covered by that read-back, so the checked link checks the
-  notes itself, over its physical inputs: each input object's note
-  against the aggregate of the settings its unit records replay (a
+  notes itself, over its physical inputs: an input whose every
+  constituent has a unit record owes the merge of their settings (a
   partial-link object holding a `branch` unit and a `none` unit owes
-  the merge of the two, not each unit's bits), and the final image's
-  note against the merge of every input, foreign ones included.
+  the merge of the two, not each unit's bits); an input that also has
+  constituents without records (`ld -r` of a `branch` unit with an
+  unmarked GCC or assembly object, which GNU ld 2.41 leaves without
+  IBT) is checked only not to claim more than its recorded units ask
+  for, its cleared bit reported, not refused; and the final image's
+  note is checked against the merge of every input, foreign ones
+  included, an image without IBT reported as not IBT-enforced.
   Standalone `--check-image=FILE` has only the final file and its
   surviving unit records (an unmarked foreign relocatable that cleared
   IBT leaves none), so its verdict is stated in terms of the final
   note: it reports whether that note carries the bits the recorded
   units' settings ask for, and claims no input-to-output merge check. Tested on the separately
-  assembled path and on a partial-link merge of mixed units.
+  assembled path, on a partial-link merge of mixed units, and on a
+  partial link of a `branch` unit with an unmarked foreign object.
   Driver: `-fcf-protection=branch` accepted, `-fcf-protection=none`
   turning it off, the last winning; `__CET__` predefined as GCC does
   (bit 0 for branch); recorded and replayed (section 6). Tests: the note
@@ -847,12 +871,17 @@ and mixed units (section 2).
   linked obligation on resolved tracked destinations is exercised on
   its own, apart from the note and the shadow-stack checks: the checked
   link reads the bytes at each resolved destination of our tracked
-  references (our functions, foreign functions, the prevailing
-  definition in the weak fixture, canonical PLT entries) and refuses a
-  link where one does not start with `endbr64`, with a control in which
-  an IBT-marked foreign object's address-taken function lacks it (the
-  note passes; the destination check fails). Destinations supplied by
-  the environment at run time stay a stated premise (section 3).
+  references and refuses a link where one does not start with
+  `endbr64`. In C1c, before function pointers are admitted, our tracked
+  references are emission's own (block labels, trampolines, failure
+  blocks), so C1c tests the checker end to end on those and on
+  hand-built object fixtures for foreign destinations (a prevailing
+  weak definition, a canonical PLT entry, and a control in which an
+  IBT-marked foreign object's address-taken function lacks `endbr64`:
+  the note passes, the destination check fails). The end-to-end C
+  fixtures for foreign destinations reached through function pointers
+  land with C2b, after F3a/F3b. Destinations supplied by the
+  environment at run time stay a stated premise (section 3).
 - **C2a. TRUSTED: `ShstkOk`.** Needs C1c and the companion's SHSTK shapes
   (section 8), which it needs whichever branch shape it uses (with
   direct block branches, register calls still need acceptance).
@@ -894,8 +923,8 @@ sketched:
 | F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction (section 3: other `%n` formats refused, not given an abort-permitting contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
-| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only: until Q13 is ruled and F4 lands, F3 refuses `_FORTIFY_SOURCE=3` (and any value above 2) where its activation would open the gate, since glibc would silently give level 2 | TRUSTED | F2c (Q9) |
-| F4 | level 3, or level 3 documented as giving level 2 (the diagnostic and the contract stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check) | TRUSTED on Q13 (a) | F3 (Q13) |
+| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands: `_FORTIFY_SOURCE` above 2 is refused wherever glibc's effective gate is open (`__OPTIMIZE__ > 0` after the predefined and command-line macros, whether F3's macros or an explicit `-D__OPTIMIZE__=1` opened it, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`), since glibc gives level 2 with only its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (a warning `-w` suppresses) | TRUSTED | F2c (Q9) |
+| F4 | level 3, or level 3 documented as giving level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check) | TRUSTED on Q13 (a); on (b) a driver-documentation and diagnostic change, not TRUSTED unless it changes a trusted contract or docs/C-SEMANTICS.md | F3 (Q13) |
 
 ### D: debug information
 
@@ -937,11 +966,18 @@ sketched:
 - **D1b3. TRUSTED: `-g` in the driver, records and replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
   D1b1–D1b4 implement it on its behalf, D1b3 (the slice that accepts
-  `-g`) carries its exit criterion (the Meson `-g` build), and the work
-  below depends on them. Levels and
+  `-g`) carries its exit criterion (the Meson `-g` build of pinned
+  inih), and the work below depends on them. D1b3's implementation
+  lands on D1b2 alone; the Meson exit fixture is gated on inih's
+  outstanding prerequisites in PLAN.md's milestone 14 item
+  (function-pointer intake and indirect calls through `reader` and
+  `handler`, both function-pointer cast forms, ordinary string
+  literals, and uninitialised aggregate locals), and runs once they
+  have merged. Levels and
   versions are independent settings, as GCC 11.5 has them (determined
-  against it and documented): the level from `-g0`, `-g1`, `-g2`, `-g`,
-  `-ggdb` (the last numbered level wins, but a bare `-g` or `-ggdb`
+  against it and documented): the level from `-g0`, `-g1`, `-g2`, `-g3`,
+  `-g`, `-ggdb` and the numbered aliases `-ggdb0` to `-ggdb3`, each
+  alias behaving as its `-gN` (`-ggdb3` meets `-g3`'s refusal) (the last numbered level wins, but a bare `-g` or `-ggdb`
   does not lower an earlier higher level: `-g3 -g` and `-g3 -ggdb` stay
   level 3, so refused; `-g0` turns debug information off; GCC's `-g1`
   is line tables, functions and external variables, without local
@@ -953,16 +989,23 @@ sketched:
   the driver accepts today as a no-op (`classifyG`, Driver/Flags.lean:
   `-gstrict-dwarf`, `-gcolumn-info`, `-grecord-gcc-switches`,
   `-gstatement-frontiers`, `-gvariable-location-views`,
-  `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`, and
-  the negative forms `-gno-…` of each and `-gz=none`, `-gno-pubnames`,
-  `-gno-gnu-pubnames`, `-gno-split-dwarf`; other `-gz=` spellings are
-  refused already) given a stated behaviour at a debug level above 0:
-  a positive modifier is refused (carried out instead only by a later
-  PR), and a negative form is accepted as carried out only where
-  D1b3's output has none of what it turns off (no column numbers,
-  views, inline points, statement frontiers, pubnames, split units,
-  recorded switches or compression), each such form tested with
-  `readelf` showing the absence, and refused otherwise; `-g3` refused
+  `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; the
+  negative forms `-gno-strict-dwarf`, `-gno-column-info`,
+  `-gno-record-gcc-switches`, `-gno-statement-frontiers`,
+  `-gno-variable-location-views`, `-gno-inline-points`,
+  `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`,
+  `-gno-split-dwarf`; and `-gz=none`, the compression disabler, there
+  being no `-gno-z`; other `-gz=` spellings are refused already) given
+  a stated behaviour at a debug level above 0: a positive modifier is
+  refused (carried out instead only by a later PR); a negative form
+  that turns a feature off is accepted as carried out only where
+  D1b3's output has none of it (no column numbers, views, inline
+  points, statement frontiers, pubnames, split units, recorded
+  switches or compression), each tested with `readelf` showing the
+  absence, and refused otherwise; and `-gno-strict-dwarf`, which
+  permits extensions rather than removing a feature (so no absence
+  test can show its effect), is accepted with the same output as
+  without it, the acceptance and the documented equivalence tested; `-g3` refused
   (GCC's macro information, not emitted). Prefix maps have one owner:
   the compiler maps every name it writes and never passes the user's
   list to `as`. Neither assembler route alone gives the compilation
@@ -1106,7 +1149,7 @@ sketched:
 | S1a, P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice); its refusal under `-fstack-clash-protection` precedes, or lands with, the first admission of a dynamic allocation |
+| S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only); its refusal under `-fstack-clash-protection` precedes, or lands with, milestone 9's TRUSTED admission PR for dynamic allocations |
 | S2b | S2a, S1b2 |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1120,10 +1163,10 @@ sketched:
 | F1 | F0 |
 | F2b | F2a, Q12 ruled |
 | F2c | F1, F2b |
-| F3 | F2c (levels 1 and 2; level 3 refused until F4) |
+| F3 | F2c (levels 1 and 2; above 2 refused wherever the effective gate is open, until F4) |
 | F4 | F3, Q13 ruled |
 | D1b2 | D1a, D1b1 |
-| D1b3 | D1b2 |
+| D1b3 | D1b2 (its Meson `-g` exit fixture also on inih's prerequisites in PLAN.md's milestone 14 item: function-pointer intake and indirect calls, both cast forms, string literals, uninitialised aggregate locals) |
 | D1b4 | D1b3, the frontend's statement positions (filed and repinned first) |
 | D2b2 | D2b1 |
 | D2c | D2a, D2b2 |
@@ -1156,13 +1199,13 @@ exception).
 | `-fcf-protection=none` | accepted, changes nothing | C1c: turns IBT off, last wins; C2b: also SHSTK |
 | `-fcf-protection=check` | refused | refused (GCC's link-time consistency check under LTO, which has no meaning here) |
 | `-mshstk` | refused | refused (`__SHSTK__` and the builtins are not supported) |
-| `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings |
+| `-g`, `-g1`, `-g2`, `-g3`, `-ggdb`, `-ggdb0` to `-ggdb3`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings, each `-ggdbN` as its `-gN` (`-g3` and `-ggdb3` refused) |
 | `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` parsed, as above (it raises the level where GCC's does); other `N` refused | D1b3: the versions the host `as` writes on the printed path |
 | `-g3` | parsed, as above | C code generation refused (no macro information) |
-| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`, their `-gno-…` forms, `-gz=none`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`) | accepted, no effect (other `-gz=` spellings refused) | D1b3: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise |
+| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | accepted, no effect (other `-gz=` spellings refused) | D1b3: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` accepted with identical output (tested) |
 | `-fdebug-prefix-map=` | accepted, maps nothing | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
-| `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation of levels 1 and 2, level 3 refused where the gate would open; F4: level 3 as Q13 rules |
+| `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation of levels 1 and 2; above 2 refused wherever glibc's effective gate is open, however opened; F4: level 3 as Q13 rules |
 
 Every acceptance comes with the setting carried out and the refusal
 table in docs/DRIVER.md updated in the same PR. Each PR that accepts a
@@ -1227,8 +1270,8 @@ close while one fails or while a ruling it depends on is pending:
   milestone 9 admits dynamic allocations before the milestone closes,
   P4 too.
 - **CET:** C1c, C2a and C2b merged, every mode's bits checked on the
-  assembled objects, for units with and without code; a linked claim
-  made only with C1c's resolved-destination evidence (every resolved
+  assembled objects, for units with and without code; a linked IBT
+  claim made only with C1c's resolved-destination evidence (every resolved
   tracked destination of our references checked to start with
   `endbr64`), and the environment-supplied destinations named as a
   premise.
@@ -1311,8 +1354,14 @@ scheduled; the repin is that PR's predecessor (section 5,
   sidecar records. The pin's `DeclLoc.provenance` already carries the
   system-header status and, optionally (`DeclProvenance.sha256`, given
   on the built-in preprocessor's route from a file and none for the
-  external preprocessor or standard input), a digest of that file,
-  which R2b consumes where present, but not its path, so two physical headers with identical bytes and
+  external preprocessor or standard input), a digest of that file, but
+  only on the companion paths that annotate declarations
+  (`typePreprocessed` calls `annotateProvenanceTyped`); the ordinary
+  driver, `-fvcc-ast-record=` included, calls `Elab.elaborate`
+  directly, so its declarations carry no digest, and R2b's
+  ordinary-record handoff includes calling, or consuming the output
+  of, the producer's provenance annotation; R2b consumes the digest
+  where present. Not the path, so two physical headers with identical bytes and
   one presumed name are not told apart. Needed by R2b.
 - **lean-c-frontend, statement positions:** positions for statements
   without an expression. Needed by D1b4.
@@ -1338,7 +1387,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   (with standard error a pipe whose reader has closed, the installed
   glibc's write raises `SIGPIPE`, which runs a handler if one is
   installed, and with the default disposition ends the process by
-  `SIGPIPE` instead). C17 7.22.4.1p2 and 7.14.1.1p5: a caught signal runs
+  `SIGPIPE` instead). C17 7.14.1.1p2–3 (a caught signal invokes its
+  handler, and what follows if the handler returns) and 7.22.4.1p2 (for
+  the `SIGABRT` handler that does not return): a caught signal runs
   a handler, which may call into compiled code before returning, or not
   return. Stated as an environment assumption that narrows the
   environment (a program that installs a handler for `SIGABRT` or for a
