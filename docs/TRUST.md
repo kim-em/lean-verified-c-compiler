@@ -1509,15 +1509,23 @@ assumes of the other code in the process:
   produces it, `openLTS_abiEvents`). The guarantee is about our
   instructions' accesses on the matched part of the trace: the
   environment's operations (an `EnvOp.read` of a volatile range, say)
-  are matched with its events by `AbiMatch`, not by `AccsMatch`. **Known restriction: the ranges are addresses, not
-  objects** (the coordinator's ruling Q1:a during PR C2's planning).
-  `Main.ImageMem` pins only the revealed blocks to their link addresses,
-  so the source may place an unshared `static volatile` object at
-  another such object's linked address, and a target accessing the
-  wrong object still matches. Until #29 pins every symbol's block to its
-  link address, the guarantee for an unshared static volatile object is
-  per address, not per object. The slice refuses `volatile`, so no
-  compiled unit has one yet.
+  are matched with its events by `AbiMatch`, not by `AccsMatch`. The
+  ranges are addresses, and since #29 (ledger decision 49:d) they are
+  the objects' too: `ImageStart`'s memory pins the block of every
+  static object whose label the link places, revealed or not, to that
+  address (`Main.pin`, `Main.pins`), so the source cannot place an
+  unshared `static volatile` object at another such object's linked
+  address, and a target accessing the wrong object does not match. For an object of no C size (an array of unknown length that no
+  declaration completes) the range is its symbol's extent
+  (`volRangesOf`, `volsFit`), which need not be its block's size (the
+  environment's choice, `C.InitBlock.objEnv`): the per-object
+  guarantee covers the bytes of the range inside the pinned block, and
+  the bytes of the range past it are matched by address only (the
+  source may place another object there).
+  (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
+  guarantee for an unshared static volatile object was per address, not
+  per object: the coordinator's ruling Q1:a during PR C2's planning.)
+  The slice refuses `volatile`, so no compiled unit has one yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -1612,10 +1620,27 @@ assumes of the other code in the process:
   (docs/design/COMPILER-ARCH.md, *Open points*; PR 21's tenth review).
 - **Foreign definitions of the declarations** (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`, integration round 3): every object our units
-  declare and no unit defines is defined by a foreign object symbol at
+  declare with a size and use (`F.objs`: a symbol no unit uses is not
+  listed, and a used one contributes every unit's sized declaration of
+  it, used there or not, so `declsFit` checks each one's alignment) and
+  no unit defines is defined by a
+  foreign object symbol at
   least as large (`objsFit`), at an address that is a multiple of the
   declarations' alignment, with its declared extent inside one foreign
-  non-`.text` piece, disjoint from the other declared objects; every
+  non-`.text` piece, disjoint from the declared extents of the other
+  `F.objs` objects (an `F.objAligns`-only symbol's extent is compared
+  only by `volsFit`, below, when volatile ranges are selected); an object
+  our units declare and use only as an array of unknown length (`extern
+  int a[];` with no complete declaration, in `F.objAligns` alone) is checked
+  by `declsFit` and `objsFit` only for an address that is a multiple of
+  its declarations' alignment (`declsFit` (d)), so its block's size
+  (`C.InitBlock.objEnv`) is not tied to the symbol's extent; whenever
+  volatile ranges are selected, `volsFit`, below, also checks such a
+  symbol's extent (nonzero, a multiple of its element's size where the
+  element is a scalar, else of 1, and apart
+  from the selected volatile ranges of other labels, whether or not the object is
+  volatile; for one with a volatile part that extent is its volatile
+  range), still not the block's size; every
   declared foreign function (`F.extNames`) and every external has an
   address inside a foreign `.text` piece whose labels include it, and its
   link symbol is marked as a function (`declsFit`). An `F.extNames`
