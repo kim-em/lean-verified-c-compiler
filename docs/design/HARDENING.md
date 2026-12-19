@@ -931,7 +931,12 @@ design note before its first PR*.
   `alloca`-only frame has no saved marks, so the saved-mark condition
   alone is vacuous there), and at a release's final `mov` into `%rsp`
   the actual operand register equals the intended in-range live mark,
-  on the large-spill path too;
+  on the large-spill path too. The post-S2b theorem boundary: the
+  static case keeps `RegsOk`; the dynamic reachable-state guarantee
+  needs the actual anchor in `%rbp`, which `RegsOk` alone does not
+  give (it allows a body destination in `%rbp`), so `emitDyn` checks
+  that no home of a dynamic function is `%rbp` (refusing otherwise),
+  pinned by a hand-built function with a `%rbp` home;
   the static forms keep the state-local lemma), the no-dynamic-allocation premise is
   removed, and 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
@@ -1754,8 +1759,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
   is not variably modified, so the slice can refuse it on the source
-  and frozen paths (frozen intake then refuses a VLA from an older,
-  pre-marker producer); with its consumer repin, a predecessor of
+  and frozen paths (frozen intake then refuses every input from an
+  older, pre-marker producer, since one can erase the only VLA-related
+  construct); with its consumer repin, a predecessor of
   milestone 9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
