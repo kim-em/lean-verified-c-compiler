@@ -786,10 +786,10 @@ def ExprNode.fenvAccess : ExprNode → Bool
 
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): as
 for every pointer (the frontend's identity `cast`, which `C.Conv` does
-not cover), also of a pointer to a function. -/
+not cover, #808), also of a pointer to a function. -/
 def identityMsg (src : QualType) : String :=
   if CType.isFnPtr src.ty then
-    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function, refused as every identity pointer cast is) is outside the slice"
+    s!"a cast of '{QualType.show src}' to its own type (an identity cast of a pointer to a function, refused as every identity pointer cast is, #808) is outside the slice"
   else s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
 
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
