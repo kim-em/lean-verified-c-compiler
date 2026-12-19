@@ -3973,7 +3973,7 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # loop's run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"

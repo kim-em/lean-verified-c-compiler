@@ -1359,6 +1359,19 @@ theorem typed_callArity :
     (false, true, true, false, true, false) := by
   decide +kernel
 
+/-- `Typed.callArity` counts a variadic call's arguments per register
+class: 22 `int`s and eight named `double`s pass, a ninth `double` or a
+23rd `int` does not. -/
+theorem typed_callArity_per_class :
+    let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
+    let dQ : Ast.QualType := .mk (.float .double) {} none
+    let d0 : Ast.Expr := .mk (.intConst 0) dQ .rvalue { file := "t.c", line := 1, col := 1 }
+    (Frontend.Typed.callArity (.mk intTy (List.replicate 8 dQ) true true) (Array.replicate 8 d0 ++ Array.replicate 22 i0),
+      Frontend.Typed.callArity (.mk intTy (List.replicate 9 dQ) true true) (Array.replicate 9 d0),
+      Frontend.Typed.callArity (.mk intTy [dQ] true true) (#[d0] ++ Array.replicate 23 i0)) =
+    (true, false, false) := by
+  decide +kernel
+
 theorem typed_funType_proto :
     (Frontend.Typed.funTypeOk (.mk intTy [] false true), Frontend.Typed.funTypeOk (.mk intTy [] false false)) =
       (true, false) := by

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalText
+import VerifiedCC.Proof.Emit.ArgSrcs
 
 /-!
 # Every emitted directive is placeable
@@ -327,14 +328,30 @@ theorem enc_stV (c : FCtx) (v : Mx.VReg) (R : Reg64) : Enc (c.stV v R) := by
 theorem enc_zext (w : Bits) (R : Reg64) : Enc (zext w R) :=
   Enc.of_all (by cases w <;> cases R <;> decide +kernel)
 
+/-- `movq` from a general register into `%xmm0`-`%xmm7`, or back. -/
+theorem encB_toX (r : RegMm) (R : Reg64) (hr : r ∈ xmmRegs) : encB (toX (.xmm r) R) = true := by
+  simp only [xmmRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases R <;> decide +kernel
+
+theorem encB_fromX (R : Reg64) (r : RegMm) (hr : r ∈ xmmRegs) : encB (fromX R (.xmm r)) = true := by
+  simp only [xmmRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases R <;> decide +kernel
+
+theorem encB_srcMove {fl : List Bool} {j : Nat} {q : ArgSrc} (h : (argSrcs fl)[j]? = some (some q)) :
+    encB (srcMove q) = true := by
+  cases q with
+  | gpr R => exact encB_movReg _ _
+  | xmm r => exact encB_fromX _ _ (argSrcs_xmm h)
+
 theorem enc_loadAt (w : Bits) (R : Reg64) : Enc (loadAt w R) :=
   Enc.of_all (by cases w <;> cases R <;> decide +kernel)
 
-theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) : Enc (prologue c ps) := by
+theorem enc_prologue (c : FCtx) (ps : List (Bits × Mx.VReg)) (fl : List Bool) : Enc (prologue c ps fl) := by
   unfold prologue
-  refine (((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x _ => ?_)).append
+  refine (((enc_grow _).append (Enc.flatMap fun x _ => enc_stRsp _ _)).append (Enc.flatMap fun x hx => ?_)).append
     (Enc.flatMap fun _ _ => ((enc_leaRsp _ _).append (enc_loadAt _ _)).append (enc_stV _ _ _))
-  exact Enc.cons (encB_movReg _ _) ((enc_zext _ _).append (enc_stV _ _ _))
+  obtain ⟨j, -, hj⟩ := mem_paramSrcs.mp hx
+  exact Enc.cons (encB_srcMove hj) ((enc_zext _ _).append (enc_stV _ _ _))
 
 theorem encB_ret : encB (i64 (w := .W64) .ret) = true := by decide +kernel
 
@@ -360,20 +377,34 @@ theorem enc_stackArgs (c : FCtx) (args : List Mx.Arg) : Enc (stackArgs c args) :
   unfold stackArgs
   exact Enc.flatMap fun _ _ => ((enc_ldV _ _ (by decide) _).append (enc_argExt _ _)).append (enc_stRsp _ _)
 
-theorem enc_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : Enc (callRet c r) := by
+theorem enc_sseMoves (c : FCtx) (args : List Mx.Arg) : Enc (sseMoves c args) := by
+  unfold sseMoves
+  exact Enc.flatMap fun x hx => (enc_ldV _ _ (by decide) _).append (Enc.one (encB_toX _ _ (List.of_mem_zip hx).2))
+
+theorem encB_alSet (n : Nat) : encB (alSet n) = true := by
+  unfold alSet; split
+  · exact encB_alZero
+  · exact encB_movImm _ _
+
+theorem enc_ite {fl : Bool} {d : Directive} (h : encB d = true) : Enc (if fl then [d] else []) := by
+  cases fl
+  · exact Enc.nil
+  · exact Enc.one h
+
+theorem enc_callRet (c : FCtx) (fl : Bool) (r : Option (Bits × Mx.VReg)) : Enc (callRet c fl r) := by
   unfold callRet; split
-  · exact (enc_zext _ _).append (enc_stV _ _ _)
+  · exact ((enc_ite (encB_fromX _ _ (by simp [xmmRegs]))).append (enc_zext _ _)).append (enc_stV _ _ _)
   · exact Enc.nil
 
-theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+theorem enc_callSeq (c : FCtx) (l : Kraken.Label) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
     Enc (callSeq c l args r) :=
-  (((enc_stackArgs c args).append (enc_argMoves c args)).append
-    (Enc.cons encB_alZero (Enc.one (encB_call l)))).append (enc_callRet c r)
+  ((((enc_stackArgs c args).append (enc_argMoves c args)).append (enc_sseMoves c args)).append
+    (Enc.cons (encB_alSet _) (Enc.one (encB_call l)))).append (enc_callRet c _ _)
 
-theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Mx.VReg)) :
+theorem enc_callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (r : Option (Bits × Bool × Option Mx.VReg)) :
     Enc (callIndSeq c f args r) :=
-  ((((enc_stackArgs c args).append (enc_argMoves c args)).append (enc_ldV _ _ (by decide) _)).append
-    (Enc.cons encB_alZero (Enc.one (by decide +kernel)))).append (enc_callRet c r)
+  (((((enc_stackArgs c args).append (enc_argMoves c args)).append (enc_ldV _ _ (by decide) _)).append
+    (enc_sseMoves c args)).append (Enc.cons (encB_alSet _) (Enc.one (by decide +kernel)))).append (enc_callRet c _ _)
 
 /-! ### Instruction sequences -/
 
@@ -501,8 +532,8 @@ theorem enc_term (c : SCtx) (hs : ∀ p ∈ c.fr.saves, p.1 ≠ .rsp) (n : Nat) 
     exact Enc.cons (by cases cc <;> decide +kernel) (Enc.one (by decide +kernel))
   | ret v =>
     refine ⟨Enc.append ?_ (enc_epilogue _ hs), Enc.nil⟩
-    split
-    · exact enc_ldV _ _ (by decide) _
+    unfold retLd; split
+    · exact (enc_ldV _ _ (by decide) _).append (enc_ite (encB_toX _ _ (by simp [xmmRegs])))
     · exact Enc.nil
   | trap => exact ⟨Enc.one (by decide +kernel), Enc.nil⟩
 
@@ -552,7 +583,7 @@ theorem enc_emitFunc (o : Opts) (fns : List IR.SymRef) (fi : Nat) (f : Mx.Func) 
     · exact Enc.one (Enc.label _)
     · exact Enc.nil
   refine (he.append (Enc.one (Enc.label _))).append ?_
-  exact ((((enc_prologue _ _).append (enc_jumpTo _)).append hb.1).append hb.2).append (Enc.one (Enc.label _))
+  exact ((((enc_prologue _ _ _).append (enc_jumpTo _)).append hb.1).append hb.2).append (Enc.one (Enc.label _))
 
 /-! ## Sections -/
 

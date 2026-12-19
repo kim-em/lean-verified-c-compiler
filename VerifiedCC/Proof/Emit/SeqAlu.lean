@@ -83,7 +83,7 @@ theorem aluCore_ok (op : Mx.Alu) (w : IR.Bits) (a b : BitVec 64) (s : MachineDat
     List.append_nil, kw, rw, r32] at hp ⊢ <;>
   krun <;>
   simp only [Reg64s.set, get_low', get64_set64_same, ha, hb] <;>
-  refine ⟨?_, fun r hr => ?_, rfl, rfl⟩ <;>
+  refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩ <;>
   first
   | (simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr])
   | simp [setWidth_replaceLow, Val.aluW, Val.alu, Val.zext, IR.Bits.n, BitVec.setWidth_add, BitVec.add_comm,
@@ -100,7 +100,7 @@ theorem negCore_ok (w : IR.Bits) (a : BitVec 64) (s : MachineData) (pc : Int64)
     List.append_nil, kw, rw, r32] at hp ⊢ <;>
   krun <;>
   simp only [Reg64s.set, get_low', get64_set64_same, ha] <;>
-  refine ⟨?_, fun r hr => ?_, rfl, rfl⟩ <;>
+  refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩ <;>
   first
   | (simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr])
   | simp [setWidth_replaceLow, Val.negW, Val.zext, IR.Bits.n, BitVec.setWidth_neg_of_le]
@@ -115,7 +115,7 @@ theorem notCore_ok (w : IR.Bits) (a : BitVec 64) (s : MachineData) (pc : Int64)
     List.append_nil, kw, rw, r32] at hp ⊢ <;>
   krun <;>
   simp only [Reg64s.set, get_low', get64_set64_same, ha] <;>
-  refine ⟨?_, fun r hr => ?_, rfl, rfl⟩ <;>
+  refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩ <;>
   first
   | (simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr])
   | simp [setWidth_replaceLow, Val.notW, Val.zext, IR.Bits.n, BitVec.setWidth_not]
@@ -238,7 +238,7 @@ theorem shiftCore_ok (op : Mx.ShiftOp) (w : IR.Bits) (a n : BitVec 64) (s : Mach
     simp only [WpF, true_and, shRes]
     krun
     simp only [SeqWp, Reg64s.set, get_low', get64_set64, ha, hn, reduceCtorEq, if_true, if_false, shCount]
-    refine ⟨?_, fun r hr => ?_, rfl, rfl⟩
+    refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩
     · first
       | rw [and31]
       | rw [and63]
@@ -346,7 +346,7 @@ theorem setccCore_ok (cc : Mx.Cond) (w : IR.Bits) (a b : BitVec 64) (s : Machine
     rw [kcond_cmp cc _ (by decide)]
     krun
     simp only [SeqWp, Reg64s.set, get_low', get64_set64, ha, hb, reduceCtorEq, ite_true, ite_false]
-    refine ⟨?_, fun r hr => ?_, rfl, rfl⟩
+    refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩
     · simp only [Width.bits]
       rw [setWidth_replaceLow _ _ (by decide), cond_eq]
       exact setcc_val _
@@ -371,7 +371,7 @@ theorem branchSel_ok (cc : Mx.Cond) (w : IR.Bits) (a b t f : BitVec 64) (s : Mac
     simp only [Operation.interp, Operand.interp, RegOrMem.interp, MachineData.setReg, WpF, true_and]
     rw [kcond_cmp _ _ (by decide), condBV_negCond]
     simp only [SeqWp, Reg64s.set, get_low', get64_set64, ha, hb, ht, hf, reduceCtorEq, ite_true, ite_false]
-    refine ⟨?_, fun r hr => ?_, rfl, rfl⟩
+    refine ⟨?_, fun r hr => ?_, rfl, rfl, fun _ _ => rfl⟩
     · rw [cond_eq]; exact sel_val _ _ _
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
       simp [get64_set64, hr]

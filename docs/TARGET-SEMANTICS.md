@@ -1483,18 +1483,23 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   outside the model, and so is a volatile access the target makes as
   several accesses (GCC splits a `volatile __int128` into two 8-byte
   moves): `AccsMatch.vol` takes one access of the value's width.
-- The target steps scalar SSE, but emission passes no argument or
-  result of class SSE (`Emit.callArgsOk`, `unitChecks`) until floats
-  S2b2b passes them in `%xmm0`-`%xmm7` (docs/design/FLOATS.md).
+- The target steps scalar SSE, and emission passes an argument or
+  result of class SSE in `%xmm0`-`%xmm7` (`%xmm0` for a result; floats
+  S2b2b, docs/design/FLOATS.md), at most eight SSE arguments, none on
+  the stack (`Emit.callArgsOk`, `unitChecks`).
 - The compiler's functions and the declarations a unit uses have at
-  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755),
-  and a call passes up to 22 arguments (`Slice.maxCallArgs`), the seventh
+  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755)
+  and eight SSE ones, in registers (since floats S2b2b), and a call
+  passes up to 22 INTEGER arguments (`Slice.maxCallArgs`), the seventh
   and later in the caller's outgoing argument area at the bottom of its
   frame (`Frame.outArea`, 128 bytes, which a function allocates when it
   may call out or makes any call passing more than six arguments,
   `Frame.callsOut`), where a function of the units reads them at its
-  entry; a foreign callee's fixed parameters stay at most six (the link's
-  arity gate, `LinkError.arity`, until abi-match PR C3). Only during a
+  entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six
+  INTEGER ones (the link's arity gate, `LinkError.arity`, which counts
+  INTEGER parameters, until abi-match PR C3) and eight SSE ones (the
+  image check's `sseProblems`); the C pipeline admits no floating
+  signature until floats S3 switches floats on. Only during a
   pending call out may the environment change that area
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
