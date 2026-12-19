@@ -1466,6 +1466,7 @@ view*). The hunks of `c-r4-pre-log`, `c-r4-mainret-pre` and
 | `c-237-view-private` | C/Env | Mem.shBlock?: the view has every live block with an address, private ones too | C/SemTestsEnvMem `view_hides_private` | not measured |
 | `c-237-view-mask` | C/Env | Mem.sharedView: a byte with no integer value reads as 0 instead of being masked | C/SemTestsEnvMem `view_masks_undef` | not measured |
 | `c-237-ptr-addr` | C/Env | Mem.ptrView: a pointer into a private block discloses its address | C/SemTestsEnvMem `view_frag_private_addr` | not measured |
+| `c-237-va-bounds` | C/Env | Mem.sharedView: a variadic slot record outside its shared object is in the view | C/SemTestsEnvMem `view_va_outside` | not measured |
 
 ### Milestone 3, the linked file
 

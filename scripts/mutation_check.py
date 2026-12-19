@@ -2290,6 +2290,12 @@ MUTATIONS += [
          hunks=[("      | .blk b o => (m.shBlock? b).map (·.base + o)",
                  "      | .blk b o => m.ptrAddr (.blk b o)")],
          test=(C_TESTS_ENVMEM, "view_frag_private_addr")),
+    dict(id="c-237-va-bounds",
+         what="Mem.sharedView: a variadic slot record outside its shared object is in the view",
+         file=C_ENV,
+         hunks=[("    off < B.size ∧ B.kind ≠ .function",
+                 "    True ∧ B.kind ≠ .function")],
+         test=(C_TESTS_ENVMEM, "view_va_outside")),
 ]
 # --- Integration round 2: the loaded image's footprint (decision 12) ---
 MUTATIONS += [

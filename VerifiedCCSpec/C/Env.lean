@@ -308,8 +308,11 @@ projection:
 * shows no private block: a block the units have not shared, or a dead
   one, is not in it, and neither are its bytes;
 * is keyed by address and has no block identifiers, so renaming blocks
-  does not change it, and it cannot tell whether an earlier private
-  allocation was removed (identifiers count allocations);
+  does not change it (identifiers count allocations). Removing a private
+  allocation leaves it unchanged only where the shared bytes keep their
+  values and definedness: a shared byte that is a fragment of a pointer
+  to a private object with a revealed address has a value (`intByte`),
+  which removing that object would mask;
 * masks each byte that has no integer value in the source (`intByte`):
   an indeterminate byte, or a fragment of a pointer whose pointee has no
   revealed address (capturing the view is not a read: it reveals
@@ -405,12 +408,13 @@ structure SharedView where
   there has the integer value `v`. A masked byte (indeterminate, or a
   fragment of a pointer with no revealed address) has no value. -/
   byte : Nat → BitVec 8 → Prop
-  /-- `vaSlot a s`: the variadic argument slot at address `a`, in a live
-  shared block, is `s` (`Mem.vaSlots`). -/
+  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
+  live shared object, is `s` (`Mem.vaSlots`). -/
   vaSlot : Nat → VaSlotView → Prop
-  /-- `vaLive a`: a `va_list` structure at address `a`, in a live shared
-  block, was initialised by `va_start` or `va_copy` and not ended by
-  `va_end` since (`Mem.vaLive`). -/
+  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
+  (`vaListSize`) inside a live shared object, was initialised by
+  `va_start` or `va_copy` and not ended by `va_end` since
+  (`Mem.vaLive`). -/
   vaLive : Nat → Prop
 
 /-- What the block is, as a contract sees it (`ShKind`). -/
@@ -470,8 +474,10 @@ def sharedView (m : Mem) : SharedView where
   blocks B := ∃ b, m.shBlock? b = some B
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
   vaSlot a s := ∃ b B off u t gp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
-    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩
-  vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true
+    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩ ∧
+    off < B.size ∧ B.kind ≠ .function
+  vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
+    off + 24 ≤ B.size ∧ B.kind ≠ .function
 
 /-- The shared view does not depend on `extDefs`. -/
 @[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :

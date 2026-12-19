@@ -209,7 +209,7 @@ view's slot at `0x1008`, its overflow area by address; the same slot of
 a private block is not in the view. -/
 theorem view_va_slot :
     (vaMem true).sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, some 0x1004⟩ ∧ ∀ a s, ¬ (vaMem false).sharedView.vaSlot a s := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 0, 4, rfl, rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 0, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
   rintro a s ⟨b, B, -, -, -, -, -, -, hb, -⟩
   obtain ⟨blk, -, hb', -, hsh, -⟩ := shBlock?_eq hb
   obtain ⟨-, rfl⟩ := mem1_blocks (b0 := blk0 16 8 (.object true) .unit (some 0x1000) false) hb'
@@ -226,8 +226,8 @@ slot's record is there, its overflow area unknown. -/
 theorem view_va_private_overflow :
     vaMem2.sharedView.vaSlot 0x1008 ⟨0, .int .int, 8, none⟩ ∧
       ∀ u t gp a, ¬ vaMem2.sharedView.vaSlot 0x1008 ⟨u, t, gp, some a⟩ := by
-  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 1, 4, rfl, rfl, rfl, rfl⟩, ?_⟩
-  rintro u t gp a ⟨b, B, off, u', t', gp', bo, o, hb, -, hs, he⟩
+  refine ⟨⟨0, ⟨0x1000, 16, .object true .unit⟩, 8, 0, .int .int, 8, 1, 4, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  rintro u t gp a ⟨b, B, off, u', t', gp', bo, o, hb, -, hs, he, -⟩
   by_cases h0 : b = 0
   · subst h0
     simp only [vaMem2] at hs
@@ -252,6 +252,27 @@ theorem view_frag_private_addr :
     fragMem.argView (.agg [.frag (.blk 0 0) 0, .frag (.blk 1 2) 0]) =
       .agg [.frag ⟨none, []⟩ 0, .frag ⟨some 0x6002, [⟨0x6000, 8, .object true .unit⟩]⟩ 0] := by
   simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind]
+
+/-- A slot record and a live `va_list` mark at offset 16 of the 16-byte
+shared object at `0x1000`, one past its end. -/
+def vaMemOut : Mem :=
+  { mem1 (blk0 16 8 (.object true) .unit (some 0x1000) true) with
+    vaSlots := fun b o => if b = 0 ∧ o = 16 then some (0, .int .int, 8, 0, 4) else none,
+    vaLive := fun b o => b = 0 ∧ o = 16 }
+
+/-- **A `va_list` record outside every shared object is not in the
+view** (round 3 of the review): neither the slot nor the live mark one
+past the object's end. -/
+theorem view_va_outside : (∀ s, ¬ vaMemOut.sharedView.vaSlot 0x1010 s) ∧ ¬ vaMemOut.sharedView.vaLive 0x1010 := by
+  refine ⟨?_, ?_⟩
+  · rintro s ⟨b, B, off, _, _, _, _, _, hb, ha, hs, -, hlt, -⟩
+    obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
+    obtain ⟨-, rfl⟩ := mem1_blocks hb'
+    simp [blk0] at hra; subst hra; simp [blk0] at ha hlt; omega
+  · rintro ⟨b, B, off, hb, ha, hl, hlt, -⟩
+    obtain ⟨blk, a, hb', -, -, hra, rfl⟩ := shBlock?_eq hb
+    obtain ⟨-, rfl⟩ := mem1_blocks hb'
+    simp [blk0] at hra; subst hra; simp [blk0] at ha hlt
 
 /-! ### `strlen`: a result read from memory -/
 
@@ -396,8 +417,8 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
-  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.ptrAddr, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
-  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
+  · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
 
 /-! ### The precondition sees a pointer passed only inside a structure
 

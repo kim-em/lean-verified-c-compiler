@@ -8395,7 +8395,9 @@ every private block, is not this projection. `AsmContract.pre` keeps
   visible. Capturing the view is not a read. It reveals nothing, unlike
   the environment's own `EnvOp.read` (`Mem.ReadOK`, which reveals a
   fragment's pointee);
-* keeps the `va_list` records of those blocks, by address: the
+* keeps the `va_list` records of those blocks, by address, for a record
+  inside a shared object (a slot starting in it, a `va_list`'s 24 bytes
+  within it): the
   variadic argument slots (`SharedView.vaSlot`, from `Mem.vaSlots`: the
   passing unit, the promoted type, the cursor position at which the
   slot is next, and the overflow area's address if that area is itself
@@ -8405,8 +8407,13 @@ every private block, is not this projection. `AsmContract.pre` keeps
   `va_list`, `ExposeClosure` shares the register save and overflow areas
   its pointers reach, so these records are in the view;
 * has no block identifiers, `extDefs`, `next`, `clock` or placement
-  constraints. Renaming blocks leaves it unchanged, so a contract cannot
-  tell whether an earlier private allocation was removed.
+  constraints. Renaming blocks leaves it unchanged. Removing a private
+  allocation leaves it unchanged only where the shared bytes keep their
+  values and definedness: a shared byte that is a fragment of a pointer
+  to a private object whose address was revealed has a value
+  (`intByte`), which removing the object would mask. So a proof that
+  removes a private slot needs that hypothesis as well as renaming
+  invariance.
 
 A precondition's arguments are presented the same way (`Mem.argView`,
 `ArgView`). Each pointer, including each pointer fragment in the bytes
@@ -8443,8 +8450,9 @@ When each check sees memory:
   sharing (`ExtPreOK`); where exposure has no outcome, that holds
   vacuously. The `exit` call that returning from `main` is sees the
   memory of the waiting state its `retOut` reaches;
-* `allowed` and `topLevel`, for an `extRet`, `envStep`, `exit` or
-  `abort`, see the memory just before the response: the waiting state's
+* `allowed`, for an `extRet` or `envStep`, and the contract that judges
+  an `exit` or `abort` (`allowed` during a call, `topLevel` with nothing
+  pending), see the memory just before the response: the waiting state's
   memory, which includes the effects of the call's earlier `envStep`
   responses. A decrement contract that judges a `free` on its `extRet`
   therefore sees the count after the decrement;
