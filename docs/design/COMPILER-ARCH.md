@@ -558,8 +558,8 @@ the target of its simulation).
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692).
   The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating types a call records to `exprFltFree` and
-  `instrFltFree`, the lowering's invariant at the flag off
+  and the floating parameter or result types in a call's signature to
+  `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
   (`Proof.Lower.IOk`) until #692's S3b. The check before selection
   (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
   S3a.

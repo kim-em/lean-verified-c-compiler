@@ -21,8 +21,16 @@ integer one only in its floating part:
 * `ret_nested_flt_accepted`: an `int` return whose value contains a
   floating operation nested inside an integer one;
 * `flt_load_store_accepted`: a `double` copied by a load and a store;
-* `flt_edge_accepted`: a `double` block parameter and edge argument, in
-  a function with a `double` parameter and result;
+* `flt_arg_accepted`: a call of `int g(double)` with a `double`
+  argument (an SSE argument, INTEGER result);
+* `flt_farith_accepted`: a floating addition in a block's body, with an
+  `int` return;
+* `flt_edge_accepted`: a `double` block parameter and edge argument, on
+  a jump and on both edges of a branch, in a function with a `double`
+  parameter and result; a branch edge passing a floating constant is
+  refused, as any non-temporary branch argument is (`termExtra`);
+* `flt_param_slot`: a `float` parameter fits a 4-byte slot, a `double`
+  one does not (`paramOkB`);
 * `mx_flt_sig_accepted`: at the `Mx` boundary, `Mx.Func.check` accepts a
   function with a `double` parameter, a `double` result, or both (`Mx`
   records their class, `Mx.Func.pflt` and `Mx.Func.rflt`); emission
@@ -77,22 +85,55 @@ theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
 
+/-- `double d = *p; g(d);` with `int g(double)` (slot 0). -/
+def argBody : List Cfg.Inst :=
+  [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
+   .op (.call (some ⟨.cint, ⟨1⟩⟩) (.direct ⟨"g", false⟩) { params := [.flt .f64], ret := some .cint }
+     [⟨.flt .f64, .temp ⟨0⟩⟩])]
+
+theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0) = true := by decide
+
+/-- `d = 1.0 + 1.0;` in the body, `return 0;`. -/
+def farithBody : List Cfg.Inst :=
+  [.op (.farith (f := .f64) ⟨0⟩ .add (.fconst 0x3FF0000000000000) (.fconst 0x3FF0000000000000))]
+
+theorem flt_farith_accepted : FuncExtra.check (fn1 farithBody ret0) = true := by decide
+
 /-- `long`, the INTEGER-class type of the tests, and `double`. -/
 abbrev L : Sty := .int .b64 true
 abbrev D : Sty := .flt .f64
 
-/-- `t f(t x) { return x; }` through a second block whose parameter of
-type `t` the entry block's edge passes `x` (in slot 0) to. -/
-def edgeFn (t : Sty) : Cfg.Func :=
+/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, through a
+second block whose parameter of type `t` the entry block's terminator
+`term` passes `x` (loaded into temporary 0) to. -/
+def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [(0, t)], entry := 0,
-    blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) 8 .plain)],
-                     term := .jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩ }),
+    slots := [{ id := 0, size := size, align := 4, volatile := [] }], params := [(0, t)], entry := 0,
+    blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
+                     term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
 
+/-- The jump to block 1 passing temporary 0. -/
+def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩)
+
+/-- A branch both of whose edges go to block 1 passing `a`. -/
+def branchFn (t : Sty) (a : Expr t) : Cfg.Func :=
+  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩)
+
 /-- A `double` parameter, block parameter, edge argument and result pass,
-as their `long` counterparts do. -/
-theorem flt_edge_accepted : FuncExtra.check (edgeFn L) = true ∧ FuncExtra.check (edgeFn D) = true := by decide
+on a jump and on a branch, as their `long` counterparts do; a branch
+edge passing a constant, of either class, is refused. -/
+theorem flt_edge_accepted :
+    FuncExtra.check (edgeFn L) = true ∧ FuncExtra.check (edgeFn D) = true ∧
+      FuncExtra.check (branchFn L (.temp ⟨0⟩)) = true ∧ FuncExtra.check (branchFn D (.temp ⟨0⟩)) = true ∧
+      FuncExtra.check (branchFn L (.const 0)) = false ∧
+      FuncExtra.check (branchFn D (.fconst 0x3FF0000000000000)) = false := by decide
+
+/-- A parameter's slot holds its type's width: 4 bytes are enough for a
+`float` and not for a `double`. -/
+theorem flt_param_slot :
+    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩)) = true ∧
+      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩)) = false := by decide
 
 /-- A unit defining `f` alone. -/
 def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
@@ -101,6 +142,11 @@ def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], dec
 selection's premise check, `ShapeExtra.check`. -/
 theorem flt_shape_accepted :
     ShapeExtra.check (unitOf (fn1 [callG (.flt .f64) dblSig] ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
+        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 argBody ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 farithBody ret0)) = true ∧
+      ShapeExtra.check (unitOf (branchFn D (.temp ⟨0⟩))) = true ∧
       ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
         (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
       ShapeExtra.check (unitOf (edgeFn D)) = true := by decide

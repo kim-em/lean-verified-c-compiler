@@ -1018,8 +1018,8 @@ Not yet:
   floats PR 3b-1 below;
 - the intake of floating programs (S3b): selection itself is done
   (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
-  floating operations and floating types where the ABI passes them out
-  of the selected code; S3a drops it and proves `Select.correct` for
+  floating operations, floating types where the ABI passes them, and
+  floating block parameters and edge arguments out of the selected code; S3a drops it and proves `Select.correct` for
   floating code (section 16, the S3a note), and `FuncExtra` has no
   floating condition.
   Floating temporaries get the register numbers 5 modulo 6
@@ -1566,8 +1566,9 @@ that reached `checkLinearised` was refused there too (the selection's
 `ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`; a
 floating load and store was allowed). S3a drops that condition, so of
 the compiler pipeline's three gates the pin flip (S3b) has two left to
-move; the driver's `sourceCheck` and the statements' `Main.Intake` move
-with them (section 16, the S3a note).
+move; the driver's `sourceCheck` and the statements (`Main.Intake`,
+`TotalWTStatement`) move with them, all through the two shared pins
+(section 16, the S3a note).
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -2630,16 +2631,22 @@ it to be closed.
    `Proof/Emit/TotalUnit.lean` and `TotalSource.lean`). SSA
    construction still leaves floating temporaries unrenamed
    (`Compile/Ssa.lean`); renaming them is a later change. S3b flips the
-   pins, everywhere the flag-off intake is decided or stated:
-   - in the compiler: `lower` to `lowerAt true`, and `checkLowered`'s
-     `Typed.check` at the flag;
-   - in the driver: `Compile.sourceCheck`, which `Driver/Frontend.lean`
-     runs before the compiler (`Frontend.Typed.check` at the flag off);
-   - in the statements: `Main.Intake` (`VerifiedCCSpec/Correctness.lean`)
-     is `Slice.InSlice ∧ Frontend.Typed ∧ …` at the flag off, so a
-     floating unit is outside the theorems' intake until it moves. That
-     is statement text, which waits for Kim, and so does docs/TRUST.md's
-     account of the flag;
+   pins. They are the two shared definitions `Slice.check := checkAt
+   false` and `Typed.check := checkAt false` (docs/TRUST.md, *The floats
+   slice's flag*), which every place the flag-off intake is decided or
+   stated reads:
+   - the compiler: `lower` (`Slice.check`, through `sourceRejections`,
+     and `Typed.check`) and `checkLowered` (`Frontend.Typed.check`);
+   - the driver: `Compile.sourceCheck`, which `Driver/Frontend.lean` runs
+     before the compiler (`sourceRejections`, so `Slice.check`, then
+     `Typed.check`);
+   - the statements: `Main.Intake` (`Slice.InSlice ∧ Frontend.Typed ∧ …`)
+     and `TotalWTStatement` (`WellTyped ∧ Slice.InSlice`), in
+     `VerifiedCCSpec/Correctness.lean`, so a floating unit is outside
+     both totality statements and the refinement ones until the pins
+     move. The two definitions are in every statement's closure (the
+     statement-deps goldens change), and docs/TRUST.md's account of the
+     flag changes with them;
    - emission's totality at the flag (`sigOf?`, `CallGood`), the ABI
      tests (`abi/s3-22int-double`, a foreign variadic
      `int v(double, ...)` call with 22 INTEGER arguments) and

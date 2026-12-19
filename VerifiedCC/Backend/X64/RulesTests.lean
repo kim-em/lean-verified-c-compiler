@@ -104,12 +104,13 @@ theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true :=
 
 With the floating operations' table signatures (`OpSig.isFltOp`, which
 the table lowers to the floating `Mx` instructions, or for a constant to
-an immediate), the floating types a node records are exactly what the
-lowering's floating-point invariant at the flag off refuses by a node's
-own constructor and recorded types: `exprFltFree` and `instrFltFree`
-hold exactly when no node has a floating operation's signature
-(`OpSig.fltFree`) and no floating type occurs in a call's signature
-(`fltFree_expr`, `fltFree_instr`). -/
+an immediate), the signatures are exactly what the lowering's
+floating-point invariant at the flag off refuses by a node's own
+constructor: `exprFltFree` and `instrFltFree` hold exactly when no
+node has a floating operation's signature (`OpSig.fltFree`), and
+`instrFltFree` also when no floating type is a parameter or result type
+of a call's signature (`fltFree_expr`, `fltFree_instr`). Other recorded
+floating types pass: a load into a `double` temporary, for one. -/
 
 /-- A floating operation's table signature. -/
 def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
