@@ -1329,9 +1329,10 @@ or not its replay is accepted: a record refused after its unit compiled,
 because it names other assembly or lacks a code-generation setting, is
 still reported, before the link fails). The top-level `compilations`
 counts the invocation's completed compilations, those with no outcome
-rows included: at today's empty schedule (OPT.md, section 8) `outcomes`
-is `[]` and `compilations` tells a run that compiled nothing from one
-that compiled two units. A compilation's rows share its `compilation`,
+rows included: at `-O0`, which runs no pass (OPT.md, section 8),
+`outcomes` is `[]` and `compilations` tells a run that compiled nothing
+from one that compiled two units; at every other level each compilation
+has a row for constant folding (`fold`, OPT.md section 3.3, *M1*). A compilation's rows share its `compilation`,
 one row per pass its level ran, in pass order; rows are grouped by
 `compilation`, not by `(unit, tag)`.
 
