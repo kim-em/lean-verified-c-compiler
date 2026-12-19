@@ -706,11 +706,11 @@ fi
 # back to the host.
 # (d) after calls host_announce, which passes its local buffer to put
 # and returns; after then calls deep, whose recursion runs over that
-# buffer's addresses: host_note sees each frame's array before and
-# after its child call, with its depth and values, and the host checks
-# that the live arrays are disjoint, that one overlaps the old buffer
-# and that one lies below it. The fixtures show machine behaviour only: their
-# coverage by the theorem is #645's PR C.
+# buffer's addresses: host_note sees each frame's array twice, around
+# its recursive call where there is one, with its depth and values, and
+# the host checks that the live arrays are disjoint, that one overlaps
+# the old buffer and that one lies below it. The fixtures show machine
+# behaviour only: their coverage by the theorem is #645's PR C.
 cat > "$shd/stk.c" <<'EOF'
 int host_cb(int *q, int x);
 void host_resumed(int a, int b, int k);
@@ -795,15 +795,16 @@ int host_announce(int n) {
 static void values(const int *p, int d) {
   for (int i = 0; i < 64; i++) if (p[i] != 64 * d + i) bad = 1;
 }
-/* deep's array at p, at depth d, before its child call (UP = 0, in the
-   order d = 7, 6, ..., 0) and after it returns (UP = 1, d = 0, ..., 7,
-   the same array). Each time the array holds 64 d + i; it is disjoint
+/* deep's array at p, at depth d: first with UP = 0, in the order
+   d = 7, 6, ..., 0, and then with UP = 1, in the order d = 0, ..., 7,
+   the same array (at d > 0 after the child call returns, at the leaf
+   d = 0 right after its first note). Each time the array holds 64 d + i; it is disjoint
    from the arrays of the activations still live above it, and at depth
    0 all eight still hold their values. The host records whether one
    array lies wholly below host_announce's buffer and whether one
    overlaps it. */
 void host_note(int *p, int d, int u) {
-  if (!p) { bad = 1; return; }
+  if (!p || (u != 0 && u != 1)) { bad = 1; return; }
   if (u) {
     if (down != 8 || up >= 8 || d != up || p != arr[7 - d]) { bad = 1; return; }
     up++;
@@ -854,12 +855,15 @@ EOF
 if shared_ok "stack-buffer fixtures" "$shd/libstk.so" -fPIC -shared "$shd/stk.c"; then
   rm -f "$shd/stkhost"
   if gcc "$shd/stkhost.c" "$shd/libstk.so" -Wl,-rpath,"$shd" -o "$shd/stkhost" 2>"$shd/err"; then
-    # stkrun FIXTURE WANT WHAT: the host's output for FIXTURE is WANT.
+    # stkrun FIXTURE WANT WHAT: the host's output for FIXTURE is the
+    # lines of WANT, each ended by a line break, and it exits 0.
     stkrun() {
-      local r= rc
-      r=$(timeout --kill-after=10 60 "$shd/stkhost" "$1" 2>&1); rc=$?
-      if [ "$rc" = 0 ] && [ "$r" = "$2" ]; then pass "shared: stack buffers ($1): $3"
-      else fail "shared: stack buffers ($1): exit $rc, got '$r', not '$2'"; fi
+      local rc
+      rm -f "$shd/stk-$1.out" "$shd/stk-$1.want"
+      timeout --kill-after=10 60 "$shd/stkhost" "$1" > "$shd/stk-$1.out" 2>&1; rc=$?
+      printf '%s\n' "$2" > "$shd/stk-$1.want"
+      if [ "$rc" = 0 ] && cmp -s "$shd/stk-$1.out" "$shd/stk-$1.want"; then pass "shared: stack buffers ($1): $3"
+      else fail "shared: stack buffers ($1): exit $rc, got '$(cat "$shd/stk-$1.out")', not '$2'"; fi
     }
     # fill returns 1000+2+70000+4 and leaves p[i] = 2 p[i] + i, the
     # sentinels untouched.
