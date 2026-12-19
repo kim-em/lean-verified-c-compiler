@@ -281,7 +281,8 @@ variable {a : Act}
   | _, [], _ => rfl
   | a, _ :: xs, b => bindFrom_body (a := a.bind _ b) xs (b + 1)
 
-@[simp] theorem bindFrom_localVar : ∀ {a : Act} (xs : List String) (b : BlockId), (bindFrom a xs b).localVar = a.localVar
+@[simp] theorem bindFrom_localVar :
+    ∀ {a : Act} (xs : List String) (b : BlockId), (bindFrom a xs b).localVar = a.localVar
   | _, [], _ => rfl
   | a, _ :: xs, b => bindFrom_localVar (a := a.bind _ b) xs (b + 1)
 
@@ -359,8 +360,8 @@ theorem CallSlot.alloc (h : CallSlot m pl X) {n : Nat} (hn : 0 < n) (h8 : 8 % n 
   have hle : n ≤ 8 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero h8)
   have hXn : X % n = 0 := Nat.mod_eq_zero_of_dvd
     (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h8) (Nat.dvd_of_mod_eq_zero h.align))
-  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := n) (k := .object true) (vr := []) (o := o) (rl := rl) h.cons h.fresh h.clocked
-    h.below h.consBelow (Nat.le_refl _) hXn h.pos (by unfold addrBound; omega)
+  obtain ⟨hc, hb⟩ := consistent_allocAt (size := n) (align := n) (k := .object true) (vr := []) (o := o) (rl := rl)
+    h.cons h.fresh h.clocked h.below h.consBelow (Nat.le_refl _) hXn h.pos (by unfold addrBound; omega)
   exact ⟨hc, fresh_alloc h.fresh, clocked_alloc h.clocked, below_mono hb (by omega),
     (consBelow_alloc h.consBelow).mono (by rw [alloc_next]; bomega), by have := h.align; omega, by omega⟩
 
