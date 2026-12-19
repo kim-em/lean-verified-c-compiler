@@ -7542,7 +7542,6 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 | `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
 | `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s calling `Names.check` on `const char *s = "hi";` and on a table and an offset, tests/intake/accept/string-static-init.c; not measured |
 
-| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
 ## The lean-c-frontend 14f507a3 repin (its decision 56)
 
