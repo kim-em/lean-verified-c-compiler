@@ -173,7 +173,7 @@ theorem recordEv_rel {stk' stk : List Frame} (h : StkRel stk' stk) (ev : C.Event
     | internal h => exact .cons (.internal h) ih
     | pending h => exact .cons (.pending h) hs
 
-theorem contractOK_rel {E : C.EnvSpec} {log : List C.Event} {V : C.SharedView} {stk' stk : List Frame}
+theorem contractOK_rel {E : C.EnvSpec} {log : List C.Event} {V : C.Mem} {stk' stk : List Frame}
     (h : StkRel stk' stk) (ev : C.Event) : ContractOK E log V stk' ev ↔ ContractOK E log V stk ev := by
   cases h with
   | nil => exact Iff.rfl

@@ -71,4 +71,62 @@ theorem snapOK_of_noShared {m : Mem} (h : ∀ x b blk base, ¬ SharedAt m x b bl
 /-- A snapshot exists. -/
 theorem snapOK_exists {m : Mem} (hw : MInv m) : ∃ s, m.SnapOK s := ⟨_, snapOK_snapOf hw⟩
 
+/-! ### Recording a return's mask (#699)
+
+`Mem.recordRet` changes only `retMasks`, which `SnapOK`, `MInv` and the
+memory views do not read (a user's `CImplementsFrom` invariant may, so
+such a proof asks that it be kept by `recordRet`, as
+`SemTestsCallSpec.h_keeps_of` does). -/
+
+theorem snapOK_recordRet {m : Mem} {s : Snapshot} : m.recordRet.SnapOK s ↔ m.SnapOK s := Iff.rfl
+
+/-- `snapOf m` holds only the bytes `m` shares, so their mask keeps it. -/
+theorem snapOf_restrict (m : Mem) : Snapshot.restrict (snapOf m) m.sharedMask = snapOf m := by
+  classical
+  funext x
+  by_cases h : ∃ b blk base, SharedAt m x b blk base
+  · simp [Snapshot.restrict, Mem.sharedMask, h]
+  · simp [Snapshot.restrict, Mem.sharedMask, h, snapOf]
+
+/-! ### The projected history (#699)
+
+`histViewOf` keeps every event but a return's snapshot: the shape facts
+a contract that reads the trace's events, not its snapshots, needs. -/
+
+/-- The head of a projected trace: its own event, or the return with
+another snapshot. -/
+theorem histViewOf_cons (ms : List (Nat → Prop)) (e : Event) (t : List Event) :
+    ∃ e' ms', histViewOf ms (e :: t) = e' :: histViewOf ms' t ∧
+      ∀ v, (∃ s, e = .retOut v s) ↔ (∃ s, e' = .retOut v s) := by
+  cases e
+  case retOut v s => cases ms <;> exact ⟨_, _, rfl, fun w => by simp⟩
+  all_goals exact ⟨_, ms, by cases ms <;> rfl, fun _ => Iff.rfl⟩
+
+theorem histViewOf_eq_nil {ms : List (Nat → Prop)} {l : List Event} : histViewOf ms l = [] ↔ l = [] := by
+  cases l with
+  | nil => exact ⟨fun _ => rfl, fun _ => by cases ms <;> rfl⟩
+  | cons e t => obtain ⟨e', ms', h, -⟩ := histViewOf_cons ms e t; simp [h]
+
+/-- A projected trace ending with a return of `v` is a trace ending with
+one. -/
+theorem histViewOf_snoc_retOut : ∀ {ms : List (Nat → Prop)} {l pre : List Event} {v : Option AbiVal} {sn : Snapshot},
+    histViewOf ms l = pre ++ [.retOut v sn] → ∃ pre' sn', l = pre' ++ [.retOut v sn']
+  | ms, [], pre, _, _, h => by
+    rw [show histViewOf ms [] = [] by cases ms <;> rfl] at h
+    cases pre <;> simp at h
+  | ms, e :: t, pre, v, sn, h => by
+    obtain ⟨e', ms', he, hs⟩ := histViewOf_cons ms e t
+    rw [he] at h
+    cases pre with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq] at h
+      obtain ⟨rfl, ht⟩ := h
+      obtain rfl := histViewOf_eq_nil.1 ht
+      obtain ⟨s, rfl⟩ := (hs v).2 ⟨sn, rfl⟩
+      exact ⟨[], s, rfl⟩
+    | cons p pre =>
+      simp only [List.cons_append, List.cons.injEq] at h
+      obtain ⟨pre', sn', rfl⟩ := histViewOf_snoc_retOut h.2
+      exact ⟨e :: pre', sn', rfl⟩
+
 end VerifiedCC.Proof.CStep

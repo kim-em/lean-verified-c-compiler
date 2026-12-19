@@ -44,7 +44,7 @@ def blk (size : Nat) (contents : Nat → AByte := zeros) : Block :=
     died := none, volatile := [(0, size)], shared := false, kind := .object true, owner := .unit }
 
 def mem (size : Nat := 8) (contents : Nat → AByte := zeros) : Mem :=
-  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some (blk size contents) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- See `Mem.Reveal.known`. -/
 theorem reveal_update_known {m : Mem} {b : BlockId} {bk : Block} {a off : Nat} {bs : List AByte}
@@ -196,7 +196,7 @@ def blkX : Block :=
     died := none, volatile := [] }
 
 def memP : Mem :=
-  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some blkP else if b = 1 then some blkX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def pload : RExpr := .op (.conv .lvalue (lv vptrTy) false false) ptrTy [.loc (.blk 0 0) []]
 
@@ -447,7 +447,7 @@ def bBlk1 : Block :=
   { size := 1, align := 1, contents := zeros, alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
 
 def bmem : Mem :=
-  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some bBlk0 else if b = 1 then some bBlk1 else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def vbload : RExpr := .op (.conv .lvalue (lv vboolTy) false false) boolTy [.loc (.blk 0 0) []]
 
@@ -1148,7 +1148,7 @@ def LK : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def gBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .int 0, alive := true, addr := some 64, exposed := true, born := 0,
     died := none, shared := true, kind := .function (some 0) "g", owner := .unit, volatile := [] }
-def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mK : Mem := { blocks := fun b => if b = 0 then some gBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 def plK : BlockId → Nat := fun b => if b = 1 then 128 else 64
 
 /-- **Entering `g` with the `double` `16777217.0` binds `x` to
@@ -1224,7 +1224,7 @@ environment's violation**: the shape rule reads `g`'s parameter with the
 type it receives, the promoted `double` (C17 6.5.2.2p6), so the SSE64
 argument has the right shape and the forbidding contract decides. -/
 theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
-    (hc : ¬ E.topLevel (Event.eraseLog log) mK.sharedView (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) :
+    (hc : ¬ E.topLevel (Event.eraseLog (mK.histView log)) mK.sharedView (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) :
     EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] [] 0 0) :=
   .inr ⟨mK, .nil, .inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
     .inl hc⟩
@@ -1312,7 +1312,7 @@ def nstore : RExpr := .op (.assign (lv intTy) (rv intTy)) intTy [.loc (.blk 0 4)
 
 /-- The same memory, with `v`'s block not volatile (a plain `int`). -/
 def memN : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [] } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [] } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The read has a `Red` step (the bytes hold 7, an ordinary load would
 read it) ... -/
@@ -1359,7 +1359,7 @@ def sevenAt0 : Nat → AByte := fun i => if i = 0 then .int 7 else .int 0
 /-- `v`'s block, its volatile bytes those of an object of type `t`. -/
 def vBlk (t : QualType) : Block := { blk 4 sevenAt0 with volatile := volRanges T #[] 4 t }
 
-def vMem (t : QualType) : Mem := { blocks := fun b => if b = 0 then some (vBlk t) else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def vMem (t : QualType) : Mem := { blocks := fun b => if b = 0 then some (vBlk t) else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def actCV : Act := { unit := 0, fn := default, body := default, locals := fun x => if x = "v" then some 0 else none, va := none }
 
@@ -1522,7 +1522,7 @@ theorem volRanges_vol_struct : volRanges T #[svComp] 8 (.mk (.composite 0) { vol
 /-- An `x` of type `struct sv` at block 0: `v`'s bytes, 4 to 8, are
 volatile. -/
 def memS : Mem :=
-  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [(4, 8)] } else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some { blk 8 seven with volatile := [(4, 8)] } else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`*(int *)&x.v` is undefined** (`RedUB.volObj`): the access touches
 `v`'s bytes. -/
@@ -2061,7 +2061,7 @@ def mcUR : RExpr :=
 
 def mcUMem : Mem :=
   { blocks := fun b => if b = 0 then some (blk 4) else if b = 1 then some { blk 4 with volatile := [] } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **The copy from `&u.i` is not `RedUB.volCopy`**, though the bytes it
 reads are `u.v`'s too. -/
@@ -2326,7 +2326,7 @@ def memU : Mem :=
   { blocks := fun b =>
       if b = 0 then some { blk 4 with volatile := [(0, 4)] }
       else if b = 1 then some { blk 8 with volatile := [(4, 8)], addr := some 32 } else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def pStore (p : Ptr) : RExpr := .op (.assign (derefLv intTy) (rv intTy)) intTy [.loc p [], .val (.int 1) []]
 

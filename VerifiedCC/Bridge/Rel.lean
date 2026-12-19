@@ -109,6 +109,10 @@ structure MemInv (ta : TA) (m : Mem) (f : FMem) : Prop where
   /-- The recorded comparisons hold of the target addresses. -/
   cons : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq
 
+/-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MemInv`. -/
+theorem MemInv.recordRet {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.recordRet f := by
+  cases h; constructor <;> assumption
+
 /-! ### Extending the memory -/
 
 /-- `m'` extends `m`, with target addresses `ta'` extending `ta`: existing
