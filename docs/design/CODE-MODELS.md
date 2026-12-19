@@ -1521,11 +1521,14 @@ exception or keeps the old interception rule alive.
   (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
-  address of a function the library exports. Calls are unaffected.
+  address of a function the library exports (with F3a's guard, below). Calls are unaffected.
   A `-fPIC -c` compile cannot know what a later `-shared` link exports.
   So in a PIC compile (`-fpic` or `-fPIC`), and at the `-shared` link,
-  the compiler refuses forming the address of any function with
-  external linkage, in its own unit or another. That covers explicit
+  the compiler is to refuse forming the address of any function with
+  external linkage, in its own unit or another (fn-ptr F3a, #752; until
+  it lands, the slice refuses the function-pointer values and types a
+  checked definition or a referenced declaration needs, whatever the
+  code model, below). That covers explicit
   `&f` and the implicit conversion of a function designator to a
   pointer (C17 6.3.2.1p4: `return f;`, an initialiser `= f`), but not
   a direct call `f()`. Once function pointers enter the intake, tests

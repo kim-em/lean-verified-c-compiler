@@ -353,7 +353,7 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
   | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
   | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
 
-/-- **The memory as the environment sees it**: `m` with the definitions
+/-- **The memory as an `asm` block's contract sees it**: `m` with the definitions
 the execution's external calls fixed (`Mem.extDefs`) erased. They are
 the semantics' bookkeeping of which definition each call found
 (`ExtDefAgrees`), not state of the program: no operation of the units or
