@@ -1375,9 +1375,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       memory instead (`ImageStart`'s `pin T units L m`, carrying the
       link's placement constraints), which `InitMem`, with no
       constraints, excludes, so the image handoff must establish `Inv`
-      on each pinned start as well, by a proved transport lemma (for an
-      `Inv` that placement constraints do not affect) or a premise of
-      its own (`docs/design/IMAGE-CHECK.md`, #293, owns it). The trace-aware form (`CallSpec`'s
+      on each pinned start whose pinned memory meets `StartupOK`,
+      directly or by a proved transport lemma, which must carry both
+      `Inv` and `StartupOK` across the pins (`StartupOK` of the pinned
+      memory does not give it of the unpinned one: an alignment check in
+      a static initialiser's cast, C17 6.3.2.3p7, can pass only once the
+      address is fixed); `docs/design/IMAGE-CHECK.md`, #293, owns it. The trace-aware form (`CallSpec`'s
       `ends` for a process end and `trap` for a trap, separate
       predicates on the invocation's trace, and `post`, which receives
       the trace through the matching `retOut`, all carried by
@@ -1599,8 +1602,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       raw addresses, which is what AbiMatch relates to the target.
       Indeterminate bytes are masked in the view, by the source's byte
       definedness, not by layout: padding is masked only where the
-      semantics leaves it indeterminate, since static initialisation
-      zeroes it and an aggregate store can give it a readable value
+      semantics leaves it indeterminate, since a static initialiser's
+      flattened bytes in the frozen AST define it (zero where the pinned
+      frontend applies implicit initialisation, C17 6.7.9p10; the view
+      keeps whatever defined bytes the AST supplies) and an aggregate
+      store can give it a readable value
       (`docs/C-SEMANTICS.md`). The target has no definedness, and a
       concrete zero there could stand for either, so AbiMatch carries the
       source's mask as ghost data in its boundary snapshots, and the
@@ -1729,8 +1735,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       so it includes environment steps that wrote or freed memory after
       control passed to the environment (a decrement contract judging a
       free on `extRet` sees the count after the decrement). The check of
-      a `callIn` (`ContractOK`, through `topLevel` with nothing pending or
-      the pending call's `allowed` otherwise) sees the memory after the
+      a `callIn` (`ContractOK`, through `topLevel` with nothing pending,
+      the innermost pending external call's `allowed`, or, with an `asm`
+      block innermost, `EnvSpec.asm`'s `allowed` together with
+      `asmRespOK`) sees the memory after the
       event's operations, in every outcome of them, where its arguments
       are decoded. So there are three sampling points: the memory after
       a `callIn`'s operations (its check), the memory immediately before
@@ -1793,7 +1801,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       fixture covers that case beside one with a fixed target. Otherwise a
       `callIn` the contract forbids is the environment's violation
       (`envBad`) through a successful operation outcome (likewise a
-      forbidden `extRet`, `envStep`, `exit` or `abort`: a forbidden
+      forbidden `extRet`, `envStep`, `exit` or `abort`, an `extRet` only
+      when it has the pending call's result shape, `RetShape`, in both
+      the `EnvOps` and the `EnvBadOps` arm, with a malformed-return
+      control beside the malformed-call fixture; a forbidden
       response whose read cannot place what it exposes has no `EnvOps`
       outcome and, being forbidden, no `envPlaceUB`, so unless its list
       is `EnvBadOps` it has no step; the fixture covers the permitted
@@ -1812,10 +1823,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       fallback (`envPlaceUB`) only when `EnvRespOK` holds in the memory
       before the operations (target eligibility, coverage, shape and
       decoding there); and a read that disagrees with memory before any
-      violation has no step. The fixture also covers a malformed event. The check is about the pointer
-      as decoded: an address equal both to one past one shared object
-      and to the base of the next decodes ambiguously, so the requirement
-      is about the modelled decoding and shared storage, and the
+      violation has no step. The fixture also covers a malformed event.
+      A top-level guard of this kind checks the shared address range,
+      not decoded provenance: decoding resolves an address only to an
+      exposed object (`Mem.Cand`), and an entry memory meeting `MInv`
+      and `Mem.EnvClosed` can hold a shared, unexposed object there,
+      which decodes to empty provenance, so wherever the body needs a
+      usable pointer (C17 6.5.3.2p4) it needs a separate decoded-pointer
+      fact or a stronger invariant. An address equal both to one past
+      one shared object and to the base of the next decodes ambiguously,
+      so the requirement is about the modelled decoding and shared
+      storage, and the
       concrete foreign provenance of the caller's pointer (C17 6.5.6p8,
       6.5.9p6) stays a caller obligation wherever an exported guarantee
       needs it. The view includes
@@ -1875,9 +1893,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       converted or cast to `size_t`, or a `sizeof`, from 0 to 4096, not
       a constant expression such as `1 + 1`; and the result discarded;
       since #643 a pointer's representation may be copied through
-      another type, a character buffer included); other copies of
-      pointers or padding, such as variable-length ones, have no path
-      and wait for that follow-up.
+      another type, a character buffer included); other copies (a
+      run-time length, a used result) are ordinary external `memcpy`
+      calls, which main already compiles
+      (`tests/intake/accept-libc/memcpy.c`), but no contract for them
+      preserves provenance and definedness, which waits for that
+      follow-up.
       Exit: a glibc library (`malloc`, `calloc`, `free`, `memcpy`,
       `memset`, `strlen`, `puts`, `exit`; its `free` needs #699's
       allocator origin to tell a `malloc` block from announced writable
@@ -2396,10 +2417,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       the unit already has, which gives the call's C and IR call types,
       and the name stays in `Iface.extNames`. The production checker
       still derives arity metadata from the units' prototypes until PR
-      C3 removes that requirement: `CUnit.foreignOf` gives
-      `ForeignFn.arity` for each external function some checked unit
-      uses, no checked unit defines and a nonvariadic prototype
-      declares (a runtime helper referenced only by other runtime
+      C3 removes that requirement: `CUnit.foreignOf`
+      (`ImageCheck.protosOf`) gives `ForeignFn.arity` for each external
+      function that no checked unit defines and that some checked unit
+      both uses and declares with a nonvariadic prototype, the use and
+      the prototype in the same unit (a completion placed in another
+      unit supplies none, so prototype completion must reach each
+      referencing unit, which a test checks; a runtime helper referenced only by other runtime
       objects gets none and needs none), and `arityProblems` compares
       the metadata supplied, so the completed declaration must feed
       that derivation too (without it, and without the standalone checker's
