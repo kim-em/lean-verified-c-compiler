@@ -341,9 +341,9 @@ source profile (an accepted edition, with the profile's specified
 extensions) defines the behaviour, and also undefined cases the list
 leaves out deliberately (`ftoi` out of range, a failure an
 indeterminate operand causes, every memory, pointer and call failure,
-each unless an operand in a listed case is among those the
-instruction or terminator evaluates, which makes the state genuine
-whether or not evaluation reaches that operand first; for a branch,
+each unless an operand in a listed case is among those a successful
+step of the instruction or terminator needs, which makes the state
+genuine whatever else fails in the step; for a branch,
 its condition, or the taken edge's arguments once the condition has a
 truth value); through the schedule, the composed relation's escapes
 land at failures of the schedule's input, so the schedule's guarantee
@@ -353,7 +353,7 @@ determinate use is model-only in a C17 unit too, and stays in the
 premise until #267's widening defines the C99 case; an exclusion
 instead changes the covered domain (PR 1, section 3.3). Its
 sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
-"Not yet kept out" rows in #279 once merged, and, for `c17-127`, #267's
+*Not yet kept out* rows of docs/C-SEMANTICS.md, and, for `c17-127`, #267's
 indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
@@ -435,12 +435,12 @@ theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
 `Proof/Opt/ModelOnly.lean`).* `ModelOnly gs` is the complement of an
 exact, positive list of genuine failures of `Cfg.lts gs E` (`Genuine`):
 a running state with an operand in one of the listed undefined cases
-of an integer operator among the operands its next instruction or
-terminator evaluates (`instrOps`; a jump's arguments, a returned value,
-and for a branch its condition, or the taken edge's arguments once the
-condition has a truth value), whether or not evaluation, which stops
-at the first failing operand, reaches it first (the step fails either
-way, `evalList_none`),
+of an integer operator among the operands a successful step of its
+next instruction or terminator needs (`instrOps`; a jump's arguments, a
+returned value, and for a branch its condition, or the taken edge's
+arguments once the condition has a truth value), whatever else fails
+in the step (the step enters undefined behaviour either way,
+`genuine_step`),
 each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
@@ -463,8 +463,8 @@ stays genuine)
 `c17-144`, and `c17-146`'s indeterminate member read), restriction 2's passing or returning of an
 indeterminate value or a dangling pointer, every memory, pointer and
 call failure for another reason, and placement failures (`allocUB`,
-`callInUB`). `genuine_step` checks the list is exact: from a genuine
-state every step enters undefined behaviour. The list is the only place
+`callInUB`). `genuine_step` checks the list is sound against
+`Cfg.lts`: from a genuine state every step enters undefined behaviour. The list is the only place
 a pass may assume the absence of undefined behaviour (an escape through
 any other failure of the source is not permitted). A C99 unit reaching
 `c17-127`'s failure reaches a model-only failure, so falsifies
@@ -790,8 +790,8 @@ the input went wrong. `BSim` is still sound
 there when the input's failure is genuine (its escape, `Opt.BadAfter`:
 a listed failure of the input, or an environment violation, at a prefix
 of the output's trace; `x := a / 0` with `a` indeterminate is not
-listed), but the output's later states have no
-reachable input state to inherit freshness from.
+listed), but the escape supplies no related reachable input state from
+which to derive freshness.
 
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an

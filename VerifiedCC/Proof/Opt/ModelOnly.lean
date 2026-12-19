@@ -111,8 +111,8 @@ test that the case is undefined there, beside those of
 indeterminate operand is never genuine, but it does re-prove the passes
 that depend on loads' results.
 
-`genuine_step` checks that the list is exact: from a `Genuine` state,
-every step of `Cfg.lts` enters undefined behaviour.
+`genuine_step` checks that the list is sound against `Cfg.lts`: from a
+`Genuine` state, every step enters undefined behaviour.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -237,9 +237,8 @@ def instrOps : Instr → List AExpr
 
 /-- **The genuine failures** (module docstring): a running state with a
 genuine failure (`ExprUB`), in the activation's context, in some operand
-among those its next step evaluates, whether or not evaluation, which
-stops at the first failing operand, reaches it (the step fails either
-way, `evalList_none`). A branch evaluates its condition, then the taken
+among those a successful next step needs, whatever else fails in the
+step (`genuine_step`: every step from it enters undefined behaviour). A branch evaluates its condition, then the taken
 edge's arguments only, once the condition has a truth value. -/
 def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run (.op i :: _) _ a _ _ => ∃ e ∈ instrOps i, ExprUB (a.ctx gs) a.temps e.2
@@ -254,7 +253,7 @@ def Genuine (gs : List Cfg.Unit) : State → Prop
 failing step is taken from: every state that is not `Genuine`. -/
 def ModelOnly (gs : List Cfg.Unit) (s : State × List C.Event) : Prop := ¬ Genuine gs s.1
 
-/-! ## The list is exact -/
+/-! ## The list is sound -/
 
 theorem evalList_none {X : Ctx} {ρ : Temps} {es : List AExpr} (h : ∃ e ∈ es, ExprUB X ρ e.2) :
     evalList instrSem X ρ es = none := by
@@ -283,7 +282,7 @@ theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {a : Act} {stk : 
   | none => exact hg.elim
   | some e => exact ExprUB.eval_none (e := e.2) hg
 
-/-- **The list is exact**: every step from a genuine failure enters
+/-- **The list is sound**: every step from a genuine failure enters
 undefined behaviour. -/
 theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List C.Event} {l : Option C.Event}
     (hg : Genuine gs s.1) (hs : (Cfg.lts gs E).step s l s') : (Cfg.lts gs E).ub s' := by

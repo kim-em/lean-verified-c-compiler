@@ -14,9 +14,8 @@ a step from a state that `MO` does not mark. `MO` is a predicate on
 states, consulted at the state a failing step leaves. The passes'
 marking, `ModelOnly gs` (`Proof/Opt/ModelOnly.lean`), marks a
 `Cfg.lts` state `(c, log)` when `c` is not genuine (`Genuine gs c`):
-when no operand among those its next instruction or terminator
-evaluates is in one of an exact list of undefined cases (whether or not
-evaluation, which stops at the first failing operand, reaches it). A step into undefined behaviour from a marked state is a
+when no operand among those a successful step of its next instruction
+or terminator needs is in one of an exact list of undefined cases. A step into undefined behaviour from a marked state is a
 model-only failure: one the model has where the admitted source
 profile defines the behaviour, or an undefined case the list leaves out
 deliberately (`ftoi` out of range, say).
