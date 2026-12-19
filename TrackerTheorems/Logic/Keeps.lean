@@ -29,11 +29,13 @@ structure Keeps (m m₂ : Mem) : Prop where
   next_le : m.next ≤ m₂.next
   old : ∀ b, b < m.next → m₂.blocks b = m.blocks b
   dead : ∀ b blk, m.next ≤ b → m₂.blocks b = some blk → blk.alive = false ∧ ∃ d, blk.died = some d ∧ d < m₂.clock
+  /-- The blocks the call allocated were never shared with the environment. -/
+  priv : ∀ b blk, m.next ≤ b → m₂.blocks b = some blk → blk.shared = false ∧ blk.exposed = false
   fresh : Mem.Fresh m₂
   clock_le : m.clock ≤ m₂.clock
   rest : { m₂ with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
-  /-- The definitions external calls bound stay bound (`Mem.bindExt`). -/
-  ext : ∀ g d, m.extDefs g = some d → m₂.extDefs g = some d
+  /-- No external call bound a definition (`Mem.bindExt`). -/
+  ext : m₂.extDefs = m.extDefs
 
 namespace Keeps
 
@@ -41,10 +43,11 @@ theorem refl {m : Mem} (h : Mem.Fresh m) : Keeps m m where
   next_le := Nat.le_refl _
   old _ _ := rfl
   dead b blk hb h' := by rw [h b hb] at h'; cases h'
+  priv b blk hb h' := by rw [h b hb] at h'; cases h'
   fresh := h
   clock_le := Nat.le_refl _
   rest := rfl
-  ext _ _ h := h
+  ext := rfl
 
 theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂ m₃) : Keeps m₁ m₃ where
   next_le := Nat.le_trans h₁.next_le h₂.next_le
@@ -55,6 +58,10 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
       obtain ⟨ha, d, hd, hlt⟩ := h₁.dead b blk hb h
       exact ⟨ha, d, hd, Nat.lt_of_lt_of_le hlt h₂.clock_le⟩
     · exact h₂.dead b blk (Nat.le_of_not_lt hb₂) h
+  priv b blk hb h := by
+    by_cases hb₂ : b < m₂.next
+    · rw [h₂.old b hb₂] at h; exact h₁.priv b blk hb h
+    · exact h₂.priv b blk (Nat.le_of_not_lt hb₂) h
   fresh := h₂.fresh
   clock_le := Nat.le_trans h₁.clock_le h₂.clock_le
   rest := by
@@ -65,7 +72,7 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
     obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7⟩ := e₂
     exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, trivial, g6.trans h6,
       g7.trans h7⟩
-  ext g d h := h₂.ext g d (h₁.ext g d h)
+  ext := h₂.ext.trans h₁.ext
 
 /-- The caller's cells survive. -/
 theorem cellVal {m m₂ : Mem} (h : Keeps m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
@@ -95,8 +102,12 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
   obtain ⟨blk, hblk⟩ : ∃ blk, m₂.blocks m.next = some blk := by
     rw [h.old _ (by rw [hn₁]; bomega)]; exact Option.isSome_iff_exists.mp hb₀
   have hfa : m₂.freeAll [m.next] = m₂.free m.next blk := by simp [Mem.freeAll, hblk]
+  have hsh : blk.shared = false ∧ blk.exposed = false := by
+    rw [h.old _ (by rw [hn₁]; bomega)] at hblk
+    simp [storeMem, Mem.alloc, Mem.update, Mem.setBytes] at hblk
+    rw [← hblk]; exact ⟨rfl, rfl⟩
   rw [hfa]
-  refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_, fun g d hg => ?_⟩
+  refine ⟨?_, fun b hb => ?_, fun b blk' hb h' => ?_, fun b blk' hb h' => ?_, fun b hb => ?_, ?_, ?_, ?_⟩
   · simp [Mem.free, Mem.update]; bomega
   · have hne : b ≠ m.next := by bomega
     simp only [Mem.free, Mem.update, hne, ↓reduceIte]
@@ -108,6 +119,11 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
       have hb' : m.next + 1 ≤ b := by bomega
       obtain ⟨ha, d, hd, hlt⟩ := h.dead b blk' (by rw [hn₁]; bomega) h'
       exact ⟨ha, d, hd, by simp [Mem.free, Mem.update]; bomega⟩
+  · simp only [Mem.free, Mem.update] at h'
+    by_cases e : b = m.next
+    · subst e; simp at h'; subst h'; exact hsh
+    · simp only [e, ↓reduceIte] at h'
+      exact h.priv b blk' (by rw [hn₁]; bomega) h'
   · have hne : b ≠ m.next := by simp [Mem.free, Mem.update] at hb; bomega
     simp only [Mem.free, Mem.update, hne, ↓reduceIte]
     exact h.fresh b (by simpa [Mem.free, Mem.update] using hb)
@@ -116,8 +132,8 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
     cases m₂; cases m
     simp only [storeMem, Mem.alloc, Mem.update, Mem.free, Mem.mk.injEq] at e ⊢
     simp_all
-  · have := h.ext g d (by simpa [storeMem, Mem.alloc, Mem.update] using hg)
-    simpa [Mem.free, Mem.update] using this
+  · have := h.ext
+    simpa [Mem.free, Mem.update, storeMem, Mem.alloc] using this
 
 end Keeps
 

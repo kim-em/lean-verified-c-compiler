@@ -74,18 +74,6 @@ theorem readsAlike_call (hL : Link L u bf N) {b : BlockId} {m₁ m₂ : Mem} (hk
     | some _ => cases hr
 end
 
-theorem valsOf_done {kids : List RExpr} {vs : List Val} {fps : List Footprint} (h : valsOf kids = some (vs, fps)) :
-    ∀ k ∈ kids, k.done.isSome := by
-  induction kids generalizing vs fps with
-  | nil => simp
-  | cons k ks ih =>
-    cases k <;> simp [valsOf] at h
-    obtain ⟨vs', fps', h', -⟩ := h
-    intro k hk
-    simp at hk; rcases hk with rfl | hk
-    · simp [RExpr.done]
-    · exact ih h' k hk
-
 /-! ### A call -/
 
 section
