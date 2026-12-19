@@ -84,11 +84,15 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct s { _Alignas(32) int x; }; int f(struct s *p) { return p->x; }" == some ["slice.member"]
 -- A local holding a union, never initialised.
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.i; }" == some ["slice.init"]
--- A local structure never initialised, whose padding a character read could see.
+-- Intake only: a local structure never initialised, whose members are
+-- assigned, and an array of them (admitted since the aggregates
+-- unblocker's PR A; in the semantics, on the `Step.initIndet` path, a
+-- character read of their padding while it still holds `.undef` picks,
+-- `c17-13`).
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s v; v.c = 1; v.i = 2; return v.c; }" ==
-  some ["slice.init"]
+  some []
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
-  some ["slice.init"]
+  some []
 -- An enumerated member reached only through a pointer member, by a pointer.
 #guard ids? "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; struct out *g;" ==
   some ["slice.type"]
@@ -334,17 +338,84 @@ theorem init_dest_bad_object :
 def sArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2)) {} none, align := 4, loc := pos0 }
 def iLv : LocalVar := { name := "i", type := intTy, align := 4, loc := pos0 }
 
-/-- An object of a structure or union type, or of an array of them,
-needs an initialiser (`Slice.checkCompInit`), so that its padding is
-zeroed; a scalar does not. -/
+/-- A body with no statement: it takes no address and assigns nothing,
+so a named local without an initialiser and with no alignment specifier
+is `register`-like (`C.regLikeIn`). -/
+def fb0 : FunctionBody := { params := #[], locals := #[], body := .null }
+/-- `sLv` named in the source, so `register`-like in `fb0`; `sLv`
+itself, unnamed, is not. -/
+def sRegLv : LocalVar := { sLv with source := "s" }
+/-- `sRegLv` with an alignment specifier, which no `register` object has
+(C17 6.7.5p2): not `register`-like. -/
+def sAlignLv : LocalVar := { sRegLv with explicitAlign := some 4 }
+def s13Lv : LocalVar := { name := "s", type := compTy 13, align := 4, loc := pos0 }
+def u11Lv : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+def u12ArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 12) (.fixed 2)) {} none, align := 4, loc := pos0 }
+
+/-- An automatic structure, or an array of them, needs no initialiser
+(`Slice.checkCompInit`), unless it holds a union by value at any depth
+(11; 12, which holds 11; an array of 12) or is `register`-like (C17
+6.3.2.1p2, `c17-146`); with an initialiser each is admitted, and a
+scalar needs none. -/
 theorem comp_init :
-    (Slice.checkCompInit ["u"] "f" uLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit [] "f" uLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit [] "f" sLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit ["s"] "f" sLv).rejections.isEmpty = true ∧
-      (Slice.checkCompInit [] "f" sArrLv).rejections.isEmpty = false ∧
-      (Slice.checkCompInit [] "f" iLv).rejections.isEmpty = true := by
+    (Slice.checkCompInit cs fb0 ["u"] "f" uLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" uLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 [] "f" u11Lv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 [] "f" u12ArrLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 ["a"] "f" u12ArrLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" sLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" s13Lv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" sArrLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" sRegLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
+      (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true := by
   decide +kernel
+
+-- From source: a structure without an initialiser whose address is
+-- taken, or whose members are assigned, or an array of them, is
+-- admitted, and so is one holding a union only through a pointer; one
+-- holding a union by value, a union, and a `register`-like structure
+-- (never assigned, its address never taken) are refused.
+#guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); return v.i; }" == some []
+#guard ids? "struct s { int a; int b; }; int f(void) { struct s v; v.a = 1; v.b = 2; return v.a + v.b; }" == some []
+#guard ids? "struct s { int a; }; int f(void) { struct s v[2]; v[0].a = 1; v[1].a = 2; return v[0].a + v[1].a; }" == some []
+#guard ids? "union u { int i; char c; }; struct t { union u *p; int k; }; void g(struct t *); int f(void) { struct t v; g(&v); return v.k; }" == some []
+#guard ids? "struct t { int k; union { int i; char c; } u; }; void g(struct t *); int f(void) { struct t v; g(&v); return v.k; }" == some ["slice.init"]
+#guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.c; }" == some ["slice.init"]
+#guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
+-- A union held through a member array is held by value.
+#guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
+-- Intake only: a character view of the padding (in the semantics, on the
+-- `Step.initIndet` path and while the byte still holds `.undef`, a read
+-- that picks, `c17-13`).
+#guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); unsigned char *p = (unsigned char *)&v; return p[1]; }" == some []
+-- Intake only: the same view through a union of pointers (the source of
+-- the former reject fixture struct-uninit-padding.c).
+#guard ids? "struct s { char c; int i; }; union view { struct s *s; unsigned char *b; }; int f(void) { struct s v; v.c = 1; v.i = 2; union view w = { &v }; return w.b[1] == 0; }" == some []
+-- A jump past a union's initialiser is `slice.jump-init` (`c17-13`).
+#guard ids? "union u { unsigned n; unsigned char c; }; int f(void) { goto use; union u v = { .c = 1 }; use: return v.n; }" == some ["slice.jump-init"]
+-- A jump past the declaration is admitted; one back to before it, which
+-- would reach it again (C17 6.8p3), is `slice.goto-back`.
+#guard ids? "struct s { int a; }; int f(void) { goto set; struct s v; set: v.a = 7; return v.a; }" == some []
+#guard ids? "struct s { int a; }; int f(int n) { again: ; struct s v; v.a = n; if (n-- > 0) goto again; return v.a; }" == some ["slice.goto-back"]
+-- A `case` label past the declaration (C17 6.8p3, 6.8.4.2p7): admitted
+-- without an initialiser, `slice.jump-init` with one.
+#guard ids? "struct s { int a; }; int f(int k) { switch (k) { struct s v; case 1: v.a = k; return v.a; } return 0; }" == some []
+#guard (ids? "struct s { int a; }; int f(int k) { switch (k) { struct s v = {0}; case 1: v.a = k; return v.a; } return 0; }").map
+  (·.contains "slice.jump-init") == some true
+-- An alignment specifier takes the enclosing object's block out of the
+-- model's `register`-like case (C17 6.7.5p2: no `register` object has one): one
+-- the frontend keeps (`explicitAlign`), and `_Alignas(0)`, which it marks
+-- only (`LocalVar.notRegisterable`).
+#guard ids? "struct s { int a; }; int f(void) { _Alignas(4) struct s v; return v.a; }" == some []
+#guard ids? "struct s { int a; }; int f(void) { _Alignas(0) struct s v; return v.a; }" == some []
+-- A `register`-like array of structures (`sizeof` is no decay, C17
+-- 6.3.2.1p3, so its address is not taken).
+#guard ids? "struct s { int n; }; int f(void) { struct s a[2]; return sizeof a; }" == some ["slice.init"]
+-- A union two levels down (outer, inner, union), the outer object addressed.
+#guard ids? "union u { int i; char c; }; struct in { int k; union u x; }; struct out { struct in y; int z; }; void g(struct out *); int f(void) { struct out v; g(&v); return v.z; }" == some ["slice.init"]
 
 def volLv : LocalVar := { name := "s", type := compTy 0, align := 4, loc := pos0 }
 /-- The initialisation of `s`'s `volatile` member, which the intake refuses. -/
