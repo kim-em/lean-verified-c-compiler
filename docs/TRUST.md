@@ -1417,13 +1417,17 @@ assumes of the other code in the process:
   foreign object no unit declares (a GCC unit's own `count`, which its
   `next()` increments) is private, so the environment changes it
   unlisted (PR 21's sixth review); it stays in the loaded image's
-  footprint (`Open.footprint`, every object symbol's extent, as far as
-  that recorded extent goes: a symbol of size 0 reserves no byte), which
-  the environment never allocates over, so the environment cannot announce
-  it to the units either where the announcement's span meets that
-  extent (the footprint is one condition on an allocation, beside the
-  environment's area and the target's mapping and writability checks): a foreign function returning the address of
-  such a global (one with a symbol that no unit declares) hands out a
+  footprint where the linked model keeps its symbol (`Open.footprint`,
+  the modelled extent of every object symbol of `L.symbols`: a foreign
+  component's local definitions are dropped and reserve nothing, and a
+  symbol of modelled size 0 reserves no byte, `__dso_handle` excepted,
+  `dsoHandleSize`), which, under the theorems' premise that
+  `E.imageArea` covers the footprint, the environment never allocates
+  over (`EnvBadOps.allocBad`; the target also checks mapping and
+  modelled read-only bytes), so the environment cannot announce it to
+  the units either where the announcement's span meets that extent: a
+  foreign function returning the address of such a global (one with a
+  kept symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
   provenance only from the blocks live and exposed at the return,
   `C.OfAbi.ptr`, and the object has none), so a later use that needs
@@ -1431,9 +1435,11 @@ assumes of the other code in the process:
   guarantee ends (a dereference, say; a test against null stays
   defined), and where the contract requires the announcement,
   a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
-  and its operations have an outcome (`C.Mem.EnvOps`); bad operations (`C.Mem.EnvBadOps`) make a
-  return of that shape a violation anyway, and operations with neither outcome (a read that
-  disagrees with memory, say) make it impossible, no violation (`C.EnvViolation`) (PR 21's
+  and its operations have an outcome (`C.Mem.EnvOps`), and bad operations (`C.Mem.EnvBadOps`) make a
+  return of that shape a violation anyway (`C.EnvViolation`); operations with neither outcome are no
+  violation: a read that disagrees with memory before any bad operation makes the return
+  impossible, while an allocation that cannot be placed in a contract-allowed response steps
+  to `wrong` (`C.Step.envPlaceUB`, `env_ret_place_ub`) (PR 21's
   seventh review; docs/C-SEMANTICS.md, *Restrictions*, 8 (d); declaring
   and using it in a unit avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
@@ -1567,9 +1573,10 @@ assumes of the other code in the process:
   by the placement facts the initial memory records, `Main.pin`, ledger
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
-  of these only. Excluded from the guarantee: **a pointer that a foreign
-  component stores in its data at startup to storage with no block**
-  (a relocated `int *p = &x;` of a foreign `static int x`) is an
+  of these only. Excluded from the guarantee: **the uses that need the
+  original provenance of a pointer that a foreign component stores in
+  its data at startup to storage with no block** (a test against
+  null stays in; a relocated `int *p = &x;` of a foreign `static int x`) is an
   integer there, which a unit's load converts to a pointer with
   provenance only from the blocks live and exposed at the load
   (`C.Mem.Decode.ptrInts`); where the foreign private storage it
@@ -1584,17 +1591,23 @@ assumes of the other code in the process:
   (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup pointer
   into a foreign object that the linked units declare and one of them
   uses is not excluded, when the compiler admits the declaration (a
-  complete type; a used global of no size is refused) and the loaded
-  symbol's extent covers the access: that object is a linked symbol
+  complete type; a used global of no size is refused, `Lower.global`,
+  and the source block has the declared size, `startSize_of`), the
+  loaded symbol's extent covers the access, and the image passes the
+  loader's checks (`--check-image`): that object is a linked symbol
   (`C.Linked.syms` keeps a declaration that some unit uses,
   `C.usedSyms`) whose block is live and exposed from startup, so the
   load recovers it where it is the only candidate at the address (where
-  another live, exposed object ends at the same address, the load gives
-  restriction 3's ambiguity, `C.Mem.IntToPtr.two`, and a contract's
-  precondition that asks for exactly one block can reject it): a
+  another live, exposed object ends at the address it starts at, or
+  starts at the address one past its end, the load gives restriction
+  3's ambiguity, `C.Mem.IntToPtr.two`, which keeps both, and a
+  contract's precondition that asks for exactly one block can reject
+  it; with no neighbour, one past its end is rebuilt as one past it): a
   foreign `int a[2] = {0, 7}; int *p = a + 1;`, declared `extern int
   a[2]; extern int *p;` and used in our units, gives `*p == 7` while
-  the initial bytes of `p` and `a` are still there at the reads.
+  the load of `p` still sees its startup integer bytes and `a` its
+  initial bytes (a unit's copy or assignment of `p` stores the rebuilt
+  pointer whole, which keeps that reconstruction).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1613,10 +1626,14 @@ assumes of the other code in the process:
   require the allocation: the returned pointer takes
   provenance only from the blocks live and exposed when the result
   decodes, after the response's operations (`C.Step.extRet`,
-  `C.OfAbi.ptr`). An announced object whose block is still live and
-  covers the address then is a candidate (one ended by `EnvOp.free`,
-  in this response or an earlier one, is not), with three cases: the
-  only candidate, the pointer recovers it; one of two, where another
+  `C.OfAbi.ptr`). The candidates are all the live, exposed object
+  blocks whose range contains the address, one past the end included,
+  then: an announced object whose block is still live and covers the
+  address is one (one ended by `EnvOp.free`, in this response or an
+  earlier one, is not, and another block, such as a right neighbour or
+  a new announcement at the address, can be selected instead), with
+  three cases for the announced object: the only candidate, the
+  pointer recovers it; one of two, where another
   live, exposed object starts or ends at the same address (either
   orientation), the pointer is restriction 3's ambiguity
   (`C.Mem.IntToPtr.two`), which keeps both candidates for a later use
@@ -1629,9 +1646,11 @@ assumes of the other code in the process:
   VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows
   the first `get` only with its announcement and a later one without);
   where the contract requires it, a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
-  and its operations have an outcome (`C.Mem.EnvOps`); bad operations (`C.Mem.EnvBadOps`) make a
-  return of that shape a violation anyway, and operations with neither outcome (a read that
-  disagrees with memory, say) make it impossible, no violation (`C.EnvViolation`).
+  and its operations have an outcome (`C.Mem.EnvOps`), and bad operations (`C.Mem.EnvBadOps`) make a
+  return of that shape a violation anyway (`C.EnvViolation`); operations with neither outcome are no
+  violation: a read that disagrees with memory before any bad operation makes the return
+  impossible, while an allocation that cannot be placed in a contract-allowed response steps
+  to `wrong` (`C.Step.envPlaceUB`, `env_ret_place_ub`).
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment
