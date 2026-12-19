@@ -4717,7 +4717,8 @@ for tn in theorem-ast theorem-proofs; do
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
 done
 python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
-  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" <<'PY'
+  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
+  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
@@ -4738,15 +4739,16 @@ with open(sys.argv[3], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write("".join(expect))
-# Each row with proofs, its program said to be in its statements' file:
-# each proof is refused, as about another module's program.
+# Each row with proofs, its program said to be in another module (the
+# library's Common): each proof is refused, as about another module's
+# program.
 out, expect = [], []
 for r in rows:
     if not r.get("proofs"):
         continue
-    r = dict(r, ast=r["file"])
+    r = dict(r, ast="TrackerTheorems/Common.lean")
     out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], r["file"][: -len(".lean")].replace("/", ".")
+    ns, mod = r["namespace"], "TrackerTheorems.Common"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
                       f"{ns}.program is not declared in {mod}\n")
@@ -4754,8 +4756,36 @@ with open(sys.argv[5], "w", encoding="utf-8") as f:
     f.write("\n".join(out))
 with open(sys.argv[6], "w", encoding="utf-8") as f:
     f.write("".join(expect))
+# Each row with proofs, its statements (and proofs) in the other order:
+# each statement is refused, as not the generic statement of its place.
+templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
+out, expect = [], []
+for r in rows:
+    if len(r.get("proofs", [])) != 2:
+        continue
+    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p, t in zip(r["statements"], r["proofs"], templates):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"the statement is not {t} {ns}.program {ns}.output\n")
+with open(sys.argv[7], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[8], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# The verdicts each checker owes: one per row (theorem-ast.py), one per
+# statement (theorem-proofs.py).
+with open(sys.argv[9], "w", encoding="utf-8") as f:
+    f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
 PY
-for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused"; do
+read -r want_ast want_proofs < "$out/theorems-counts"
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
+  if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
+done
+for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
+    otherstmt:"a statement other than its place's generic statement is refused"; do
   nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     fail "theorems: no row of theorems.toml for the $nn check"; continue; fi

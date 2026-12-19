@@ -682,7 +682,11 @@ or its correctness theorems import depends on it
   `putchar` may fail (`EOF`), and what startup and `exit` write is not
   constrained. The output on descriptor 1 that `putchar`'s responses
   record is the stream `stdout`'s (the contract's reading, so a buffered
-  C library keeps it); startup and `exit` list no reads (a premise);
+  C library keeps it: call by call, the bytes each call wrote to the
+  stream, not what reaches the file, which a later write error may
+  lose); startup and `exit` list no reads, `stdout`'s buffer is the
+  library's own, and no signal ends the process during a call (premises
+  of the contracts);
 * **its proofs**: the C theorem by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
@@ -697,8 +701,12 @@ or its correctness theorems import depends on it
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
 system headers are not those the module lists; once they match, any
 other unit fails), and that each statement is a definition of a
-proposition in the row's `file`, whose program is the row's `ast`
-module's `program`, and each proof a theorem whose declared type is that
+proposition in the row's `file` that is, definitionally, the generic
+statement of its place applied to the row's program and output
+(`Common.CSpecOf program output`, then `Common.MachineSpecOf`,
+`TrackerTheorems/Statements.lean`: those, `Common` and the contracts are
+what a reader trusts), with `program` the row's `ast` module's (checked
+for a row with no proofs named too), and each proof a theorem whose declared type is that
 statement, with the standard axioms only (`theorem-proofs.py`, which
 also refuses each row's proofs swapped, for that reason); the audit
 (`scripts/audit.sh`) covers the library as it covers every Lean file.

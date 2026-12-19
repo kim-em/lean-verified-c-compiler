@@ -1011,7 +1011,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
 def lean_code(text):
     """`text` with its comments (`--` to the end of the line, and `/- -/`,
     nested, doc comments among them) blanked out, newlines kept, and string
-    literals skipped, so that a declaration in a comment is not taken for
+    literals' contents blanked too, so that a declaration in a comment is not taken for
     one."""
     out, i, n, depth = list(text), 0, len(text), 0
     while i < n:
@@ -1019,7 +1019,11 @@ def lean_code(text):
         if depth == 0 and c == '"':
             i += 1
             while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
+                step = 2 if text[i] == "\\" else 1
+                for k in range(i, min(i + step, n)):
+                    if text[k] != "\n":
+                        out[k] = " "
+                i += step
             i += 1
         elif text.startswith("/-", i):
             depth += 1
@@ -1052,25 +1056,23 @@ def statement_lines(text, name, where, ns=None):
     `section` and `end` lines before it)."""
     lines = text.split("\n")
     code = lean_code(text).split("\n")
-    anywhere = [i for i, l in enumerate(code) if re.search(r"(^|[^\w.'])def\s+" + re.escape(name) + r"(?![\w.'])", l)]
+    spaces, stack = [], []
+    for l in code:
+        spaces.append(".".join(x for x in stack if x))
+        m = re.match(r"^namespace\s+(\S+)\s*$", l)
+        if m:
+            stack.append(m.group(1))
+        elif re.match(r"^(noncomputable\s+)?section\b", l):
+            stack.append(None)
+        elif re.match(r"^end\b", l) and stack:
+            stack.pop()
+    anywhere = [i for i, l in enumerate(code) if re.search(r"(^|[^\w.'])def\s+" + re.escape(name) + r"(?![\w.'])", l)
+                and (ns is None or spaces[i] == ns)]
     hits = [i for i in anywhere if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", code[i])]
     if len(anywhere) != 1 or len(hits) != 1:
-        raise DataError(f"{where}: {len(anywhere)} definitions of the statement {name}, not one of the form `def {name}`")
+        raise DataError(f"{where}: {len(anywhere)} definitions of the statement {name}"
+                        f"{' in the namespace ' + ns if ns else ''}, not one of the form `def {name}`")
     i = hits[0]
-    if ns is not None:
-        stack = []
-        for l in code[:i]:
-            m = re.match(r"^namespace\s+(\S+)\s*$", l)
-            if m:
-                stack.append(m.group(1))
-            elif re.match(r"^(noncomputable\s+)?section\b", l):
-                stack.append(None)
-            elif re.match(r"^end\b", l):
-                if stack:
-                    stack.pop()
-        active = ".".join(x for x in stack if x)
-        if active != ns:
-            raise DataError(f"{where}: the statement {name} is in the namespace {active or '(root)'}, not {ns}")
     lo = i
     if i > 0 and lines[i - 1].rstrip().endswith("-/"):
         j = i - 1
@@ -1114,6 +1116,10 @@ def load_theorems(path=THEOREMS, root=REPO):
     if set(doc) != {"theorem"} or not isinstance(doc["theorem"], list):
         raise DataError(f"{path}: the table must hold [[theorem]] rows and nothing else, not {sorted(doc)}")
     rows = doc["theorem"]
+    for k in ("program", "namespace", "ast", "file"):
+        vals = [r.get(k) for r in rows]
+        if len(set(map(str, vals))) != len(vals):
+            raise DataError(f"{path}: two theorem rows share a {k}")
     out = {}
     for r in rows:
         prog, file, names, ns, ast = r.get("program"), r.get("file"), r.get("statements"), r.get("namespace"), r.get("ast")

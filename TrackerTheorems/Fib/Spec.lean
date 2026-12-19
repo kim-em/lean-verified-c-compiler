@@ -3,8 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Fib.Program
-import TrackerTheorems.Common
-import Main.Theorems
+import TrackerTheorems.Statements
 
 /-!
 # fib: what the program does, and what its machine code does
@@ -36,7 +35,10 @@ fail with `EOF`, `Common.Run`). `program` is the unit lean-cc compiles for it
   of the image is a startup memory with the image's placement facts
   recorded (`Machine.lean`).
 
-The statements are definitions here (`CSpec`, `MachineSpec`); the
+The statements are definitions here (`CSpec`, `MachineSpec`), written
+out in full; each is `Common.CSpecOf program output` and
+`Common.MachineSpecOf program output` (`TrackerTheorems/Statements.lean`),
+which `scripts/tracker/theorem-proofs.py` checks. The
 theorems are `c_spec` (`TrackerTheorems/Fib/Theorem.lean`) and
 `machine_spec` (`TrackerTheorems/Fib/Machine.lean`).
 -/

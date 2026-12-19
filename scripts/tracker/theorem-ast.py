@@ -35,7 +35,10 @@ be reproduced here; the reason is printed). Once the listed headers
 match, any other unit fails, whatever the cause: a change of the source
 or of lean-cc, or of the host's other headers or of which headers it
 selects (a FAIL there is conservative). A module whose list of headers is
-missing, malformed or repeats a header fails.
+missing, malformed or repeats a header fails, and so does one that is not
+the row's (its program, command line and namespace), before any SKIP.
+Without --check, a file that exists and is not the row's generated
+module is not overwritten (exit status 2).
 Exit status 1 if any row fails, 2 on a usage or input error. Without
 --check, the modules are written (exit status 1 if lean-cc fails).
 """
@@ -103,6 +106,12 @@ def load_rows():
         if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
             raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
         out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
+    for k in ("program", "namespace", "ast"):
+        vals = [r[k] for r in out]
+        if len(set(vals)) != len(vals):
+            raise InputError(f"two rows of theorems.toml share a {k}")
+    if any(r["ast"] == q.get("file") for r in out for q in out):
+        raise InputError("a row's ast is a statements file")
     return out
 
 
@@ -154,8 +163,7 @@ def elaborate(row, lean_cc):
     if inputs.get("kind") != "system-files":
         raise RuntimeError(f"unexpected intake inputs: {inputs.get('kind')}")
     headers = [(sha256_file(h), h) for h in sorted(inputs["systemFiles"])]
-    shown = ["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]]
-    return doc, headers, " ".join(shown)
+    return doc, headers, command_of(row)
 
 
 def module_text(row, doc, headers, command):
@@ -204,21 +212,40 @@ end {row["namespace"]}
 
 def listed_headers(text):
     """The headers the module lists, or None if its list is missing or
-    malformed (no single count line, or a count other than the header
-    lines that follow it)."""
+    malformed: one `System headers: N` line, then exactly N header lines,
+    each well formed and naming a distinct path, then a blank line."""
     lines = text.splitlines()
-    counts = [i for i, x in enumerate(lines) if HEADER_COUNT.match(x)]
-    if len(counts) != 1:
+    counts = [i for i, x in enumerate(lines) if x.startswith("System headers:")]
+    if len(counts) != 1 or not HEADER_COUNT.match(lines[counts[0]]):
         return None
     i = counts[0] + 1
     n = int(HEADER_COUNT.match(lines[i - 1]).group(1))
-    got = [HEADER_LINE.match(x) for x in lines[i: i + n]]
-    if len(got) != n or not all(got) or (i + n < len(lines) and HEADER_LINE.match(lines[i + n])):
+    block = []
+    while i < len(lines) and lines[i].strip():
+        block.append(lines[i])
+        i += 1
+    got = [HEADER_LINE.match(x) for x in block]
+    if len(got) != n or not all(got):
         return None
     out = [(m.group(1), m.group(2)) for m in got]
     if len({p for _, p in out}) != n:
         return None
     return out
+
+
+DOC_LINE = re.compile(r"^  ast_document% .*$", re.M)
+
+
+def skeleton(text):
+    """The module without its document: what the row and its headers fix."""
+    return DOC_LINE.sub("  ast_document% DOC", text, count=1)
+
+
+def command_of(row):
+    return " ".join(["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]])
+
+
+GENERATED = re.compile(r"^# (\S+): the program \(generated; do not edit\)$", re.M)
 
 
 def main(argv):
@@ -255,6 +282,13 @@ def main(argv):
                       f" (regenerate it with scripts/tracker/theorem-ast.py)")
                 status = 1
                 continue
+            # The module is this row's (its program, command and namespace),
+            # whatever the host: checked before the headers can make it SKIP.
+            if skeleton(old) != skeleton(module_text(r, "", listed, command_of(r))):
+                print(f"FAIL {r['program']}: {r['ast']} is not the module of this row's program, command"
+                      f" ({command_of(r)}) and namespace (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = 1
+                continue
             here = []
             for h, p in listed:
                 try:
@@ -283,6 +317,14 @@ def main(argv):
                       f" of another GCC's, can also cause this)")
                 status = 1
         else:
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    m = GENERATED.search(f.read())
+                if not m or m.group(1) != r["program"]:
+                    print(f"theorem-ast: {r['ast']} exists and is not {r['program']}'s generated module;"
+                          f" not overwritten", file=sys.stderr)
+                    status = 2
+                    continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
