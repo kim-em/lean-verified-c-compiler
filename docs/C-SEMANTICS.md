@@ -14700,16 +14700,27 @@ refusal.
   does). The intake does not refuse it; it is a divergence from decision
   43's baseline in the frontend's elaboration, which predates this
   change for values that do not name the object, not in the semantics.
+  The same holds for a structure compound literal with a member
+  overridden later, which the frontend elaborates as its braced list
+  (`compoundAsList?`, lvcc #829): in `struct S s = {1, .p = (struct
+  P){n, 7}, .p.x = 2};` it keeps `s.p.y == n`, while GCC 11.5 at `-O0`
+  leaves `s.p.y` zero, with a constant in place of `n` too; a value
+  naming `s` that reads nothing (`&s.tag + 1 - &s.tag`) is accepted
+  there as well, since `Slice.compSelfUseAt?` refuses only values that
+  may read or modify an object.
   The pinned frontend also introduces the temporary for a range in a
   block-scope `static` object's initialiser, whose value must be
   constant: `static int a[2] = {[0 ... 1] = 0 && n};` inside a function
   (GCC accepts it and gives both elements 0, the `n` being unevaluated,
   6.5.13p4; `1 ? 3 : n` alike, 6.5.15p4) is refused by the frontend
   (`initializer element is not constant`), while `{0 && n, 0 && n}`,
-  `[0 ... 0] = 0 && n` and the file-scope range are accepted; with both
-  elements overridden (`[0] = 1, [1] = 2`) it elaborates and the intake
-  refuses the leftover temporary (`slice.range`). Both are refusals, on
-  the frontend's side (docs/COMPLETENESS.md).
+  `[0 ... 0] = 0 && n` and the file-scope range elaborate and pass
+  `Slice.check`; with both elements overridden (`[0] = 1, [1] = 2`) it
+  elaborates and `Slice.check` refuses the leftover temporary
+  (`slice.range`). The source driver refuses all of these first,
+  `driver.bool-init` (an identifier in an integer object's static
+  initialiser, `Driver.BoolInit`), so a frontend fix alone admits none
+  of them (docs/COMPLETENESS.md).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to

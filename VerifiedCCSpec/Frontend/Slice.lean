@@ -1686,8 +1686,10 @@ values that only share a position the frontend made up (offset 0) are
 refused too, as a precaution. The later stores of a range whose value is
 held in a `__range.N` temporary (one with side effects or that reads an
 object), which read the temporary, are reported here as well, when two
-of them survive the overrides, besides `checkLocal`'s report for the
-temporary (once per initialiser, however many ranges): telling a temporary from a user's `__range`, renamed
+of them survive the overrides, once per initialiser however many
+ranges; `checkLocal` reports each temporary besides, once per temporary
+(`int a[4] = {[0 ... 1] = n, [2 ... 3] = m};` gets three `slice.range`s).
+Telling a temporary from a user's `__range`, renamed
 `__range.N` too, needs the function's objects. The positions are sorted by offset, so
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
@@ -2046,7 +2048,7 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   | none =>
   match (if C.wholeInit steps then none else compSelfUseAt? x steps.toList) with
   | some pos => reject "slice.init-order" pos
-      "an initialiser of an object with a structure or union in it names the object and may read or modify it: the steps do not tell a braced list from a compound literal of the structure's type, which C17 gives its own object"
+      "an initialiser of an object with a structure or union in it names the object and may read or modify an object (not necessarily this one): the steps do not tell a braced list from a compound literal of the structure's type, which C17 gives its own object"
   | none =>
   match (if C.wholeInit steps then none else selfReadAt? x false [] steps.toList) with
   | some (pos, why) => reject "slice.init-order" pos why
