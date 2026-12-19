@@ -998,8 +998,8 @@ declarations agree, as C17 6.7.5p8 (C11 6.7.5p7) asks of `_Alignas`:
 where the definition has a specifier, each other declaration has none
 or one that specifies equivalent alignment, and where the definition
 has none, so does each other declaration (a plain `int g = 1;` beside
-`extern _Alignas(4) int g;` violates it, though the effective
-alignments agree). The pinned frontend records, for each declaration, the effective
+another unit's declaration of `g` with `_Alignas(4)` violates it,
+though the effective alignments agree). The pinned frontend records, for each declaration, the effective
 nonzero alignment of its `_Alignas` specifiers (`DeclLoc.alignas`;
 `_Alignas(0)` alone gives none) apart from that of GNU's `aligned`
 (`DeclLoc.gnuAligned`, a
