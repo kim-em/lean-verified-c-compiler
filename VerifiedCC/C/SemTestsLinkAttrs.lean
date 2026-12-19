@@ -3259,16 +3259,20 @@ def pBlk : Block :=
     addr := some 4096, exposed := true, born := 0, died := none, shared := true, kind := .object true,
     owner := .unit, volatile := [] }
 
-def mP : Mem :=
+def mP₀ : Mem :=
   { blocks := fun b => if b = 0 then some pBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
+
+/-- ... with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mP : Mem := { mP₀ with handoffViews := [mP₀.sharedView] }
 
 theorem mP_init : InitMem LP' mP := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hst : LP'.strs = [] := by decide
   have hg : SemTestsMainArgv.Grid mP := by
     intro b blk hb
-    rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
+    rcases b with _ | b <;> simp [mP, mP₀, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
@@ -3277,15 +3281,15 @@ theorem mP_init : InitMem LP' mP := by
     · cases h
       exact ⟨pBlk, rfl, .objUnit rfl rfl rfl rfl rfl rfl rfl (fun _ => by simp [pBlk]) (by decide), rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP] at h1 h2
-  · intro b h; rcases b with _ | b <;> simp [mP] at h ⊢
-  · intro b blk h; rcases b with _ | b <;> simp [mP, pBlk] at h <;> subst h <;> intro h <;> cases h
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [mP, mP₀] at h1 h2
+  · intro b h; rcases b with _ | b <;> simp [mP, mP₀] at h ⊢
+  · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀, pBlk] at h <;> subst h <;> intro h <;> cases h
   · intro b blk h
-    rcases b with _ | b <;> simp [mP] at h
+    rcases b with _ | b <;> simp [mP, mP₀] at h
     subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
-  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP, mP₀] at h <;> subst h <;> rfl
 
 /-- **An undefined weak reference starts, and is null**: the units of
 `int *p = &w;` with `w` weak and undefined resolve (`weak_p_ok`), the
@@ -3310,7 +3314,7 @@ theorem weak_p_starts_null :
     · show Mem.IntToPtr _ 0 _
       refine .none ?_
       rintro b blk a ⟨hb, -, -, -, ha, h0, -⟩
-      rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb
+      rcases b with _ | b <;> simp [mP, mP₀, pBlk] at hb <;> subst hb
       simp at ha; subst ha; simp at h0
 
 /-- `main` naming the inline-only `sq` without calling it (`(void) sq;`, the
@@ -3533,7 +3537,7 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, startMem₀, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)

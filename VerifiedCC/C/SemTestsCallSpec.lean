@@ -2021,7 +2021,7 @@ theorem o_inv_used {spec : CallSpec} {log : List Event}
     (hc : ∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ ∧
       ContractOK LP EnvSpec.any log m₁ [] (.callIn 64 [.mk 32 7] [.read 128 68] 0 0))
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP EnvSpec.any (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68])
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ → AtSixtyEight m₁) :
     CallInTotal LP EnvSpec.any spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
@@ -2077,7 +2077,7 @@ theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ → Inv m₁)
     (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
     (hpre : spec.pre ⟨Event.eraseLog ((oMemOf oBlk [] fun _ => none).histView log), [.mk 32 7], [.read 128 68],
-      (oMemOf oBlk [] fun _ => none).sharedView⟩)
+      (oMemOf oBlk [] fun _ => none).sharedView, (oMemOf oBlk [] fun _ => none).lastView⟩)
     (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
     CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 ∧
       KeepsInv LP e68 Inv [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] 0 0 :=
@@ -2329,7 +2329,7 @@ theorem t_trap_rejected : ¬ CallInTotal LT EnvSpec.any (retSpec seven) [] (fnMe
   hT.trap [] _ none _ t_runs.1 t_runs.2 (by simp [InCall, invDepth]) rfl
 
 /-- `x`'s block pending, the environment in control. -/
-def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x")
+def xWait : State := .wait [.asm xInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 xF xBody)] (fnMem "x").pushView
 
 /-- `x`'s run to its block. Its outcomes there are single steps, apart
 (`CallInTotal.halt` and `trap` take the last step separately). -/
@@ -2475,14 +2475,14 @@ block 1 and passes control to the environment. -/
 
 theorem y_runs :
     Star (openLTS LY Eno) (.wait [] yMem, []) [hCall, .asm nopInfo []]
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared, [hCall, .asm nopInfo []]) := by
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView, [hCall, .asm nopInfo []]) := by
   have h1 : (openLTS LY Eno).step (.wait [] yMem, []) (some hCall)
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "y", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       (by decide) .nil .nil rfl .nil, rfl⟩
   have h2 : (openLTS LY Eno).step
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
-      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
+      (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared.pushView,
         [hCall, .asm nopInfo []]) := by
     refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
     · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

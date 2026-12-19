@@ -1015,7 +1015,7 @@ theorem external_notFlt (L : Linked) (E : EnvSpec) (log : List Event)
     (hta : ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis) (hl : abis.length = vs.length)
     (hcl : m₁.ExposeClosure vs m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym abis 0))
-      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) :=
+      (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) :=
   .external hp hv hnc hn hb ha hkd hx hr hva hpre hta hl hcl
 
 /-- `Step.retOutUB` makes a return to the environment undefined when the
@@ -1125,7 +1125,7 @@ theorem external_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List 
     (hx : ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) [.f64 x] h t knr)
     (hpre : (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) [.f64 x] m₂.sharedView) (hcl : m.ExposeClosure [.f64 x] m₂) :
     CallStep L E log e c k a stk m (some (.extCall sym [.sse 64 x] 0))
-      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr)) := by
+      (.wait (.pending sym [.sse 64 x] [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr).pushView) := by
   refine .external hp hv hnc hn hb ha hkd hx (by rw [hr, hT]; decide)
     (by rw [hargs]; rintro ⟨_, h, _, rfl⟩; have := List.mem_of_mem_drop h; simp at this) hpre ?_ rfl hcl
   rw [hargs]
@@ -1151,7 +1151,7 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hops : m.EnvOps E.imageArea ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
-      (.expr e' c k a stk m₁) := by
+      (.expr e' c k a stk m₁.popView) := by
   refine .extRet hal hops ?_ hp
   rw [hr]
   exact .val (.f64 (by rw [hT]; rfl))

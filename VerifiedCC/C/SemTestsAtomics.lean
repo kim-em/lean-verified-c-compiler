@@ -2446,7 +2446,7 @@ declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
 theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
-      (.expr (.val (.int 7) []) c k a [] m) :=
+      (.expr (.val (.int 7) []) c k a [] m.popView) :=
   .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
 
 /-- ... and so is a result returned to the environment: a function

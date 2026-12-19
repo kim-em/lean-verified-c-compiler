@@ -424,7 +424,7 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       m₁ abis)
     (hl : abis.length = 1) (hcl : m₁.ExposeClosure [.ptr (.blk 7 0)] m₂) (h7 : m₂.blocks 7 = some strBlk) :
     CallStep L strlenE log e c k a stk m (some (.extCall "strlen" abis 0))
-      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
+      (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr).pushView) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
   · simp [Mem.ptrView, Mem.norm, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]

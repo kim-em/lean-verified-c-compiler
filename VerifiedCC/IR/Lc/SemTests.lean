@@ -930,9 +930,9 @@ def firstOnly : EnvSpec := { contract := fun _ => { allowed := fun _ log _ _ _ _
 `firstOnly` forbids, as before it. -/
 theorem lc_extRet_unchecked (m : Mem) (a : Act) :
     Step [] firstOnly [] (.wait [.pending "f" [] [] none none .stop a] m) (some (.extRet none []))
-      (.stmt .skip .stop a [] m) ∧
+      (.stmt .skip .stop a [] m.popView) ∧
     Step [] firstOnly [.envStep []] (.wait [.pending "f" [] [] none none .stop a] m)
-      (some (.extRet none [])) (.stmt .skip .stop a [] m) :=
+      (some (.extRet none [])) (.stmt .skip .stop a [] m.popView) :=
   ⟨.extRet .nil .void, .extRet .nil .void⟩
 
 /-! ### Pointer-to-integer conversion -/
