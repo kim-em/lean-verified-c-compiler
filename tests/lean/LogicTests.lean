@@ -711,6 +711,38 @@ example (hT : L.target = Target.x86_64_linux) :
   have hi : tInt.ty = .int .int := rfl
   simp [pureVal, intConvKind, Ast.Expr.ty, ht, hi, h5]
 
+/-- `*p = 2;` and `++*p;` assign through a pointer, outside the rules:
+`c_exec` leaves the goal as it is. -/
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
+      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p")) tp
+      .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (lit 2 1)) tInt .rvalue (pos 1)))
+      k a stk m) := by
+  c_exec
+  exact h
+
+example {Q : State → Prop} {tp : QualType}
+    (h : Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
+      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      .rvalue (pos 1))) k a stk m)) :
+    Exec L E log Q (.stmt (.expr (.mk (.incDec true true (.mk (.deref (.mk (.conv .lvalue (.mk (.var (.local "p"))
+      tp .lvalue (pos 1)) false false) tp .rvalue (pos 1)) false) tInt .lvalue (pos 1)) (.signed 32) tInt false) tInt
+      .rvalue (pos 1))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `if (n) { if (n) ; else x = 1; }`: the inner `else` is decided by the
+outer test and closed, and no witness of the assignment is left
+unassigned (the declaration would have metavariables). -/
+example (hv : (pureVal ⟨L, a⟩ m (rd "n" 1)).isSome) :
+    Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m')
+      (.stmt (.ite (rd "n" 1) (.ite (rd "n" 1) .null (.expr (.mk (.assign (var "x" 1) (lit 1 1)) tInt .rvalue (pos 1))))
+        .null) k a stk m) := by
+  c_exec
+  all_goals exact .done ⟨_, rfl⟩
+
 end Edges
 
 end VerifiedCC.LogicTests

@@ -23,7 +23,14 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 
 # The module of every .lean file under the directory $1 (tracked or not,
 # so a new file is checked before it is added), and its root module.
-mods_of() { echo "$1"; find "$1" -name '*.lean' -type f | LC_ALL=C sort | sed -e 's/\.lean$//' -e 's|/|.|g'; }
+# The probes other checks write into VerifiedCC/ for a moment, and
+# remove (statement-deps.sh, audit-selftest.sh), are not listed.
+probes=(VerifiedCC/StatementDepsProbe.lean VerifiedCC/AuditProbe.lean VerifiedCC/AuditProbeDep.lean)
+mods_of() {
+  echo "$1"
+  find "$1" -name '*.lean' -type f | LC_ALL=C sort | { grep -vxF "${probes[@]/#/-e}"; [ $? -le 1 ]; } \
+    | sed -e 's/\.lean$//' -e 's|/|.|g'
+}
 
 dep_args=()
 pkgs=$(python3 -I -c 'import json

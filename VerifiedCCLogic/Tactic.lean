@@ -33,7 +33,7 @@ it does not prove are left as goals, after the main one.
 * A loop with no invariant is run through: its test is split, and the
   second time its test is met on a path, `c_exec` stops there and
   leaves the goal. A branch whose condition is decided the other way
-  (`while (0)`) is closed.
+  (`while (0)`, or the test of an earlier branch again) is closed.
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
@@ -71,6 +71,7 @@ def goalState? (g : MVarId) : MetaM (Option Expr) := do
 
 /-- `e`'s head constructor and arguments, after unfolding definitions. -/
 def headOf (e : Expr) : MetaM (Name × Array Expr) := do
+  if e.isConstOf .anonymous then return (.anonymous, #[])
   let e ← whnfD e
   match e.getAppFn with
   | .const n _ => return (n, e.getAppArgs)
@@ -99,11 +100,13 @@ def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
 
 /-- Apply the rule `rule`; the goals it leaves whose type is an `Exec`
 judgment, perhaps under hypotheses, are the main ones (in order), the
-others side conditions. -/
-def applyRule (g : MVarId) (rule : Name) : MetaM (List MVarId × List MVarId) := do
+others side conditions (propositions) and data (the witnesses the side
+conditions determine, such as a cell's block). -/
+def applyRule (g : MVarId) (rule : Name) : MetaM (List MVarId × List MVarId × List MVarId) := do
   let gs ← g.apply (← mkConstWithFreshMVarLevels rule)
   let mut main := []
   let mut side := []
+  let mut data := []
   for g' in gs do
     let ty ← instantiateMVars (← g'.getType)
     let isMain ← forallTelescopeReducing ty fun _ b => do
@@ -111,10 +114,45 @@ def applyRule (g : MVarId) (rule : Name) : MetaM (List MVarId × List MVarId) :=
       return b.isAppOf ``Exec
     if isMain then main := main ++ [g']
     else if ← isProp ty then side := side ++ [g']
-  return (main, side)
+    else data := data ++ [g']
+  return (main, side, data)
 
 /-- Argument `i`, if there is one. -/
 def argN (args : Array Expr) (i : Nat) : Expr := args.getD i (.const .anonymous [])
+
+/-- Whether the type `t` may be one `intTy` accepts: false only when it is
+known not to be (not an integer type, or `_Bool`). -/
+def intTyShape (t : Expr) : MetaM Bool := do
+  let (qh, qargs) ← headOf t
+  unless qh == ``LeanCFrontend.Ast.QualType.mk do return true
+  let (ch, cargs) ← headOf (argN qargs 0)
+  if ch == .anonymous then return true
+  unless ch == ``LeanCFrontend.Ast.CType.int do return false
+  let (kh, _) ← headOf (argN cargs 0)
+  return kh != ``LeanCFrontend.IntKind.bool
+
+/-- The type of the AST expression `e`, if it is a constructor. -/
+def exprTy? (e : Expr) : MetaM (Option Expr) := do
+  let (h, args) ← headOf e
+  return if h == ``LeanCFrontend.Ast.Expr.mk then some (argN args 1) else none
+
+/-- Whether `e` may be an operand `pureVal` takes: `pureShape`, of a type
+`intTy` may accept. -/
+def operandShape (shape : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
+  if let some t ← exprTy? e then
+    unless ← intTyShape t do return false
+  shape e
+
+/-- Whether `e` may be an integer variable: `.var` as an lvalue, of a
+type `intTy` may accept. -/
+def varShape (e : Expr) : MetaM Bool := do
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (vh, _) ← headOf (argN args 0)
+  unless vh == ``LeanCFrontend.Ast.ExprNode.var || vh == .anonymous do return false
+  let (ch, _) ← headOf (argN args 2)
+  unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
+  intTyShape (argN args 1)
 
 /-- Whether `e` may be an expression `pureVal` evaluates: false only when
 its shape is known to be outside `pureVal` (a node it has no case for),
@@ -128,18 +166,17 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | ``LeanCFrontend.Ast.ExprNode.intConst => return true
   | ``LeanCFrontend.Ast.ExprNode.conv =>
     let (kh, _) ← headOf (argN nargs 0)
-    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then
-      let (eh, eargs) ← headOf (argN nargs 1)
-      unless eh == ``LeanCFrontend.Ast.Expr.mk do return true
-      let (vh, _) ← headOf (argN eargs 0)
-      return vh == ``LeanCFrontend.Ast.ExprNode.var || vh == .anonymous
+    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then return ← varShape (argN nargs 1)
     if kh == ``LeanCFrontend.Ast.ConvKind.intPromotion || kh == ``LeanCFrontend.Ast.ConvKind.usualArith ||
         kh == ``LeanCFrontend.Ast.ConvKind.defaultArgPromotion || kh == ``LeanCFrontend.Ast.ConvKind.assign ||
-        kh == ``LeanCFrontend.Ast.ConvKind.cast || kh == .anonymous then
-      pureShape (argN nargs 1)
-    else return false
+        kh == ``LeanCFrontend.Ast.ConvKind.cast then
+      return ← operandShape pureShape (argN nargs 1)
+    -- An unknown kind: an lvalue read or a value conversion.
+    if kh == .anonymous then
+      return (← varShape (argN nargs 1)) || (← operandShape pureShape (argN nargs 1))
+    return false
   | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>
-    return (← pureShape (argN nargs 2)) && (← pureShape (argN nargs 3))
+    return (← operandShape pureShape (argN nargs 2)) && (← operandShape pureShape (argN nargs 3))
   | .anonymous => return true
   | _ => return false
 
@@ -153,8 +190,12 @@ def exprRule (e : Expr) (asg incDec : Name) : MetaM (Option Name) := do
   let (eh, eargs) ← headOf e
   unless eh == ``LeanCFrontend.Ast.Expr.mk do return none
   let (nh, nargs) ← headOf (argN eargs 0)
-  if nh == ``LeanCFrontend.Ast.ExprNode.assign then return ← ifPure (argN nargs 1) asg
-  if nh == ``LeanCFrontend.Ast.ExprNode.incDec then return some incDec
+  if nh == ``LeanCFrontend.Ast.ExprNode.assign then
+    unless ← varShape (argN nargs 0) do return none
+    return ← ifPure (argN nargs 1) asg
+  if nh == ``LeanCFrontend.Ast.ExprNode.incDec then
+    unless ← varShape (argN nargs 2) do return none
+    return some incDec
   return none
 
 /-- The rule for a state, if `c_exec` has one: the statement's head and
@@ -256,7 +297,8 @@ def isBackEdge (g : MVarId) (s : Expr) : MetaM Bool := do
   let r := b.getArg! 1
   unless r.isAppOfArity ``LoopBack 8 do return false
   let rs := r.getAppArgs
-  if rs[0]!.hasLooseBVars || rs[1]!.hasLooseBVars then return false
+  unless rs[7]! == .bvar 0 do return false
+  if rs[0:7].toArray.any (·.hasLooseBVars) then return false
   let (_, sargs) ← headOf s
   return (← same rs[0]! st) && (← same rs[1]! k) && (← same rs[2]! (argN sargs 2)) &&
     (← same rs[3]! (argN sargs 3))
@@ -298,6 +340,8 @@ def astCtors (e : Expr) : MetaM Expr :=
 /-- Close a branch whose hypothesis `h`, the condition's value, is decided
 the other way. -/
 def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
+  -- Decided by an earlier branch's hypothesis.
+  if let some [] ← tryTac g (← `(tactic| contradiction)) then return true
   let saved ← saveState
   try
     let t ← astCtors (← instantiateMVars (← h.getType))
@@ -344,10 +388,12 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
   let some rule ← ruleFor s | return ([g], [], names)
   let saved ← saveState
   let r ← try some <$> applyRule g rule catch _ => pure none
-  let some (main, side) := r | do saved.restore; return ([g], [], names)
+  let some (main, side, data) := r | do saved.restore; return ([g], [], names)
   let mut sideLeft := []
   for sg in side do
     sideLeft := sideLeft ++ (← discharge cfg sg)
+  for dg in data do
+    unless ← dg.isAssigned do sideLeft := sideLeft ++ [dg]
   let mut mainLeft := []
   let mut names := names
   for mg in main do

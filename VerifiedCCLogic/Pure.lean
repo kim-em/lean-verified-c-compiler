@@ -16,7 +16,7 @@ by.
   constant, the read of a local or global integer object (`readVal`, a
   cell, `cellVal`, of a variable declared without `volatile`), or an
   integer arithmetic operation, comparison or conversion between
-  integer types (`intConvKind`) of such, whose operands have integer
+  integer types other than `_Bool` (`intConvKind`, `intTy`) of such, whose operands have integer
   types; `none` if `e` is of no such form or an operation
   in it is undefined (`intArith`).
 * `PE X m e r`: the runtime expression `r` is `e` partly evaluated, in
@@ -129,8 +129,8 @@ theorem convInt_signed {T : Target} {k : IntKind} {x : Int} (hb : k ≠ .bool) (
 
 /-! ### Pure expressions -/
 
-/-- The conversions between integer types that `pureVal` evaluates: every
-kind `Conv.int` takes (the integer promotions, the usual arithmetic
+/-- The conversions between integer types other than `_Bool` (`intTy`)
+that `pureVal` evaluates: every kind `Conv.int` takes (the integer promotions, the usual arithmetic
 conversions, the default argument promotions, conversion as if by
 assignment, and casts). -/
 def intConvKind : ConvKind → Bool
