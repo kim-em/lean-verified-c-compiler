@@ -301,7 +301,7 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (.cons (by rw [sigOf?_abiRet hsig, Frontend.Slice.callType_ret fty cargs]
                    exact .pending hsusp' (Frontend.Slice.callType_ret fty cargs ▸ retTyR_of_sig hft hsig)) hstk)
         (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
-        ((memEq_withExt _ _).bindExt _ _ _ _)⟩
+        (((memEq_withExt _ _).bindExt _ _ _ _).pushView)⟩
 
 /-- **`StmtFacts`, from the steps at statements**: the calls are
 `call_reach`, the progress `rel_progress`. -/

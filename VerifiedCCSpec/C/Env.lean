@@ -587,6 +587,8 @@ def popView (m : Mem) : Mem := { m with handoffViews := m.handoffViews.tail }
 @[simp] theorem sharedView_popView (m : Mem) : m.popView.sharedView = m.sharedView := rfl
 @[simp] theorem lastView_pushView (m : Mem) : m.pushView.lastView = m.sharedView := rfl
 @[simp] theorem lastView_recordRet (m : Mem) : m.recordRet.lastView = m.sharedView := rfl
+/-- A response that ends a context pops the view its handoff pushed. -/
+@[simp] theorem popView_pushView (m : Mem) : m.pushView.popView = m := rfl
 @[simp] theorem pushView_blocks (m : Mem) : m.pushView.blocks = m.blocks := rfl
 @[simp] theorem pushView_next (m : Mem) : m.pushView.next = m.next := rfl
 @[simp] theorem pushView_clock (m : Mem) : m.pushView.clock = m.clock := rfl

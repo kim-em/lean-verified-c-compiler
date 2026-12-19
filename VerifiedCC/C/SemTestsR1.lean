@@ -785,9 +785,9 @@ theorem env_static_startup : InitMem LE mE := by
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
     fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
-    ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    ⟨plE, ?_, ?_, by simp [mE, mE₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mE]; intro hb; repeat' split at hb
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · rw [hs] at h
     match b, h with
@@ -806,7 +806,7 @@ theorem env_static_startup : InitMem LE mE := by
   · rw [hs, hst] at h₁
     match b, h₁, h₂ with
     | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl⟩
-    | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE])
+    | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE, mE₀])
   · match b, h with
     | _ + 3, _ => rfl
   · intro i _

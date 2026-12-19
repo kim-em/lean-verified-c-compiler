@@ -67,7 +67,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       CallStep L E log (ready1 r t lv pT lf e fty gen ty bf v fpa) c kk a stk m
         (some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] 0))
         (.wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-          (m.bindExt "putchar" h t' knr)) := by
+          (m.bindExt "putchar" h t' knr).pushView) := by
     intro h t' knr hx
     refine .external .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) (by simp [Mem.norm]) hb hal hkd
       hx hna ?_ (by rw [hE]; trivial) hta rfl hxc (sp := 0)
@@ -79,7 +79,7 @@ theorem reach_putchar [E.PreTrue] {P : List Event → Prop} {W Q : State × List
       (∃ sp, l = some (.extCall "putchar" [.mk 32 (BitVec.ofInt 32 v)] sp)) ∧ ∃ h t' knr,
         ExtCallOK L E m a.unit "putchar" fty [e.ty.ty] [.int v] h t' knr ∧
         s = .wait (.pending "putchar" [.mk 32 (BitVec.ofInt 32 v)] [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-          (m.bindExt "putchar" h t' knr) := by
+          (m.bindExt "putchar" h t' knr).pushView := by
     intro l s hs
     cases hs with
     | internal hp hv _ hn hb' _ hk =>

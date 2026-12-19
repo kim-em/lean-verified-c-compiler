@@ -681,7 +681,7 @@ def mV : Mem := { mV₀ with handoffViews := [mV₀.sharedView] }
 theorem mV_blocks (b : Nat) (blk : Block) (h : mV.blocks b = some blk) :
     b < 4 ∧ blk.addr = some (16 * (b + 1)) ∧ blk.shared = true ∧ blk.exposed = true ∧ blk.owner = .unit ∧
       blk.size ≤ 8 ∧ blk.align ∣ 16 ∧ blk.alive = true ∧ blk.died = none := by
-  simp only [mV] at h
+  simp only [mV, mV₀] at h
   split at h; · cases h; subst_vars; decide
   split at h; · cases h; subst_vars; decide
   split at h; · cases h; subst_vars; decide
@@ -697,7 +697,7 @@ theorem LV_initMem : InitMem LV mV := by
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mV]; intro hb; repeat' split at hb
+    revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
   · intro b s hs
     rw [LV_syms] at hs
@@ -714,11 +714,11 @@ theorem LV_initMem : InitMem LV mV := by
     | 3, hs =>
       cases hs
       exact ⟨_, rfl, .fnUnit LV_funDefs_f rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
-  · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, List.length_cons, List.length_nil] at h1 h2; omega
+  · intro b h1 h2; rw [LV_syms, hstr] at h1; simp only [mV, mV₀, List.length_cons, List.length_nil] at h1 h2; omega
   · intro b h
     have : b ≠ 0 ∧ b ≠ 1 ∧ b ≠ 2 ∧ b ≠ 3 := by
       refine ⟨?_, ?_, ?_, ?_⟩ <;> (rintro rfl; exact absurd h (by decide))
-    simp [mV, this]
+    simp [mV, mV₀, this]
   · intro b blk hb ho
     rw [(mV_blocks b blk hb).2.2.2.2.1] at ho; cases ho
   · intro b blk hb
@@ -1560,7 +1560,7 @@ theorem mV2_exitBlock (b : Nat) : ExitBlock LV 1 mV2 b ↔ b = 4 ∨ b = 5 := by
         have h1 : b ≠ 1 := by omega
         have h2 : b ≠ 2 := by omega
         have h3 : b ≠ 3 := by omega
-        simp only [mV, h0, h1, h2, h3, ite_false]
+        simp only [mV, mV₀, h0, h1, h2, h3, ite_false]
       rw [this] at hb; cases hb
     · have hl : LV.syms.length = 4 := by decide
       rw [hl] at hge
@@ -1624,8 +1624,8 @@ theorem threadStart_placed : ThreadStart LV mV mV2 1 (mV.threadStart LV).2.2 := 
     have h1 : b ≠ 1 := fun h => by subst h; exact absurd hb4 (by decide)
     have h2 : b ≠ 2 := fun h => by subst h; exact absurd hb4 (by decide)
     have h3 : b ≠ 3 := fun h => by subst h; exact absurd hb4 (by decide)
-    simp [mV, h0, h1, h2, h3]
-  · simp only [mV] at hb
+    simp [mV, mV₀, h0, h1, h2, h3]
+  · simp only [mV, mV₀] at hb
     repeat (first | (split at hb; · cases hb; decide) | cases hb)
   · intro b blk hb
     obtain ⟨hlt, hsz, hal, ha⟩ := mV2_blocks b blk hb
@@ -1804,7 +1804,7 @@ theorem threadStart_cursor_used (m' : Mem) (t : Nat) (inst : TlsMap) :
       (∀ b blk, mVOcc.blocks b = some blk → blk.born < mVOcc.clock) ∧
       ¬ ThreadStart LV mVOcc m' t inst := by
   refine ⟨by decide, by decide, fun b blk hb => ?_, ?_⟩
-  · simp only [mVOcc, mV] at hb
+  · simp only [mVOcc, mV, mV₀] at hb
     repeat (first | (split at hb; · cases hb; decide) | cases hb)
   · rintro ⟨-, -, hn, -⟩
     exact absurd (hn 4 (by decide)) (by simp [mVOcc])

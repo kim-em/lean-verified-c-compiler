@@ -3270,7 +3270,7 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3512,13 +3512,17 @@ def symBlk (L : Linked) (b : Nat) (s : Sym) : Block :=
     volatile := [] }
 
 /-- A startup memory of such units: one block per symbol. -/
-def startMem (L : Linked) : Mem :=
+def startMem₀ (L : Linked) : Mem :=
   { blocks := fun b => (L.syms[b]?).map (symBlk L b), next := L.syms.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
+/-- ... with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def startMem (L : Linked) : Mem := { startMem₀ L with handoffViews := [(startMem₀ L).sharedView] }
+
 theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv.Grid (startMem L) := by
   intro b blk hb
-  simp only [startMem, Option.map_eq_some_iff] at hb
+  simp only [startMem, startMem₀, Option.map_eq_some_iff] at hb
   obtain ⟨s, hs, rfl⟩ := hb
   have := (List.getElem?_eq_some_iff.1 hs).1
   refine ⟨?_, by simp [symBlk], by simp [symBlk], fun a ha => ?_⟩
@@ -3528,33 +3532,33 @@ theorem startMem_grid (L : Linked) (hl : L.syms.length < 999) : SemTestsMainArgv
 
 theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDefs s = [(u, f, body)])
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
-  refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨by simp [startMem, startMem₀, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
     fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
-    exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
-  · intro b h1 h2; simp [startMem, hstr] at h1 h2; omega
-  · intro b h; simp only [startMem] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
-  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h
+    exact ⟨symBlk L b s, by simp [startMem, startMem₀, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
+  · intro b h1 h2; simp [startMem, startMem₀, hstr] at h1 h2; omega
+  · intro b h; simp only [startMem, startMem₀] at h ⊢; simp [List.getElem?_eq_none (by omega : L.syms.length ≤ b)]
+  · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; intro h; cases h
   · intro b blk h
-    simp only [startMem, Option.map_eq_some_iff] at h
+    simp only [startMem, startMem₀, Option.map_eq_some_iff] at h
     obtain ⟨s, hs, rfl⟩ := h
     constructor
     · intro hsh; simp only [symBlk, Option.isNone_iff_eq_none] at hsh; exact .sym hs hsh
     · intro hr
       cases hr with
       | sym h' hu => rw [hs] at h'; cases h'; simp [symBlk, hu]
-      | env h' ho => simp [startMem, hs] at h'; subst h'; cases ho
+      | env h' ho => simp [startMem, startMem₀, hs] at h'; subst h'; cases ho
       | word _ h' _ hw =>
-        simp only [startMem, Option.map_eq_some_iff] at h'
+        simp only [startMem, startMem₀, Option.map_eq_some_iff] at h'
         obtain ⟨s', -, rfl⟩ := h'
         obtain ⟨p, hp, -⟩ := hw
         simp [Mem.getBytes, symBlk, List.range_succ, Mem.wholePtr] at hp
-  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
-  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
+  · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
+  · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]; cases s.unit <;> rfl
-  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
+  · intro b blk h; simp only [startMem, startMem₀, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]
 
 theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
@@ -3590,7 +3594,7 @@ theorem mix_boots (E : EnvSpec) (ch : LinkChoice) (hch : ch = allInl ∨ ch = no
   have ho : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     rcases hch with rfl | rfl <;> decide
   have hg := grid_allocArg (startMem (LMix.resolveWith LinkEnv.plain ch)) 8 8 (argvBytes []) _
-    (startMem_grid _ (by omega)) (by simp [startMem, hl]) (by decide) (by decide) rfl
+    (startMem_grid _ (by omega)) (by simp [startMem, startMem₀, hl]) (by decide) (by decide) rfl
   have hm : ArgsMem (startMem (LMix.resolveWith LinkEnv.plain ch)) [] (argMem (LMix.resolveWith LinkEnv.plain ch))
       ((startMem (LMix.resolveWith LinkEnv.plain ch)).next) :=
     .mk .nil ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩ (SemTestsMainArgv.keeps_grid _ _ hg rfl)
