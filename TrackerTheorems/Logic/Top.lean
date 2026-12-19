@@ -43,12 +43,13 @@ theorem not_envPlaceFail {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (hr : L
   | input _ ih => exact ih fun op hop => hr op (by simp [hop])
 
 /-- **The environment's operations that read nothing keep the units'
-blocks** that are not writable and not on its heap (the functions'
-blocks), the next block id or a later one, and the definitions external
+blocks** that are not writable (the functions' blocks) or not shared (a
+unit's private statics), and not on its heap, the next block id or a later one, and the definitions external
 calls fixed. -/
 theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.EnvOps A ops m')
     (hr : Libc.NoReads ops) (hw : MInv m) :
-    (∀ b blk, m.blocks b = some blk → blk.isWritable = false → blk.owner ≠ .envHeap → m'.blocks b = some blk) ∧
+    (∀ b blk, m.blocks b = some blk → (blk.isWritable = false ∨ blk.shared = false) → blk.owner ≠ .envHeap →
+      m'.blocks b = some blk) ∧
       m.next ≤ m'.next ∧ m'.extDefs = m.extDefs := by
   induction he with
   | nil => exact ⟨fun _ _ h _ _ => h, Nat.le_refl _, rfl⟩
@@ -57,7 +58,11 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     have h₁ : EnvOps A m₀ [.write a v] (m₀.update b (setBytes blk (a - base) [.int v])) := .write hs hwr .nil
     obtain ⟨hk, hn, hx⟩ := ih (fun op hop => hr op (by simp [hop])) (VerifiedCC.Proof.CStep.envOps_pres h₁ hw).1
     refine ⟨fun b' blk' hb' hw' ho' => hk b' blk' ?_ hw' ho', hn, hx⟩
-    have hne : b' ≠ b := fun e => by subst e; rw [hs.1] at hb'; cases hb'; rw [hw'] at hwr; cases hwr
+    have hne : b' ≠ b := fun e => by
+      subst e; rw [hs.1] at hb'; cases hb'
+      rcases hw' with hw' | hw'
+      · rw [hw'] at hwr; cases hwr
+      · have := hs.2.2.2.1; rw [hw'] at this; cases this
     simp [Mem.update, hne, hb']
   | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
     have h₁ : EnvOps A m₀ [.alloc a n] ((m₀.alloc n 1 [] (.object true) .envHeap).1.update m₀.next

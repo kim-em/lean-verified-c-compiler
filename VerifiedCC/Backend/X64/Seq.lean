@@ -198,14 +198,6 @@ def SCtx.addr (c : SCtx) (a : Mx.Addr) : Code :=
    else if fits32 a.disp then [i64 (.lea (r64 .rcx) (atReg .rcx a.disp))]
    else ldImm .rdx (BitVec.ofInt 64 a.disp) ++ [i64 (.add (.reg (r64 .rcx)) (.reg (r64 .rdx)))])
 
-/-- `R :=` the `w`-bit value at `[rcx]`, zero-extended. -/
-def loadAt (w : Bits) (R : Reg64) : Code :=
-  match w with
-  | .b8 => [i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b16 => [i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b32 => [i64 (w := .W32) (.mov (.reg (r32 R)) (.mem (atReg .rcx 0)))]
-  | .b64 => [i64 (w := .W64) (.mov (.reg (r64 R)) (.mem (atReg .rcx 0)))]
-
 /-- `R :=` the operand, read at width `w` (a memory operand loads `w`
 bits, zero-extended; a register or immediate gives all 64 bits). Uses
 `rcx` and `rdx` for a memory operand. -/
