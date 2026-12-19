@@ -479,7 +479,9 @@ which the unit is compiled at and its record (`config.codegen.optLevel`)
 and note name, so that the check replays it; the section flags, as
 provenance; and `-fvisibility=default` only.
 
-**The classification** (the interim classification, `FrozenIntake.systemFiles`),
+**The classification** (the interim classification, the trusted
+`VerifiedCC.Frontend.SystemFiles.systemFiles`, which the frozen path,
+`Driver.FrozenIntake`, runs as it is; docs/TRUST.md),
 a function of the manifest and the pinned record only, so that a check
 replays it exactly. A location's file is the lookup path the
 preprocessor used (`sys/./h.h` for `<./h.h>` found in the root `sys`),
