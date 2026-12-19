@@ -3569,7 +3569,10 @@ allocation changes its projection (`PtrView.blocks`) without changing
 the argument, and a peer's revealing or sharing changes projections
 through unchanged bytes (a shared byte holding a fragment of a pointer
 to an unrevealed static gets a `SharedView.byte` value once a peer
-converts that static's address to an integer, 6.3.2.3p6).
+converts that static's address to an integer, 6.3.2.3p6), as does a
+peer's commitment of a pointer ambiguity (an unresolved pointer
+argument with two candidates projects to one block once a peer's use
+commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
 `AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two

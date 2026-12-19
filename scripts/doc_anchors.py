@@ -111,6 +111,10 @@ def check(root, targets=None):
             local = urllib.parse.unquote(target)
             if local and not local.endswith(".md"):
                 continue
+            # A NUL (from `%00`) is no path; report it at the link.
+            if "\0" in local:
+                problems.append(f"{rel}:{n}: link to {target}#{name}: invalid destination")
+                continue
             if not local:
                 tpath = path
             elif local.startswith("/"):
@@ -252,20 +256,47 @@ def selftest_cases(repo, tmp):
         ("a target outside docs/ and the top level is checked",
          tree("deep", good + "[w](../tests/witness.md#c17-6)\n", None, None, None, {"tests/witness.md": "no anchor\n"}),
          1, 'tests/witness.md has no anchor id="c17-6"'),
+        ("a percent-escaped NUL is reported at the link, and the scan goes on",
+         tree("nul", good, "[a](Pointer%00Notes.md#c17-9)\n[b](#c17-98)\n"), 1,
+         ["OTHER.md:1: link to Pointer%00Notes.md#c17-9: invalid destination", 'OTHER.md:2: link to #c17-98: docs/design/OTHER.md has no anchor id="c17-98"']),
     ]
     # A copy of the real documents (docs/, the top-level Markdown files,
     # and every other file the real tree's links resolve to, at the same
     # relative paths), with one numeric anchor of docs/C-SEMANTICS.md
     # planted again at its end.
     # Built from the scanner's own file list, so that both walks cover the
-    # same documents (a directory symlink under docs/ is not followed).
+    # same documents (a directory symlink under docs/ is not followed). A
+    # link target reached through a directory symlink keeps that symlink
+    # (pointing into the copy), so that the copy scans no document the
+    # real tree does not.
     real = os.path.join(tmp, "realdup")
+    rrepo = os.path.realpath(repo)
     targets = set()
     check(repo, targets)
-    for t in sorted(set(md_files(repo)) | targets):
-        dst = os.path.join(real, os.path.relpath(t, repo))
+
+    def place(t):
+        parts = os.path.relpath(t, repo).split(os.sep)
+        for k in range(1, len(parts)):
+            src = os.path.join(repo, *parts[:k])
+            if os.path.islink(src):
+                dst = os.path.join(real, *parts[:k])
+                if not os.path.lexists(dst):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    to = os.path.join(real, os.path.relpath(os.path.realpath(src), rrepo))
+                    os.symlink(os.path.relpath(to, os.path.dirname(dst)), dst)
+                rt = os.path.realpath(t)
+                out = os.path.join(real, os.path.relpath(rt, rrepo))
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                shutil.copy2(rt, out)
+                return
+        dst = os.path.join(real, *parts)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(t, dst)
+
+    for t in sorted(md_files(repo)):
+        place(t)
+    for t in sorted(targets):
+        place(t)
     sem = os.path.join(real, "docs", "C-SEMANTICS.md")
     with open(sem, encoding="utf-8") as f:
         text = f.read()
@@ -284,9 +315,14 @@ def selftest_cases(repo, tmp):
             ok = r.returncode == 0 and r.stdout == ""
         elif want_rc == 2:
             ok = r.returncode == 2 and "cannot read" in r.stderr
+        elif isinstance(want_out, list):
+            # Exactly these problems, in order.
+            lines = r.stdout.splitlines()
+            ok = (r.returncode == want_rc and len(lines) == len(want_out)
+                  and all(w in l for l, w in zip(lines, want_out)))
         else:
             ok = r.returncode == want_rc and want_out in r.stdout
-        if want_rc == 1:
+        if want_rc == 1 and not isinstance(want_out, list):
             # Only the planted problem.
             ok = ok and r.stdout.strip().count("\n") == 0
         print(f"{'PASS' if ok else 'FAIL'} doc-anchors selftest: {desc}" + ("" if ok else f" (exit {r.returncode}: {r.stdout.strip()} {r.stderr.strip()})"))

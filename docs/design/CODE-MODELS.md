@@ -1213,7 +1213,8 @@ names another, and that PR may refine, merge or replace them.
   address is in the shared view (`Mem.sharedView`) and in the
   argument's `PtrView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address that reaches a contract's
-  inputs (an argument, a shared byte or the trace). A call in's witness is its stack top, the caller's
+  inputs (an argument, a shared byte, a shared block's base in the
+  view, `SharedView.blocks`, or the trace). A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `rsp + 8 + Open.argWindow`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
