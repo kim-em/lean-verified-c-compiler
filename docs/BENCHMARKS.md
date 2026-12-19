@@ -38,7 +38,7 @@ The scripts are:
 
 | Script | Does |
 |---|---|
-| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"); it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and refuses unless the cached unpacked tree is identical, so every extracted file a build uses is verified, not only the files with a recorded checksum; and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink). With `GITHUB_TOKEN` set (the tracker and nightly workflows set it on the fetch steps that fetch such files), a file pinned at a commit on raw.githubusercontent.com (a 40-digit lowercase hex commit, and owner, repository and path names of letters, digits, `_`, `.` and `-`, none `.` or `..`: every pin in `tests/MANIFEST`) is fetched through the GitHub API's contents endpoint, authenticated, as raw's unauthenticated rate limit failed the tracker's fetch; any other URL is fetched as it is, unauthenticated. The Authorization header goes to curl on its standard input (`curl -q`, so no curl configuration file is read), never in its arguments; curl runs without the token in its environment, and shell tracing is off while it is handled. Retries: a file fetched as it is is retried by curl `--retry` (exponential backoff, honouring Retry-After) on what that curl counts as transient (HTTP 408, 429, 500, 502, 503 and 504, more in newer versions, and timeouts); through the API, fetch.sh reads each response first: a 403 or 429 that GitHub marks as a rate limit waits for the latest of 60 s, its Retry-After and (no requests remaining) its x-ratelimit-reset, other HTTP 408, 429, 500, 502, 503 and 504 responses, timeouts and failed connections back off from 1 s to 120 s, and anything else fails at once. Each attempt gives up if it cannot connect within 30 s or stalls (under 1 KB/s for 60 s), and no new attempt starts more than 15 minutes after a file's first |
+| `bench/fetch.sh` | fetches every benchmark input (the records of `kind: bench`) listed in `tests/MANIFEST` into `.cache/bench/` (ignored by git); records of `kind: tool` (Cerberus's licence files, verified by the nightly `cerberus` job) only when named, as in `bench/fetch.sh cerberus`; `--kind=bench` (or `tool`) refuses a named record of the other kind ("kind mismatch"), and `--kind=tool` with no records named is refused; it verifies every sha256 and refuses on mismatch; re-extracts every archive on every run (also with `--verify-only`) and compares the cached unpacked tree with that extraction: with `--verify-only` a tree that differs or is missing is refused, and otherwise it is replaced by the fresh extraction of the verified archives, so every extracted file a build uses is verified, not only the files with a recorded checksum; a fetch that may write holds a lock per record (`$BENCH_CACHE/.lock.<record>`), so fetches sharing a cache do not replace a record's files at once (the cache must be on a local file system with hard links: the lock is taken through a read-only descriptor, which NFS refuses, and a lock file is published with `ln`); and refuses any file in a record's directory that the manifest does not list (these directories are on the compiler's include path, so a stray header could shadow a verified one); and refuses a record directory (`$BENCH_CACHE/<record>`) that is a symlink, since that scan does not follow a symlinked record root (twenty-third review; `$BENCH_CACHE` itself may be a symlink). With `GITHUB_TOKEN` set (the tracker and nightly workflows set it on the fetch steps that fetch such files), a file pinned at a commit on raw.githubusercontent.com (a 40-digit lowercase hex commit, and owner, repository and path names of letters, digits, `_`, `.` and `-`, none `.` or `..`: every pin in `tests/MANIFEST`) is fetched through the GitHub API's contents endpoint, authenticated, as raw's unauthenticated rate limit failed the tracker's fetch; any other URL is fetched as it is, unauthenticated. The Authorization header goes to curl on its standard input (`curl -q`, so no curl configuration file is read), never in its arguments; curl runs without the token in its environment, and shell tracing is off while it is handled. Retries: a file fetched as it is is retried by curl `--retry` (exponential backoff, honouring Retry-After) on what that curl counts as transient (HTTP 408, 429, 500, 502, 503 and 504, more in newer versions, and timeouts); through the API, fetch.sh reads each response first: a 403 or 429 that GitHub marks as a rate limit waits for the latest of 60 s, its Retry-After and (no requests remaining) its x-ratelimit-reset, other HTTP 408, 429, 500, 502, 503 and 504 responses, timeouts and failed connections back off from 1 s to 120 s, and anything else fails at once. Each attempt gives up if it cannot connect within 30 s or stalls (under 1 KB/s for 60 s), and no new attempt starts more than 15 minutes after a file's first |
 | `bench/run.sh --cc <cc> <flags...>` | builds, runs and checks every workload with one compiler and one set of flags; writes a JSON results file. Before building anything it verifies exactly the `tests/MANIFEST` records whose cached files the run uses (each workload's `record`, and `[sqlite]` for the compile-time experiment), with `bench/fetch.sh --verify-only --kind=bench <records>`, and refuses (exit 1, no results file) unless each is of `kind: bench` and verifies, so a cached input cannot bypass its checksums by being in a record of another kind. `run.py` also checks that every cached path a workload uses lies in its own record's directory, so these records cover every cached input. It removes from its environment, before any compiler runs, the variables that change a compiler's options behind its command line (Clang's `CCC_OVERRIDE_OPTIONS`, and `CL` and `_CL_`, which Clang reads in its CL mode as `clang-cl`), and records them as `protocol.unset_env`. It probes the compiler's version (`cc_version`) with the run's `--no-default-config`, if it has one, since a Clang 16 or later loads its default configuration file for `--version` too. `--help` and `--list` need no inputs |
 | `bench/compare.py BASE NEW` | per-workload ratios and geometric means between two results files; `--targets` evaluates the thresholds below, for protocol-grade inputs only |
 
@@ -111,8 +111,12 @@ recognisable.
 ## Workloads
 
 Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
-licence and its evidence). The sizes are chosen so that each workload runs
-for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
+licence and its evidence). The sizes are chosen so that most workloads run
+for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
+`bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
+`lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
+there: its run rules require at least 10 s (*CoreMark and its run
+rules*).
 
 | Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
@@ -346,9 +350,18 @@ little-endian ELF section and program headers):
 - **Total loadable size** (`size.exe.load_memsz`): the sum of `MemSiz` of
   the `PT_LOAD` program headers of the linked executable, i.e. the `LOAD`
   rows of `readelf -lW`. `load_filesz` sums `FileSiz` likewise. This is the
-  target metric. It includes the C runtime start files and dynamic-linking
-  tables, which are the same for every compiler, so ratios on small
-  programs are diluted; the object metrics below are not.
+  target metric. It includes the C runtime start files the link driver
+  selects: in the pinned non-PIE baseline (above), glibc's (`crt1.o`,
+  `crti.o`, `crtn.o`) and GCC's (`crtbegin.o`, `crtend.o`); a dynamically
+  linked PIE takes `Scrt1.o`, `crtbeginS.o` and `crtendS.o` instead
+  (and `-static-pie` glibc's `rcrt1.o`); whose GCC installation can differ between compilers (on
+  the pinned machine clang links GCC 14's, while `lean-cc` links the
+  host's GCC 11's), and the dynamic-linking tables, which are much the same but
+  not identical (when inlining a copy removes a build's last call to
+  glibc's `memcpy`, it can also remove a dynamic symbol and a relocation).
+  The bytes the builds share dilute ratios on small programs, and those
+  that differ (start files, dynamic-linking tables) move them either way;
+  the object metrics below include neither.
 - **`.text`** (`size.exe.text`, `size.obj.text`): the sum of the sizes of
   allocated, executable sections (`SHF_ALLOC` and `SHF_EXECINSTR`; in
   `readelf -SW`, flags `AX`), in the executable and summed over the
@@ -367,8 +380,11 @@ Code size has one entry per distinct build: `lua-tables` and
 `run.sh` compiles `sqlite3.c` (SQLite 3.55.0 amalgamation, with the same
 defines as the speedtest1 build) to an object with the compiler under test
 and its flags, **3 times**, and reports the median wall-clock time and the
-peak RSS of the compiler process tree (from `wait4`, which includes
-reaped subprocesses such as `cc1` and `as`). The stage timed is
+peak RSS from `wait4` (`ru_maxrss`): the largest peak resident set of one
+process among the compiler and the descendants waited for in its tree
+(the driver, or `cc1` or `as` through the driver's own waits), not the sum
+of processes resident at once; the result (`max_rss_kib`) is the largest
+of the 3 runs' readings. The stage timed is
 "C source to object file", which is equivalent for `gcc -c` and
 `lean-cc -c`. Per-pass time inside `lean-cc` is reported by `lean-cc`
 itself: when the compiler accepts `--time-report=FILE` (probed with

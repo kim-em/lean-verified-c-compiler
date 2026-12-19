@@ -36,6 +36,9 @@ theorem bindParams_congr {f g : Func} (h : f.slotDecl = g.slotDecl) {σ m ps vs 
 theorem isCall_renI (u d : ATemp → Nat) (i : Instr) : isCall (renI u d i) = isCall i := by
   cases i <;> rfl
 
+theorem isVol_renI (u d : ATemp → Nat) (i : Instr) : isVol (renI u d i) = isVol i := by
+  cases i <;> rfl
+
 theorem renA_fst (u : ATemp → Nat) (args : List AExpr) : (args.map (renA u)).map (·.1) = args.map (·.1) := by
   simp [renA, Function.comp_def]
 

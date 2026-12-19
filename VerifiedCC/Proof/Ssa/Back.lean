@@ -219,17 +219,29 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
   | run hrr hs =>
     obtain ⟨l, b, done, h⟩ := hrr
     cases ht with
-    | op hcall hx =>
+    | op hcall hvol hx =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
       change InstrStep _ _ _ _ _ _ at hx
       rw [h.same.ctx] at hx
       obtain ⟨ρs', hs', hw⟩ := step_ren h.uses hx
-      exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
-    | opUB hcall hno =>
+      exact .inl ⟨_, 0, .op (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) hs', .run ⟨_, _, _, h.op_next hG hw⟩ hs⟩
+    | opUB hcall hvol hno =>
       obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
-      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) ?_, .wrong⟩
+      refine .inl ⟨_, 0, .opUB (by rwa [isCall_renI] at hcall) (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
       rintro ⟨ρs', m', hx⟩
       exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
+    | vol hvol _ hx =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      change VolInstrStep _ _ _ _ _ _ _ at hx
+      rw [h.same.ctx] at hx
+      obtain ⟨ρs', hs', hw⟩ := vstep_ren h.uses hx
+      exact .inl ⟨_, 0, .vol (by rwa [isVol_renI] at hvol) hs'.volEv hs', .run ⟨_, _, _, h.op_next hG hw⟩ (recordEv_rel hs _)⟩
+    | volUB hvol hno =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      refine .inl ⟨_, 0, .volUB (by rwa [isVol_renI] at hvol) ?_, .wrong⟩
+      rintro ⟨ev, ρs', m', -, hx⟩
+      exact hno ⟨ev, _, m', (vstep_ren' h.uses hx).choose_spec.1.volEv, by
+        change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx]; exact (vstep_ren' h.uses hx).choose_spec.1⟩
     | call hc =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
       obtain ⟨dst, g, args, rfl, rfl, rfl, rfl⟩ := renI_call_inv hi.symm
@@ -332,14 +344,14 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
     exact .inr ⟨rfl, rfl, .run hrr hs⟩
   | wait hs =>
     cases ht with
-    | extRet hops hof =>
+    | extRet hops hof hbr =>
       cases hs with
       | cons hf hs' =>
         cases hf with
         | pending hsu =>
           obtain ⟨_, _, _, hsu⟩ := hsu
-          exact .inl ⟨_, 0, .extRet hops hof, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
-    | callIn hc ht hops hof hbp heb' =>
+          exact .inl ⟨_, 0, .extRet hops hof hbr, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
+    | callIn hc ht hops hof hbp heb' hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       have hok : ok fn = true := by
         obtain ⟨_, _, _, _, _, _, _, _, hfi⟩ := ht'
@@ -347,12 +359,12 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
       rw [contractOK_rel hs] at hc
       obtain ⟨eb, heb⟩ := entry_of_ok hok
       obtain ⟨j, hj⟩ := sr_start hok heb heb' _ _ _ (recordEv_rel hs _) _
-      exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb, hj⟩
-    | callInUB hc ht hops hof hno =>
+      exact .inl ⟨_, j, .callIn hc ht' hops hof (bindParams_congr (func_slotDecl fn) hbp) heb hbr, hj⟩
+    | callInUB hc ht hops hof hno hbr =>
       obtain ⟨fn, ht', rfl⟩ := (callInTarget_ssa gs).mp ht
       rw [contractOK_rel hs] at hc
       exact .inl ⟨_, 0, .callInUB hc ht' hops hof
-        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn).symm hb⟩), .wrong⟩
+        (fun ⟨σ, m₃, bs, hb⟩ => hno ⟨σ, m₃, bs, bindParams_congr (func_slotDecl fn).symm hb⟩) hbr, .wrong⟩
     | exit hc hops => exact .inl ⟨_, 0, .exit ((contractOK_rel hs _).mp hc) hops, .halted⟩
     | abort hc hops => exact .inl ⟨_, 0, .abort ((contractOK_rel hs _).mp hc) hops, .halted⟩
     | envIdle =>

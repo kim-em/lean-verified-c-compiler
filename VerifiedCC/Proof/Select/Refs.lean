@@ -47,6 +47,8 @@ def instrSlots : IR.Instr → List SlotId
   | .call _ (.indirect p) _ args => exprSlots p ++ argsSlots args
   | .farith _ _ a b => exprSlots a ++ exprSlots b
   | .fconv _ a => exprSlots a
+  | .vload _ p _ _ => exprSlots p
+  | .vstore p v _ => exprSlots p ++ exprSlots v
 
 /-- The symbols an expression names. -/
 def exprSyms : {t : Sty} → Expr t → List SymRef
@@ -66,6 +68,8 @@ def instrSymsIR : IR.Instr → List SymRef
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSyms p ++ exprSyms q
   | .farith _ _ a b => exprSyms a ++ exprSyms b
   | .fconv _ a => exprSyms a
+  | .vload _ p _ _ => exprSyms p
+  | .vstore p v _ => exprSyms p ++ exprSyms v
   | .call .. => []
 
 /-! ### Code naming slots and symbols of given sets -/
@@ -202,7 +206,8 @@ theorem matchAt_in : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at hv
     all_goals subst hv
     all_goals first | exact he.2 _ (by simp [exprSyms]) | exact he.1 _ (by simp [exprSlots])
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv
+  | vload | vstore =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_in {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchE e = some m) (he : ExprIn S G e) :

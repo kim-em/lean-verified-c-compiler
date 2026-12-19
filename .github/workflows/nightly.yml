@@ -141,15 +141,23 @@ jobs:
       # (CPU 8 is the pinned machine's; hosted runners have fewer CPUs).
       # The downloads are cached, keyed on the manifest and fetch script;
       # fetch.sh re-verifies every checksum and every unpacked tree on a
-      # cache hit, and re-downloads anything that does not match.
+      # cache hit: a fetched file that does not match is downloaded again,
+      # and an unpacked tree that does not match its (verified) archives is
+      # re-extracted from them. The paths are the cache's entries, not the
+      # directory itself: the cache action hands the matched paths to tar,
+      # which archives a directory whole, so an exclusion only removes an
+      # entry the pattern matched. Every entry of .cache/bench is kept but
+      # build, results, .tmp.* (fetch.sh's scratch: an interrupted download,
+      # extraction or lock creation) and .lock.* (the records' locks).
       - name: Restore benchmark downloads
         uses: actions/cache@v4
         with:
           path: |
-            .cache/bench
+            .cache/bench/*
             !.cache/bench/build
             !.cache/bench/results
             !.cache/bench/.tmp.*
+            !.cache/bench/.lock.*
           key: bench-inputs-${{ hashFiles('tests/MANIFEST', 'bench/fetch.sh') }}
       # The restore ran as root.
       - name: Hand the restored downloads to ci
