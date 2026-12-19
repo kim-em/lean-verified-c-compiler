@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.Bridge.Inv
@@ -26,15 +27,12 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   may not add to (emission's totality reads them), and the foreign
   symbols among them, which a pass keeps (the link's imports).
 * `Start`: the startup memory's facts a pass may use.
-* `ModelOnly`: the failures `Opt.Refines`' escapes may not use
-  (`Proof/Opt/Refines.lean`). Until the classification of the model's
-  failures lands (PR 1b-ii), every failure counts as model-only, so a
-  pass's proof may not use the source's undefined behaviour as an escape
-  (a target behaviour differing from the source's after a prefix where
-  the source reaches undefined behaviour). An exact match, a target
-  `ub tr` matched by the source's own `ub tr`, is no escape and stays
-  allowed; it may also drop a source behaviour ending in undefined
-  behaviour when the target's behaviours have other permitted witnesses.
+* `ModelOnly gs`: the failures `Opt.Refines`' escapes may not use
+  (`Proof/Opt/Refines.lean`): every one but the exact list of genuine
+  failures (`Proof/Opt/ModelOnly.lean`), integer operators' undefined
+  cases on determinate operands. An exact match, a target `ub tr`
+  matched by the source's own `ub tr`, is no escape and is always
+  allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
@@ -224,17 +222,6 @@ structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
   funs : ∀ b blk uo x, m₀.blocks b = some blk → blk.kind = .function uo x →
     ∃ s, Bridge.genvOf (gs.map unitHead) s = some b ∧ Bridge.FunKindOK (gs.map unitHead) s uo x
 
-/-! ## Model-only failures -/
-
-/-- **The model-only failures**, as the states their failing step is
-taken from: every one, until the classification of the model's
-failures against the admitted source profile lands (PR 1b-ii, before the
-first pass whose proof escapes through a source failure;
-docs/design/OPT.md, section 2.1). So `Opt.Refines ModelOnly` permits no
-escape through undefined behaviour of the source, only through an
-environment contract violation. -/
-def ModelOnly (_ : Cfg.State × List C.Event) : Prop := True
-
 /-! ## The contract -/
 
 /-- **A pass applied to some of the units of a link**: each unit is
@@ -259,7 +246,7 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   noSsa : P.needsSsa = false
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →
-    Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
+    Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
 
 /-- **Every pass of the schedule meets the contract.** -/
 theorem schedule_correct : ∀ P ∈ schedule, P.Correct := by
@@ -327,8 +314,8 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
     (∀ p ∈ us, Pre (runOn ps p.1 p.2)) ∧
       Sem.Refines (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) ModelOnly (.wait [] m₀, []) →
-        Opt.Refines ModelOnly (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
+      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
+        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => runOn ps p.1 p.2) E) (.wait [] m₀, [])
           (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
   obtain ⟨rs, rfl⟩ : ∃ rs, ps = rs.reverse := ⟨ps.reverse, by simp⟩
   induction rs with
@@ -376,8 +363,8 @@ theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem
     (∀ p ∈ us, Pre (Opt.run p.1 p.2).1) ∧
       Sem.Refines (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
         (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) ModelOnly (.wait [] m₀, []) →
-        Opt.Refines ModelOnly (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
+      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
+        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
           (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
   simp only [run_eq_runOn]
   exact runOn_refines schedule schedule_correct us E m₀ hpre hst

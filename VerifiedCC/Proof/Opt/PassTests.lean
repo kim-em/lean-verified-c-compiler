@@ -292,7 +292,7 @@ Small transition systems: a target that terminates at once; a source
 that takes one silent step into undefined behaviour (`srcU`) or into an
 environment contract violation (`srcE`); and a target that is undefined
 at once. With every failure marked model-only (`fun _ => True`, as
-`ModelOnly` marks the `Cfg` states), the source's undefined behaviour is no escape for
+`ModelOnly` marks every `Cfg` failure outside its genuine list), the source's undefined behaviour is no escape for
 `Opt.Refines`, though it is for `Sem.Refines`; an environment violation
 still is, and an exact `ub []` match needs none. -/
 
@@ -434,10 +434,6 @@ theorem srcV_noModelOnly : Opt.NoModelOnly srcV (fun _ => False) 0 :=
 
 theorem two_links : Opt.Refines (fun _ => False) tgtV false srcV 0 :=
   genuine_escape.trans (Opt.Refines.refl _ srcV 0) srcV_noModelOnly
-
-/-- The production marking is every state (so the examples above, with
-`fun _ => True`, are `ModelOnly`'s case). -/
-theorem modelOnly_all (s : Cfg.State × List C.Event) : ModelOnly s := trivial
 
 /-- The failing step itself emitting the escape's last event: a step
 that emits `()` and enters undefined behaviour (as `Cfg.Step.callInUB`
