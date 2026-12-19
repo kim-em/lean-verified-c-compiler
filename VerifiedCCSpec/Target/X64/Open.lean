@@ -107,7 +107,9 @@ environment may (`Scribble`):
   and, while a call out is pending, of the stack bytes above its return
   slot up to `envBound`, its argument window: at most `argWindow` (128)
   bytes, fewer when the stack's top is nearer (the callee owns its stack
-  arguments, psABI §3.2.3);
+  arguments, psABI §3.2.3), but no byte of a live recorded allocation
+  there (`FreeStack`: a stack buffer it announced keeps its contents but
+  for listed writes, as any allocation does);
 * change, map or unmap any byte that is *private* to it (`Private`): below
   `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
   bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
@@ -351,15 +353,25 @@ def Private (I : Image) (heap : Heap) (a : Nat) : Prop :=
   a < 2 ^ 47 ∧ ¬ (I.base.codeLo ≤ a ∧ a < I.base.codeHi) ∧ ¬ (I.base.guardLo ≤ a ∧ a < I.base.top) ∧
     ¬ InRanges I.visible a ∧ ¬ InRanges heap a
 
+/-- The stack bytes the environment may change unlisted while it has
+control (`Scribble`): those of `[stackLo, bound)` (the steps pass
+`envBound`, the free stack and a pending call out's argument window)
+outside every live recorded allocation. A stack buffer the environment
+announced (`EnvOp.alloc` of stack bytes, docs/design/CODE-MODELS.md,
+section 10, *The caller's objects on the same stack*) is a shared object
+while it lives: it keeps its contents but for listed writes, like any
+other allocation. -/
+def FreeStack (I : Image) (heap : Heap) (bound : Nat) (a : Nat) : Prop :=
+  I.base.stackLo ≤ a ∧ a < bound ∧ ¬ InRanges heap a
+
 /-- What the environment may do to memory unlisted while it has control:
-bytes of the stack below `bound` (`[stackLo, bound)`: the steps pass
-`envBound`, the free stack and a pending call out's argument window) may
-hold anything (staying
-mapped or unmapped as they were); private bytes may hold anything, and be
-mapped or unmapped; every other byte is unchanged. -/
+bytes of the free stack (`FreeStack`: the stack below `bound`, outside
+the live allocations) may hold anything (staying mapped or unmapped as
+they were); private bytes may hold anything, and be mapped or unmapped;
+every other byte is unchanged, a live stack buffer's included. -/
 def Scribble (I : Image) (heap : Heap) (bound : Nat) (m m' : DataMem) : Prop :=
-  ∀ a, (I.base.stackLo ≤ a ∧ a < bound → (byte m' a).isSome = (byte m a).isSome) ∧
-    (¬ (I.base.stackLo ≤ a ∧ a < bound) → ¬ Private I heap a → byte m' a = byte m a)
+  ∀ a, (FreeStack I heap bound a → (byte m' a).isSome = (byte m a).isSome) ∧
+    (¬ FreeStack I heap bound a → ¬ Private I heap a → byte m' a = byte m a)
 
 /-- Remove the first recorded allocation at `a`. -/
 def unrecord (a : Nat) : Heap → Heap
