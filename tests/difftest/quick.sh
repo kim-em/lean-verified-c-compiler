@@ -35,15 +35,7 @@ fails=0
 pass() { echo "PASS difftest: $1"; }
 # A failure's text on one line: tests/run.sh keeps only the result lines
 # of this script's output, so a later line of a quoted log would be lost.
-# A difftest summary's elapsed time (its closing ") in 3.8s", at the end
-# of a line or before the " (cases in ...)" a caller adds) is left out,
-# so that an unchanged failure keeps its text, which is its key in the
-# daily run's issues (scripts/daily_main.py).
-fail() {
-  fails=$((fails+1))
-  local m; m=$(printf '%s\n' "$1" | sed -E '/difftest: ([0-9]+ seeds|corpus: .* tested, [0-9]+ failing)/ s/\) in -?[0-9]+(\.[0-9]+)?s( \(|$)/)\2/')
-  printf 'FAIL difftest: %s\n' "${m//$'\n'/ }"
-}
+fail() { fails=$((fails+1)); printf 'FAIL difftest: %s\n' "${1//$'\n'/ }"; }
 # corpus_reasons LOG: why a corpus run failed, from its log: the first
 # three failing cases (FAIL file ...) and harness errors (difftest: ...,
 # each with the lines that continue it: a verifier's or a compiler's
@@ -54,12 +46,9 @@ fail() {
 # exception line is kept too, wherever it falls (stdout is buffered, so
 # a traceback can come before the case lines). A log with none of these
 # gives its last other line, or says it has none; a log that cannot be
-# read says so. What changes from one occurrence to the next is left
-# out: a shell's job report's line number and PID (quick.sh: line 578:
-# 12345 Killed), and the random part of the corpus mode's scratch
-# directories (difftest-corpus-XXXXXXXX and its corpus-XXXXXXXX). A
-# traceback's frames are left out (its exception line is kept). Callers add
-# the run's exit status, which a killed run's report may not show.
+# read says so. A traceback's frames are not taken as the continuation
+# of a case (its exception line is kept). Callers add the run's exit
+# status, which a killed run's log may not show.
 corpus_reasons() {
   [ -r "$1" ] || { echo "the corpus log $1 cannot be read"; return; }
   awk '
@@ -78,7 +67,7 @@ corpus_reasons() {
       if (exc != "") out = out (out == "" ? "" : "\n") exc
       if (out == "") out = (last == "" ? "the log has only informational lines, or none" : "no failure or summary line; the log ends: " last)
       print out
-    }' "$1" | sed -E -e 's/: line [0-9]+: +[0-9]+ /: /' -e 's/(^|[^A-Za-z0-9_])difftest-corpus-[A-Za-z0-9_]{8}\b/\1difftest-corpus-XXXXXXXX/g' -e 's/(difftest-corpus-XXXXXXXX\/corpus-)[A-Za-z0-9_]{8}\b/\1XXXXXXXX/g'
+    }' "$1"
 }
 skip() { echo "SKIP difftest: $1"; }
 py() { python3 -I "$@"; }

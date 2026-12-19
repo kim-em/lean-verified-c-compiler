@@ -15,8 +15,7 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
-# image-check diagnostics that keep a per-run unit-tag hash, ctest
-# failure text without the failed test,
+# ctest failure text without the failed test,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -389,25 +388,14 @@ level_is "a compile with a response file has no level read" "$I" r.c - "response
 inv levels-two; args_rec "$I" 0 -O2 -c ../src/a.c; args_rec "$I" 0 -O1 -c ../src/a.c
 level_is "two compiles of one source at different levels have no level" "$I" a.c - "a.c was compiled at -O1 and at -O2 in"
 
-# --- Image-check diagnostics without the per-run unit-tag hashes.
-newdir imgdiag
-printf '%s\n' "lean-cc: /var/tmp/demo_abc/demo: the linked image does not match the model (3 problems):" \
-  "  unit /var/tmp/demo_abc/seq.c: the piece placed by __vcc_text.Lvseq_5f_c869870ee46ebf7d is not inside .Lvarith_5f_1_0_1" \
-  "  unit test-mini.c: seq_2fef1c6c988911b.last, demo_ab.x, .Lvtest_5f_mini_5f_141cc3a5_0_1 and subseq_add differ" > "$D/a.log"
-want="lean-cc: /var/tmp/demo_abc/demo: the linked image does not match the model (3 problems):
-  unit /var/tmp/demo_abc/seq.c: the piece placed by __vcc_text.Lvseq_5f_<tag> is not inside .Lvarith_5f_<tag>_0_1
-  unit test-mini.c: seq_<tag>.last, demo_<tag>.x, .Lvtest_5f_mini_5f_<tag>_0_1 and subseq_add differ"
-g=$(image_diag "$D/a.log")
-[ "$g" = "$want" ] \
-  && ok "image_diag: unit-tag hashes of any width in local and internal labels become <tag>; paths and other names are kept" \
-  || bad "image_diag: got: ${g//$'\n'/ | }"
+# --- ctest's failure text names the failed test.
 newdir ctest
 printf '%s\n' "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" "0% tests passed, 1 tests failed out of 1" "" \
   "Total Test time (real) =   0.02 sec" "" "The following tests FAILED:" "	  1 - test-mini (Failed)" \
   "Errors while running CTest" "Output from these tests are in: /x/LastTest.log" "Use \"--rerun-failed --output-on-failure\" to re-run the failed cases verbosely." > "$D/ct.log"
 g=$(ctest_reasons "$D/ct.log")
 [ "$g" = "0% tests passed, 1 tests failed out of 1
-	  1 - test-mini (Failed)" ] && ok "ctest_reasons: a failed test's record and the count, not ctest's footer or durations" \
+	  1 - test-mini (Failed)" ] && ok "ctest_reasons: a failed test's record and the count, not ctest's closing hints" \
   || bad "ctest_reasons: got: ${g//$'\n'/ | }"
 
 # --- A pinned file changed by the build.
