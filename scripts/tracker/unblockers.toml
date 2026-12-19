@@ -61,16 +61,6 @@
 # --- Intake PRs in flight ---------------------------------------------------
 
 [[unblocker]]
-id = "strings"
-title = "String literals' addresses in static initialisers (static const char *w[] = {\"hi\"})"
-order = 15
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = []
-note = "literals as expressions in function bodies are in the slice (the string-literal expressions PR); a literal's address in a static initialiser is refused, names.symbol, until the compiler emits its relocation"
-
-[[unblocker]]
 id = "void-ptr"
 title = "Conversions to and from void * (and other pointer conversions)"
 order = 12
@@ -511,17 +501,14 @@ unblocker = "bounds"
 code = "slice.function"
 unblocker = "functions"
 
-# Today a literal's object is refused only when a declaration has its
-# name as an assembler name (`__asm__(".str.0")`), a naming clash; an
-# old record's slice.string (the literal refused outright) is strings.
+# String literals are in the slice, as expressions and as addresses in
+# static initialisers: in ordinary source a literal's object is refused
+# only when a declaration has its name as an assembler name
+# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
-match = "^a string literal object clashes with a name"
 unblocker = "names"
-
-[[rule]]
-code = "slice.string"
-unblocker = "strings"
 
 # An explicitly aligned type ('aligned(32) array of int'), first: the
 # alignment is what the slice refuses, whatever the element type.
@@ -695,11 +682,6 @@ unblocker = "floats"
 [[rule]]
 code = "slice.conv"
 unblocker = "aggregates"
-
-[[rule]]
-code = "slice.expr"
-match = "string literals"
-unblocker = "strings"
 
 [[rule]]
 code = "slice.expr"
@@ -1078,14 +1060,6 @@ unblocker = "tls"
 [[rule]]
 code = "driver.option"
 unblocker = "unsupported"
-
-# A string literal's label (the frontend's '.str.N', for the static array
-# of C17 6.4.5p6): the literal is what the slice refuses, not a name of
-# the program's.
-[[rule]]
-code = "names.symbol"
-match = "^the symbol '\\.str\\.[0-9]+' "
-unblocker = "strings"
 
 [[rule]]
 code = "names.*"

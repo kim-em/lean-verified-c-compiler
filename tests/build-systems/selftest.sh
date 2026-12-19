@@ -15,6 +15,7 @@
 # refusal, a negative probe that never reached the linker, a changed
 # pinned file, a demo that hangs, a cache verified against an overriding
 # manifest, a unit optimisation level that is not recorded or not one,
+# a failed step's log not reported whole and in order,
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
@@ -386,6 +387,65 @@ inv levels-rsp; args_rec "$I" 0 @flags -c r.c
 level_is "a compile with a response file has no level read" "$I" r.c - "response file"
 inv levels-two; args_rec "$I" 0 -O2 -c ../src/a.c; args_rec "$I" 0 -O1 -c ../src/a.c
 level_is "two compiles of one source at different levels have no level" "$I" a.c - "a.c was compiled at -O1 and at -O2 in"
+
+# --- A failed step's log for its FAIL line (log_reasons).
+newdir logr
+one() { printf '%s' "${1//$'\n'/\\n}"; }
+printf '%s\n' "Start 1: test-mini" "1/1 Test #1: test-mini ........***Failed    0.01 sec" "" " 	" "0% tests passed, 1 tests failed out of 1" \
+  "The following tests FAILED:" "	  1 - test-mini (Failed)" "Errors while running CTest" > "$D/ct.log"
+g=$(log_reasons "$D/ct.log")
+[ "$g" = "Start 1: test-mini | 1/1 Test #1: test-mini ........***Failed    0.01 sec |  	 | 0% tests passed, 1 tests failed out of 1 | The following tests FAILED: | 	  1 - test-mini (Failed) | Errors while running CTest" ] \
+  && ok "log_reasons: every non-empty line, in order, on one line (one of only blanks too)" || bad "log_reasons: got: $(one "$g")"
+printf 'bad 1\000 2\r\nexit 1\n' > "$D/nul.log"
+g=$(log_reasons "$D/nul.log"); [ "$g" = 'bad 1\x00 2\x0d | exit 1' ] \
+  && ok "log_reasons: a NUL and a carriage return are shown as \\xNN, not dropped" || bad "log_reasons: nul: $(one "$g")"
+printf '%s\n' "difftest: corpus: excluded by tests/MANIFEST: x.c: no licence" "FAILED: configure" "# build details" "Error: missing toolchain" > "$D/c.log"
+g=$(log_reasons "$D/c.log" '^difftest: corpus: excluded by tests/MANIFEST: ')
+[ "$g" = "FAILED: configure | # build details | Error: missing toolchain" ] \
+  && ok "log_reasons: only the lines DROP matches are left out" || bad "log_reasons: drop: got: $(one "$g")"
+x=$(printf 'x%.0s' $(seq 1 1400))
+printf '%s\n' "$x" > "$D/l1400.log"; printf '%s\n' "${x}y" > "$D/l1401.log"
+printf 'case a.c\nreason caf\351\nexit 1\n' > "$D/latin1.log"
+g=$(log_reasons "$D/latin1.log"); [ "$g" = 'case a.c | reason caf\xe9 | exit 1' ] \
+  && ok "log_reasons: a byte that is not UTF-8 is shown as \\xNN, and its line kept" || bad "log_reasons: latin1: $(one "$g")"
+g=$(printf 'FAIL x case caf\351.c\n' | as_text); [ "$g" = 'FAIL x case caf\xe9.c' ] \
+  && ok "as_text: a FAIL line with a byte that is not UTF-8 becomes text, the byte shown" || bad "as_text: got: $(one "$g")"
+g=$(log_reasons "$D/l1400.log"); [ "$g" = "$x" ] && ok "log_reasons: a log of exactly 1400 bytes is not cut" || bad "log_reasons: 1400: ${#g} bytes"
+g=$(log_reasons "$D/l1401.log" '' shown.log); [ "$g" = "$x ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a longer one is cut at 1400, and says so and where the whole log is" || bad "log_reasons: 1401: ${g: -60}"
+printf '%s\n' "${x:0:1397}éx" > "$D/utf.log"
+g=$(log_reasons "$D/utf.log" '' shown.log); [ "$g" = "${x:0:1397} ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: the cut does not split an escape" || bad "log_reasons: escape: ${g: -60}"
+printf '%s\n' "${x:0:1394}éx" > "$D/utf2.log"
+g=$(log_reasons "$D/utf2.log" '' shown.log); [ "$g" = "${x:0:1394}\\u00e9 ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: an escape that fits is kept whole at the cut" || bad "log_reasons: escape kept: ${g: -60}"
+printf '%s\n' "${x:0:1398}\\utils.c changed" > "$D/lit.log"
+g=$(log_reasons "$D/lit.log" '' shown.log); [ "$g" = "${x:0:1398}\\u ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a literal backslash before the cut is kept" || bad "log_reasons: literal: ${g: -60}"
+printf '%s\n' "${x:0:1396}$(printf '\360\237\230\200')x" > "$D/big-u.log"
+g=$(log_reasons "$D/big-u.log" '' shown.log); [ "$g" = "${x:0:1396} ... (cut; the whole log: shown.log)" ] \
+  && ok "log_reasons: a \\U escape the cut would split is left out whole" || bad "log_reasons: U: ${g: -60}"
+{ echo "case 7 exit 1"; head -c 140000 /dev/zero | tr '\0' 'y'; echo; } > "$D/huge.log"
+g=$(export c=1 t=1; log_reasons "$D/huge.log" '' shown.log)
+[ "${g:0:16}" = "case 7 exit 1 | " ] && [ "${g: -36}" = " ... (cut; the whole log: shown.log)" ] && [ "${#g}" -le 1436 ] \
+  && ok "log_reasons: a long log is cut and keeps its reason when the caller exports c and t" || bad "log_reasons: exported: ${#g} bytes, ${g:0:40}"
+for loc in C en_US.iso88591 ja_JP.eucjp; do
+  if [ "$loc" != C ] && ! locale -a 2>/dev/null | has -xF "$loc"; then
+    echo "# as_text: the locale $loc is not installed here, so as_text is not run under it"; continue; fi
+  g=$(printf 'FAIL x café € \360\237\230\200 caf\351\n' | LC_ALL=$loc as_text)
+  [ "$g" = 'FAIL x caf\u00e9 \u20ac \U0001f600 caf\xe9' ] && [ -z "$(printf '%s' "$g" | LC_ALL=C tr -d '\000-\177')" ] \
+    && ok "as_text: under LC_ALL=$loc, UTF-8 and other bytes become ASCII, each shown" || bad "as_text: $loc: $(one "$g")"
+done
+g=$(printf 'reason caf\303\251\n' > "$D/u8.log"; LC_ALL=C log_reasons "$D/u8.log")
+[ "$g" = 'reason caf\u00e9' ] && ok "log_reasons: a UTF-8 character is shown, in any locale" || bad "log_reasons: u8: $(one "$g")"
+: > "$D/empty.log"; g=$(log_reasons "$D/empty.log"); [ "$g" = "the log $D/empty.log has no line to report" ] \
+  && ok "log_reasons: an empty log says so" || bad "log_reasons: empty: $(one "$g")"
+g=$(log_reasons "$D/c.log" '.'); [ "$g" = "the log $D/c.log has no line to report" ] \
+  && ok "log_reasons: a log whose every line DROP matches says so" || bad "log_reasons: all dropped: $(one "$g")"
+g=$(log_reasons "$D/none.log"); [ "$g" = "the log $D/none.log is missing or cannot be read" ] \
+  && ok "log_reasons: a missing log says so" || bad "log_reasons: missing: $(one "$g")"
+g=$(log_reasons "$D"); [ "$g" = "the log $D is missing or cannot be read" ] \
+  && ok "log_reasons: a directory is not read as an empty log" || bad "log_reasons: directory: $(one "$g")"
 
 # --- A pinned file changed by the build.
 # The fixture is a new regular file (cat, never a copy of a link), so the
