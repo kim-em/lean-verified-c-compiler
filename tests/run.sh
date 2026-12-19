@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
@@ -4970,6 +4970,18 @@ elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "
      || [ "$dn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
+# The compile-time cap calculator (scripts/compile_caps.py, docs/OPTIMISATIONS.md).
+python3 -I "$root/tests/compile_caps_test.py" > "$out/compile-caps-test.log" 2>&1; ccrc=$?
+grep -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/compile-caps-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/compile-caps-test.log")))
+if { [ "$ccrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/compile-caps-test.log"; } || [ "$ccrc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "compile-caps unit tests exited $ccrc: $(tail -3 "$out/compile-caps-test.log")"
+elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1 "$out/compile-caps-test.log")" != "compile-caps: $cn tests" ] \
+     || [ "$cn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 fi # scripts
 
 if area tracker; then

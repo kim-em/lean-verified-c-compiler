@@ -1,0 +1,174 @@
+"""Unit tests of scripts/compile_caps.py, the compile-time cap calculator
+(docs/OPTIMISATIONS.md, *Compile-time caps*; run by tests/run.sh, area
+scripts). Writes small codegen-baseline.sh tables and checks each
+verdict and its exit status: holds 0, fails 1, input error 2,
+inconclusive 3. Needs no Lean build. Prints one PASS/FAIL line per test,
+then "compile-caps: N tests"; exits 1 if any fails. Scratch goes to
+$TMPDIR, else /var/tmp.
+Usage: python3 -I tests/compile_caps_test.py"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CALC = os.path.join(ROOT, "scripts", "compile_caps.py")
+
+fails = 0
+count = 0
+
+
+def check(name, ok, why=""):
+    global fails, count
+    count += 1
+    print(("PASS " if ok else "FAIL ") + "compile-caps: " + name + ("" if ok else f" ({str(why)[:2000]})"))
+    if not ok:
+        fails += 1
+
+
+work = tempfile.mkdtemp(prefix="vcc-compile-caps-test-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+n_tab = 0
+
+
+def table(level, rows, total=True, header="file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns"):
+    """A table: rows are (file, wall) for ok files with compileUnit = wall // 2,
+    (file, wall, cu) to set it, or (file, 'rejected'|'failed')."""
+    global n_tab
+    n_tab += 1
+    path = os.path.join(work, f"t{n_tab}.tsv")
+    lines = [header]
+    ok = 0
+    for r in rows:
+        if isinstance(r[1], str):
+            lines.append(f"{r[0]}\t{r[1]}\t-\t-\t-")
+        else:
+            cu = r[2] if len(r) > 2 else r[1] // 2
+            lines.append(f"{r[0]}\tok\t100\t{cu}\t{r[1]}")
+            ok += 1
+    if total:
+        lines.append(f"TOTAL({ok} ok)\t{level}\t0\t0\t0")
+    with open(path, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return path
+
+
+def run(*args):
+    p = subprocess.run([sys.executable, "-I", CALC, *args], capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def rows(t, g):
+    """Two tests/ files and two gen/ files with these total walls."""
+    return [("tests/a.c", t // 2), ("tests/b.c", t - t // 2), ("gen/slice-1.c", g // 2), ("gen/ctl-1.c", g - g // 2)]
+
+
+P0 = table("O0", rows(1000, 1000))
+
+
+def case(pr_t, pr_g, base_t, base_g, p0=P0, pr_status="0", base_status="0", p0_status="0", level="O1"):
+    pr = table(level, rows(pr_t, pr_g))
+    base = table(level, rows(base_t, base_g))
+    return run("--p0", p0, p0_status, "--pr", level, pr, pr_status, "--base", level, base, base_status)
+
+
+try:
+    # Holds: +3 % per pass, +10 % all passes, on both sets.
+    rc, out = case(1100, 1100, 1070, 1070)
+    check("both caps hold on both sets: exit 0", rc == 0 and "compile_caps: holds" in out
+          and "per pass at O1 tests: wall_ns +3.00 %" in out and "all passes at O1 gen: wall_ns +10.00 %" in out, (rc, out))
+    # Exactly at the cap holds: 5 % per pass, 20 % all passes.
+    rc, out = case(1200, 1200, 1150, 1150)
+    check("a figure equal to its cap holds", rc == 0 and "the 5 % cap holds" in out and "the 20 % cap holds" in out, (rc, out))
+    # Just above the per-pass cap on one set.
+    rc, out = case(1100, 1100, 1049, 1070)
+    check("per pass above 5 % on tests/ only: fails, exit 1", rc == 1 and "per-pass cap: fails" in out
+          and "all-passes cap: holds" in out, (rc, out))
+    # All passes above 20 % on gen/.
+    rc, out = case(1100, 1201, 1100, 1200)
+    check("all passes above 20 % on gen/: fails", rc == 1 and "all-passes cap: fails" in out, (rc, out))
+    # A failure decides even when the other set is inconclusive.
+    pr = table("O1", rows(1100, 1000) + [])
+    base = table("O1", [("tests/a.c", 500), ("tests/b.c", 500), ("gen/slice-1.c", "rejected"), ("gen/ctl-1.c", 500)])
+    rc, out = run("--p0", P0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("a conclusive failure decides whatever the other set: fails", rc == 1 and "per-pass cap: fails" in out
+          and "per pass at O1 gen" in out and "ok in one run but not in all" in out, (rc, out))
+    # Inconclusive: a run that did not exit 0.
+    rc, out = case(1100, 1100, 1070, 1070, pr_status="1")
+    check("a run that exited 1: inconclusive, exit 3", rc == 3 and "compile_caps: inconclusive" in out
+          and "did not exit 0" in out, (rc, out))
+    rc, out = case(1100, 1100, 1070, 1070, p0_status="130")
+    check("P_0's run interrupted: inconclusive, exit 3", rc == 3, (rc, out))
+    # Inconclusive: a file ok in one run but rejected in another.
+    pr = table("O1", rows(1100, 1100))
+    base = table("O1", [("tests/a.c", 535), ("tests/b.c", "rejected"), ("gen/slice-1.c", 535), ("gen/ctl-1.c", 535)])
+    rc, out = run("--p0", P0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("an unpaired file: that set inconclusive, the cap inconclusive", rc == 3
+          and "per pass at O1 tests: wall_ns" in out and "per-pass cap: inconclusive" in out, (rc, out))
+    # Inconclusive: no paired inputs in a set.
+    p0 = table("O0", [("tests/a.c", 500), ("tests/b.c", 500)])
+    pr = table("O1", [("tests/a.c", 520), ("tests/b.c", 520)])
+    base = table("O1", [("tests/a.c", 510), ("tests/b.c", 510)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("an empty set (no gen/ files): inconclusive", rc == 3 and "no paired inputs" in out, (rc, out))
+    # Inconclusive: a zero denominator.
+    p0 = table("O0", [("tests/a.c", 0), ("gen/x.c", 0)])
+    pr = table("O1", [("tests/a.c", 1), ("gen/x.c", 1)])
+    base = table("O1", [("tests/a.c", 1), ("gen/x.c", 1)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("a zero denominator: inconclusive", rc == 3 and "denominator is not positive" in out, (rc, out))
+    # Inconclusive is distinct from holds even when the conclusive set holds.
+    rc, out = case(1100, 1100, 1070, 1070, base_status="2")
+    check("inconclusive never exits 0", rc == 3, (rc, out))
+    # compileUnit decides nothing.
+    p0 = table("O0", [("tests/a.c", 1000, 1), ("gen/x.c", 1000, 1)])
+    pr = table("O1", [("tests/a.c", 1010, 900), ("gen/x.c", 1010, 900)])
+    base = table("O1", [("tests/a.c", 1000, 1), ("gen/x.c", 1000, 1)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("compileUnit is reported and does not decide", rc == 0 and "compileUnit_ns +89900.00 %" in out, (rc, out))
+    # Two levels: holds at O1, fails at Os.
+    pr1, b1 = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
+    prs, bs = table("Os", rows(1100, 1100)), table("Os", rows(1000, 1000))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", pr1, "0", "--base", "O1", b1, "0",
+                  "--pr", "Os", prs, "0", "--base", "Os", bs, "0")
+    check("per pass at two levels, failing at one: fails", rc == 1 and "per pass at O1: the 5 % cap holds" in out
+          and "per pass at Os: the 5 % cap fails" in out, (rc, out))
+    # The sums, not the per-file ratios: one file +100 %, another -50 %.
+    p0 = table("O0", [("tests/a.c", 100), ("tests/b.c", 900), ("gen/x.c", 1000)])
+    pr = table("O1", [("tests/a.c", 200), ("tests/b.c", 850), ("gen/x.c", 1000)])
+    base = table("O1", [("tests/a.c", 100), ("tests/b.c", 900), ("gen/x.c", 1000)])
+    rc, out = run("--p0", p0, "0", "--pr", "O1", pr, "0", "--base", "O1", base, "0")
+    check("figures are taken from the sums", rc == 0 and "per pass at O1 tests: wall_ns +5.00 %" in out, (rc, out))
+    # Input errors.
+    good_pr, good_base = table("O1", rows(1100, 1100)), table("O1", rows(1070, 1070))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--base", "Os", good_base, "0")
+    check("a --base whose TOTAL names another level: exit 2", rc == 2 and "names level O1" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--base", "O2", table("O2", rows(1, 1)), "0")
+    check("a --base without its --pr: exit 2", rc == 2 and "no --pr O2" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0")
+    check("no --base: exit 2", rc == 2 and "no --base" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", good_pr, "0", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
+    check("a level given twice: exit 2", rc == 2 and "given twice" in out, (rc, out))
+    rc, out = run("--p0", good_pr, "0", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
+    check("a P_0 table not at O0: exit 2", rc == 2, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O0", P0, "0", "--base", "O0", P0, "0")
+    check("--pr O0: exit 2", rc == 2 and "not one of" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", table("O1", rows(1, 1), total=False), "0", "--base", "O1", good_base, "0")
+    check("a table without its TOTAL row: exit 2", rc == 2 and "no TOTAL row" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", table("O1", rows(1, 1), header="file\tstatus"), "0",
+                  "--base", "O1", good_base, "0")
+    check("a table with another header: exit 2", rc == 2 and "not a codegen-baseline.sh table" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", table("O1", [("tests/a.c", 1), ("tests/a.c", 2)]), "0",
+                  "--base", "O1", good_base, "0")
+    check("a file twice: exit 2", rc == 2 and "appears twice" in out, (rc, out))
+    rc, out = run("--p0", P0, "0", "--pr", "O1", table("O1", [("other/a.c", 1)]), "0", "--base", "O1", good_base, "0")
+    check("a file in neither set: exit 2", rc == 2 and "neither timing set" in out, (rc, out))
+    rc, out = run("--p0", P0, "x", "--pr", "O1", good_pr, "0", "--base", "O1", good_base, "0")
+    check("a status that is not a number: exit 2", rc == 2, (rc, out))
+    rc, out = run("--p0", P0)
+    check("a malformed command line: exit 2", rc == 2, (rc, out))
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+
+print(f"compile-caps: {count} tests")
+sys.exit(1 if fails else 0)
