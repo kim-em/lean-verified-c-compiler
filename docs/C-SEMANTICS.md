@@ -1014,9 +1014,10 @@ modification (`const_local_init_ok`).
   two block pointers, they do not check C17's typed same-object or
   same-array condition (6.5.8p4–5), a deliberate *more defined than C17*
   choice ([Structures and unions](#c17-14)), never less defined for
-  operands that keep a common live block of an object the model lays
-  out (the host's `argv` strings are restriction 13, and pointers with
-  empty provenance *Empty provenance through a union or a copy*), which
+  operands that keep the block of the object the model lays out that
+  they point into (the host's `argv` strings are restriction 13, and
+  pointers whose provenance a rebuild from bytes loses or replaces
+  *Empty provenance through a union or a copy*), which
   the flat-address lowering implements. For a
   difference, the byte delta must be a multiple of the element size and
   the quotient representable in `ptrdiff_t`, the element size positive
@@ -1049,7 +1050,7 @@ modification (`const_local_init_ok`).
 
   Against C17 6.5.6p9, each guard of `Red.ptrDiff` is as defined as C17
   or more for operand values that the model computes as C17 does and
-  that keep a common live block: the one block of `Mem.SameObj` is more
+  that keep the block of the object they point into: the one block of `Mem.SameObj` is more
   defined than one array object (c17-14, c17-17), and its
   ambiguous-pointer rules are relational comparison's (restriction 3);
   `0 < sz` holds of every `WellTyped` subtraction (the frontend's
@@ -1058,20 +1059,28 @@ modification (`const_local_init_ok`).
   the divisibility guard holds of every subtraction C17 defines; the
   range guard is C17's; the operands are unsequenced (6.5p3), and
   `NoConflict` makes conflicting accesses in them undefined, as 6.5p2
-  does. Its less defined cases come from the operands' values and
+  does, except that it takes no account of the sequencing a call inside
+  an operand gives (6.5.2.2p10): `((x = 1), a + 1) - ((peek() && x), a)`
+  is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*, tests/intake/reject/call-order.c). Its less defined cases come from the operands' values and
   accesses, and are existing entries that other operators already
   reach:
-  - *empty provenance*. A pointer from foreign startup data or foreign
-    storage no announcement describes (restrictions 7 and 8, the
-    *Restrictions on the environment* entry of *Not yet kept out*),
+  - *provenance lost or replaced*. A pointer from foreign startup data
+    or foreign storage no announcement describes (restrictions 7 and 8,
+    the *Restrictions on the environment* entry of *Not yet kept out*),
     and a pointer the units rebuild from bytes that are not one
     pointer's fragments in order, which decodes as an integer-to-pointer
-    conversion taking provenance only from exposed blocks: `int a[2];
-    int *p = a + 1; unsigned char zero = 0; __builtin_memcpy((unsigned
-    char *)&p + 7, &zero, 1); p - a` with `a` never exposed (Codex
-    round 4 of PR #706; *Empty provenance through a union or a copy*,
-    the model's TS 6010 reading). Pointer arithmetic and relational
-    comparison reach both;
+    conversion taking provenance only from the blocks live and exposed
+    at the load: `int a[2]; int *p = a + 1; unsigned char zero = 0;
+    __builtin_memcpy((unsigned char *)&p + 7, &zero, 1); p - a` with `a`
+    never exposed has empty provenance (Codex round 4 of PR #706), and
+    with `p = a + 2` and an exposed `int b[2]` placed just after `a`, the
+    rebuilt `p` is `b`'s start, so `p - a` relates two blocks and no
+    `Mem.SameObj` rule applies, although `a` is still live (Codex round
+    5 of PR #706). C17 keeps the pointer's value through such a rewrite
+    (6.2.6.1p4, 7.24.2.1p2) and defines both differences (6.5.6p9):
+    *less defined than C17*, by the model's TS 6010 reading (*Empty
+    provenance through a union or a copy*), which pointer arithmetic
+    and relational comparison reach too;
   - *a determinate C17 value loaded as `mixed`*: the same `p`, its top
     byte replaced by the top byte (also 0) of a pointer to a local `x`,
     then `x`'s lifetime ends: C17 keeps `p`'s representation
@@ -1116,6 +1125,8 @@ modification (`const_local_init_ok`).
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
   one past the end, a scalar as one element, an array member, a
   `const` pointee, initialisers), tests/intake/reject/ptrdiff-void.c,
+  tests/intake/reject/ptrdiff-layout.c (a structure pointee outside the
+  slice's layouts),
   tests/intake/reject/ptrdiff-range-read-{left,right}.c (an operand
   that reads an object, under a range designator),
   tests/intake/reject/ptrdiff-init-hoisted.c (a later self-naming
@@ -11902,7 +11913,7 @@ justified*):
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
    guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where a use that needs its provenance (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) would fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
+   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting

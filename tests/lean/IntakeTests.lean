@@ -1783,11 +1783,12 @@ theorem vm_ptr_diff_fixed_rejected :
 
 private def longQ : QualType := .mk (.int .long) {} none
 
-/-- Pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`) is in the slice
-and `Typed`: `p - p` for `int *p`, of type `ptrdiff_t` (`long`). Not of
-`void *` operands (6.5.6p3; GNU's element size 1), refused at each
+/-- `Slice.check` of pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`):
+`p - p` for `int *p`, of type `ptrdiff_t` (`long`), is in the slice. Not
+of `void *` operands (6.5.6p3; GNU's element size 1), refused at each
 operand; nor with an element size of `2 ^ 63` or more
-(`Slice.ptrDiffScaleOk`), the largest size below it being admitted. -/
+(`Slice.ptrDiffScaleOk`), the largest size below it being admitted.
+`Typed`'s own checks are `ptr_diff_typed`. -/
 theorem ptr_diff_intake :
     (idsOf (check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)])),
       idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) vpQ) (ex (.intConst 0) vpQ) 1) longQ)])),
