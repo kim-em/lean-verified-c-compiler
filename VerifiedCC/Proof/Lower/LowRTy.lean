@@ -113,7 +113,8 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact valOk_voidPtr ht.2 _
     | ptrToInt _ hs => exact valOk_styOf (hT ▸ hs) _
-    | intToPtr _ => simp [Typed.node', Typed.intConv] at ht
+    | intToPtr _ =>
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
     | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _
     | convPtr hk _ hs =>
       exact valOk_styOf (hT ▸ hs) _
@@ -447,7 +448,8 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
     | intToPtr _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
-      · simp [Typed.node', Typed.intConv] at ht
+      · simp only [Typed.node', Bool.and_eq_true] at ht
+        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
     | unary he _ =>
       split at ht
       · rename_i hf

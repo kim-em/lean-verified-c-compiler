@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimTerm
+import VerifiedCC.Proof.Emit.SimFlt
 
 /-!
 # Memory operands and `store`
@@ -264,12 +265,6 @@ theorem opVal_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act}
     exact readBytes_agree hmem hR hr
 
 /-! ## `store` -/
-
-/-- No body of the units has a floating instruction (`Mx.Instr.isFlt`):
-emission has no sequence for one yet, and `unitChecks` refuses it. -/
-def NoFlt (E : ECtx) : Prop :=
-  ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
-    ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isFlt = false
 
 /-- **No read-only byte of the image is writable in `Mx`**
 (`Mx.writable`: the stack, the units' objects that are not read-only,
@@ -533,7 +528,7 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
     (hc : ∀ f args ret, i ≠ .call f args ret) (hci : ∀ g args ret, i ≠ .callInd g args ret)
-    (hnf : i.isFlt = false) (hhp : a.heap = h) (hdf : s.data.df = false)
+    (hhp : a.heap = h) (hdf : s.data.df = false)
     (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hHR : HeapRO E.I h) :
@@ -545,7 +540,8 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | div => exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
   | call f args ret => exact absurd rfl (hc f args ret)
   | callInd g args ret => exact absurd rfl (hci g args ret)
-  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest => cases hnf
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
+    exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

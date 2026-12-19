@@ -1733,11 +1733,6 @@ settled details:
   per-tile `ScaleOk`). Until #692's S1 it also asked for no floating
   operation (`instrFltFree`), and `ExprSound` for `exprFltFree`; the
   rules are sound on floating operations now.
-* `Rule.flt_ok`: a rule whose pattern has no floating constructor has
-  code with no floating `Mx` instruction, so a unit whose functions pass
-  `funcFltFree` selects to code with no floating instruction, the one
-  conjunct of emission's `unitChecks` this discharges
-  (`selectWith_noFlt`, `Proof/Select/FltCode.lean`).
 * `RuleSound` is stated for sources whose flat step is defined: the
   register discipline that bounds an undefined source's code is
   `ScratchSsa`'s, which holds for every match. `ScratchSsa` and `RefsOk`

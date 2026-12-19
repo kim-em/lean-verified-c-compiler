@@ -85,7 +85,9 @@ docs/design/SLICES.md).
   nor one whose value reads an object and is stored into two or more
   elements, each store evaluating it again: see `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
-  a side effect or reads an object: see `checkInitOrder`),
+  a side effect or reads an object, nor one with an integer-to-pointer
+  conversion in a value and another value that may read an object or have
+  a side effect: see `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
   the frontend's AST), `switch` with its `case` (also GNU ranges) and
@@ -125,7 +127,10 @@ docs/design/SLICES.md).
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
   copy), floating, string or compound literals, bit-fields, pointer
-  subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
+  subtraction (its type is `ptrdiff_t`), a pointer-to-integer conversion
+  retained in a static initializer (`checkStaticInit`; the conversions
+  between pointers and integers are in since #440 PR 3b, `ptrToIntConv`,
+  `intToPtrConv`),
   arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
@@ -458,6 +463,43 @@ def ptrToPtrConv (src dst : QualType) : Bool :=
   | some (.ptr _), some (.ptr _) => true
   | _, _ => false
 
+/-- A pointer-to-integer conversion (C17 6.3.2.3p6) from a pointer to
+an object type of the slice (`void *` included; the slice has no
+function pointers) to an integer type of the slice other than `_Bool`
+(a conversion to `_Bool` compares with 0, `toBoolConv`). Its value is
+the address of a live pointer (`C.Mem.LivePtr`, after `C.Mem.norm`); one
+with block provenance (or ambiguous provenance) exposes that block (TS
+6010; `C.Conv.ptrToInt`, `C.Mem.PtrToInt`), and a bare address, of empty
+provenance (`(long)(int *)0`), converts with memory unchanged. A pointer
+to a dead object (6.2.4p2) and a result the type cannot represent
+(6.3.2.3p6, `C.RedUB.ptrToIntRange`) are undefined: there is no rule.
+For an ambiguous pointer `Mem.norm` has not resolved, `C.Mem.PtrToInt.amb`
+exposes its upper candidate (both are exposed already); a resolved one
+exposes its block. Admitted since #440 PR 3b, except where the frontend
+retains the conversion in a static initializer (`checkStaticInit`; a
+numeric value it folds to a constant, `(unsigned char)(void *)256`, is
+an integer constant there). -/
+def ptrToIntConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.ptr _), some (.int k) => k != .bool
+  | _, _ => false
+
+/-- An integer-to-pointer conversion (C17 6.3.2.3p5,
+implementation-defined) from an integer type of the slice to a pointer
+to an object type of the slice (`void *` included; the slice has no
+function pointers). Its value has the provenance TS 6010's PNVI-ae-udi
+gives the integer's 64-bit pattern: a live, exposed object whose range,
+one past the end included, covers that address, possibly ambiguous
+between two, or none (`C.Conv.intToPtr`, `C.Mem.IntToPtr`). The
+conversion checks no alignment; a later access, or a pointer conversion
+with an alignment premise (`C.Conv.ptrToPtr` other than from `void *`
+or adding qualifiers, docs/C-SEMANTICS.md `c17-4`), checks its own.
+Admitted since #440 PR 3b. -/
+def intToPtrConv (src dst : QualType) : Bool :=
+  match QualType.slice? src, QualType.slice? dst with
+  | some (.int _), some (.ptr _) => true
+  | _, _ => false
+
 /-- A conversion of a scalar of the slice, an integer or a pointer, to
 `_Bool` (C17 6.3.1.2: 0 if the value compares equal to 0, else 1). -/
 def toBoolConv (src dst : QualType) : Bool :=
@@ -604,7 +646,9 @@ def ExprNode.fenvAccess : ExprNode → Bool
 /-- The conversions of the slice, to type `dst`: lvalue conversion, null
 pointer constants, casts to `void`, conversions between integer types
 (not to `_Bool`), between pointer types of the slice (`ptrToPtrConv`,
-`void *` included), and conversions of a scalar to `_Bool`. A function designator decays only as a callee
+`void *` included), between object pointer and integer types of the
+slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
+a scalar to `_Bool`. A function designator decays only as a callee
 (`checkCallee`), so its decay is rejected here. -/
 def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
   match k with
@@ -657,7 +701,15 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
       if (QualType.flt? src).isSome && QualType.slice? dst == some (.int .bool) then ok else
       reject "slice.conv" loc
         s!"a conversion to _Bool from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer, floating or pointer type of the slice to _Bool)"
-  | .functionDecay | .pointerToInt | .intToPointer | .toTransparentUnion =>
+  | .pointerToInt =>
+    if ptrToIntConv src dst then ok else
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice other than _Bool)"
+  | .intToPointer =>
+    if intToPtrConv src dst then ok else
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only from an integer type of the slice to a pointer to an object type of the slice)"
+  | .functionDecay | .toTransparentUnion =>
     reject "slice.conv" loc s!"a {ConvKind.show k} is outside the slice"
 
 /-- A size of `__builtin_memcpy` the slice admits: a `size_t` (`unsigned
@@ -698,13 +750,22 @@ mutual
 effect? Built from constants (integer and floating), objects designated but not read (no
 lvalue conversion), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
-read memory. Its value is then fixed for the whole initialiser. -/
+read memory, and so are the conversions between pointers and integers
+(since #440 PR 3b): a pointer-to-integer conversion can expose a block,
+and an integer-to-pointer one gives the provenance of what is exposed
+when it is evaluated (`C.Mem.IntToPtr`), so where it is evaluated matters
+(in an automatic object's initialiser steps, retained stores out of
+layout order with one in any retained value, and an integer-to-pointer one with
+another retained value that may read an object or have a side effect, `checkInitOrder`, and a replicated GNU range value
+with one, `checkReplicated`, are refused; a static object's initializer
+is checked as its values, `checkStaticInit`). When it returns true, the
+value is fixed for the whole initialiser. -/
 def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
 def ExprNode.readsNothing : ExprNode → Bool
   | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
-  | .conv k e _ _ => k != .lvalue && Expr.readsNothing e
+  | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
     Expr.readsNothing a && Expr.readsNothing b
@@ -1063,6 +1124,19 @@ def directBase : Expr → Bool
   | _ => false
 termination_by structural q => q
 
+/-- `directBase`, or a conversion from an integer (`(int *)n`, since #440
+PR 3b), through a chain of pointer conversions and identity casts applied
+to it directly: the bases of an element access `slice.pun` admits
+(`goodPun`). `C.elemRepr` flags an access through a conversion from an
+integer as it does one through a pointer read from an object. Not used
+by `checkBackCast`, whose recognised forms stay `directBase`'s. -/
+def punBase : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => punBase x
+  | .mk (.conv .cast x _ _) .. => punBase x
+  | .mk (.conv .intToPointer _ _ _) .. => true
+  | q => directBase q
+termination_by structural q => q
+
 /-- Whether a start of the chain of pointer conversions `q` to `dst` (as
 `C.ptrConvQualOnly` follows it: pointer conversions, identity casts, the
 right operands of comma expressions and assignments, both arms of
@@ -1082,10 +1156,14 @@ termination_by structural q => q
 goes through a pointer conversion to an object pointer type that is not
 a round trip (`startsTC`): one that changes the type the classification
 of the access is judged against. A conversion to `void *` is only a hop
-of a chain, judged at the conversion ending it. -/
+of a chain, judged at the conversion ending it. A conversion from an
+integer (`(struct s *)n`, admitted since #440 PR 3b) is one too: like a
+type-changing pointer conversion, `C.ptrCast` flags a member access
+through it as a possible representation access. -/
 def tcIn : Expr → Bool
   | .mk (.conv .pointerToPointer x _ _) dst .. =>
     ((!(dst.ty matches .pointer (.mk .void _ _))) && startsTC dst x) || tcIn x
+  | .mk (.conv .intToPointer _ _ _) .. => true
   | .mk (.conv .cast x _ _) .. => tcIn x
   | .mk (.comma _ r) .. => tcIn r
   | .mk (.assign _ r) .. => tcIn r
@@ -1101,13 +1179,15 @@ termination_by structural e => e
 /-- The recognised forms of an access through a type-changing conversion
 (`tcIn`) the intake accepts: an element access (`*q`, `q[i]`; not a
 member of `*q`) through a chain of conversions applied directly to a
-pointer read from an object or returned by a call (`directBase`:
-`*(int *)p`, `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the
-semantics classifies as it does `*p`, whatever the conversion. -/
+pointer read from an object, returned by a call or converted from an
+integer (`punBase`: `*(int *)p`, `((unsigned char *)p)[i]`,
+`*((int *)v + 1)`, `*(int *)n`), which the semantics classifies as it
+does `*p`, whatever the conversion. A member access through such a
+chain is refused (`((struct s *)n)->a`). -/
 def goodPun : ReprMode → Expr → Bool
   | .base, _ => false
-  | _, .mk (.ptrAdd q _ _ _) .. => directBase q
-  | _, q => directBase q
+  | _, .mk (.ptrAdd q _ _ _) .. => punBase q
+  | _, q => punBase q
 
 /-- Interim refusal (#221, Codex rounds 5 to 8): an access through the
 pointer `q` (`*q`: `ReprMode.elem`; a member of `*q`: `ReprMode.base`)
@@ -1133,14 +1213,20 @@ conservative, as the intake does not see the context of `*q`.
 Also refused (`slice.pun`, Codex rounds 14 to 16; decision 72): an
 access through `q` when `q` goes through a type-changing pointer
 conversion (`tcIn`: not a round trip), unless it has a recognised form
-(`goodPun`): `*q` or `q[i]` with `q` a chain of conversions applied
-directly to a pointer read from an object or returned by a call.
+(`goodPun`): `*q` or `q[i]` (or `*(q + i)`, `*(q - i)`: one outer
+pointer offset) with `q` a chain of conversions applied
+directly to a pointer read from an object, returned by a call or (since
+#440 PR 3b) converted from an integer (`*(int *)n`); never a member
+access through such a chain. `mixedConv` is checked first, so where it
+applies (`((const struct s *)(k ? &g : (struct s *)n))->a`) the
+refusal is `slice.expr`'s, not this one's.
 Everything else is refused, conservatively: a type-punned access written
 inline (`*(unsigned char *)&g.i`, `((unsigned char *)&x)[1]`), a forward
 cast to a first member (`((union U *)&h)->c`, 6.7.2.1p15), arithmetic
 between conversions (`((union U *)((unsigned char *)&g + 1 - 1))->c`),
 offsets between or below conversions, conditionals, and a member access through any
-type-changing conversion (`((struct s *)v)->a`). C17 makes many of these
+type-changing conversion (`((struct s *)v)->a`) or a conversion from an
+integer (`((struct s *)n)->a`, since #440 PR 3b). C17 makes many of these
 designate a declared member, which the semantics' syntactic
 classification cannot tell from a representation access, so an
 unsequenced store to an overlapping member would be a spurious conflict.
@@ -1447,13 +1533,23 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 A GNU range designator (`[lo ... hi] = x`) whose value has no side
 effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
 each element of the range a store of the same elaborated `x`, at the same
-position, so `x` is evaluated once per element. GCC evaluates it once.
-The semantics may perform an initialiser's stores in any order
-(`Step.initStore`), so a store with a side effect, `[2] = ++i` after
-`[0 ... 1] = i`, can come between two reads of `i`, giving the elements
-values GCC cannot give them (found while writing PR #174). The slice
+position, so `x` is evaluated once per element. GCC's documentation
+promises only that its side effects happen once; GCC can recompute a
+side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
+`[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
+performs an initialiser's steps in the frontend's order (`Step.initStore`:
+the first pending step), each value evaluated at its store, so
+`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
+++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
+an order it permits for that list puts the increment between the two
+reads of `i`, giving the elements values the one evaluation of the
+written `i` cannot give them (found while writing PR #174). C17 itself
+gives no order for the extension's two evaluations of one written value. The slice
 accepts a replicated value only when its evaluations cannot differ: when
-it reads no object and has no side effect (`Expr.readsNothing`). -/
+it reads no object and has no side effect (`Expr.readsNothing`, which
+also excludes a conversion between a pointer and an integer, since #440
+PR 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may
+give its own provenance). -/
 
 
 /-- A read of a temporary the frontend evaluated a value into before the
@@ -1636,6 +1732,30 @@ def Expr.listNamesLocal (x : String) : List Expr → Bool
 end
 
 
+/-- The position of a retained value of an initialiser with an
+integer-to-pointer conversion in it, when another retained value may read
+an object or have a side effect (`Expr.initPure`), at another position
+(a GNU range's copies of one value share its position: `checkReplicated`
+refuses those, and two values a position made up by the frontend, offset
+0, shares are refused there too). An
+integer-to-pointer conversion takes the provenance of what is exposed
+when it is evaluated (`C.Mem.IntToPtr`), and C17 6.7.9p23 leaves the
+evaluations of the values indeterminately sequenced, while the semantics
+evaluates them in list order (`Step.initStore`). In
+`int *v[2] = {(int *)((unsigned long)a + 3 * sizeof(int)), (int *)(unsigned long)b};`,
+with private `static int a[2], b[2];` and `b` placed just after `a`, the
+first value is the integer of `&b[1]`: list order gives `v[0]` no
+provenance (`b` is not yet exposed), so a later `*v[0]` is undefined,
+and evaluating the second value first gives it `b`'s, so `*v[0]` reads
+`b[1]`: the semantics would lose a defined execution. Refused,
+conservatively (a read or a call counts as possibly exposing), in layout
+order too; a value an override drops is not retained, so it does not count. -/
+def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
+  let vs := steps.filterMap fun | .store _ v => some v | _ => none
+  match vs.find? (Expr.anyNode fun | .conv .intToPointer .. => true | _ => false) with
+  | some v => if vs.any (fun w => !Expr.initPure w && w.loc.offset != v.loc.offset) then some v.loc else none
+  | none => none
+
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
 (lean-c-frontend#166, since lean-c-frontend 63fa194), which the semantics
@@ -1650,6 +1770,11 @@ GCC (decision 43), and the two orders differ, so an initialiser of `x` is
 refused, conservatively, when a value may have a side effect or read an
 object (`Expr.initPure`) and either
 
+* a value has an integer-to-pointer conversion in it and another value
+  may read an object or have a side effect (`intToPtrSiblingAt?`: where
+  the conversion is evaluated among the other values matters, even in
+  layout order),
+
 * the stores' values, taken in layout order (`layoutStores`), are out of
   their order in the list (`layoutDescentAt?`), or
 * a value that may read or modify an object (conservatively: a read
@@ -1660,9 +1785,10 @@ object (`Expr.initPure`) and either
   last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
 
-For lists with no hoisted value, these are the programs refused while
-the frontend gave layout order, re-expressed for list-order steps (a
-hoisted one is `checkHoisted`'s). An out-of-order list whose values read
+For lists with no hoisted value, the layout-descent and self-reference
+cases are the programs refused while the frontend gave layout order,
+re-expressed for list-order steps (a hoisted one is `checkHoisted`'s);
+the integer-to-pointer sibling case is new with #440 PR 3b. An out-of-order list whose values read
 nothing is accepted: its values are fixed for the whole initialiser (a read of a
 value the frontend hoisted counts as the value, `Expr.initPure`); so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
@@ -1671,6 +1797,10 @@ too, as a precaution. Admitting more means the semantics adopting GCC's
 layout order (docs/COMPLETENESS.md). -/
 def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   if steps.toList.all (fun | .store _ v => Expr.initPure v | _ => true) then ok else
+  match intToPtrSiblingAt? steps.toList with
+  | some pos => reject "slice.init-order" pos
+      "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
+  | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
       "the designators put the initialiser list out of the subobjects' layout order, and an initialiser may have a side effect or read an object: the semantics initialises in list order (C17 6.7.9p19), and the pinned GCC's order can differ"
@@ -2098,15 +2228,36 @@ mutual
 /-- The typed static initialiser the frontend keeps beside the flattened
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
-slice is rejected even when its value flattens to allowed bytes (`int *p =
-(int *)1;` is an eight-byte integer). An array initialised from a string
+slice is rejected even when its value flattens to allowed bytes (`int a;
+int *p = (int *)&a;`, an identity cast, is the address of `a`). A
+pointer-to-integer conversion the frontend retains in a static
+initializer, as it does of an address (`unsigned long t = (unsigned
+long)&x;`, which C17 6.6p10 leaves to the implementation and GCC
+accepts), is refused (`slice.init`), conservatively (also of a null
+pointer, which exposes nothing), and only where the value passes the
+expression checks: the semantics checks the initializer's evaluation
+for undefined behaviour (`C.InitExprsOK`) but starts from memory that
+does not keep a new exposure the conversion may make
+(`C.InitMem.exposedShared` exposes only the objects shared with the
+environment), so for an object of internal linkage a later
+integer-to-pointer conversion of the address could give a pointer
+without provenance. A numeric value
+the frontend folds is an integer constant here, and an
+integer-to-pointer conversion is admitted (`int *p = (int *)16;`, by
+6.3.2.3p5's mapping, a bare address where no object is there, which
+6.6p10 lets the implementation accept). An array initialised from a string
 literal (`StaticInit.string`) is accepted here (for the object and its
 flattened data see `checkGlobal`); for a literal used as a pointer
 value (`char *p = "hi";`) see `checkExpr` and `checkAt`;
 structures and unions are checked member by member (their layout is the
 frontend's, in the flattened bytes). -/
 def checkStaticInit (loc : SrcPos) : StaticInit → (floats : Bool := false) → Result
-  | .scalar e, fl => checkExpr e (floats := fl)
+  | .scalar e, fl =>
+    let r := checkExpr e (floats := fl)
+    r ++ (if r.rejections.isEmpty && Expr.anyNode (fun | .conv .pointerToInt .. => true | _ => false) e then
+      reject "slice.init" e.loc
+        "a pointer-to-integer conversion retained in a static initializer is outside the slice, conservatively: the semantics' startup memory does not keep the exposure it may make (see Slice.checkStaticInit)"
+    else ok)
   | .array ⟨is⟩, fl | .struct ⟨is⟩, fl => checkStaticInits loc is fl
   | .union _ i, fl => checkStaticInit loc i fl
   | .zero, _ => ok

@@ -723,10 +723,12 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.conv .functionDecay _ _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h
-  | _, (.conv .pointerToInt _ _ _), fl, h => by
-      rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h
-  | _, (.conv .intToPointer _ _ _), fl, h => by
-      rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h
+  | _, .conv .pointerToInt e _ _, fl, h => h.elim (fun h => Succ.triv (node_convPtrInt hc (ih_of hc (rvalue_ok hc e fl)) h)) fun hF => by
+      obtain ⟨rfl, hF⟩ := hF
+      simp +decide [Typed.nodeF, Slice.fltConvOk] at hF
+  | _, .conv .intToPointer e _ _, fl, h => h.elim (fun h => Succ.triv (node_convIntPtr (ih_of hc (rvalue_ok hc e fl)) h)) fun hF => by
+      obtain ⟨rfl, hF⟩ := hF
+      simp +decide [Typed.nodeF, Slice.fltConvOk] at hF
   | _, (.conv .toTransparentUnion _ _ _), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF, Typed.intConv, Slice.fltConvOk] at h
   | _, (.complexConst ..), fl, h => by

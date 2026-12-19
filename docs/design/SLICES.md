@@ -767,8 +767,8 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   it is in, where for a misaligned value the model is more defined
   (`c17-4`). A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`), as do `pointerToInt` and
-  `intToPointer` (`ptrtoint.c`, `staticcast.c`).
+  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,
   `tests/intake/reject/voidptr-cond.c`) when `q` goes through a pointer
@@ -881,7 +881,9 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   `*q`) with `q` a chain of conversions applied directly to a pointer
   read from an object or returned by a call (`*(int *)p`,
   `((unsigned char *)p)[i]`, `*((int *)v + 1)`), which the semantics
-  classifies as it does `*p`. Round trips through `void *` alone
+  classifies as it does `*p`, or (since #440 PR 3b) to a conversion from
+  an integer (`*(int *)n`, `Slice.punBase`; *Pointers and integers*
+  below). Round trips through `void *` alone
   (`*(int *)(void *)p`, `((union u *)(void *)&g)->c`) and qualifier-only
   conversions (`*(int *const *)&p`, as main admitted) are no type
   change. Conservative: may refuse a round trip through an intermediate
@@ -967,6 +969,47 @@ there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
   is followed through comma expressions' right operands, assignments'
   right operands (6.5.16p3) and both arms of a conditional (Codex rounds
   3 to 5).
+
+## Pointers and integers (#440 PR 3b)
+
+The intake accepts the conversions between object pointers and integer
+types, both ways (C17 6.3.2.3p5, p6): `Slice.ptrToIntConv`, from a
+pointer to an object type of the slice (`void *` included) to an integer
+type of the slice other than `_Bool`, and `Slice.intToPtrConv`, from an
+integer type of the slice to such a pointer, with `Typed.node'`'s
+matching rules (`pointerToInt`, `intToPointer`). The lowering already
+had both (`IR.Instr.ptrToInt`, `IR.Instr.intToPtr`). Function pointers
+stay out both ways, as the slice has no function pointer type. A member
+access through an inline conversion from an integer
+(`((struct S *)n)->a`) is refused by `slice.pun`, as one through a
+type-changing pointer conversion is (`Slice.tcIn`; `slice.expr` first
+where `Slice.mixedConv` applies); an element access through one
+(`*(int *)n`, `((unsigned char *)n)[i]`, `*((int *)n + 1)`, `*((int *)n - 1)`: a direct
+chain of conversions with at most one pointer offset outside it, as in
+`*(q + i)` and `*(q - i)`, so `*(const int *)((int *)n + 1)` is refused) is admitted (`Slice.punBase`;
+`*(k ? p : (int *)n)` stays refused), and `Slice.checkBackCast`'s
+forms are unchanged (`(struct S *)(int *)n` stays refused). A
+pointer-to-integer conversion the frontend retains in a static
+initializer is refused (`slice.init`, `Slice.checkStaticInit`; a numeric
+value it folds is an integer constant), and neither conversion is pure
+for an automatic object's initialiser checks (`Expr.readsNothing`).
+Three cases follow. Retained stores out of layout order, with a
+conversion in any retained value, are `slice.init-order`'s. So is an
+integer-to-pointer conversion in a retained value beside another
+retained value that may read an object or have a side effect, in layout
+order too (`Slice.intToPtrSiblingAt?`). The self-reference rule applies
+as for any impure value: `unsigned long v[2] = { (unsigned long)&v[0]
+};` names `v` beside an implicit zero step and is refused
+(`slice.init-order`). A retained replicated GNU range
+value with a conversion is `slice.range`'s. A static object's
+initializer is checked as its values (`checkStaticInit`). Through lean-cc, the driver's
+`Driver.BoolInit` refuses a scalar static `unsigned long t = (unsigned
+long)&x;` (one with an identifier outside the operand of `sizeof` or an
+alignof) before the slice check. The
+semantics and what the lift reaches are in docs/C-SEMANTICS.md, *Lifted
+by #440 PR 3b*. Tests: tests/intake/accept/ptr-int.c and the #440 PR 3b
+guards of tests/lean/IntakeTests.lean.
+
 ## Arrays initialised from string literals (decision 46, first part)
 
 An array initialised from a string literal, optionally in braces, is in
