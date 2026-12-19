@@ -3935,7 +3935,7 @@ Steps:
   memory it is given is `mem` overlaid with `t`'s buffer, newest entry
   winning: a load sees the thread's own buffered writes (forwarding).
   The step runs through the existing lifting's interpreter
-  (`Target/X64/Lift.lean`: `Out`, permissions checked, faults kept
+  (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
   collects the write spans from the `require_write_access` hooks that
   Kraken's `MachineData.store` issues, in order, and reads the written
@@ -4295,7 +4295,8 @@ every data access goes through `MachineData.load`/`store`, which issue
 touching `dmem`; the `lock` flag is on `Instr.regular`; `xchg` and
 `mfence` are separate operations. So **the model is defined in this
 repository, over the unchanged fork** (D5):
-`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Lift.lean` and `Open.lean`,
+`VerifiedCCSpec/Target/X64/Tso.lean`, beside `Open.lean`, over the
+target-neutral lifting `VerifiedCCSpec/Target/Lift.lean`,
 documented in `docs/TARGET-SEMANTICS.md`. This fits `lean-verified-asm`'s
 PLAN ("a concurrency model such as x86-TSO is out of scope" there), and
 PLAN.md's "built on the Kraken fork" is reworded to "built on the Kraken
@@ -4305,7 +4306,7 @@ The model's correctness rests on a **footprint theorem** about Kraken's
 step, **as the lifting interprets it**. The raw `Effects` tree does not
 preserve the mapping (`nonmem_load` and `nonmem_store` take a
 replacement `DataMem`); the lifting's `Out` interpreter
-(`Target/X64/Lift.lean`) ends those branches in a fault, so the theorem
+(`Target/Lift.lean`) ends those branches in a fault, so the theorem
 is stated over the `Out` outcomes, successful and failing, with
 `nonmem_*` terminal; the conclusions about final memory are for the
 successful ones; a failing one caused by a memory access identifies its

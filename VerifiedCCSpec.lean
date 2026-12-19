@@ -32,8 +32,9 @@ import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.LinkAttrs
+import VerifiedCCSpec.Target.Kraken
+import VerifiedCCSpec.Target.Lift
 import VerifiedCCSpec.Target.X64.Kraken
-import VerifiedCCSpec.Target.X64.Lift
 import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
 import VerifiedCCSpec.Target.X64.Open
