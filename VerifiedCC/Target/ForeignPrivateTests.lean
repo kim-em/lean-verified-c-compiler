@@ -68,7 +68,7 @@ theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => tr
 /-- The interface of our unit: it calls `next`; it declares no object. -/
 def cF : Open.Iface := { extNames := ["next"], objs := [], objAligns := [], vols := [] }
 
-/-- The same, had our unit declared `extern int count;` and used it. -/
+/-- The same, had our unit declared `count` without defining it (a declaration, not the file-scope tentative definition `int count;`) and used it. -/
 def cFdecl : Open.Iface := { cF with objs := [("count", 4, 4)] }
 
 abbrev cI : Open.Image := Open.image cL LinkTests.st cF
