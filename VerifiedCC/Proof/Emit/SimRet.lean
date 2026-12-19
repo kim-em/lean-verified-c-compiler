@@ -117,38 +117,6 @@ theorem retMapped (E : ECtx) : RetMapped E := by
   have htop : x < E.I.base.top := by have := hin.2.2.1; omega
   rw [hMA.mapped x hlo htop, hi.1.2.1 x hlo htop]
 
-/-- The result into `rax`, before the epilogue. -/
-def retLd (c : SCtx) : Option (Bits × Mx.VReg) → Code
-  | some (_, v) => c.ldV .rax v
-  | none => []
-
-theorem term_retL (c : SCtx) (n : Nat) (v : Option (Bits × Mx.VReg)) :
-    (c.term n (.ret v)).1 = (retLd c v ++
-      (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))) ++
-      [i64 (w := .W64) .ret] := by
-  rw [term_ret]; cases v <;> rfl
-
-theorem seq_retL {I : Image} {F : Fault → Prop} {J : MachineState → Prop} {pc P0 : Int64} {s : MachineData}
-    {c : SCtx} {v : Option (Bits × Mx.VReg)} {x : BitVec 64} {bs : List (BitVec 8)} (val : Reg64 → BitVec 64)
-    (hS : Spans I pc (sized (retLd c v ++
-      (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))))
-    (hj : I.canExec ⟨P0, P0 + .ofNat (dirSize (i64 (w := .W64) .ret))⟩)
-    (hv : ∀ w r, v = some (w, r) → HomeVal c.toFCtx s r x)
-    (hsp : ∀ q ∈ c.fr.saves, q.1 ≠ .rsp ∧ q.1 ≠ .rax)
-    (hl : ∀ q ∈ c.fr.saves, load64 s.dmem ((s.regs.get64 .rsp).toNat + c.fr.rspOff q.2) = some (val q.1))
-    (h8 : 8 ≤ c.fr.size) (hov : (s.regs.get64 .rsp).toNat + c.fr.size ≤ 2 ^ 64)
-    (hra : readBytes (byte s.dmem) ((s.regs.get64 .rsp).toNat + (c.fr.size - 8)) 8 = some bs)
-    (hJ : ∀ d, d.dmem = s.dmem → d.df = s.df →
-      RegsKeep s d (.rax :: .rsp :: c.fr.saves.map (·.1)) → (∀ q ∈ c.fr.saves, d.regs.get64 q.1 = val q.1) →
-      d.regs.get64 .rsp = s.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size →
-      (v.isSome → d.regs.get64 .rax = x) → J ⟨d, Int64.ofBitVec (ofBytes bs)⟩) :
-    SeqWp I F (JumpWp I F P0 ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J) pc
-      (sized (retLd c v ++
-        (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8)))) s := by
-  cases v with
-  | none => exact seq_ret (v := none) val hS hj hv hsp hl h8 hov hra hJ
-  | some p => obtain ⟨w, r⟩ := p; exact seq_ret (v := some (w, r)) val hS hj hv hsp hl h8 hov hra hJ
-
 /-! ## `ret` -/
 
 /-- An `Mx` width is a width of an INTEGER value (`retAt_of_rax`). -/
@@ -164,29 +132,51 @@ def retRegs (ρ : Mx.Regs) (rax : BitVec 64) : Option (Bits × Mx.VReg) → Mx.R
   | some (w, r) => ρ.set r (Val.zext w rax)
   | none => ρ
 
-/-- The caller's result from a given 64-bit value `rax` that holds the
-returned register's bits (`hrax`), for a call result of either class
-`fl`: the lemma does not say where the value comes from. Today's
-INTEGER callers read it from `%rax`; an SSE result would be read from
-`%xmm0`. -/
-theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (fl : Bool) (v : Option (Bits × Mx.VReg)) (rax : BitVec 64)
-    (hrax : ∀ w r, v = some (w, r) → rax = aregs r) :
-    ∀ ret : Option (Bits × Bool × Option Mx.VReg), Mx.ResultIn ρ (retRegs ρ rax (Mx.Instr.retReg ret)) ret
-      (v.map fun (w, r) => Mx.abiOf fl w (Mx.low w (aregs r)))
+/-- The caller's result, from the value `val fl'` of the caller's class
+`fl'` (`Mx.Instr.retFlt`): when it is the callee's class `fl`, `val fl`
+holds the returned register's bits (`hrax`); a result of the other class
+gives the source any bits (`Mx.ResultIn`). -/
+theorem resultIn_ret (ρ : Mx.Regs) (aregs : Mx.Regs) (fl : Bool) (v : Option (Bits × Mx.VReg))
+    (val : Bool → BitVec 64) (hrax : ∀ w r, v = some (w, r) → val fl = aregs r) :
+    ∀ ret : Option (Bits × Bool × Option Mx.VReg),
+      Mx.ResultIn ρ (retRegs ρ (val (Mx.Instr.retFlt ret)) (Mx.Instr.retReg ret)) ret
+        (v.map fun (w, r) => Mx.abiOf fl w (Mx.low w (aregs r)))
   | none => rfl
   | some (_, _, none) => rfl
   | some (w, fl', some r) => by
-    refine ⟨Val.zext w rax, rfl, fun xx hxx => ?_⟩
+    refine ⟨Val.zext w (val fl'), rfl, fun xx hxx => ?_⟩
     cases v with
     | none => cases hxx
     | some p =>
       obtain ⟨w', r'⟩ := p
+      have hr := hrax w' r' rfl
       cases fl <;> cases fl' <;>
         simp only [Mx.abiOf, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq,
           C.AbiVal.mk.injEq, C.AbiVal.sse.injEq, reduceCtorEq] at hxx <;>
       · obtain ⟨hn, hx⟩ := hxx
         have := bits_n_inj hn; subst this
-        rw [low_zext, hrax w' r' rfl]; exact (eq_of_heq hx)
+        rw [low_zext, hr]; exact (eq_of_heq hx)
+
+/-- A floating type's values are 32 or 64 bits. -/
+theorem flt_width {t : Sty} (h : t.isFlt = true) : (Mx.width t).n = 32 ∨ (Mx.width t).n = 64 := by
+  cases t with
+  | flt k => cases k <;> simp [Mx.width, Bits.n]
+  | _ => simp [Sty.isFlt] at h
+
+/-- An SSE result's width, from `retWidthOk`. -/
+theorem sse_ret_width {f : Mx.Func} {w : Bits} {r : Mx.VReg} (hf : f.rflt = true)
+    (h : retWidthOk f (.ret (some (w, r))) = true) : w.n = 32 ∨ w.n = 64 := by
+  cases ht : f.sig.ret with
+  | none => simp [Mx.Func.rflt, ht] at hf
+  | some t =>
+    simp only [retWidthOk, ht, Option.map_some, beq_iff_eq, Option.some.injEq] at h
+    have := flt_width (t := t) (by simpa [Mx.Func.rflt, ht] using hf)
+    omega
+
+/-- The low `w` bits of `%xmm0` (`xmmVal`) are those of `xlo`. -/
+theorem xmmVal_xlo (d : MachineData) (w : Nat) (hw : w = 32 ∨ w = 64) :
+    AbiClassify.xmmVal d 0 % 2 ^ w = ((xlo d .mm0).setWidth w).toNat :=
+  xmmVal_xlo_at d rfl w (by omega)
 
 /-- The byte map a return leaves: the machine's bytes on the dead frame. -/
 def retMem (a : Mx.Act) (M : DataMem) (m : Mx.FMem) : Mx.FMem := fun x =>
@@ -237,7 +227,8 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hok := hrest.frameOK
   have hin := hok.frameIn
   obtain ⟨⟨un, hu, hfm⟩, hfr, -⟩ := hok
-  have hrf : a.fn.rflt = false := (hP.intSig _ _ _ hu hfm).2
+  have hrw : retWidthOk a.fn (.ret v) = true := by
+    rw [← hterm]; exact hP.retsOk _ _ _ hu hfm _ (block_mem hb)
   have hf := fidx_at hu hfm
   have henv := hrest.envForeign
   have hbm := block_mem hb
@@ -256,11 +247,12 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hcfr' : c.fr = Frame.ofFunc a.fn (E.al a.fn) := by rw [← hcdef]; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_retL] at hpl hrun
+  have hcrf : c.rflt = a.fn.rflt := by rw [← hcdef]; rfl
+  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm, term_ret] at hpl hrun
   rw [sized_append, sized_append] at hpl hrun
   have hplj := hpl.append.1
   have hrunj := hrun.append.1
-  generalize hXdef : (retLd c v ++
+  generalize hXdef : (retLd c.toFCtx c.rflt v ++
       (c.fr.saves.flatMap (fun (r, o) => ldRsp r (c.fr.rspOff o)) ++ shrink (c.fr.size - 8))) = X at hplj hrunj
   generalize hj : E.pl.body a.unit (fidx E a) l b.body.length = j at hplj hrunj
   have hpc : s.pc = E.I.base.exe.addrOf j := by rw [hpc0, ← hj]; rfl
@@ -269,7 +261,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     refine AllI.append ?_ (AllI.append ?_ (allI_shrink _))
     · cases v with
       | none => exact AllI.nil
-      | some p => exact allI_ldV _ _ _
+      | some p => exact (allI_ldV _ _ _).append (AllI.ite _ _)
     · intro d hd
       obtain ⟨q, -, hq⟩ := List.mem_flatMap.mp hd
       exact allI_ldRsp _ _ d hq
@@ -308,16 +300,18 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   let J : MachineState → Prop := fun t => ∃ d, d.dmem = s.data.dmem ∧ d.df = s.data.df ∧
     (∀ r ∈ allocatable, d.regs.get64 r = callerView E a s.data.regs.get64 s.data.dmem r) ∧
     d.regs.get64 .rsp = s.data.regs.get64 .rsp + BitVec.ofNat 64 c.fr.size ∧
-    (v.isSome → d.regs.get64 .rax = x) ∧ t = ⟨d, Int64.ofBitVec (ofBytes bs)⟩
+    (v.isSome → d.regs.get64 .rax = x) ∧ (v.isSome → a.fn.rflt → xlo d .mm0 = x) ∧
+    t = ⟨d, Int64.ofBitVec (ofBytes bs)⟩
   have hw : SeqWp E.I.base (fun _ => False)
       (JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf (j + 1 + rest.length))
         ⟨i64 (w := .W64) .ret, dirSize (i64 (w := .W64) .ret)⟩ J)
       (E.I.base.exe.addrOf j) (c0 :: rest) s.data := by
     rw [← hX, ← hXdef]
     rw [← hX, ← hXdef] at hS
-    refine seq_retL (callerView E a s.data.regs.get64 s.data.dmem) hS hjex (x := x) (fun w r hv => ?_)
+    refine seq_ret (callerView E a s.data.regs.get64 s.data.dmem) hS hjex (x := x) (fun w r hv => ?_)
       (fun q hq => ?_) (fun q hq => ?_)
-      (by rw [hcfr']; omega) ?_ ?_ fun d h1 h2 h3 h4 h5 h6 => ⟨d, h1, h2, fun r hr => ?_, h5, h6, rfl⟩
+      (by rw [hcfr']; omega) ?_ ?_ fun d h1 h2 h3 h4 h5 h6 h7 =>
+        ⟨d, h1, h2, fun r hr => ?_, h5, h6, fun hv hf => h7 hv (by rw [hcrf]; exact hf), rfl⟩
     · rw [hxv w r hv, hcfr]; exact homeVal_of_body ⟨hpc0, hsp, hhomes, hrest⟩ (hvv w r hv)
     · have := allocatable_not_scratch (saves_allocatable (f := a.fn) (al := E.al a.fn) (by rw [← hcfr']; exact hq))
       exact ⟨fun e' => this (by rw [e']; simp [scratch]), fun e' => this (by rw [e']; simp [scratch])⟩
@@ -368,6 +362,13 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
   have hrax : ∀ d : MachineData, (v.isSome → d.regs.get64 .rax = x) → ∀ w r, v = some (w, r) →
       d.regs.get64 .rax = a.regs r := by
     intro d hd w r hv; rw [hd (by rw [hv]; rfl), hxv w r hv]
+  have hrv : ∀ d : MachineData, (v.isSome → d.regs.get64 .rax = x) → (v.isSome → a.fn.rflt → xlo d .mm0 = x) →
+      ∀ w r, v = some (w, r) → retVal a.fn.rflt d = a.regs r := by
+    intro d hd hz w r hv
+    unfold retVal
+    split
+    · next hf => rw [hz (by rw [hv]; rfl) hf, hxv w r hv]
+    · exact hrax d hd w r hv
   cases hrest with
   | @internal _ _ c' ret is t stk' _ l' k' ra' hok' hra' hcs hra'' hbase hh hr =>
     have hcok := hr.frameOK
@@ -380,17 +381,18 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     have hlt : a.base < 2 ^ 64 := by
       rw [hbase, hcsp]; unfold Mx.Act.sp; have := hcin.2.1; have := hcin.2.2.1; have := hcin.2.2.2; omega
     refine Or.inr (ev_of_seqJump (fun h => ECtx.quiet h) hP.good c0 hi0 rest _ rfl j s hplj hrunj hpc hw ?_)
-    rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
+    rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
     have hk' : k' < bb.body.length := by
       rcases hcall with ⟨_, _, h'⟩ | ⟨_, _, h'⟩ <;>
       · rcases Nat.lt_or_ge k' bb.body.length with h | h
         · exact h
         · rw [List.getElem?_eq_none h] at h'; cases h'
-    refine ⟨.run { c' with regs := retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret), heap := a.heap } is t stk'
-      (retMem a s.data.dmem m),
+    refine ⟨.run { c' with
+          regs := retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret)
+          heap := a.heap } is t stk' (retMem a s.data.dmem m),
       plus_one (L := E.src) (Mx.Step.retInt (frameMem_retMem fun y h1 h2 => hmap y h1 h2)
-        (resultIn_ret c'.regs a.regs a.fn.rflt v _ (hrax d hd5) ret)), ?_⟩
+        (resultIn_ret c'.regs a.regs a.fn.rflt v (fun b => retVal b d) (hrv d hd5 hd6) ret)), ?_⟩
     refine ⟨hhp, hd2.trans hdf, ?_, l', bb, k' + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]; exact memAgree_retMem hMA hmap
     refine ⟨k', ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
@@ -402,11 +404,11 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     · intro v' hv' hne
       refine homeIn_congr (ρ := callerView E a s.data.regs.get64 s.data.dmem) (M := s.data.dmem)
         (fun S hS => hd3 S ((hP.valid.of hcok).regs v' hv' S hS)) (fun _ _ _ _ => by rw [hd1]) ?_
-      have hrv : retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v' = c'.regs v' := by
+      have hrv : retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret) v' = c'.regs v' := by
         cases hq : Mx.Instr.retReg ret with
         | none => rfl
         | some p => obtain ⟨w, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w, r) (by rw [hq]; rfl)).symm]
-      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (d.regs.get64 .rax) (Mx.Instr.retReg ret) v')
+      show HomeIn (fctx E c') _ _ c'.sp v' (retRegs c'.regs (retVal (Mx.Instr.retFlt ret) d) (Mx.Instr.retReg ret) v')
       rw [hrv]; exact hh v' hv'
     · apply Rest.withRegsHeap
       exact hr.congr hP.valid (fun y _ => by rw [hd1])
@@ -416,7 +418,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     have hlt : a.base < 2 ^ 64 := by rw [← hsp']; exact sv.rsp.toNat_lt_size
     refine Or.inr ⟨_, ev_of_oreach' (k := 1) (Q := J) (fun h => ECtx.quiet h) ?_
       (oreach_of_seqJump hP.good (c0 :: rest) _ rfl j s hplj hrunj hpc (by rw [hlenX]; exact hw))⟩
-    rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, rfl⟩
+    rintro t' ⟨d, hd1, hd2, hd3, hd4, hd5, hd6, rfl⟩
     have hdrsp : (d.regs.get64 .rsp).toNat = a.base := hrsp' d hd4 hlt
     have hkeep : ∀ r ∈ allocatable, d.regs.get64 r = savedView sv r := by
       intro r hr'
@@ -446,11 +448,14 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
         obtain ⟨w', r'⟩ := p
         refine ⟨_, plus_one (L := E.src) (l := some _)
           (Mx.Step.retOut hni (fun h => by cases h) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn), ?_⟩
-        rw [hrf]
-        refine AbiClassify.retAt_of_rax (bits_n_abi w') ?_
-        show d.regs.rax.toBitVec.toNat % 2 ^ w'.n = (Mx.low w' (a.regs r')).toNat
-        rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]
-        simp [Mx.low, BitVec.toNat_setWidth]
+        cases hf : a.fn.rflt
+        · refine AbiClassify.retAt_of_rax (bits_n_abi w') ?_
+          show d.regs.rax.toBitVec.toNat % 2 ^ w'.n = (Mx.low w' (a.regs r')).toNat
+          rw [show d.regs.rax.toBitVec = d.regs.get64 .rax from rfl, hrax d hd5 w' r' hv]
+          simp [Mx.low, BitVec.toNat_setWidth]
+        · refine AbiClassify.retAt_of_xmm0 (sse_ret_width hf (by rw [← hv]; exact hrw)) ?_
+          rw [← hxv w' r' hv, ← hd6 (by rw [hv]; rfl) hf]
+          exact xmmVal_xlo d w'.n (sse_ret_width hf (by rw [← hv]; exact hrw))
       | none =>
         cases hsig : a.fn.sig.ret with
         | none =>
@@ -458,14 +463,23 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
             (Mx.Step.retOut (v := none) hni (fun _ => hsig) (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn),
             trivial⟩
         | some t0 =>
-          have ht0 : t0.isFlt = false := by simpa [Mx.Func.rflt, hsig] using hrf
-          have hst := Mx.Step.retOutMissing (P := E.P) (FL := E.FL) (y := d.regs.rax.toBitVec.setWidth (Mx.width t0).n) hni hsig
-            (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn
-          simp only [Mx.abiOf, ht0, Bool.false_eq_true, ↓reduceIte] at hst
-          refine ⟨some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)), plus_one (L := E.src) (l := some _)
-            hst, ?_⟩
-          refine AbiClassify.retAt_of_rax (bits_n_abi _) ?_
-          simp [BitVec.toNat_setWidth]
+          cases ht0 : t0.isFlt
+          · have hst := Mx.Step.retOutMissing (P := E.P) (FL := E.FL)
+              (y := d.regs.rax.toBitVec.setWidth (Mx.width t0).n) hni hsig
+              (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn
+            simp only [Mx.abiOf, ht0, Bool.false_eq_true, ↓reduceIte] at hst
+            refine ⟨some (.mk (Mx.width t0).n (d.regs.rax.toBitVec.setWidth _)), plus_one (L := E.src) (l := some _)
+              hst, ?_⟩
+            refine AbiClassify.retAt_of_rax (bits_n_abi _) ?_
+            simp [BitVec.toNat_setWidth]
+          · have hw := flt_width ht0
+            have hst := Mx.Step.retOutMissing (P := E.P) (FL := E.FL)
+              (y := (xlo d .mm0).setWidth (Mx.width t0).n) hni hsig
+              (frameMem_retMem fun y h1 h2 => hmap y h1 h2) hsn
+            simp only [Mx.abiOf, ht0, ↓reduceIte] at hst
+            refine ⟨some (.sse (Mx.width t0).n ((xlo d .mm0).setWidth _)), plus_one (L := E.src) (l := some _)
+              hst, ?_⟩
+            exact AbiClassify.retAt_of_xmm0 hw (xmmVal_xlo d _ hw)
     have hwm : Match E (.wait ⟨d, Int64.ofBitVec (ofBytes bs)⟩ ctl' h)
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) :=
       ⟨by rw [hd1]; exact hp, hwa, hout, hhp⟩
