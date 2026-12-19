@@ -409,8 +409,11 @@ operands are lvalues of one structure type, `y` under its lvalue
 conversion (`Slice.aggAssignShape`), and the value is discarded (an
 expression statement, a `for` loop's third clause, the left operand of
 a comma, or under a cast to `void`), in its place (the whole full
-expression, the left operand of a comma there, or under a cast to
-`void` there, with operands holding no store, call (whatever its body does), builtin (even a pure one) or `volatile` read: `Slice.checkAggPlaced`,
+expression, or on a path from its root through successive comma
+operands and casts to `void`, as in `(0, (void)(x = y));`, the
+value-discard check separately refusing a comma's right operand; with
+operands holding no store, call (whatever its body does), builtin (even
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
 so that no access is unsequenced with its whole store and no write with
 its whole read; other reads of its operands may be unsequenced with that
 read, as in C17 without conflict), of a
@@ -429,7 +432,8 @@ structure's size (`Lower.rvalueNode`), the instruction
 x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
 `ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
 padding rule `PadStore` keeping every byte since there is no padding).
-Each refusal (`tests/intake/reject/struct-assign.c`,
+These rules are gates in addition to the slice's other refusals, which
+still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
 `tests/lean/StructsTests.lean`) is an obscure corner or a later step:
 
 * a structure with a padding byte (6.2.6.1p6 lets the store change it,
@@ -447,10 +451,17 @@ Each refusal (`tests/intake/reject/struct-assign.c`,
   call or builtin (whatever it does) or a `volatile` read (`(x = y, 0) +
   x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `a[__builtin_popcount(0u)] =
   a[0]`, `*p = a[(*q = 1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
-  *The decision-72 refusals*);
+  *The decision-72 refusals*), a check on elaborated AST nodes, which
+  `__builtin_expect` and `__builtin_constant_p` are gone from (#358);
+* an assignment the slice's other checks refuse: with `union U { struct
+  S s; int a; } g;`, `(g.s = src, g.a = 2);` (`slice.union-unseq`, which
+  counts the two union members' accesses although the comma sequences
+  them, 6.5.17p2);
 * a right operand that is not an lvalue: a comma or conditional of
-  structure type, or a call's result (`slice.type`), a compound literal
-  (`slice.expr`); and initialisation from a structure value
+  structure type, or a call's result (`slice.type`);
+* a compound literal (an lvalue, 6.5.2.5p4), `x = (struct s){1}`, which
+  the slice refuses wherever it appears (`slice.expr`); and
+  initialisation from a structure value
   (`struct-copyinit.c`, `slice.init` and `slice.type`).
 
 Still refused, for Step 3 and later: structure and union arguments and

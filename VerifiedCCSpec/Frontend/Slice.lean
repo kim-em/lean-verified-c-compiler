@@ -132,10 +132,13 @@ docs/design/SLICES.md).
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`; and structure assignment `l = r`
   (`aggAssignShape`), where its value is discarded, in its place (the
-  whole full expression, the left operand of a comma there, whose right
-  operand's value is the comma's and so no structure assignment's, or
-  under a cast to `void` there, with operands of the node forms
-  `ExprNode.noEffect` allows: no store, call (whatever its body does), builtin (even a pure one) or `volatile` read; `checkAggPlaced`), of a structure
+  whole full expression, or on a path from its root through successive
+  comma operands and casts to `void`, a comma's right operand's value
+  being the comma's and so no structure assignment's, with operands of
+  the elaborated node forms `ExprNode.noEffect` allows: no store, call
+  (whatever its body does), builtin (even a pure one) or `volatile` read,
+  `__builtin_expect` and `__builtin_constant_p` being elaborated away
+  before, #358; `checkAggPlaced`), of a structure
   of 1 to `maxCopySize` bytes with no padding byte whose members at any
   depth are only of integer, pointer, nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
@@ -3891,12 +3894,17 @@ objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
 access to a named automatic object whose address the function never
 takes to that object's members). The slice admits a structure assignment
 only where no access is unsequenced with its store and no write with its
-read: as the whole of its full expression, an operand of a comma there
-(the right one only where `checkExpr` admits its value, which for a
-structure assignment it does not), or the operand of a cast to `void`
-there (`aggPlaced`), its own operands of the node forms
-`ExprNode.noEffect` allows (no store, call (whatever its body does), builtin (even a pure one) or `volatile` read, a syntactic allowlist
-stricter than having no side effect), so they are value computations, sequenced before its store (6.5.16p3), and the comma's
+read: as the whole of its full expression, or on a path from its root
+through successive comma operands (the right one only where `checkExpr`
+admits its value, which for a structure assignment it does not unless a
+cast to `void` intervenes) and operands of casts to `void`
+(`aggPlaced`; `(0, (void)(x = y))` is admitted), its own operands of
+the node forms `ExprNode.noEffect` allows (no store, call (whatever its
+body does), builtin (even a pure one) or `volatile` read, a syntactic
+allowlist on elaborated nodes, stricter than having no side effect;
+`__builtin_expect` and `__builtin_constant_p` are elaborated away
+before it, so an effect in a dropped hint argument is not seen, #358),
+so they are value computations, sequenced before its store (6.5.16p3), and the comma's
 other operand is sequenced with it (6.5.17p2). Its whole read may still
 be unsequenced with its operands' other reads (`out[p->b.i & 1u] =
 p->a`), which the semantics does not find in conflict either. -/
@@ -3942,7 +3950,7 @@ end
 def checkAggPlaced (e : Expr) : Result :=
   if Expr.aggPlaced e then ok else
     reject "slice.expr" e.loc
-      "a structure assignment inside a larger expression (other than a comma or a cast to void at the full expression's root), or with an operand holding a store, a call, a builtin or a volatile read: its whole store and read could be unsequenced with another access to the structure's bytes, which the semantics treats as a conflict where C17 may not (docs/C-SEMANTICS.md, decision 72)"
+      "a structure assignment inside a larger expression (other than on a path of comma operands and casts to void from the full expression's root), or with an operand holding a store, a call, a builtin or a volatile read: its whole store and read could be unsequenced with another access to the structure's bytes, which the semantics treats as a conflict where C17 may not (docs/C-SEMANTICS.md, decision 72)"
 
 /-- The decision-72 refusals of a full expression: those of its parts
 (`d72Expr`) and those of the whole (`fullChecks`, `checkAggPlaced`). -/

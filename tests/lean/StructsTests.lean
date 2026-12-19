@@ -1181,7 +1181,10 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "union u { int a; char c; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a : 3; int b; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq ((ids? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (·.contains "slice.type")) (some true)
-  run_tac expectEq ((elab? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (fun p => Slice.copyOk p.composites 0)) (some false)
+  run_tac expectEq ((elab? "struct s { volatile int a; } x, y; void f(void) { x = y; }").map (fun p =>
+    match (p.globals.find? (·.name == "x")).map (·.type.ty) with
+    | some (CType.composite c) => Slice.copyOk p.composites c
+    | _ => true)) (some false)
   run_tac expectEq (ids? "struct s { int a; } x; volatile struct s y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } y; volatile struct s x; void f(void) { x = y; }") (some ["slice.type", "slice.type"])
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
@@ -1222,6 +1225,12 @@ theorem agg_assign_placed : True := by
   run_tac expectEq ((ids? "struct s { int a; } a[2]; volatile int k; void f(void) { a[0] = a[k]; }").map (·.contains "slice.expr")) (some true)
   run_tac expectEq (ids? "struct s { int a; } a[2]; void f(void) { a[__builtin_popcount(0u)] = a[0]; }") (some ["slice.expr"])
   run_tac expectEq (ids? "struct s { int a; } a[2]; static int zero(void) { return 0; } void f(void) { a[zero()] = a[0]; }") (some ["slice.expr"])
+  -- a path of comma operands and casts to void from the root
+  run_tac expectEq (accepted "struct s { int a; } x, y; void f(void) { (0, (void)(x = y)); }") true
+  -- the operand check is on elaborated nodes, which `__builtin_expect` is gone from (#358)
+  run_tac expectEq (accepted "struct s { int a; } a[2]; int i; void f(void) { a[__builtin_expect(i, 0)] = a[0]; }") true
+  -- the slice's other refusals still apply
+  run_tac expectEq (ids? "struct S { int x; }; union U { struct S s; int a; } g; struct S src; void f(void) { (g.s = src, g.a = 2); }") (some ["slice.union-unseq"])
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/

@@ -441,6 +441,7 @@ import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.SemTestsLostFrag
+import VerifiedCC.C.SemTestsLostFragAgg
 import VerifiedCC.C.SemTestsConvAlign
 import VerifiedCC.C.SemTestsLoadClash
 import VerifiedCC.C.SemTestsBitFoot

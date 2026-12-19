@@ -6054,8 +6054,12 @@ entry, neither volatile; `Slice.checkNode`), of a structure
 `Slice.copyOk` admits (`compOk`, no padding byte, union, bit-field or
 volatile part at any depth, `copyTyOk`, and 1 to `maxCopySize` bytes;
 `Slice.checkAggAssign`, from `compNode`), in its place: the whole full
-expression, the left operand of a comma there or a cast to `void`
-there, with operands holding no store, call (whatever its body does), builtin (even a pure one) or `volatile` read (`Slice.checkAggPlaced`, from `d72Full`, added
+expression or on a path from its root through successive comma operands
+and casts to `void` (the value-discard check refusing a comma's right
+operand), with operands holding no store, call (whatever its body does),
+builtin (even a pure one) or `volatile` read, as elaborated AST nodes
+(`__builtin_expect` and `__builtin_constant_p` are elaborated away
+before the check, #358) (`Slice.checkAggPlaced`, from `d72Full`, added
 after Codex round 1), and `Typed.node'` types it (`Typed.aggAssignOk`).
 `copyTyOk` admits only integer, pointer, nonempty array and such
 structure members (no floating, enumerated, atomic or complex one) and
