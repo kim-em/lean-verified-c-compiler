@@ -45,14 +45,56 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 
 /-- The C type `c` of a value crossing the ABI boundary lowers to the IR
 type `t` at the flag `fl` of the floats slice (`styOf?`: at `true`, a
-floating type with a format lowers to its floating IR type), is not a
-pointer to a function (the first slice has no function pointers;
-`C.OfAbi.funPtr` reads one differently from `Lc`), and is not excluded
-from the ABI boundary (`C.noAbiTy`: `long double`, which `styOf?` lowers
-by its storage format on a target where it has the format of a
-`double`, has no ABI format, `C.abiFmt`). -/
+floating type with a format lowers to its floating IR type), and is not
+excluded from the ABI boundary (`C.noAbiTy`: `long double`, which
+`styOf?` lowers by its storage format on a target where it has the
+format of a `double`, has no ABI format, `C.abiFmt`). `Lc` reads it from
+the ABI at `abiOf c t`, marked when it is a pointer to a function, as C
+reads one differently (`C.OfAbi.funPtr`). -/
 def AbiTyRAt (fl : Bool) (T : Target) (c : CType) (t : Sty) : Prop :=
-  styOf? T c fl = some t ∧ (∀ q, c = .pointer q → ∀ f, q.ty ≠ .function f) ∧ C.noAbiTy T c = false
+  styOf? T c fl = some t ∧ C.noAbiTy T c = false
+
+/-- The ABI type `Lc` reads a value of C type `c`, lowered to `t`, at:
+marked when `c` is a pointer to a function (`isFnPtr`, `Sig.fnParams`,
+`Sig.fnRet`). -/
+def abiOf (c : CType) (t : Sty) : AbiTy := ⟨t, isFnPtr c⟩
+
+@[simp] theorem abiOf_ty (c : CType) (t : Sty) : (abiOf c t).ty = t := rfl
+
+@[simp] theorem map_abiOf_ty (o : Option Sty) (c : CType) : (o.map (abiOf c)).map (·.ty) = o := by
+  cases o <;> rfl
+
+/-- The marks of a function type (`Sig.fnParams`) are its parameters'. -/
+theorem sigOf?_fnParams {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    s.fnParams = fnMarks f.params := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨_, -, rfl⟩ := h; rfl
+
+/-- The result of a function type is read from the ABI as C reads it
+(`Sig.abiRet`, `abiOf`). -/
+theorem sigOf?_abiRet {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    s.abiRet = s.ret.map (abiOf f.ret.ty) := by
+  unfold sigOf? at h
+  cases hm : f.params.mapM (fun q => styOf? T q.ty fl) with
+  | none => rw [hm] at h; cases h
+  | some ps =>
+    rw [hm] at h
+    simp only [Option.bind_eq_bind, Option.bind_some] at h
+    split at h
+    · cases h; rfl
+    · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+      obtain ⟨_, -, rfl⟩ := h; rfl
+
+/-- `abiOf`, pairwise. -/
+def abiOfs (cs : List CType) (ts : List Sty) : List AbiTy := List.zipWith abiOf cs ts
 
 /-- `AbiTyRAt` without the floats slice. -/
 abbrev AbiTyR := AbiTyRAt false
@@ -114,6 +156,25 @@ theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : sty
   cases he'
   exact ⟨rfl, by rw [bitsOf_n hw, intWidth_of_ne hk hnb], rfl⟩
 
+/-- A pointer to a type that is no function type is no pointer to a
+function (`isFnPtr`). -/
+theorem isFnPtr_of_notFn {q : QualType} (h : ∀ f, q.ty ≠ .function f) : isFnPtr (.pointer q) = false := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t <;> first | rfl | exact absurd rfl (h _)
+
+theorem isFnPtr_of_fn {q : QualType} {f : FunType} (h : q.ty = .function f) : isFnPtr (.pointer q) = true := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [QualType.ty] at h; subst h; rfl
+
+theorem notFn_of_isFnPtr {q : QualType} (h : isFnPtr (.pointer q) = false) : ∀ f, q.ty ≠ .function f := by
+  intro f hf; rw [isFnPtr_of_fn hf] at h; cases h
+
+theorem fn_of_isFnPtr {c : CType} (h : isFnPtr c = true) : ∃ q f, c = .pointer q ∧ q.ty = .function f := by
+  unfold isFnPtr at h
+  split at h
+  · exact ⟨_, _, rfl, rfl⟩
+  · cases h
+
 /-- The lowering's scalar types are not floating. -/
 theorem styOf?_isFlt {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : t.isFlt = false := by
   unfold styOf? at h; dsimp only at h
@@ -147,8 +208,8 @@ theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitV
     C.OfAbi T tb te m (.int k) (.mk N v) m (.int (if T.isSigned k then v.toInt else v.toNat)) := by
   subst hN; exact .int hk hb hs
 
-theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} (v : BitVec N) (hN : N = w.n) :
-    Cfg.OfAbi m (.int w s) (.mk N v) m (.int (if s then v.toInt else v.toNat)) := by
+theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s fn : Bool} {N : Nat} (v : BitVec N) (hN : N = w.n) :
+    Cfg.OfAbi m ⟨.int w s, fn⟩ (.mk N v) m (.int (if s then v.toInt else v.toNat)) := by
   subst hN; exact .int
 
 theorem ofAbi_bool_le {T : Target} {m m' : C.Mem} {a : C.AbiVal} {v : C.Val} (h : C.OfAbi T tb te m (.int .bool) a m' v) :
@@ -166,10 +227,12 @@ with the same result, but for a `_Bool` whose byte is neither 0 nor 1,
 which C does not read at all (`C.OfAbi.bool`: the psABI's `_Bool` has
 bits 1 to 7 zero, so the environment broke its contract). -/
 theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
-    (h : Cfg.OfAbi m t a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
-  obtain ⟨hs, hf, -⟩ := ht
+    (h : Cfg.OfAbi m (abiOf c t) a m' v) : C.OfAbi T tb te m c a m' v ∨ NoRead c a := by
+  obtain ⟨hs, -⟩ := ht
+  generalize hab : abiOf c t = ab at h
   cases h with
-  | @int w s bv =>
+  | @int w s _ bv =>
+    obtain ⟨rfl, -⟩ := AbiTy.mk.inj hab
     cases c with
     | int k =>
       obtain ⟨hsz, hw, rfl⟩ := styOf_int_size hs
@@ -189,14 +252,21 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
   | ptr h1 =>
+    obtain ⟨rfl, hf⟩ := AbiTy.mk.inj hab
     obtain ⟨q, rfl⟩ := styOf_ptr hs
-    exact .inl (.ptr (hf q rfl) h1)
-  | f32 | f64 => exact (styOf_flt hs).elim
+    exact .inl (.ptr (notFn_of_isFnPtr hf) h1)
+  | fnPtr h1 =>
+    obtain ⟨rfl, hf⟩ := AbiTy.mk.inj hab
+    obtain ⟨q, g, rfl, hq⟩ := fn_of_isFnPtr hf
+    exact .inl (.funPtr hq h1)
+  | f32 | f64 =>
+    obtain ⟨rfl, -⟩ := AbiTy.mk.inj hab
+    exact (styOf_flt hs).elim
 
 /-- Conversely. -/
 theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C.Mem} {a v}
-    (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m t a m' v := by
-  obtain ⟨hs, hf, -⟩ := ht
+    (h : C.OfAbi T tb te m c a m' v) : Cfg.OfAbi m (abiOf c t) a m' v := by
+  obtain ⟨hs, -⟩ := ht
   cases h with
   | @int k n bv hk _ hsz =>
     cases t with
@@ -210,12 +280,20 @@ theorem ofAbi_c {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : C
     unfold styOf? at hs; dsimp only at hs; split at hs
     · cases hs; exact lc_ofAbi_int bv rfl
     · cases hs
-  | ptr _ h1 =>
+  | @ptr q _ _ hq h1 =>
     cases t with
-    | ptr => exact .ptr h1
+    | ptr =>
+      rw [show abiOf (.pointer q) .ptr = ⟨.ptr, false⟩ from by simp [abiOf, isFnPtr_of_notFn hq]]
+      exact .ptr h1
     | int => simp [styOf?] at hs
     | flt => exact (styOf_flt hs).elim
-  | funPtr hq _ => exact absurd hq (hf _ rfl _)
+  | @funPtr q g _ _ hq h1 =>
+    cases t with
+    | ptr =>
+      rw [show abiOf (.pointer q) .ptr = ⟨.ptr, true⟩ from by simp [abiOf, isFnPtr_of_fn hq]]
+      exact .fnPtr h1
+    | int => simp [styOf?] at hs
+    | flt => exact (styOf_flt hs).elim
   | f32 | f64 => simp [styOf?] at hs
   | agg | enum => simp [styOf?] at hs
 
@@ -237,7 +315,7 @@ theorem noReadList_none {T : Target} :
 
 theorem ofAbiList_lc {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
-      Cfg.OfAbiList m ts as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
+      Cfg.OfAbiList m (abiOfs cs ts) as m' vs → C.OfAbiList T tb te m cs as m' vs ∨ NoReadList cs as
   | [], [], .nil, _, _, _, _, h => by cases h; exact .inl .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
@@ -250,14 +328,14 @@ theorem ofAbiList_lc {T : Target} :
 
 theorem ofAbiList_c {T : Target} :
     ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts → ∀ {m m' : C.Mem} {as vs},
-      C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m ts as m' vs
+      C.OfAbiList T tb te m cs as m' vs → Cfg.OfAbiList m (abiOfs cs ts) as m' vs
   | [], [], .nil, _, _, _, _, h => by cases h; exact .nil
   | _ :: _, _ :: _, .cons ht hts, _, _, _, _, h => by
     cases h with
     | cons h1 h2 => exact .cons (ofAbi_c ht h1) (ofAbiList_c hts h2)
 
 theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
-    (h : Cfg.OfAbiRet m rt' r m' v) :
+    (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
     C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet ⟨T, ps, pf⟩ tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
@@ -271,7 +349,7 @@ theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {
         | val h₂ => exact h' _ _ _ _ _ _ h₂
 
 theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
-    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m rt' r m' v := by
+    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · simp only [QualType.ty] at h1 h; subst h1
@@ -460,7 +538,7 @@ result type is `rt`), a pending external call's that of the call's
 result type. -/
 def DstChain : Option Sty → List Lc.Frame → Prop
   | rt, .internal dst _ a :: stk => DstTy dst rt ∧ DstChain a.fn.sig.ret stk
-  | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst rt' ∧ DstChain a.fn.sig.ret stk
+  | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst (rt'.map (·.ty)) ∧ DstChain a.fn.sig.ret stk
   | _, [] => True
 
 @[simp] theorem setDst_fn (a : Lc.Act) (dst : Option ATemp) (v : C.Val) : (a.setDst dst v).fn = a.fn := by
@@ -498,13 +576,14 @@ def SuspRAt (fl : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) 
     EM.susp X e c k a dst (kflat K).1 (kflat K).2 a'
 
 /-- Call-stack frames, at the flag `fl`. A pending call's result type is
-related by `RetTyRAt fl`: at `true`, a floating result type with a
-format lowers to its floating IR type. -/
+related by `RetTyRAt fl` (at `true`, a floating result type with a
+format lowers to its floating IR type), and `Lc` reads the result at it,
+marked as C's type asks (`abiOf`). -/
 inductive FrameRAt (fl : Bool) : C.Frame → Lc.Frame → Prop
   | internal {e c k a dst K a'} : SuspRAt EM ps us fl e c k a dst K a' → FrameRAt fl (.internal e c k a) (.internal dst K a')
   | pending {f args hist rt e c k a rt' dst K a'} : SuspRAt EM ps us fl e c k a dst K a' →
       RetTyRAt fl Target.x86_64_linux rt rt' →
-      FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist rt' dst K a')
+      FrameRAt fl (.pending f args hist rt e c k a) (.pending f args hist (rt'.map (abiOf rt.ty)) dst K a')
 
 /-- Call stacks, frame by frame. -/
 def StkRAt (fl : Bool) : List C.Frame → List Lc.Frame → Prop := Pw (FrameRAt EM ps us fl)
@@ -545,11 +624,12 @@ stack. -/
 theorem StkRAt.pending {stk f args hist rt' dst K a' stk'}
     (h : StkRAt EM ps us fl stk (.pending f args hist rt' dst K a' :: stk')) :
     ∃ rt e c k a stk₀, stk = .pending f args hist rt e c k a :: stk₀ ∧ SuspRAt EM ps us fl e c k a dst K a' ∧
-      RetTyRAt fl Target.x86_64_linux rt rt' ∧ StkRAt EM ps us fl stk₀ stk' := by
+      ∃ rt₀, rt' = rt₀.map (abiOf rt.ty) ∧ RetTyRAt fl Target.x86_64_linux rt rt₀ ∧
+      StkRAt EM ps us fl stk₀ stk' := by
   cases h with
   | cons hf hs =>
     cases hf with
-    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, h2, hs⟩
+    | pending h1 h2 => exact ⟨_, _, _, _, _, _, rfl, h1, _, rfl, h2, hs⟩
 
 omit [Profiles ps] in
 theorem StkRAt.pending_c {stk' f args hist rt e c k a stk}

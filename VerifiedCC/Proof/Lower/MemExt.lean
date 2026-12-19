@@ -267,6 +267,7 @@ theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAb
   cases h with
   | int => exact .int
   | ptr h1 => exact .ptr (h1.ext d)
+  | fnPtr h1 => exact .fnPtr (h1.ext d)
   | f32 => exact .f32
   | f64 => exact .f64
 

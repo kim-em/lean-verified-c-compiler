@@ -523,7 +523,7 @@ theorem U_ok : U.check = true := by
 
 /-- A unit declaring `int h(int)`. -/
 def UH : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }⟩], funcs := [] }
 
 /-- Through a pointer of `h`'s type the call fits, with the result taken
 or discarded; through `long (*)(long)` it does not, so `callIndWrong`

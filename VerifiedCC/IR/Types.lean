@@ -114,11 +114,60 @@ structure SymRef where
   deriving DecidableEq, Repr, Inhabited
 
 /-- A function signature: parameter types and the result type (`none`
-for `void`). -/
+for `void`), and which of them are pointers to functions: the parameters
+at the positions where `fnParams` is `true` (by position, `false` past
+its end) and, with `fnRet`, the result. The environment's values of
+those are read as C reads a pointer to a function type
+(`C.OfAbi.funPtr`, `Mem.IntToFunPtr`: the function exposed at exactly
+that address), not as a pointer to an object (`C.OfAbi.ptr`,
+`Mem.IntToPtr`); see `AbiTy`. -/
 structure Sig where
   params : List Sty
   ret : Option Sty
+  fnParams : List Bool := []
+  fnRet : Bool := false
   deriving DecidableEq, Repr, Inhabited
+
+/-- How a `load` reads (`Instr.load`, `LoadAt`): `plain` at its type's
+chunk (`Mem.Load`); `char`, a read through a character type
+(`Mem.LoadV`, which may pick an indeterminate byte), which the IR type
+alone does not tell apart from a `_Bool`'s; `fnPtr`, a read of a pointer
+to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: bytes
+that are no whole pointer designate the function exposed at the address
+they spell, `Mem.Decode.fnInts`), which the IR type `ptr` alone does not
+tell apart from a pointer to an object (`Chunk.ptr`). -/
+inductive LoadKind where
+  | plain
+  | char
+  | fnPtr
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An IR type at the ABI boundary, where a value comes from the
+environment (a parameter of a call in, the result of an external call):
+the type, and whether a pointer points to a function (`fn`: read by
+`Mem.IntToFunPtr`, as C's `OfAbi.funPtr`; otherwise by `Mem.IntToPtr`, as
+`OfAbi.ptr`). The mark means nothing for a type other than `ptr`. -/
+structure AbiTy where
+  ty : Sty
+  fn : Bool := false
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Types at the ABI boundary, marked by position (`false` past the end
+of `fns`). -/
+def abiTys (ts : List Sty) (fns : List Bool) : List AbiTy :=
+  ts.zipIdx.map fun (t, i) => ⟨t, fns.getD i false⟩
+
+/-- The types of marked types are the types. -/
+@[simp] theorem abiTys_ty (ts : List Sty) (fns : List Bool) : (abiTys ts fns).map (·.ty) = ts := by
+  simp only [abiTys, List.map_map]
+  exact List.zipIdx_map_fst 0 ts
+
+/-- The result of a signature at the ABI boundary (`Sig.fnRet`). -/
+def Sig.abiRet (s : Sig) : Option AbiTy := s.ret.map fun t => ⟨t, s.fnRet⟩
+
+/-- The type of the marked result is the result type. -/
+@[simp] theorem Sig.abiRet_ty (s : Sig) : s.abiRet.map (·.ty) = s.ret := by
+  unfold Sig.abiRet; cases s.ret <;> rfl
 
 /-- Block labels of the graph-shaped languages. -/
 abbrev Label := Nat

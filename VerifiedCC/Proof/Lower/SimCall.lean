@@ -274,7 +274,9 @@ theorem call_reach {fl : Bool} (hS : SettingAt fl ps us) {i dst f sig args K a' 
         (by rw [hS.units.target]; exact (Progress.funType_noAbiAt hft).1)
         (Progress.varAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2)) hpre hta'
         hlen (hx.ext m₁.extDefs)) hrmw
-      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait (.cons (.pending hsusp' (retTyR_of_sig hft hsig)) hstk) (fun _ => ⟨hdst, hdc⟩)
+      exact .inr ⟨i, (_, log ++ [.extCall _ _]), .inl (plus_of_star_step hst ⟨hstC, rfl⟩), .inl <| .wait
+        (.cons (by rw [sigOf?_abiRet hsig]; exact .pending hsusp' (retTyR_of_sig hft hsig)) hstk)
+        (fun _ => ⟨by rw [Sig.abiRet_ty]; exact hdst, hdc⟩)
         ((memEq_withExt _ _).bindExt _ _ _ _)⟩
 
 /-- **`StmtFacts`, from the steps at statements**: the calls are

@@ -439,14 +439,14 @@ theorem sigOf?_ok {f : FunType} (h : Typed.funTypeOk f = true) :
   simp only [sigOf?, hps2, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
   rcases hret with hret | hret
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hret
-    refine ⟨⟨ps, some (sty τ)⟩, ?_, fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl⟩
+    refine ⟨{ params := ps, ret := some (sty τ), fnParams := fnMarks f.params, fnRet := isFnPtr f.ret.ty }, ?_, fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl⟩
     have hs := styOf?_slice hτ
     obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
     rw [hq] at hs ⊢
     rcases ctype_slice ht with ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · simp only [QualType.ty] at hs ⊢; simp [hs]
     · rfl
-  · refine ⟨⟨ps, none⟩, ?_, fun τ' hτ' => by rw [slice_void hret] at hτ'; cases hτ'⟩
+  · refine ⟨{ params := ps, ret := none, fnParams := fnMarks f.params }, ?_, fun τ' hτ' => by rw [slice_void hret] at hτ'; cases hτ'⟩
     revert hret
     obtain ⟨t, qs, w⟩ := f.ret
     cases t <;> simp [Slice.isVoidTy] <;> intro <;> rfl

@@ -239,11 +239,11 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    (selInstr [] (.load (ti 0) (.sym g) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (.load (ti 0) (.sym g) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :

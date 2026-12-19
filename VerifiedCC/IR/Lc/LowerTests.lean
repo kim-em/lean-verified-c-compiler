@@ -71,7 +71,7 @@ def Instr.tag : Instr → String
   | .set _ (.itof _) => "set itof"
   | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
-  | .load (t := t) _ _ _ c => s!"load {reprStr t}{if c then " char" else ""}"
+  | .load (t := t) _ _ _ c => s!"load {reprStr t}{match c with | .char => " char" | .fnPtr => " fnptr" | .plain => ""}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
@@ -733,24 +733,24 @@ theorem lower_const_local :
 
 /-! ### A result that is a function pointer
 
-Outside the slice (`Slice.checkFunType`), and outside what the
-lowering's calls return: `Lower.func` rejects it itself (`retFnPtr`), so
-that every lowered function's C result type lowers to its own
-(`RetsOK`). A pointer to an object is lowered. -/
+Outside the slice (`Slice.checkFunType`) for now, but lowered: the
+signature marks it (`Sig.fnRet`), so that a value the environment returns
+is read as C reads a pointer to a function (`Cfg.OfAbi.fnPtr`). A pointer
+to an object is lowered unmarked. -/
 
 def retPtrFn (pointee : Ast.QualType) : Ast.FunctionDecl :=
   { constFn with name := "h", symbol := "h", type := .mk (.mk (.pointer pointee) {} none) [] false true }
 
 def nullBody : Ast.FunctionBody := { params := #[], locals := #[], body := .null }
 
-def lowers (f : Ast.FunctionDecl) : Bool :=
+def lowers (f : Ast.FunctionDecl) : Option Bool :=
   match Lower.func Target.x86_64_linux default f nullBody with
-  | .ok _ => true
-  | .error _ => false
+  | .ok fn => some fn.sig.fnRet
+  | .error _ => none
 
 theorem lower_fnptr_ret :
     (lowers (retPtrFn (.mk (.function (.mk intTy [] false true)) {} none)), lowers (retPtrFn intTy)) =
-      (false, true) := by
+      (some true, some false) := by
   decide
 
 /-! ### Builtins (milestone 4)
@@ -1637,9 +1637,9 @@ def declSigF (src : String) (g : String) : Option Sig :=
 
 /- A used declaration of floating signature is kept, with it. -/
 #guard declSigF "double g(double); double f(float x) { return g(x); }" "g" =
-  some ⟨[.flt .f64], some (.flt .f64)⟩
+  some { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] }
 #guard declSigF "float g(float, int); float f(float x) { return g(x, 1); }" "g" =
-  some ⟨[.flt .f32, .int .b32 true], some (.flt .f32)⟩
+  some { params := [.flt .f32, .int .b32 true], ret := some (.flt .f32), fnParams := [false, false] }
 
 /-- The signature, and the types and operands of the arguments, of each
 call of a body. -/
@@ -1667,9 +1667,9 @@ types (C17 6.5.2.2p7): the `float` argument converted to `double` (the
 call carries the signature `(double, int) -> double`; so does a call in
 a `switch`'s `case`. -/
 #guard callArgsF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
-  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t1"), (.int .b32 true, "k")])]
+  [({ params := [.flt .f64, .int .b32 true], ret := some (.flt .f64), fnParams := [false, false] }, [(.flt .f64, "t1"), (.int .b32 true, "k")])]
 #guard callArgsF "double g(double, int); double f(float x, int i) { switch (i) { case 0: return g(x, 1); } return 0.0; }" "f" =
-  [(⟨[.flt .f64, .int .b32 true], some (.flt .f64)⟩, [(.flt .f64, "t2"), (.int .b32 true, "k")])]
+  [({ params := [.flt .f64, .int .b32 true], ret := some (.flt .f64), fnParams := [false, false] }, [(.flt .f64, "t2"), (.int .b32 true, "k")])]
 #guard bodyFlowF "double g(double, int); double f(float x) { return g(x, 1); }" "f" =
   ["t0 := load", "t1 := fconv t0", "t2 := call g", "ret t2"]
 
@@ -1823,4 +1823,34 @@ def strSrc2 : String :=
   some ["init 0:0", "init 0:8", "init 0:16", "init 0:20", "init 0:22", "base 0:23", "init 0:23+i", "init 1:0", "init 2:0",
     "init 2:2", "init 3:0", "base 0:0", "base 1:0", "base 2:0", "base 3:0"]
 #guard (bodyOf strSrc2 "g").map (UnionZero.consts · |>.2) = some [0, 0x6867666564636261, 0, 0x10ffff, 0x1234, 0]
+/-! ### Reads of pointers to functions are marked
+
+Outside the slice for now (`Slice.checkFunType`), so lowered without the
+source predicates (`Lower.unit`). A load of a pointer to a function is
+marked (`LoadKind.fnPtr`), so that it reads C's chunk (`Chunk.fnPtr`); a
+load of an object pointer is not. A parameter or result that is a
+pointer to a function is marked in the signature (`Sig.fnParams`,
+`Sig.fnRet`), so that `Lc` and `Cfg` read it from the ABI as C does
+(`Cfg.OfAbi.fnPtr`). -/
+
+#guard bodyTagsAny "int f(void); int g(void) { int (*p)(void) = f; return p(); }" "g" =
+  ["scope [0]", "init VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
+#guard bodyTagsAny "int g(int (*q)(void)) { return q(); }" "g" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr fnptr", "call indirect", "ret value", "end"]
+#guard bodyTagsAny "int *g(int **q) { return *q; }" "g" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ret value", "end"]
+
+/-- The ABI types of the parameters and the result of the function
+named `f`, lowered without the source predicates. -/
+def abiTysAny (src : String) (f : String) : Option (List AbiTy × Option AbiTy) :=
+  match parse src with
+  | .error _ => none
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => (u.funcs.find? (·.name.name == f)).map fun fn => (fn.abiParams, fn.sig.abiRet)
+    | .error _ => none
+
+#guard abiTysAny "int (*h(int (*q)(void), int *r))(void) { (void)r; return q; }" "h" =
+  some ([⟨.ptr, true⟩, ⟨.ptr, false⟩], some ⟨.ptr, true⟩)
+#guard abiTysAny "int *h(int *r) { return r; }" "h" = some ([⟨.ptr, false⟩], some ⟨.ptr, false⟩)
+
 end VerifiedCC.IR.Lc.LowerTests

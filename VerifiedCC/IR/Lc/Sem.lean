@@ -183,7 +183,7 @@ inductive Frame where
   | internal (dst : Option ATemp) (k : Cont) (a : Act)
   /-- An external call to `f` in progress, with its arguments, what has
   happened during it (for its contract), its result type, and the caller. -/
-  | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : Option Sty) (dst : Option ATemp)
+  | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : Option AbiTy) (dst : Option ATemp)
       (k : Cont) (a : Act)
 
 inductive State where
@@ -262,7 +262,7 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis))
-        (.wait (.pending sym abis [] sig.ret dst k a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂)
 
 /-- The function at address `fa` the environment may call
 (`C.CallInTarget`): a live function block of the units revealed at `fa`,
@@ -276,11 +276,11 @@ result type's (`Cfg.RetFits`); with none, any result but an `unread`
 one. -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
-  | .pending _ _ _ rt _ _ _ :: _, r => Cfg.RetFits rt r
+  | .pending _ _ _ rt _ _ _ :: _, r => Cfg.RetFits (rt.map (·.ty)) r
   | _, _ => True
 
 /-- At a pending call, a result of its type's shape fits. -/
-theorem retShape_pending {f args hist rt dst k a stk} {r : Option AbiVal} (h : Cfg.RetFits rt r) :
+theorem retShape_pending {f args hist rt dst k a stk} {r : Option AbiVal} (h : Cfg.RetFits (rt.map (·.ty)) r) :
     RetShape (.pending f args hist rt dst k a :: stk) r := by
   match r, h with
   | none, h => exact h
@@ -306,7 +306,7 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
   | .callIn f args ops => (CallInShape us m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape us m₁ f args ∧
         (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m₁ f u fn) ∨
-          ∃ u fn, CallInTarget us m₁ f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+          ∃ u fn, CallInTarget us m₁ f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
@@ -422,12 +422,12 @@ inductive Step : State → Option Event → State → Prop
       Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
   | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops)) m₃)
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   | exit_ {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →

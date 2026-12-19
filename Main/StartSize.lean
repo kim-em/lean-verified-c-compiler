@@ -48,8 +48,9 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) 
   unfold sigOf?
   rw [hl]
   show (match f.ret.ty with
-    | .void => some (⟨l, none⟩ : Sig)
-    | t => (styOf? Target.x86_64_linux t).bind fun r => some ⟨l, some r⟩).isSome = true
+    | .void => some ({ params := l, ret := none, fnParams := fnMarks f.params } : Sig)
+    | t => (styOf? Target.x86_64_linux t).bind fun r =>
+      some { params := l, ret := some r, fnParams := fnMarks f.params, fnRet := isFnPtr t }).isSome = true
   rcases hr with hr | hr
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
     have hs := Proof.Iface.styOf?_slice hτ

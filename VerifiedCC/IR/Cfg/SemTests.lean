@@ -32,7 +32,10 @@ the rules this file tests, all of them `Cfg`'s own:
   (`Step.envIdle`: no finite violation);
 * floating values at the ABI boundary: `flt_abi_bits` (`ToAbi`, `OfAbi`,
   `ToAbiRet.missingFlt`: the bits, a NaN's payload kept, of class SSE),
-  `flt_ofAbi_class_width` (`OfAbi`: class and width checked).
+  `flt_ofAbi_class_width` (`OfAbi`: class and width checked);
+* pointers to functions at the ABI boundary: `fnPtr_ofAbi` (`OfAbi.fnPtr`:
+  a marked pointer is the function exposed at the address, the memory
+  unchanged).
 -/
 
 namespace VerifiedCC.IR.Cfg.SemTests
@@ -279,7 +282,7 @@ theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : 
 /-- When the environment returns 5 from an external call whose result
 goes to `x0`, the caller continues with `x0 = 5`. -/
 theorem extRet_sets_dst (m : Mem) :
-    ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some .cint) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
+    ∃ a', Step R [unitG] EnvSpec.any [] (.wait [.pending "h" [] [] (some ⟨.cint, false⟩) (some ⟨_, x0⟩) [] (.ret none) callerG] m)
       (some (.extRet (some (.mk 32 5)) [])) (.run [] (.ret none) a' [] m) ∧ a'.temps ⟨_, x0⟩ = .int 5 :=
   ⟨_, .extRet .nil (.val (.int (s := true) (w := .b32) (v := 5))), by simp [Act.setDst, Temps.set]; rfl⟩
 
@@ -336,14 +339,28 @@ def sNaN : BitVec 64 := 0x7FF4000000000001
 bits, a noncanonical NaN's payload kept (`ToAbi.f64`, `OfAbi.f64`); one
 returned missing is any SSE bits (`ToAbiRet.missingFlt`). -/
 theorem flt_abi_bits (m : Mem) :
-    ToAbi m (.flt .f64) (.f64 sNaN) m (.sse 64 sNaN) ∧ OfAbi m (.flt .f64) (.sse 64 sNaN) m (.f64 sNaN) ∧
+    ToAbi m (.flt .f64) (.f64 sNaN) m (.sse 64 sNaN) ∧ OfAbi m ⟨.flt .f64, false⟩ (.sse 64 sNaN) m (.f64 sNaN) ∧
       ToAbiRet m (some (.flt .f64)) .void m (some (.sse 64 sNaN)) :=
   ⟨.f64, .f64, .missingFlt⟩
 
 /-- An inbound `double` must be of class SSE and of its width: an INTEGER
 value of the same width, or a `float`-width SSE value, is no `double`. -/
 theorem flt_ofAbi_class_width (m m' : Mem) (v : Val) (b : BitVec 32) :
-    ¬ OfAbi m (.flt .f64) (.mk 64 sNaN) m' v ∧ ¬ OfAbi m (.flt .f64) (.sse 32 b) m' v :=
+    ¬ OfAbi m ⟨.flt .f64, false⟩ (.mk 64 sNaN) m' v ∧ ¬ OfAbi m ⟨.flt .f64, false⟩ (.sse 32 b) m' v :=
   ⟨fun h => (by cases h), fun h => (by cases h)⟩
+
+/-! ### Pointers to functions -/
+
+/-- A pointer to a function read from the ABI (marked: `Sig.fnParams`,
+`Sig.fnRet`) is the function exposed at the address
+(`Mem.IntToFunPtr`, as `C.OfAbi.funPtr` reads it), and the read leaves
+the memory unchanged; an unmarked pointer is read as by an
+integer-to-pointer conversion (`OfAbi.ptr`, `Mem.IntToPtr`). -/
+theorem fnPtr_ofAbi (m : Mem) (a : BitVec 64) (p : C.Ptr) (h : m.IntToFunPtr a p) :
+    OfAbi m ⟨.ptr, true⟩ (.mk 64 a) m (.ptr p) ∧
+      (∀ m' v, OfAbi m ⟨.ptr, true⟩ (.mk 64 a) m' v → m' = m ∧ ∃ q, v = .ptr q ∧ m.IntToFunPtr a q) ∧
+      (∀ m' v, OfAbi m ⟨.ptr, false⟩ (.mk 64 a) m' v → ∃ q, v = .ptr q ∧ m.IntToPtr a q) :=
+  ⟨.fnPtr h, fun _ _ h => by cases h with | fnPtr h => exact ⟨rfl, _, rfl, h⟩,
+    fun _ _ h => by cases h with | ptr h => exact ⟨_, rfl, h⟩⟩
 
 end VerifiedCC.IR.Cfg.SemTests

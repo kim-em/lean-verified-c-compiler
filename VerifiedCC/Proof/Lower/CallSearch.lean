@@ -86,15 +86,8 @@ theorem slice_not_fun {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? 
 
 /-- A slice type lowers to its lowered type at the ABI boundary. -/
 theorem abiTyR_of_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  simp only [QualType.ty] at hq
-  subst hq
-  rcases ptr_slice ht with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨τ', hτ', -⟩
-  · simp [QualType.ty] at hf
-  · simp [QualType.ty] at hf
-  · exact slice_not_fun hτ' f hf
+    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
+  ⟨styOf?_slice h, noAbiTy_of_styOf (styOf?_slice h)⟩
 
 /-- At the flag too. -/
 theorem abiTyRAt_of_slice {fl : Bool} {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
@@ -109,7 +102,7 @@ to its floating type at the ABI boundary. -/
 theorem abiTyR_of_flt {q : QualType} {k : FloatKind} {t : Sty} (h : Slice.QualType.flt? q = some k)
     (ht : styOf? Target.x86_64_linux q.ty true = some t) : AbiTyRAt true Target.x86_64_linux q.ty t := by
   have hq := flt?_ty h
-  refine ⟨ht, fun q' hq' => absurd (hq.symm.trans hq') (by simp), ?_⟩
+  refine ⟨ht, ?_⟩
   rw [hq] at ht ⊢
   cases k with
   | longDouble =>

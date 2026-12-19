@@ -99,18 +99,22 @@ inductive ToAbiList : Mem → List (Sty × Val) → Mem → List AbiVal → Prop
   | nil {m} : ToAbiList m [] m []
   | cons {m m₁ m' t v vs a as} : ToAbi m t v m₁ a → ToAbiList m₁ vs m' as → ToAbiList m ((t, v) :: vs) m' (a :: as)
 
-/-- An ABI value from the environment as a unit value of IR type `t` (as
+/-- An ABI value from the environment as a unit value of IR type `t.ty` (as
 `C.OfAbi`): the width must be the type's; an integer is read with the
-type's signedness; a pointer gets its provenance as by an
-integer-to-pointer conversion (`Mem.IntToPtr`). -/
-inductive OfAbi : Mem → Sty → AbiVal → Mem → Val → Prop
-  | int {m w s} {v : BitVec w.n} : OfAbi m (.int w s) (.mk w.n v) m (.int (if s then v.toInt else v.toNat))
-  | ptr {m a p} : m.IntToPtr a p → OfAbi m .ptr (.mk 64 a) m.bumpAmb (.ptr p)
+type's signedness; a pointer to an object gets its provenance as by an
+integer-to-pointer conversion (`Mem.IntToPtr`, as `C.OfAbi.ptr`), and a
+pointer to a function (`t.fn`) designates the function exposed at that
+address (`Mem.IntToFunPtr`, as `C.OfAbi.funPtr`). The mark `t.fn` means
+nothing for the other types. -/
+inductive OfAbi : Mem → AbiTy → AbiVal → Mem → Val → Prop
+  | int {m w s fn} {v : BitVec w.n} : OfAbi m ⟨.int w s, fn⟩ (.mk w.n v) m (.int (if s then v.toInt else v.toNat))
+  | ptr {m a p} : m.IntToPtr a p → OfAbi m ⟨.ptr, false⟩ (.mk 64 a) m.bumpAmb (.ptr p)
+  | fnPtr {m a p} : m.IntToFunPtr a p → OfAbi m ⟨.ptr, true⟩ (.mk 64 a) m (.ptr p)
   /-- An SSE value as a floating value (as `C.OfAbi.f32`, `C.OfAbi.f64`). -/
-  | f32 {m} {b : BitVec 32} : OfAbi m (.flt .f32) (.sse 32 b) m (.f32 b)
-  | f64 {m} {b : BitVec 64} : OfAbi m (.flt .f64) (.sse 64 b) m (.f64 b)
+  | f32 {m fn} {b : BitVec 32} : OfAbi m ⟨.flt .f32, fn⟩ (.sse 32 b) m (.f32 b)
+  | f64 {m fn} {b : BitVec 64} : OfAbi m ⟨.flt .f64, fn⟩ (.sse 64 b) m (.f64 b)
 
-inductive OfAbiList : Mem → List Sty → List AbiVal → Mem → List Val → Prop
+inductive OfAbiList : Mem → List AbiTy → List AbiVal → Mem → List Val → Prop
   | nil {m} : OfAbiList m [] [] m []
   | cons {m m₁ m' t ts a as v vs} : OfAbi m t a m₁ v → OfAbiList m₁ ts as m' vs →
       OfAbiList m (t :: ts) (a :: as) m' (v :: vs)
@@ -166,24 +170,24 @@ inductive ToAbiRet : Mem → Option Sty → Val → Mem → Option AbiVal → Pr
   | missingFlt {m f} {a : BitVec f.bits} : ToAbiRet m (some (.flt f)) .void m (some (.sse f.bits a))
 
 /-- The value an external function returns. -/
-inductive OfAbiRet : Mem → Option Sty → Option AbiVal → Mem → Val → Prop
+inductive OfAbiRet : Mem → Option AbiTy → Option AbiVal → Mem → Val → Prop
   | void {m} : OfAbiRet m none none m .void
   | val {m t a m' v} : OfAbi m t a m' v → OfAbiRet m (some t) (some a) m' v
 
 /-- A value read is of its type's shape. -/
-theorem OfAbi.shape {m m' : Mem} {t : Sty} {a : AbiVal} {v : Val} (h : OfAbi m t a m' v) : shapeOf t = a.shape := by
+theorem OfAbi.shape {m m' : Mem} {t : AbiTy} {a : AbiVal} {v : Val} (h : OfAbi m t a m' v) : shapeOf t.ty = a.shape := by
   cases h <;> rfl
 
 /-- A result read is of the result's shape (`RetFits`). -/
-theorem OfAbiRet.fits {m m' : Mem} {rt : Option Sty} {r : Option AbiVal} {v : Val} (h : OfAbiRet m rt r m' v) :
-    RetFits rt r := by
+theorem OfAbiRet.fits {m m' : Mem} {rt : Option AbiTy} {r : Option AbiVal} {v : Val} (h : OfAbiRet m rt r m' v) :
+    RetFits (rt.map (·.ty)) r := by
   cases h with
   | void => trivial
   | val h => cases h <;> rfl
 
 /-- Arguments read are of the parameters' shapes (`ArgsFit`). -/
-theorem OfAbiList.fits {m m' : Mem} {ts : List Sty} {as : List AbiVal} {vs : List Val}
-    (h : OfAbiList m ts as m' vs) : ArgsFit ts as := by
+theorem OfAbiList.fits {m m' : Mem} {ts : List AbiTy} {as : List AbiVal} {vs : List Val}
+    (h : OfAbiList m ts as m' vs) : ArgsFit (ts.map (·.ty)) as := by
   induction h with
   | nil => rfl
   | cons h _ ih =>
@@ -303,7 +307,7 @@ inductive Frame where
   /-- An external call to `f` in progress, with its arguments, what has
   happened during it so far (for its contract), its result type, and the
   suspended caller. -/
-  | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : Option Sty)
+  | pending (f : String) (args : List AbiVal) (hist : List Event) (ret : Option AbiTy)
       (dst : Option ATemp) (body : List Inst) (term : Term) (a : Act)
 
 inductive State where
@@ -402,7 +406,7 @@ inductive CallStep (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee
       ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
       m₁.ExposeClosure vs m₂ →
       CallStep log a dst f sig args body term stk m (some (.extCall sym abis))
-        (.wait (.pending sym abis [] sig.ret dst body term a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst body term a :: stk) m₂)
 
 /-- The function at address `fa` the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -415,7 +419,7 @@ def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
 result type's (`RetFits`); with none, any result but an `unread` one. -/
 def RetShape : List Frame → Option AbiVal → Prop
   | _, some (.unread ..) => False
-  | .pending _ _ _ rt _ _ _ _ :: _, r => RetFits rt r
+  | .pending _ _ _ rt _ _ _ _ :: _, r => RetFits (rt.map (·.ty)) r
   | _, _ => True
 
 /-- The shape rule for a call in (`C.CallInShape`): where no function may
@@ -437,7 +441,7 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
   | .callIn f args ops => (CallInShape gs m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape gs m₁ f args ∧
         (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget gs m₁ f u fn) ∨
-          ∃ u fn, CallInTarget gs m₁ f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
+          ∃ u fn, CallInTarget gs m₁ f u fn ∧ ¬ ∃ m₂ vs, OfAbiList m₁ fn.abiParams args m₂ vs)
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst body term a stk', stk ≠ .pending f args hist rt dst body term a :: stk') ∨
@@ -555,13 +559,13 @@ inductive Step : State → Option Event → State → Prop
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call. -/
   | callIn {stk m f args ops u fn m₁ m₂ vs σ m₃ bs eb} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
       BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs → fn.block fn.entry = some eb →
       Step (.wait stk m) (some (.callIn f args ops))
         (.run eb.body eb.term (Act.start u fn σ bs) (recordEv stk (.callIn f args ops)) m₃)
   /-- A callback whose parameters cannot be placed (explicit restriction). -/
   | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
-      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
+      CallInTarget gs m₁ f u fn → m.EnvOps E.imageArea ops m₁ → OfAbiList m₁ fn.abiParams args m₂ vs →
       (¬ ∃ σ m₃ bs, BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
   /-- The environment terminates the process, after its operations (as
