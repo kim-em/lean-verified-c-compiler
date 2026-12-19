@@ -59,7 +59,13 @@ private def msg (args : List String) : String :=
 
 -- Semantics-changing or unsupported flags are rejected, not ignored.
 #guard rejected ["-ffast-math", "x.c"]
+-- The floating-point reason names the dialect's profile and does
+-- not claim Annex F conformance (docs/design/FLOATS.md, *Annex F is not
+-- claimed*).
+#guard msg ["-ffast-math", "x.c"] == "lean-cc: '-ffast-math' is not supported: it changes the floating-point profile (docs/design/FLOATS.md: the dialect's IEEE 754 arithmetic with the default MXCSR control bits, and the C library's math_errhandling; Annex F conformance is not claimed)"
 #guard rejected ["-fwrapv", "x.c"]
+-- A component of -ffast-math that changes no meaning stays accepted (docs/DRIVER.md).
+#guard !rejected ["-fexcess-precision=fast", "x.c"]
 #guard rejected ["-funsigned-char", "x.c"]
 -- `-fpic`, `-fPIC` and `-shared` are accepted (milestone 6's PIC compile
 -- side, PIC PR 6a, and its checked `-shared` link, PIC PR 6b).
@@ -289,8 +295,8 @@ def rejectionLines (pre post : String) : Nat :=
 own line. -/
 theorem rejection_reported : True := by
   run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
-    rejectionLines ":1:5: error: the function 'f' has 23 parameters; the slice passes at most 22" "[bounds.params]",
-    rejectionLines ":2:23: error: a call has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":1:5: error: the function 'f' has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":2:23: error: a call has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22" "[bounds.params]",
     rejectionLines "" "[bounds.params]",
     rejectionLines "lean-cc: s.c: outside the slice (2 reasons above)" "") (3, 1, 1, 2, 1)
   trivial
@@ -1488,9 +1494,9 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);") (some [(2, 21)])
   run_tac expectEq (boolInitCols "enum { I = 2 };\nint x = (int)(unsigned *)(int *)I;") (some [(2, 25)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a - 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = 0 && &missing;") (some [(2, 15)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
-  run_tac expectEq (boolInitCols "extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 0 && &missing;") (some [(2, 15)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
+  run_tac expectEq (boolInitCols "int missing(void);\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
   -- The structure in the prototype makes this a scope-hazard unit, so
   -- the strict scan refuses `B` (the typedef scan's depth fix is tested
   -- by the structure and block cases below).

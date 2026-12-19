@@ -16,11 +16,19 @@ safe-program corollary (`compile_safe`) that reasons about placement
 needs this memory to have a consistent placement (`C.Mem.Consistent`).
 Without one, the source's rules that ask for a consistent placement
 fail: an allocation of an automatic object, for example, is then
-undefined. `pin_consistent` gives a placement from the corollary's own
-premises (for `Compile.compileObj` at x86-64 Linux). For every initial
-state that `ImageStart` admits, `imageStart_consistent` gives the
-disjunction: `.wrong`, or `.wait [] m'` with `m'` placed consistently.
+undefined. Both theorems hold only under the corollary's own premises:
+the compiler `Compile.compileObj`, the target x86-64 Linux, and the link
+hypotheses (`LinkedFrom`, `C.Linked.WF`, the loader assumption
+`Open.LinkLoaded`). Under them, `pin_consistent` takes, in addition, a
+startup memory `m` that matches the image (`C.InitMem`, `ImageMem`)
+and gives a placement consistent with `pin`'s memory of it; and for
+every initial state that `ImageStart` admits, `imageStart_consistent`
+gives the disjunction: `.wrong`, or `.wait [] m'` with `m'` placed
+consistently. Neither is a fact about `ImageStart` alone.
 -/
+
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 namespace VerifiedCC.Main
 
@@ -67,17 +75,23 @@ with `pin .x86_64_linux units L m`, the memory of `ImageStart`'s
 defined initial states (those with `C.StartupOK`): each block at its
 label's address in the link. This holds for the revealed blocks and for
 the unrevealed ones alike (the internal statics, functions and string
-literals that the environment cannot reach).
+literals that the environment cannot reach at startup, `C.ExportReach`;
+a literal passed to `puts`, say, becomes reachable later).
 
 The lemma is stated for `compileObj` and not for an arbitrary
 `Compiler`, for two reasons:
 * The link premises do not establish that the extents of the units'
-  own source blocks are pairwise disjoint: `declsFit` and `objsFit`
-  cover the foreign objects only. A compiler that put two ordinary
-  internal statics at one address would link, and the pins would then
-  be inconsistent. For `compileObj`, the extents come from
-  the layout that emission gives the symbols (`layout_wf`): distinct
-  symbols at disjoint, aligned, positive addresses below `2 ^ 47`.
+  own source blocks are pairwise disjoint: of the object extents,
+  `declsFit` and `objsFit` check the foreign objects' only (`declsFit`
+  also checks the foreign functions, and that every label our pieces
+  mention resolves). A compiler that put two ordinary internal statics
+  at one address would link, and the pins would then be inconsistent.
+  For `compileObj`, a source block's size is its lowered symbol's
+  (`startSize_of` for a symbol's block, `lit_symsOf` for a string
+  literal's), emission gives the symbol its label and its place in its
+  section, the placed link gives the label its address, and the
+  layout gives the extents (`layout_wf`): distinct symbols at disjoint,
+  aligned, positive addresses below `2 ^ 47`.
 * The block of an environment object that the units declare only as an
   array of unknown length, and do not define, has a size the environment
   chooses (`C.InitBlock.objEnv`: positive, a whole number of elements).
@@ -113,8 +127,8 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
   have hrev : ∀ b s blk a, (srcOf .x86_64_linux units).statics[b]? = some s → m.blocks b = some blk →
       blk.addr = some a → (X64.Emit.layout L objs st).symAddr s = some a := by
     intro b s blk a hbs' hblk ha
-    have hmem : s ∈ IR.Cfg.syms (lcs.map middle) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
-    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (lcs.map middle) := by
+    have hmem : s ∈ IR.Cfg.syms (middles (units.map (·.1)) lcs) := by rw [syms_eq hlw]; exact List.mem_of_getElem? hbs'
+    obtain ⟨n, hn⟩ : ∃ n, (s, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
       cases hsy : (srcOf .x86_64_linux units).syms[b]? with
       | some s' =>
         rw [Proof.Lower.statics_getElem?_syms hsy] at hbs'; cases hbs'

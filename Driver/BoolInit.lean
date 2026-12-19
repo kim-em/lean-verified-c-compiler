@@ -325,8 +325,11 @@ def valueEnd (c_ok tn : Std.HashSet String) (pk ppk : Option TokKind) (ptg : Boo
   valueTok tn pk && (pk != some (.punct .rparen) || valueBeforeClose c_ok tn ptg ppk)
 
 /-- The token is a type specifier or qualifier keyword (every one the
-pinned frontend has but `_Bool`, refused anyway: `__builtin_va_list`
-and `_Imaginary` too, Claude stand-in for Codex round 8 on PR #795), or
+pinned frontend accepts in a type name but `_Bool`, refused anyway, and
+the tag and `typeof` keywords, which `tg` and `ordStep` cover:
+`__builtin_va_list` and `_Imaginary` too, Claude stand-in for Codex
+round 8 on PR #795; it rejects `_BitInt`, the decimal floating types and
+`__auto_type` first), or
 a typedef name of `tn`: an identifier after one (or after a `*` after
 one) is a declarator's name, and a `(` after one begins a function or
 parenthesised declarator. -/

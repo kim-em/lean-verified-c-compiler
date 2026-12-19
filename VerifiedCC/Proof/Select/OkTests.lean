@@ -6,28 +6,40 @@ import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 
 /-!
-# Regression tests of selection's float-free check
+# Regression tests of selection's checks on floating code
 
-`FuncExtra.check` refuses a function with a floating operation, or a
-floating type where the ABI would pass it (`funcFltFree`), which the
-pipeline does not take yet. Lowered C never has
-one (`lin_fltFree`), so these hand-built CFGs are the only test of the
-refusal. Each refused function differs from an accepted one only in its
-floating part:
+Since #692's S3a, `FuncExtra.check` has no floating-point condition:
+selection's simulation carries floating operations and floating values
+where the ABI passes them (`Select.correct`). Lowered C at the flag off
+has none yet (S3b admits them), so these hand-built CFGs are the tests
+that `FuncExtra.check` takes them, and `ShapeExtra.check` (what
+`checkLinearised` runs for x86-64) the units of the floating ones
+(`flt_shape_accepted`). Each accepted floating function differs from an
+integer one only in its floating part:
 
-* `call_sse_refused`: a call whose result is of class SSE (a `double`);
-* `ret_nested_flt_refused`: an `int` return whose value contains a
+* `call_sse_accepted`: a call whose result is of class SSE (a `double`);
+* `ret_nested_flt_accepted`: an `int` return whose value contains a
   floating operation nested inside an integer one;
-* `flt_load_store_accepted`: a `double` copied by a load and a store,
-  which select at its width, as an integer of that width, passes;
+* `flt_load_store_accepted`: a `double` copied by a load and a store;
+* `flt_arg_accepted`: a call of `int g(double)` with a `double`
+  argument (an SSE argument, INTEGER result);
+* `flt_farith_accepted`: a floating addition in a block's body, with an
+  `int` return;
+* `flt_edge_accepted`: a `double` block parameter and edge argument, on
+  a jump and on both edges of a branch, in a function with a `double`
+  parameter and result; a branch edge passing a floating constant is
+  refused, as any non-temporary branch argument is (`termExtra`);
+* `flt_param_slot`: a `float` parameter fits a 4-byte slot, a `double`
+  one does not (`paramOkB`);
 * `mx_flt_sig_accepted`: at the `Mx` boundary, `Mx.Func.check` accepts a
   function with a `double` parameter, a `double` result, or both (`Mx`
-  records their class, `Mx.Func.pflt` and `Mx.Func.rflt`); emission,
-  which passes everything in the INTEGER registers until #692's S2b2b,
-  refuses them: `unitChecks` refuses such a declaration
-  (`mx_flt_decl_refused`) and a call with a floating argument or result
-  (`mx_flt_call_refused`, `callArgsOk`), and `emit` itself refuses a unit
-  defining such a function and accepts one defining `long f(long)`;
+  records their class, `Mx.Func.pflt` and `Mx.Func.rflt`); emission
+  passes them in the SSE registers (#692's S2b2b): `unitChecks` accepts
+  such a declaration (`mx_flt_decl_accepted`) and a call with a floating
+  argument or result (`mx_flt_call_checks`, `mx_flt_callInd_checks`,
+  `callArgsOk`), refusing a ninth SSE argument and an SSE one of a width
+  no SSE type has, and `emit` itself accepts a unit defining such a
+  function;
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -57,25 +69,87 @@ def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
 def callG (t : Sty) (sig : Sig) : Cfg.Inst := .op (.call (some ⟨t, ⟨0⟩⟩) (.direct ⟨"g", false⟩) sig [])
 
-theorem call_sse_refused :
+theorem call_sse_accepted :
     FuncExtra.check (fn1 [callG .cint intSig] ret0) = true ∧
-    FuncExtra.check (fn1 [callG (.flt .f64) dblSig] ret0) = false := by decide
+    FuncExtra.check (fn1 [callG (.flt .f64) dblSig] ret0) = true := by decide
 
-/-- `return 0 + !!1.0;` refused, `return 0 + !!1;` accepted. -/
-theorem ret_nested_flt_refused :
+/-- `return 0 + !!1.0;` and `return 0 + !!1;` are both accepted. -/
+theorem ret_nested_flt_accepted :
     FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
       (.lnot (.lnot (.const (s := true) (w := .b32) 1)))⟩))) = true ∧
     FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
-      (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩))) = false := by decide
+      (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩))) = true := by decide
 
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
       .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
 
+/-- `double d = *p; g(d);` with `int g(double)` (slot 0). -/
+def argBody : List Cfg.Inst :=
+  [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
+   .op (.call (some ⟨.cint, ⟨1⟩⟩) (.direct ⟨"g", false⟩) { params := [.flt .f64], ret := some .cint }
+     [⟨.flt .f64, .temp ⟨0⟩⟩])]
+
+theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0) = true := by decide
+
+/-- `d = 1.0 + 1.0;` in the body, `return 0;`. -/
+def farithBody : List Cfg.Inst :=
+  [.op (.farith (f := .f64) ⟨0⟩ .add (.fconst 0x3FF0000000000000) (.fconst 0x3FF0000000000000))]
+
+theorem flt_farith_accepted : FuncExtra.check (fn1 farithBody ret0) = true := by decide
+
 /-- `long`, the INTEGER-class type of the tests, and `double`. -/
 abbrev L : Sty := .int .b64 true
 abbrev D : Sty := .flt .f64
+
+/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, through a
+second block whose parameter of type `t` the entry block's terminator
+`term` passes `x` (loaded into temporary 0) to. -/
+def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) : Cfg.Func :=
+  { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
+    slots := [{ id := 0, size := size, align := 4, volatile := [] }], params := [(0, t)], entry := 0,
+    blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
+                     term := term }),
+               (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
+
+/-- The jump to block 1 passing temporary 0. -/
+def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩)
+
+/-- A branch both of whose edges go to block 1 passing `a`. -/
+def branchFn (t : Sty) (a : Expr t) : Cfg.Func :=
+  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩)
+
+/-- A `double` parameter, block parameter, edge argument and result pass,
+on a jump and on a branch, as their `long` counterparts do; a branch
+edge passing a constant, of either class, is refused. -/
+theorem flt_edge_accepted :
+    FuncExtra.check (edgeFn L) = true ∧ FuncExtra.check (edgeFn D) = true ∧
+      FuncExtra.check (branchFn L (.temp ⟨0⟩)) = true ∧ FuncExtra.check (branchFn D (.temp ⟨0⟩)) = true ∧
+      FuncExtra.check (branchFn L (.const 0)) = false ∧
+      FuncExtra.check (branchFn D (.fconst 0x3FF0000000000000)) = false := by decide
+
+/-- A parameter's slot holds its type's width: 4 bytes are enough for a
+`float` and not for a `double`. -/
+theorem flt_param_slot :
+    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩)) = true ∧
+      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩)) = false := by decide
+
+/-- A unit defining `f` alone. -/
+def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
+
+/-- The units of the floating functions above pass the whole of
+selection's premise check, `ShapeExtra.check`. -/
+theorem flt_shape_accepted :
+    ShapeExtra.check (unitOf (fn1 [callG (.flt .f64) dblSig] ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
+        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 argBody ret0)) = true ∧
+      ShapeExtra.check (unitOf (fn1 farithBody ret0)) = true ∧
+      ShapeExtra.check (unitOf (branchFn D (.temp ⟨0⟩))) = true ∧
+      ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
+        (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
+      ShapeExtra.check (unitOf (edgeFn D)) = true := by decide
 
 /-- `r f(p x) { return x; }` in `Mx`. -/
 def mxId (p r : Sty) : Mx.Func :=
@@ -93,26 +167,61 @@ def declUnit (p r : Sty) : Mx.Unit :=
   { target := "x86_64-linux", globals := [], decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r }, variadic := false }],
     funcs := [] }
 
-theorem mx_flt_decl_refused :
-    unitChecks (declUnit L L) [] = true ∧ unitChecks (declUnit D L) [] = false ∧
-      unitChecks (declUnit L D) [] = false ∧ unitChecks (declUnit D D) [] = false := by decide
+/-- Since S2b2b (xmm emission) a floating parameter or result of a
+declaration passes emission's checks, counted per class (`regsFit`). -/
+theorem mx_flt_decl_accepted :
+    unitChecks (declUnit L L) [] = true ∧ unitChecks (declUnit D L) [] = true ∧
+      unitChecks (declUnit L D) [] = true ∧ unitChecks (declUnit D D) [] = true := by decide
 
 /-- A unit defining `mxId L L`, whose body calls `g` with arguments
-`args` and result `ret`, declaring `long g(long)` (emission's check of
-the declaration's widths passes for each call below). -/
-def callUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
+`args` and result `ret`, declaring `r g(p)`. -/
+def callUnit (p r : Sty) (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VReg)) : Mx.Unit :=
   { target := "x86_64-linux", globals := [],
-    decls := [{ name := ⟨"g", false⟩, sig := { params := [L], ret := some L }, variadic := false }],
+    decls := [{ name := ⟨"g", false⟩, sig := { params := [p], ret := some r }, variadic := false }],
     funcs := [{ mxId L L with
       blocks := [(0, { params := [], body := [.call ⟨"g", false⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
 
-/-- A call passing an SSE argument, or with an SSE result, is refused;
-the same call of INTEGER class passes. -/
-theorem mx_flt_call_refused :
-    unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
-      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+/-- A direct call passes emission's checks when its arguments' and
+result's widths and classes are its declaration's: an SSE argument for
+a `double` parameter, an SSE result, taken or discarded, of a `double`
+function, as the INTEGER call of `long g(long)`. An SSE argument or
+result for a `long` declaration, or an INTEGER one for a `double`
+declaration, is refused (`callDeclared`: the callee would read another
+register). -/
+theorem mx_flt_call_checks :
+    unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = true ∧
+      unitChecks (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = true ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false ∧
+      unitChecks (callUnit D L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = false := by decide
+
+/-- A unit defining `mxId L L` whose body calls the variadic `L g(D, ...)`
+with arguments `args` and an INTEGER result. -/
+def vaCallUnit (args : List Mx.Arg) : Mx.Unit :=
+  { target := "x86_64-linux", globals := [],
+    decls := [{ name := ⟨"g", false⟩, sig := { params := [D], ret := some L }, variadic := true }],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [.call ⟨"g", false⟩ args (some (.b64, false, some ⟨0⟩))],
+                       term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- A variadic declaration's named parameters are compared by width and
+class too (`callDeclared`'s prefix check): an SSE argument for the named
+`double` followed by an INTEGER tail passes, a same-width INTEGER
+argument in the named position is refused. -/
+theorem mx_flt_va_call_checks :
+    unitChecks (vaCallUnit [⟨.b64, false, ⟨0⟩, true⟩, ⟨.b64, false, ⟨0⟩, false⟩]) [] = true ∧
+      unitChecks (vaCallUnit [⟨.b64, false, ⟨0⟩, false⟩, ⟨.b64, false, ⟨0⟩, false⟩]) [] = false := by decide
+
+/-- An SSE argument or result of a width no SSE type has (16 bits) is
+refused by the call check itself (`callArgsOk`, `sseWidthOk`), whatever
+the declaration. -/
+theorem mx_flt_call_width :
+    callArgsOk (.call ⟨"g", false⟩ [⟨.b16, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) = false ∧
+      callArgsOk (.call ⟨"g", false⟩ [⟨.b64, false, ⟨0⟩, false⟩] (some (.b16, true, none))) = false ∧
+      callArgsOk (.call ⟨"g", false⟩ [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, true, none))) = true := by decide
 
 /-- `mxId L L` with an indirect call through register 0, in a second
 block reached from the entry block. -/
@@ -122,30 +231,37 @@ def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx
       blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
         (1, { params := [], body := [.callInd ⟨0⟩ args ret], term := .ret (some (.b64, ⟨0⟩)) })] }] }
 
-/-- An indirect call in a later block is refused for an SSE argument, an
-SSE result taken, or an SSE result discarded, each alone; the INTEGER
-call passes. -/
-theorem mx_flt_callInd_refused :
+/-- An indirect call in a later block passes with an SSE argument, an SSE
+result taken, or an SSE result discarded, as does the INTEGER call; a
+9th SSE argument is refused by `callArgsOk`'s count, and an 8-bit SSE
+argument or a discarded 16-bit SSE result by its width check
+(`sseWidthOk`; an indirect call has no declaration check). -/
+theorem mx_flt_callInd_checks :
     unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
-      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = true ∧
       unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
-      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
-      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = true ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = true ∧
+      unitChecks (callIndUnit (List.replicate 8 ⟨.b64, false, ⟨0⟩, true⟩) none) [] = true ∧
+      unitChecks (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) [] = false ∧
+      unitChecks (callIndUnit [⟨.b8, false, ⟨0⟩, true⟩] none) [] = false ∧
+      unitChecks (callIndUnit [] (some (.b16, true, none))) [] = false := by decide
 
--- `emit` itself refuses them: an INTEGER-only unit whose call alone has an
--- SSE argument or a discarded SSE result.
+-- `emit` itself: SSE arguments and results are emitted.
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+  (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
+  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+  (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) spillAll).toOption.isNone
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+  (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
+  (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
 
 /-- A function's classes are its signature's, in order (`double h(float,
 int)` gives `[true, false]` and an SSE result). -/
@@ -158,9 +274,9 @@ theorem mx_flt_classes :
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
 #guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isNone
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isSome
 
 /-- `mxId L L` with the instruction `i` in a second block, reached from
 the entry block: integer signatures throughout. -/

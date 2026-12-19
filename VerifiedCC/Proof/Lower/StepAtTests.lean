@@ -101,20 +101,32 @@ initialiser, and a prototype the unit does not use. -/
 #guard typedFalseLowersAt "double g = 1.0; int f(void) { return 0; }" = some (true, true)
 #guard typedFalseLowersAt "double ext(double); int f(void) { return 0; }" = some (true, true)
 
-/- `lowerAt true` keeps the intake's bounds (`Bounds.check`): 23
-`double` parameters, which `Lower.unit … true` lowers, are refused
-(`bounds.params`). -/
+/- `lowerAt true` keeps the intake's bounds (`Bounds.check`), counted per
+register class: nine `double` parameters, which `Lower.unit … true`
+lowers, are refused (`bounds.params`), and so are 23; eight, which the
+eight vector argument registers pass, are not. -/
+def nineSrc : String :=
+  "int f(double a, double b, double c, double d, double e, double g, double h, double i, double j) { return 0; }"
+#guard unitLowersAt nineSrc = some true
+#guard lowersAt nineSrc = some (false, false)
+#guard rejectsAt nineSrc = some #["bounds.params"]
+def eightSrc : String :=
+  "int f(double a, double b, double c, double d, double e, double g, double h, double i) { return 0; }"
+#guard lowersAt eightSrc = some (true, false)
+#guard rejectsAt eightSrc = some #[]
 def manySrc : String :=
   "int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"double a{i}") ++ ") { return 0; }"
 #guard unitLowersAt manySrc = some true
 #guard lowersAt manySrc = some (false, false)
 #guard rejectsAt manySrc = some #["bounds.params"]
 
-/- The accepted side of the bound: 22 `double` parameters lower at the
-flag, and at the shipped setting (`lower`) are refused only for their
-type (`slice.type`), not by the count. -/
+/- The accepted side of the bounds, per class: 22 `int` and eight
+`double` parameters (30 in all) lower at the flag, and at the shipped
+setting (`lower`) are refused only for their type (`slice.type`), not by
+the count. -/
 def many22Src : String :=
-  "int f(" ++ ", ".intercalate ((List.range 22).map fun i => s!"double a{i}") ++ ") { return 0; }"
+  "int f(" ++ ", ".intercalate ((List.range 22).map (fun i => s!"int a{i}") ++
+    (List.range 8).map fun i => s!"double d{i}") ++ ") { return 0; }"
 #guard unitLowersAt many22Src = some true
 #guard lowersAt many22Src = some (true, false)
 #guard rejectsAt many22Src = some #[]

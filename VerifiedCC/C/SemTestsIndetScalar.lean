@@ -92,7 +92,7 @@ def savedBlk : Block := obj4 fun _ => .int 0xaa
 /-- The memory before `saved = x`. -/
 def isMem : Mem :=
   { blocks := fun b => if b = 0 then some xBlk else if b = 1 then some savedBlk else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The value the read of `x` gives. -/
 def xVal : Val := .mixed [.undef, .int 1, .int 2, .int 3]
