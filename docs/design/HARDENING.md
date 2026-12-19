@@ -137,9 +137,10 @@ and for the companion's hardening checkers (below).
 
 **What the driver refuses today** (docs/DRIVER.md, *The rule*):
 `-fstack-protector*`, bare `-fcf-protection`, `=full`, `=branch` and
-`=return`, and `-mshstk`, as "arrives in a later milestone"
-(`-fcf-protection=check` has no case in `classifyF` and gets the generic
-unsupported-option diagnostic); code generation at an
+`=return`, and `-mshstk`, as "arrives in a later milestone";
+`-fcf-protection=check` (and any other `-fcf-protection=` spelling but
+`=none`) reaches `classifyF`'s `cf-protection=` prefix case and gets the
+same milestone 11 diagnostic (`whyHardening`); code generation at an
 effective debug level above 0, as a setting the verified backend does
 not honour (`Build.verifiedUnhonoured`): the `-g` flags themselves are
 parsed, `-fsyntax-only -g1` passes, and so does `-c -gdwarf-4 -g0`,
@@ -261,8 +262,10 @@ compiles a source twice with `-fvcc-ast-record=` and compares the two
 objects and records; `tests/driver/frozen-ast.sh` compiles a frozen
 package twice and in a second checkout, compares the ASTs, records and
 objects, and checks one checkout's record against the other's object
-(frozen units already have a logical identity: their tag and
-classification are of logical names only). Not covered: objects of
+(frozen units already have a logical identity, independent of
+checkout paths: their tag and classification are of logical names and
+the manifest's digest, so a manifest differing only in its `date`
+gives a different tag, as the fixture checks). Not covered: objects of
 ordinary (non-frozen) sources across roots, archives, checked
 executables, and compiles under the translation-time macros. The unit tag,
 which is part of the emitted labels and section anchors, is the stem
@@ -418,16 +421,23 @@ metadata that assumption does not cover.
     is the supported library's) and re-establishes both totality
     formulations under them, or reserves the name in the trusted
     admission predicate and reproves totality on that smaller domain
-    (Q1). Refinement (`RefinesAt`) instead goes through `LinkedFrom`,
-    the loaded image's interface, and the ABI relation, which see only
-    the source's prototypes: a protected `int f(void) { return 0; }`
-    has no prototype for the helper. So, under a failure mechanism that
-    calls the helper (Q1's (a) or (b)), P1 also adds the synthesized
-    import to the loaded-image interface and the checked link's unit
-    interface (Driver/CUnit.lean), with its ABI (`void
-    __stack_chk_fail(void)`, no arguments, not returning) and its
-    provider contract, so that the refinement, the image check and the
-    checked link all know it. Either route
+    (Q1). Refinement (`RefinesAt`) instead goes through `LinkedFrom`
+    and three separate facts, none of which a protected
+    `int f(void) { return 0; }` gives for the helper: the loader's
+    placement reads the interface's external function names
+    (`Open.Iface.extNames`, names only, no signatures); the driver's
+    image check takes foreign prototypes, for its arity check, from the
+    source (`protosOfTagged`); and `Abi.AbiMatch` relates a machine
+    call to a source `extCall` event, which the helper's call does not
+    have. So, under a failure mechanism that calls the helper (Q1's (a)
+    or (b)), P1 adds the helper's name to the interface the loader's
+    placement reads (`ifaceOf`, and the checked link's unit interface in
+    Driver/CUnit.lean), its prototype (`void __stack_chk_fail(void)`, no
+    arguments, not returning) to the image check's foreign prototypes,
+    and, for the failure-edge theorem, a contract premise of its own
+    that states the call's ABI (no arguments; the machine state at the
+    call) and its provider contract directly on the target side, since
+    there is no source event for `AbiMatch` to relate it to. Either route
     changes the text of `VerifiedCCSpec/Correctness.lean` (or a
     definition it names) and so waits for Kim (Q1's option (c), a `ud2`
     failure block that the existing trap rule covers, references no
@@ -676,8 +686,9 @@ design note before its first PR*.
 
 ### S: stack-clash protection
 
-- **S1a. The criterion and its proof for emitted code.** No dependency;
-  not TRUSTED. `StackProbed` (section 3, with its exact forms and
+- **S1a. The criterion and its proof for emitted code.** Landed (#792,
+  `5fef22da`); listed as the satisfied dependency of S1b1 and P2b2. No
+  dependency; not TRUSTED. `StackProbed` (section 3, with its exact forms and
   widths) and its register classifier (every constructor of Kraken's
   `Operation` and `AvxOperation` listed), in `VerifiedCC`;
   `emit_stackProbed`: every code section of every object `emit`
@@ -780,8 +791,10 @@ and mixed units (section 2).
   re-established, or the name reserved in the trusted admission
   predicate with totality reproved, section 3); the helper's entry in
   the totality interface (`foreignSyms`) and, separately, in the
-  refinement and checked-link interfaces (`LinkedFrom`, the unit
-  interface, with its zero-argument ABI and provider contract), the
+  placement and checked-link interfaces (`ifaceOf`'s external names,
+  the unit interface), its prototype in the image check's foreign
+  prototypes, and the target-side contract premise the failure-edge
+  theorem uses for its zero-argument ABI and provider contract, the
   helper's clauses (these and the synthesized `__stack_chk_fail`'s
   above) only under a failure mechanism that calls it (Q1's (a) or
   (b); under (c) the failure block makes no reference); and
@@ -854,8 +867,16 @@ and mixed units (section 2).
   object, or a call of a function named `alloca` (an ordinary external
   declaration, which GCC 11.5 in GNU17 recognises as its builtin and
   protects, while the pinned frontend treats it as a normal call, C17
-  6.5.2.2), a superset of GCC's `-strong` on the frontend's source
-  domain, the `alloca`-call case tested;
+  6.5.2.2), or a call of a function returning a structure or union
+  (GCC 11.5 protects `struct S g(void); int f(void) { return g().a; }`
+  at `-O0` and `-O2`, the aggregate return's lowering taking a frame
+  address, though the source has no array, address-taken object or
+  `alloca` call, C17 6.5.2.2 and 6.5.2.3p3). The selection is stated
+  as these cases, not proved a superset of GCC's `-strong` (GCC selects
+  on its own lowered form); each case is tested, the `alloca`-call and
+  aggregate-return cases included, against GCC 11.5's choice on the
+  same source, and a case GCC protects that the list misses is a
+  finding against P3;
   `-fstack-protector-all` protects every function; `-fstack-protector`
   protects the `-strong` set (pending Q3); `-fstack-protector-explicit`
   stays refused; `-fno-stack-protector` turns protection off, the last of
@@ -972,7 +993,7 @@ sketched:
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
 | F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning; with `__GNUC__` at 12, `sys/cdefs.h` defines `__va_arg_pack`, so `bits/stdio2.h` selects its inline `printf` body, not the macro form of the frontend's usual GCC 4.2.1 advertisement, and the fixture asserts the level gate's refusal independently of the wrapper form a call takes); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
-| F4 | level 3, or level 3 documented as giving level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check) | TRUSTED either way: (a) changes the advertised version and the contracts; (b) lifts F3's refusal, so that the invocation succeeds with F4's diagnostic, which changes acceptance on the replayed path (docs/TRUST.md) | F3 (Q13) |
+| F4 | level 3, or level 3 documented as giving level 2 where glibc selects level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check); under (b), a macro state in which glibc selects level 3 directly (F3's `-D__GNUC__=12` example) stays refused by F3's effective-level rule | TRUSTED either way: (a) changes the advertised version and the contracts; (b) lifts F3's refusal of the downgrade only, so that the invocation succeeds with F4's diagnostic, which changes acceptance on the replayed path (docs/TRUST.md) | F3 (Q13) |
 
 ### D: debug information
 
@@ -1121,7 +1142,14 @@ sketched:
   that reproduces `-c`'s object from the `.s`. The debug settings are
   recorded in the unit record and the AST records, and replay uses them
   (the printed assembly, whose digest the record keeps, has the `.file`
-  and `.loc` directives). On this path the host `as` writes its own
+  and `.loc` directives). Replay compares recorded settings and the
+  regenerated assembly only, and the DWARF version is an assembler
+  option outside the assembly (`-S -gdwarf-4` output assembled with
+  `--gdwarf-3` gets DWARF 3 line tables from GNU `as` 2.41, its note
+  still saying 4), so D1b3 also reads back the version of each C
+  unit's `.debug_line` and `.debug_info` at the checked link and at
+  `--check-image` and refuses one that differs from the recorded
+  version. On this path the host `as` writes its own
   assembler-language compilation unit; D2e1 replaces it. Tests: `gdb`
   sets a breakpoint by line and `bt` names file and line through
   compiled frames, with and without `-O`; a `backtrace()` fixture through
@@ -1192,7 +1220,7 @@ sketched:
 
 | PR | Needs |
 |---|---|
-| S1a, P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
+| S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 | S1a |
 | S1b2 | S1b1 |
 | S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only); milestone 9's TRUSTED admission PR needs S2a and S1b2, records the flag in the notes and installs the refusal under `-fstack-clash-protection` in the trusted intake |
@@ -1248,7 +1276,7 @@ exception).
 | `-g`, `-g1`, `-g2`, `-g3`, `-ggdb`, `-ggdb0` to `-ggdb3`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings, each `-ggdbN` as its `-gN` (`-g3` and `-ggdb3` refused) |
 | `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` parsed, as above (it raises the level where GCC's does); other `N` refused | D1b3: the versions the host `as` writes on the printed path |
 | `-g3` | parsed, as above | C code generation refused (no macro information) |
-| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | accepted, no effect in C emission (forwarded to GCC for user assembly; other `-gz=` spellings refused) | D1b3: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` accepted with identical output (tested) |
+| the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | accepted, no effect in C emission (forwarded to GCC for user assembly; other `-gz=` spellings refused) | D1b3: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` and `-gno-statement-frontiers` accepted with identical output (tested; the latter does not suppress statement rows, plain `.loc` rows still carrying `is_stmt`) |
 | `-fdebug-prefix-map=` | accepted, maps nothing in C emission (forwarded to GCC for user assembly) | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation of levels 1 and 2; glibc's downgrade of a request above 2 refused (its `#warning` made an error), on the macro state where `<features.h>` is processed; F4: level 3 as Q13 rules |
@@ -1305,7 +1333,8 @@ adds cross-path fixtures: the same unit through each record-producing
 path that admits the setting, each replayed (the record-free paths as
 above); a negative fixture on each path that
 refuses it; and a record whose settings differ from the object's,
-refused.
+refused where the setting is visible to the check (the replayed
+assembly, or a read-back such as D1b3's DWARF version).
 
 ## 7. Exit criteria
 
@@ -1331,7 +1360,8 @@ close while one fails or while a ruling it depends on is pending:
   it.
 - **`_FORTIFY_SOURCE`:** F3 merged, Q13 ruled and F4 merged in the
   form the ruling selects (level 3 implemented, or documented as giving
-  level 2 with its diagnostic); every
+  level 2 with its diagnostic where glibc selects level 2, a directly
+  selected level 3 staying refused); every
   checked entry of F2a's matrix with its check shown present and
   exercised; zero fallbacks (Testing item 7): a wrapper outside the
   matrix, or a case Q12 does not admit, is an explicit refusal. The
@@ -1440,9 +1470,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   declaration or definition of the name is treated without breaking
   the totality statements (explicit premises, or the name reserved in
   the admission predicate, section 3); (c) does not. (a) and (b) also
-  add the helper to the loaded-image and checked-link interfaces that
-  refinement uses (`LinkedFrom`, with its zero-argument ABI and provider
-  contract, section 3); (c) references no helper and adds neither. (a) An external call of
+  add the helper's name to the placement and checked-link interfaces,
+  its prototype to the image check, and a target-side contract premise
+  with its zero-argument ABI and provider contract (section 3); (c) references no helper and adds neither. (a) An external call of
   `__stack_chk_fail`, whose contract says the environment ends the process
   as `abort` does (abnormal termination), after an attempt to write its
   message whose delivered bytes may be none (standard error closed),
@@ -1587,5 +1617,5 @@ scheduled; the repin is that PR's predecessor (section 5,
   F0 does not give. (a) F4: raise the advertised version and give the
   dynamic form run-time sizes, with their own TRUSTED changes; (b)
   document level 3 as giving level 2 under the pinned frontend when the
-  outer gate is open (and level 0 when it is not), with a diagnostic, lifting F3's refusal of that downgrade (a TRUSTED change of acceptance on the replayed path), and close the milestone on levels 1 and 2. Recommendation:
+  outer gate is open and glibc selects level 2 (and level 0 when the gate is not open), with a diagnostic, lifting F3's refusal of that downgrade only (a TRUSTED change of acceptance on the replayed path), keeping F3's refusal of an effective level 3 that glibc selects directly (as under `-D__GNUC__=12`), and close the milestone on levels 1 and 2. Recommendation:
   (b) for this milestone, with (a) tracked.
