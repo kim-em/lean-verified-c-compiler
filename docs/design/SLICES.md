@@ -1226,9 +1226,11 @@ before the call); the emitted code sets `%al` to 0 before every call
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
-  definitions, the used declarations and the calls' function types, so
-  a call through a seven-parameter variadic prototype also gets
-  `bounds.params`).
+  definitions, the used declarations and the calls' function types, at
+  22, so a call through a 23-parameter variadic prototype also gets
+  `bounds.params`; one through a seven-parameter prototype is in the
+  intake, its foreign callee refused by the link's arity gate,
+  `LinkError.arity`, six fixed parameters, until abi-match PR C3).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
