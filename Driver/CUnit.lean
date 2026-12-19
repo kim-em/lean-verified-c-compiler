@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Frontend
+import Driver.FnAddr
 import Driver.UnitRecord
 import Std.Async.System
 import VerifiedCC.Compile.Pipeline
@@ -174,7 +175,10 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
   -- The optimisation level is the one given (`o.codegen.optLevel`).
-  | .ok p => return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
+  | .ok p =>
+    -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
+    if let some e := FnAddr.picRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
+    return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
       (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -198,6 +202,8 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   | .ok p =>
+    -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
+    if let some e := FnAddr.picRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
     let tag := uniqueTag [] (← canonical path)
     return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)

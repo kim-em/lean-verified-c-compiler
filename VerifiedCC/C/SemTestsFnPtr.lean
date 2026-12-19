@@ -1,0 +1,256 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+
+/-!
+# Regression tests of the C semantics: calls through function pointers (fn-ptr F3a)
+
+Since fn-ptr F3a the slice has function pointers, so a pointer the
+environment supplies (stored in an object it shares with the units) to
+a function the units neither refer to nor were given can be called. It
+has no block: an address with empty provenance (`Ptr.addr`), which
+`Mem.norm` leaves as it is. Every call step resolves its callee to the
+start of a block (`CallStep`: `m.norm p = .blk b 0`), so such a call
+has none, and it is undefined (`Step.callUB`; docs/C-SEMANTICS.md,
+`c17-151`, *A call to an anonymous function of the environment*, not
+yet kept out until milestone 14's callback registration, #236):
+
+* `callStep_blk`: every call step's callee is the start of a block;
+* `anon_call_ub`: a call through `.addr a`, its operands evaluated, has
+  no call step;
+* `anon_call_wrong`: so it goes `wrong` (`Step.callUB` fires), which
+  removing that rule, strengthening its guard so that it cannot fire or
+  sending it elsewhere would break.
+
+A function pointer rebuilt from bytes that are not its eight intact
+fragments in order, for instance after `__builtin_memcpy` writes one
+byte of its representation with the value it already had, is, when
+every byte is determinate (else `mixed`, `Mem.Decode.fnIndet`), the
+integer-to-pointer conversion of the address they spell
+(`Mem.Decode.fnInts`, `Mem.IntToFunPtr`). Its fragments are revealed,
+not exposed, so where no function block is exposed it has empty
+provenance, and a call through it goes `wrong` by `anon_call_wrong`
+(docs/C-SEMANTICS.md, `c17-152`, *Less defined than C17*, not yet kept
+out; the object-pointer case is TS 6010's, `Mem.Decode.ptrInts`):
+
+* `rebuilt_unexposed`: so decoded, with no function block exposed, the
+  pointer is an address with empty provenance;
+* `overwrite_not_whole`: seven fragments of a pointer and one integer
+  byte, as the memcpy witness leaves them, are not one pointer's
+  fragments in order;
+* `witness_load` and `witness_call`: concretely, in a memory whose `f`
+  is live at `0x1000` and unexposed, those bytes load as `.addr 0x1000`,
+  and `p(43)` through it goes `wrong`.
+
+fn-ptr F5's exposure rule for function pointers (#754) flips
+`rebuilt_unexposed` for that witness.
+-/
+
+namespace VerifiedCC.C.SemTestsFnPtr
+
+open LeanCFrontend LeanCFrontend.Ast
+
+/-- Every call step calls through a pointer to the start of a block. -/
+theorem callStep_blk {L : Linked} {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont}
+    {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
+    (h : CallStep L E log e c k a stk m l s) :
+    ∃ fn args fty gen ty kids r' e' p vs fps b, Plug e (.op (.call fn args fty gen) ty kids) r' e' ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 := by
+  cases h <;> exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, ‹_›, ‹_›, ‹_›⟩
+
+/-- **A call through a function pointer with empty provenance** (`.addr
+a`: no block, as for an address the environment supplied of a function
+the units neither refer to nor were given), its operand evaluated, has
+no call step: `Step.callUB` makes it undefined. -/
+theorem anon_call_ub {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {a fp} :
+    ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp]) c k act stk m l s := by
+  rintro ⟨l, s, h⟩
+  obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hv, hn⟩ := callStep_blk h
+  cases hp with
+  | here =>
+    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn
+  | kid hi hk =>
+    have hm := List.mem_of_getElem? hi
+    simp only [List.mem_singleton] at hm
+    subst hm
+    cases hk
+
+/-- **A call through a function pointer with empty provenance goes
+`wrong`**, its operand evaluated (`Step.callUB`). -/
+theorem anon_call_wrong {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {a fp} :
+    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp]) c k act stk m) none .wrong := by
+  have hn : ∀ b, m.norm (.addr a) ≠ .blk b 0 := by intro b; simp [Mem.norm]
+  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty [.val (.ptr (.addr a)) fp])) ?_ ?_ ?_ ?_ anon_call_ub (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
+  · rintro ⟨_, _, _, b, _, hv, -, h, -⟩
+    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    exact hn b h
+  · rintro ⟨_, _, _, b, _, _, _, _, _, hv, -, h, -⟩
+    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    exact hn b h
+  · refine ⟨Or.inr ?_, ?_⟩
+    · rintro ⟨_, _, _, b, _, hv, -, h, -⟩
+      simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, -⟩, -⟩ := hv
+      exact hn b h
+    · rintro ⟨_, _, _, b, _, _, _, _, _, hv, -, h, -⟩
+      simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, -⟩, -⟩ := hv
+      exact hn b h
+  · intro x hx
+    simp only [List.mem_singleton] at hx
+    subst hx
+    rfl
+
+/-- No function block of `m` is exposed. -/
+def NoFunExposed (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.isObject = false → blk.exposed = false
+
+theorem noFunExposed_reveal {m m' : Mem} {b a} (h : NoFunExposed m) (hr : Mem.Reveal m b m' a) :
+    NoFunExposed m' := by
+  cases hr with
+  | known => exact h
+  | @fresh blk _ hb _ _ _ =>
+    intro b' blk' hb' ho
+    simp only [Mem.update] at hb'
+    split at hb'
+    · cases hb'
+      exact h b blk hb ho
+    · exact h _ _ hb' ho
+
+theorem noFunExposed_revealPtr {m m' : Mem} {p} (h : NoFunExposed m) (hr : Mem.RevealPtr m p m') :
+    NoFunExposed m' := by
+  cases hr with
+  | blk hr => exact noFunExposed_reveal h hr
+  | addr => exact h
+  | amb hr => exact noFunExposed_reveal h hr
+
+theorem noFunExposed_revealFrags {m m' : Mem} {bs} (h : NoFunExposed m) (hr : Mem.RevealFrags m bs m') :
+    NoFunExposed m' := by
+  induction hr with
+  | nil => exact h
+  | fragLive _ hp _ ih => exact ih (noFunExposed_revealPtr h hp)
+  | fragDead _ _ ih => exact ih h
+  | other _ _ ih => exact ih h
+
+/-- **A function pointer rebuilt from bytes that are not one pointer's
+intact fragments**, with no function block exposed, has empty
+provenance (`Mem.Decode.fnInts`, `Mem.IntToFunPtr.none`): a call through
+it goes `wrong` (`anon_call_wrong`; docs/C-SEMANTICS.md, `c17-152`). -/
+theorem rebuilt_unexposed {m m' : Mem} {bs p} (hw : Mem.wholePtr bs = none) (hx : NoFunExposed m)
+    (h : Mem.Decode m .fnPtr bs m' (.ptr p)) : ∃ a, p = .addr a := by
+  cases h with
+  | fnWhole hw' => simp [hw] at hw'
+  | fnInts _ hr _ hi =>
+    cases hi with
+    | none => exact ⟨_, rfl⟩
+    | one hc _ =>
+      obtain ⟨blk, hb, -, ho, he, -⟩ := hc
+      simp [noFunExposed_revealFrags hx hr _ _ hb ho] at he
+
+/-- The bytes of a function pointer `q` after a one-byte write of an
+integer into its last byte (the `c17-152` witness:
+`__builtin_memcpy((unsigned char *)&p + sizeof p - 1, &zero, 1)`) are
+not its eight fragments in order. -/
+theorem overwrite_not_whole (q : Ptr) (z : BitVec 8) :
+    Mem.wholePtr ((List.range 7).map (fun i => (.frag q i : AByte)) ++ [.int z]) = none := by
+  simp [Mem.wholePtr, List.range_succ]
+
+/-! ### The `c17-152` witness, concretely
+
+A memory with one live function block `f`, placed at `0x1000` and not
+exposed. `p`'s eight bytes after the one-byte write of the witness
+(`__builtin_memcpy((unsigned char *)&p + sizeof p - 1, &zero, 1)`): its
+first seven fragments, then the integer byte 0, which is the address's
+own last byte. They load at `Chunk.fnPtr` as the address `0x1000` with
+empty provenance (`Mem.Decode.fnInts`, `Mem.IntToFunPtr.none`), and a
+call through it, its argument evaluated, goes `wrong` (`witness_call`). -/
+
+/-- `f`'s block: live, at `0x1000`, not exposed. -/
+def wBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x1000,
+    exposed := false, born := 0, died := none, kind := .function (some 0) "f", volatile := [] }
+
+/-- The memory of the witness: `f`'s block alone. -/
+def wMem : Mem :=
+  { blocks := fun b => if b = 0 then some wBlk else none, next := 1, clock := 1, ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- `p`'s bytes after the write: seven fragments of `f`'s pointer and the
+byte 0. -/
+def wBytes : List AByte :=
+  (List.range 7).map (fun i => (.frag (.blk 0 0) i : AByte)) ++ [.int 0]
+
+theorem wMem_noFunExposed : NoFunExposed wMem := by
+  intro b blk hb _
+  simp only [wMem] at hb
+  split at hb
+  · cases hb; rfl
+  · cases hb
+
+theorem wReveal : Mem.RevealFrags wMem wBytes wMem := by
+  have hl : Mem.LivePtr wMem (wMem.norm (.blk 0 0)) := ⟨wBlk, by simp [wMem], rfl⟩
+  have hr : Mem.RevealPtr wMem (wMem.norm (.blk 0 0)) wMem :=
+    .blk (.known (blk := wBlk) (by simp [wMem]) rfl rfl)
+  simp only [wBytes, List.range, List.range.loop, List.map, List.cons_append, List.nil_append]
+  exact .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+    .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .other (by intro p i h; cases h) .nil
+
+theorem wInts : Mem.intBytes wMem wBytes = some (bytesOfInt 8 0x1000) := by
+  decide
+
+/-- **The witness's bytes load as `f`'s address with empty provenance.** -/
+theorem witness_load : Mem.Decode wMem .fnPtr wBytes wMem (.ptr (.addr 0x1000)) := by
+  have hv : (BitVec.ofNat 64 (natOfBytes (bytesOfInt 8 0x1000)) : BitVec 64) = 0x1000 := by decide
+  have h := Mem.Decode.fnInts (m := wMem) (bs := wBytes) (by decide) wReveal wInts
+    (p := .addr (BitVec.ofNat 64 (natOfBytes (bytesOfInt 8 0x1000))))
+    (.none fun b ⟨blk, hb, _, ho, he, _⟩ => by
+      simp [wMem_noFunExposed b blk hb ho] at he)
+  rw [hv] at h
+  exact h
+
+/-- **And a call through it goes `wrong`**, its argument evaluated, as
+`p(43)` (`Step.callUB`). -/
+theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {fp fa : Footprint} :
+    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])
+      c k act stk m) none .wrong := by
+  have hn : ∀ b, m.norm (.addr 0x1000) ≠ .blk b 0 := by intro b; simp [Mem.norm]
+  have hv : ∀ p vs fps, valsOf [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa] = some (.ptr p :: vs, fps) →
+      p = .addr 0x1000 := by
+    intro p vs fps h
+    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
+    exact h.1.1.symm
+  have hcs : ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp,
+      .val (.int 43) fa]) c k act stk m l s := by
+    rintro ⟨l, s, h⟩
+    obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hk, hb⟩ := callStep_blk h
+    cases hp with
+    | here => exact hn b (hv p vs fps hk ▸ hb)
+    | kid hi hk' =>
+      have hm := List.mem_of_getElem? hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with rfl | rfl <;> cases hk'
+  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty
+      [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])) ?_ ?_ ?_ ?_ hcs
+    (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
+  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · refine ⟨Or.inr ?_, ?_⟩
+    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · intro x hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl <;> rfl
+
+end VerifiedCC.C.SemTestsFnPtr

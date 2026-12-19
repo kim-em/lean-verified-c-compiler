@@ -1747,7 +1747,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
-#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.expr", "slice.type"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
@@ -1800,11 +1800,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- stays `checkBackCast`'s refusal (`directBase` is not widened).
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
--- out, both ways.
+-- out, both ways (`slice.conv`, fn-ptr F5; the parameter and the result
+-- are fn-ptr F3b's, `slice.type`).
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
-#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
-#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
-#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.conv"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.conv"]
 -- A member access through an inline integer-to-pointer conversion is
 -- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
 -- pointer conversion is: the semantics classifies it as a possible
@@ -2572,3 +2573,97 @@ theorem variadic_definition_refused :
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
   decide +kernel
+
+/-! ### Function pointers (fn-ptr F3a; docs/design/SLICES.md, *Function pointers*) -/
+
+private def fnTy (ps : List QualType) : FunType := .mk intQ ps false true
+private def fnPtrQ (f : FunType) : QualType := .mk (.pointer (.mk (.function f) {} none)) {} none
+private def fnPtrE (f : FunType) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrQ f) .lvalue (at_ "t.c")) false false) (fnPtrQ f) .rvalue (at_ "t.c")
+
+/-- A pointer to a prototyped, non-variadic function of the slice's
+parameters and result is a slice type (`Ty.fn`); a variadic, an
+unprototyped one, and one taking a function pointer are not. -/
+theorem fnptr_slice_types :
+    QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
+      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
+      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) = none := by
+  decide +kernel
+
+/-- Every pointer conversion from or to a function pointer is refused
+(fn-ptr F3b's, `ptrToPtrConv`): between two function types, and with
+`void *`. -/
+theorem fnptr_conv_refused :
+    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = false ∧
+      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
+      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false := by
+  decide +kernel
+
+/-- A parameter or result holding a function pointer is refused
+(`checkSigTy`, fn-ptr F3b), an `int` one is not. -/
+theorem fnptr_sig_refused :
+    (idsOf (checkSigTy (at_ "t.c") "p" (fnPtrQ (fnTy [intQ]))).rejections,
+      idsOf (checkSigTy (at_ "t.c") "p" intQ).rejections) = (["slice.type"], []) := by
+  decide +kernel
+
+/-- A call through a function pointer of the slice is accepted, at most
+`maxCallArgs` parameters: one with more is `slice.call`. -/
+theorem fnptr_callee_checked :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- Which bound binds a call through a function pointer: `Bounds`, at
+six parameters (`Bounds.maxParams`: `Bounds.checkNode` checks every
+call node's function type), refuses a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
+#743) admits; the slice's bound (`slice.call`) is reached only past 22,
+where `Bounds` refuses too. So `Bounds` binds every program, and the
+slice's bound moves none. -/
+theorem fnptr_call_bounds :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
+        (Array.replicate 7 i0)).rejections,
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 6 intQ))) (Array.replicate 6 i0) (fnTy (List.replicate 6 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
+    ([], ["bounds.params"], [], ["bounds.params"]) := by
+  decide +kernel
+
+/-- The messages of `check`, or `none` if elaboration failed. -/
+private def msgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def holds (m s : String) : Bool := (m.splitOn s).length > 1
+
+/-! The messages of fn-ptr F3a's refusals name the unblocker that lifts
+them (scripts/tracker/unblockers.toml routes by them): a conversion
+between a pointer to a function and one to an object or `void`, and a
+`__builtin_memcpy` operand so converted, give J.5.7's extension and not
+F3b; only `(void *)0` against a function pointer names F3b. -/
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { void *v = (void *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { int *v = (int *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return fp == (void *)0; }").map
+  (fun ms => ms.any (holds · "null pointer constant '(void *)0'") && ms.any (holds · "until fn-ptr F3b")
+    && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { F q = (F)(void *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "until fn-ptr F3b") && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { unsigned char b[8]; __builtin_memcpy(b, fp, 8); return b[0]; }").map
+  (fun ms => ms.any (holds · "('&fp')") && !ms.any (holds · "F3b")) == some true
+
+/-! A call through a pointer to a function type outside `Ty.fn` reports
+the pointer's type (`slice.type`, `fnPtrTyMsg`), not the generic callee
+message: unprototyped (the functions entry's alone). A pointer whose
+function type is the slice's, refused for another reason (here
+`volatile`, at its declaration), says so. -/
+#guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
+  (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "without a prototype") == some true
+#guard (msgs? "int (* volatile p)(int); int main(void) { return p(1); }").map
+  (fun ms => ms.any (holds · "though its function type is the slice's")) == some true

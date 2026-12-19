@@ -92,7 +92,7 @@ theorem subobject_good {cs : Array Composite} :
             simp only [Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at hok
             have hmo := hok.2 mb (Array.mem_toList_iff.1 hmem)
             simp only [Slice.memberOk, Bool.and_eq_true, Bool.not_eq_true'] at hmo
-            refine ⟨by rw [hasVolatile_eq]; exact hmo.1.1.1.1.2, fun c'' hc'' c''' hr => ?_⟩
+            refine ⟨by rw [hasVolatile_eq]; exact hmo.1.1.1.1.1.2, fun c'' hc'' c''' hr => ?_⟩
             have he : Edge cs c' c'' := ⟨d, hd, mb, hmem, by rw [heldComp_ty]; exact hc''⟩
             exact hg.2 c' rfl c''' (.step he hr)
           · cases h
@@ -208,7 +208,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           have hS' := subobject_pathType path.toList ty hsub hpt
           subst hS'
           obtain ⟨hve, hvv⟩ := (res_expr hS v hv ⟨hc.2, hm2, fun s h => hr s (by simp [C.stepListRefs, h])⟩).1 hcat
-          rw [nonAtomic_sig (sigTy_of_slice hcond.1)] at hte
+          rw [nonAtomic_of_slice hcond.1] at hte
           have heq := slice_eq_of_erase hvv.quals (slice_quals' hcond.1) hte
           simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
           exact ⟨⟨⟨hcond.1, hve⟩, heq⟩, fits_of hT hcond.2⟩

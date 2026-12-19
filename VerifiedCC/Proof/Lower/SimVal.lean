@@ -199,35 +199,51 @@ theorem chunk_of_bool {T : Target} {q : QualType} {c : C.Chunk} {al : Nat}
 /-- The C chunk of an access at a lowered scalar type: the type's
 chunk, or, for a `_Bool`, the C semantics' `_Bool` chunk, which the
 unsigned byte the type is lowered to writes the same way and reads the
-same way where C reads it at all. -/
-def ChunkR (c : C.Chunk) (t : Sty) : Prop := c = Cfg.chunkOf t ∨ (c = .bool ∧ t = .int .b8 false)
+same way where C reads it at all; or, for a pointer to a function, the
+C semantics' `fnPtr` chunk, which the lowered pointer writes the same
+way and reads as a marked `load` (`readKind`, `IR.fnChunk`). -/
+def ChunkR (c : C.Chunk) (t : Sty) : Prop :=
+  c = Cfg.chunkOf t ∨ (c = .bool ∧ t = .int .b8 false) ∨ (c = .fnPtr ∧ t = .ptr)
 
 theorem ChunkR.refl (t : Sty) : ChunkR (Cfg.chunkOf t) t := .inl rfl
 
-theorem ChunkR.eq {c : C.Chunk} {t : Sty} (h : ChunkR c t) (ht : t ≠ .int .b8 false) : c = Cfg.chunkOf t :=
-  h.resolve_right fun h' => ht h'.2
+theorem ChunkR.eq {c : C.Chunk} {t : Sty} (h : ChunkR c t) (ht : t ≠ .int .b8 false) (hc : c ≠ .fnPtr) :
+    c = Cfg.chunkOf t := by
+  rcases h with h | ⟨-, h⟩ | ⟨h, -⟩
+  · exact h
+  · exact absurd h ht
+  · exact absurd h hc
 
 theorem ChunkR.size {c : C.Chunk} {t : Sty} (h : ChunkR c t) : c.size = (Cfg.chunkOf t).size := by
-  rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 theorem encode_bool (v : C.Val) : C.Mem.encode .bool v = C.Mem.encode (.int 1 false) v := by
   cases v <;> rfl
 
+theorem encode_fnPtr (v : C.Val) : C.Mem.encode .fnPtr v = C.Mem.encode .ptr v := by
+  cases v <;> rfl
+
 theorem ChunkR.store_iff {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p v b off} :
     m.Store c al p v b off m' ↔ m.Store (Cfg.chunkOf t) al p v b off m' := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact Iff.rfl
   · constructor
     · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_bool v).symm.trans he⟩
     · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_bool v).trans he⟩
+  · constructor
+    · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_fnPtr v).symm.trans he⟩
+    · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_fnPtr v).trans he⟩
 
 theorem ChunkR.init_iff {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p v b off} :
     m.Initialise c al p v b off m' ↔ m.Initialise (Cfg.chunkOf t) al p v b off m' := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact Iff.rfl
   · constructor
     · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_bool v).symm.trans he⟩
     · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_bool v).trans he⟩
+  · constructor
+    · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_fnPtr v).symm.trans he⟩
+    · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_fnPtr v).trans he⟩
 
 theorem intOfBytes_byte (v : BitVec 8) : C.intOfBytes false [v] = v.toNat := by
   simp [C.intOfBytes, C.natOfBytes]
@@ -246,23 +262,20 @@ theorem load_bool_int {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool 
   cases h with
   | mk hr hb hd => exact .mk hr hb (decode_bool_int hd)
 
-/-- A load at the C chunk is one at the lowered type's. -/
-theorem ChunkR.load {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
-    (hl : m.Load c al p b off m' v) : m.Load (Cfg.chunkOf t) al p b off m' v := by
-  rcases h with rfl | ⟨rfl, rfl⟩
-  · exact hl
-  · exact load_bool_int hl
-
 /-- The C read of an lvalue of type `q` at chunk `c` is the step of its
 lowered `load` at `t` (`readKind_loadAt`; a `_Bool`'s read is no
-character read, and is `ChunkR.load`'s). -/
+character read, and reads as the unsigned byte's; a pointer to a
+function's is the marked `load`'s, at `IR.fnChunk`). -/
 theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T q = some (c, al'))
     (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
     (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T q) m (Cfg.chunkOf t) al p b off m' v := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact readKind_loadAt hacc hl
   · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]
     rw [hf]
     exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
+  · have hf : readKind T q = .fnPtr := by unfold readKind; rw [hacc]
+    rw [hf]
+    exact hl.load_of_nonChar (by intro _ e; cases e)
 
 end VerifiedCC.Proof.Lower

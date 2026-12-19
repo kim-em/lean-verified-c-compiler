@@ -289,6 +289,43 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: the address of a function with external linkage in a PIC
+compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
+docs/design/CODE-MODELS.md §10). Under `-fpic` or `-fPIC` (and so in a
+`-shared` link of C sources), a unit that forms the address of a
+function with external linkage, defined in it or only declared, is
+refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
+{inc};`. A `-shared` library binds its references to its exports
+locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
+address of the same function could compare unequal to it (C17 6.5.9p6).
+A direct call `inc(0)` and a `static` function's address are accepted,
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one. `--emit-c-unit`
+and the reconstruction of `--check-image --c-unit` apply the same
+refusal. It is a driver
+refusal, not one of the compiler Theorem 1 covers, which accepts the
+unit under every code model. The fix is the GOT slice (`pic`), which
+reaches exports through the GOT.
+
+**Failing at the link or the image check: the address of a shared
+library's function** (fn-ptr F3a; docs/design/CODE-MODELS.md §2). The
+compile cannot tell a shared library's function from one another unit
+of the executable defines, so it accepts `int (*p)(int) = putchar;`.
+In a function body, the PC-relative reference cannot be linked into a
+PIE: `ld` refuses it ("relocation R_X86_64_PC32 against symbol ... can
+not be used when making a PIE object"), and lean-cc passes that error
+on; a `-no-pie` link takes it through a canonical PLT entry, checked. As
+an address word in our data (`static int (*p)(int) = putchar;`), what
+happens depends on what the link makes of the function. When the link
+gives it no address in the image, the model's link has no definition
+of it (`LinkError.undefinedRef`): the word alone, PIE or not. When the
+loader writes the word (a dynamic relocation, as when a direct call gave
+the function a PLT entry), the check refuses that. When a `-no-pie`
+link gives it a canonical PLT entry and resolves the word to it at link
+time (a body also taking its address PC-relatively), the check accepts
+the link, and both addresses are the canonical entry, so they compare
+equal (C17 6.5.9p6). The fix is the GOT slice (`pic`), which reaches such functions
+through the GOT (tests/run.sh, the `fa-dso` tests).
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)
@@ -558,6 +595,38 @@ until literal expressions joined the slice; it is now kept and
 compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
+
+**Refused until fn-ptr F3b: `(void *)0` against a function pointer**
+(fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 == p` (so `p == NULL`
+with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`, the
+message naming F3b): the frontend converts the null pointer constant,
+or in the second the function pointer, by `pointerToPointer` between
+`void *` and the function pointer type, where C17 6.3.2.3p3 makes it a
+null pointer constant's conversion (`nullToPointer`). `F q = (void *)0;`
+and comparisons with `0` are admitted. Lifted by fn-ptr F3b with the
+frontend's fix (tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
+fnptr-null-cast.c).
+
+**Still refused, with an explicit guard: a function pointer as a
+variadic argument or a `__builtin_memcpy` operand** (fn-ptr F3a, #752).
+Before F3a both were refused with every other use of a function pointer
+type (`slice.type`); F3a admits function pointer values, but not these
+two uses, which now have their own guards and messages: `sink(1, f)`
+for an `int sink(int n, ...)`, a trailing argument holding a function
+pointer (`Slice.checkVaArgs`, by `checkSigTy`, `slice.type`), and
+`__builtin_memcpy(b, fp, 8)`, a function pointer converted to `void *`
+or `const void *` as an operand (`Slice.checkMemcpyPtr`, `slice.conv`).
+`Typed` refuses both (a call type's parameters are `sigTyOk`; the
+operand's conversion needs an object pointer), so the intake refuses
+them first: the variadic argument with a message naming F3b, the memcpy
+operand with one giving J.5.7's extension and suggesting `&fp`
+(routed to gnu-ext). The variadic argument is lifted
+by fn-ptr F3b, which admits function-pointer parameters (and so the
+argument's type). The memcpy operand stays refused after it: F3b's C17
+conversions are between function pointer types, and C17 converts no
+non-null function pointer to `void *` (6.3.2.3p1, p8), a GNU/POSIX
+extension; a copy of a function pointer object's bytes passes `&fp`, an
+object pointer, which F3a admits.
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`

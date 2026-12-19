@@ -3,9 +3,11 @@
    structure, which the semantics, borrowing one unit's type identities
    for the external definition, makes undefined where another unit's
    definition may be compatible with both (docs/C-SEMANTICS.md, Known
-   imprecisions, the home of an external definition). The intake's
-   direct-call check refuses the call.
-   expect: slice.expr */
+   imprecisions, the home of an external definition). Since fn-ptr F3a
+   the intake refuses the call through the pointer, and the cast, by the
+   pointer's type: its parameter holds a pointer to a structure, outside
+   the slice until fn-ptr F3b, which must keep this call out.
+   expect: slice.type */
 struct S { int a; };
 void f(struct S *);
 void g(void) { struct S { int a; } t = {0}; ((void (*)(struct S *))f)(&t); }

@@ -122,7 +122,7 @@ title = "Function pointers (indirect calls, callbacks)"
 order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [712, 726]
+prs = [712, 752]
 issues = [727]
 
 [[unblocker]]
@@ -409,6 +409,76 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
+# F3b"): function-pointer parameters and results, variadic arguments
+# holding one, conversions between function pointers, '(void *)0'
+# against one,
+# '&f', and structures or unions whose only reason is a member holding
+# one (Slice.compFnPtrHeld).
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "until fn-ptr F3b"
+unblocker = "fn-ptr"
+
+# A structure or union outside the slice for another reason that also
+# has a member holding a pointer to a function (Slice.compWhy): fn-ptr
+# F3b is a second blocker, after the first match's.
+[[rule]]
+code = ["slice.type", "slice.member"]
+match = "a second blocker, fn-ptr F3b's"
+unblocker = "fn-ptr"
+also = true
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): an unprototyped one is functions'; a variadic one, and one
+# whose signature holds a type outside the slice, fn-ptr's (that type's
+# own unblocker, a float say, is added by its quoted-type rule).
+[[rule]]
+code = "slice.type"
+match = "points to a function type without a prototype"
+unblocker = "functions"
+alone = true
+
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
+
+# A conversion between a pointer to a function and one to an object or
+# to void, other than of '(void *)0', and a __builtin_memcpy operand so
+# converted: no C17 conversion, but J.5.7's common extension (GCC's and
+# POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
+# the generic pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "a common extension, J\\.5\\.7"
+unblocker = "gnu-ext"
+alone = true
+
+# The conversions between integers and pointers to functions name fn-ptr
+# F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
+# pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "until fn-ptr F5"
+unblocker = "fn-ptr"
+
+# A call through a pointer to a function with more than 22 parameters
+# (Slice.maxCallArgs; the message starts at 23): the parameter bound.
+# Bounds, which caps every call's type at six parameters, refuses it too,
+# and every call from seven on (bounds.params).
+[[rule]]
+code = "slice.call"
+match = "a call through a pointer to a function with"
+unblocker = "bounds"
+
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
 # type names one needs its unblocker too. Only the four codes whose
@@ -460,9 +530,13 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
+# Not where the function type is the slice's and something else about
+# the pointer (a qualifier, an alignment, an array of arrays) is refused
+# (Slice.fnPtrTyMsg): that has its own unblocker.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 also = true
 
@@ -696,7 +770,7 @@ unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"
-match = "only direct calls"
+match = "only direct calls|only calls of a named function or through a pointer to a function|decays to a pointer in the slice"
 unblocker = "fn-ptr"
 
 [[rule]]
@@ -991,6 +1065,13 @@ unblocker = "driver"
 # (below), they matter for shared objects.
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
+unblocker = "pic"
+
+# The address of a function with external linkage in a PIC compile
+# (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 10): the GOT
+# slice lifts it.
+[[rule]]
+code = "driver.fn-addr-pic"
 unblocker = "pic"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

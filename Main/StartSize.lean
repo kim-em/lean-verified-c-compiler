@@ -44,7 +44,7 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) 
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (hqs q List.mem_cons_self)
       obtain ⟨l, hl⟩ := ih (fun q' hq' => hqs q' (List.mem_cons_of_mem _ hq'))
       exact ⟨_, by simp only [List.mapM_cons, Proof.Iface.styOf?_slice hτ, hl]; rfl⟩
-  obtain ⟨l, hl⟩ := hmap f.params hps
+  obtain ⟨l, hl⟩ := hmap f.params (fun q hq => Frontend.Typed.sigTyOk_slice (hps q hq))
   unfold sigOf?
   rw [hl]
   show (match f.ret.ty with
@@ -52,7 +52,7 @@ theorem sigOf?_of_sliceSig {f : FunType} (h : Frontend.Typed.sliceSig f = true) 
     | t => (styOf? Target.x86_64_linux t).bind fun r =>
       some { params := l, ret := some r, fnParams := fnMarks f.params, fnRet := isFnPtr t }).isSome = true
   rcases hr with hr | hr
-  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (Frontend.Typed.sigTyOk_slice hr)
     have hs := Proof.Iface.styOf?_slice hτ
     have hnv := Proof.Lower.slice_ne_void hτ
     split

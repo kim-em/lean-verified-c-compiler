@@ -110,7 +110,9 @@ theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejectio
     refine ⟨rfl, ?_⟩
     rw [ho] at h1
     cases hc : QualType.compObject? v.type with
-    | none => rw [hc] at h1; simp [reject_ne] at h1
+    | none =>
+      rw [hc] at h1
+      cases hf : CType.fnPtrHeld v.type.ty <;> simp [hf, reject_ne] at h1
     | some cn => exact ⟨cn.1, cn.2, rfl⟩
   | some tn =>
     left
@@ -321,6 +323,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
+  | fn => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :

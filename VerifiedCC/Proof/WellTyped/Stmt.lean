@@ -241,7 +241,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
       have hes := hvv.slice hne
       rw [hR] at hte
       rcases hO.ret with h | h
-      · rw [nonAtomic_sig (sigTy_of_slice h)] at hte
+      · rw [nonAtomic_of_slice h] at hte
         have heq := slice_eq_of_erase hvv.quals (slice_quals' h) hte
         simp only [Typed.stmt, Bool.and_eq_true, Typed.tyOf, beq_iff_eq]
         exact ⟨⟨hex, h⟩, heq⟩

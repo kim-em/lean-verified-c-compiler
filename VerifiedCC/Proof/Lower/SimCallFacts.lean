@@ -257,12 +257,12 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
     | false =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with h | h
-      · exact .inl h
+      · exact .inl (Typed.sigTyOk_slice h)
       · exact .inr (.inr h)
     | true =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with (h | h) | h
-      · exact .inl h
+      · exact .inl (Typed.sigTyOk_slice h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
   have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
@@ -292,7 +292,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
         exfalso
         simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
         rcases hft.2 with h | h
-        · exact absurd (Progress.slice_notFlt h) (by rw [hq]; simp [C.isFltTy])
+        · exact absurd (Progress.slice_notFlt (Typed.sigTyOk_slice h)) (by rw [hq]; simp [C.isFltTy])
         · exact hv (void_of_isVoidTy h)
       | true =>
         rw [hq] at ht
