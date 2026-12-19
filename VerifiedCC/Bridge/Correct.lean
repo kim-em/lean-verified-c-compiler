@@ -237,7 +237,8 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩,
       fun b blk x hb hal ho hw _ hta i hi =>
         h.writableW b blk x hb hal ho (by rw [isWritable_eq]; exact hw) hta i hi,
-      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
+      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb),
+      fun b blk hb _ hown => absurd hown (h.notHeap b blk hb)⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, in
