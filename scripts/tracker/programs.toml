@@ -770,7 +770,6 @@ root = "scripts/tracker/classics"
 srcs = ["records.c"]
 link = true
 run = true
-witness = "bounds"
 
 [[program]]
 name = "popcount"

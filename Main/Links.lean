@@ -10,9 +10,9 @@ import VerifiedCC.Proof.Destruct.Names
 /-!
 # The compiled objects link (Theorem 1's link conjunct)
 
-Part of totality: proved for the units `middle` gives, through
-`Main.middleAt_totality`, so only for a schedule where `middleAt_eq`
-holds (today's, empty); issue #770 and docs/design/OPT.md, section 2.4.
+Part of totality: proved for the objects emitted from the units after
+the passes of each unit's level (`mOf`, over `middleAt`), so for any
+schedule whose passes meet the contract (docs/design/OPT.md, section 2.4).
 
 `total_of_compiles`: if every accepted unit compiles (`TotalStatement`'s
 first conjunct), then units that compile, with distinct tags, that link
@@ -44,6 +44,9 @@ The work is `Setting.oursOk`, `LinkOk.OursOk` of the compiled objects
 * `Setting.label_in`: every label the units emit is in the compiler's
   namespace (`Reserved`) or a name they define.
 -/
+
+-- Totality is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 set_option linter.unusedVariables false
 
@@ -771,10 +774,10 @@ open LeanCFrontend VerifiedCC.Proof.Iface
 open VerifiedCC.IR hiding Label
 open VerifiedCC.Proof.Lower (srcL Profiles lower_ok)
 
-/-- The allocated selected linearisation of a lowered unit compiled with
-options `o`, as emitted: selected with `o`'s optional rules
-(`selectFor`). -/
-abbrev mOf (o : Opts) (U : Lc.Unit) : Mx.Unit := prepare (selectFor o (middle U))
+/-- The allocated selected unit of a lowered unit compiled with options
+`o`, as emitted: the middle end's output after the passes of `o`'s level
+(`middleAt o`), selected with `o`'s optional rules (`selectFor`). -/
+abbrev mOf (o : Opts) (U : Lc.Unit) : Mx.Unit := prepare (selectFor o (middleAt o U))
 
 /-- Units that compile to `objs`, placed at `bases`, under Theorem 1's
 link premises. -/
@@ -816,7 +819,8 @@ theorem At.ms_get {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
     ((Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map prepare)[i]? =
       some (mOf o U) := by
   have h : rulesOf (units.map (·.1)) i = rulesFor o := by simp [rulesOf, optsOf, List.getElem?_map, hA.unit]
-  rw [ms_get_of hA.lc, h, middleAt_totality]; rfl
+  have ho : optsAt (units.map (·.1)) i = o := by simp [optsAt, optsOf, List.getElem?_map, hA.unit]
+  rw [ms_get_of hA.lc, h, ho]; rfl
 
 theorem Setting.objs_len (hS : Setting units lcs objs bases) : objs.length = lcs.length := by
   have he := emit_of_pipeline hS.pipe
@@ -835,13 +839,15 @@ theorem Setting.at_of_lt (hS : Setting units lcs objs bases) {i : Nat} (hi : i <
   have he := emit_of_pipeline hS.pipe
   obtain ⟨obj, ho, hem⟩ := objs_get _ _ _ he.1 he.2 i _ (ms_get_of hU)
   have hopt : optsOf (units.map (·.1)) i = o := by simp [optsOf, List.getElem?_map, hu]
-  simp only [rulesOf, hopt, middleAt_totality] at hem
+  simp only [rulesOf, optsAt, hopt] at hem
   obtain ⟨b, hb⟩ : ∃ b, bases[i]? = some b := ⟨_, List.getElem?_eq_getElem (by rw [hS.blen]; exact hi)⟩
   have hmem : lcs[i] ∈ lcs := List.getElem_mem hlc
   have htag : TagOk o.unitTag := hS.tags _ (List.mem_of_getElem? hu)
+  have hck := hS.pipe.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))
+  rw [show optsAt (units.map (·.1)) i = o from hopt] at hck
   refine ⟨o, P, lcs[i], obj, b, hu, hU, hlow, ho, hb, hS.bs i obj b ho hb, hem, ?_, ?_, htag⟩
-  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middle_ok (hS.pipe.2.2.2.2.1 _ hmem))
-      (hS.pipe.2.2.2.2.2 _ (by rw [middles_totality]; exact List.mem_map_of_mem hmem)).1)
+  · exact Proof.Destruct.prepare_ok (Select.Select.ok_of_cfgOk (middleAt_cfgOk (hS.pipe.2.2.2.2.1 _ hmem) hck.2)
+      hck.1)
   · exact Proof.Destruct.namesOk'_prepare (namesOk'_of hlow htag)
 
 theorem placedComps_get {i : Nat} {obj : Obj} {b : List Nat} (ho : objs[i]? = some obj) (hb : bases[i]? = some b) :
@@ -890,11 +896,11 @@ theorem At.lowU {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
     Lower.unit Target.x86_64_linux P = .ok U := (lower_ok hA.low).2.2
 
 theorem mOf_funcs (o : Opts) (U : Lc.Unit) :
-    (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (middleFunc f)) :=
-  (unit_select_linearise U).2.2
+    (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (postFunc o U f)) :=
+  (unit_select_middleAt o U).2.2
 
-theorem mOf_globals (o : Opts) (U : Lc.Unit) : (mOf o U).globals = U.globals := rfl
-theorem mOf_decls (o : Opts) (U : Lc.Unit) : (mOf o U).decls = U.decls := rfl
+theorem mOf_globals (o : Opts) (U : Lc.Unit) : (mOf o U).globals = U.globals := (unit_select_middleAt o U).1
+theorem mOf_decls (o : Opts) (U : Lc.Unit) : (mOf o U).decls = U.decls := (unit_select_middleAt o U).2.1
 
 theorem mem_uDefined {m : Mx.Unit} {y : Lc.Global} (hy : y ∈ m.globals) {items : Array LeanCFrontend.Ast.DataItem}
     (hi : y.init = some items) : (y, items, globalKind y items) ∈ uDefined m := by
@@ -911,10 +917,11 @@ theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} 
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.mp hf
   obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
   have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
-  have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by rw [← hname]; exact hi
+  have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
+    rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
   have hext := refOf_internal.mp hi'
-  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (middleFunc fn))).name.name⟩ := by
-    rw [(funcA_lin fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
+    rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
   rw [← hsym]
   exact List.ne_nil_of_mem (a := (i, fd, bd)) (List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩)
 
@@ -927,15 +934,16 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     obtain ⟨fn, hfn, rfl⟩ := List.mem_map.mp hf
     obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
     have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
-    have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by rw [← hname]; exact hi
+    have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
+      rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
     have hext := refOf_internal.mp hi'
-    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (middleFunc fn))).name.name⟩ := by
-      rw [(funcA_lin fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
+      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
     refine ⟨hsym ▸ mem_syms hP (func_unitSyms hfd (by simp [hb])), .inl ⟨(i, fd, bd), ?_, rfl⟩⟩
     rw [← hsym]
     exact List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩
   · obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-    rcases global_of_mem hA.lowU hy1 with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
+    rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy1) with ⟨g, hg, hk, hgy⟩ | ⟨d, -, hd⟩
     rotate_left
     · rw [hd] at hi; cases hi
     obtain ⟨hn, -, -, hst⟩ := global_ok hgy
@@ -969,7 +977,7 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨y, hy, hgy⟩ := mem_of_global hA.lowU hg (kept_of_def hst)
     obtain ⟨hyn, -, -, hyi⟩ := global_ok hgy
     obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.mp (hyi.mpr hst)
-    refine ⟨i, o, P, U, obj, b, hA, .inr ⟨_, mem_uDefined (m := mOf o U) hy hitems, ?_, ?_⟩⟩
+    refine ⟨i, o, P, U, obj, b, hA, .inr ⟨_, mem_uDefined (m := mOf o U) (by rw [mOf_globals]; exact hy) hitems, ?_, ?_⟩⟩
     · show y.name.internal = false; rw [hyn]; exact refOf_internal.mpr hext
     · show sn = y.name.name; rw [hyn]; exact hsn.symm
   · obtain ⟨⟨i, f, bd⟩, hx⟩ := List.exists_mem_of_ne_nil _ hd
@@ -979,10 +987,10 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    refine ⟨i, o, P, U, obj, b, hA, .inl ⟨prepareFunc (Select.selFunc (rulesFor o) (middleFunc fn)), ?_, ?_, ?_⟩⟩
+    refine ⟨i, o, P, U, obj, b, hA, .inl ⟨prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)), ?_, ?_, ?_⟩⟩
     · rw [mOf_funcs]; exact List.mem_map_of_mem hfn
-    · rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
-    · rw [(funcA_lin fn).1, hname]; exact hsn.symm
+    · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
+    · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact hsn.symm
 
 theorem mem_definedFuns {n : String} :
     n ∈ definedFuns units ↔ ∃ s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
@@ -1029,7 +1037,7 @@ theorem Setting.ref_label (hS : Setting units lcs objs bases) {i o P U obj b}
   rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy, rfl⟩) | ⟨d, hd, rfl⟩
   · exact .inl (symLabel_func_uLabels hf)
   · cases hint : y.name.internal
-    · rcases global_of_mem hA.lowU hy with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
+    · rcases global_of_mem hA.lowU (mOf_globals o U ▸ hy) with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
       rotate_left
       · rw [hd] at hint; cases hint
       have hn := (global_ok hgy).1
@@ -1044,7 +1052,7 @@ theorem Setting.ref_label (hS : Setting units lcs objs bases) {i o P U obj b}
       rw [hn] at this
       exact .inl this
   · have hint := declExt_of hS.lower hS.wf i (mOf o U) d hA.ms_get hd
-    obtain ⟨f0, hf0, -, hused, -, hn⟩ := decl_of_mem hA.lowU hd
+    obtain ⟨f0, hf0, -, hused, -, hn⟩ := decl_of_mem hA.lowU (mOf_decls o U ▸ hd)
     have hext := refOf_internal.mp (hn ▸ hint)
     refine .inr ⟨hint, ?_⟩
     have hsym : C.symOf i f0.symbol f0.linkage = ⟨none, d.name.name⟩ := by
@@ -1074,7 +1082,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     refLabel o (mOf o U) s ∈ uLabels o (mOf o U) place ∨ (⟨none, refLabel o (mOf o U) s⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-  rcases mglobal_src (opt := rulesFor o) hA.lowU hy1 hyi with ⟨g0, hg0, hk, hgy, hst, hit⟩ | ⟨d, -, -, hit⟩
+  rcases mglobal_src (opt := rulesFor o) (oa := o) hA.lowU hy1 hyi with ⟨g0, hg0, hk, hgy, hst, hit⟩ | ⟨d, -, -, hit⟩
   rotate_left
   · rw [hit, Array.toList_map] at hs
     obtain ⟨v, -, hv⟩ := List.mem_map.1 hs
@@ -1116,7 +1124,6 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     cases hP'
     refine .inl ?_
     have hri := DataImageProof.refInternal_lit (opt := rulesFor o) (o := o) hA.low hd
-    rw [middleAt_totality] at hri
     rw [hjx.2] at hri
     have hlab : refLabel o (mOf o U) s =
         symLabel o (Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2).name := by
@@ -1126,8 +1133,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     obtain ⟨items, hyi⟩ := Option.isSome_iff_exists.1
       (Proof.Lower.strGlobal_init LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2)
     have hy : Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2 ∈ (mOf o U).globals := by
-      show _ ∈ (selectWith (rulesFor o) (middle U)).globals
-      rw [(select_linearise U).1, hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨_, hd, rfl⟩)
+      rw [mOf_globals, hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨_, hd, rfl⟩)
     exact defIn_uLabels (.inr ⟨_, hy, items, hyi, rfl⟩)
   | some l =>
   simp only [hdl] at hblk
@@ -1138,7 +1144,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     · cases hblk
   have hri : refInternal (mOf o U) s = (l != .external) := by
     have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
-    rw [middleAt_totality] at h; exact h
+    exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
   · subst hext
@@ -1151,7 +1157,6 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
     have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) hP hA.low hwf hext hsl'
-    rw [middleAt_totality] at h
     exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
@@ -1275,7 +1280,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
   | none =>
     have hP := hS.ps_get hA.unit
     cases hint : g.name.internal
-    · rcases global_of_mem hA.lowU hg with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
+    · rcases global_of_mem hA.lowU (mOf_globals o U ▸ hg) with ⟨g0, hg0, hk, hgy⟩ | ⟨d, -, hd⟩
       rotate_left
       · rw [hd] at hgi; cases hgi
       obtain ⟨hn, -, -, hst⟩ := global_ok hgy
@@ -1318,7 +1323,7 @@ theorem Setting.writable_ok (hS : Setting units lcs objs bases) {c : Link.Compon
         obtain ⟨hn1, -, -, hi1⟩ := global_ok hgy1
         obtain ⟨items1, hitems1⟩ := Option.isSome_iff_exists.mp (hi1.mpr hst1)
         have hro1 : y1.readOnly = false := by rw [global_readOnly hgy1, hc1]; rfl
-        have hyd := mem_uDefined (m := mOf o1 U1) hy1 hitems1
+        have hyd := mem_uDefined (m := mOf o1 U1) (by rw [mOf_globals]; exact hy1) hitems1
         obtain ⟨p, hp, hk, hl⟩ := comp_global_piece hA1.emit hA1.len hyd
         refine ⟨_, mem_placedComps hA1.hobj hA1.base, p, hp, hk ▸ globalKind_writable hro1, ?_⟩
         have e : symLabel o1 y1.name = g.name.name := by
@@ -1434,13 +1439,13 @@ theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    have hm : prepareFunc (Select.selFunc (rulesFor o) (middleFunc fn)) ∈ (mOf o U).funcs := by
+    have hm : prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
-    have hi : (prepareFunc (Select.selFunc (rulesFor o) (middleFunc fn))).name.internal = false := by
-      rw [(funcA_lin fn).1, hname]; exact refOf_internal.mpr hext
+    have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
+      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
     obtain ⟨d, hd, hdf, hdn⟩ := comp_def_func' (b := b) hA.emit hm hi
     refine ⟨_, mem_placedComps hA.hobj hA.base, d, hd, hdf, ?_⟩
-    rw [hdn, (funcA_lin fn).1, hname]; simp only [Lower.refOf]; exact hsn
+    rw [hdn, (funcA_post (opt := rulesFor o) o U fn).1, hname]; simp only [Lower.refOf]; exact hsn
 
 /-- **The compiled units satisfy what the link asks of our components.** -/
 theorem Setting.oursOk (hS : Setting units lcs objs bases) :
@@ -1520,8 +1525,10 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
 /-- **The compiled objects link**: units compiled under tags satisfying `Opts.TagOk`, distinct, that link as C units (`C.Linked.WF`), compile
 to objects that link with any foreign components fit for the
 units (`ForeignFor`), at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
-section, every two pieces `Apart`, each ending at most at `2 ^ 47`). As all of totality, proved only
-for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved for any
+schedule whose passes meet the contract: the units' compiling gives the
+checks after the passes (full totality, whose first conjunct must
+establish that, also takes x86-64's `Opt.X64Keeps`: docs/design/OPT.md,
 section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
     (hc : units.mapM (fun u => compileObj u.1 u.2) = .ok objs) (htag : ∀ u ∈ units, u.1.TagOk)
@@ -1594,8 +1601,10 @@ with distinct tags satisfying `Opts.TagOk`, that link as C units, compile to obj
 that link with any foreign components fit for them (`ForeignFor`), at
 any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
 section, every two pieces `Apart`, each ending at most at `2 ^ 47`).
-Proved only for a schedule where `middleAt_eq` holds (issue #770,
-docs/design/OPT.md, section 2.4). -/
+Proved for any schedule whose passes meet the contract, from the first
+conjunct as a premise (`Main.total_intake` establishes it for the
+intake using x86-64's `Opt.X64Keeps` too: docs/design/OPT.md, section
+2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}
     (h : ∀ (o : Opts) (p : Ast.Program), o.TagOk → Accepted p → ∃ obj, compileObj o p = .ok obj) :
     TotalStatement compileObj Accepted := by

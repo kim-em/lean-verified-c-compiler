@@ -604,8 +604,25 @@ through the same steps as a generated program, with these differences:
 
 The summary records, per corpus, how many candidates there were and how
 many are in the slice, and lists every selected file with its path,
-sha256 and origin (c-testsuite's `.otags`: the upstream project,
-revision and file each case came from, as `tests/MANIFEST` requires).
+sha256, origin (c-testsuite's `.otags`: the upstream project,
+revision and file each case came from), class and exit statuses (`statuses`), as `tests/MANIFEST` requires.
+`statuses` holds the step statuses kept in the case's redacted result. Under `ref` is the run of the
+reference's program; under `cut` the run of the compiler under test's
+object linked by gcc; and under `cut_delivered` the run of the program the
+compiler under test linked itself. Under `cut_compile` is the compiler under
+test's compile (`-c`), when it exits nonzero or no file exists at its
+output path; under `cut_link` gcc's link of that object, when it fails; and
+under `cut_deliver` the status of the compiler under test's invocation that
+builds the program from the source itself (its compile, its link and, for
+lean-cc, its linked-image check when it gets that far), when it exits
+nonzero or no file exists at its output path (only when it exits 0 and
+a file exists there is that file run; one that cannot be started is
+recorded under `cut_delivered` as `"launch-error"`). A status is present only when the case's
+result keeps it: a compile-only file, which is not run, has none, and a case classed before a step, or as `reference-rejects`
+(whose result drops the compile's), has none for it. A status is the
+process's exit status, `-N` for its
+death by signal N, `"timeout"`, or `"launch-error"` when it could not be
+started.
 Nothing exported quotes a corpus file: the summary, a failing case's
 `meta.json` and the log record the file by path and checksum, its class,
 the reason without the diagnostics or output it quoted, and the exit
@@ -903,6 +920,12 @@ pointer arguments, in registers and on the stack) and function pointers
 ## Self-tests
 
 Until `lean-cc` compiles C, the harnesses have to be shown able to fail.
+Each quick mode ends with a completion trailer, `difftest: N results`
+(`abi: N results`), N the number of its PASS, FAIL and SKIP lines;
+`tests/run.sh` fails a harness whose last line is not that trailer, so
+one that stopped early, or returned 0 having run nothing, is not a pass
+(#649; its other sub-harnesses, the mutation-check, tracker, link-image
+and bench tests, end the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
 - the unit tests of `harness_test.py`, each a regression for a way the
@@ -989,7 +1012,10 @@ by `tests/run.sh`) check:
   configuration is recognised and skips it);
 - the corpus mode, on a local corpus (in-slice programs, one checked
   against an expected output, a compile-only file, an out-of-slice file
-  skipped; a fault detected; a wrong expected output `invalid`; a program
+  skipped; each selected file's exit statuses in the summary, a failing
+  one's equal to its case's; the PASS line of a corpus counting the
+  classes, never claiming agreement for a compile-only file; a fault
+  detected; a wrong expected output `invalid`; a program
   that does not link `invalid`; a program reading an uninitialised local
   `uninit-dependent`), with a slice checker that passes its probes and
   then crashes (every case `slice-check-error`, the run fails; likewise

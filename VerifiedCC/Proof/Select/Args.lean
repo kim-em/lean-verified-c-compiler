@@ -22,10 +22,10 @@ namespace VerifiedCC.Backend.X64.Select
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx
 
 /-- Argument registers holding flat values, at their types' widths and
-of their types' classes (INTEGER only: `funcFltFree`). -/
+of their types' classes (INTEGER or SSE). -/
 def ArgsHold (ρ : Regs) : List Mx.Arg → List FVal → Prop
   | [], [] => True
-  | r :: rs, v :: vs => r.w = width v.1 ∧ (r.flt = v.1.isFlt ∧ v.1.isFlt = false) ∧ low (width v.1) (ρ r.reg) = toW v.2 ∧
+  | r :: rs, v :: vs => r.w = width v.1 ∧ r.flt = v.1.isFlt ∧ low (width v.1) (ρ r.reg) = toW v.2 ∧
       ArgsHold ρ rs vs
   | _, _ => False
 
@@ -44,23 +44,26 @@ their types'. -/
 theorem ArgsHold.classes {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHold ρ rs vs →
     rs.map (fun a => (a.w.n, a.flt)) = vs.map (fun v => ((width v.1).n, v.1.isFlt))
   | [], [], _ => rfl
-  | _ :: _, _ :: _, ⟨h1, ⟨hfl, _⟩, _, h3⟩ => by
+  | _ :: _, _ :: _, ⟨h1, hfl, _, h3⟩ => by
       simp only [List.map_cons, h1, hfl, ArgsHold.classes h3]
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
-theorem abi_eq {t : Sty} (hf : t.isFlt = false) (y : BitVec 64) (x : BitVec t.width)
-    (h : low (width t) y = toW x) : (C.AbiVal.mk (width t).n (low (width t) y)) = Cfg.FVal.abi ⟨t, x⟩ := by
+/-- A register holding a flat value in its low bits, read at the value's
+type's width and class (`Mx.abiOf`), is the value's ABI value. -/
+theorem abi_eq {t : Sty} (y : BitVec 64) (x : BitVec t.width)
+    (h : low (width t) y = toW x) : abiOf t.isFlt (width t) (low (width t) y) = Cfg.FVal.abi ⟨t, x⟩ := by
+  rw [h]
   cases t with
-  | flt => cases hf
-  | _ => simp only [Cfg.FVal.abi, h] <;> rfl
+  | flt f => cases f <;> rfl
+  | _ => rfl
 
 theorem abiArgs_eq {ρ : Regs} : ∀ {rs : List Mx.Arg} {vs : List FVal}, ArgsHold ρ rs vs →
     abiArgs ρ rs = vs.map Cfg.FVal.abi
   | [], [], _ => rfl
-  | ⟨w, sg, reg, fl⟩ :: rs, ⟨t, x⟩ :: vs, ⟨h1, ⟨hfl, h0⟩, h2, h3⟩ => by
+  | ⟨w, sg, reg, fl⟩ :: rs, ⟨t, x⟩ :: vs, ⟨h1, hfl, h2, h3⟩ => by
       simp only at h1 hfl; subst h1 hfl
-      simp only [abiArgs, List.map_cons, abiOf, h0, Bool.false_eq_true, ↓reduceIte] at abiArgs_eq ⊢
-      rw [abi_eq h0 _ _ h2]
+      simp only [abiArgs, List.map_cons] at abiArgs_eq ⊢
+      rw [abi_eq _ _ h2]
       exact congrArg _ (abiArgs_eq h3)
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
@@ -71,16 +74,15 @@ variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {m : FMem} {S :
 
 theorem selArgs_ok {fa : Cfg.FAct} :
     ∀ (es : List AExpr) {a : Act} (k : Nat) {vs : List FVal}, ActOn S fa a →
-      (∀ p ∈ es.flatMap (·.2.temps), p ∈ S) → es.all aexprFltFree = true → fa.evalList FL es = some vs →
+      (∀ p ∈ es.flatMap (·.2.temps), p ∈ S) → fa.evalList FL es = some vs →
       ∃ ρ', execs P FL R a m (selArgs (ET opt) es k).1 = .ok (ρ', m) ∧
         Frame k (selArgs (ET opt) es k).2.2 a.regs ρ' ∧
         k ≤ (selArgs (ET opt) es k).2.2 ∧ ArgsHold ρ' (selArgs (ET opt) es k).2.1 vs ∧
         ∀ r ∈ (selArgs (ET opt) es k).2.1, ResOK (selArgs (ET opt) es k).2.2 (.reg r.reg)
-  | [], a, k, vs, _, _, _, hv => by
+  | [], a, k, vs, _, _, hv => by
       simp only [Cfg.FAct.evalList, Expr.fevalList, Option.some.injEq] at hv; subst hv
       exact ⟨a.regs, rfl, .refl _ _ _, Nat.le_refl _, trivial, by simp [selArgs]⟩
-  | ⟨t, e⟩ :: es, a, k, vs, h, hS, hF, hv => by
-      simp only [List.all_cons, aexprFltFree, Bool.and_eq_true, Bool.not_eq_true'] at hF
+  | ⟨t, e⟩ :: es, a, k, vs, h, hS, hv => by
       simp only [Cfg.FAct.evalList, Expr.fevalList, Option.bind_eq_bind, Option.bind_eq_some_iff,
         Option.pure_def, Option.some.injEq] at hv
       obtain ⟨v, hv, vs', hvs, rfl⟩ := hv
@@ -93,12 +95,12 @@ theorem selArgs_ok {fa : Cfg.FAct} :
       simp only [toRegT, ht] at ha
       obtain ⟨ρ₁, he₁, hval, hf₁, hr₁, hk₁⟩ := ha
       obtain ⟨ρ₂, he₂, hf₂, hk₂, hh₂, hr₂⟩ :=
-        selArgs_ok es (a := { a with regs := ρ₁ }) k₁ (h.withRegs (h.regs.frame hf₁)) h2 hF.2 hvs
+        selArgs_ok es (a := { a with regs := ρ₁ }) k₁ (h.withRegs (h.regs.frame hf₁)) h2 hvs
       obtain ⟨⟨is, rs, k₂⟩, hs⟩ : ∃ x, selArgs (ET opt) es k₁ = x := ⟨_, rfl⟩
       rw [hs] at he₂ hf₂ hk₂ hh₂ hr₂
       simp only at he₁ hval hf₁ hr₁ hk₁ he₂ hf₂ hk₂ hh₂ hr₂
       simp only [selArgs, ht, hs]
-      refine ⟨ρ₂, by rw [execs_append he₁]; exact he₂, hf₁.trans hf₂ hk₁ hk₂, by omega, ⟨rfl, ⟨rfl, hF.1.1⟩, ?_, hh₂⟩, ?_⟩
+      refine ⟨ρ₂, by rw [execs_append he₁]; exact he₂, hf₁.trans hf₂ hk₁ hk₂, by omega, ⟨rfl, rfl, ?_, hh₂⟩, ?_⟩
       · have := hr₁.stable hf₂
         simp only [opVal] at this hval
         rw [this]; exact hval
