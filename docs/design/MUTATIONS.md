@@ -4277,7 +4277,7 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
 `C/SemTestsMultidim.lean`. The intake admits arrays of arrays of
-scalars since aggregates PR C (*Arrays of arrays and pointers to arrays
+the integer and pointer types of the slice since aggregates PR C (*Arrays of arrays and pointers to arrays
 in the intake*, below), and still refuses an automatic initialiser
 through one, the object's own or a member's (`Slice.rowsOnPath`).
 
@@ -4309,7 +4309,7 @@ three `vp-align-*` mutants of `Slice.checkBackCast` now mutate its
 | `mdc-object-count` | Frontend/Slice | object?: an array of arrays counts its outer elements only | MultidimTests `object_multidim` | |
 | `mdc-object-depth` | Frontend/Slice | object?: only one-dimensional arrays are objects | MultidimTests `object_multidim` | |
 | `mdc-decay-any` | Frontend/Slice | checkConv: an array decays to a pointer to any slice type | MultidimTests `decay_row` | |
-| `mdc-align-size` | Frontend/Slice | Ty.align: an array's alignment is its size in element alignments | MultidimTests `backcast_array_align` | |
+| `mdc-align-size` | Frontend/Slice | Ty.align: an array's alignment is its element alignment times its length, at each level | MultidimTests `backcast_array_align` | |
 | `mdc-ptr-target` | Frontend/Slice | CType.slice?: a pointer's target is a slice type only, not an array | MultidimTests `ptr_to_array_types` | |
 
 ## Small constructs, C semantics

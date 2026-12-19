@@ -15,9 +15,12 @@ their scalar elements), the pointee types `Slice.QualType.elem?` admits
 (`Slice.checkConv`), the alignment `Slice.checkBackCast` compares
 (`Slice.Ty.align`), and what stays outside (arrays of arrays of
 structures, pointers to arrays of unknown length or of structures,
-automatic initialisers of an array of arrays, `Slice.rowsOnPath`). Each
-theorem is the named test of a mutation of `scripts/mutation_check.py`
-(docs/design/MUTATIONS.md). This module imports no proof, so that a
+automatic initialisers of an array of arrays, `Slice.rowsOnPath`). The
+four type-level theorems (`object_multidim`, `ptr_to_array_types`,
+`decay_row`, `backcast_array_align`) are the named tests of mutations of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md); the two
+program-level ones (`multidim_programs`, `multidim_outside`) are
+regressions. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
 namespace VerifiedCC.MultidimTests
@@ -141,10 +144,20 @@ theorem multidim_programs : True := by
   run_tac expectEq (rejections "int c[2][2][2]; int f(void) { int (*p)[2][2] = c; return p[1][1][0] + **c[1]; }") []
   run_tac expectEq (rejections "int f(void) { int a[3][2]; int i; for (i = 0; i < 3; i++) { a[i][0] = i; a[i][1] = -i; }
     return a[2][0] + *a[1]; }") []
-  run_tac expectEq (rejections "int g(int m[][2]) { return m[1][1]; } int a[2][2]; int f(void) { return g(a) + g(a + 1); }") []
+  run_tac expectEq (rejections "int g(int m[][2]) { return m[1][1]; } int a[3][2]; int f(void) { return g(a) + g(a + 1); }") []
   run_tac expectEq (rejections "long d(int (*p)[3], int (*q)[3]) { return (q - p) + (p < q) + (p == q); }
     int (*next(int (*p)[3]))[3] { return p + 1; }") []
   run_tac expectEq (rejections "long s(int (*p)[3]) { return sizeof *p + p[1][0]; }") []
+  run_tac expectEq (rejections "int (*next(int (*p)[3]))[3];
+    int a[3][3]; int f(void) { int (*r)[3] = next(a); return r[0][1] + (*next(r))[2]; }
+    int (*next(int (*p)[3]))[3] { return p + 1; }") []
+  run_tac expectEq (rejections "static char s[2][3] = {\"ab\", \"cd\"}; int f(void) { return s[1][0] + s[1][2]; }") []
+  run_tac expectEq (rejections "struct Leaf { int v; }; struct S { struct Leaf m[2][3]; int n; };
+    struct S g = {.n = 3}; int f(void) { return g.n; }") []
+  run_tac expectEq (rejections "struct Leaf { int v; }; struct S { struct Leaf m[2][3]; int n; };
+    int f(void) { struct S s = {.n = 3}; return s.n; }") ["slice.init"]
+  run_tac expectEq (rejections "struct S { int m[2][3]; }; struct T { struct S s; int x; };
+    int f(void) { struct T t = {.x = 1}; return t.x; }") []
   run_tac expectEq (rejections "int a[2][3]; void *f(void) { int (*p)[2][3] = &a; return p; }") []
   run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
   trivial
@@ -154,12 +167,13 @@ a pointer to an array of structures or of unknown length, and an
 automatic array of arrays with an initialiser (`Slice.rowsOnPath`,
 `slice.init`), also a string literal's row. -/
 theorem multidim_outside : True := by
-  run_tac expectEq ((rejections "struct S { int x; }; struct S a[2][2]; int f(void) { return a[0][0].x; }").contains "slice.type") true
-  run_tac expectEq ((rejections "struct S { int x; }; int f(struct S (*p)[2]) { return p[0][1].x; }").contains "slice.type") true
-  run_tac expectEq ((rejections "int f(int (*p)[]) { return (*p)[0]; }").contains "slice.type") true
+  run_tac expectEq (rejections "struct S { int x; }; struct S a[2][2];") ["slice.type"]
+  -- The parameter's and the function type's refusals.
+  run_tac expectEq (rejections "struct S { int x; }; int f(struct S (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  run_tac expectEq (rejections "int f(int (*p)[]) { return 0; }") ["slice.type", "slice.type"]
   run_tac expectEq ((rejections "int f(void) { int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }").contains "slice.init") true
   run_tac expectEq ((rejections "int f(void) { char a[2][3] = {\"ab\", \"cd\"}; return a[1][0]; }").contains "slice.init") true
-  run_tac expectEq ((rejections "int f(volatile int (*p)[2]) { return (*p)[1]; }").contains "slice.type") true
+  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
   trivial
 
 end VerifiedCC.MultidimTests

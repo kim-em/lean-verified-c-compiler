@@ -21219,7 +21219,7 @@ MUTATIONS += [
          hunks=[("if QualType.elem? e == some e' then ok else", "if true then ok else")],
          test=(MULTIDIM_TESTS, "decay_row")),
     dict(id="mdc-align-size",
-         what="Slice.Ty.align: an array's alignment is its element's size, not its element's alignment, so (state_t *)buf, a pointer to unsigned char [4][4] from unsigned char *, is refused",
+         what="Slice.Ty.align: an array's alignment is its element alignment times its length, at each level, so (state_t *)buf, a pointer to unsigned char [4][4] from unsigned char *, is refused",
          file=SLICE,
          hunks=[("  | .arr t _ => t.align\n", "  | .arr t n => n * t.align\n")],
          test=(MULTIDIM_TESTS, "backcast_array_align")),

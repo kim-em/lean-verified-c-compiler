@@ -293,7 +293,7 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
                        "the slice", rules) == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
-                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
+                       "pointer other than 'void *', to a pointee the intake's alignment check takes as stricter, is "
                        "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
       == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
@@ -436,7 +436,7 @@ check("classify_all: names with '$' are not types; a refusal naming its cause st
       and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
       and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
       and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
-              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
+              "pointer other than 'void *', to a pointee the intake's alignment check takes as stricter is outside the "
               "slice") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]

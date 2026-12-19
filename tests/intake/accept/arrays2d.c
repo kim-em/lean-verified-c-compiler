@@ -4,7 +4,8 @@
    and pointer elements, three dimensions); automatic ones without an
    initialiser, filled by loops; pointers to arrays as parameters and
    locals, `(*p)[i][j]`, a row's decay, row pointer arithmetic (++, +=,
-   -), a difference and comparisons of row pointers, conversions to and
+   - an integer), a difference, a relational and an equality comparison
+   of row pointers, conversions to and
    from `void *` and from `unsigned char *` (as tiny-AES-c's `(state_t
    *)buf`), `&a` and `sizeof`. Its output is fixed (arrays2d.stdout, exit
    0). */
@@ -26,7 +27,11 @@ static void put_long(long v) {
 
 static void line(long v) { put_long(v); putchar('\n'); }
 
-/* A parameter of pointer-to-array-of-arrays type, as tiny-AES-c's. */
+/* A parameter of pointer-to-array-of-arrays type, as tiny-AES-c's. Its
+   call views the flat buffer buf[16] as a state_t, which no declaration
+   there makes an array of that type: defined in the model, whose row
+   bounds and decays are the whole object's (docs/C-SEMANTICS.md,
+   c17-104), and compared with GCC's behaviour, not a C17 guarantee. */
 static void xor_state(state_t *s, const unsigned char *k) {
   unsigned char i, j;
   for (i = 0; i < 4; ++i)
@@ -84,9 +89,12 @@ int main(void) {
   line(sum_rows(r + 1, 1));
   line(e - r);
   line(r < e);
-  line(r[1] - r[0]);
+  line((r[1] + 3) - r[1]);
   r++;
   line((*r)[2]);
+  r = r - 1;
+  line(r == tab);
+  r += 1;
   r += -1;
   line(**r);
 
@@ -107,7 +115,8 @@ int main(void) {
   {
     long (*g)[3][4] = &grid;
     line((*g)[2][3]);
-    line((long)((char *)(g + 1) - (char *)g));
+    line((long)(((char *)g + sizeof *g) - (char *)g));
+    line((g + 1) - g);
   }
   return 0;
 }

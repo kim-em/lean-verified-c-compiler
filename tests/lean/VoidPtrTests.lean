@@ -427,8 +427,8 @@ theorem voidptr_outside : True := by
   -- through `unsigned char *` C17 6.3.2.3p7 defines, the refusal is
   -- conservative (#361); for a misaligned one the conversion back is
   -- undefined in C17 as in the model (C-SEMANTICS `c17-4`). The comparison is of
-  -- `Ty.size` (see `Slice.checkBackCast`; conservative: a structure counts
-  -- as 1, so `(int *)sp` is refused). Through `void *` it is in.
+  -- `Ty.align`, a scalar's size (see `Slice.checkBackCast`; conservative: a
+  -- structure counts as 1, so `(int *)sp` is refused). Through `void *` it is in.
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") ["slice.conv"]
   run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") ["slice.conv"]
   run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") ["slice.conv"]

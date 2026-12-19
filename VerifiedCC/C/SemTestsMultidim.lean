@@ -23,8 +23,11 @@ the frontend gives for indexing and `sizeof` (`frontend_index`), the
 paths of nested initialisers with designators (`frontend_init_paths`) and
 the sizes and bytes of static arrays of arrays (`frontend_static`). The
 driver's link check of such globals is in `tests/lean/DriverTests.lean`
-(`link_check_multidim`). The intake still refuses arrays of arrays
-(`Slice.QualType.object?`).
+(`link_check_multidim`). The intake admits arrays of arrays of the
+slice's integer and pointer types since aggregates PR C
+(`Slice.QualType.object?`, tests/lean/MultidimTests.lean), and still
+refuses an automatic initialisation step whose path meets one
+(`Slice.rowsOnPath`).
 -/
 
 namespace VerifiedCC.C.SemTestsMultidim
@@ -268,6 +271,55 @@ theorem row_decay_one_past_ub (r' : RExpr) (m' : Mem) :
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [matObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- The block of the foreign `static struct S { long tag; int data[]; } s;`
+of c17-153: 8 bytes, 8-aligned, its flexible member `data` empty, at
+offset 8. -/
+def flexObj : Mem := mem1 (blk0 8 8 (.object true) .unit none false)
+/-- `int [1]` and `int (*)[1]`. -/
+def row1 : QualType := .mk (.array intTy (.fixed 1)) {} none
+def row1PtrTy : QualType := .mk (.pointer row1) {} none
+/-- `*p` for `int (*p)[1] = row();`, a row designator, and its decay. -/
+def flexRowLv : Ast.Expr :=
+  .mk (.deref (.mk (.var (.local "p")) row1PtrTy .rvalue default) true) row1 .lvalue default
+def flexRowDecay : ExprNode := .conv .arrayDecay flexRowLv false false
+
+/-- **c17-153, pinned: the decay of `*p` through a pointer to an empty
+flexible array member has no step.** A foreign unit returns
+`(int (*)[1])(void *)&s.data`, offset 8 of `s`'s 8-byte block, and the
+compiled `int f(void) { int (*p)[1] = row(); return p != 0 && *p != 0; }`
+decays `*p` (C17 6.3.2.1p3). C17 defines that decay (6.7.2.1p18: the
+empty member behaves as one element, and only an access to it, or a
+pointer past it, is undefined), but `decayExtent` asks the row's 4 bytes,
+which the block does not have there, so the source is undefined: less
+defined than C17 (docs/C-SEMANTICS.md, c17-153, the fix tracked in its
+issue). When the fix lands, this test is to be inverted. -/
+theorem flex_row_decay_stuck (r' : RExpr) (m' : Mem) :
+    ¬ Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj r' m' := by
+  intro h
+  cases h with
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | arrayDecay hext hr =>
+    have : decayExtent ctxA.L ctxA.act flexObj flexRowLv = (4, 4) := rfl
+    rw [this] at hext; cases hext
+    cases hr with
+    | blk hb _ _ hle => simp [flexObj, mem1] at hb; subst hb; exact absurd hle (by decide)
+
+/-- **A decay commits nothing (c17-108)**: whatever its operand, a decay's
+step gives back the designator's pointer, an unresolved ambiguous one
+included (`*row()` for a foreign `int (*row(void))[2]` returning `&b`
+where `a` ends at `b`), and leaves the memory as it was, so two such
+decays leave two fresh ambiguities, which `Mem.SameObj.ambLink` relates
+(SemTestsPtrBytes `sameObj_distinct_amb`: `p < q` is defined, as in C17
+6.5.8p5). -/
+theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p : Ptr} {fp : Footprint}
+    {m m' : Mem} {r : RExpr} (h : Red ctxA (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m r m') :
+    r = .val (.ptr p) fp ∧ m' = m := by
+  cases h with
+  | arrayDecay => exact ⟨rfl, rfl⟩
+  | defer hs => cases hs
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
 
 /-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
 evaluates neither operator, and `a + 2` is the one-past pointer of

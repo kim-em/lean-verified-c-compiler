@@ -590,7 +590,7 @@ alone = true
 
 [[rule]]
 code = "slice.conv"
-match = "to a pointee the intake's size check takes as larger"
+match = "to a pointee the intake's alignment check takes as stricter"
 unblocker = "bounds"
 alone = true
 

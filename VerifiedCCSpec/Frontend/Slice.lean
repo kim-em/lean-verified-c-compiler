@@ -52,7 +52,9 @@ docs/design/SLICES.md).
   type or `void`; they may be variadic, but a variadic function is only
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
-  pointer to `volatile void`, no arrays of arrays of structures or unions and no pointers to arrays of them, no
+  pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
+  (a structure or union member of such a type is carried by its enclosing
+  aggregate, as any member is), no
   structure or union parameters or results, no enums, floating types or
   function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
@@ -306,8 +308,8 @@ def Ty.size : Ty → Nat
 scalar's is its size (`Ty.size`; the frontend's `intLayout` gives every
 integer type of the slice its size as its alignment, and a pointer is 8
 bytes aligned to 8); a structure or union, and `void`, count as 1 (as
-their placeholder sizes); an array's is its element's (C17 6.2.5p20;
-System V AMD64 ABI §3.1.2: an array uses the alignment of its
+their placeholder sizes); an array's is its element's (C17 6.5.3.4p3:
+`_Alignof` of an array type is its element type's; System V AMD64 ABI §3.1.2: an array uses the alignment of its
 elements), not its size. -/
 def Ty.align : Ty → Nat
   | .arr t _ => t.align
@@ -466,9 +468,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, const or not, not volatile)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -479,9 +481,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types and to structures and unions, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of a fixed, positive length of slice types, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be
@@ -1372,7 +1374,7 @@ defined forms too; subobject provenance (ledger decision 52) widens it.
 
 Also (#221, Codex round 17; decision 72): a conversion from a pointer
 to an object type other than `void` to a pointer to an integer or
-pointer type of a stricter alignment (`Ty.align`: a scalar's size; a
+pointer type, or to an array of them (`Ty.arr`), of a stricter alignment (`Ty.align`: a scalar's size; a
 structure or union, or `void`, counts as 1, so a structure or union
 destination is never stricter, and a structure or union source ties
 with any one-byte destination: `(char *)sp` and `(_Bool *)sp` are in;
@@ -1399,7 +1401,7 @@ def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Re
     | some (.ptr t), some (.ptr d) =>
       if t != .void && t.align < d.align then
         reject "slice.conv" loc
-          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
+          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's alignment check takes as stricter, is outside the slice (see Slice.checkBackCast; convert through 'void *' where the address is aligned for it)"
       else ok
     | _, _ => ok
   | _, _ => ok
