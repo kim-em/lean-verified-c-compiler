@@ -304,7 +304,10 @@ metadata that premise does not cover.
     makes no access before its push at `%rsp - 8`, so the push is the
     access that reaches the guard; a `call` through memory could fault on
     its operand first and is excluded. Proved: every code
-    section `emit` produces is `StackProbed`.
+    section `emit` produces from an assignment that keeps values out of
+    `%rsp` is `StackProbed` (with a value homed in `%rsp`, `emit`
+    succeeds and emits a `mov rsp, …`), and so every code section
+    `compileObj` produces, whose assignment is `place`'s.
   - *The guarantee, trusted:* `StackFrontier`, over the target semantics,
     for a placed and runnable image with the stack premises
     (`Open.Boundary.guard` and the modelled stack `[stackLo, top)`, with
@@ -427,93 +430,59 @@ metadata that premise does not cover.
   bit itself); and the thread's observed status (`ARCH_SHSTK_STATUS`). A
   marked binary can run unenforced, and an unmarked one can enable the
   feature.
-- **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12). Today's `Red.objectSize`
-  answers "unknown" for modes 0 and 1, so the capacity comparisons see
-  the unknown-size sentinel and pass; arithmetic guards that do not use
-  the size, such as `__fread_chk`'s overflow check of `size * nmemb`,
-  still abort; the level-2 format checks (the flag of
-  `__printf_chk` and its family: `%n` in a writable format) do not depend
-  on sizes. A known-size rule is a TRUSTED change of the C semantics
-  (F0). Activation (Q9) changes which header code is selected, so it is a
-  documented driver setting replayed with the unit. The existing
-  `Contract.chk` overapproximates the checking functions: where the check
-  may fire it allows a late abort after work (`ChkLate`), even on a call
-  C17 defines, such as a `strcpy` whose source and terminator fit. That
-  contract is not the contract of an ISO C call. So F2b replaces it, for
-  every admitted checking function, by its exact abort condition
-  (TRUSTED), and proves that an admitted call C17 defines aborts only in
-  the listed cases. The list is F2a's inventory, per admitted wrapper
-  (wide-character and unlocked forms included where admitted), of the
-  calls C17 defines that glibc's check aborts. Examples:
-  `snprintf(buf, 8, "")` with a four-byte `buf` (defined, C17
-  7.21.6.5p2; `__snprintf_chk` with the known size aborts) and its
-  `vsnprintf` counterpart (7.21.6.12p2); `fread(buf, 1, 8, stream)` into
-  a two-byte `buf` from a stream holding one byte (defined, 7.21.8.1p2–3;
-  `__fread_chk` aborts on the requested size); and `%n` through a format
-  glibc judges writable, at level 2 (7.21.6.1p8). Each is less defined
-  than C17, so decision 72 applies: Q12 asks Kim to rule them once F2a
-  has listed them, and none is admitted before the ruling. The `%n`
-  decision needs an input the shared view does not have: whether the
-  format lies in a mapping glibc judges read-only (a `const` object may
-  be in read-only storage, C17 6.7.3p6, but the qualifier does not say
-  it is), and glibc's own classification is not the image's permissions:
-  it asks the loader (`_dl_readonly_area`), may fall back to
-  `/proc/self/maps`, and treats a failure to inspect differently from a
-  writable mapping. So F2b does not derive the verdict from
-  `Image.perms`; it restricts the admitted domain: a `%n` through a
-  string-literal format (in our `.rodata`) is admitted under the stated
-  run-time premise that glibc classifies that read-only segment as
-  read-only; any other format containing `%n` at level 2 gets a contract
-  that allows the abort (every outcome glibc's inspection can give), a
-  case less defined than C17 7.21.6.1p8 and so on Q12's list. The
-  writable-format fixture of F3 is in that second domain.
-  The exact contracts are glibc's, so the provider is part of the claim:
-  a foreign definition of a `__*_chk` name from another library could
-  check differently, and the loader model admits any definition of a
-  foreign name (docs/TRUST.md). F2b makes the resolved provider (the
-  pinned glibc's `libc.so.6`) an explicit premise of each verdict that
-  uses those contracts, checked on the paths that can check it (the
-  linked image's needed libraries and the resolved symbol's object) and
-  stated as a run-time premise otherwise. The authoritative F3 job runs
-  on the build hosts, whose glibc is the registered one; the hosted
-  Ubuntu CI (glibc 2.39) reports its fortify results as drift
-  observations, not as evidence for the contracts.
+- **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12, Q13; a sketch, section 5).
+  The design facts so far:
+  - today's `Red.objectSize` answers "unknown" for modes 0 and 1, so
+    the capacity comparisons pass; arithmetic guards that do not use
+    the size (`__fread_chk`'s overflow check of `size * nmemb`) and
+    the level-2 format checks (`%n` in a writable format) do not
+    depend on it. A known-size rule is a TRUSTED change of the C
+    semantics;
+  - the existing `Contract.chk` overapproximates the checking
+    functions (a late abort after work, `ChkLate`, even on a call C17
+    defines), so it is not the contract of an ISO C call; exact
+    contracts are TRUSTED, and their provider (the pinned glibc's
+    `libc.so.6`) is a premise of each verdict that uses them;
+  - glibc's checks abort some calls C17 defines (`snprintf(buf, 8, "")`
+    into a four-byte `buf`, C17 7.21.6.5p2; `fread` with a request
+    larger than the known size from a stream holding less,
+    7.21.8.1p2–3; `%n` through a format glibc judges writable, at level
+    2, 7.21.6.1p8): each is less defined than C17, so decision 72
+    applies (Q12), and none is admitted before the ruling;
+  - the `%n` verdict depends on glibc's own classification of the
+    format's mapping (it asks the loader, `_dl_readonly_area`, and may
+    fall back to `/proc/self/maps`), not on `Image.perms`, so the
+    admitted domain is restricted: a `%n` through a string-literal
+    format in our `.rodata`, under the run-time premise that glibc
+    classifies it read-only; any other `%n` format at level 2 gets a
+    contract that allows the abort, a case on Q12's list;
+  - the main theorems cover only programs with `C.Linked.WF`, whose
+    `noInlineOnly` excludes live inline-only bodies, and the inline
+    resolution model asks a used inline-only body's external definition
+    to be in the C units, which a glibc wrapper's (`fread`'s) is not
+    (C17 6.7.4p7). Admitting the wrappers therefore needs a trusted
+    source-side change first (F2c's first slice), which waits for Kim
+    if it changes `Correctness.lean`'s text.
 - **Line tables.** Trusted: the object model passes over `.loc` items, as
   it does over CFI (`itemsModel`; the file table `Program.files` is a
   field of the program, not an item, and is not in the model). The line
   rows are unverified metadata.
-- **Variable locations** (pending Q11). Trusted: the meaning of the DWARF
-  subset claimed, an interpreter over a machine state of the location
-  forms the validator accepts: a register (`DW_OP_reg*`), an
-  `%rsp`-relative slot (`DW_OP_breg7`) and `DW_OP_piece` composites over
-  half-open PC ranges; and what a variable holds at a related source
-  state. `DW_OP_call_frame_cfa` and `DW_OP_fbreg` through a CFA are
-  excluded. The guarantee is for the *active* frame, the innermost one,
-  whose registers and `%rsp` are the machine's: a suspended caller's
-  frame is reached through unwinding, which reads the unverified CFI
-  rows, so even its `DW_OP_breg7` entries are outside the claim (tested
-  only). Proved: the validator's soundness, for every debugger-visible
-  PC (instruction boundary) in every half-open range of an accepted
-  entry, and every reachable machine state at that PC, the location
-  holds the variable's value in the corresponding source state. The
-  quantifier is over reachable states, not only over the states the
-  simulation relates: so the passes provide a debug relation at every
-  instruction boundary a range includes, and where they do not (inside a
-  multi-instruction lowering, between a register's overwrite and the next
-  related state) the validator splits the range or omits it, so no such
-  PC is claimed vacuously. An entry's range therefore never spans an
-  instruction where the location holds another value, and a PC reached on
-  several paths is accepted only if the location holds that path's value
-  on each of them. Emitted bytes
-  are bound to the validated entries by a read-back of the assembled
-  object's DWARF and its relocations (D2e2, D2e3), and, for a linked
-  program, by a read-back of the linked DWARF that compares the decoded
-  entries themselves with the validated ones (D2e4).
-- **Reproducibility.** Tests, plus the records' and the replay's handling
-  of mapped paths (R2a, R2b, R3), which change the inputs the driver's
-  replay reconstructs for the linked-image check and the identity the AST
+- **Variable locations** (pending Q11). Trusted (D2a): the meaning of
+  the DWARF subset claimed, an interpreter over a machine state of the
+  location forms the validator accepts (a register, `DW_OP_reg*`; an
+  `%rsp`-relative slot, `DW_OP_breg7`; `DW_OP_piece` composites over
+  half-open PC ranges), for the *active* frame only (a suspended
+  caller's frame is reached through the unverified CFI rows), and what
+  a variable holds at a related source state. Proved, in the PRs
+  sketched in section 5 (D2b1 onwards): a validator's soundness at every
+  instruction boundary of every accepted range, for every reachable
+  machine state there; the emitted bytes bound to the validated entries
+  by read-backs of the object's and the linked program's DWARF.
+- **Reproducibility.** R1 is tests. The mapped-path PRs (R2a, R2b, R3,
+  sketched in section 5) change the inputs the driver's replay
+  reconstructs for the linked-image check and the identity the AST
   record's check re-derives, parts of the driver docs/TRUST.md
-  describes: those PRs are TRUSTED in that sense.
+  describes, so they are TRUSTED in that sense.
 
 ## 4. Dependencies on other work
 
@@ -529,6 +498,7 @@ metadata that premise does not cover.
 | lean-verified-asm: debug-section emission on the printed path (section 8) | D2e1 | not requested |
 | lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__` (with `#line` names), `__FILE_NAME__` and `__BASE_FILE__`, each from R3's input spelling | R3 | not requested |
 | lean-c-frontend: statement positions for statements without an expression | D1b4 | not requested |
+| lean-c-frontend: each declaration's physical origin and system-header status (section 8) | R2b | not requested |
 | function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) | in review |
 | milestone 12's SQLite build through `lean-cc` | R4 | not started |
 
@@ -549,6 +519,12 @@ there), which wait for Kim.
 Tests that a mutant must be killed by are named declarations in test
 modules (not bare `#guard`s), so the mutation harness can credit them.
 
+S, P, C, D1a–D2a and R1 are stated in full. F, D2b1 onwards and R2a
+onwards are **sketches**: each gives its goal, trust status,
+dependencies and open questions, and the design facts the reviews of
+this plan have found, and is marked *design pending: fixed in its own
+design note before its first PR*.
+
 ### S: stack-clash protection
 
 - **S1a. The criterion and its proof for emitted code.** No dependency;
@@ -559,10 +535,12 @@ modules (not bare `#guard`s), so the mutation harness can credit them.
   produces, under any assignment that keeps values out of `%rsp` (as
   `place`'s allocatable registers do), is `StackProbed`; then the same
   for `compileObj`. Tests: named negative cases (a `sub rsp, 4097`, a
-  step without its probe, a probe at `[rsp + 8]`, a load from `[rsp]` or
-  a `lock`ed `cmp` in the probe's place, a `pop`, a negative `add rsp`,
-  a `mov`, `lea` or `push` writing `%rsp`, a `call` through memory, a
-  `notrack` call) and the emitter's `grow` and `shrink` across several
+  step without its probe or with a label before it, a probe at
+  `[rsp + 8]`, a load from `[rsp]` or a `lock`ed `cmp` in the probe's
+  place, a `pop`, a negative `add rsp`, a `mov`, `lea` or `push` writing
+  `%rsp`, a `call` through memory, a `notrack` call), one-field
+  witnesses for each accepted form and the classifier's footprints, and
+  the exact steps of the emitter's `grow` and `shrink` across several
   guard pages.
 - **S1b1. The classifier against Kraken.** Needs S1a; not TRUSTED. An
   instruction whose classifier omits `%rsp` leaves it unchanged; the
@@ -749,133 +727,22 @@ and mixed units (section 2).
 
 ### F: `_FORTIFY_SOURCE`
 
-- **F0. TRUSTED: object sizes that are known.** No dependency (pending
-  Q8). A rule for `__builtin_object_size` and
-  `__builtin_dynamic_object_size` that keeps the unevaluated-operand rule
-  (the argument is not evaluated, as today: `p++` does not increment `p`)
-  and specifies the four modes: modes 0 and 2 the bytes from the pointer
-  to the end of the whole object, modes 1 and 3 to the end of the closest
-  enclosing subobject; where the pointer may point into one of several
-  objects, the maximum (modes 0 and 1) or the minimum (modes 2 and 3),
-  and only when every possible target and offset is bounded: if any
-  possible target is not (a conditional operand selecting a local array
-  or an opaque incoming pointer), the unknown answer; an operand with a
-  side effect also gives the unknown answer, unevaluated, as GCC 11.5
-  gives (with `char a[4], b[8]`, `i ? a : b` gives 8 in mode 0 and
-  `i++ ? a : b` gives `(size_t) -1`, `i` unchanged; tests for both the
-  answer and the lack of evaluation); a pointer one past
-  the end of the object the mode selects gives 0 (for
-  `struct { char a[4], b[4]; } s`, `s.a + 4` gives 4 in mode 0 and 0 in
-  mode 1, as GCC 11.5 gives; a fixture); where the object is not known, the sentinels
-  `(size_t) -1` (modes 0 and 1) and `0` (modes 2 and 3). The analysis is
-  syntactic over the operand (the address of a named object, array
-  decay, member access, constant offsets, both arms of a conditional),
-  evaluated in the caller's context once a wrapper is inlined (F2c), so
-  a wrapper's parameter carries the caller's object. The dynamic form
-  gives the static form's answers (no run-time size information) unless
-  a ruling asks otherwise. Tests: whole object against subobject,
-  maximum against minimum, one past the end against unknown (in modes 0
-  and 1, where they differ), the shared answer of the static and the
-  dynamic forms, a partially unknown target set, side-effecting and
-  invalid pointer operands left unevaluated, and the boundary sizes (one
-  less, equal, one more).
-- **F1. TRUSTED: object sizes through the intake.** Needs F0. It
-  discharges milestone 4's builtins slice for the object-size builtins:
-  the intake's object-size refusal in `Frontend/Slice.lean` lifted
-  (trusted), and the lowering and its proofs for the builtin nodes, which
-  can merge first as an untrusted PR.
-- **F2a. The wrapper inventory.** Needs nothing. A document, against
-  glibc 2.34 and the frontend's advertised GNU C 4.2.1, for each
-  configuration Q9 allows (with and without `__USE_EXTERN_INLINES`, and
-  `-Os`, under which glibc selects other paths, such as `vprintf`
-  through `__vprintf_chk` rather than `__vfprintf_chk`): the expansion
-  of every wrapper reached at levels 1 and 2 (functions, macros such as
-  `snprintf` and `printf`, which use macros because `__va_arg_pack` is
-  not defined for GCC 4.2.1, redirected aliases, `__builtin_constant_p`
-  paths as in `fgets` and `fread`, and checking calls absent from
-  `chkSpec?`), per call form (a call through the macro, and one that
-  suppresses it, `(printf)(…)` or after `#undef`, C17 7.1.4p1), with the
-  result recorded separately for the pinned frontend's macro
-  configuration (where suppression reaches the unfortified function)
-  and for stock GCC's inline configuration (where it does not: GCC 11.5
-  still calls `__printf_chk` for `(printf)("%s", p)`), so the oracle for
-  each row is the configuration it is compared with; which level fortifies
-  each (`printf` only above level 1); and, per wrapper, the calls C17
-  defines that its check aborts (section 3), for Q12. It also says how
-  the expansions change if the advertised version is raised (level 3
-  needs GCC 12's gate). The frontend folds `__builtin_constant_p` during
-  elaboration, before any inlining, so a wrapper's test of its parameter
-  takes the non-constant path; the inventory says what that selects. It
-  fixes the admitted wrapper matrix the rest of F uses.
-- **F2b. TRUSTED: exact checking contracts.** Needs F2a (pending Q12).
-  `Contract.chk` replaced, for every admitted checking function, by its
-  exact abort condition (the `%n` input of section 3 included); the
-  proof that an admitted call C17 defines aborts only in the cases Q12
-  admits; and the checked-provider binding: the driver installs those
-  contracts for the `__*_chk` symbols on the ordinary and the standalone
-  checked links and their replay, so a call of one is not judged under
-  a generic foreign contract.
-- **F2c. TRUSTED: the wrappers through the intake.** Needs F1 and F2b,
-  one PR per wrapper mechanism (inline-only `gnu_inline` and
-  `always_inline` functions, each with its linkage case, C17 6.7.4p7;
-  macro forms; redirected aliases; variadic definitions). The intake's
-  inline-only and variadic-definition refusals (`Frontend/Slice.lean`)
-  lifted only for wrappers whose exact contract and Q12 ruling are in
-  place, the rest still refused, under any macro setting (including a
-  forced `-D__OPTIMIZE__`); the wrapper lowered in the caller's context.
-  The main theorems cover only programs with `C.Linked.WF`, whose
-  `noInlineOnly` excludes live inline-only bodies, and the inline
-  resolution model asks a used inline-only body's external definition
-  to be in the C units, which a glibc wrapper's (`fread`'s) is not (C17
-  6.7.4p7). So F2c's first slice is the trusted source-side change:
-  either a source normalization of the admitted wrappers with its
-  semantic bridge, or the change of `C.Linked.WF` and the inline
-  resolution model for an inline-only body whose external definition is
-  foreign, with the main totality and refinement instances
-  re-established; if that changes `Correctness.lean`'s text, it waits
-  for Kim.
-  The gate is at the checking call itself, so it also sees the macro
-  forms (a forced `__OPTIMIZE__` at level 2 makes `printf` expand
-  straight to `__printf_chk`, with no builtin or inline definition to
-  refuse): a call of a `__*_chk` function whose exact contract is not
-  installed is refused at intake, whether it came from a macro or was
-  written explicitly. F2c's first slice adds that gate; until it lands,
-  such calls remain ordinary external calls, as today (section 2).
-- **F3. TRUSTED: activation and the end-to-end tests.** Needs F2c
-  (pending Q9). The predefined-macro policy of Q9 for every `-O` level,
-  with GCC's precedence (the command line's `-D` and `-U` after the
-  predefined macros, in order), recorded and replayed; level 3 as F4 or
-  Q13 decides. Tests: the effective level and the header environment
-  asserted before the corpus runs (`__USE_FORTIFY_LEVEL`,
-  `__USE_EXTERN_INLINES` and the other `features.h` results compared with
-  gcc's at the same options, explicit overrides included). Each matrix
-  entry (a wrapper, a call form, an effective level and a configuration)
-  has one expected outcome: checked, unfortified or refused. For every
-  checked entry, a structural assertion that its check is present (the object calls the
-  checking function, from a fixture that prevents the compile-time
-  discharge GCC is allowed, such as `printf("%s\n", s)` becoming `puts`)
-  and a semantic one that it is exercised (the entry's actual check: an
-  overflow for a size check, a `%n` through a writable format for a
-  format check), stopped with glibc's message, compared with F2a's
-  oracle for that entry's configuration (gcc under the GNU C 4.2.1 macro
-  configuration where the frontend has it, so an expected header
-  difference from stock gcc is not counted as a regression); each independent check of a wrapper witnessed on its
-  own, with the checks before it satisfied (`snprintf`'s size check and
-  its `%n` check separately); for an unfortified entry (a
-  suppressed-macro call under the frontend's configuration), that it
-  calls the unchecked function and behaves as C17 says; for a refused
-  entry, the refusal; defined cases at the size boundaries the source defines,
-  zero lengths and `snprintf(NULL, 0, …)` (n zero allows a null `s`, C17
-  7.21.6.5p2), told apart from library precondition violations (C17
-  7.1.4p1, 7.24.1p2).
-- **F4. TRUSTED (on option (a) of Q13): level 3.** Needs F3 (pending
-  Q13). On option (b) it is a documentation and diagnostic PR, TRUSTED
-  only if it changes a trusted document. The frontend advertising a GCC
-  version that glibc's level-3 gate accepts (with the header constructs
-  that newer version selects through the intake), and a dynamic object
-  size from run-time information, with a run-time-sized object witness;
-  or, as Q13 rules, level 3 documented as giving level 2, with a
-  diagnostic.
+*Design pending: fixed in its own design note before its first PR.*
+Goal: PLAN.md's `-D_FORTIFY_SOURCE=N` "through the object-size
+builtins", with every admitted wrapper's check present, exercised and
+exact. Open questions: Q8, Q9, Q12, Q13. The design facts of section 3
+(`_FORTIFY_SOURCE`) bind the design note. The PRs, as currently
+sketched:
+
+| PR | Goal | Trust | Needs |
+|---|---|---|---|
+| F0 | known object sizes for `__builtin_object_size` and `__builtin_dynamic_object_size`, keeping the operand unevaluated | TRUSTED | nothing (Q8) |
+| F1 | the object-size builtins through the intake (milestone 4's builtins slice) | TRUSTED | F0 |
+| F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
+| F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction and the provider premise | TRUSTED | F2a (Q12) |
+| F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
+| F3 | activation (Q9's predefined macros, recorded and replayed) and the end-to-end matrix tests | TRUSTED | F2c (Q9) |
+| F4 | level 3, or level 3 documented as giving level 2 | TRUSTED on Q13 (a) | F3 (Q13) |
 
 ### D: debug information
 
@@ -946,96 +813,24 @@ and mixed units (section 2).
   (pending Q11). The interpreter of section 3, for the active frame, and
   what a variable holds at a reachable state. Exact text to the
   coordinator.
-- **D2b1. Variable identity through the middle end.** No dependency. The
-  first slice's domain: parameters and block-scope objects of automatic
-  storage duration that are not VLAs (a block-scope `static` is one
-  persistent object with a symbol, not a slot, and is left to a later
-  `DW_OP_addr` slice; a VLA waits for milestone 9). A debug map from
-  each source variable instance (declaration, scope, and the instance a
-  block's re-entry creates, C17 6.2.4p6; shadowing kept apart, 6.2.1p4),
-  with its width and representation, to its `Lc` slot or temporary,
-  carried by `linearise` and SSA renaming, with per-point availability;
-  no effect on any semantics. Uninitialised values are unavailable.
-  Tests at each pass boundary.
-- **D2b2. Variable identity through the back end.** Needs D2b1. The map
-  carried by selection, SSA destruction with its edge copies, and
-  placement, to the locations of the final code, with a debug relation
-  at every instruction boundary where a location is proposed (at a
-  merge, before the edge moves the value is in the argument's home and
-  after them in the parameter's). Tests at each pass boundary.
-- **D2c. The validator.** Needs D2a and D2b2. Checks each proposed entry
-  at every instruction boundary of its half-open range, for every state
-  reaching it, splitting or omitting ranges where no debug relation
-  holds. Tests: an overlong range covering an instruction where the
-  location holds another value, rejected; a join where the candidate
-  register holds a value other than that path's variable on one incoming
-  edge, rejected; and, as a positive control, a join where one register
-  holds the right value on each path (`x = 1` on one, `x = 2` on the
-  other), accepted. Its time and peak memory are measured and reported
-  per pass on the corpus; the whole-compiler measurement on
-  `sqlite3.c` (PLAN.md's ceiling of 3× `gcc -O1`) comes with milestone
-  12's SQLite build.
-- **D2d. Its soundness proof, at `-O0`.** Needs D2c. `validate_sound`.
-- **D2e1. The DWARF producer.** Needs D2d, D1b3 and the companion's
-  debug sections on the printed path (section 8). At level 2: the C
-  compilation unit (bound to the line table by `DW_AT_stmt_list`, so the
-  host `as` writes no competing one), subprogram, scope, parameter and
-  variable DIEs, and type DIEs for the C types of D2b1's domain: base
-  types, pointers, arrays of known size, structures and unions (their
-  members), enumerations and qualified and `typedef` names (C17 6.2.5);
-  a variable of another type gets no entry and counts as unavailable, and the location lists, in the format of
-  the version: DWARF 5 `.debug_loclists` under `-gdwarf-5` and the
-  default, the DWARF 4 `.debug_loc` under `-gdwarf-4`, and line tables
-  only (no locations, documented) under an older version. At level 1:
-  functions and line tables, no variables or locations.
-- **D2e2. TRUSTED: the object read-back, DWARF 5.** Needs D2e1. A
-  read-back of the assembled object: its entries (types, scopes,
-  expressions, piece sizes, half-open ranges) are the validated ones, and
-  each range end, resolved from its relocation's symbol and addend (a
-  section symbol included: GNU `as` 2.41 writes `f + 1` for a local `f`
-  as `.text` plus an offset), is the validated function's section and
-  offset. Tests: one CU per object, its `DW_AT_stmt_list` reference, a
-  local function's ranges, and a mutated relocation addend rejected.
-- **D2e3. TRUSTED: the object read-back, DWARF 4.** Needs D2e2. The same
-  for `.debug_loc`.
-- **D2e4. TRUSTED: the linked read-back.** Needs D2e2 and D2e3 (for the
-  linked DWARF 4 lists). The linked
-  program's DWARF read back against the linked image and compared with
-  the validated entries of each surviving function: the decoded
-  variables, types, scopes, expressions, piece sizes and ranges, as well
-  as the presence of the debug sections, the resolution of the CU's
-  `DW_AT_stmt_list` and location-list references, and each range at its
-  function's linked address (with the load bias of a PIE taken as the
-  image's).
-  The claim covers the functions that survive the link and the programs
-  the read-back accepts; none for a stripped program. Tests: a kept
-  function whose debug section is missing, or whose reference is
-  redirected, refused; and an entry whose references and range are
-  valid but whose expression differs, refused.
-- **D2f. The observation-point oracle.** Needs D2e2, D2e3 and D2e4. Fixtures with
-  defined, stable values (none whose value depends on unspecified
-  evaluation order, C17 6.5p3) and explicit expected values at each
-  observation point at `-O0` (calls, volatile accesses, marked
-  statements), checked through `gdb` in frame 0 (the active frame); the
-  same fixtures at the optimisation levels; a caller-frame check (`up`)
-  as a test outside the claim.
-- **D2g. Locations under optimisation.** Needs D2f and milestone 8's
-  passes. Every pass, whenever it is introduced or reordered, carries the
-  debug map with a proof that it re-establishes the validator's
-  preconditions (or drops entries), and `validate_sound` is extended
-  over the composed optimised simulation; locations are emitted at an
-  `-O` level only once its actual pass set has both, and before that the
-  level gets line tables only. One PR per pass if needed.
-- **D2h. Inline scopes.** Needs D2g and milestone 8's inliner, with the
-  same rule for the inliner and for every pass after it: the validator
-  runs on the composed output after inlining and the later passes, and
-  `validate_sound` covers it before inline locations are emitted. The
-  inline-instance encoding (`DW_TAG_inlined_subroutine` with its
-  abstract origin and ranges, from the companion, whose producer change
-  and repin come first) and the object and linked read-backs of it
-  (TRUSTED changes of D2e2–D2e4's readers). A fixture with two inline
-  instances of one declaration told apart, read back from the object
-  and the linked program.
+- **D2b1 onwards: variable locations.** *Design pending: fixed in its
+  own design note before its first PR.* Goal: PLAN.md's verified
+  variable locations, in the subset D2a fixes (Q11), emitted in DWARF 5
+  (and DWARF 4 under `-gdwarf-4`) and read back. The PRs, as currently
+  sketched:
+
+  | PR | Goal | Trust | Needs |
+  |---|---|---|---|
+  | D2b1 | variable identity through the middle end (automatic, non-VLA objects first) | not trusted | nothing |
+  | D2b2 | variable identity through the back end, with a debug relation at every instruction boundary a location is proposed for | not trusted | D2b1 |
+  | D2c | the validator, at every instruction boundary of a range, for every reachable state | not trusted | D2a, D2b2 |
+  | D2d | its soundness proof at `-O0` (`validate_sound`) | not trusted | D2c |
+  | D2e1 | the DWARF producer | not trusted | D2d, D1b3, the companion's debug sections (section 8) |
+  | D2e2, D2e3 | read-backs of the object's DWARF 5 and DWARF 4 against the validated entries | TRUSTED | D2e1 (D2e3 also D2e2) |
+  | D2e4 | read-back of the linked program's DWARF | TRUSTED | D2e2, D2e3 |
+  | D2f | the observation-point oracle through `gdb`, active frame | not trusted | D2e2, D2e3, D2e4 |
+  | D2g | locations under optimisation, per pass | not trusted | D2f, milestone 8's passes |
+  | D2h | inline scopes | TRUSTED (the read-backs' readers) | D2g, milestone 8's inliner, the companion's inline DIEs |
 
 ### R: reproducibility
 
@@ -1062,89 +857,17 @@ and mixed units (section 2).
   relative source arguments from two working directories (the note
   records the directory). It extends, and does not repeat, the existing
   comparisons of section 2.
-- **R2a. TRUSTED: the reader and the resolver.** Needs R1 (pending Q6).
-  The replay and the AST record's check accept a record with logical
-  paths and a logical tag, and find each logical root's physical root
-  through a driver option given on both entry points (the checked link
-  and standalone `--check-image`), refusing an ambiguous or missing
-  mapping, never by inverting the maps (ambiguous when two roots map to
-  one). The new format versions of the source note, the frozen note and
-  the AST record are read alongside the current ones, which the writers
-  still produce and the readers still accept. Tests: hand-made logical
-  records replayed from two roots, and a standalone `--check-image`
-  with the original source root made unavailable, which succeeds only
-  through the supplied root, and refuses when no root is given.
-- **R2b. TRUSTED: stable identity and the writer.** Needs R2a. The
-  writers switch to the new versions and, in the same PR, the readers
-  stop accepting the old ones: an old record is refused by the format
-  dispatcher with a message naming the rebuild, distinct from the
-  stale-recompile message (`CUnit.staleMessage`, for a record that
-  decodes and recompiles to other assembly). Under a
-  prefix map, an ordinary unit's tag comes from its logical (mapped)
-  path, as a frozen unit's already does, and the AST record's check
-  re-derives it the same way. Every path-bearing part of the records is
-  written logically under one stated policy: the unit record's fields
-  (source, canonical path, directory, `-I` and `-include` operands,
-  include-path environment); in the AST record, the positions of both
-  embedded ASTs (the elaborated and the pruned), which are then logical
-  already: the replay of an AST record (`AstRecord.checkSource`
-  compiling the embedded AST) applies no map to them again (the chained
-  map fixture of D1b3 is run through `--check-ast-record` too); the
-  system classification is kept by physical origin, independently of
-  the display paths. The present sidecar records only a set of presumed
-  system file names (`systemFiles`), not a per-declaration origin and
-  system status, so R2b needs that origin data from the frontend's
-  interface (a producer request, section 8, repinned first); until then
-  a map under which a mapped user name would collide with a mapped
-  system name is refused before the record is written. A test checks
-  the original and mapped forms give the same intake; and the
-  frozen intake data where it has paths. Program values are not
-  rewritten (a `__FILE__` string keeps the name the program observes, as
-  the macro maps make it, C17 6.10.8.1). Logical names are checked for
-  duplicates independently of tag suffixing: two units with one logical
-  name are refused, whether given in one invocation (`lean-cc a.c b.c`,
-  where `uniqueTag` would otherwise suffix them) or built separately and
-  linked, naming both units and the maps. Tests: those two refusals;
-  one source in two roots giving the same tag, records and objects; the
-  AST records of one source in two roots compared, and both replayed.
-- **R3. TRUSTED: `-ffile-prefix-map=` and `-fmacro-prefix-map=` for C
-  input.** Needs the frontend (section 8) and R2b. `-fmacro-prefix-map=`
-  maps the expansions of `__FILE__` (the presumed name, `#line` names
-  included, C17 6.10.4p4 and 6.10.8.1), `__FILE_NAME__` (the basename of
-  the presumed name, taken first and then mapped, as gcc 14.2 does) and
-  the GNU `__BASE_FILE__` (the primary input's spelling, which `#line`
-  does not change), while the presumed location
-  itself (for diagnostics and line tables) is unchanged;
-  `-ffile-prefix-map=` is both that and `-fdebug-prefix-map=`. Several
-  maps, overlapping maps, and uses in directives (`#include __FILE__`)
-  follow gcc 11.5's behaviour, determined against it and documented;
-  `__FILE_NAME__`, which GCC 11 does not have, follows gcc 14.2's
-  (witnesses: with presumed name `/old/f.c`, the rule
-  `/old/f.c=/new/g.c` leaves `"f.c"` and the rule `f.c=g.c` gives
-  `"g.c"`). The records keep each rule as
-  given when its match side is not under a mapped root (a lexical
-  prefix such as `generated-=published-` needs no directory and is kept
-  literally), and as a logical root through R2a's resolver when it is,
-  with its replacement; replay reconstructs the physical match sides of
-  the latter, in order, so two checkouts with rules `/checkout/a=/src` and
-  `/checkout/b=/src` record the same rules and a replay in either
-  checkout maps its own spelling. A `#line` that names a path under a
-  mapped root keeps that literal name in both checkouts, so a rebased
-  rule can match it in one and not the other; such a source is outside
-  the cross-root claim (documented, and tested in compile and replay).
-  The mapped `__FILE__` is a GCC-compatible, flag-conditioned change of
-  the string a program observes, which C17 6.10.8.1 fixes as the
-  presumed name: R3 documents it in docs/C-SEMANTICS.md (trusted) as
-  distinct from the unflagged C17 rule. `__builtin_FILE()` is not implemented
-  by the pinned frontend (a call of it is refused); R3 documents that,
-  and section 8 lists it as a separate request.
-- **R4. Testing item 8.** Needs milestone 12's SQLite build, D1b3, R2b
-  and R3: SQLite built in two directories in one job and on two separate
-  hosts (separate CI runs with the toolchain and inputs pinned, the
-  artifacts compared), with `-g`, the prefix maps, a fixed
-  `SOURCE_DATE_EPOCH`, fixed mtimes for every source and header and a
-  fixed time zone, and archives, including an artifact that expands
-  `__FILE__`, `__DATE__` and `__TIME__`.
+- **R2a onwards: mapped paths.** *Design pending: fixed in its own
+  design note before its first PR.* Goal: PLAN.md's reproducibility
+  across roots under prefix maps (Q6), and testing item 8. The PRs, as
+  currently sketched:
+
+  | PR | Goal | Trust | Needs |
+  |---|---|---|---|
+  | R2a | the replay and the AST record's check read records with logical paths and a logical tag, resolving each logical root through a driver option on both entry points | TRUSTED | R1 (Q6) |
+  | R2b | the writers switch to logical paths and tags under one stated policy, and the readers stop accepting the old formats | TRUSTED | R2a, the frontend's declaration origins (section 8) |
+  | R3 | `-ffile-prefix-map=` and `-fmacro-prefix-map=` for C input, with the mapped `__FILE__` documented in docs/C-SEMANTICS.md as a flag-conditioned departure from C17 6.10.8.1 | TRUSTED | R2b, the frontend's macro maps (section 8) |
+  | R4 | testing item 8: SQLite built in two directories and on two hosts, compared | not trusted | milestone 12's SQLite build, D1b3, R2b, R3 |
 
 ### Prerequisites
 
@@ -1261,37 +984,22 @@ close while one fails or while a ruling it depends on is pending:
   P4 too.
 - **CET:** C1c, C2a and C2b merged, every mode's bits checked on the
   assembled objects, for units with and without code.
-- **`_FORTIFY_SOURCE`:** F3 merged; every checked entry of F2a's matrix (a
-  wrapper, a call form and an effective level) with its check shown
-  present and exercised as that entry's check is (a size check by an
-  overflow, a format check by a writable `%n`), at the levels glibc
-  fortifies it; level 3 as F4 delivers or Q13 rules; zero fallbacks: a
-  wrapper outside the matrix, or a case Q12 does not admit, is an
-  explicit refusal (Testing item 7's zero fallbacks, validator
-  rejections and malformed certificates, applied to the suite); every
-  row's expected result, including those with no check, which are not
-  counted as fallbacks.
-- **Debug information:** D1b3 and D1b4 (with milestone 14's `-g` exit),
-  D2f, D2g for every accepted `-O` level, by its actual pass set (a level
-  whose pass set has its proofs gets locations; a deferral of any
-  accepted level needs a scope ruling from Kim), and D2h with its
-  two-instance fixture (or, if milestone 8 has no inliner by then, a
-  scope ruling); Testing item 5 with zero wrong values, a per-corpus
-  availability target (pending Q11) that "everything optimised out"
-  fails, and zero validator rejections (Testing item 7): the location
-  generator proposes only entries the validator accepts, and an
-  unavailable variable is one the generator gives no entry; every
-  claimed format and path read back (D2e2 and D2e3 for the object
-  formats, D2e4 for linked programs); the whole compiler with locations
-  within PLAN.md's compile-time ceiling on `sqlite3.c` once milestone
-  12's build exists, with the validator's time and peak memory reported
-  per pass.
-- **Reproducibility:** R1 to R4 merged, the `repro` area passing in CI
-  (for a frozen package, the date, time and timestamp are the manifest's
-  inputs, not recomputed),
-  with the time inputs of R1 (the epoch, the mtimes of every file that
-  expands `__TIMESTAMP__` and the time zone) fixed or normalised on
-  every path that claims identical output, across roots and in replay.
+- **`_FORTIFY_SOURCE`:** F3 merged, and F4 or Q13's ruling; every
+  checked entry of F2a's matrix with its check shown present and
+  exercised; zero fallbacks (Testing item 7): a wrapper outside the
+  matrix, or a case Q12 does not admit, is an explicit refusal. The
+  design note states the exact criteria.
+- **Debug information:** D1b3 and D1b4 (with milestone 14's `-g`
+  exit); D2f; D2g for every accepted `-O` level by its actual pass set
+  (a deferral of any accepted level needs a scope ruling from Kim); D2h
+  (or, if milestone 8 has no inliner by then, a scope ruling); Testing
+  item 5 with zero wrong values, an availability target per corpus
+  (pending Q11) and zero validator rejections (Testing item 7); every
+  claimed format read back. The design note states the exact criteria.
+- **Reproducibility:** R1 to R4 merged, the `repro` area passing in
+  CI, with the time inputs of R1 (the epoch, the mtimes of every file
+  that expands `__TIMESTAMP__` and the time zone) fixed or normalised on
+  every path that claims identical output.
 - The mutants of every new trusted definition killed by named tests.
 
 ## 8. Cross-repository requests (not filed)
