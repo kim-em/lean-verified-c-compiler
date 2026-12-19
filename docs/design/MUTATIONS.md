@@ -7565,6 +7565,7 @@ mutations weekly on the hosted runner, never on the merge path).
 | `fnptr-member-ok` | Frontend/Slice | fnPtrMemberOk: a member may hold a pointer to a function type outside the slice | tests/lean/IntakeTests `fnptr_member_ok` | not measured |
 | `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
 | `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-fnptr-callee-bound` | Frontend/Typed | calleeCompat: a call through a function pointer may have any number of parameters | IR/Lc/LowerTests `typed_fnptr_callee_bound` | not measured |
 | `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
 | `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
 | `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |

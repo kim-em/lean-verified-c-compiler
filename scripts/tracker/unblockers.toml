@@ -420,6 +420,24 @@ code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
 unblocker = "functions"
 
+# A pointer to a qualified function type (`const FT *` of a typedef'd
+# function type): undefined in C17 (6.7.3p9), which GCC accepts with a
+# pedantic warning, so gnu-ext's alone; no fn-ptr stage lifts it.
+[[rule]]
+code = "slice.type"
+match = "points to a qualified function type"
+unblocker = "gnu-ext"
+alone = true
+
+# The same reason given through a conversion between function pointer
+# types, a member or an object of a structure holding one (F3b-i's
+# endpoint and member messages, Slice.fnHeldWhy), as the only reason.
+[[rule]]
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
+unblocker = "gnu-ext"
+alone = true
+
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "points to a function type without a prototype"
@@ -493,7 +511,8 @@ unblocker = "gnu-ext"
 
 # A conversion between a pointer to a function and one to an object or
 # to void, other than of '(void *)0', and a __builtin_memcpy operand so
-# converted: no C17 conversion, but J.5.7's common extension (GCC's and
+# converted: no C17 conversion of a non-null value, but J.5.7's common
+# extension (GCC's and
 # POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
 # the generic pointer-conversion rule.
 [[rule]]
@@ -578,7 +597,7 @@ also = true
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype))"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))"
 unblocker = "fn-ptr"
 also = true
 

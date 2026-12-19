@@ -333,8 +333,10 @@ void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
 alike, but that variant breaks C17 6.5p7, an `F` stored through a `void *`
 lvalue, so it is no C17 witness):
 reading `bits` exposes `f`, but the conversion to `void *` finds no
-object candidate at its address (`IntToPtr`'s candidates are objects),
-so `v` is `.addr` (`exposed_cast`); the copy into `q` moves `v`'s eight
+object candidate at its address (`IntToPtr`'s candidates are objects; in
+this memory no object ends there either, which would give an object's
+one-past provenance, failing the call alike), so `v` is `.addr`
+(`exposed_cast`); the copy into `q` moves `v`'s eight
 fragments intact, which reload whole (`Mem.Decode.fnWhole`,
 `exposed_whole`), still `.addr`; and a call through `.addr` goes `wrong`
 (`witness_call`, for every memory), though `f` is exposed there

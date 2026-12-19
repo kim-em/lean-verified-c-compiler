@@ -12259,7 +12259,11 @@ justified*):
    function by its symbol (`Event.extCall`), so a call to an anonymous
    function of the environment cannot be an event yet. Integer-to-pointer
    conversions to a function pointer type, and function pointers from
-   the environment, do find exposed function blocks (`Mem.IntToFunPtr`). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b also a parameter or an external call's result) to a function the units neither refer to nor were given is admitted, and a call through it has no `CallStep`, so it goes `wrong` (`Step.callUB`). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a common extension (J.5.7; GCC's, and POSIX's for `void *`), not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
+   the environment, do find exposed function blocks (`Mem.IntToFunPtr`),
+   where they arrive as integers or rebuilt from integer bytes; a pointer
+   that keeps empty or object provenance at a function's address, as a
+   whole copy of a `void *` does, does not, and a call through it goes
+   `wrong` (c17-157). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b also a parameter or an external call's result) to a function the units neither refer to nor were given is admitted, and a call through it has no `CallStep`, so it goes `wrong` (`Step.callUB`). The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a common extension (J.5.7; GCC's, and POSIX's for `void *`), not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
 5. (Lifted: a call to a variadic definition of the units passes its
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
@@ -12878,14 +12882,16 @@ defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9), but here `p` has
 empty provenance and the call goes `wrong` (`Step.callUB`). This mirrors
 the object-pointer case above; TS 6010's provenance is that of objects,
 so for functions it is a departure from C17. Reading any byte of `p`
-as a value first (a character read, `((unsigned char *)&p)[0]` through
-a held pointer) exposes `f` (`Mem.ExposeFrags`), and the call is then
+as a value first (a character read through a held pointer, `unsigned
+char *bytes = (unsigned char *)&p; unsigned char byte = bytes[0];`,
+before the overwrite; the inline `((unsigned char *)&p)[0]` is
+`slice.pun`'s) exposes `f` (`Mem.ExposeFrags`), and the call is then
 defined; copying one with `__builtin_memcpy` keeps the fragment and
 exposes nothing. (Bytes of which one is indeterminate load as `mixed`
 instead, `Mem.Decode.fnIndet`: c17-155 below.) fn-ptr
 F5, which owns the conversions between integers and function pointers,
 decides the exposure rule `Mem.IntToFunPtr` applies (#754);
-`SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)` then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin today's
+`SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)`, or with any argument, then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin today's
 empty provenance.
 
 <a id="c17-155"></a>*Less defined than C17 (3.19.2-3, 6.2.6.1p4-5,
@@ -12918,9 +12924,11 @@ provenance. So in `F p = f, q = 0; unsigned long bits;
 __builtin_memcpy(&bits, &p, sizeof p); void *v = (void *)bits;
 __builtin_memcpy(&q, &v, sizeof q); return q(41) != 42;` reading `bits`
 exposes `f`, but the conversion to `void *` (`Mem.IntToPtr`, whose
-candidates are objects) gives `v` empty provenance at `f`'s address,
-the copy moves `v`'s fragments into `q` intact, and `q` reloads as that
-`.addr`, so the call goes `wrong` (`Step.callUB`), though `f` is
+candidates are objects) gives `v` empty provenance at `f`'s address
+where no exposed object ends there (with one that does, its one-past
+pointer, object provenance, which fails `CallStep` as well), the copy
+moves `v`'s fragments into `q` intact, and `q` reloads with that
+provenance, so the call goes `wrong` (`Step.callUB`), though `f` is
 exposed at the address. On this target `q` holds `p`'s representation,
 and C17 defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9; the
 integer-to-`void *` mapping is implementation-defined, 6.3.2.3p5, and
@@ -13489,12 +13497,16 @@ profile refusal):
   contract: by external linkage the units' `f` and the library's denote
   one function (C17 6.2.2p2), so the call, at a compatible type
   (6.5.2.2p9), is a call of the library's `f`. A pointer whose address is that of an exposed function block
-  of the linked model finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`:
-  an exact address) and is not this entry: a function of the environment
+  of the linked model, converted from an integer or received from the
+  environment, finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`: an
+  exact address) and is not this entry; one that keeps empty or object
+  provenance at that address, through a whole copy, does not
+  ([c17-157](#c17-157)). A function of the environment
   has a block only when a unit's definitions refer to it
   (`Program.usedSyms`; a declaration alone gives none), and a function of
-  the units is exposed once its address reaches the environment. What
-  decides is the block at the supplied address: a non-PIE consumer's
+  the units is exposed once its address reaches the environment. For a
+  pointer the environment supplies, what decides is the block at its
+  address: a non-PIE consumer's
   canonical PLT address of a library function `f` is not the address of
   `f`'s block, even when the library refers to `f` (CODE-MODELS.md
   section 10), and a call through it is this entry. `SemTestsFnPtr.anon_call_wrong` pins
@@ -13516,7 +13528,7 @@ profile refusal):
   refusing every access to a function pointer object's bytes; fn-ptr F5,
   which owns the conversions between integers and function pointers,
   decides the exposure rule and lifts it (#754).
-  `SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)` then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin it.
+  `SemTestsFnPtr.witness_load` (the witness's bytes, in a memory whose `f` is unexposed, load as `.addr` of `f`'s address), `witness_call` (the call `p(43)`, or with any argument, then goes `wrong`), `rebuilt_unexposed` and `overwrite_not_whole` pin it.
 
 * *A function pointer holding an indeterminate byte*
   ([c17-155](#c17-155),
@@ -13536,8 +13548,9 @@ profile refusal):
   [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)):
   `F p = f, q = 0; unsigned long bits; __builtin_memcpy(&bits, &p, 8);
   void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
-  gives `q` the empty provenance
-  `(void *)bits` has (`Mem.IntToPtr` has object candidates only), kept
+  gives `q` the provenance
+  `(void *)bits` has (`Mem.IntToPtr` has object candidates only: empty,
+  or an object's one past where an exposed object ends at the address), kept
   by the whole decode (`Mem.Decode.fnWhole`), so the call goes `wrong`
   though `f` is exposed, where C17 defines it (6.2.6.1p4, 6.5.2.2p9).
   fn-ptr F5 fixes it, #754's exposure rule widened to `fnWhole`.

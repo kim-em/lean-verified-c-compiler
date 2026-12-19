@@ -1073,12 +1073,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           for u in us do
             unless CUnit.codeModelOf u.pie u.pic == .pic do
               die s!"lean-cc: {out}: -shared: the unit '{u.path}' was not compiled as PIC (-fpic or -fPIC); a shared object's units must all be"
-        -- In a dynamically linked non-PIE executable, the units'
-        -- addresses of a function none of them defines
-        -- (`FnAddr.linkNoPieRefusal`): those compiled as PIEs, which their
-        -- compile did not refuse.
-        if !o.shared && CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
-          if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).
@@ -1150,6 +1144,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- `C.Linked.WF` cannot see (enumerated types in structures).
           if let some e := CLinkCheck.problem (us.map (·.prog)) then
             die s!"lean-cc: {out}: the C units do not link: {e}"
+          -- In a dynamically linked non-PIE executable, the kept units'
+          -- addresses of a function none of them defines with external
+          -- linkage (`FnAddr.linkNoPieRefusal`): those compiled as PIEs,
+          -- which their compile did not refuse.
+          if !o.shared && CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
+            if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
           -- The environment's return label: `__vcc_env_ret` (the driver's
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path

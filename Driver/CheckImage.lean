@@ -254,6 +254,15 @@ def dynamicNonPie (b : ByteArray) : Bool :=
   | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty
   | .error _ => false
 
+/-- Is the image `b` a shared object (`Elf.File.isShared`)? Its C units'
+addresses of a function with external linkage are refused
+(`FnAddr.sharedRefusal`). An image that does not parse is not: the check
+refuses it. -/
+def sharedImage (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.isShared
+  | .error _ => false
+
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
 `movl $231, %eax` (`exit_group`), `syscall`, `hlt`. -/
@@ -967,13 +976,20 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
       return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
     -- In a dynamically linked non-PIE executable, the C units' addresses
-    -- of a function none of them defines (`FnAddr.linkNoPieRefusal`).
+    -- of a function none of them defines with external linkage
+    -- (`FnAddr.linkNoPieRefusal`); in a shared object, their addresses of
+    -- any function with external linkage (`FnAddr.sharedRefusal`), as a
+    -- PIC compile refuses them. Of one snapshot of the image, which the
+    -- check and the disassembler then read too.
     if !loaderOnly then
       let b ← match imageBytes with
         | some b => pure b
         | none => IO.FS.readBinFile path
+      imageBytes := some b
       if dynamicNonPie b then
         if let some e := FnAddr.linkNoPieRefusal (srcs.toList.map (·.1)) then return ← fail e
+      if sharedImage b then
+        if let some e := FnAddr.sharedRefusal (srcs.toList.map (·.1)) then return ← fail e
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)

@@ -1020,16 +1020,17 @@ done
 # The provider of fn-ptr F3a's sixth review: a GCC library whose grab()
 # stores the address of its own inc. A non-PIE consumer comparing it with
 # its own address of inc got unequal pointers, checked; GCC's own
-# consumer, through the GOT, gets equal ones.
+# -fno-pie -no-pie consumer gets equal ones (its absolute reference makes
+# ld give inc a canonical PLT entry, a nonzero st_value in .dynsym).
 printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
 printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
 if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
-   && gcc -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
+   && gcc -fno-pie -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
   pass "shared: fa-grab's control: GCC's non-PIE consumer gets equal addresses of the library's function"
 else fail "shared: fa-grab's control (gcc -no-pie)"; fi
 for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
-  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no unit of the link defines, taken by a unit linked into a non-PIE executable"; do
+  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no unit of the link defines with external linkage, taken by a unit linked into a non-PIE executable"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
     if ! scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
@@ -1047,7 +1048,7 @@ else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
 # records replayed, or the unit given), and -fsyntax-only -fno-pie.
 rm -f "$shd/fa-grab.o" "$shd/fa-grab"
 if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
-   && gcc -no-pie "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+   && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
    && ! scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
    && ! scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
    && ! scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
@@ -1063,6 +1064,38 @@ if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-n
    && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
   pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
 else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# A static function of the same name in another unit is another function
+# (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's
+# seventh review).
+printf 'static int inc(int x) { return x; }\nint helper(int x) { return inc(x); }\n' > "$shd/fa-static-inc.c"
+rm -f "$shd/fa-dso"
+if ! scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-static-inc.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
+else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A unit the link discards whole (--gc-sections) is no part of the checked
+# program: its address of a shared library's function is not refused.
+printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
+printf 'int putchar(int);\nint dead(void) { int (*p)(int) = putchar; return p(88); }\n' > "$shd/fa-gc-dead.c"
+rm -f "$shd/fa-dso"
+if scc -fPIE -no-pie -fvcc-require-image-check -ffunction-sections -fdata-sections -Wl,--gc-sections \
+     "$shd/fa-gc-main.c" "$shd/fa-gc-dead.c" -o "$shd/fa-dso" > "$shd/out" 2>"$shd/err" \
+   && has -F -- "discarded unit $shd/fa-gc-dead.c" < "$shd/out" && "$shd/fa-dso"; then
+  pass "shared: a -no-pie link checks the kept units alone: a discarded unit's address of a shared library's function is not refused"
+else fail "shared: -no-pie --gc-sections of fa-gc-dead.c: $(head -3 "$shd/err")"; fi
+# --check-image of a shared object a separate link made from a -fPIE unit
+# (-Bsymbolic-functions lets ld take its PC-relative reference) refuses
+# the address of a function with external linkage, as a PIC compile does
+# (fn-ptr F3a's seventh review): records replayed, or the unit given.
+printf 'static int (*g)(int);\nint inc(int x) { return x + 1; }\nint run(int x) { g = inc; return g(x); }\n' > "$shd/fa-shl.c"
+rm -f "$shd/fa-shl.o" "$shd/libfashl.so"
+if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
+   && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
+   && ! scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
+   && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+   && ! scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
+else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the

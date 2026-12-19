@@ -2822,6 +2822,12 @@ private def anyMsg? (src pat : String) : Option Bool :=
 -- `const` function-pointer member, refused by `memberOk`'s other rules.
 #guard ids? "typedef int (*F)(int); struct S { F handlers[2]; }; int run(struct S *q) { return q->handlers[1](1); }" == some []
 #guard ids? "typedef int (*F)(int); struct S { const F cb; int n; }; int run(struct S *q) { return q->n; }" == some ["slice.member"]
+-- A qualified function type (C17 6.7.3p9) is named as such through a
+-- conversion's endpoint and a structure's member (`Slice.fnHeldWhy`).
+#guard anyMsg? "typedef int FT(int); typedef int (*F)(int); void h(F f) { (void)(const FT *)f; }"
+  "(the target type: it points to a qualified function type" == some true
+#guard anyMsg? "typedef int FT(int); struct S { const FT *p; int n; }; int h(struct S *s) { return s->n; }"
+  "(that member has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type" == some true
 -- A conversion between two function pointer types, one outside the slice,
 -- names that endpoint's reason.
 #guard anyMsg? "typedef int (*F)(int); typedef int (*U)(); void h(F f) { (void)(U)f; }"
@@ -2885,6 +2891,13 @@ F3b; only `(void *)0` against a function pointer names lean-c-frontend#327. -/
 -- An identity cast of a refused function pointer type keeps its reason.
 #guard (msgs? "typedef int (*V)(int, ...); V p; void g(void) { (void)(V)p; }").map
   (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- Up to typedef spelling (C17 6.7.8p3), as the frontend classifies it.
+#guard (msgs? "typedef int T; typedef int (*V)(T, ...); typedef int (*W)(int, ...); V p; void g(void) { (void)(W)p; }").map
+  (fun ms => ms.any (holds · "identity cast of a pointer to a function")) == some true
+-- A pointer to a qualified function type says so (C17 6.7.3p9), not
+-- that its function type is the slice's.
+#guard (msgs? "typedef int FT(int); int main(void) { const FT *p = 0; return p != 0; }").map
+  (fun ms => ms.any (holds · "points to a qualified function type") && !ms.any (holds · "is the slice's")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
   (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
 #guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map

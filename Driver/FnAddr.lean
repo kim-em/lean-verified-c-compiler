@@ -43,7 +43,10 @@ function with external linkage that the unit only declares, in a non-PIE
 compile (`noPieRefusal`): body references and address words alike. A
 unit compiled as a PIE and linked with `-no-pie` is refused at the link,
 by the delivery link's check and `--check-image`, for an address of a
-function no unit of the link defines (`linkNoPieRefusal`).
+function no unit of the link defines with external linkage
+(`linkNoPieRefusal`). `--check-image` of a shared object refuses what a
+PIC compile does, whatever code model its units were compiled with
+(`sharedRefusal`): a separate `-shared` link of `-fPIE` units.
 
 Four entry points apply the compile's refusals (`addrRefusal`): the driver's compile
 (`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`)
@@ -133,9 +136,13 @@ def stmtListAddrs : List Stmt → List (String × SrcPos)
   | st :: ss => stmtAddrs st ++ stmtListAddrs ss
 end
 
-/-- The symbols of the functions `P` defines (gives a body). -/
-def definedFns (P : Program) : Std.HashSet String :=
-  P.functions.foldl (init := {}) fun acc f => if f.body.isSome then acc.insert f.symbol else acc
+/-- The symbols of the functions `P` defines (gives a body): all of them,
+or (`external`) those with external linkage alone, which another unit's
+reference can resolve to (a `static` function of the same name is
+another function, C17 6.2.2p2, p3). -/
+def definedFns (P : Program) (external : Bool := false) : Std.HashSet String :=
+  P.functions.foldl (init := {}) fun acc f =>
+    if f.body.isSome && (!external || f.linkage == .external) then acc.insert f.symbol else acc
 
 /-- The symbols of `P`'s functions with external linkage: all of them, or
 (`declaredOnly`) those `P` only declares, defining none of that symbol. -/
@@ -172,8 +179,8 @@ def firstDeclaredAddr (P : Program) : Option (String × SrcPos) :=
   (addrSites P).find? (decl.contains ·.1)
 
 /-- The refusal's text after the position. -/
-def refusalText (s : String) : String × String :=
-  (s!"the address of '{s}', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) is ",
+def refusalText (s : String) (how : String := "taken in a PIC compile (-fpic or -fPIC)") : String × String :=
+  (s!"the address of '{s}', a function with external linkage, {how} is ",
    " (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's default where that is PIE) or without -fpic")
 
 /-- The refusal, in a PIC compile (`pic`), of the first address of a
@@ -186,9 +193,9 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
 
 /-- The non-PIE refusal's text, around the position, of the address of
 `s`, taken `how`. -/
-def noPieText (s how : String) : String × String :=
+def noPieText (s how remedy : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage {how}, is ",
-   " (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected, nor is the address of a function a unit of the program defines; to compile it, call it directly, or define it in a unit, or compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE)")
+   s!" (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected; to compile it, call it directly, or {remedy}, or compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE)")
 
 /-- The refusal, in a non-PIE compile (`nonPie`), of the first address of
 a function `P` only declares (`firstDeclaredAddr`), if any: the compile
@@ -196,6 +203,7 @@ cannot tell whether a shared library defines it. -/
 def noPieRefusal (nonPie : Bool) (P : Program) : Option String :=
   if nonPie then (firstDeclaredAddr P).map fun (f, pos) =>
     let (before, after) := noPieText f "this unit only declares, taken in a non-PIE compile (-fno-pie, or the host compiler's default where that is not PIE)"
+      "define it in this unit, or compile this unit with -fPIE and link it -no-pie with a unit that defines it"
     subsetRefusal .fnAddrNoPie (toString pos) before after
   else none
 
@@ -205,13 +213,24 @@ it only declares and no unit of `ps` defines, if any. It covers the units
 a non-PIE compile did not refuse (`noPieRefusal`): those compiled as PIEs
 (`-fPIE`) and linked with `-no-pie`. -/
 def linkNoPieRefusal (ps : List Program) : Option String :=
-  let defined : Std.HashSet String := ps.foldl (fun acc P => (definedFns P).fold (·.insert ·) acc) {}
+  let defined : Std.HashSet String := ps.foldl (fun acc P => (definedFns P (external := true)).fold (·.insert ·) acc) {}
   ps.findSome? fun P =>
     let decl := externalFns P (declaredOnly := true)
     ((addrSites P).find? fun (s, _) => decl.contains s && !defined.contains s).map
     fun (f, pos) =>
-      let (before, after) := noPieText f "no unit of the link defines, taken by a unit linked into a non-PIE executable (-no-pie)"
+      let (before, after) := noPieText f "no unit of the link defines with external linkage, taken by a unit linked into a non-PIE executable (-no-pie)"
+        "define it, with external linkage, in a lean-cc unit of the link"
       subsetRefusal .fnAddrNoPie (toString pos) before after
+
+/-- The refusal, for the C units `ps` of a shared object, of the first
+address one of them takes of a function with external linkage, as a PIC
+compile refuses it (`picRefusal`), whatever code model they were
+compiled with: `--check-image` of a shared object a separate link made
+from units compiled as PIEs. -/
+def sharedRefusal (ps : List Program) : Option String :=
+  ps.findSome? fun P => (firstExternalAddr P).map fun (f, pos) =>
+    let (before, after) := refusalText f "taken by a unit of a shared object"
+    subsetRefusal .fnAddrPic (toString pos) before after
 
 /-- The driver's refusals of a function's address by code model: in a PIC
 compile (`picRefusal`), and in a non-PIE one (`noPieRefusal`). -/
