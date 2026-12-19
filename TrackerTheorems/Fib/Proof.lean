@@ -49,7 +49,7 @@ theorem Inv.pre {pl' : BlockId → Nat} (hp : Pre u bf N m pl X) (hk : Keeps (en
   fresh := hk.fresh
   clocked := hk.clocked (entry_clocked hp.clocked _)
   below := hb
-  consBelow := hk.consBelow (entry_consBelow hp.consBelow _)
+  consBelow := (hk.consBelow (entry_consBelow hp.consBelow _)).mono hk.next_le
   hN := by have := hk.next_le; rw [entry_next] at this; have := hp.hN; bomega
   fblk := by
     have hlt : bf < m.next := Nat.lt_of_lt_of_le hp.bfN hp.hN

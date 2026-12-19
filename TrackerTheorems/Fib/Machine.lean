@@ -1,0 +1,57 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.Fib.Theorem
+import TrackerTheorems.Image
+
+/-!
+# fib: the machine-code corollary
+
+`machine_spec : MachineSpec`, from `Main.compile_safe` and the C
+theorem's proof alone. `compile_safe` asks that the unit links
+(`linked_wf`) and that the source is safe from every initial state
+matching the loaded image (`Main.ImageStart`). Those states start from a
+startup memory with the image's placement of its symbols' blocks recorded
+(`Main.pin`): placement facts that name only those blocks
+(`pins_below`) and leave a placement (`Image.pin_consistent`), so the
+derivation of the C theorem starts from them too (`reach_init`), and
+gives both the safety and the outcome of every behaviour
+(`outcome_of_reach`).
+-/
+
+namespace TrackerTheorems.Fib
+
+open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Target VerifiedCC.Logic LeanCFrontend
+
+/-- **From every initial state matching the loaded image**, no undefined
+behaviour, and every behaviour has the outcome `Common.Outcome output`. -/
+theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : List Link.Component}
+    {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {A : Nat → Prop}
+    {c₀ : C.State × List C.Event}
+    (hL : LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L)
+    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀)
+    (hs : ImageStart Target.x86_64_linux [(o, program)] L s₀ c₀) :
+    Safe (C.openLTS (linked o) (Common.env A)) c₀ ∧
+      ∀ b, Behaves (C.openLTS (linked o) (Common.env A)) c₀ b → Common.Outcome output b := by
+  obtain ⟨hwf, hlog, m, hm, hi, hst⟩ := hs
+  rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
+  · rcases c₀ with ⟨s, lg⟩
+    simp only at hs hlog; subst hs; subst hlog
+    have hcs : ∀ c ∈ pins Target.x86_64_linux [(o, program)] L ++ m.constraints, PtrBelow 4 c.p ∧ PtrBelow 4 c.q := by
+      intro c hc
+      rw [hm.constraints, List.append_nil] at hc
+      exact pins_below L c hc
+    exact outcome_of_reach rfl (reach_init hm hcs (Image.pin_consistent hL hwf hld hm hi))
+  · exact absurd (startupOK o _) hno
+
+/-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`). -/
+theorem machine_spec : MachineSpec := by
+  intro o bases foreign envRet L st s₀ A _ hL hld hfp
+  obtain ⟨c₀, hst, hb⟩ := compile_safe (Common.env A) [(o, program)] bases foreign envRet L st s₀ hL (linked_wf o)
+    hld hfp fun _ hc => (image_outcome hL hld hc).1
+  refine ⟨c₀, hst, fun bt hbt => ?_⟩
+  obtain ⟨bs, hbs, hrel⟩ := hb bt hbt
+  exact ⟨bs, hbs, (image_outcome hL hld hst).2 bs hbs, hrel⟩
+
+end TrackerTheorems.Fib

@@ -166,21 +166,25 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {evs : List Event} {m : Mem} {k 
 
 /-- A function's block at startup, kept by the environment's operations
 that read nothing. -/
-theorem fnBlock_after {m m₁ : Mem} {ops : List EnvOp} (hm : InitMem (linked o) m) (he : m.EnvOps A ops m₁)
+theorem fnBlock_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm : InitMem (linked o) m)
+    (hok : MemOK { m with constraints := cs }) (he : Mem.EnvOps A { m with constraints := cs } ops m₁)
     (hr : Libc.NoReads ops) {b : Nat} {s : Sym} (hs : (linked o).syms[b]? = some s) :
     ∃ blk, m₁.blocks b = some blk ∧ blk.alive = true ∧
       ((∃ u f body, (linked o).funDefs s = [(u, f, body)] ∧ blk.kind = .function (some u) s.name) ∨
         ((linked o).funDefs s = [] ∧ blk.kind = .function none s.name)) := by
   obtain ⟨blk, hb, hal, -, -, hw, ho, hk⟩ := init_sym hm hs
-  exact ⟨blk, (envOps_keep he hr (memOK_init hm).minv).1 b blk hb hw ho, hal, hk⟩
+  exact ⟨blk, (envOps_keep he hr hok.minv).1 b blk hb hw ho, hal, hk⟩
 
 /-- **From a startup memory**, every execution calls `main` in, which
 writes `output` and returns 0, and the process ends with status 0
 (module documentation). -/
-theorem reach_init {m : Mem} (hm : InitMem (linked o) m) :
-    Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done (.wait [] m, []) := by
+theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
+    (hcs : ∀ c ∈ cs, PtrBelow 4 c.p ∧ PtrBelow 4 c.q) (hpl : ∃ pl, Consistent { m with constraints := cs } pl) :
+    Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done
+      (.wait [] { m with constraints := cs }, []) := by
+  have hok := memOK_start hm hcs hpl
   obtain ⟨evs₀, hw₀⟩ := Writes.exists_ output.toList
-  refine .wait (.inr ⟨⟨m, rfl⟩, .inl rfl⟩) ⟨_, ⟨0, [], evs₀, fun _ => none, [], hw₀, rfl⟩, List.nil_prefix⟩
+  refine .wait (.inr ⟨⟨_, rfl⟩, .inl rfl⟩) ⟨_, ⟨0, [], evs₀, fun _ => none, [], hw₀, rfl⟩, List.nil_prefix⟩
     (by simp [openLTS]) fun l c' hs _ he => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
@@ -188,27 +192,28 @@ theorem reach_init {m : Mem} (hm : InitMem (linked o) m) :
   rcases step_top hs with ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, m₁, rfl, hr, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · subst hlog
-    have hw := (memOK_init hm).minv
-    obtain ⟨-, hnx, hx⟩ := envOps_keep hops hr hw
+    obtain ⟨-, hnx, hx⟩ := envOps_keep hops hr hok.minv
     have hfb : FibBlock 0 1 m₁ := by
-      obtain ⟨blk, hb, hal, ⟨u, f, body, hf, hk⟩ | ⟨hf, -⟩⟩ := fnBlock_after hm hops hr (b := 1) (by rw [linked_syms]; rfl)
+      obtain ⟨blk, hb, hal, ⟨u, f, body, hf, hk⟩ | ⟨hf, -⟩⟩ := fnBlock_after hm hok hops hr (b := 1) (by rw [linked_syms]; rfl)
       · rw [funDefs_fib] at hf; cases hf; exact ⟨blk, hb, hal, hk⟩
       · rw [funDefs_fib] at hf; cases hf
     have hpb : PBlocks 0 2 0 m₁ := by
       refine ⟨?_, ?_⟩
       · obtain ⟨blk, hb, hal, ⟨u, f, body, hf, hk⟩ | ⟨hf, -⟩⟩ :=
-          fnBlock_after hm hops hr (b := 2) (by rw [linked_syms]; rfl)
+          fnBlock_after hm hok hops hr (b := 2) (by rw [linked_syms]; rfl)
         · rw [funDefs_pu] at hf; cases hf; exact ⟨blk, hb, hal, hk⟩
         · rw [funDefs_pu] at hf; cases hf
       · obtain ⟨blk, hb, hal, ⟨u, f, body, hf, -⟩ | ⟨-, hk⟩⟩ :=
-          fnBlock_after hm hops hr (b := 0) (by rw [linked_syms]; rfl)
+          fnBlock_after hm hok hops hr (b := 0) (by rw [linked_syms]; rfl)
         · rw [funDefs_putchar] at hf; cases hf
         · exact ⟨blk, hb, hal, hk⟩
     have hN : 4 ≤ m₁.next := by
-      have := hm.next; rw [linked_syms, linked_strs] at this; simp at this; bomega
+      have := hm.next; rw [linked_syms, linked_strs] at this; simp at this
+      have hnx' : m.next ≤ m₁.next := hnx
+      bomega
     have hext : ExtInv (linked o) (env A) 0 pcFty m₁ := fun d hd => by rw [hx, hm.extDefs] at hd; cases hd
     refine main_spec (link_fib o) (link_pu o A) (fun c h => .inl h) [.callIn f [] ops] m₁
-      ((memOK_init hm).envOps hops hr) hext hpb hfb hN (fun p hp => by simpa using runPrefix_of hp)
+      (hok.envOps hops hr) hext hpb hfb hN (fun p hp => by simpa using runPrefix_of hp)
       fun evs m₂ k hw' hsc hi => ?_
     exact reach_ret hw' hi.ok hsc (by obtain ⟨blk, hb, hal, -⟩ := hi.iblk; exact ⟨blk, hb, hal⟩)
   · simp at hlast
@@ -380,7 +385,8 @@ theorem c_spec : CSpec := by
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
-    exact outcome_of_reach rfl (reach_init hm)
+    exact outcome_of_reach rfl (reach_init hm (cs := m.constraints) (fun c hc => by rw [hm.constraints] at hc; cases hc)
+      hm.placed)
   · exact absurd (startupOK o m) hno
 
 end TrackerTheorems.Fib

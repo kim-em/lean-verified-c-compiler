@@ -63,7 +63,8 @@ theorem _root_.VerifiedCC.Logic.MemOK.resetOf {m m' : Mem} (h : MemOK m) {b : Bl
   · exact h
   have hsh := hb blk hblk
   refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk 0 (List.replicate n .undef)) hblk
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1 ?_ (by simp [Mem.update, h.cons]) (fun b' blk' hb' => ?_)
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1 ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc))
+    (fun b' blk' hb' => ?_)
     (fun b' blk₀ hb' hs => ?_)
   · intro b' blk' d hb' hd
     by_cases e : b' = b

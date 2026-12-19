@@ -17,7 +17,8 @@ the only one the environment can call in with none (`funDefIn_main`).
 A startup memory of the link (`C.InitMem`) has the startup the program
 needs (`StartupOK`, `startupOK`), holds the functions' blocks and the
 environment's own static storage only, and is one the proofs start
-from (`memOK_init`).
+from (`memOK_start`), also with the image's placement facts recorded
+(`Main.pin`, `pins_below`).
 -/
 
 namespace TrackerTheorems.Fib
@@ -142,6 +143,85 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
     unfold Linked.objDefs; rw [objDecls_nil o s hs]; rfl
   exact ⟨fun s hs d hd => (by rw [h s hs] at hd; cases hd), fun s hs d hd => (by rw [h s hs] at hd; cases hd)⟩
 
+theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
+    s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "fib"⟩ ∨ s = ⟨some 0, "print_ulong"⟩ ∨ s = ⟨none, "main"⟩ := by
+  rw [linked_syms] at h; simpa using h
+
+theorem funDecls_fib : (linked o).funDecls ⟨some 0, "fib"⟩ = [(0, fibDecl)] := by rfl
+theorem funDecls_pu : (linked o).funDecls ⟨some 0, "print_ulong"⟩ = [(0, puDecl)] := by rfl
+theorem funDecls_main : (linked o).funDecls ⟨none, "main"⟩ = [(0, mainDecl)] := by rfl
+theorem funDefs_main : (linked o).funDefs ⟨none, "main"⟩ = [(0, mainDecl, mainBody)] := by rfl
+
+theorem objDefs_nil {s : Sym} (hs : s ∈ (linked o).syms) : (linked o).objDefs s = [] := by
+  unfold Linked.objDefs; rw [objDecls_nil o s hs]; rfl
+
+/-- **The unit links** (`C.Linked.WF`): it defines `fib`, `print_ulong`
+and `main` once each, declares `putchar`, and has no objects of its own
+and no attributes. -/
+theorem linked_wf : (linked o).WF where
+  target := by
+    intro P hP; rw [linked_units] at hP; simp only [List.mem_singleton] at hP; subst hP; rfl
+  oneDef := by
+    intro s hs; rw [objDefs_nil o hs]
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl <;>
+      simp [funDefs_putchar, funDefs_fib, funDefs_pu, funDefs_main]
+  oneKind := fun s hs => .inl (objDecls_nil o s hs)
+  sameObjType := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
+  sameFunType := by
+    intro s hs d hd d' hd'
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl <;>
+      simp only [funDecls_putchar, funDecls_fib, funDecls_pu, funDecls_main, List.mem_singleton] at hd hd' <;>
+      subst hd hd' <;> exact Linked.compatTy_none rfl
+  knrProto := by
+    intro s hs d hd hk
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl <;>
+      simp only [funDefs_putchar, funDefs_fib, funDefs_pu, funDefs_main, List.mem_singleton, List.not_mem_nil] at hd <;>
+      subst hd <;> (exfalso; rcases hk with h | h <;> revert h <;> decide)
+  localDef := by
+    intro s hs hu
+    rw [objDefs_nil o hs]
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl
+    · cases hu
+    · rw [funDefs_fib]; rfl
+    · rw [funDefs_pu]; rfl
+    · cases hu
+  objTypes := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
+  defTypes := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
+  sameSize := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
+  tlsAgree := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
+  tlsNoAddr := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
+  tlsNoRef := by
+    intro u P hP g hg i hi
+    have hall : program.globals.toList.all (fun g => g.init.isNone) = true := by rfl
+    rw [linked_units] at hP
+    cases u with
+    | succ u => simp at hP
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hP; subst hP
+      have := List.all_eq_true.1 hall g hg
+      rw [hi] at this; cases this
+  noObjAttrs := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
+  noFunAttrs := by
+    intro s hs d hd
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl <;>
+      simp only [funDecls_putchar, funDecls_fib, funDecls_pu, funDecls_main, List.mem_singleton] at hd <;>
+      subst hd <;> rfl
+  visDef := by
+    intro s hs hu hv
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl
+    · rw [objDecls_nil o _ hs, funDecls_putchar] at hv
+      simp [show pcDecl.attrs.visibility = none from rfl] at hv
+    · cases hu
+    · cases hu
+    · exact .inr (by rw [funDefs_main]; simp)
+  noInlineOnly := by
+    intro s hs d hd
+    rcases mem_syms o hs with rfl | rfl | rfl | rfl <;>
+      simp only [funDecls_putchar, funDecls_fib, funDecls_pu, funDecls_main, List.mem_singleton] at hd <;>
+      subst hd <;> decide
+  alignDef := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
+  initOK := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
+
 end
 
 /-! ### The startup memory -/
@@ -187,10 +267,15 @@ theorem init_died (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.bl
   · exact h
   · exact h.2.2.2.2.1
 
-/-- **A startup memory is one the proofs start from.** -/
-theorem memOK_init (hm : InitMem (linked o) m) : MemOK m := by
-  refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hm.placed⟩,
-    fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd), hm.constraints,
+/-- **A startup memory is one the proofs start from**, with recorded
+comparisons `cs` that name only the startup blocks of the units' symbols
+and leave a placement (the image's placement facts, `Main.pin`). -/
+theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 4 c.p ∧ PtrBelow 4 c.q)
+    (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
+  have h4 : 4 ≤ m.next := by have := hm.next; rw [linked_syms, linked_strs] at this; simpa using this
+  refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
+    fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
+    fun c hc => ⟨(hcs c hc).1.mono h4, (hcs c hc).2.mono h4⟩,
     fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
   intro b blk i p hb hsh hi hp b₀ hpb
   rcases init_block hm hb with ⟨-, hsz, -⟩ | ⟨-, hst⟩
@@ -220,6 +305,23 @@ theorem memOK_init (hm : InitMem (linked o) m) : MemOK m := by
       rcases hown' with ⟨s, hs, hu⟩ | ho
       · exact .sym hs hu
       · exact .env htb ho
+
+/-- The image's placement facts name only the startup blocks of the
+units' symbols. -/
+theorem pins_below (L : VerifiedCC.Target.Link.Linked) : ∀ c ∈ pins Target.x86_64_linux [(o, program)] L, PtrBelow 4 c.p ∧ PtrBelow 4 c.q := by
+  intro c hc
+  unfold pins at hc
+  obtain ⟨⟨s, b⟩, hsb, hc⟩ := List.mem_filterMap.1 hc
+  obtain ⟨l, -, hc⟩ := Option.bind_eq_some_iff.1 hc
+  obtain ⟨a, -, hc⟩ := Option.bind_eq_some_iff.1 hc
+  cases hc
+  have hlt := (List.mem_zipIdx hsb).2.1
+  rw [Linked.statics_length] at hlt
+  refine ⟨?_, trivial⟩
+  show b < 4
+  have : (srcOf Target.x86_64_linux [(o, program)]).syms.length + (srcOf Target.x86_64_linux [(o, program)]).strs.length = 4 := by
+    rw [linked_syms o, linked_strs o]; rfl
+  omega
 end
 
 end TrackerTheorems.Fib

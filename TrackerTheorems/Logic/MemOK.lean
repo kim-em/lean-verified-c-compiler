@@ -11,15 +11,16 @@ import VerifiedCCSpec.C.Libc
 # The memory of a whole program between its calls
 
 `MemOK m`: the invariant of the memory (`MInv`), every block that died
-did so before the clock, no comparison recorded, every exposed block
-shared, and every pointer stored whole in a shared block naming a shared
-block. It gives `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the
-environment with integer arguments shares nothing, and it holds of a
-startup memory with no static objects of the units' own
-(`MemOK.init`), and is kept by the units' allocations of private
-blocks, their stores to them, their frees, a call that keeps its
-caller's memory (`Keeps`), and the environment's operations that read
-nothing (`MemOK.envOps`).
+did so before the clock, every recorded comparison naming only blocks
+already allocated (`ConsBelow`: the placement facts of the startup
+blocks that `Main.pin` records), every exposed block shared, and every
+pointer stored whole in a shared block naming a shared block. It gives
+`Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
+integer arguments shares nothing, and it is kept by the units'
+allocations of private blocks, their stores to them, their frees, a call
+that keeps its caller's memory (`Keeps`), and the environment's
+operations that read nothing (`MemOK.envOps`). A program's proof shows
+it of its startup memories (for fib, `Fib.memOK_start`).
 -/
 
 namespace VerifiedCC.Logic
@@ -39,7 +40,7 @@ documentation). -/
 structure MemOK (m : Mem) : Prop where
   minv : MInv m
   clocked : Clocked m
-  cons : m.constraints = []
+  cons : ConsBelow m m.next
   exposed : ExposedShared m
   words : WordsShared m
 
@@ -75,7 +76,7 @@ theorem envClosed (h : MemOK m) : m.EnvClosed := by
 
 /-- A change of the blocks that keeps every block's flags and size, and
 the contents of the shared ones. -/
-theorem of_flags (h : MemOK m) (hw : MInv m') (hcl : Clocked m') (hcons : m'.constraints = [])
+theorem of_flags (h : MemOK m) (hw : MInv m') (hcl : Clocked m') (hcons : ConsBelow m' m'.next)
     (hfl : ∀ b blk', m'.blocks b = some blk' → (blk'.shared = false ∧ blk'.exposed = false) ∨
       ∃ blk, m.blocks b = some blk ∧ blk'.shared = blk.shared ∧
         blk'.exposed = blk.exposed ∧ blk'.size = blk.size ∧ (blk.shared = true → blk'.contents = blk.contents))
@@ -105,7 +106,7 @@ theorem storeMem (h : MemOK m) {b : BlockId} (hb : ∀ blk, m.blocks b = some bl
     have hsh := hb blk hblk
     refine h.of_flags ((VerifiedCC.Proof.CStep.pres_update (blk' := Mem.setBytes blk 0 _) hblk
       ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl) h.minv).1
-      ?_ (by simp [Mem.update, h.cons]) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
+      ?_ (fun c hc => h.cons c (by simpa [Mem.update] using hc)) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
     · have := clocked_storeMem h.clocked b n v
       simpa [VerifiedCC.Logic.storeMem, hblk] using this
     · by_cases e : b' = b
@@ -122,9 +123,9 @@ theorem alloc (h : MemOK m) {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
     (hal : 0 < align) (hfit : align + size ≤ addrBound) : MemOK (m.alloc size align vr kd o rl).1 := by
   obtain ⟨pl, hc⟩ := h.minv.consistent
   obtain ⟨pl', hc', -⟩ := VerifiedCC.Proof.CStep.alloc_consistent (vr := vr) (k := kd) (o := o) (rl := rl) hc
-    h.fresh hal hfit (by simp [h.cons])
+    h.fresh hal hfit (fun c hc _ => ⟨locOf_upd (h.cons c hc).1 (Nat.le_refl _), locOf_upd (h.cons c hc).2 (Nat.le_refl _)⟩)
   refine h.of_flags ((VerifiedCC.Proof.CStep.alloc_pres ⟨pl', hc'⟩) h.minv).1 (clocked_alloc h.clocked)
-    (by simp [Mem.alloc, Mem.update, h.cons]) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
+    ((consBelow_alloc h.cons).mono (by simp [Mem.alloc])) (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
   · simp only [Mem.alloc, Mem.update] at hb
     split at hb
     · cases hb; exact .inl ⟨rfl, rfl⟩
@@ -137,7 +138,7 @@ theorem alloc (h : MemOK m) {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
 theorem free (h : MemOK m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (hal : blk.alive = true) :
     MemOK (m.free b blk) := by
   refine h.of_flags (VerifiedCC.Proof.CStep.free_pres h.minv hb hal).1 (clocked_free h.clocked)
-    (by simp [Mem.free, Mem.update, h.cons]) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
+    (consBelow_free h.cons) (fun b' blk' hb' => ?_) (fun b' blk₀ hb' hs => ?_)
   · simp only [Mem.free, Mem.update] at hb'
     split at hb'
     · next e => subst e; cases hb'; exact .inr ⟨blk, hb, rfl, rfl, rfl, fun _ => rfl⟩
@@ -157,7 +158,7 @@ theorem freeAll_nil (h : MemOK m) : MemOK (m.freeAll []) := h
 
 /-- **A call that keeps its caller's memory**, and leaves a placement. -/
 theorem keeps (h : MemOK m) {m₂ : Mem} (hk : Keeps m m₂) (hpl : ∃ pl, Consistent m₂ pl) : MemOK m₂ := by
-  refine h.of_flags ⟨hk.fresh, fun b blk hb hal => ?_, hpl⟩ (hk.clocked h.clocked) (by rw [hk.constraints, h.cons])
+  refine h.of_flags ⟨hk.fresh, fun b blk hb hal => ?_, hpl⟩ (hk.clocked h.clocked) ((hk.consBelow h.cons).mono hk.next_le)
     (fun b blk' hb => ?_) (fun b blk hb hs => ?_)
   · by_cases hlt : b < m.next
     · rw [hk.old b hlt] at hb; exact h.minv.died b blk hb hal
@@ -176,15 +177,15 @@ theorem bindExt (h : MemOK m) (sym : String) (hh : Nat) (t : LeanCFrontend.Ast.F
 /-- The environment's operations that read nothing keep the invariant's
 other parts. -/
 theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m ops m') (hr : Libc.NoReads ops) :
-    Mem.Fresh m → Clocked m → m.constraints = [] → ExposedShared m → WordsShared m →
-      Mem.Fresh m' ∧ Clocked m' ∧ m'.constraints = [] ∧ ExposedShared m' ∧ WordsShared m' := by
+    Mem.Fresh m → Clocked m → ConsBelow m m.next → ExposedShared m → WordsShared m →
+      Mem.Fresh m' ∧ Clocked m' ∧ ConsBelow m' m'.next ∧ ExposedShared m' ∧ WordsShared m' := by
   induction he with
   | nil => exact fun a b c d e => ⟨a, b, c, d, e⟩
   | read => exact absurd rfl (hr _ List.mem_cons_self _ _)
   | @write m₀ _ a v ops b blk base hs hwr _ ih =>
     intro hfr hcl hcons hex hwd
     have hb := hs.1
-    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (by simp [Mem.update, hcons]) ?_ ?_
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (fun c hc => hcons c (by simpa [Mem.update] using hc)) ?_ ?_
     · intro b' hle
       have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
       simp [Mem.update, hne, hfr b' hle]
@@ -227,7 +228,9 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
         some { blk with addr := some a, exposed := true, shared := true } := by simp [Mem.update]
     have hlt : ∀ b' blk', m₀.blocks b' = some blk' → b' ≠ m₀.next := fun b' blk' h e => by
       subst e; rw [hfr _ (Nat.le_refl _)] at h; cases h
-    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_ (by simp [Mem.alloc, Mem.update, hcons]) ?_ ?_
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ ?_
+      (fun c hc => (hcons c (by simpa [Mem.alloc, Mem.update] using hc)).imp (·.mono (by simp [Mem.alloc, Mem.update]))
+        (·.mono (by simp [Mem.alloc, Mem.update]))) ?_ ?_
     · intro b' hle
       have hle' : m₀.next + 1 ≤ b' := hle
       have hne : b' ≠ m₀.next := by bomega
@@ -251,7 +254,7 @@ theorem envOps_aux {A : Nat → Prop} {ops : List EnvOp} (he : Mem.EnvOps A m op
         exact ⟨blk₀, by rw [hold b₀ (hlt _ _ hb₀)]; exact hb₀, hs₀⟩
   | @free m₀ _ a ops b blk hb hal hown ha _ ih =>
     intro hfr hcl hcons hex hwd
-    refine ih (fun op hop => hr op (by simp [hop])) ?_ (clocked_free hcl) (by simp [Mem.free, Mem.update, hcons]) ?_ ?_
+    refine ih (fun op hop => hr op (by simp [hop])) ?_ (clocked_free hcl) (consBelow_free hcons) ?_ ?_
     · intro b' hle
       have hne : b' ≠ b := fun e => by subst e; rw [hfr _ hle] at hb; cases hb
       simp [Mem.free, Mem.update, hne, hfr b' hle]

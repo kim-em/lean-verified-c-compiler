@@ -53,7 +53,7 @@ theorem pre_of_memOK {L : Linked} {u bf N : Nat} (hL : Link L u bf N) {m : Mem} 
     (hfb : FibBlock u bf m) (hN : N ≤ m.next) : ∃ pl X, Pre u bf N m pl X := by
   obtain ⟨pl, hc⟩ := hok.minv.consistent
   obtain ⟨X, hb, h16, h0⟩ := exists_below hok.fresh pl
-  exact ⟨pl, X, hc, hok.fresh, hok.clocked, hb, (fun c hc' => by rw [hok.cons] at hc'; cases hc'), hN, hfb,
+  exact ⟨pl, X, hc, hok.fresh, hok.clocked, hb, hok.cons, hN, hfb,
     hL.globals _ _ hL.resolve, h16, h0⟩
 
 /-- `main`'s variables read alike after a call. -/

@@ -35,6 +35,15 @@ def PtrBelow (N : Nat) : Ptr → Prop
 /-- The recorded comparisons name only blocks below `N`. -/
 def ConsBelow (m : Mem) (N : Nat) : Prop := ∀ c ∈ m.constraints, PtrBelow N c.p ∧ PtrBelow N c.q
 
+theorem PtrBelow.mono {N N' : Nat} {p : Ptr} (h : PtrBelow N p) (hle : N ≤ N') : PtrBelow N' p := by
+  cases p with
+  | blk b _ => exact Nat.lt_of_lt_of_le h hle
+  | addr => trivial
+  | amb b₁ b₂ _ => exact ⟨Nat.lt_of_lt_of_le h.1 hle, Nat.lt_of_lt_of_le h.2 hle⟩
+
+theorem ConsBelow.mono {m : Mem} {N N' : Nat} (h : ConsBelow m N) (hle : N ≤ N') : ConsBelow m N' :=
+  fun c hc => ⟨(h c hc).1.mono hle, (h c hc).2.mono hle⟩
+
 theorem locOf_upd {N nb x : Nat} {pl : BlockId → Nat} {p : Ptr} (h : PtrBelow N p) (hN : N ≤ nb) :
     locOf (fun b => if b = nb then x else pl b) p = locOf pl p := by
   cases p with

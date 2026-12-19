@@ -34,7 +34,7 @@ structure Pre (u bf N : Nat) (m : Mem) (pl : BlockId → Nat) (X : Nat) : Prop w
   fresh : VerifiedCC.Logic.Mem.Fresh m
   clocked : Clocked m
   below : Below m pl X
-  consBelow : ConsBelow m N
+  consBelow : ConsBelow m m.next
   hN : N ≤ m.next
   fblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "fib"
   bfN : bf < N
@@ -56,8 +56,8 @@ theorem entry_fresh (h : VerifiedCC.Logic.Mem.Fresh m) (v : Int) : VerifiedCC.Lo
 theorem entry_clocked (h : Clocked m) (v : Int) : Clocked (entryMem L u m v) :=
   clocked_storeMem (clocked_alloc h) _ _ _
 
-theorem entry_consBelow (h : ConsBelow m N) (v : Int) : ConsBelow (entryMem L u m v) N :=
-  consBelow_storeMem (consBelow_alloc h) _ _ _
+theorem entry_consBelow (h : ConsBelow m m.next) (v : Int) : ConsBelow (entryMem L u m v) (entryMem L u m v).next :=
+  (consBelow_storeMem (consBelow_alloc h) _ _ _).mono (by rw [entry_next]; omega)
 
 theorem entry_cellAt (hT : L.target = Target.x86_64_linux) :
     CellAt (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 m.next 4 4 := by
@@ -74,14 +74,14 @@ theorem entry_consistent (hp : Pre u bf N m pl X) (v : Int) :
   obtain ⟨hc, hb⟩ := consistent_allocAt (size := 4) (align := fibParam.var.align)
     (vr := volRanges L.target (L.comps (Act.start u fibDecl fibBody).unit) 4 fibParam.var.type)
     (k := localKind fibParam.var.type) (o := .unit) (rl := false)
-    hp.cons hp.fresh hp.clocked hp.below hp.consBelow hp.hN
+    hp.cons hp.fresh hp.clocked hp.below hp.consBelow (Nat.le_refl _)
     (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)
   exact ⟨consistent_storeMem hc _ _ _, below_storeMem hb _ _ _⟩
 
 theorem entry_alloc_consistent (hp : Pre u bf N m pl X) :
     ∃ pl', Consistent (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 pl' :=
   ⟨_, (consistent_allocAt (size := 4) (o := .unit) (rl := false) hp.cons hp.fresh hp.clocked hp.below hp.consBelow
-    hp.hN (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)).1⟩
+    (Nat.le_refl _) (by rw [fibParam_align]; have := hp.align; omega) hp.pos (by rw [fibParam_align]; decide)).1⟩
 end
 
 end TrackerTheorems.Fib
