@@ -58,4 +58,5 @@ import TrackerTheorems.Hanoi.Call
 import TrackerTheorems.Hanoi.Exprs
 import TrackerTheorems.Hanoi.Proof
 import TrackerTheorems.Hanoi.Main
+import TrackerTheorems.Hanoi.Whole
 import TrackerTheorems.Hanoi.Start
