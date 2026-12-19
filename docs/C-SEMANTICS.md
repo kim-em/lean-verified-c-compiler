@@ -646,42 +646,46 @@ admits since the aggregates unblocker's PR A (`Slice.checkCompInit`)
 unless the object holds a union by value or is `register`-like. On the
 path where `Step.initIndet` leaves its bytes indeterminate (`Step.initAgg`
 zeroes them, `c17-13`), a plain lvalue conversion, as above, of a
-member no store has reached, at one of the integer types the first
-paragraph names, gives `mixed` (`Mem.Decode.indet`) and a use that needs
+member any of whose bytes still holds `.undef` (no store has written it
+and no character read has picked it), at one of the integer types the
+first paragraph names, gives `mixed` (`Mem.Decode.indet`) and a use that needs
 its value is undefined: `struct S { unsigned n; } s; g(&s); return s.n +
 1u;`, with `g` storing nothing, has no step at the addition. C17 reads
 such a member as an unspecified value (6.2.6.1p5, 6.7.9p10, 3.19.3): for
 a type with no trap representation on x86-64 (these integer types) the
 read is not undefined, and its use is undefined only where the
 consuming operation's own conditions make it so for the value read
-(`1u / (s.n & 1u)`, as above), except under 6.3.2.1p2 for an object that
-could have been declared `register`, which the intake still refuses
-(`c17-146`). lvcc treats it as undefined, so it is less defined than
+(`1u / (s.n & 1u)`, as above); 6.3.2.1p2 does not apply, as the lvalue
+designates the member, which cannot be declared `register` (6.5.2.3p3,
+6.7.2.1p1), and the intake refuses the structures whose enclosing block
+the model marks `register`-like (`c17-146`). lvcc treats it as undefined, so it is less defined than
 C17. A character member read picks a byte, as C17 has it
 (`Mem.LoadChar.pick`; the object's address is taken, it is assigned or
 it has an alignment specifier, so it is not `register`-like), and a
 member of type `_Bool` is outside the slice. A pointer member's read of
-unstored bytes gives `mixed` too (`Mem.Decode.ptrIndet`), which no
+bytes still holding `.undef` gives `mixed` too (`Mem.Decode.ptrIndet`), which no
 operation that needs a pointer takes: that is the general restriction on
 using an indeterminate value (*Not yet kept out*, *Using an
 indeterminate value*), as for a pointer scalar, not this entry. The compiler zeroes the object (`Step.initAgg`'s alternative),
 so its code reads 0 there. This extension lifts with the rest of the
 entry.
 
-The lift of this entry is #574 (C2): #267's C3 widened to scalars, or a
+The lift of this entry is #574: #267's C3 widened to scalars, or a
 dedicated follow-up.
 
 <a id="c17-149"></a>*Less defined than C17 (6.2.6.1p4, p6, 7.24.2.1p2): not yet kept out* (coordinator ruling on #718, round 1, option a; [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719)).
 A copy of a byte stored as `.undef` copies the marker, not a value, and
-the first C character read at each location still holding `.undef`
-picks a byte and installs it there (`Mem.LoadChar.pick`; later reads of
-that location, and copies made from it after the pick, agree with it).
+the first C character read at each location still holding `.undef`, in
+a block whose `regLike` is false, picks a byte and installs it there
+(`Mem.LoadChar.pick`; later reads of that location, and copies made from
+it after the pick, agree with it; in a `register`-like block the read
+loads `.undef`, `c17-146`).
 So the source and each copy made before any pick choose independently,
 and one indeterminate byte can read differently through them. The
 copies are a byte copy (`__builtin_memcpy`, `Red.memcpy`) and a scalar
 copy of an indeterminate value (`mixed` or `undef`, which initialisation
-and assignment store back as `.undef` bytes, `Mem.encode`, as
-`c17-147` allows); a foreign read (`Mem.ReadOK`) or a return's snapshot
+and assignment store back byte for byte, `Mem.encode`: each `.undef`
+marker and each determinate byte kept, as `c17-147` allows); a foreign read (`Mem.ReadOK`) or a return's snapshot
 (`Mem.SnapOK`) reports its own byte and leaves `.undef` too, so the
 environment and a later C read can disagree. With `struct S { unsigned
 char c; unsigned n; } s; unsigned char a[8], b[8]; s.c = 1; s.n = 2;
@@ -697,13 +701,19 @@ copy), so the comparisons are 1 (GCC folds the first example to 1 at
 indeterminate value may change and library functions on indeterminate
 values are undefined, is not taken as cancelling that here. Scalars
 reach this since #440 PR 3 (`unsigned x; __builtin_memcpy(a, &x, 4);
-__builtin_memcpy(b, a, 4);`), and structure padding and unstored
-members since the aggregates unblocker's PR A (`Slice.checkCompInit`).
+__builtin_memcpy(b, a, 4);`), including a scalar's `.undef` bytes copied
+into an initialised structure's padding (`__builtin_memcpy(p + 1, &x,
+1)` through a character view); the aggregates unblocker's PR A adds the
+padding and unstored-member bytes of structures declared without an
+initialiser (`Slice.checkCompInit`).
 No refusal keeps it out: that would mean refusing every copy from an
 object that may hold `.undef` bytes. It lifts with
-docs/design/CHOICE-ORACLE.md's C2, #574, or #719, which picks each
+#719, which picks each
 `.undef` byte at the copy (in `Red.memcpy`, and for scalar copies and
-foreign reads alike) so that the source and its copies agree.
+foreign reads alike) so that the source and its copies agree, or with
+docs/design/CHOICE-ORACLE.md's C2 or #574 widened to `.undef` copies
+(their written scopes, dead pointer fragments and scalar reads, do not
+include them).
 
 Passing an indeterminate value to a function, or returning one, is
 undefined in this semantics where C would pass it on: this is an explicit
@@ -1857,8 +1867,8 @@ one-byte `_Bool` read (`Chunk.bool`, not a character chunk) of an unstored
 byte to `undef`, and a use that needs its value is undefined, until
 C3 (*Bytes and the uninitialised-read rule*). The intake refuses the
 union cases (an object holding a union by value) and `_Bool` members
-(`slice.type`); a plain integer read of a structure's unstored member
-is admitted and is `c17-147`'s, less defined, not yet kept out, and a
+(`slice.type`); a plain integer read of a structure's member any of
+whose bytes still holds `.undef` is admitted and is `c17-147`'s, less defined, not yet kept out, and a
 pointer member's is under *Using an indeterminate value* (*Not yet kept
 out*). A byte copy (`__builtin_memcpy`, `Red.memcpy`) carries such
 bytes, `.undef`, into its destination, even one whose padding an
@@ -1866,9 +1876,12 @@ initialiser zeroed (also during the initialiser, from one of its own
 expressions), and copies of one such byte can read differently
 (`c17-149`, less defined, not yet kept out); through such a copy a
 union's other member can also read `.undef` bytes (`c17-147`'s general
-integer case). Among declared objects, nothing else leaves an object's padding
-indeterminate in the intake (allocated storage starts `.undef`,
-`EnvOps.alloc`): static objects are zero, whole-object
+integer case). So does a scalar store of an indeterminate value through
+a character view (`p[1] = x` with `p` viewing an initialised structure
+and `x` an uninitialised `unsigned char`: `Red.assign` stores the
+`.undef` it reads). Among declared objects, nothing else leaves an
+object's padding indeterminate in the intake (allocated storage starts
+`.undef`, `EnvOps.alloc`): static objects' padding starts zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
 intake refuses a jump past an initialiser (`slice.jump-init`, which C17
 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
@@ -11789,7 +11802,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`), and, since the aggregates unblocker's PR A, through a member no store has reached of an automatic structure without an initialiser (`struct S s; g(&s); s.n + 1u`; C17: an unspecified value, not undefined for these types on x86-64 outside 6.3.2.1p2's `register`-like objects, which stay refused, `c17-146`, a use undefined only where the consuming operation's own conditions make it so; lvcc: undefined, less defined than C17; lifted when C2/#574 lands); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
-| [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy` or a scalar copy of an indeterminate value, copies the marker, and the first character read at each location still holding it picks and installs a byte, so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since #440 PR 3 and by structure padding since the aggregates unblocker's PR A; lifted by CHOICE-ORACLE C2, #574 or [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719) |
+| [Bytes and the uninitialised-read rule](#c17-149) (a copy of a `.undef` byte, by `__builtin_memcpy` or a scalar copy of an indeterminate value, copies the marker, and the first character read at each location still holding it, in a block whose `regLike` is false, picks and installs a byte, so the source and copies made before a pick (and a foreign read or snapshot, which leaves `.undef`) can read one indeterminate byte differently; `1u / (a[1] == b[1])` after two copies of a structure's padding byte may have no step, where C17 copies the unspecified value and gives 1) | 6.2.6.1p4, p6, 7.24.2.1p2 | not yet kept out (coordinator ruling on #718, option a): reached by scalars since #440 PR 3 (their `.undef` bytes also copied into an initialised structure's padding), and by the padding and unstored members of structures declared without an initialiser since the aggregates unblocker's PR A; lifted by [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719), or CHOICE-ORACLE C2 or #574 widened to `.undef` copies |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
 *Lifted by #440 PR 3*; now admitted: tests/intake/accept/ptr-bytes.c,
@@ -13734,11 +13747,13 @@ refusal.
   (`Step.initIndet` is an alternative for the same `init s #[]`: it
   makes every byte indeterminate, on entry and when a backward `goto`
   reaches the declaration again (C17 6.8p3; *Small constructs*). On
-  that path a character read of a member never stored picks a byte
-  (`c17-145`), as C17 gives an unspecified value; a plain integer read
-  gives `mixed`, whose use is undefined (`c17-147`, less defined than
-  C17); and a `register`-like object, which 6.3.2.1p2 makes undefined to
-  read, is refused (`c17-146`). The zeroing alternative remains, and it
+  that path a character read of a byte still holding `.undef` picks a
+  byte (`c17-145`), as C17 gives an unspecified value; a plain integer
+  read of a member with such a byte gives `mixed`, whose use is undefined
+  (`c17-147`, less defined than C17); and a structure whose enclosing
+  block the model marks `register`-like, whose character member read
+  would load `.undef` though the member lvalue is outside 6.3.2.1p2
+  (6.5.2.3p3, 6.7.2.1p1), is refused (`c17-146`). The zeroing alternative remains, and it
   should go.)
 
 * An assignment whose value is read from an object that overlaps the

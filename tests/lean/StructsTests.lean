@@ -390,7 +390,8 @@ theorem comp_init :
 -- would reach it again (C17 6.8p3), is `slice.goto-back`.
 #guard ids? "struct s { int a; }; int f(void) { goto set; struct s v; set: v.a = 7; return v.a; }" == some []
 #guard ids? "struct s { int a; }; int f(int n) { again: ; struct s v; v.a = n; if (n-- > 0) goto again; return v.a; }" == some ["slice.goto-back"]
--- An alignment specifier takes the object out of 6.3.2.1p2's case: one
+-- An alignment specifier takes the enclosing object's block out of the
+-- model's `register`-like case (C17 6.7.5p2: no `register` object has one): one
 -- the frontend keeps (`explicitAlign`), and `_Alignas(0)`, which it marks
 -- only (`LocalVar.notRegisterable`).
 #guard ids? "struct s { int a; }; int f(void) { _Alignas(4) struct s v; return v.a; }" == some []

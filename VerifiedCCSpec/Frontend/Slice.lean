@@ -3003,35 +3003,40 @@ end
 them, declared without an initialiser (`.init x #[]`). Reaching the
 declaration either zeroes it (`C.Step.initAgg`, which the compiler
 takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
-6.7.9p10). On the second path, its padding and any member never stored
-hold indeterminate bytes:
-* a character read of such a byte picks an unspecified one
-  (`C.Mem.LoadChar.pick`), as C17 6.2.6.1p6 has it, except in a
-  `register`-like object (`C.regLikeIn`), whose character member read
-  loads `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is
-  refused here;
-* a union's other member reads its bytes beyond the member stored as
-  indeterminate (6.2.6.1p7 makes them unspecified): a multi-byte
-  integer or pointer access decodes them to `mixed`, a one-byte `_Bool`
-  one to `undef` (a character one picks, `C.Mem.LoadChar`): an object
-  that holds a union by value, at any depth (`deepAll`), is refused
-  here, and so is one whose layout the table does not give (a missing
-  entry, for which `deepAll` fails too);
-* a plain multi-byte integer read of a member never stored gives
-  `mixed`, whose use is undefined where C17 gives an unspecified value:
-  docs/C-SEMANTICS.md, `c17-147` (#574), not kept out, for members as for
-  scalars; an object pointer member's read gives `mixed` too
-  (`C.Mem.Decode.ptrIndet`), under the general restriction on using an
-  indeterminate value (*Not yet kept out*, *Using an indeterminate
-  value*), as for a pointer scalar.
+6.7.9p10). On the second path, its bytes hold `.undef` until a store
+writes them or a character read picks them (`C.Mem.LoadChar.pick`
+installs the byte it picks). While a byte still holds `.undef`:
+* a character read of it picks an unspecified one, as C17 6.2.6.1p6 has
+  it, except in a `register`-like object (`C.regLikeIn`, of the
+  enclosing object's block), whose character member read loads
+  `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
+  here;
+* a union's other member reads the bytes beyond the member stored that
+  still hold `.undef` as indeterminate (6.2.6.1p7 makes them
+  unspecified; bytes an earlier store wrote keep their values): a
+  multi-byte integer or pointer access decodes them to `mixed`, a
+  one-byte `_Bool` one to `undef` (a character one picks,
+  `C.Mem.LoadChar`): an object that holds a union by value, at any depth
+  (`deepAll`), is refused here, and so is one whose layout the table does
+  not give (a missing entry, for which `deepAll` fails too);
+* a plain multi-byte integer read of a member any of whose bytes still
+  holds `.undef` gives `mixed`, whose use is undefined where C17 gives an
+  unspecified value: docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  for members as for scalars; an object pointer member's read gives
+  `mixed` too (`C.Mem.Decode.ptrIndet`), under the general restriction on
+  using an indeterminate value (*Not yet kept out*, *Using an
+  indeterminate value*), as for a pointer scalar.
 Member stores write only their member's bytes (`C.Mem.Store`). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
-is determinate after that zeroing, until a byte copy into the object
-(`__builtin_memcpy`, also from one of the list's own expressions) brings
-`.undef` bytes from an uninitialised one (docs/C-SEMANTICS.md,
-`c17-149`); one initialised by a single expression
-(`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed, and
-its padding is the expression's value's (`C.PadStore`). -/
+is determinate after that zeroing, until a store of `.undef` bytes into
+it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
+from one of the list's own expressions, or a scalar store of an
+indeterminate value through a character view) brings them back
+(docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
+(`wholeInit`, `C.Step.initS` then `C.Step.initAggV`) is not zeroed: its
+members' bytes are the value's, and its padding bytes are chosen
+concrete bytes, which may differ from the value's (`C.PadStore`, C17
+6.2.6.1p6, 6.7.9p13). -/
 def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
     (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
