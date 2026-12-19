@@ -5744,15 +5744,17 @@ the intake and the semantics. Strict C17 rejects it at file scope
   instance's values are seen until each write. The frontend's steps are
   in initialiser-list order (lean-c-frontend 63fa194,
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
-  imprecisions*). A GNU range designator whose value has no side
-  effects is a store per element, each with the same value expression
+  imprecisions*). A GNU range designator whose value the frontend's
+  conservative classifier finds free of side effects (a statement
+  expression, `({ 7; })`, is not, and gets a temporary) is a store per
+  element, each with the same value expression term and no temporary
   (`frontend_lit_range_shared`). The model evaluates the value once and
   holds it for all of them (`litHold`; `lit_range_once`), its sharing
   rule: a sibling initialiser with a side effect cannot
   fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
   `p[0] == p[1]`). This is the model's rule, not a description of GCC's
-  code: GCC's documentation promises only that a range value's side
-  effects happen once, and GCC can compute a value with none again for
+  code: GCC's documentation promises only that, when a range's value is
+  evaluated, its side effects are not repeated for each element (an overridden one's may be omitted altogether: GCC 11.5 makes no call of `bump` for `int a[2] = {[0 ... 1] = bump(), [0] = 0, [1] = 1};`, as C17 6.7.9p19's footnote allows), and GCC can compute a value with none again for
   each element (GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
   `(int *[4]){[0 ... 3] = &x}`). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
@@ -6711,8 +6713,9 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   does not expose or share the block: it lets no one else reach the
   object. The decoding can expose, as for any load, before the event's
   reveal: a non-pointer read of bytes holding a live pointer fragment
-  exposes that pointer's block (`ExposeFrags.fragLive`, *Bytes and the
-  uninitialised-read rule*), so a volatile character read of a byte of
+  exposes that pointer's block when the pointer has block provenance
+  (`ExposeFrags.fragLive`, *Bytes and the uninitialised-read rule*; a
+  null pointer's fragments, `.addr 0`, expose nothing), so a volatile character read of a byte of
   an object that holds a pointer to itself exposes the object's own
   block.
   The event's value is the value read as an ABI value (`VolAbi`): an
@@ -9189,9 +9192,10 @@ allocated section as a localised definition (`Elf.File.localCandidate`,
 `Elf.File.rawSymbols`), and the model of an executable then leaves the
 localised foreign definitions out (`ImageCheck.modelWith`); where
 `L.symbols` keeps `x`'s local `STT_OBJECT` (GCC's `x.0`, of size 4)
-with its size, that extent is in the loaded image's footprint, so the
-announcement below is a bad operation (`EnvBadOps.allocBad`;
-restriction 8 (d)). Its absence from `L.symbols` is not enough for the
+with its size, that extent is in the loaded image's footprint, so,
+under the main statements' premise that `E.imageArea` covers the
+footprint, the announcement below is a bad operation
+(`EnvBadOps.allocBad`; restriction 8 (d)). Its absence from `L.symbols` is not enough for the
 announcement either: the announced span must lie wholly outside the
 environment's area `E.imageArea`, which may reserve more than the
 footprint, and outside the footprint's code, stack and unit pieces,
@@ -13787,15 +13791,19 @@ profile refusal):
     candidates, `Mem.IntToPtr`, so a null test of the
     loaded `p` can succeed while a later use that needs the lost
     provenance, as `*p`, is undefined in the source), restriction 8's
-    storage that is never announced (a pointer to it is rebuilt from the
-    candidates, and (a) and (c), read-only data and the provenance of
-    announced bytes), and restriction 15's pointer to a
+    (a) and (c), read-only data and the provenance of announced bytes,
+    and restriction 15's pointer to a
     private object named only in a template; restriction 8 also has a
     contract-violation case: in an event of an admissible shape, after a
     permitted prefix of its operations, an announcement the allocation's
     guards refuse (in the image's area, (b) and (d): `EnvBadOps.allocBad`)
     is a bad operation, which ends the guarantee at its event (`envBad`);
-    a response with a wrong ABI shape, or whose earlier operation is
+    restriction 8's storage that is never announced is a limit of the
+    boundary's representation (storage a foreign call allocates after
+    startup and returns unannounced: the pointer is rebuilt from the
+    candidates in the memory at the return);
+    an ordinary ABI response with a wrong shape (a malformed `asmRet`
+    can instead be an `AsmViolation`), or one whose earlier operation is
     impossible (a read reporting a shared byte's wrong value), is no
     step at all, and the allocation is never reached;
   - operations the target model lacks: restriction 16's thread start
@@ -15310,12 +15318,15 @@ refusal.
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, each with the same value
-  expression. A compound literal evaluates it once and holds the value
+* **GNU range designators whose value has no side effects** by the
+  frontend's conservative classifier (`[lo ... hi] = x`): a store per
+  element, each with the same value expression term and no temporary (a
+  statement expression gets a temporary even with no side effect, and
+  the steps then assign it and read it). A compound literal evaluates it once and holds the value
   for each element (`Red.litHold`), the model's sharing rule (GCC's
-  documentation promises only that the value's side effects happen
-  once, and GCC can compute a value with none again for each element:
+  documentation promises only that, when the value is evaluated, its
+  side effects are not repeated for each element, and an overridden one's
+  may be omitted; and GCC can compute a value with none again for each element:
   GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
   `(int *[4]){[0 ... 3] = &x}`). A declared object's
   stores each evaluate it again: the writes are made in step order, and
@@ -15342,8 +15353,9 @@ refusal.
   for a compound literal). *Less defined than GNU C (C17 6.7.9p23 makes
   the initializer expressions' evaluations indeterminately sequenced,
   and 6.7.9p19 orders the initialisation in list order; GNU's range
-  designators promise that the side effects of a `[lo ... hi]` value
-  happen once, and promise no single evaluation of a value without them:
+  designators promise that the side effects of a `[lo ... hi]` value,
+  when it is evaluated, are not repeated for each element (an overridden
+  one's may be omitted), and promise no single evaluation of a value without them:
   the comparison with GCC is the measured `range-seed.c` case below, where
   GCC 11.5 at `-O0 -fPIE` evaluates the value once; the other fixtures
   test the conservative refusal): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).

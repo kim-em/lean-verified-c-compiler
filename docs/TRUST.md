@@ -1650,9 +1650,10 @@ assumes of the other code in the process:
   only by `volsFit`, below, when volatile ranges are selected). `F.objAligns`
   has an entry for each unit whose merged declaration of such a used,
   undefined symbol (its `GlobalVar`: `extern int a[]; extern int a[4];`
-  in one unit is one sized declaration) has no size there (an array of
-  unknown length, or an object of a structure or union type incomplete
-  in that unit, C17 6.2.5p22), whether or not that unit uses it and
+  in one unit is one sized declaration) has no size there (`C.objSize`
+  is `none`: for example an array of unknown length, or an object of a
+  structure or union type incomplete in that unit, C17 6.2.5p22, or a
+  complete type the model gives no size, such as an enumerated type), whether or not that unit uses it and
   whether or not another unit's declaration gives the symbol a size,
   and `declsFit` (d) checks each one's alignment; an object
   our units declare and use only without a size (`extern
@@ -1709,7 +1710,8 @@ assumes of the other code in the process:
   address less aligned than a declaration's alignment does
   not show which alignment specifiers the definition was written with;
   and the link's arity gate refuses an assembler-defined foreign
-  function with no arity metadata (`LinkError.noArity`) although nothing
+  function with no arity metadata that our pieces reference
+  (`LinkError.noArity`; an unreferenced one stays in the link) although nothing
   in its C is undefined. The
   placement `declsFit` also asks (a declared object in a foreign piece
   that is not `.text`, a declared function in a foreign `.text` piece)

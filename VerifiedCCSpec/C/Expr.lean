@@ -1655,10 +1655,13 @@ format has no rule). -/
   (`litHold`): the model's sharing rule. (In a function, a range over
   more than one element whose value has side effects, `++i` or
   `next()`, becomes a temporary's assignment and reads of it, for which
-  `litStart` and `litStartAgg` have no rule, `RangeTemp`; a range of
-  one element, `[0 ... 0] = ++i`, gets no temporary.) GCC's documentation promises
-  only that a range value's side effects happen once, and GCC can compute
-  a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
+  `litStart` and `litStartAgg` have no rule when a retained store assigns
+  the temporary, `RangeTemp`; a range of one element, `[0 ... 0] = ++i`,
+  gets no temporary. The frontend's side-effect classifier is
+  conservative: a statement expression, `({ 7; })`, gets a temporary
+  too.) GCC's documentation promises only that, when the range's value is
+  evaluated, its side effects are not repeated for each element (an overridden one's may be omitted altogether: GCC 11.5 makes no call of `bump` for `int a[2] = {[0 ... 1] = bump(), [0] = 0, [1] = 1};`, as C17 6.7.9p19's footnote allows),
+  and GCC can compute a value with none again for each element (GCC 11.5 at `-O0 -fPIE`
   computes `&x` four times for `(int *[4]){[0 ... 3] = &x}`).
 
   `.op (.compoundLit x pending) ty (k :: hs)` holds the steps not yet
@@ -1751,7 +1754,8 @@ format has no rule). -/
   designator's whose pending stores carry the same expression term,
   source positions included, which then share one evaluation, the
   model's rule,
-  where GCC promises only that the value's side effects happen once; two
+  where GCC promises only that the value's side effects, when it is
+  evaluated, are not repeated for each element; two
   expressions written separately differ in their source positions). No evaluation is then in
   progress. -/
   | litHold {x steps ty path e v fp hs m} :

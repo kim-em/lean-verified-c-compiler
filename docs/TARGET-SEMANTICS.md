@@ -951,7 +951,8 @@ F.declares`: the foreign objects our units declare and some unit uses,
 uses (the fixture's `count`, which no unit declares; or one only
 declared) contributes no visible extent under its own name; its bytes
 are the environment's private memory, which it changes unlisted, where
-`Open.Private` holds of them: canonical, and outside the code hull (a
+`Open.Private` holds of them: in the canonical lower half `[0, 2^47)`,
+and outside the code hull (a
 foreign `.rodata` piece between two `.text` pieces is inside it), the
 guard, the stack, our pieces, every other visible extent and every live
 recorded allocation (PR 21's sixth review; test

@@ -70,12 +70,13 @@ address inside a foreign `.text` piece that carries its label, with a
 function symbol; each `F.objAligns` entry at an aligned address; and
 every label our pieces mention resolved; and the volatile objects'
 extents, `Open.volsFit`: each volatile entry of no C size has an object
-symbol of a positive whole number of elements and, if placed, lies in a
+symbol of positive size divisible by the recorded element size `k` (1
+when the element has no `scalarSize`) and, if placed, lies in a
 foreign non-`.text` piece; and each placed volatile extent is disjoint
 from the placed extents under other labels of `F.objs`, at their
 declared sizes, of the other volatile entries of no C size, and of the
 `F.objAligns` entries `F.objs` does not list, at their symbols' sizes,
-the last with a positive whole number of elements); and the environment `E` keeps its
+the last with a positive size divisible by their recorded `k`); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
@@ -299,9 +300,13 @@ to be at different addresses: whether two blocks may share storage is the
 memory model's (`C.Mem.Consistent`), so the read-only storage that C17
 lets identical string literals share (6.4.5p7) needs no change here.
 
-So a pointer that a foreign component stores in its data at startup (a
-relocated `int *p = &x;`) is integer bytes here, of no provenance. A
-unit's load of those unchanged startup bytes as an object pointer
+So a pointer that a foreign component stores at startup in an object our
+units declare and use (a relocated `int *p = &x;`, `p` a symbol whose
+source block the environment owns; the bytes `ImageMem` constrains are
+those of such blocks, and a pointer only the ELF image holds has no
+source block) is integer bytes here, of no provenance. A unit's load of
+those unchanged startup bytes as a pointer to an object type or
+`void *` (`C.Mem.Decode`'s `ptrInts` case)
 rebuilds a pointer from its candidates (`C.Mem.Cand`: the live, exposed
 object blocks with an address whose range, one past the end included,
 contains the address; `C.Mem.IntToPtr`, in the load's pointer decode,
@@ -311,10 +316,13 @@ no candidate, the pointer has empty provenance (`IntToPtr.none`), and
 dereferencing it in our units is undefined in the source, and outside
 the slice-1 guarantee (docs/TRUST.md; docs/C-SEMANTICS.md,
 *Restrictions*, 7). That is the case for `x` the component's private
-static object when there is no candidate under any name: no linked unit
-declares and uses `x` or an alias of it (GCC's
-`__attribute__((alias("x")))`), no exposed object block ends where `x`
-begins, and no earlier announcement gave a block still live there. When
+static object when the full `C.Mem.Cand` condition finds no block: no
+linked unit declares and uses `x` or an alias of it (GCC's
+`__attribute__((alias("x")))`), no earlier announcement gave a block
+still live there, and no other live exposed object block's range, one
+past its end included, contains the address (one ending where `x`
+begins, or, in the general model, the block of an object with no sized
+declaration whose chosen size runs past its symbol into `x`). When
 a unit declares `x` with a complete type and uses it (a foreign
 `int a[2]; int *p = a + 1;`, with `a` declared, not defined, as
 `int[2]` and used in our units), `a` has its block from startup

@@ -692,11 +692,14 @@ def StackInstr : Instr → Prop
 
 /-- The effective address Kraken computes for the memory operand `a` of an
 instruction at address size `aw`, executing on the span `p` with registers
-`r`: `AddrExpr.interp` at that address size, with the image's labels,
+`r`, which must be those at the explicit operand's access
+(`Operation.accessRegs`: for `pop qword [rsp]`, `rsp` already
+incremented): `AddrExpr.interp` at that address size, with the image's labels,
 zero-extended to 64 bits as Kraken's loads and stores do
 (`RegOrMem.interp`, `MachineData.set`, `RelRegOrMem.interp`, and their AVX
 forms). At a narrower address size Kraken takes the low bits of the base
-register, adds the displacement and truncates the sum. It is the
+and index registers, adds the scaled index and the displacement and
+truncates the sum. It is the
 operand's unadjusted effective address: an instruction's word offset
 (`Operation.wordOffset`, of a bit test with a register bit index) is
 added by `opAddrOff`, and the FS or GS base of an `fs:` or `gs:` operand

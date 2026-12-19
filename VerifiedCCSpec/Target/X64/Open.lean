@@ -747,8 +747,10 @@ its size is the symbol table's. The check asks:
   declaration of a symbol (its `GlobalVar`, which the frontend merges
   over the unit's declarations: two non-defining declarations of `a` in
   one unit, of type `int[]` and then `int[4]`, are one sized entry) whose type has no size there (`C.objSize` is
-  `none`: an array of unknown length, or an object of a structure or
-  union type incomplete in that unit, C17 6.2.5p22), for a symbol no unit
+  `none`, the rule: for example an array of unknown length, or an object
+  of a structure or union type incomplete in that unit, C17 6.2.5p22, or
+  a complete type the model gives no size, such as an enumerated type,
+  which `scalarSize` does not cover), for a symbol no unit
   defines and some unit uses; that unit's declaration need not be used,
   and another unit's sized declaration may put the symbol in `F.objs`
   too.
@@ -892,21 +894,25 @@ of size 0 reserves no byte, and an object with no symbol in the linked
 table none). The statements take an environment
 that never allocates here (`C.EnvSpec.imageArea` covers the footprint,
 docs/C-SEMANTICS.md, *The environment*). So when a foreign function
-returns the address of such a global, two outcomes are possible. A
-response that announces a span meeting its reserved extent
+returns the address of such a global, the outcome depends on the
+response and the contract. A response that announces a span meeting its reserved extent
 (`EnvOp.alloc`) can be a target step (`Step.extRet`). In the source, for
 a return of admissible shape whose operations before the allocation are
 permitted, the allocation meets the image's area, so it is a bad
 operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
-check), and the guarantee ends at that return (`envBad`). A permitted
-response without an announcement rebuilds the returned pointer from the
+check), and the guarantee ends at that return (`envBad`). A response
+without an announcement can itself violate a contract that requires the
+announcement, and is then `envBad` at the return
+(`ForeignStaticTests.unannounced_envBad`). One the contract permits
+rebuilds the returned pointer from the
 candidates (`C.OfAbi.ptr`; `C.Mem.Cand`: live exposed object blocks
 whose range, one past the end included, contains the address), and can
 recover a different block: the one-past pointer of an exposed block
 ending at the global's address, say. When there is no candidate (no
 block for the global under any name, such as a declared and used alias,
 none still live from an earlier permitted announcement, and none ending
-there), it loses the original's provenance, and the guarantee ends where a later use
+there, nor any other whose range, one past the end included, takes in
+the address, `Mem.Cand` in full), it loses the original's provenance, and the guarantee ends where a later use
 needs it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
