@@ -2026,8 +2026,10 @@ Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, for selection's optional rules only, and both branches are
-proved (`Select.correct_units` over each unit's `rulesFor`). The main
+option, for selection's optional rules (`Select.correct_units` over
+each unit's `rulesFor`), and since PR 1c for the middle end's passes
+too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
+branches of each are proved. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline
