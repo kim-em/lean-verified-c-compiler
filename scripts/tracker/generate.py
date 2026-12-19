@@ -27,15 +27,21 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
+import theoremrows  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
+THEOREMS = os.path.join(HERE, "theorems.toml")
+REV = re.compile(r"^[0-9a-f]{7,40}$")
+LEAN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+LEAN_QNAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 RESULTS_SCHEMA = "lvcc-tracker-results/3"
 BENCH_SCHEMA = "lvcc-bench-results/1"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -1523,7 +1529,8 @@ def program_groups(progs, per_prog, ubs):
     return [(label, g) for label, g in groups if g]
 
 
-def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
+def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
+    thms = thms or {}
     comps = results.get("compilers", {})
     progs = results.get("programs", [])
     sts = [program_status(p) for p in progs]
@@ -1578,14 +1585,14 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                    + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
-             "<th colspan=2 class=\"text-center\">compile time vs</th>")
+             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
     if perf:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">runtime</a> vs</th>'
         head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
-    ncols = 7 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0)
+    ncols = 8 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0)
     out.append('<div class="sticky-table"><table class="striped">')
     out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>")
     for label, group in program_groups(progs, per_prog, ubs):
@@ -1601,6 +1608,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
                      f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
+                     theorem_cell(theorem_of(thms, p), results, repo),
                      f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                      f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
             # A runtime ratio links to its program page's account of what
@@ -1689,7 +1697,291 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo):
     return page("lean-cc software tracker", "\n".join(out), "", results, repo)
 
 
-def program_html(p, results, bench, ubs, rs, repo):
+def lean_scan(text):
+    """(code, comments): `text` with its comments (`--` to the end of the
+    line, and `/- -/`, nested, doc comments among them) and the contents of
+    its string and character literals (`"..."`, raw `r#"..."#`, `'c'`)
+    blanked out, newlines kept, so that a declaration in a comment or a
+    literal is not taken for one; the (start, end) offsets of each
+    outermost block comment; and those of each string literal, from its
+    opening to its closing delimiter."""
+    out, i, n, depth, start, spans, lits = list(text), 0, len(text), 0, 0, [], []
+    ident = re.compile(r"[\w.'!?\u0080-\uffff]")
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if text[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        c = text[i]
+        if depth > 0:
+            if text.startswith("/-", i):
+                depth += 1
+                blank(i, i + 2)
+                i += 2
+            elif text.startswith("-/", i):
+                depth -= 1
+                blank(i, i + 2)
+                i += 2
+                if depth == 0:
+                    spans.append((start, i))
+            else:
+                blank(i, i + 1)
+                i += 1
+        elif text.startswith("/-", i):
+            depth, start = 1, i
+            blank(i, i + 2)
+            i += 2
+        elif text.startswith("--", i):
+            e = text.find("\n", i)
+            e = n if e < 0 else e
+            blank(i, e)
+            i = e
+        elif c == "r" and (i == 0 or not ident.match(text[i - 1])) and re.match(r'r#*"', text[i:]):
+            hashes = re.match(r'r(#*)"', text[i:]).group(1)
+            close = '"' + hashes
+            e = text.find(close, i + 2 + len(hashes))
+            e = n if e < 0 else e + len(close)
+            blank(i + 1, e)
+            lits.append((i, e))
+            i = e
+        elif c == '"':
+            k = i + 1
+            while k < n and text[k] != '"':
+                k += 2 if text[k] == "\\" else 1
+            blank(i + 1, k)
+            lits.append((i, k + 1))
+            i = k + 1
+        elif c == "'" and (i == 0 or not ident.match(text[i - 1])):
+            m = re.match(r"'(\\.[^']*|[^'\\\n])'", text[i:])
+            if m:
+                blank(i + 1, i + m.end() - 1)
+                i += m.end()
+            else:
+                i += 1
+        else:
+            i += 1
+    return "".join(out), spans, lits
+
+
+def lean_code(text):
+    """`text` with comments and literals blanked (lean_scan)."""
+    return lean_scan(text)[0]
+
+
+COMMAND = re.compile(r"(@\[|#|(def|theorem|lemma|abbrev|instance|structure|inductive|class|namespace|section|end|"
+                     r"open|variable|example|noncomputable|private|protected|set_option|attribute|mutual|universe)\b)")
+
+
+def statement_span(text, name, where, ns=None):
+    """The 1-based lines (first, last, def) of the statement `def NAME` in
+    the Lean source `text`: from its doc comment (`/--`), if one ends on
+    the line above, to the last non-blank line before the next line whose
+    code (comments and literals blanked) starts at column 0 (the next
+    top-level item; the body of a statement is indented), and the line of
+    `def NAME` itself. A plain comment (`/-`) above it is no doc comment, and a
+    `def NAME` in a comment does not count. The definition must be the
+    plain form, `def NAME` at the start of a line (no attribute or
+    modifier), and, given `ns`, in the namespace `ns` (by the `namespace`,
+    `section` and `end` lines before it)."""
+    lines = text.split("\n")
+    code_text, spans, lits = lean_scan(text)
+    code = code_text.split("\n")
+    spaces, stack = [], []
+    for l in code:
+        spaces.append(".".join(x for x in stack if x))
+        m = re.match(r"^namespace\s+(\S+)\s*$", l)
+        if m:
+            stack.append(m.group(1))
+        elif re.match(r"^(noncomputable\s+)?section\b", l) or re.match(r"^mutual\s*$", l):
+            stack.append(None)
+        elif re.match(r"^end\b", l) and stack:
+            stack.pop()
+    anywhere = [i for i, l in enumerate(code) if re.search(r"(^|[^\w.'])def\s+" + re.escape(name) + r"(?![\w.'])", l)
+                and (ns is None or spaces[i] == ns)]
+    hits = [i for i in anywhere if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", code[i])]
+    if len(anywhere) != 1 or len(hits) != 1:
+        raise DataError(f"{where}: {len(anywhere)} definitions of the statement {name}"
+                        f"{' in the namespace ' + ns if ns else ''}, not one of the form `def {name}`")
+    i = hits[0]
+    lo = i
+    # The doc comment: an outermost `/--` comment ending on the line above.
+    line_start = [0]
+    for l in lines:
+        line_start.append(line_start[-1] + len(l) + 1)
+    for a, b in spans:
+        if i > 0 and line_start[i - 1] <= b - 1 < line_start[i] and text.startswith("/--", a):
+            lo = text.count("\n", 0, a)
+    hi = i
+    k = i + 1
+
+    def in_lit(j):
+        """Line `j` starts inside a string literal (after its opening)."""
+        return any(a < line_start[j] < b for a, b in lits)
+
+    # The end: the next line that starts at column 0 outside a literal and
+    # has code (comments and literals blanked). A line of comment only, at
+    # column 0, does not end the body, nor a line inside a literal (its
+    # closing delimiter at column 0 included), which counts as the body's.
+    # A line that starts with a comment at column 0 and has code after it
+    # ends the body if that code is a command (`/-- d -/ def T`, or a
+    # block comment's closing line before one), and is refused otherwise,
+    # as the body's or not.
+    def ends(j):
+        if in_lit(j) or not lines[j][:1].strip() or not code[j].strip():
+            return False
+        if code[j][:1].strip():
+            return True
+        if COMMAND.match(code[j].lstrip()):
+            return True
+        raise DataError(f"{where}: line {j + 1}, a column-0 comment then code, is ambiguous in the statement {name}")
+
+    while k < len(code) and not ends(k):
+        if code[k].strip() or (in_lit(k) and lines[k].strip()):
+            hi = k
+        k += 1
+    return lo + 1, hi + 1, i + 1
+
+
+def statement_lines(text, name, where, ns=None):
+    """The 1-based lines (first, last) of the statement `def NAME`
+    (statement_span, without its `def` line)."""
+    return statement_span(text, name, where, ns)[:2]
+
+
+def checkout_rev(root, file, text):
+    """The commit of the checkout at `root`, if `file` there is `text`
+    (so the lines read are that commit's), else None."""
+    try:
+        head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+        blob = subprocess.run(["git", "-C", root, "show", f"HEAD:{file}"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return head if REV.match(head) and blob == text.encode("utf-8") else None
+
+
+def statement_body(text, defline, last):
+    """The statement from its `def` line `defline` (the one
+    statement_lines found in the scanned code, not an example in its doc)
+    to line `last` of `text`, as written (comments, line breaks and
+    spacing kept)."""
+    return "\n".join(text.split("\n")[defline - 1:last])
+
+
+def load_theorems(path=THEOREMS, root=REPO):
+    """{program: {"file", "ast", "statements": [(name, first, last)],
+    "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
+    Theorems), the lines read from the Lean files of the checkout at
+    `root`, whose commit is `rev` if the file and the table at `path` are
+    that commit's, `fact` the C statement's source (statement_body), which
+    the page shows, `bench` the program's workloads in programs.toml and
+    `src` the source its program module records (theorem_of matches a
+    result by both). `rev` also asks the program module to be the
+    revision's. Each statement's `def NAME` is in
+    the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
+    declaration theorem-proofs.py checks."""
+    try:
+        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
+    except ValueError as e:
+        raise DataError(str(e)) from e
+    with open(path, encoding="utf-8") as f:
+        table = f.read()
+    with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
+        programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
+                          if isinstance(q, dict)}
+    table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
+    out = {}
+    for r in rows:
+        prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
+                                              r["proofs"])
+        with open(os.path.join(root, file), encoding="utf-8") as f:
+            text = f.read()
+        spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
+        stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
+        try:
+            with open(os.path.join(root, ast), encoding="utf-8") as f:
+                ast_text = f.read()
+        except (OSError, UnicodeDecodeError):
+            ast_text = None
+        # Linked at a revision only if the statements, the table and the
+        # program module are all that revision's.
+        rev = (table_rev if table_rev and checkout_rev(root, file, text) == table_rev and ast_text is not None
+               and checkout_rev(root, ast, ast_text) == table_rev else None)
+        bench = programs_bench.get(prog)
+        # The source the program module records (`Source: SHA  PATH`, the
+        # path all of the rest of the line), normalized as collect.py's
+        # display_path normalizes a repository source.
+        srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
+        src = os.path.normpath(srcm.group(2)) if srcm else None
+        src_sha = srcm.group(1) if srcm else None
+        # The defines of the command it records (`    lean-cc ARGS`).
+        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
+        try:
+            defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
+        except ValueError:
+            defs = None
+        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
+                     "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
+                     "bench": bench, "src": src, "src_sha": src_sha, "defs": defs}
+    return out
+
+
+def theorem_of(thms, p):
+    """The theorem of the result program `p`: its name's row, if `p` was
+    built from that program's workloads (programs.toml's `bench`) and its
+    one unit is the source the theorem's module records, not another
+    program given the same name (`collect.py --programs`) or a build of
+    another source: the result's source digest and defines (collect.py
+    records them) are the module's. A result without them shows none."""
+    t = thms.get(p.get("name"))
+    units = p.get("units")
+    ok = (t is not None and t.get("bench") and p.get("bench") == t["bench"] and t.get("src")
+          and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
+          and os.path.normpath(units[0]) == t["src"]
+          and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]
+          and t.get("defs") is not None and p.get("defs") == t["defs"])
+    return t if ok else None
+
+
+def theorem_cell(t, results, repo, page=False):
+    """The Theorem column's cell: the C statement's body (the fact it
+    states), each statement linked to its lines at the revision published,
+    if the lines were read at that revision (no link otherwise, and a note
+    that the table is the generating checkout's, not the published
+    revision's), then the proofs theorems.toml names, or that it names none
+    yet (the page does not check them; tests/run.sh's theorems area does).
+    On a program's page, also what the theorem is about."""
+    if t is None:
+        return "<td></td>"
+    rev = results.get("commit")
+    link = isinstance(rev, str) and REV.match(rev) and t.get("rev") is not None and t["rev"].startswith(rev)
+    parts = []
+    for n, lo, hi in t["statements"]:
+        if link:
+            parts.append(f'<a href="{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}"><code>{esc(n)}</code></a>')
+        else:
+            parts.append(f"<code>{esc(n)}</code>")
+    fact = f'<code class="fact">{esc(t["fact"])}</code><br>' if t.get("fact") else ""
+    other = ""
+    if not link:
+        at = f'commit {esc(t["rev"][:12])}' if t.get("rev") else "an uncommitted file"
+        other = (f' <span class="tag">read from {at} in the checkout that generated this page, not at the'
+                 " published revision</span>")
+    if t["proofs"]:
+        mark = ' <span class="tag">proofs named: ' + ", ".join(esc(n) for n in t["proofs"]) + "</span>"
+    else:
+        mark = ' <span class="tag">no proof named yet</span>'
+    about = ""
+    if page:
+        about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
+                 " headers it lists), not this page's binaries.")
+    return f'<td class="thm">{fact}{" ".join(parts)}{other}{mark}{about}</td>'
+
+
+def program_html(p, results, bench, ubs, rs, repo, thm=None):
     ctx = link_context(results, repo)
     comps = results.get("compilers", {})
     levels = results.get("levels", [])
@@ -1720,6 +2012,8 @@ def program_html(p, results, bench, ubs, rs, repo):
     if p.get("bench"):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
+    if thm is not None:
+        out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo, page=True) + "</tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
         # collect.py records a failed generation step as one entry,
@@ -1913,9 +2207,11 @@ def program_html(p, results, bench, ubs, rs, repo):
                 results, repo)
 
 
-def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
+def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
+    if thms is None:
+        thms = load_theorems()
     # Every demo row is checked (a DataError) before it is analysed and
     # before any page is written, so a bad one leaves an earlier site as
     # it was.
@@ -1930,10 +2226,10 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL):
     # repository) is distributed.
     shutil.copyfile(os.path.join(REPO, "LICENSE"), os.path.join(out_dir, "static", "LICENSE-Apache-2.0.txt"))
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
-        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo))
+        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms))
     for p in results.get("programs", []):
         with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
-            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo))
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p)))
     # GitHub Pages: serve the files as they are (no Jekyll).
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 

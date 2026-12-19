@@ -4,8 +4,13 @@ PLAN.md (*The compiler*, *Failure census*) asks for every error branch
 of the compiler to be listed here, each either a documented rejection
 decided by a source predicate that is a premise of the totality theorem,
 or proved unreachable. The totality theorem is about
-`VerifiedCC.Compile.compileUnit` (`VerifiedCC/Compile/Pipeline.lean`);
-its statement is `Main.TotalStatement` (`VerifiedCCSpec/Correctness.lean`), and
+`VerifiedCC.Compile.compileObj`, `compileUnit` with the object's
+compiler-side fields forgotten (`VerifiedCC/Compile/Pipeline.lean`;
+`compileUnit`'s error branches are its);
+its statements are `Main.TotalIntakeStatement` and `Main.TotalWTStatement`,
+the instances of the schema `Main.TotalStatement` with the intake and
+with the pinned frontend's `WellTyped` and the named source predicates as the acceptance predicate
+(`VerifiedCCSpec/Correctness.lean`), and
 `Main.total_of_passes` (`Main/Compose.lean`) proves its first conjunct
 (every accepted unit compiles) from the lanes' totality lemmas; its
 second (the objects of linked units link, `Link.link`) follows
@@ -29,7 +34,7 @@ No other failure is representable (COMPILER-ARCH.md, decision D5):
 `linearise`, `ssa` and the selector (`selectFor o`) are total functions with no error type, and the
 `Backend` interface (`Backend/Target.lean`) gives only `emit` an error
 branch; between the passes, the pipeline's decidable checks (rows 6 to
-8) are internal errors, so that correctness may assume what they check
+9) are internal errors, so that correctness may assume what they check
 and totality owes it.
 
 ## Branches
@@ -45,8 +50,8 @@ and totality owes it.
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal` when the asm library's `Program.check` (and `checkCodeModel .nonPic`) reports a problem | proved unreachable | `emit_check` (lane E): the checker accepts every emitted program; with it `Emit.total` |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
-| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after SSA construction | `.internal "pipeline"` when the middle end's output (`ssa (linearise lc)`) is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`); `Main.compile_total` |
-| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after SSA construction | `.internal "pipeline"` when the middle end's output fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size and of an alignment dividing 16, calls agreeing with their signatures, returned values of the result type) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`) |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`; `Main.lin_checks_of_slice`, which `Main.compile_total` uses, with the empty schedule's `middleAt o lc = middle lc` by definition, `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`) is the preservation lemma available |
+| 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments from the first slice's natural alignments (`Slice.checkAlign`; lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`; `Main.lin_checks_of_slice`, with the empty schedule's `middleAt_eq`); through a nonempty schedule, `Proof.Opt.middleAt_x64` is the preservation lemma available |
 
 Totality is stated for unit tags the asm library accepts
 (`Opts.TagOk`, a premise of `TotalStatement`: a plain label starting

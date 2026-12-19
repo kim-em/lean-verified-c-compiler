@@ -49,9 +49,44 @@ def peakRssKb : IO Nat := do
     return 0
   catch _ => return 0
 
-/-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*). -/
+/-- One middle-end pass's outcome counts on one compiled unit: the
+compilation's ordinal (`compilation`, which groups the rows by
+compilation: one per pass the unit's level ran, in pass order), its source (`unit`, for display), the emitted object's tag
+(`tag`, not unique: two compilations of one source can carry one tag),
+whether it was compiled here or recompiled for a checked link's image
+check (`replay`), the pass, and the functions it changed, left unchanged
+and refused. -/
+structure Outcome where
+  /-- The compilation's ordinal in the invocation (from 0, in the order
+  the units were compiled), which tells apart two compilations of one
+  source with one tag (a link of two objects of one source). -/
+  compilation : Nat
+  unit : String
+  tag : String
+  replay : Bool
+  pass : String
+  changed : Nat
+  noChange : Nat
+  fallback : Nat
+
+/-- Per-pass timing, recorded from the first milestone (PLAN.md, *Compile time*),
+and the middle end's outcome counts (docs/design/OPT.md, section 2.3,
+*Reporting*): per compiled unit, per pass its level ran, the functions it
+changed, left unchanged and refused (`X64.Obj.passes`). -/
 structure Timing where
   passes : Array (String × Nat) := #[]
+  /-- The outcome counts, in compile order. -/
+  outcomes : Array Outcome := #[]
+  /-- The units compiled so far (`recordOutcomes`). -/
+  compilations : Nat := 0
+
+/-- Record a compiled unit's middle-end outcome counts
+(`Backend.X64.Obj.passes`) for `--time-report`, with its source, its tag
+and whether it was recompiled for a checked link (`replay`). -/
+def recordOutcomes (ref : IO.Ref Timing) (unit : String) (replay : Bool) (obj : VerifiedCC.Backend.X64.Obj) : IO Unit :=
+  ref.modify fun t => { t with compilations := t.compilations + 1, outcomes := t.outcomes ++ (obj.passes.map fun c =>
+    { compilation := t.compilations, unit, tag := obj.tag, replay, pass := c.name, changed := c.changed, noChange := c.noChange,
+      fallback := c.fallback : Outcome }).toArray }
 
 def timed {α : Type} (ref : IO.Ref Timing) (name : String) (act : IO α) : IO α := do
   let t0 ← IO.monoNanosNow
@@ -85,8 +120,10 @@ review). -/
 def writeTiming (file : String) (args : List String) (t : Timing) : IO Unit := do
   let rss ← peakRssKb
   let passes := t.passes.toList.map fun (n, ns) => s!"\{\"pass\":\"{jsonEscape n}\",\"ns\":{ns}}"
+  let outcomes := t.outcomes.toList.map fun c =>
+    s!"\{\"compilation\":{c.compilation},\"unit\":\"{jsonEscape c.unit}\",\"tag\":\"{jsonEscape c.tag}\",\"replay\":{c.replay},\"pass\":\"{jsonEscape c.pass}\",\"changed\":{c.changed},\"noChange\":{c.noChange},\"fallback\":{c.fallback}}"
   let argv := ",".intercalate (args.map fun a => s!"\"{jsonEscape a}\"")
-  let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"peak_rss_kb\":{rss}}\n"
+  let line := s!"\{\"args\":[{argv}],\"passes\":[{",".intercalate passes}],\"outcomes\":[{",".intercalate outcomes}],\"compilations\":{t.compilations},\"peak_rss_kb\":{rss}}\n"
   let script := "exec dd bs=\"$1\" count=1 iflag=fullblock status=none >>\"$2\""
   let child ← IO.Process.spawn
     { cmd := "sh", args := #["-c", script, "sh", toString line.utf8ByteSize, file]

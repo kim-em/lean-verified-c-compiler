@@ -22,6 +22,19 @@ namespace VerifiedCC.Backend.X64
 
 open VerifiedCC.Target
 
+/-- One middle-end pass's outcomes on a unit's functions
+(docs/design/OPT.md, section 2.3, *Reporting*; F6): how many it changed,
+left unchanged, and refused (a fallback to the input). Test
+instrumentation: no theorem says the counts tally the runs that produced
+the bodies (docs/TRUST.md). -/
+structure PassCount where
+  /-- The pass's name (`Opt.Pass.name`). -/
+  name : String
+  changed : Nat := 0
+  noChange : Nat := 0
+  fallback : Nat := 0
+  deriving Repr, BEq, Inhabited
+
 /-- A compiled unit, as the compiler produces it. -/
 structure Obj extends Object where
   /-- The frame of each function the unit defines, by its label
@@ -30,6 +43,23 @@ structure Obj extends Object where
   /-- The unit's tag (`Opts.unitTag`): its internal symbols are labelled
   `tag.name`. -/
   tag : String
+  /-- The outcome counts of each middle-end pass the unit's level ran, in
+  the order they ran (`Opt.run`); `--time-report` prints them. Emission
+  leaves it empty and the pipeline fills it (`Backend.report`). -/
+  passes : List PassCount := []
+
+/-- `obj` with the middle end's outcome counts `cs`, one
+`(pass, changed, noChange, fallback)` per pass run (`Backend.report`). -/
+def Obj.withPasses (obj : Obj) (cs : List (String × Nat × Nat × Nat)) : Obj :=
+  { obj with passes := cs.map fun (n, c, u, f) => { name := n, changed := c, noChange := u, fallback := f } }
+
+/-- `obj` with its outcome counts dropped: what emission gave
+(`Compile.compileBare`). -/
+def Obj.strip (obj : Obj) : Obj := { obj with passes := [] }
+
+theorem Obj.strip_withPasses {obj : Obj} (h : obj.passes = []) (cs : List (String × Nat × Nat × Nat)) :
+    (obj.withPasses cs).strip = obj := by
+  cases obj; cases h; rfl
 
 /-- The placements of the objects' sections at `bases`: each section's
 alignment with its base (`LinkCheck.alignErrors` checks them). -/
