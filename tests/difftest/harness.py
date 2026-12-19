@@ -275,14 +275,31 @@ FOLDED_REM_MSG = (
     "(C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is "
     "discarded [driver.folded-rem]")
 BOOL_INIT_MSG = (
-    "this token of the initialiser of an integer, structure or union object with static storage "
-    "could convert a pointer to _Bool, which the frontend folds without checking its arithmetic "
-    "(C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside "
-    "the verified subset (a _Bool's static initialiser may have only integer and character "
-    "constants and operators, another integer object's no identifier and no _Bool or typeof "
-    "keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the "
-    "operand of sizeof or an alignof, a structure or union's none of those keywords and no "
-    "typedef name of _Bool) [driver.bool-init]")
+    "this token of the initialiser of an integer, structure or union object with static or "
+    "thread storage duration could form a pointer, or could convert a pointer to _Bool, which "
+    "the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its "
+    "index or that the names it uses are defined (6.9p5), so it could hide undefined "
+    "behaviour; outside the verified subset (a _Bool's static initialiser may have only "
+    "integer and character constants and operators; another integer object's, outside the "
+    "operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, "
+    "typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not "
+    "spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type "
+    "other than _Bool or an enumerated type, neither declared by the unit as an object, "
+    "function, parameter or automatic object of a function definition or other typedef name "
+    "nor named, from the typedef keyword on, in a block-scope typedef declaration or one that "
+    "may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag "
+    "or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an "
+    "offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its "
+    "type name, and no abstract pointer declarator but as a generic association's type, string "
+    "literal but a whole element or a comma operand, compound literal, statement expression, "
+    "nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or "
+    "brackets, a struct, union or enum keyword or a statement expression inside a _Generic or "
+    "__builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an "
+    "identifier, or an enumeration whose constants have its type, no identifier and no "
+    "offsetof at all, the operands of sizeof and alignof included, as the frontend can bind "
+    "such a unit's names out of source order and give a defined expression another value; a "
+    "structure or union's none of those keywords and no typedef name of _Bool) "
+    "[driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
