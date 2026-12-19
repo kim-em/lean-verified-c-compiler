@@ -118,6 +118,11 @@ theorem unit_and_empty_ok :
   · subst h0; simp [oneMem] at hb; subst hb; simp [bufBlk] at hs
   · simp [oneMem, h0] at hb
 
+/-- Reversed bounds are an empty range too. -/
+theorem reversed_range_ok : ¬ (bufMem 0x6ffc).EnvMeets 0x7008 0x7000 := by
+  rintro ⟨-, -, -, -, -, -, -, h, -⟩
+  exact absurd h (by decide)
+
 /-- A buffer that died does not meet the stack either. -/
 theorem callIn_dead_ok : ¬ (Mem.free (bufMem 0x7f00) 0 (bufBlk 0x7f00)).EnvMeets 0x7000 0x8000 := by
   rintro ⟨b, blk, a, hb, hal, -⟩
@@ -142,6 +147,15 @@ theorem ret_breach_above_witness : ¬ RetBreach outLog (bufMem 0x7c00) := by
   rintro ⟨b, blk, a, hb, -, -, ha, -, -, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- A buffer ending at the call's `lo`, `[0x6ff0, 0x7000)` (a heap
+buffer below the stack, say), is no breach. -/
+theorem ret_below_lo_ok : ¬ RetBreach outLog (bufMem 0x6ff0) := by
+  show ¬ (bufMem 0x6ff0).EnvMeets 0x7000 0x7c00
+  rintro ⟨b, blk, a, hb, -, -, ha, -, -, -, h⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha h; omega
   · simp [bufMem, h0] at hb
 
 /-- In the callback's call out, the innermost call is the callback: the
@@ -187,6 +201,17 @@ theorem ret_leak_step :
     Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x7b00)) (some (.extRet (some (.mk 32 0)) [])) .envWrong :=
   .envBad ret_breach_envBad
 
+/-- ... and every step on it does: it neither resumes the caller nor is
+undefined. -/
+theorem ret_leak_only_envWrong (s : State)
+    (h : Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x7b00)) (some (.extRet (some (.mk 32 0)) [])) s) :
+    s = .envWrong := by
+  cases h
+  all_goals try rfl
+  case extRet => rename_i hbr _ _ hops _; cases hops; exact absurd ret_breach_below hbr
+  case extRetNoreturnUB => rename_i hbr _ _ hops _; cases hops; exact absurd ret_breach_below hbr
+  case envPlaceUB => rename_i hf _ he _ _; simp only [envRespOps, Option.some.injEq] at he; subst he; cases hf
+
 /-- ... and the return that ends it (`.free`) resumes the caller: the
 check reads the memory after the return's operations. -/
 theorem ret_free_step :
@@ -217,6 +242,13 @@ theorem alloc_frames_envBad :
     EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) :=
   .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩)))
 
+/-- ... and it has no ordinary step. -/
+theorem alloc_frames_no_step (m₁ : Mem) (stk : List Frame) :
+    ¬ Step SemTests.L2 .any outLog (.wait [gFrame] (bufMem 0x100)) (some (.envStep [.alloc 0x7d00 16])) (.wait stk m₁) := by
+  intro h
+  cases h
+  case envStep => rename_i hops; cases hops with | alloc _ hA => exact hA 0 (by decide) area_frames
+
 /-- The held stack starts at the witness itself, and the byte below it
 is free. -/
 theorem area_at_witness : EnvSpec.any.area outLog 0x7c00 ∧ ¬ EnvSpec.any.area outLog 0x7bff := by
@@ -244,6 +276,18 @@ theorem area_running :
   · exact h
   · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
     subst hc; simp [ActiveCall.Holds] at hh
+
+/-- The running call's endpoints: `lo` is held, `lo - 1` is not, `top - 1`
+is held, `top` is not. -/
+theorem area_running_ends :
+    EnvSpec.any.area inLog 0x7000 ∧ ¬ EnvSpec.any.area inLog 0x6fff ∧
+      EnvSpec.any.area inLog 0x7fff ∧ ¬ EnvSpec.any.area inLog 0x8000 := by
+  refine ⟨.inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩, ?_,
+    .inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩, ?_⟩ <;>
+  · rintro (h | ⟨c, hc, hh⟩)
+    · exact h
+    · simp [inLog, activeCalls, ActiveCall.next] at hc
+      subst hc; simp [ActiveCall.Holds] at hh
 
 /-- The host's stack between the callback's top and the outer call's
 witness, and the caller's frame above the call, are not held. -/

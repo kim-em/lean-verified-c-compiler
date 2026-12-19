@@ -7592,3 +7592,5 @@ killed by its named test.
 | `c-retbreach-top` | C/Env | RetBreach: the return judges the call's whole range | C/SemTestsStackOwn `ret_breach_above_witness` | not measured |
 | `c-viol-ret-breach` | C/Step | EnvViolation (extRet): a return leaving an announcement below the witness is no violation | C/SemTestsStackOwn `ret_breach_envBad` | not measured |
 | `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwn `callIn_meets_envBad` | not measured |
+| `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
+| `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |

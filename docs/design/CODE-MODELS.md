@@ -1164,7 +1164,9 @@ names another, and that PR may refine, merge or replace them.
   defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
-  subobject may lie anywhere in it. It is a premise on the concrete
+  subobject may lie anywhere in it, for as long as the announcement is
+  live (allocated storage a later store gives such an effective type
+  included). It is a premise on the concrete
   caller, in docs/TRUST.md, not a source-level `envBad` case. (#645's Q2
   made a breach of a caller-side premise the environment's violation,
   `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
@@ -1180,9 +1182,11 @@ names another, and that PR may refine, merge or replace them.
   address, size and bytes, so the source events cannot tell them
   apart. A source-level violation there would also excuse a
   continuation after a valid announcement. The premise instead
-  restricts which real executions the guarantee covers. An unqualified
-  `struct S { volatile int v; }` whose `&s.v` reaches an export as an
-  `int *` is excluded with the rest.
+  restricts which real executions the guarantee covers. A live
+  announcement covering the bytes of `s.v`, for an unqualified
+  `struct S { volatile int v; }`, is excluded with the rest; the
+  exclusion is about the announced bytes, not the pointer type by
+  which `&s.v` later reaches an export.
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between

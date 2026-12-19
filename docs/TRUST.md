@@ -1767,9 +1767,11 @@ assumes of the other code in the process:
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
 - **The environment announces no qualified object** (#645 PR C2; ruling
-  R3(a)): no `EnvOp.alloc` spans a byte of an object defined with a
-  `const`- or `volatile`-qualified type, or of a subobject so qualified
-  (a member of an unqualified structure declared `volatile int v;`, say),
+  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte of it
+  is a byte of an object defined with, or (allocated storage) given by a
+  later store the effective type of, a `const`- or `volatile`-qualified
+  type, or of a subobject so qualified (a member of an unqualified
+  structure declared `volatile int v;`, say),
   wherever the object lies: a caller's automatic object on the stack,
   which a shared object's caller may pass to an export, or a static one.
   This is a premise on the concrete environment, not a source-level

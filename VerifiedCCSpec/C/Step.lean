@@ -1196,9 +1196,12 @@ are not permitted (`Mem.EnvBadOps`), or they are (`Mem.EnvOps`) and the
 response is not (no pending external call at the head of the stack to
 return from, an `asm` block or nothing being there, the contract forbids
 it, an ill-formed value, no such function to call, or it leaves a live
-announcement where the units' frames go: a call in's in the stack below
-its `top` from its `lo` (`Mem.EnvMeets`), a call out's return's in the
-stack below the call's witness (`RetBreach`; #645 PR C2). The
+announcement where the units' frames go: a call in's in `[lo, top)`
+(`Mem.EnvMeets`), a call out's return's in `[lo, sp)`, from the
+innermost call in progress's `lo` to its pending call out's witness
+`sp`, when the trace has such a call (`RetBreach`, `activeCalls`; none
+for a closed program's `main`, which starts with no `callIn`; #645 PR
+C2). The
 operations are judged over the area after the trace (`EnvSpec.area`:
 the image's, and the stack the calls in progress hold). A call in's target
 and shapes are judged in the memory after its operations, whose reads
@@ -2043,7 +2046,9 @@ inductive Step : State → Option Event → State → Prop
   -- The environment.
   /-- The external call at the head of the waiting stack returns, after
   the environment's operations, as its contract allows, leaving no live
-  announcement in the stack below the call's witness (`RetBreach`). The call's operands are settled,
+  announcement in `[lo, sp)`, from the innermost call in progress's `lo`
+  to the call out's witness `sp`, when the trace has such a call
+  (`RetBreach`). The call's operands are settled,
   by the call, with the first operands of the sequenced operators it is
   evaluated after (`PlugRet`), as for `retInternal`. -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
