@@ -318,12 +318,12 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
   /-- A call of a function with no result. -/
   | callVoid {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig} :
-      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T fty fl = some sig →
+      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = none →
       LowRAt X fl (.mk (.call fn args fty gen) ty c l) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
   /-- A call of a function with a result of type `t`. -/
   | callVal {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig t} :
-      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T fty fl = some sig →
+      CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = some t →
       LowRAt X fl (.mk (.call fn args fty gen) ty c l) n
         (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
@@ -341,6 +341,10 @@ inductive LowLAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Expr .pt
   | local {fl x ty c l n s} : X.slotOf x = some s → LowLAt X fl (.mk (.var (.local x)) ty c l) n [] (.slot s) n
   | global {fl g ty c l n ln} : C.declLinkage X.P g = some ln →
       LowLAt X fl (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
+  /-- A string literal of the unit: its read-only global (`Red.stringLit`,
+  `Lower.strGlobal`). -/
+  | str {fl s ty c l n} : (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+      LowLAt X fl (.mk (.stringLit s) ty c l) n [] (.sym ⟨s, true⟩) n
   | deref {fl e ty c l n code p n₁ sb} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowLAt X fl (.mk (.deref e sb) ty c l) n code p n₁
   /-- A member: its object's address, then `ptrAdd` by the member's

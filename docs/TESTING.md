@@ -24,9 +24,10 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/difftest/harness_test.py` | unit tests of the harnesses' pieces, run by the quick mode |
 | `tests/difftest/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 | `tests/abi/gen_abi.py` | seed-reproducible generator of caller/callee pairs and their probes |
-| `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests) |
+| `tests/abi/abi.py` | `run` a seed range in all four combinations and the delivery path; `slice`; `one` (a single combination, for the self-tests); `narrow` and `varargs`, the narrow-integer and varargs calls tests |
 | `tests/abi/abi_rt.c`, `tests/abi/abi_asm.S` | the ABI tests' driver and hand-written assembly helpers |
 | `tests/abi/narrow/` | the narrow-integer ABI test: `narrow.c` (under test), `probe.c`, `dirty.S` and `ext.S` (gcc) |
+| `tests/abi/varargs/` | the varargs calls ABI test: `caller.c` (under test), `callee.c` and `al.S` (gcc) |
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
@@ -845,7 +846,35 @@ that the program runs to completion: Clang's callees rely on their
 callers extending narrow arguments to 32 bits, so this shows the test can
 fail), and with the compiler under test.
 
-Floats, aggregates, unions, packed types, varargs and function pointers
+**Varargs calls** (`tests/abi/varargs/`, issue #687). `caller.c`,
+compiled by the compiler under test, calls `callee.c`'s variadic `vmix`
+(gcc), which reads its trailing arguments with `va_arg` at the types its
+first argument names and folds them into one value, with none to five
+trailing arguments of the integer types and pointers (`char`, `short`
+and `_Bool` among them, promoted to `int`, and a null pointer); each
+call goes through `al.S`'s `vmix_al`, which records `%al` and counts its
+entries; a call of the `void` `vput` (through `vput_al`, with its own
+slot and count) stores the same fold in a global; and a last call of
+`vmix2` passes an `int` to a named `short` before the format. The caller
+checks each value (the fold is a polynomial in unsigned arithmetic, so
+a wrong register or wrong bits almost surely change it; a pointer is
+observed by its target, or by whether it is null), that `%al` is at
+most 8 (psABI 3.5.7), and that each call entered its own shim once and
+the other not at all, exiting for the failing call `n` with `n` for a
+wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
+that missed its shim. That the frontend promotes a narrow trailing
+argument is not observable there (the emitter extends narrow arguments
+anyway). `abi.py varargs` builds and runs it with the harness's compiler command
+line and code model, and tells a build failure or a crash (exit 2) from
+a mismatch (exit 1); with `--link-cc` the objects are linked by that
+command. The quick mode runs it with gcc -O0 (the reference), with the
+compiler under test, and with lean-cc's checked link
+(`-fvcc-require-image-check`) of its caller and the GCC objects.
+
+Floats, aggregates, unions, packed types, the rest of varargs (stack
+arguments of variadic calls, floating and mixed-class arguments, and
+variadic definitions; the varargs test above covers integer and pointer
+arguments in registers only) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.
@@ -1114,16 +1143,19 @@ separate links*). The harness runs it again from the records alone
 `-no-pie -Wl,-z,now -Wl,--emit-relocs`, as the driver links them on a
 host whose gcc does not default to PIE.
 
-Two tool defaults need what the slice or the backend does not have yet.
-The defaults are tried first: Autoconf's configure must succeed or fail
-as an expected rejection, and the workaround is used if it failed;
-Meson's setup with its defaults must succeed, its build must succeed or
-fail on exactly the expected refusals, and the workaround tree is always
-set up, built and tested too:
+Autoconf's native configure must succeed: its check "whether we are
+cross compiling" compiles, links and runs a program that calls
+`fopen ("conftest.out", "w")`, whose string literals are in the slice
+since the string-literal expressions PR (if it fails, the failure is
+reported and the rest is checked on a cross build,
+`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`). One tool
+default needs what the backend does not have yet. The default is tried
+first: Meson's setup with its defaults must succeed, its build must
+succeed or fail on exactly the expected refusals, and the workaround
+tree is always set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Autoconf >= 2.70 | "checking whether we are cross compiling" compiles, links and runs a program that calls `fopen ("conftest.out", "w")`: lean-cc refuses it at compilation | string literals are outside the slice (`[slice.string]`, #175) | configure as a cross build (`--build=x86_64-unknown-linux-gnu --host=x86_64-pc-linux-gnu`), which neither compiles nor runs that probe | the strings slice |
 | Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no

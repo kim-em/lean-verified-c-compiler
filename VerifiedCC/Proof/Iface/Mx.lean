@@ -182,6 +182,38 @@ theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
 
+/-- A string literal's global is the unit's own symbol of the literal. -/
+theorem lit_symOfRef (u : Nat) (T : Target) (d : StringData) :
+    Cfg.symOfRef u (Lower.strGlobal T d).name = ⟨some u, d.symbol⟩ := rfl
+
+omit [Profiles ps] in
+/-- A string literal's symbol is no object's or function's: the intake
+keeps the literals' symbols off the unit's declarations
+(`Slice.stringsOk`), and another unit's symbols are not this unit's. -/
+theorem lit_ne_symOf {u u' : Nat} {P P' : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P)
+    (hP' : ps[u']? = some P') (hlow : lower P = .ok U) {d : StringData} (hd : d ∈ P.strings.toList)
+    {n : String} {l : Linkage}
+    (hn : (∃ g ∈ P'.globals.toList, g.symbol = n) ∨ ∃ f ∈ P'.functions.toList, f.symbol = n) :
+    (⟨some u, d.symbol⟩ : C.Sym) ≠ C.symOf u' n l := by
+  intro he
+  obtain ⟨-, rfl, rfl⟩ := symOf_some he.symm
+  rw [hP] at hP'
+  cases hP'
+  rcases hn with ⟨g, hg, hgn⟩ | ⟨f, hf, hfn⟩
+  · exact VerifiedCC.Proof.Lower.str_ne_global (VerifiedCC.Proof.Lower.lower_strings hlow) hd hg hgn
+  · exact VerifiedCC.Proof.Lower.str_ne_fun (VerifiedCC.Proof.Lower.lower_strings hlow) hd hf hfn
+
+omit [Profiles ps] in
+/-- Two string literals with one symbol are one literal of one unit. -/
+theorem lit_eq {u u' : Nat} {P P' : Ast.Program} {U : Lc.Unit} (hP : ps[u]? = some P)
+    (hP' : ps[u']? = some P') (hlow : lower P = .ok U) {d d' : StringData} (hd : d ∈ P.strings.toList)
+    (hd' : d' ∈ P'.strings.toList) (he : (⟨some u, d.symbol⟩ : C.Sym) = ⟨some u', d'.symbol⟩) : d = d' := by
+  simp only [C.Sym.mk.injEq, Option.some.injEq] at he
+  obtain ⟨rfl, he⟩ := he
+  rw [hP] at hP'
+  cases hP'
+  exact VerifiedCC.Proof.Lower.str_unique (VerifiedCC.Proof.Lower.lower_strings hlow) hd hd' he
+
 /-- No definition of an external function no selected unit defines. -/
 theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
     (h : Mx.findDef ((Select.selUnits O (lcs.map middle)).map prepare) ⟨none, n⟩ = none) : (srcL ps).funDefs ⟨none, n⟩ = [] := by
@@ -241,7 +273,8 @@ theorem callDecl_of {ms : List Mx.Unit}
       (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Option Mx.VReg)),
       ms[u]? = some un → fn ∈ un.funcs → fn.block l = some b → b.body[k]? = some (.call f args ret) →
       f.internal = false → Mx.findDef ms (Cfg.symOfRef u f) = none →
-      ∃ d ∈ un.decls, d.name = f ∧ d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n) ∧
+      ∃ d ∈ un.decls, d.name = f ∧ (d.sig.params.map (fun t => (Mx.width t).n) <+: args.map (·.w.n)) ∧
+      (d.variadic = false → d.sig.params.map (fun t => (Mx.width t).n) = args.map (·.w.n)) ∧
         d.sig.ret.map (fun t => (Mx.width t).n) = ret.map (·.1.n) := by
   intro u un fn l b k f args ret hu hfn hb hk hint hfd
   have h := unitChecks_callDeclared (unitChecks_of he hlen hu) fn hfn (l, b) (block_mem hb) _
@@ -252,7 +285,11 @@ theorem callDecl_of {ms : List Mx.Unit}
   · exfalso
     have := List.find?_eq_none.1 hfd (u, g) (mx_funcsOf_mem hu hg)
     simp [hgf] at this
-  · exact ⟨d, hd, hn, ha, hr⟩
+  · refine ⟨d, hd, hn, ?_, fun hv => ?_, hr⟩
+    · split at ha
+      · exact List.isPrefixOf_iff_prefix.1 ha
+      · rw [beq_iff_eq.1 ha]; exact List.prefix_refl _
+    · simpa [hv] using ha
 
 theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
@@ -296,7 +333,9 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
       (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs := by
   intro u un y hu hy hi hint hall
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
+  rcases global_of_mem (lower_ok hlow).2.2 hy with ⟨g, hg, hk, hgy⟩ | ⟨d, -, rfl⟩
+  rotate_left
+  · simp [Lower.strGlobal] at hi
   obtain ⟨hn, hsz, hal, -⟩ := global_ok hgy
   rw [hn] at hint hall
   have hlk := refOf_internal.1 hint
@@ -332,7 +371,9 @@ theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   intro u un y hu hy hint
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   have hunit := (lower_ok hlow).2.2
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem hunit hy
+  rcases global_of_mem hunit hy with ⟨g, hg, hk, hgy⟩ | ⟨d, -, rfl⟩
+  rotate_left
+  · exact ⟨_, hy, rfl, rfl⟩
   obtain ⟨hn, -, -, hini⟩ := global_ok hgy
   by_cases hst : g.status = .declaration
   case neg => exact ⟨y, hy, rfl, hini.2 hst⟩
@@ -372,8 +413,14 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   intro u u' un un' y y' hu hu' hy hy' hsym
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
-  obtain ⟨g', hg', -, hgy'⟩ := global_of_mem (lower_ok hlow').2.2 hy'
+  rcases global_of_mem (lower_ok hlow).2.2 hy with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩ <;>
+    rcases global_of_mem (lower_ok hlow').2.2 hy' with ⟨g', hg', -, hgy'⟩ | ⟨d', hd', rfl⟩
+  rotate_left
+  · rw [(global_ok hgy).1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
+    exact absurd hsym.symm (lit_ne_symOf hP' hP hlow' hd' (.inl ⟨g, hg, rfl⟩))
+  · rw [(global_ok hgy').1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
+    exact absurd hsym (lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩))
+  · rw [lit_eq hP hP' hlow hd hd' hsym]
   obtain ⟨hn, hsz, -, -⟩ := global_ok hgy
   obtain ⟨hn', hsz', -, -⟩ := global_ok hgy'
   rw [hn, hn', cfg_symOfRef_refOf, cfg_symOfRef_refOf] at hsym
@@ -395,8 +442,15 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   have hpos := (unitChecks_globals (unitChecks_of he hlen hu') y' hy' items hitems).1
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
-  obtain ⟨g', hg', -, hgy'⟩ := global_of_mem (lower_ok hlow').2.2 hy'
+  rcases global_of_mem (lower_ok hlow).2.2 hy with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩ <;>
+    rcases global_of_mem (lower_ok hlow').2.2 hy' with ⟨g', hg', -, hgy'⟩ | ⟨d', hd', rfl⟩
+  rotate_left
+  · rw [(global_ok hgy).1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
+    exact absurd hsym.symm (lit_ne_symOf hP' hP hlow' hd' (.inl ⟨g, hg, rfl⟩))
+  · rw [(global_ok hgy').1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
+    exact absurd hsym (lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩))
+  · rw [lit_eq hP hP' hlow hd hd' hsym]
+    exact ⟨hpos, Nat.dvd_refl _⟩
   obtain ⟨hn, -, hal, -⟩ := global_ok hgy
   obtain ⟨hn', -, hal', hini'⟩ := global_ok hgy'
   rw [hn, hn', cfg_symOfRef_refOf, cfg_symOfRef_refOf] at hsym
@@ -418,8 +472,6 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
   obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
   have hunit' := (lower_ok hlow').2.2
-  obtain ⟨g, hg, hk, hgy⟩ := global_of_mem (lower_ok hlow).2.2 hy
-  obtain ⟨hn, -, -, -⟩ := global_ok hgy
   have : ∃ f ∈ P'.functions.toList, r = refOf f.symbol f.linkage := by
     rcases hr with hr | hr
     · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hr
@@ -431,6 +483,11 @@ theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
       obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hunit') lf hlf
       exact ⟨f, hf, (func_inv hfb).1⟩
   obtain ⟨f, hf, rfl⟩ := this
+  rcases global_of_mem (lower_ok hlow).2.2 hy with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩
+  rotate_left
+  · rw [lit_symOfRef, cfg_symOfRef_refOf] at heq
+    exact lit_ne_symOf hP hP' hlow hd (.inr ⟨f, hf, rfl⟩) heq
+  obtain ⟨hn, -, -, -⟩ := global_ok hgy
   rw [hn, cfg_symOfRef_refOf, cfg_symOfRef_refOf] at heq
   have hs := mem_syms hP (global_unitSyms (u := u) hg hk)
   have h1 := mem_objDecls hP hg

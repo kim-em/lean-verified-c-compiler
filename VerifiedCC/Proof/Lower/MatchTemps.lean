@@ -285,6 +285,7 @@ theorem lowL_temps {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code
     n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a
   | .local _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
   | .global _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
+  | .str _ _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
   | .deref h => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     exact ⟨h₁, h₂, h₃ _ rfl⟩

@@ -241,8 +241,11 @@ this implementation, not of C:
   nothing. Unused declarations are not symbols of the unit and are not
   checked.
 * `Frontend.Bounds` (`VerifiedCCSpec/Frontend/Bounds.lean`): no function
-  the unit defines, or declares and uses, and no call, has more than six parameters (all in
-  registers, until the ABI slice), and no object the unit defines, or
+  the unit defines, or declares and uses, and no call's function type,
+  has more than six parameters (all in registers, until the ABI slice;
+  a direct call of a variadic function, which may pass more than its
+  type's parameters, is bounded to six arguments in all by the slice
+  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -256,14 +259,16 @@ TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), variadic functions in the intake (the
-semantics has their rules: *Variadic functions*), volatile objects in the intake
+point*; the intake refuses it), variadic definitions in the intake (the
+semantics has their rules: *Variadic functions*; direct calls of
+variadic functions are in the slice, with at most six integer or
+pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals as
-expressions in the intake (the semantics has their rules: *String
-literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
-and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), a string
+literal's address in a static initialiser in the intake (`names.symbol`;
+literals as expressions in function bodies are in the intake: *String
+literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -1416,10 +1421,13 @@ without a rule the varargs builtins, `__builtin_va_arg_pack` and
 `__builtin_alloca` declared exactly as `allocaDecl` (`IsAlloca`;
 `Red.allocaUnfold`, `Step.alloca`)
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
-*Complex types*). The intake still refuses all of these (`Frontend/Slice`:
-`slice.builtin` for the object sizes and the overflow predicates,
-`slice.expr` for `fabs` and `sqrt`), so no compiled program reaches the
-new rules yet. Semantics tests:
+*Complex types*). The intake still refuses these builtin nodes
+(`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
+predicates, `slice.expr` for `fabs` and `sqrt`), so no compiled program
+reaches their rules yet. A checking function itself
+(`__builtin___printf_chk`, which the frontend makes a call of the
+external `__printf_chk`) is an ordinary external call, in the slice
+since the varargs calls slice when its arguments are (issue #687). Semantics tests:
 `VerifiedCC/C/SemTestsBuiltins2.lean`.
 
 **`__builtin_object_size(p, type)` and `__builtin_dynamic_object_size(p,
@@ -5611,9 +5619,11 @@ A call node whose operands are all evaluated is either:
   `int f(int (*)[]) { ... }` declared as `int f(int (*)[2]);` may be
   called through `int (*)(int (*)[3])` (`ext_call_def_type_ok`).
   Since every declaration is checked against `t` with or without a
-  contract, a call whose lowered signature differs from a prototyped
-  declaration's (an indirect call through a pointer type of other
-  widths, say) is undefined (`Step.callUB`): compatible prototyped types
+  contract, a prototyped call (the lowering's domain) whose lowered signature disagrees with a prototyped
+  declaration's (differs from it for a non-variadic declaration; for a
+  variadic one, does not start with its parameters or has another
+  result, while `int v(int, ...); v(1, 2)` agrees; an indirect call
+  through a pointer type of other widths, say) is undefined (`Step.callUB`): compatible prototyped types
   lower to one signature (`Proof.Common.sigOf?_compat`), which the
   intermediate languages check as `Lc.ExtSigOK`
   (`Proof.Common.extSigOK_of_extCallOK`; lane E6, no new rule). Without
@@ -5953,7 +5963,7 @@ activation has none.
   structure's bytes indeterminate, the choice 7.16.1.3p2 allows ("may
   modify ap so that it is no longer usable"); a later `va_arg` or
   `va_end` on it, without a new `va_start` or `va_copy`, has no step
-  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, a call) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
+  while its bytes stay poisoned (`va_arg_after_end_no_step`). GCC's `va_end` does nothing. <a id="va-end-reads"></a>After `va_end` the model deliberately poisons `ap`'s bytes: a copy of them (`Red.memcpy`, 7.24.2.1p2) carries the poisoned bytes as they are; a character load of one, outside the 6.3.2.1p2 case (a `va_list` object's address is taken by `va_start`, as an array's decay; a copy's by `__builtin_memcpy`), picks an unspecified byte and keeps it (`Mem.LoadChar.pick`, 6.2.6.1p4–5), so the value read is determinate and a use of it is checked as any determinate value's use is, while a wider load of bytes still poisoned (no character read has picked them) gives a partly indeterminate value, whose use (a branch on it, arithmetic) is undefined as a use of an indeterminate value. (In C17 such a wider load is defined only where the layout and effective type allow it; the fixture reads the member lvalue `copy[0].gp_offset`, an `unsigned int` first field in the System V x86-64 layout, psABI §3.5.7, defined in C17 on this target, whose `unsigned int` has no trap representation: 3.19.2, 3.19.3, 6.2.6.1p5, 6.5p7.) Picks can also make an ended list read as a `va_list` again (*Bytes and the uninitialised-read rule*), a refinement: character reads of each of `gp_offset`'s four distinct bytes make it determinate (rereading one byte leaves the other three poisoned), after which `va_copy` steps (`VaListGet` takes a still-poisoned pointer field as `VaPtrField.none`, and `Red.vaCopy` asks neither pointer for provenance); `va_arg` reads again only when the picks of each byte of the fields it needs rebuild a usable list: a valid cursor, a pointer whose integer bytes decode with provenance (the area it addresses exposed before, otherwise the decoded address has none and `va_arg` has no step) and, for the units' argument area, a valid cursor and a slot it may read (7.16.1.1p2; a rebuilt `reg_save_area` into an environment-owned area takes the `VaEnvArea` arm, which asks for neither, as above). C17 lets `va_end` modify `ap` so that it is no longer usable as a `va_list` (7.16.1.3p2), but its bytes stay readable as characters (6.2.6.1p4–5), and a no-op `va_end`, as GCC's, leaves them as they were (#267, round 18). *Less defined than C17 (7.16.1.3p2, 6.2.6.1p4): kept out by* `slice.function` (no variadic definition, so no `va_start`: tests/intake/reject/va-end-bytes.c, the definition with no caller; variadic.c, another definition) and `slice.expr` (`va_end` and the other varargs builtins are refused; tests/intake/reject/va-end-builtin.c).
 * `va_copy(dest, src)` (7.16.1.2; `Red.vaCopy`) needs bytes in `src`
   that read as a `va_list` (`VaListGet`: an integer `gp_offset`; an
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
@@ -6093,12 +6103,18 @@ the case as unreachable, and some forbid more, as said:
   environment's own reads of the list and the areas, the ABI's, are of
   the bytes only.
 
-**The compiler** does not cover variadic functions yet: the intake
-refuses variadic definitions (`Slice.checkFunType`, `slice.function`;
-`intake_refuses_variadic`), and `Typed.funTypeOk` asks a non-variadic
-function type, so the progress proofs dismiss `internalVa`
-(`Progress.def_noVariadic`). The compiler's varargs work removes that
-conjunct.
+**The compiler** covers calls of variadic functions, not variadic
+definitions: the intake refuses a variadic definition
+(`Slice.checkFunction`, `slice.function`, "has a variadic definition";
+`intake_refuses_variadic`), so the progress proofs dismiss `internalVa`
+(`Progress.def_noVariadic`). A direct call of a variadic function (`printf`,
+or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
+signature, `Slice.callType` (the fixed parameters, then the promoted
+trailing arguments' types; `Typed.funTypeOk` asks that type, which is
+not variadic), with at most six integer or pointer arguments in all
+(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`),
+and is an ordinary external call (`CallStep.external`) of those
+arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 
 ## Volatile accesses (`Step.lean`, `VolStep`, milestone 4)
 
@@ -9036,9 +9052,11 @@ decision 49:d) count the blocks of the static objects
 address in the link: for a literal the label its unit's object gives
 it, `tag..str.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
 (`Main.pins`, which the initial memory records, `Main.pin`). The
-intake does not accept a unit with retained literal objects yet (see
-`InSlice.strings` and `strs_nil_of_lower`): the compiler's emission of
-the literals at those labels belongs to the PR that lets them in.
+compiler emits each retained literal at that label (`Lower.strGlobal`,
+in `.rodata`), and its proofs relate the literal's startup block
+(`C.StrBlock`) to the emitted object: its size, alignment and placement
+(`Main.StartBuild.litBlock`, `Main.startBlock_lit`) and its loaded
+bytes (`Main.dataImage_lit`).
 Nothing in the statements asks two literals to be at different
 addresses: the distinct storage below is the memory model's
 (`Mem.Consistent`), so letting identical read-only literals share
@@ -9194,9 +9212,24 @@ startup memory holds them like any other static initialiser.
   = U"ab"`). A member of a static structure has startup bytes in the
   semantics (see `C.initBytes`); the intake refuses its type, an intake
   restriction (see `Slice.checkCompObj`).
-* For the units the intake refuses see `Slice.prune` and
-  `InSlice.strings` (`slice.string`), and for the uses `Slice.checkExpr` and
-  `Slice.ExprNode.forbidden?`: the compiler emits no literal objects yet. An array
+* A literal as an expression in a function body is in the intake: the
+  compiler gives each of a unit's `StringData` entries that survive
+  `Slice.prune` a read-only object of the unit (`Lower.strGlobal`, of
+  its code units), emitted in `.rodata` at the label `tag..str.N`
+  (`Main.imageLabel`, ledger decision 49:d), and lowers `stringLit` to
+  its address. `InSlice.strings` (`slice.string`, `Slice.stringsOk`)
+  refuses a unit whose literal objects are not as the compiler emits
+  them: a literal whose symbol a declaration of the unit has, or an
+  earlier literal of the unit, an empty one, one of `2 ^ 32` code
+  units or more, one whose element type is not 1, 2 or 4 bytes wide or
+  whose code units do not fit it, or one not named `.str.N` with `N`
+  decimal (`Slice.litName`); the frontend gives none of these, except
+  that when a declaration's assembler name is a literal's
+  (`extern int x __asm__(".str.0");`) it renames the literal
+  (`.str.0.1`), which `Slice.litName` refuses. A
+  literal's address in a static initialiser (`static char *p = "hi";`)
+  stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
+  identifier), until the compiler emits such relocations. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
@@ -9207,8 +9240,8 @@ startup memory holds them like any other static initialiser.
   (`slice.init`), and for the rule `C.Step.initString`. A static one is
   a typed `StaticInit.string` of code units: see `Slice.checkStaticInit`
   and `Slice.checkGlobal`; its startup bytes are the frontend's
-  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` refuses the
-  `Program.strings` entries that survive `prune`. The automatic
+  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` checks the
+  `Program.strings` entries that survive `prune` (`Slice.stringsOk`). The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
   of a file-scope static structure with such a member is accepted, each row a typed
@@ -9221,9 +9254,9 @@ startup memory holds them like any other static initialiser.
   frontend records but folds away (`sizeof "abc"`); for such units'
   verdicts see `Slice.prune` and `Slice.intake` (`unused_helper_string_pruned` in tests/lean/IntakeTests for
   the header definitions; the `intake?` guard on `sizeof "abc"` there
-  for the folded operand). The compiler's proofs therefore see units with no
-  retained literal objects (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
-  semantics, which is larger than the intake, has the rules above.
+  for the folded operand). The literals that survive are compiled (see
+  above); the semantics, which is larger than the intake, has the rules
+  above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
   frontend's making; the semantics treats it the same.
 
