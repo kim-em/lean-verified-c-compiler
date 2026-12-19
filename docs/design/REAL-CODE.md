@@ -172,9 +172,15 @@ reach them. The survey predates #776 (merged as 846ab347b): its
 `bounds` counts include `bounds.params` refusals of definitions and
 calls of 7 to 12 parameters, which #776 has cleared between `lean-cc`
 units (zlib's eight-parameter `deflateInit2_`, SQLite's 7 to 11, all
-86 of curl's `bounds` diagnostics, Redis's and CPython's). The
-`bounds` refusals that stay are the alignment conversions (#361),
-musl's volatile globals (`bounds.volatile`, the volatile row) and
+86 of curl's `bounds` diagnostics, Redis's and CPython's, and musl's
+internal calls such as `fgetgrent.c`'s seven-parameter call of
+`__getgrent_a`: 432 of musl's 491 `bounds` units have no other
+`bounds` refusal). The `bounds` refusals that stay are the two
+pointer-conversion checks (#361; C17 6.3.2.3p7), a conversion to a
+pointee the intake's size check takes as larger and one to a structure
+or union of a stricter alignment (in units: musl 32 and 7, Redis 9 and
+5, SQLite's testfixture 4 and 3, zlib 1 and 3, CPython 1 and 2), musl's
+volatile globals (`bounds.volatile`, the volatile row) and
 checked calls to foreign definitions of more than six INTEGER
 parameters, which the link model's arity gate refuses until decision
 50's C3, such as the testfixture's call to Tcl's seven-parameter
@@ -325,9 +331,14 @@ one unit, and its first stages hide its intake:
    which `-DSQLITE_DISABLE_INTRINSIC` leaves undefined (read from the
    source, not measured).
 
-`shell.c` (1,691 diagnostics) and `speedtest1.c` (131) need the same
-kinds, and both gnu-ext: `shell.c` 104 diagnostics, `speedtest1.c` two
-statement expressions, glibc's expansion of its `assert` calls under
+`shell.c` (1,691 diagnostics) needs fn-ptr 990, floats 288, gnu-ext
+104, varargs-defs 97, aggregates 83, bounds 71, provenance 32,
+volatile 17, void-ptr 5 and one each of jumps (a backward jump),
+abi-domain, functions and d72-unions; `speedtest1.c` (131) needs fn-ptr
+80, varargs-defs 20, floats 15, aggregates 10, gnu-ext 2 (two
+statement expressions), bounds 2 and one each of functions and
+d72-sequencing (a `slice.call-order`), and no volatile, provenance or
+jumps work. The gnu-ext statement expressions are glibc's expansion of its `assert` calls under
 `-std=gnu17` (C17 7.2.1.1). `speedtest1.c` calls `exit` (from
 `fatal_error`), and the testfixture's units `exit`, `abort` and Tcl's
 `Tcl_ExitThread`, declared with GNU `__noreturn__` (glibc) and
@@ -483,7 +494,7 @@ refused there by the intake would show its intake diagnostics). The
 musl profile (D3) has to account for both. With `hidden`
 defined away (scratch copy),
 260 of 1,320 units compile (the replay's one configure probe, `conf<PID>-<PPID>-1.c`, which `configure` deletes on exit, is left out), and the rest need aggregates 555, bounds
-491, inline assembly 478 (system calls), volatile 377, abi-domain 273,
+491 (432 with only `bounds.params`, cleared by #776, 3), inline assembly 478 (system calls), volatile 377, abi-domain 273,
 unsupported 270 (`long double`, which PLAN.md excludes), floats 265,
 functions 189, void-ptr 178, attributes 166 (`weak`, `alias`), complex
 46, and a few more (section 5.1).
@@ -542,7 +553,8 @@ build also needs their admission or a configuration that omits them (milestone 1
 `tss_delete` among others are refused, `docs/design/CONCURRENCY.md`). The other 15
 `frontend` units: 12 initialise with incompatible pointer types
 (`conv.incompatible-pointer`, a constraint violation gcc 11 accepts
-with a warning, as the limited-API modules do), two SIMD units
+as an extension, warning only under `-Wpedantic`, not with the build's
+recorded `-std=c11 -Wall -Wextra`, as the limited-API modules do), two SIMD units
 (`Hacl_Hash_Blake2s_Simd128.c`, `Hacl_Hash_Blake2b_Simd256.c`: vector
 types and their builtins) and `_ctypes_test.c` (`#pragma pack`,
 unsupported attributes). Its build also passes `-fno-strict-overflow`
@@ -802,7 +814,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | floats | 4 (floats) | S2b2b is PR #800 (open, now against main), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to milestone 4's slice of structures and unions passed under the ABI (PLAN.md), which must widen `AbiMatch`'s domain (`SigCovered` covers scalar parameters and `RetCovered` scalar or `void` results, `VerifiedCCSpec/C/AbiDomain.lean`; decision 50's PRs through C3 leave them outside it), musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
-| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: SQLite's conversions to a stricter-aligned structure pointer and its testfixture's call to Tcl's seven-parameter `Tcl_GetIndexFromObjStruct`, zlib's conversions, musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
+| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls its definitions of 14 and 22 parameters, and the 23-parameter refusal); the link model's arity gate of six fixed INTEGER parameters on a checked foreign callee stays (`LinkError.arity`, decision 50's C3); issue #361 for the alignment conversions | the survey's `bounds.params` refusals (SQLite, zlib, curl, Redis, CPython) are cleared by #776 (3); what stays: the two pointer-conversion checks, to a pointee taken as larger and to a stricter-aligned structure or union (musl, Redis, SQLite's testfixture, zlib, CPython; counts in 3), the testfixture's call to Tcl's seven-parameter `Tcl_GetIndexFromObjStruct`, and musl's volatile globals | RC-8: checked calls out to GCC definitions of more than six INTEGER parameters, past the arity gate, which needs decision 50's C3 (and #552 for the legacy boundary premise); the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
 | void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
