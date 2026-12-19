@@ -203,13 +203,13 @@ def returnsConst (f : Func) (l : IR.Label) (v : Nat) : Bool :=
 -- from the entry, and is reached from an unreachable predecessor, which
 -- allocates the slot; the inference visits the predecessor first, so the
 -- target's set has it. The edge checked is from some unreachable block
--- that allocates to `L2`'s block (the one returning 1); the guard does
--- not identify that block as `L1`'s.
+-- that allocates to `L2`'s block (the one returning 1, itself
+-- unreachable); the guard does not identify that block as `L1`'s.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
   g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g &&
     g.funcs.all fun f => f.blocks.any fun p =>
       !(bodyAfter [] p.2.body).isEmpty && !(reach f).contains p.1 &&
-        p.2.term.edges.any fun e => returnsConst f e.target 1 &&
+        p.2.term.edges.any fun e => returnsConst f e.target 1 && !(reach f).contains e.target &&
           (bodyAfter [] p.2.body).all (· ∈ infer f e.target)
 -- The seeding rule directly: the target (block 2) comes before its
 -- unreachable predecessor (block 5) in the block list. Seeded in that
@@ -257,6 +257,17 @@ a nonempty scope and its direct stores to slot `s` (as `retStores`). -/
 def retTrace (g : Cfg.Unit) (s : SlotId) : List (Nat × List (Option Nat)) :=
   (retAllocs g).zip (retStores g s)
 
+/-- For each path from the entry to a return, whether it loads from slot
+`s` directly. -/
+def retLoads (g : Cfg.Unit) (s : SlotId) : List Bool :=
+  (retPaths g).map fun bs => bs.any fun b => b.body.any fun
+    | .op (.load _ (.slot s') _ _) => s' == s | _ => false
+
+/-- Every path from the entry to a return that stores to slot `s` also
+loads from it (the `return` of the scope's variable). -/
+def storedThenLoaded (g : Cfg.Unit) (s : SlotId) : Bool :=
+  ((retStores g s).zip (retLoads g s)).all fun (vs, l) => vs.isEmpty || l
+
 /-- The slot of the scope (the one slot of `g`'s only function that is
 not a parameter's). -/
 def localSlot (g : Cfg.Unit) : SlotId :=
@@ -264,7 +275,8 @@ def localSlot (g : Cfg.Unit) : SlotId :=
 
 -- The next three check, of the middle end's output: on each path from
 -- the entry to a return, its `alloc`s and its stores to the scope's slot
--- (`retTrace`), every direct store to and load from a slot that
+-- (`retTrace`), that each path storing to it then loads from it (the
+-- `return` of the variable, `storedThenLoaded`), every direct store to and load from a slot that
 -- is reachable finds the slot definitely allocated on every path from the
 -- entry (`storesAllocated`), the number of nonempty `alloc`s reachable
 -- from the entry and on each path to a return (`retAllocs`, with no
@@ -279,7 +291,7 @@ def localSlot (g : Cfg.Unit) : SlotId :=
 -- fixture does not fix the block the `alloc` is in.
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
   g.funcs.length == 1 && acyclic g && allocCount g == 1 && retTrace g (localSlot g) == [(1, [some 7])] &&
-    storesAllocated g && SlotDisc.check g
+    storesAllocated g && storedThenLoaded g (localSlot g) && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
 -- top level (two `alloc`s, one on each dispatch path), both arms storing
 -- to it: each path to a return stores exactly one of 7 and 8 to it, and
@@ -288,7 +300,7 @@ def localSlot (g : Cfg.Unit) : SlotId :=
   g.funcs.length == 1 && acyclic g && allocCount g == 2 &&
     (retTrace g (localSlot g)).all (fun p => p == (1, [some 7]) || p == (1, [some 8])) &&
     (retTrace g (localSlot g)).contains (1, [some 7]) && (retTrace g (localSlot g)).contains (1, [some 8]) &&
-    storesAllocated g && SlotDisc.check g
+    storesAllocated g && storedThenLoaded g (localSlot g) && SlotDisc.check g
 -- In a nested compound statement (one `alloc`, on `case 1`'s dispatch;
 -- `case 0` returns before the compound): exactly three paths to a
 -- return, one through the scope (one `alloc`, storing 7) and two outside
@@ -298,7 +310,7 @@ def localSlot (g : Cfg.Unit) : SlotId :=
   g.funcs.length == 1 && acyclic g && allocCount g == 1 &&
     (retTrace g (localSlot g)).length == 3 && (retTrace g (localSlot g)).count (1, [some 7]) == 1 &&
     (retTrace g (localSlot g)).count (0, []) == 2 &&
-    storesAllocated g && SlotDisc.check g
+    storesAllocated g && storedThenLoaded g (localSlot g) && SlotDisc.check g
 -- `storesAllocated` rejects a store whose block is reached from a block
 -- that does not allocate the slot (the allocation misplaced), a store
 -- before the allocation in its block, and a predecessor that allocates
@@ -358,6 +370,9 @@ def loopFn : Cfg.Func :=
 #guard !funcOk (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], .ret none⟩)]) (fun _ => [])
 -- `free` needs no membership: freeing a slot not yet allocated is accepted.
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.free [1]], .ret none⟩)]))
+-- An annotation may name an identifier no slot declares (`fn` declares
+-- 0 and 1).
+#guard funcOk (fn [] [(0, ⟨[], [], .ret none⟩)]) (fun _ => [99])
 -- Annotations are sets: an entry annotated `[1, 1]` frees slot 1 and
 -- allocates it again.
 #guard funcOk (fn [] [(0, ⟨[], [.free [1], .alloc [1]], .ret none⟩)]) (fun _ => [1, 1])

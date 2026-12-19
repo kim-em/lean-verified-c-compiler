@@ -14,7 +14,7 @@ linked program reaches, from any startup memory and in any environment,
 an `alloc` names distinct slots none of whose current binding is in the
 activation's live list (`Bridge.FreshAllocs'`: `a.instances ss = []`).
 An older instance of a slot rebound by a second parameter of the same
-slot could stay live; `Cfg.Ok.paramsNodup` excludes that case from
+slot could stay live; `Cfg.FuncOk.paramsNodup` (of every function, by `Cfg.Ok`) excludes that case from
 `Pre`, and the theorem does not need it. The proof is an invariant of the linked
 program's own executions (`Disc`), with no reference to a source
 program, so it holds of the output of a pass that removes undefined
