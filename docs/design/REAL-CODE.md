@@ -149,9 +149,9 @@ compiled with Lake's
 | # | Project | Units `lean-cc` compiles | Most common unblockers (units) | Beyond the unblockers |
 |---|---|---|---|---|
 | 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit; the tracker also puts its identity cast under void-ptr)¹ | the tests' non-PIC compile and `-no-pie` link (3.0) |
-| 1 | zlib 1.3.1, the library and `make test`'s `example.c` and `minigzip.c` | 3/17 | aggregates 10, fn-ptr 8, void-ptr 7, bounds 6, enums-abi 5 | `testshared`'s `-fPIC` build |
+| 1 | zlib 1.3.1, the library and `make test`'s `example.c` and `minigzip.c` | 3/17 | aggregates 10, fn-ptr 8, void-ptr 7, bounds 6, enums-abi 5 | `testshared`: the `-fPIC` build, its version script, its exports, and the `zcalloc`/`zcfree` addresses under PIC (3.1) |
 | 2 | SQLite 3.55.0: `sqlite3.c`, `shell.c`, `speedtest1.c` | 0/3 | see 3.2 | the `driver` checks, atomics, compile time |
-| 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl |
+| 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl, the `__sync_synchronize` fence of its `SQLITE_THREADSAFE=1` build (3.2) |
 | 3 | Lua 5.4.9 (33 units) | 0/33 | pic 18, fn-ptr 12, floats 11, aggregates 9, d72-sequencing 5 | `setjmp`/`longjmp` |
 | 4 | curl 8.24.0, libcurl and the tool | 78/238 | enums-abi 139, aggregates 136, fn-ptr 104, abi-domain 63, bounds 36 | configure (4.3); its threads' coverage (#371) |
 | 5 | Redis 7.2.17 with its bundled dependencies | 9/147 | aggregates 89, fn-ptr 80, provenance 63, enums-abi 52, functions 44, floats 42 | `-g`, `-Werror=…`, atomics, `llroundl`; its threads' coverage (#371) |
@@ -220,13 +220,23 @@ one variadic definition (`gzprintf`, varargs-defs).
 
 `make test` is more than those units: it runs `teststatic` and
 `testshared` (the same programs linked against the shared library,
-compiled with `-fPIC`), and `configure` adds `test64` (the programs
+whose objects are compiled with `-fPIC`), and `configure` adds `test64` (the programs
 built with 64-bit file offsets) where it enables large-file support. The
 exit test keeps every variant `configure` enables; the checked
 `-shared` link and a consumer's link against a checked library have
-landed (#667, #725), so `testshared` needs the library's units to
-compile under `-fPIC` and the end-to-end run; the variants are
-separate compiles of the same sources. The CMake build test
+landed (#667, #725), but `testshared` also needs what the checked
+shared link refuses today: zlib's GNU/Linux recipe links with
+`--version-script,zlib.map`, whose named version nodes and versioned
+exports the check refuses, and the map makes `z_errmsg` local, so
+dropping it exports a data definition the profile refuses to export;
+and `deflate.c` assigns `zcalloc` and `zcfree` to callback members,
+implicit conversions of external function designators (C17 6.3.2.1p4)
+that F3a's PIC address guard refuses. A `configure` that falls back to
+a static-only build is a different verdict from one that enables and
+passes `testshared`; the record says which. The shared library is
+built from PIC objects; `examplesh` and `minigzipsh` reuse the static
+tests' `example.o` and `minigzip.o`, and `test64` compiles its own test
+objects with `_FILE_OFFSET_BITS=64`. The CMake build test
 (`tests/build-systems`) runs zlib's `ctest` on the gcc control only;
 on a successful `lean-cc` build it reports success and asks for `ctest`
 to be added, so a passing `lean-cc` build there does not yet mean zlib's
@@ -298,7 +308,13 @@ one unit, and its first stages hide its intake:
 `shell.c` (1,691 diagnostics) and `speedtest1.c` (131) need the same
 kinds, and `shell.c` also gnu-ext (104). The testfixture is 90 units:
 `sqlite3.c` again and 89 test and extension units (`test1.c`,
-`tclsqlite-ex.c`, `fts5_tcl.c` and so on), all compiled with `-g`, which
+`tclsqlite-ex.c`, `fts5_tcl.c` and so on). Its Makefile builds the
+amalgamation with `-DSQLITE_THREADSAFE=1`, whose `sqlite3MemoryBarrier`
+uses GNU's `__sync_synchronize()`, refused (`profile.atomics`) in the
+recorded replay, so RC-15's relaxed load and store are not enough for
+it: the fence is needed too (C17's standard fences are 7.17.4), or a
+different, validated testfixture configuration. All its units are
+compiled with `-g`, which
 SQLite's `configure` puts in its default `CFLAGS`. It links against the
 host `libtcl8.6`, foreign code (section 4.4). Its 12 compiling units are
 small test helpers.
@@ -363,8 +379,12 @@ leaves the run inside the thread premise; `docs/design/CONCURRENCY.md`,
 which a theorem covering the threads needs, refuses every unit
 reference to a `pthread_*` name (the 2026-12-17 pthread ruling); #371
 lifts the POSIX part only, and GNU `_np` names stay refused
-(`docs/COMPLETENESS.md`). `--disable-threaded-resolver` removes the calls and leaves
-curl without threads, so not *the multithreaded application*. curl's test suite
+(`docs/COMPLETENESS.md`). `--disable-threaded-resolver` removes the resolver's threads, not every
+`pthread_*` reference: with POSIX threads detected and the survey's two
+atomics macros unset, `curl_global_init` still calls
+`pthread_mutex_lock` and `pthread_mutex_unlock` (`easy_lock.h`), so
+that configuration still meets the concurrent entry's `pthread_*` gate;
+and it is not *the multithreaded application*. curl's test suite
 (`tests/runtests.pl`) needs perl, python for some servers, and curl's
 own test servers and helpers, which are C programs (`tests/server`, for
 example `sws`); the record says which of those `lean-cc` builds and which
@@ -681,9 +701,9 @@ the table's last two rows are the option-only lanes (`-g`,
 
 | Unblocker | Milestone | So far | Needed by | Notes |
 |---|---|---|---|---|
-| fn-ptr | 4 | F3a #752; F3b next (plan #712); #727 (documentation and raw-lowering follow-ups of F2) | inih, zlib, SQLite, Lua, curl, Redis, Autoconf | the largest by diagnostics in SQLite after aggregates |
-| aggregates | 4 (structs) | PRs A #718, B and C (#709) | all | bit-field members and expressions and `const` and flexible array members are beyond #709 (RC-9, RC-10) |
-| floats | 4 (floats) | S2b2b, then S3 (no PRs yet) | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
+| fn-ptr | 4 | F3a #752; F3b-i #782 (plan #712 for the rest of F3b); #727 (documentation and raw-lowering follow-ups of F2) | inih, zlib, SQLite, Lua, curl, Redis, Autoconf | the largest by diagnostics in SQLite after aggregates |
+| aggregates | 4 (structs) | PRs A #718, B #771 (structure assignment), C #778 (arrays of arrays); plan #709 | all | bit-field members and expressions and `const` and flexible array members are beyond #709 (RC-9, RC-10) |
+| floats | 4 (floats) | S2b2b is PR #800 (stacked on #776), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to decision 50's ABI PRs, musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
 | bounds | — | PR #776 in flight (`Bounds.maxParams` 22, the incoming stack loads, 22-parameter acceptance and 23-parameter refusal tests; the checked foreign call-out ceiling stays); issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: the checked interop tests, whose foreign call-outs need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
@@ -699,7 +719,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | attributes | 4 | linkage-attribute semantics merged (#171); intake and checked linking remain | musl (166: `weak`, `alias`), Redis (1) | D3 for musl |
 | pragma | 4 | the no-op step of a retained function-body pragma merged (#176, `Step.pragmaS`); no `FENV_ACCESS` semantics | Redis (7: `#pragma` in a function body; 7: floating operations under `FENV_ACCESS ON`), musl | `FENV_ACCESS` is not implemented: those refusals stay (4.1) |
 | pic (visibility) | 6 | issue #245 (parts a and b merged) | Lua (`internal`), Redis's bundled Lua (15, 4.1, #787), musl (`hidden` library names) | RC-12, D3 |
-| driver | — | issue #54 | `driver.bool-init` in 8 projects, `driver.folded-rem` in Redis and musl, `driver.overflow-check` in CPython (4.2) | RC-1, RC-2 |
+| driver | — | issue #54; RC-1 is PR #795 | `driver.bool-init` in 8 projects, `driver.folded-rem` in Redis and musl, `driver.overflow-check` in CPython (4.2) | RC-1, RC-2 |
 | atomics | 9; 10 | semantics merged (#165), concurrency design merged (#149) | SQLite (relaxed load and store), Redis, CPython, the bootstrap | RC-15 is the first, sequential subset |
 | asm | 9 | issue #23 | musl (system calls) | |
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | complex semantics merged (#167); vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
@@ -723,7 +743,9 @@ the table's last two rows are the option-only lanes (`-g`,
 * **Milestone 6** (visibility, 5.1's `pic (visibility)` row): the
   visibility forms (RC-12), which Lua's `internal` needs.
 * **Milestone 9**: atomics, first under the sequential semantics
-  (SQLite needs only relaxed `__atomic_load_n` and `__atomic_store_n`),
+  (SQLite's single-threaded build needs only relaxed `__atomic_load_n`
+  and `__atomic_store_n`; its testfixture's threadsafe build also a
+  fence, 3.2),
   then the rest for Redis, CPython and `lean.h`; inline assembly for
   musl; TLS, VLAs and complex for musl, CPython and Expat's configure
   (whose C99 test also needs varargs definitions with automatic
@@ -841,12 +863,12 @@ authority.
 
 | PR | Goal | Depends on | Review |
 |---|---|---|---|
-| RC-1 | Driver: narrow `BoolInit`'s integer-object scanner to what the pinned frontend (`92db4912`, with #68's fix) checks, keeping `_Bool`, the `typeof` spellings and typedef names of `_Bool` refused (`Driver/BoolInit.lean`) | none | less than a day |
+| RC-1 | Driver: `BoolInit`'s integer-object scanner admits the identifiers real code writes there that cannot bring a pointer in (enumeration constants, integer typedef names, tags, `offsetof` members), keeping `_Bool`, the `typeof` spellings, typedef names of `_Bool` and every pointer-forming token refused (`Driver/BoolInit.lean`; PR #795) | none | less than a day |
 | RC-2 | Driver: the same for `FoldedRem` (#66) and `Overflow` (#71), one PR each if they differ in size | none | a day each |
 | RC-3 | Tracker: a `tests/MANIFEST` record for Tcl 8.6.16, the collector's support for a row reading a second record, and SQLite's testfixture units as a row | none | a day |
 | RC-4 | Tracker: Redis 7.2.17 and curl 8.24.0 records and rows | none | a day |
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
-| RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks | a day |
+| RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks; for their finished verdicts, RC-7 (curl's pthread probes) and floats S3 or a recorded setting (CPython's float word order) | a day |
 | RC-7 | Intake: calls with no arguments through a declaration without a prototype (`char f (); … f ()`; C17 6.5.2.2p6, 6.7.6.3p14), as Autoconf 2.71 writes them | none | a day; may split |
 | RC-8 | Bounds: what #776 (in flight: `Bounds.maxParams` 22 and the incoming stack loads, with its acceptance and refusal tests) leaves, the checked interop tests in both directions with GCC for definitions of up to 22 INTEGER-class parameters (#724), the counterpart of #743's calls out | #776; for the checked foreign call-outs, decision 50's C3 and #552 | a day; may split into intake and ABI |
 | RC-9 | Aggregates D: non-volatile bit-field members of the types C17 6.7.2.1p5 requires, and their expressions, through the intake (`BitField.lean` exists) | #709's PR A | a day |
@@ -861,10 +883,12 @@ authority.
 Required test cases:
 
 * **RC-1.** Through the driver and the intake, and through a checked
-  link with the value compared with GCC's where it compiles: typedef
-  casts, enumerators, `offsetof` and a folded builtin, admitted; an
-  address converted to an integer, reaching the intake's refusal; a
-  direct and a nested conversion to `_Bool` in an ordinary integer
+  link with the value compared with GCC's where it compiles: integer
+  typedef casts, enumerators and `offsetof` members, admitted; a
+  builtin name, an object's name (`(unsigned long)&a`) and a pointer
+  formed from a literal, refused by the driver (`driver.bool-init`),
+  before the intake; a direct and a nested conversion to `_Bool` in an
+  ordinary integer
   initialiser, written and through a typedef name and a chained one,
   still refused (C17 6.5.6p8); the typed-only reference of
   `docs/TRUST.md` (`_Bool b = s;`), still refused, as a control.
@@ -898,8 +922,15 @@ Required test cases:
   absent function; what `lean-cc` answers for each after RC-7 is RC-7's
   to state. The toy project's existing positive harness is unchanged.
   The nightly checks assert their known stop until F3a lands, and then
-  the finished configure, its header and the deciding probes, the
-  atomics among them (3.4, section 7).
+  the next known stop until each one's own prerequisite lands: curl's
+  default threaded configuration stops at `Threaded resolver enabled
+  but no thread library found` while both pthread probes (a call
+  through `char pthread_create ();`) fail, until RC-7; CPython's stops
+  at `Unknown float word ordering` (`AX_C_FLOAT_WORDS_BIGENDIAN`, a
+  static `double[]` indexed, which floats S3 still excludes) until that
+  probe compiles or a recorded target setting answers it. Only then do
+  they assert the finished configure, its header and the deciding
+  probes, the atomics among them (3.4, section 7).
 * **RC-7.** The typed layer, the lowering and the image check's
   prototypes change with the intake (`Typed.funTypeOk`,
   `ImageCheck.protosOf`); how the call meets the link's arity gates and
