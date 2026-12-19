@@ -11,14 +11,25 @@ The frontend folds a constant expression whose signed arithmetic
 overflows modulo `2 ^ width` and warns `const.overflow` (C17 6.6p4); the
 driver refuses the unit on that warning, as the folded value hides the
 overflow from the semantics. The elaborator drops the warnings of the
-files it is told are system headers, and the preprocessed text cannot
+files it is told are system headers, except, in the pinned frontend,
+`const.overflow` itself (`LeanCFrontend.Elab.reportedInSystemHeaders`,
+lean-c-frontend#20), and the preprocessed text cannot
 tell a system header from user code that claims to be one: GCC flags a
 system macro expanded into user code as in a system header (`<stdbool.h>`'s
 `true`), a `#line` can give user code a system header's name, and a line
 marker written in the source (`# 7 "/usr/.../stdbool.h" 1 3 4`) is passed
-through as if the header were entered (PR #53, reviews 2 and 3). So the
-driver elaborates the parsed unit a second time with no system headers
-(`overflowIn`) and refuses an overflow anywhere, system headers included.
+through as if the header were entered (PR #53, reviews 2 and 3). So
+there are two paths: a `const.overflow` the first elaboration reports,
+from a system header too, refuses the unit at once; and the driver
+elaborates the parsed unit a second time with no system headers
+(`overflowIn`), which predates the exemption and does not rely on it,
+reporting a `const.overflow` it finds or, after an error of its own,
+that the check is incomplete. Together they refuse an overflow the
+elaborator finds anywhere, system headers included. Both look only for
+the elaborator's `const.overflow`: a `#if` or `#elif` condition is
+evaluated by the preprocessor, which reports its overflow as
+`cpp.if-overflow`, and the second pass is given the preprocessed text,
+which no longer holds the condition.
 None of the slice's glibc headers has one (`tests/run.sh`).
 
 The second pass may also be stricter: an elaborator lenient with system
@@ -50,7 +61,8 @@ open LeanCFrontend
 inductive Outcome where
   /-- No overflow, and no error the first pass did not report. -/
   | clean
-  /-- A constant expression overflows. -/
+  /-- The elaborator reports a constant expression's overflow
+  (`const.overflow`). -/
   | overflow (d : Diagnostic)
   /-- An error the first pass did not report: the unit depends on the
   leniency for system headers, so the check could not be completed. -/

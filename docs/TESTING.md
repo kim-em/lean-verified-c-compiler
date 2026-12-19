@@ -1200,7 +1200,7 @@ tree is always set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
+| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information, and the driver refuses `-g` | `-Ddebug=false` | `-g`'s line tables, which milestone 14 takes from milestone 11's debug-information work (PLAN.md, milestone 14, *unwind information*) |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler

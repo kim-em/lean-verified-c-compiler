@@ -1010,14 +1010,17 @@ are written to be read.
     `rsp`, with or without an index, is a stack access when the address
     Kraken computes for it is `rsp + disp` at the 64-bit address size,
     so neither the index nor the truncation moves it; the base must still
-    be `rsp`. Since the eighteenth review `btc [m], r`, which accesses
-    the word holding bit `r` counted from `m`, has its operand `m` and a
+    be `rsp`. Since the eighteenth review a bit test with a register
+    bit index (`bt`, `bts`, `btr` or `btc [m], r`), which accesses the
+    word holding bit `r` counted from `m`, has its operand `m` and a
     word offset (`Operation.offsetReg` `:578`, `Operation.wordOffset`
     `:589`, read off Kraken's `wordOff` and `effAddr` in
     `Operation.interp`): it is a stack access when the operand's address
     displaced by the word offset (`opAddrOff` `:622`) is `rsp + disp`,
     so `btc qword [rsp - 8], rcx` with `0 ≤ rcx < 64` is one and with
-    `rcx = 64` is not; Kraken has no other bit-test operation.
+    `rcx = 64` is not, and likewise for `bt`, `bts` and `btr`; a bit
+    test with an immediate bit index has word offset 0
+    (`Operation.offsetReg` is `none` for it).
 - **The memory invariant `C.MInv`** (`VerifiedCCSpec/C/MInv.lean`;
   moved unchanged from `VerifiedCC/Proof/CStep/Mem.lean`): every block
   is below `next`, live blocks have not died, and some placement is
@@ -2449,7 +2452,8 @@ prototype of its name in `protos` is declared
 numbers of INTEGER and SSE arguments of its fixed parameters, those the prototype specifies (all of
 them, unless it is variadic, `printf`), and its result's class
 (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
-review; it stays until PR C3 removes the arity-dependent checks). The
+review; PR C3, which removes the link model's arity gates, does not
+remove it, docs/design/ABI-MATCH.md, section 10). The
 link model's arity of a foreign function is its INTEGER count, which
 `LinkError.arity` bounds by six; the check refuses a contract with more
 than eight SSE arguments (`sseProblems`; not part of `checkFile_nil`,
