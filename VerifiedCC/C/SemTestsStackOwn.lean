@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTests
 
 /-!
 # Regression tests of the C semantics: the stack the units' calls hold (#645 PR C2)
@@ -17,7 +17,9 @@ caller's objects on the same stack*):
   `callIn_meets_envBad`);
 * (b) a return from a call out that leaves an announcement in the stack
   below the call out's witness (`RetBreach`): `ret_breach_below`,
-  `ret_breach_nested`;
+  `ret_breach_nested` (and the return: `ret_breach_envBad`, while the
+  same return with the buffer above the witness is no violation:
+  `ret_above_no_violation`);
 * (c) an announcement over the frames of a call in progress, between its
   pending call out's witness and its `top` (`EnvSpec.area`):
   `area_frames`, `alloc_frames_envBad`, `area_frames_nested`.
@@ -115,6 +117,26 @@ theorem ret_breach_nested : RetBreach nestLog (bufMem 0x7700) ∧ ¬ RetBreach n
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
   · simp [bufMem, h0] at hb
+
+/-- A pending call of `g` returning `int`, in `SemTests.L2`. -/
+def gFrame : Frame := .pending "g" [] [] SemTests.intTy (.hole []) .discard .stop SemTests.actA
+
+/-- So the return, with the buffer below the witness, is the
+environment's violation. -/
+theorem ret_breach_envBad :
+    EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x7b00) (.extRet (some (.mk 32 0)) []) :=
+  ⟨rfl, .inr ⟨_, .nil, .inr (.inr (.inr ret_breach_below))⟩⟩
+
+/-- ... and with the buffer at the witness it is not. -/
+theorem ret_above_no_violation :
+    ¬ EnvViolation SemTests.L2 .any outLog [gFrame] (bufMem 0x7c00) (.extRet (some (.mk 32 0)) []) := by
+  rintro ⟨-, hb | ⟨m₁, hops, hno | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩ | hr⟩⟩
+  · cases hb
+  · exact hno "g" [] [] SemTests.intTy (.hole []) .discard .stop SemTests.actA [] rfl
+  · exact hc trivial
+  · cases hops; cases heq
+    exact hno ⟨_, _, .val (.int (k := .int) (n := 4) (by decide) rfl rfl)⟩
+  · cases hops; exact ret_breach_above_witness hr
 
 /-- After the call returns, nothing is in progress: no return can break. -/
 theorem active_returned : activeCalls (outLog ++ [.extRet none [], .retOut none fun _ => none]) = [] := rfl

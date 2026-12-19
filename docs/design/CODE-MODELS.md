@@ -1165,11 +1165,13 @@ names another, and that PR may refine, merge or replace them.
   The restriction covers the whole announced range, not only the
   object the announcement names: no `const`- or `volatile`-qualified
   subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
-  by #645's Q2: a breach of a caller-side premise is the environment's
-  violation, `envBad`, including a qualified subobject in the range under
-  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
-  earlier reasoning.)
+  caller, in docs/TRUST.md, not a source-level `envBad` case. (#645's Q2
+  made a breach of a caller-side premise the environment's violation,
+  `envBad`; for qualified objects ruling R3(a) keeps the premise instead,
+  since the events cannot tell a qualified announcement from an
+  unqualified one, as below: docs/TRUST.md, *The environment announces no
+  qualified object*, since PR C2a. The other caller-side breaches are
+  `envBad`, below.)
   `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
   writable block for an `int` and a `volatile int` with the same
   address, size and bytes, so the source events cannot tell them
@@ -1267,6 +1269,19 @@ names another, and that PR may refine, merge or replace them.
   announcement can meet it yet; PR C2 permits announcements in the
   caller-owned ranges, under the state-dependent check (a suspended
   frame of ours stays the units' and cannot be announced).
+  PR C2a gives the source that check. `C.activeCalls` reads the calls in
+  progress off the trace's witnesses (a call in's `[lo, top)`, narrowed
+  to `[sp, top)` while it waits for a call out with witness `sp`), and
+  the environment's area is the image's and the stack they hold
+  (`C.EnvSpec.area`, which every `EnvOps` and `EnvBadOps` of a step now
+  takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`):
+  a call in while a live announcement meets `[lo, top)`
+  (`C.Mem.EnvMeets`), and a return from a call out that leaves one
+  below its witness (`C.RetBreach`); the good rules take their negation.
+  While the footprint reserves the whole stack these change no matched
+  execution: no announcement can lie in the stack, so the area adds
+  nothing to the image's on the stack and neither breach can hold. They
+  take effect with PR C2b, whose library footprint drops the stack.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
