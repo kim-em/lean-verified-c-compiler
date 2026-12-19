@@ -1396,9 +1396,11 @@ inductive Step : State → Option Event → State → Prop
   whenever the declaration is reached, since entering its block allocates
   it so (`AllocLocals`), no statement before the declaration names it (its
   scope begins there), and the intake refuses a jump back to before such
-  a declaration in its block (`Slice.gotoProblems`, `[slice.goto-back]`)
-  and a structure or union without an initialiser (`Slice.checkCompInit`;
-  `initAgg` would zero it). A structure or union initialised by a single
+  a declaration in its block (`Slice.gotoProblems`, `[slice.goto-back]`).
+  A structure or union without an initialiser does not take this rule:
+  `initAgg` zeroes it or `initIndet` makes it indeterminate (the intake
+  admits it unless it holds a union or is `register`-like,
+  `Slice.checkCompInit`). A structure or union initialised by a single
   expression (`struct s l = e;`, `wholeInit`) is not zeroed first either:
   `e` may read the object's value, which a jump back to before the
   declaration within its block leaves it with (6.2.4p6), and its store

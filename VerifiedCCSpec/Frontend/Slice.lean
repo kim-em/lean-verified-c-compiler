@@ -2944,25 +2944,37 @@ def stmtListInits : List Stmt → List String
 end
 
 /-- An automatic object of a structure or union type, or of an array of
-them, is initialised at its declaration: an initialised structure or
-union is zeroed first (`C.Step.initS`), the choice this semantics makes
-for the bytes C17 6.2.6.1p6–7 leaves unspecified (padding, and a union's
-bytes beyond its member stored), which a character-typed lvalue or a
-union's other members can read. An object never initialised would leave
-them indeterminate in this semantics: a character read of such a byte
-picks an unspecified one (`C.Mem.LoadChar.pick`), except in a
-`register`-like object, whose character member read loads `.undef`
-(docs/C-SEMANTICS.md, `c17-146`), and a non-character read (a union's
-other member, a `_Bool`) gives an indeterminate value whose use is
-undefined, where C has unspecified values (an explicit restriction of
-the step). Member
-stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
-the padding stays defined. -/
-def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
+them, declared without an initialiser (`.init x #[]`). Reaching the
+declaration either zeroes it (`C.Step.initAgg`, which the compiler
+takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
+6.7.9p10). On the second path, its padding and any member never stored
+hold indeterminate bytes:
+* a character read of such a byte picks an unspecified one
+  (`C.Mem.LoadChar.pick`), as C17 6.2.6.1p6 has it, except in a
+  `register`-like object (`C.regLikeIn`), whose character member read
+  loads `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is
+  refused here;
+* a union's other member decodes its bytes beyond the member stored to
+  `mixed` (6.2.6.1p7 makes them unspecified): an object that holds a
+  union by value, at any depth (`deepAll`), is refused here;
+* a non-character read of a member never stored gives an indeterminate
+  value, whose use is undefined where C17 gives an unspecified value: the
+  scalar case of docs/C-SEMANTICS.md, `c17-147` (#574), not kept out,
+  for members as for scalars.
+Member stores write only their member's bytes (`C.Mem.Store`). An
+initialised object is zeroed first (`C.Step.initS`), so its padding is
+defined. -/
+def checkCompInit (cs : Array Composite) (fb : FunctionBody) (inits : List String) (fn : String)
+    (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
-  | some _ => if inits.contains v.name then ok else
-      reject "slice.init" v.loc
-        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+  | some c => if inits.contains v.name then ok else
+      if !deepAll cs (fun d => !d.isUnion) c then
+        reject "slice.init" v.loc
+          s!"'{v.name}' in '{fn}' is a union, or a structure or array that holds one, without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+      else if C.regLikeIn fb v then
+        reject "slice.init" v.loc
+          s!"'{v.name}' in '{fn}' is a structure (or an array of them) without an initialiser whose address the function never takes and that it never assigns to (C17 6.3.2.1p2: it could have been declared register); such an object needs an initialiser in this step (= {"{"}0{"}"} will do)"
+      else ok
   | none => ok
 
 /-- The structures and unions of a function definition: its objects'
@@ -2975,7 +2987,7 @@ def compFunction (cs : Array Composite) (f : FunctionDecl) (floats : Bool := fal
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
-    b.locals.foldl (fun acc v => acc ++ checkCompInit inits f.name v) ok ++
+    b.locals.foldl (fun acc v => acc ++ checkCompInit cs b inits f.name v) ok ++
     compStmt cs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names

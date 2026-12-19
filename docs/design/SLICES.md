@@ -307,9 +307,13 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   alignment, or 16 for an array of at least 16 bytes (global or
   automatic, `C.localAlign`), never more than 16 (`checkCompObj`,
   `checkAlign`); an automatic object of structure or union type, or an
-  array of them, has an initialiser (`checkCompInit`), and is zeroed
-  first (`Step.initAgg`, `C.initPre`), so its padding is never
-  indeterminate; no structure or union reachable from the type of a
+  array of them, declared with an initialiser is zeroed first
+  (`Step.initAgg`, `C.initPre`), so its padding is never indeterminate;
+  one without an initialiser is admitted unless it holds a union by value
+  at any depth or is `register`-like (`checkCompInit`; since the
+  aggregates unblocker's PR A, docs/C-SEMANTICS.md `c17-13`, `c17-146`,
+  and `c17-147` for the non-character reads of its unstored members);
+  no structure or union reachable from the type of a
   global or function the unit defines or uses, through pointer members
   too, has an enumerated member or a member holding a complex or
   atomic type (`checkLinkReach`, `linkFree`; of an unused
@@ -375,9 +379,9 @@ lvalue conversion of a whole structure or union (`struct-assign.c`,
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
-keeps only the effective alignment), uninitialised automatic structures
-and unions (`struct-uninit-padding.c`,
-`struct-union-uninit.c`), `volatile` members (`struct-volatile-member.c`),
+keeps only the effective alignment), uninitialised automatic unions, structures holding one, and
+`register`-like structures (`struct-union-uninit.c`,
+`struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),
 enumerated members reached through a pointer member
 (`struct-enum-through-pointer.c`), and compound literals.
 
