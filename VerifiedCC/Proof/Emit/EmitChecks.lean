@@ -62,7 +62,8 @@ theorem unitChecks_globals {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks
   exact this
 
 /-- Every direct call of an external function the unit does not define
-has a declaration of its widths (`callDeclared`). -/
+has a declaration of its widths, or, for a variadic declaration, whose
+parameters' widths start its own, with its result width (`callDeclared`). -/
 theorem unitChecks_callDeclared {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
     ∀ f ∈ un.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared un i = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h

@@ -138,16 +138,16 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
     simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
     exact ht.2.elim (fun h3 => lowR_void hb ht.1.2 (isVoidTy_ty h3.2))
       (fun h3 => by have hs := h3.1; rw [slice_none_of_void hv] at hs; cases hs)
-  | fl, _, _, _, _, _, .callVal (fty := fty) (ty := ty) _ _ hs hr, ht, hv => by
+  | fl, _, _, _, _, _, .callVal (fty := fty) (args := args) (ty := ty) _ _ hs hr, ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)
     simp only [Ast.Expr.ty] at hv
-    have hf : Typed.funTypeOk fty fl = true ∧ Typed.retMatches fty ty fl = true := by
+    have hf : Typed.funTypeOk (Frontend.Slice.callType fty args) fl = true ∧ Typed.retMatches fty ty fl = true := by
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact ⟨ht.1.1.1.1.2, ht.1.1.1.2⟩
     obtain ⟨hf₁, hf₂⟩ := hf
     have hfv : fty.ret.ty = .void := by
       cases fl <;> simp only [Typed.funTypeOk, Typed.retMatches, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-        slice_none_of_void hv, flt?_none_of_void hv] at hf₁ hf₂
+        slice_none_of_void hv, flt?_none_of_void hv, Frontend.Slice.callType_ret] at hf₁ hf₂
       · rcases hf₁.2 with h | h
         · rw [hf₂.1] at h; cases h
         · exact isVoidTy_ty h
@@ -156,7 +156,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} :
         · have h2 := hf₂.1.2
           revert h h2; cases Slice.QualType.flt? fty.ret <;> simp
         · exact isVoidTy_ty h
-    rw [sigOf?_voidTy hs hfv] at hr; cases hr
+    rw [sigOf?_voidTy hs (by rw [Frontend.Slice.callType_ret]; exact hfv)] at hr; cases hr
   | _, _, _, _, _, _, .convInt hk .., ht, hv | _, _, _, _, _, _, .convPtr hk .., ht, hv
   | _, _, _, _, _, _, .fltConv hk .., ht, hv => by
     replace ht := expr_void ht hv (fun _ _ _ h => by cases h)

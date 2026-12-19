@@ -585,10 +585,10 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
 /-- The foreign functions the units `ps` call, with their contracts'
-arities: the prototyped, non-variadic declarations of external functions
-no unit defines and some unit uses (`ImageCheck.protosOf`), each with its
-number of parameters (INTEGER-class arguments, pointers included: the
-compiler refuses the others). C3: kept until PR C3 removes the arity-dependent checks. -/
+arities: the prototyped declarations of external functions no unit
+defines and some unit uses (`ImageCheck.protosOf`), each with its number
+of parameters (INTEGER-class arguments, pointers included: the compiler
+refuses the others; of a variadic one, its named parameters'). C3: kept until PR C3 removes the arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   ((Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).map fun (n, k) =>
     ({ name := n, arity := k } : Target.ImageCheck.ForeignFn)).eraseDups
