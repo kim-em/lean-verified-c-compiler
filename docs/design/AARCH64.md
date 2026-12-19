@@ -70,8 +70,10 @@ cites AAPCS64 2026Q3, for example).
   their proofs or checks.**
   - `Lower.unit` takes the frontend's `Target`, but `lower` fixes
     `Target.x86_64_linux`.
-  - The intake asks for that target by name, and so do
-    `checkLowered`'s `Typed.check`.
+  - The intake checks the AST's recorded target name (`Slice.checkAt`),
+    and `checkLowered`'s `Typed.check` applies x86-64's typing facts
+    without testing the name, so R3's mismatch fixture goes through
+    the intake.
   - 443 textual occurrences of `x86_64_linux` in the lowering, progress
     and well-typedness proofs (excluding `*Tests*` files) fix it too.
   - The trusted C semantics and the memory bridge have x86-64 facts
@@ -137,10 +139,12 @@ The milestone's exit, as this plan reads it:
    outside the totality statement.
 2. **Domain.** The AArch64 intake accepts what the x86-64 intake accepts,
    except for the refusals in section 2.4's matrix. The comparison is
-   over the ASTs that elaborate on both targets. Inputs whose
-   elaboration differs between the targets (plain `char`'s signedness,
-   as in `_Static_assert((char)-1 < 0, "")`) are recorded separately as
-   target-dependent frontend exclusions, each with its reason. Each refusal has a
+   over the inputs that elaborate on both targets, each target's
+   intake applied to its own AST: `int x = (char)-1;` elaborates on
+   both, to different initialisers, and is compared. Only inputs that
+   fail to elaborate on one target (`_Static_assert((char)-1 < 0, "")`)
+   are recorded separately, as target-dependent frontend exclusions,
+   each with its reason. Each refusal has a
    row in `docs/C-SEMANTICS.md` and its reason: a missing upstream
    feature, or a scope ruling.
 3. **Tests.** The items of PLAN.md's *Testing* that the chosen domain
@@ -175,9 +179,11 @@ Application Level Memory Model*) would be a separate lifting, and
 Kraken has no exclusive, acquire/release or LSE instructions yet. Until
 then the AArch64 intake refuses retained `_Atomic` objects, atomic
 operations and atomic helper calls in the AST. That is separate from
-the driver's frontend profile, which may refuse an atomic builtin in the
-source (`__atomic_always_lock_free(4, 0)`) before elaboration, where the
-frontend could otherwise fold it to a constant. `_Thread_local` is refused for a separate reason: TLS waits
+the driver's frontend profile, which refuses atomics during
+elaboration, before any folding: an atomic builtin
+(`__atomic_always_lock_free(4, 0)`, which the frontend could otherwise
+fold to a constant) and an `_Atomic` type spelling, even unevaluated
+(`return sizeof(_Atomic int);`). `_Thread_local` is refused for a separate reason: TLS waits
 for the asm library's milestone 20 (phase X), whatever Q4 says.
 
 ## 2. What is target-independent today, and what is x86-64-specific
@@ -198,7 +204,7 @@ terms:
 | Behaviours, refinement, `BSim` | `Sem/Behaviour.lean`, `Sem/Progress.lean` | neutral |
 | The trace relation through the ABI | `Sem/Match.lean`, `Sem/MatchSim.lean` | neutral in shape (`EvMatch` is a parameter); its instance is x86-64's |
 | Layout-sensitive intake predicates | `Frontend/Slice.lean`, `Typed.lean`, `Bounds.lean` | fixed: sizes, alignments and subobjects at `x86_64_linux`, and `Slice.targetName` names it (docs/TRUST.md, *Target genericity*). `Names.lean` (symbol spelling) and `Scoped.lean` (lexical binding) do not depend on the target |
-| Compile errors | `Compile/Error.lean` | neutral in content: `Opts` uses `VerifiedAsm.CodeModel`, `CompileError` uses `Frontend.Slice.Rejection` and the assembler's symbol names, all target-neutral |
+| Compile errors | `Compile/Error.lean` | neutral in content: `Opts` uses `VerifiedAsm.CodeModel` and `C.Profile`; `CompileError.rejected` carries a `Frontend.Slice.Rejection` and `internal` carries strings |
 | The lifting of Kraken's effect trees | `Target/X64/Lift.lean` | neutral in content: `Out`, `OutA`, `Fault` and `Perms` are generic over Kraken's machine data, and `Fault` already has AArch64's `breakpoint` and `pacFail`. It sits in `Target/X64/` and imports `Kraken.X64` through `Target/X64/Kraken.lean` |
 | The machine, loader assumption, link model, events, ABI relation, open semantics, object interface | `Target/X64/{Machine,Link,Event,Abi,Open,Obj}.lean` | x86-64 |
 | The main statements | `Correctness.lean` | fixed: `RefinesAt T` and `SafeAt T` take the C-level target, but their machine side names the x86-64 instance (`Open.lts`, `Link.Linked`, and `Object`, whose `asm` is a `VerifiedAsm.Program X86Asm.x86_64`); `NoStuckStatement` and the totality statements are x86-64 Linux's only |
@@ -207,7 +213,8 @@ These parts of the C semantics follow x86-64 or the System V ABI. Each
 must change before an AArch64 theorem can mean what it says, or the
 construct must be refused on AArch64:
 - **`C.Mem.addrBound := 2 ^ 47`** (`C/Mem.lean`). This is x86-64's lower
-  canonical half. With a 48-bit user address space, AArch64 Linux places
+  canonical half under four-level paging, the regime the repository
+  models (five-level paging admits user addresses above it). With a 48-bit user address space, AArch64 Linux places
   the initial stack just below `2 ^ 48`. Two obligations follow, and
   they are separate. First, the bridge's `FlatLayout.WF.top` bounds the
   stack top by `C.Mem.addrBound`, so the loader assumption and the
@@ -318,7 +325,12 @@ construct must be refused on AArch64:
   compiler's built-in target facts against the frontend's `Target`
   record, and its ABI macros. Preprocessing for `aarch64_linux`
   therefore needs an AArch64 compiler. This plan uses the AArch64 GCC of
-  section 6 as both the reference compiler and the driver's tool.
+  section 6 as both the reference compiler and the driver's tool. On
+  the driver's normal path for a `.c` file, the frontend's internal
+  preprocessor tokenises, and `ExternalCpp.probeChecked` asks GCC for
+  its target facts and header directories (`Driver/Frontend.lean`), so
+  the target-selection fixture is an ordinary C compile, not only a
+  GCC-preprocessed one.
 - **Tests.** Every test that executes generated code runs x86-64 code
   natively. The areas with architecture-specific fixtures are
   `fixtures`, `separate-link`, `intake`, `driver`, `build-systems`,
@@ -345,18 +357,18 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | floating objects, values, signatures and operations (not `sizeof` of a floating type) | refused (`Slice.check` is `checkAt false`; the floats slice is behind a flag) | F1 | Kraken has no FP model on AArch64 |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
-| retained `_Atomic` objects, atomic operations and helper calls in the AST | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal of atomic builtins before elaboration is the driver's, and is listed separately in the driver matrix below |
+| retained `_Atomic` objects, atomic operations and helper calls in the AST | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
 | `_Thread_local` | refused | X (asm milestone 20) | TLS relocations and blocks |
 | `long double` objects, values, signatures and operations (not `sizeof(long double)` or `_Alignof(long double)`, the positive controls) | refused | *(pending Q5)* | binary128 has no C format |
 
-Driver and link options are a separate matrix, since the source is the
-same and only the code model or link profile differs. Each row has a
+Driver and link options are a separate matrix. Each option row has a
 same-source neighbour: the same unit built with the accepted options.
+The source-profile row has a source-level neighbour instead.
 
 | Option | First AArch64 phase | Reason |
 |---|---|---|
 | `-fPIE`/`-pie`, `-fPIC`/`-shared` | X | the compiler-side code models, the image reader and the checked link profile; the GOT relocation kinds already exist upstream |
-| atomic builtins in the source, under the driver's frontend profile | as on x86-64 | the same refusal, before elaboration (section 1) |
+| atomic builtins and `_Atomic` type spellings in the source, under the driver's frontend profile | as on x86-64 | the same refusal, during elaboration before folding (section 1). Its positive neighbour is the same source without the atomic spelling; a separate Lean-level control elaborates the builtin under a permissive profile and checks that the folded AST passes the intake |
 | `-z lazy`, static glibc | not in milestone 13 | on x86-64 these executable links are delivered unchecked, with a note on standard error, and refused under `-fvcc-require-image-check` (LINKING.md). S4 decides the AArch64 verdict; the plan's assumption is that every delivered AArch64 link is checked, so both are refused |
 
 ## 3. Target semantics: what is needed and where it comes from
@@ -526,8 +538,11 @@ gets it wrong, not because the plan prescribes an answer.
   the binding paths the link model admits, and B4 emits one of them. If
   both are admitted, each has its own fixture.
 - **Veneers.** A veneer is code no unit of ours contains. Phase B keeps a
-  no-veneer profile: each of our branches must reach its resolved
-  target directly, which the image check decides. This profile stays
+  no-veneer profile: each of our branches must reach its permitted
+  first hop directly (its target, or the PLT entry of an imported
+  function, whose onward binding is checked separately), which the
+  image check decides. The negative case is a far first hop; the
+  positive is a far DSO function with a reachable PLT entry. This profile stays
   through milestone 13 (section 9). Whether a link needs a veneer
   depends on the placement of each call edge, not on the program's
   size. A veneer can also appear for a reason unrelated to reach: the
@@ -574,11 +589,16 @@ foreign variadic functions). It needs the shared AArch64 classifier
 (section 3.1), or a local classifier for the integer scalar case,
 checked against the asm library's AAPCS64 layout rules and GCC probe
 tables, and replaced when the shared one lands. Its cases:
-- **Types.** Argument and result types come from the C side: the source
-  signature at a call out, and the interface at a call in.
+- **Types.** Argument and result types come from the C side: at a call
+  out, the effective call-site types (`Slice.callType`), which for a
+  variadic callee such as `void sink(int tag, ...)` include the unnamed
+  arguments after the default promotions (C17 6.5.2.2p7), the ninth at
+  the entry `sp`; at a call in, the interface.
 - **Unspecified bits.** AAPCS64 leaves the bits of a register or slot
-  beyond a narrow argument unspecified. The tests poison those bits, as
-  the asm library's do. `_Bool` keeps its canonical low byte.
+  beyond a narrow argument or result unspecified. For an argument the
+  caller poisons them and the callee must ignore them; for a result the
+  callee poisons them and the caller must ignore them. The tests cover
+  both, as the asm library's do. `_Bool` keeps its canonical low byte.
 - **Bank exhaustion.** After eight integer arguments the rest go on the
   stack, from the entry `sp`. No return address is on the stack.
 - **The stack window.** At a call in, the stack arguments are read from
@@ -618,7 +638,10 @@ independently of the upper halves, across foreign calls and callbacks.
   and the case is repeated with the naturally 16-aligned HFA
   `struct { _Alignas(16) double a; double b; }`, which goes in FP/SIMD
   registers when two are free and entirely on the stack after seven
-  `double`s.
+  `double`s. These need nine fixed parameters, beyond the intake's
+  `Bounds.maxParams = 6`, as does the seven-`long` case: they are
+  classifier fixtures until the cap grows, and their end-to-end
+  versions wait for it.
 - **By-reference copies.** A non-HFA composite of more than 16 bytes is
   passed as a pointer to a caller-made copy. A readable copy is not
   enough for pass-by-value (C17 6.5.2.2p4, 6.9.1p9–10). The copy must be
@@ -664,9 +687,18 @@ independently of the upper halves, across foreign calls and callbacks.
   character pointers and `void *`). The machine payload has no C type
   tag, so the steps are: access and validate the list record; identify
   the next argument from the record's current offsets (which a callee
-  given `&ap`, or a callback, may have moved); check its promoted type
-  against the source or contract information for that argument; then
-  fetch the payload. Cases: a `va_arg` past the last
+  given `&ap`, or a callback, may have moved) and a witness of the
+  original argument order for a tracked list; check its promoted type
+  and slot against the source or contract information for that
+  argument; fetch and decode the payload; then make the value-dependent
+  check of 7.16.1.1p2's signed/unsigned exception (`VaArgOK` takes the
+  value). Cases: `1` and `-1` passed as `int` and read as `unsigned
+  int`, through the same call site. For a list GCC created and passed
+  as `&ap` to a non-variadic function of ours, the helper's signature
+  carries only the pointer and the cursors cannot tell `(int, double)`
+  from `(double, int)`; F3 must say how that list's metadata is
+  supplied, or keep a foreign-area rule that admits the defined
+  execution. Cases: a `va_arg` past the last
   unnamed argument while the cursor's bytes are still readable, and one
   after `va_end`, both undefined (7.16.1.1p2), against a control that
   reads the last valid argument.
@@ -705,8 +737,9 @@ independently of the upper halves, across foreign calls and callbacks.
   (`tests/intake/accept/memcpy.c`), which exercises the loop; a
   zero-length copy whose operands have side effects, with valid
   pointers including a one-past pointer, where the C fixture checks the
-  side effects and a guard-page address (or an execution trace) checks
-  that no byte is accessed; and a copy of a pointer object, whose bytes
+  side effects and guard-page addresses for both the source and the
+  destination (or an execution trace of reads and writes) check that
+  no byte is accessed; and a copy of a pointer object, whose bytes
   must keep their pointer representation.
 - **Allocation, destruction and placement** use R5's generic passes
   *(pending Q2)*. Placement uses the callee-saved `x19`–`x28` and spill
@@ -765,9 +798,10 @@ independently of the upper halves, across foreign calls and callbacks.
     which caps neither the total code nor the sum of the globals: a
     large accepted unit in one `.text`, or eight tentative `2 ^ 61`-byte
     arrays in one `.bss`, fails before any link. B4 settles this, by a
-    layout strategy that never reaches the limits or by a source limit
-    that S2 adds to the intake; a placement premise cannot discharge
-    it. B5a owes the
+    layout strategy that never reaches the limits or by a source limit;
+    a placement premise cannot discharge it. The policy is chosen before
+    S2 lands, so that any cap is an S2 intake rule with a row in
+    section 2.4's matrix, a boundary fixture and a totality premise. B5a owes the
     soundness of an accepted ELF verdict against the trusted link model,
     and the acceptance of the eligible, correctly produced images; an
     accepted assembler program says nothing about a wrong PLT slot, bad
@@ -779,18 +813,34 @@ independently of the upper halves, across foreign calls and callbacks.
   - The target selects the frontend's `Target`, the back end, the
     toolchain (section 6), the `-march` flag (`-march=armv8-a`) and the
     image check's ELF machine.
+  - The target-sensitive flags and queries: `classifyM`
+    (`Driver/Flags.lean`) accepts x86-64 `-m` switches such as `-msse2`
+    and refuses `-march=armv8-a`; `hostQueryArgs` adds `-m64` to
+    forwarded queries such as `-print-file-name=crt1.o`, which the
+    AArch64 GCC refuses; the CRT lookup has a second `-m64`. Each
+    becomes target-aware, with tests of a matching architecture flag,
+    a mismatched one and a forwarded query.
   - `-dumpmachine` and the `Target:` line of `-v`, both of which print
     `x86_64-pc-linux-gnu` today (`Driver/Build.lean`), report the
     selected target, with a test of each query.
   - The target is recorded in the object's note. Replay chooses the
     target before it selects any tool, in this order: an explicit
-    `--target`; the records discoverable in the direct inputs; the
-    default. Records in an archive found through `-l` on a
-    target-specific search path, and inputs with no note (compiled by
-    GCC), cannot decide it. Once the linker has run, the records and
-    ELF headers of the inputs it actually took are checked against the
-    chosen target, with a `-l` replay case and an explicit-target
-    mismatch case. A note from before
+    `--target`; the records discoverable in the direct inputs, by a
+    target-independent discovery pass (today `memberNotes` filters an
+    archive's members by `elfForTarget` before reading their notes,
+    which would hide an AArch64 record); the default. Records in an
+    archive found through `-l` on a target-specific search path, and
+    inputs with no note (compiled by GCC), cannot decide it. Once the
+    linker has run, the records and ELF headers of the inputs it
+    actually took are checked against the chosen target. The library
+    scan also fixes x86-64's linker emulation (`ldDefaultDirs` queries
+    `-m elf_x86_64`) and BFD format (`scriptFormatsCompat` refuses
+    `OUTPUT_FORMAT(elf64-littleaarch64)`, which the pinned sysroot's
+    `libc.so` script uses); both become the target's. Cases: a
+    no-`--target` replay of a directly named archive (`main.o
+    libcompiled.a`), a `-l` replay through the default search
+    directories, an `OUTPUT_FORMAT` linker script, and an
+    explicit-target mismatch. A note from before
     the change (no target) or for another target is refused, with a
     test for each. `UnitRecord.elfForTarget` accepts machine 62 only
     today, and becomes a function of the target. A test replays an
@@ -865,17 +915,18 @@ independently of the upper halves, across foreign calls and callbacks.
   - **Acceptance comparison.** Over the corpus programs that elaborate
     on both targets, the AArch64 and x86-64 accepted sets are compared
     against a recorded list of intended differences (section 2.4's
-    matrix). Programs that elaborate on one target only are the
-    target-dependent frontend exclusions of section 1, recorded
-    separately. A program the x86-64 intake
+    matrix), each target's intake on its own AST. Programs that fail to
+    elaborate on one target are the target-dependent frontend
+    exclusions of section 1, recorded separately. A program the x86-64 intake
     accepts that the AArch64 intake refuses for an unlisted reason fails
     the test, so a regression cannot hide by leaving the differential
     corpus.
   - **ABI tests in both directions**: generated code calls GCC, and GCC
     calls generated code. Every argument and result is checked in each
     direction, including the bits of a narrow argument or result above
-    its width, which AAPCS64 leaves unspecified (the callee's tests
-    poison them), with signatures the intake of the phase admits:
+    its width, which AAPCS64 leaves unspecified (the supplying side
+    poisons them and the receiving side must ignore them: the caller
+    for an argument, the callee for a result), with signatures the intake of the phase admits:
     - in phase B, a function of six integer and pointer parameters (the
       intake's `Bounds.maxParams`) with mixed widths and signedness, and
       outgoing calls to foreign variadic functions with 8 and 9 integer
@@ -924,11 +975,15 @@ independently of the upper halves, across foreign calls and callbacks.
     control is observed by the system unwinder, since `gdb` can follow
     the `x29` chain without `.eh_frame`.
   - **Reproducibility**: the same object twice from the same input,
-    compiled from two distinct working directories; plus the reachable
-    cases of PLAN.md's *Testing* item 8 (sources using `__FILE__`,
-    `__DATE__` and `__TIME__` under controlled inputs, archives, debug
-    information), with different hosts deferred until a second AArch64
-    host exists.
+    compiled from two distinct working directories with the same
+    absolute input. Identical sources in two checkout roots change the
+    canonical path, the tag derived from it and the replay note, so the
+    relocated-tree case is claimed only once B5b settles a path policy
+    for them. Plus the reachable cases of PLAN.md's *Testing* item 8
+    (sources using `__FILE__`, `__DATE__` and `__TIME__` under
+    controlled inputs, archives, debug information), and two x86-64
+    hosts with the same pinned cross toolchain, inputs and path policy
+    comparing their AArch64 objects.
 - **Lean-level tests.** Selection, `Mx` semantics and emission get
   `#guard` tests as the x86-64 back end has them. They run in the
   ordinary `lake build`, with no AArch64 tools.
@@ -1008,7 +1063,14 @@ goldens stay unchanged, apart from moved modules.
   - a semantics with the rename lemma the allocator's proof uses.
 
   x86-64's `Mx` is the first instance. Two or three PRs.
-- **R6. Bridge parameters.** Every x86-64 fact of the memory bridge
+- **R6. Bridge parameters.** A high stack top also reaches
+  `MemInv.placed` (`Bridge/Rel.lean`), the parameter-binding lemmas
+  (`Bridge/CallLemmas.lean`, which assume `B ≤ Mem.addrBound`) and
+  `Bridge/StepWait.lean`, and the 16-byte guard width is also fixed in
+  `FlatLayout.WF.stackLo` and `sym`, independently of the ownership
+  predicates. R6 names each of these obligations and states how the
+  layout's bound agrees with S1's C-memory bound; its tests bind a
+  parameter and access a local above `2 ^ 47`. Every x86-64 fact of the memory bridge
   that section 2.2 lists (`FlatLayout.Private`'s bound, `FlatLayout.WF`'s
   use of `C.Mem.addrBound`, `FrameLayout.WF`'s return slot,
   `Cfg.EnvSP`'s `stackLo + 8`, and the ownership of the 16 bytes below
@@ -1070,8 +1132,11 @@ including calls to foreign variadic functions.
   item, and, if S4 admits the freestanding profile, the startup stub
   (section 2.3).
 - **B6.** The AArch64 theorems proved (refinement, no unexpected stuck
-  states, safety, and totality under `Opts.TagOk` in its intake and
-  well-typed variants, with the link premises separate), and the `aarch64` test area *(pending
+  states, safety, and totality under `Opts.TagOk` and the decidable
+  supported-options premise of section 1 (non-PIE code models), in its
+  intake and well-typed variants and for every unit of the link
+  component, with the link premises separate and restricted to phase
+  B's link profiles), and the `aarch64` test area *(pending
   Q3)* with section 6's tests. This is **exit B**: integer programs end
   to end, with every PLAN.md *Testing* item of section 1 that the
   domain reaches.
@@ -1089,9 +1154,12 @@ larger domain.
   passed by value and by reference, indirect results and complex
   values. For the guarded complex quotient, F2 chooses one of two
   branches and tests it: an AArch64 rule with its refinement, or the
-  kept refusal with its fixture. Under the first, the reference cannot
-  come from GCC: with `-ffp-contract=off` it still calls libgcc's
-  `__divdc3`, whose code uses fused instructions.
+  kept refusal with its fixture. With `-ffp-contract=off` the pinned
+  GCC still calls libgcc's `__divdc3`, whose code uses fused
+  instructions, so GCC is an oracle for a rule that admits the helper's
+  fused results, and not for a non-fused rule on inputs that tell them
+  apart. The section 6 verdict follows the rule F2 selects, justified
+  by C17 6.5.5 and the floating-point profile.
 - **F3. AAPCS64 varargs**: section 2.1's rules, a variadic definition
   called in both directions, and the `va_list` case of `AbiMatch`.
 
@@ -1108,7 +1176,12 @@ larger domain.
 - R4a follows R3. S2 follows R3. R4b follows S2.
 - S1 is independent, and precedes S3 and B1: S1 fixes the shared
   address-bound definition that S3's loader assumption and B1's layout
-  values import.
+  values import. The lowering proofs that use `C.Mem.addrBound = 2 ^ 47`
+  by `rfl` (`Proof/Lower/CombinedPtr.lean`, `ExprStepOf.lean`,
+  `ExprInit.lean`, `InitString.lean`, `InitZero.lean`) are rewritten by
+  S1 to a shared arithmetic premise enough for the 64-bit proofs that
+  keeps C17 6.5.6p8's one-past case; R4's work on those files follows
+  S1.
 - S3 follows R2 and S1. Then S4, S5a and S5b follow in that order, and S5b
   also needs the classifier, upstream or local. S6 follows S5b and Q1.
 - B1 follows R6, S1 and S3. B2 follows B1. B3 follows R5 and B1.
@@ -1179,7 +1252,7 @@ other than the recommended one.
   - (a) The merge gate is the local cross run on x86-64, with the asm
     library's pinned cross toolchain and QEMU (GCC 15.2.1, binutils
     2.45.1, glibc 2.42, QEMU 11.1.4). A weekly hosted `ubuntu-24.04-arm`
-    run on `main` (GCC 13, binutils 2.42, glibc 2.39) checks native
+    run, sampling `main`, (GCC 13, binutils 2.42, glibc 2.39) checks native
     behaviour. A disagreement between the two is classified by the
     contract that applies: the Arm ARM for instruction behaviour,
     AAPCS64 for calls, the ELF for AArch64 specification for links, and
@@ -1196,7 +1269,8 @@ other than the recommended one.
 
   Recommendation: (a). It needs no new machine, and keeps hosted CI off
   the PR path (#207). Unlike the asm library, whose arm job runs on
-  every push, native results come at most a week late. (b) can follow if
+  every push, native runs sample `main` weekly, so a given commit may
+  never run natively. (b) can follow if
   AArch64 benchmarks are wanted.
 
   Under (b), the `aarch64` area's gate runs on the instance, and the
@@ -1224,7 +1298,9 @@ other than the recommended one.
     machine;
   - their events and `AbiMatch` cases (the `libatomic` helper ABI);
   - lowering and selection of the atomic operations;
-  - tests;
+  - the target- and phase-specific updates to the driver's frontend
+    profile (`.atomics`) and the AST intake that admit them;
+  - tests, including a source-to-execution test (C17 7.17.7.2);
   - and, under (b), the Arm memory-model lifting and its theorem.
 
   TLS is unaffected: it waits for asm milestone 20 whatever Q4 says.
@@ -1258,8 +1334,8 @@ other than the recommended one.
 - **Veneers.** Whether a link needs a range veneer depends on where its
   call edges' ends are placed. A large program whose calls stay local
   needs none, and a small unit calling a far symbol may need one. The
-  Cortex-A53 erratum workaround can add one to any program, at a page
-  edge (S4). The first
+  Cortex-A53 erratum workaround can add one to a program with a
+  qualifying `adrp` and memory-access sequence at a page edge (S4). The first
   profile refuses every veneer, and that stays so through milestone
   13. Modelling them, with the asm library's link model (which has
   `relocSym` through a veneer), is a later milestone's work.
