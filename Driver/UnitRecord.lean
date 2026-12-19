@@ -15,14 +15,33 @@ which is not allocated (outside the loaded image and the linked-image
 check's model) and has no relocations. The linker concatenates the notes
 of exactly the inputs it links (archive members and partial links
 included), so a linked executable lists its lean-cc units, and the driver
-checks a separate link by recompiling each recorded unit
-(`Driver/Main.lean`, `CheckImage`).
+checks a separate link by recompiling each recorded source unit
+(`Driver/Main.lean`, `CheckImage`); a frozen unit's note is recognised
+there, and replayed from its AST record, by a checked link
+(`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*) and by
+`CheckImage` (`--ast-record=`, docs/LVCC-COMPILE.md, *Checking an image
+of frozen units*; IMAGE-CHECK.md section 6), and refused without one. A frozen object and its
+record alone are checked by `lean-cc --check-ast-record`
+(docs/LVCC-COMPILE.md, *Frozen units*).
 
-The record is the `--c-unit` data of the unit (`Record`): the source path
+A source unit's record is its `--c-unit` data (`Record`; a frozen unit's,
+`FrozenNote`, carries its tag's logical inputs instead, and no source
+path, directory or preprocessor arguments): the source path
 as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
-frontend takes, `Driver.frontendOptions`), the unit tag its anchors carry,
-and a hash of its printed assembly (`fnv1a64`). The hash is a mandatory
+frontend takes, `Driver.frontendOptions`), the code model (the PIE and
+PIC levels), the optimisation level, whether the compile was under
+`-fvisibility=hidden`, the include-path variables (`CPATH`,
+`C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
+printed assembly (`fnv1a64`). The descriptor's wire order is
+`Record.encode`'s, not `Record`'s: the format word, the source path,
+canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
+empty when none is given), `w` (or empty without `-w`), the code-model
+word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
+optimisation level (`O0`, `O1`, …) and the visibility (`hidden`, or
+empty for the default), then `CPATH` and `C_INCLUDE_PATH`, then the count
+of the preprocessor arguments (a decimal) and the arguments, each field
+NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
 whose recompiled assembly hashes otherwise is refused, by a link and by
 `--check-image`, before the image is compared (PR 61's third and fourth
@@ -47,7 +66,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-3"
+def version : String := "vcc-unit-5"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -76,6 +95,15 @@ structure Record where
   the macros), replayed with it: the code-model kind beside the
   level (docs/design/CODE-MODELS.md, section 10, PR 6). -/
   pic : Nat := 0
+  /-- The optimisation level the unit was compiled at
+  (`Codegen.optLevel`), which the replay compiles at again: a unit
+  replayed at another level can emit other code (docs/design/OPT.md,
+  *Separate links replay the level*). -/
+  level : OptLevel := .O0
+  /-- The compile was under `-fvisibility=hidden` (`Codegen.hidden`),
+  which the replay compiles under again: it changes the unit's symbol
+  table (`Compile.Opts.hiddenDefault`). -/
+  hidden : Bool := false
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -114,7 +142,64 @@ def codeModelOfWord : String → Option (Nat × Nat)
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    codeModelWord r.pie r.pic, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+    codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "", r.cpath, r.cIncludePath,
+    toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
+
+/-- The first field of the record of a frozen unit (`lean-cc
+--compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
+AST without its source: `-2` since the record names the optimisation
+level. -/
+def frozenVersion : String := "vcc-unit-frozen-2"
+
+/-- Why a frozen unit's record is not a source unit's (`decode`'s
+refusal of one): a source unit is replayed from its source
+(`CUnit.compileRecorded`), which a frozen unit does not have; the
+driver's checked link and `--check-image` tell a frozen note apart
+before `decode` and replay it from its AST record (`CheckImage.sidecarOf`). -/
+def frozenRefusal : String :=
+  s!"a unit record of a frozen-AST unit (format '{frozenVersion}', lean-cc --compile-frozen), which is compiled from an AST without its source, so it is not replayed from one: lean-cc's checked link replays it from its AST record (-fvcc-frozen-record=), lean-cc --check-image too (--ast-record=), and lean-cc --check-ast-record checks a frozen unit's object against its AST record"
+
+/-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
+of the printed assembly (as `Record`'s), the PIE level, the optimisation
+level it was compiled at, and what the tag
+is derived from (`Frozen.tagOf`: the namespace, the logical root and the
+path in it). -/
+structure FrozenNote where
+  tag : String
+  hash : String
+  pie : Nat
+  level : OptLevel := .O0
+  ns : String
+  root : String
+  path : String
+  deriving Repr, BEq, Inhabited
+
+/-- A frozen unit's descriptor: its fields, each followed by a NUL byte
+(none contains one: `Frozen.compile` refuses a namespace, root or path
+with one). -/
+def FrozenNote.encode (r : FrozenNote) : String :=
+  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, optLevelName r.level, r.ns, r.root, r.path].map (· ++ "\x00"))
+
+/-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
+is not one: a structural parse (its format word, eight terminated fields,
+a PIE level of 0, 1 or 2, an optimisation level's spelling, and a
+nonempty tag, namespace, root and path),
+not a validation of its values. The hash and
+the fields the tag is derived from are validated by the replay, which
+compares the whole descriptor with the one its compilation gives
+(`AstRecord.checkFrozen`). -/
+def decodeFrozen (s : String) : Except String FrozenNote := do
+  match s.splitOn "\x00" with
+  | [v, tag, hash, pie, level, ns, root, path, ""] =>
+    unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"
+    let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
+      | throw "a frozen unit record whose PIE level is not 0, 1 or 2"
+    let some level := optLevelOfName? level
+      | throw "a frozen unit record whose optimisation level is not one this lean-cc knows"
+    if tag.isEmpty || ns.isEmpty || root.isEmpty || path.isEmpty then
+      throw "a frozen unit record with an empty tag, namespace, root or path"
+    pure { tag, hash, pie, level, ns, root, path }
+  | _ => throw "a frozen unit record without exactly its eight NUL-terminated fields"
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -122,18 +207,24 @@ def decode (s : String) : Except String Record := do
   -- Every field is terminated, so the last piece is empty.
   let some fs := (if fs.getLast? == some "" then some fs.dropLast else none)
     | throw "a unit record that does not end with a NUL byte"
-  -- The format word first, whatever the layout after it (#187's second
-  -- review): a record of an older lean-cc is named as one.
+  -- After the final NUL byte (above, so an unterminated descriptor is
+  -- named as one whatever its format), the format word, whatever the
+  -- layout after it (#187's second review): a record of an older lean-cc is named as one, and a frozen
+  -- unit's (`frozenVersion`) as one, which no source replay takes.
   if let some v := fs.head? then
+    if v == frozenVersion then throw frozenRefusal
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: cpath :: cIncludePath :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
+    if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
     let some (pie, pic) := codeModelOfWord pie
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
+    let some level := optLevelOfName? level
+      | throw "a unit record whose optimisation level is not one lean-cc accepts"
     if path.isEmpty || canonical.isEmpty || cwd.isEmpty || tag.isEmpty then
       throw "a unit record with an empty path, directory or tag"
     -- `CUnit.recordOf` records an absolute directory (the process's, or
@@ -141,8 +232,19 @@ def decode (s : String) : Except String Record := do
     -- relative one would be read against the caller's directory, not
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
-    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, cppArgs := args, cpath, cIncludePath }
+    pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
+           cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
+
+
+/-- A record's unit by a short label, for a diagnostic: a frozen unit's
+logical root and path, a source unit's path, or why the record cannot
+be read. -/
+def recordName (r : String) : String :=
+  match decodeFrozen r, decode r with
+  | .ok fz, _ => s!"the frozen unit {fz.root}/{fz.path}"
+  | _, .ok d => d.path
+  | _, .error e => e
 
 /-- The bytes of `s`, as `as` source (`.byte`, 16 to a line). -/
 def bytesAsm (b : ByteArray) : String := Id.run do
@@ -227,7 +329,7 @@ little-endian): the notes of every section named `sectionName`, and
 whether it has a section of GCC's LTO bytecode (`.gnu.lto_…`; PR 61's
 fifth review). A file whose section headers cannot be read is an error,
 not a file without records. -/
-def elfScan (b : ByteArray) : Except String (List String × Bool) := do
+def elfScan (b : ByteArray) (strict : Bool := false) : Except String (List String × Bool) := do
   unless isElf b do throw "not an ELF file"
   unless b.get! 4 == 2 && b.get! 5 == 1 do throw "not a 64-bit little-endian ELF file"
   let some shoff := readLE b 0x28 8 | throw "a truncated ELF header"
@@ -267,14 +369,25 @@ def elfScan (b : ByteArray) : Except String (List String × Bool) := do
   if stroff + strsz > b.size then throw "the section name table is outside the file"
   let mut out : List String := []
   let mut lto := false
+  let mut odd : Option String := none
   for i in List.range shnum do
     let (nm, ty, off, sz) ← hdr i
     let name := if nm < strsz then cstrAt b (stroff + nm) else ""
     if name.startsWith ".gnu.lto_" then lto := true
+    if odd.isNone && name.toList.any (fun (c : Char) => c.toNat ≤ 0x20 || c.toNat == 0x7f) then odd := some name
     -- SHT_NOBITS (8) has no bytes in the file.
     if ty != 8 && nm < strsz && name == sectionName then
       if off + sz > b.size then throw s!"the section {sectionName} is outside the file"
       out := out ++ (← notesOfSection (b.extract off (off + sz)))
+  -- A file with records whose section names have a space or a control
+  -- character (a line break among them) is refused: GNU ld prints the
+  -- names raw in its map, which the checks read by lines and columns, so
+  -- such a name could make the map misplace the file's bytes (round 8 of
+  -- the review of PR #667). lean-cc's own objects have none. Only with
+  -- `strict` (the inputs of a `-shared` link, `prescan`).
+  if let some nm := odd then
+    unless out.isEmpty || !strict do
+      throw s!"a file with lean-cc's unit records has a section named {repr nm}, with a space or a control character, for which the linker's map cannot be read with confidence"
   return (out, lto)
 
 /-- The unit records in the ELF file `b` (`elfScan`). -/
@@ -515,12 +628,12 @@ member whose file is gone (an error only if the link includes it, PR
 61's fifth review: ld does not read a member it does not need). A member
 that is no ELF file for the target (`elfForTarget`: a 32-bit object)
 carries none, as ld skips it (PR 61's fifth review). -/
-def memberNotes (path : String) (m : Member) : IO (Option (List String × Bool)) := do
+def memberNotes (path : String) (m : Member) (strict : Bool := false) : IO (Option (List String × Bool)) := do
   if let some f := memberFile path m then
     unless ← System.FilePath.pathExists f do return none
   let data ← memberData path m
   unless elfForTarget data do return some ([], false)
-  match elfScan data with
+  match elfScan data strict with
   | .ok r => return some r
   | .error e => throw (IO.userError s!"lean-cc: {path}({m.name}): {e}")
 
@@ -531,13 +644,13 @@ members are read from the files they name, relative to the archive's
 directory; one whose file is gone, or which is
 not for the target, has none, `memberNotes`). Any other file (a linker
 script) has none. -/
-def scanFile (path : String) :
+def scanFile (path : String) (strict : Bool := false) :
     IO (Kind × List String × Bool) := do
   let b ← IO.FS.readBinFile path
   if isElf b then
     let k := match elfType b with
       | some 1 => Kind.object | some 2 => .executable | some 3 => .shared | _ => .other
-    match elfScan b with
+    match elfScan b strict with
     | .ok (ns, lto) => return (k, ns, lto)
     | .error e => throw (IO.userError s!"lean-cc: {path}: {e}")
   match members b with
@@ -546,7 +659,7 @@ def scanFile (path : String) :
     let mut out : List String := []
     let mut lto := false
     for m in ms do
-      match ← memberNotes path m with
+      match ← memberNotes path m strict with
       | some (ns, l) => out := out ++ ns; lto := lto || l
       | none => pure ()
     return (.archive, out, lto)
@@ -808,6 +921,10 @@ holds GCC LTO bytecode (`lto`). -/
 structure Prescan where
   found : List String := []
   lto : Bool := false
+  /-- gcc's and ld's own library directories (`gccLibraryDirs`,
+  `ldDefaultDirs`), read for a `-shared` link or one with `-l`: where
+  the toolchain's linker scripts (`libc.so`) are. -/
+  toolDirs : List String := []
 
 
 /-- **The pre-scan** (docs/DRIVER.md, *Checking separate links*): the unit
@@ -827,8 +944,8 @@ other spellings) where they appear, `--push-state` saving the state and
 `--pop-state` restoring it (PR 61's first review). What the scan cannot
 model (a `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, `=DIR` or `$SYSROOT…`) refuses a link with records. A shared
-library with a record is refused: lean-cc makes no shared objects
-(milestone 6), so it is outside the profile. A file that cannot be found
+library with a record is refused: a link against a lean-cc shared
+object (the consumer side, PIC PR 6c) is not yet in the profile. A file that cannot be found
 or read has no records here; the link's own map then decides
 (`Driver/Main.lean`): every record in the output must be one this scan
 found, and every record of an input the link included must be in the
@@ -853,11 +970,13 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
   -- found there is refused below, since where ld then looks (the script's
   -- own `SEARCH_DIR`s) is not modelled.
   let ownScript := ownLinkScript o.items
-  let (defaults, defaultsWhy) ← if needLibs && !ownScript then ldDefaultDirs tools ldSysroot
+  let needDirs := needLibs || o.shared
+  let (defaults, defaultsWhy) ← if needDirs && !ownScript then ldDefaultDirs tools ldSysroot
     else pure ([], none)
   -- Then the default script's directories, after every `-L` (Codex
   -- round 6 on PR 61).
-  let dirs := driverL ++ (← if needLibs then gccLibraryDirs tools else pure []) ++ ldL ++ defaults
+  let gccDirs ← if needDirs then gccLibraryDirs tools else pure []
+  let dirs := driverL ++ gccDirs ++ ldL ++ defaults
   let mut unmodelled : Option String :=
     (driverL ++ ldL).find? (fun d => d.startsWith "=" || d.startsWith "$SYSROOT") |>.map
       fun d => s!"the library directory '{d}' is read against the sysroot"
@@ -900,7 +1019,26 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
             -- link it): with records elsewhere the link is refused, and a
             -- record of its in the image is one the scan did not find.
             if let some w := why then unmodelled := unmodelled <|> some w; pure none
-            else pure f
+            else
+              -- Under `-shared`, a linker script the library options name
+              -- is the link's own unless it is the toolchain's: found by
+              -- `-lNAME` in gcc's or ld's own directories (libc's
+              -- `libc.so`), not in a `-L` directory of the user's or by
+              -- `-l:FILE`; one of the user's is refused, as `-T` is (D1).
+              if let some p := f then
+                -- (By real path, as the post-link check of the scripts
+                -- the link loaded compares them, `Driver/Main.lean`.)
+                let real (d : String) : IO String := do
+                  try pure (← IO.FS.realPath d).toString catch _ => pure d
+                let toolchain ← if !o.shared then pure false else do
+                  let parent ← real (((System.FilePath.mk p).parent.map (·.toString)).getD "")
+                  (gccDirs ++ defaults).anyM fun d => do pure ((← real d) == parent)
+                if o.shared && !n.startsWith ":" && toolchain then pure ()
+                else if o.shared then
+                  let b ← try (do (← IO.FS.Handle.mk p .read).read 8) catch _ => pure ByteArray.empty
+                  unless b.isEmpty || isElf b || isArchive b do
+                    throw (IO.userError s!"lean-cc: '{p}' (for -l{n}) is not supported with -shared: it is neither an ELF file nor an archive, so GNU ld reads it as a linker script, and only the toolchain's own (found by -lNAME in gcc's and ld's directories, such as libc.so) is read for a checked shared object: a script of the link's own can place, add or move the bytes of its CRT objects (D1, docs/design/CODE-MODELS.md section 10)")
+              pure f
           | none => pure none
         else pure none
     let some f := file | continue
@@ -910,17 +1048,29 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
       out := out ++ notesOfAsm text; continue
     if ← System.FilePath.isDir f then continue
-    let (k, ns, l) ← scanFile f
+    let (k, ns, l) ← scanFile f o.shared
     lto := lto || l
     if k == .shared && !ns.isEmpty then
-      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile")
+      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile")
     out := out ++ ns
   if let some why := unmodelled then
-    unless out.isEmpty do
+    -- A `-shared` link is always checked, its units compiled here or not.
+    unless out.isEmpty && !o.shared do
       throw (IO.userError s!"lean-cc: the link has lean-cc's units, but which libraries it links cannot be known before it runs: {why}; not supported for a checked link")
-  return { found := out, lto }
+  return { found := out, lto, toolDirs := gccDirs ++ defaults }
 
 /-! ## What the link included (its map) -/
+
+/-- The line `l` of GNU ld's map by its bytes, one `Char` for each:
+ld pads the map's columns by bytes, so a column is a byte offset (a
+UTF-8 section name such as `.text.café` is longer in bytes than in
+characters; Codex round 5 on PR #667). `ofMapCols` reads such a span
+back as text. -/
+def mapCols (l : String) : Array Char := l.toUTF8.data.map fun b => Char.ofNat b.toNat
+
+/-- The text of the bytes `cs` (`mapCols`), decoded as UTF-8. -/
+def ofMapCols (cs : List Char) : String :=
+  (String.fromUTF8? ⟨(cs.map fun c => c.toNat.toUInt8).toArray⟩).getD (String.ofList cs)
 
 /-- The file a line of GNU ld's map (`-Map`) names as an input section's
 owner, read by the columns ld prints (PR 61's second review): an input
@@ -936,7 +1086,7 @@ line without an address at column 16. A line with an address at column
 16 that is none of these cannot be read with confidence: `.error`. The
 owner is never judged by its spelling (a relative path `0x1.o` is one). -/
 def mapRowOwner (l : String) : Except Unit (Option String) := do
-  let cs := l.toList.toArray
+  let cs := mapCols l
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 := cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' &&
     (List.range 16).all fun k => hex cs[18 + k]!
@@ -952,7 +1102,7 @@ def mapRowOwner (l : String) : Except Unit (Option String) := do
   unless (if j > 35 then k == 45 else k ≥ 45) do throw ()
   if k == cs.size then return none
   if cs[k]! != ' ' then throw ()
-  let owner := String.ofList (cs.toList.drop (k + 1))
+  let owner := ofMapCols (cs.toList.drop (k + 1))
   return if owner.isEmpty then none else some owner
 
 /-- The names of the files that gave the link its input sections, kept or
@@ -982,27 +1132,39 @@ structure NoteRow where
   out : Option String
   deriving Repr, BEq
 
-/-- The rows of GNU ld's map for the input sections named `sectionName`
-(`NoteRow`), each of them, so that one file included twice (directly and
-as a thin archive's member) gives two. A row's input section name is the
-text from column 1 to its address at column 16, or the line before it
-alone when the name is long; an output section's name, in the memory
-map, is the text from column 0 to its address at column 16, or its line
-alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
-linker script) is read whole, and a long name keeps its trailing spaces
-(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
-(`mapRowOwner`) is an error, as in `mapOwners`. -/
-def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+/-- One input section's row in GNU ld's map (`mapRows`): its name, the
+file that gave it (`mapRowOwner`), the output section the map places it
+in (`none` when the map lists it among the discarded input sections),
+and its address and size as the map prints them. -/
+structure MapRow where
+  name : String
+  owner : String
+  out : Option String
+  addr : Nat
+  size : Nat
+  deriving Repr, BEq
+
+/-- The value of the hexadecimal digits `cs` (no `0x`), lower case as ld
+prints them. -/
+def hexValue (cs : List Char) : Nat :=
+  cs.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - '0'.toNat else c.toNat - 'a'.toNat + 10)) 0
+
+/-- The rows of GNU ld's map for every input section with an owner
+(`MapRow`), read as `mapNoteRows` reads those of `sectionName`; a row's
+address is the one at column 16, its size the number after it; only the
+rows of the names `keep` holds of are kept. A row that cannot be read
+with confidence (`mapRowOwner`) is an error, kept or not. -/
+def mapRows (text : String) (keep : String → Bool := fun _ => true) : Except String (Array MapRow) := do
   let ls := (text.splitOn "\n").toArray
   let hex (c : Char) := c.isDigit || ('a' ≤ c && c ≤ 'f')
   let addressAt16 (l : String) : Bool :=
-    let cs := l.toList.toArray
+    let cs := mapCols l
     cs.size ≥ 34 && cs[16]! == '0' && cs[17]! == 'x' && (List.range 16).all fun k => hex cs[18 + k]!
-  let field (l : String) (a b : Nat) : String := (String.ofList ((l.toList.drop a).take (b - a))).trimAscii.toString
+  let field (l : String) (a b : Nat) : String := (ofMapCols (((mapCols l).toList.drop a).take (b - a))).trimAscii.toString
   let mut discarded := false
   let mut started := false
   let mut current := ""
-  let mut out : Array NoteRow := #[]
+  let mut out : Array MapRow := #[]
   for i in [0:ls.size] do
     let l := ls[i]!
     if l == "Discarded input sections" then discarded := true; started := true; continue
@@ -1023,9 +1185,25 @@ def mapNoteRows (text : String) : Except String (Array NoteRow) := do
       -- A long input name is its line but for the map's one-space indent,
       -- trailing spaces included (#467's eleventh review).
       let name := if !short.isEmpty then short else if i > 0 then (ls[i - 1]!.drop 1).toString else ""
-      if name == sectionName then
-        out := out.push { owner, out := if discarded then none else some current }
+      unless keep name do continue
+      let cs := (mapCols l).toList
+      let addr := hexValue ((cs.drop 18).take 16)
+      let size := hexValue (((cs.drop 34).dropWhile (· == ' ')).drop 2 |>.takeWhile hex)
+      out := out.push { name, owner, out := if discarded then none else some current, addr, size }
   return out
+
+/-- The rows of GNU ld's map for the input sections named `sectionName`
+(`NoteRow`), each of them, so that one file included twice (directly and
+as a thin archive's member) gives two. A row's input section name is the
+text from column 1 to its address at column 16, or the line before it
+alone when the name is long; an output section's name, in the memory
+map, is the text from column 0 to its address at column 16, or its line
+alone when long, so a name with spaces (`.note.vcc.unit backup`, from a
+linker script) is read whole, and a long name keeps its trailing spaces
+(`".note.vcc.unit "` is not the records' section). A row that cannot be read with confidence
+(`mapRowOwner`) is an error, as in `mapOwners`. -/
+def mapNoteRows (text : String) : Except String (Array NoteRow) := do
+  return (← mapRows text (· == sectionName)).map fun r => { owner := r.owner, out := r.out }
 
 /-- The files GNU ld's map says it loaded (its `LOAD` rows, which name
 the shared libraries, and linker scripts, a linker script's `INPUT`

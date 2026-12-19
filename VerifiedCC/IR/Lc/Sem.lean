@@ -62,8 +62,12 @@ unit's). -/
 def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩
 
 /-- Every symbol of the linked units, once each, in order of first
-declaration (`C.Linked.syms`). -/
-def syms (us : List Unit) : List Sym := dedup (us.zipIdx.flatMap fun (U, u) => U.syms.map (symOfRef u))
+declaration (`C.Linked.syms`), then the units' string literals (`strs`,
+each of its unit), so that block `i` of the startup memory is static
+object `i` (`C.Linked.statics`). -/
+def syms (us : List Unit) : List Sym :=
+  dedup (us.zipIdx.flatMap (fun (U, u) => U.syms.map (symOfRef u)) ++
+    us.zipIdx.flatMap fun (U, u) => U.strs.map fun s => ⟨some u, s⟩)
 
 /-- The block of the symbol that reference `g` of unit `u` denotes
 (`C.Linked.resolve`). -/
@@ -207,18 +211,20 @@ def recordEv : List Frame → Event → List Frame
   | [], _ => []
 
 /-- The response is allowed, after the trace `log`, by the top-level
-caller's contract when no call is pending (`C.ContractOK`). `Lc` does
+caller's contract when no call is pending (`C.ContractOK`), which sees
+the shared view `V` (`C.Mem.sharedView`) of the memory the rule gives:
+before the response, or for a `callIn` after its operations. `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
 its precondition, its permitted responses), which `C.ContractOK` and
 `C.CallStep.external` read at the calling unit's edition, which `Lc`
 does not have: where C checks one and it fails, C is undefined (a
-failed precondition, `C.Step.callUB`) or the environment has broken its
+failed precondition, `C.Step.callUB`, `C.Step.callPreUB`) or the environment has broken its
 contract (a forbidden response, `C.EnvViolation`), which every `Lc`
 behaviour extending C's trace to that point refines (`Beh.Improves`:
 C's trace up to the undefined step, or up to and including the
 offending response, is a prefix of the `Lc` one). -/
-def ContractOK (E : EnvSpec) (log : List Event) : List Frame → Event → Prop
-  | [], ev => E.topLevel log ev
+def ContractOK (E : EnvSpec) (log : List Event) (V : C.SharedView) : List Frame → Event → Prop
+  | [], ev => E.topLevel log V ev
   | _, _ => True
 
 section Semantics
@@ -243,14 +249,15 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
   calling unit's edition (a call that violates it is undefined,
-  `C.CallStep.external` and `C.Step.callUB`, which every `Lc` behaviour
+  `C.CallStep.external`, `C.Step.callUB` and `C.Step.callPreUB`, which every `Lc` behaviour
   extending C's trace to the call refines, `Beh.Improves`), and checks the call against
   the environment's definition of `sym`, fixed for the execution by the
   first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its
   memories keep the startup `extDefs`), and `Lower.correct` relates
-  memories equal but for `extDefs`. The precondition sees the memory
-  without them (`C.Mem.envView`), so it cannot tell the two apart. What
+  memories equal but for `extDefs`. The precondition sees the shared
+  view, which has no `extDefs` (`C.Mem.sharedView`), so it cannot tell
+  the two apart. What
   `Lc` checks instead is the call's signature against every
   declaration of `sym` in the units (`ExtSigOK`, lane E6), which C's
   check implies (`Proof.Common.extSigOK_of_extCallOK`): otherwise the call
@@ -300,17 +307,17 @@ An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r ops => RetShape stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-        ¬ ContractOK E log stk (.extRet r ops) ∨
+        ¬ ContractOK E log m.sharedView stk (.extRet r ops) ∨
         ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
           ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v))
   | .callIn f args ops => (CallInShape us m f args ∧ m.EnvBadOps E.imageArea ops) ∨
       ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape us m₁ f args ∧
-        (¬ ContractOK E log stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m₁ f u fn) ∨
+        (¬ ContractOK E log m₁.sharedView stk (.callIn f args ops) ∨ (¬ ∃ u fn, CallInTarget us m₁ f u fn) ∨
           ∃ u fn, CallInTarget us m₁ f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log stk ev
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log m.sharedView stk ev
   | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-        ¬ ContractOK E log stk (.envStep ops))
+        ¬ ContractOK E log m.sharedView stk (.envStep ops))
   | _ => False
 
 variable (log : List Event)
@@ -421,18 +428,18 @@ inductive Step : State → Option Event → State → Prop
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps E.imageArea ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
-  | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log stk (.callIn f args ops) →
+  | callIn {stk m f args ops u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁.sharedView stk (.callIn f args ops) →
       CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
       Step (.wait stk m) (some (.callIn f args ops))
         (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops)) m₃)
-  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log stk (.callIn f args ops) →
+  | callInUB {stk m f args ops u fn m₁ m₂ vs} : ContractOK E log m₁.sharedView stk (.callIn f args ops) →
       CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs →
       (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
       Step (.wait stk m) (some (.callIn f args ops)) .wrong
-  | exit_ {stk m s ops m₁} : ContractOK E log stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
+  | exit_ {stk m s ops m₁} : ContractOK E log m.sharedView stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK E log stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
+  | abort {stk m ops m₁} : ContractOK E log m.sharedView stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment computes without
   interacting, whatever the call's contract says (`C.Step.envIdle`). -/

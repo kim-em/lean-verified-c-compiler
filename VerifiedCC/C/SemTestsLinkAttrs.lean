@@ -1618,7 +1618,7 @@ theorem mix_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LMix.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LMix.resolveWith LinkEnv.plain ch).syms, (LMix.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1651,7 +1651,7 @@ theorem var_links (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : (LVar.r
     exact fun s hs => List.isEmpty_iff.1 (this s hs)
   have hod : ∀ s ∈ (LVar.resolveWith LinkEnv.plain ch).syms, (LVar.resolveWith LinkEnv.plain ch).objDefs s = [] := by
     intro s hs; simp only [Linked.objDefs, ho s hs, List.filter_nil]
-  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, fun s hs => .inl (ho s hs), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases hch with rfl | rfl <;> decide
   · rcases hch with rfl | rfl <;> decide
   · intro s hs d hd; rw [ho s hs] at hd; cases hd
@@ -1905,6 +1905,17 @@ theorem hidden_undefined_refused :
       #[useW]]).ResolveOK LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.visDef 0 _ rfl) (by decide)
+
+/-- A hidden declaration of `w` (no weak attribute) that its unit uses,
+which no unit defines. -/
+def LHidUse : Linked :=
+  LOf [unitOf #[{ gv "w" .external .declaration with attrs := { visibility := some .hidden } }] #[useW]]
+
+/-- **`Linked.WF.visDef` itself** (#245): units that use a hidden
+declaration no unit defines do not link, by the proposition, not only by
+the checker that decides it (`CLinkCheck.visDefB`). -/
+theorem hidden_use_not_wf : ¬ LHidUse.WF := fun h =>
+  absurd (h.visDef ⟨none, "w"⟩ (by decide) rfl (by decide)) (by decide)
 
 /-- GCC ignores the visibility of an internal symbol: a hidden `static`
 definition needs no external definition (the units meet the
@@ -3213,7 +3224,7 @@ theorem lp'_wf : LP'.WF := by
   have hs : LP'.syms = [⟨none, "p"⟩] := by decide
   have hfd : (LP'.funDecls ⟨none, "p"⟩).isEmpty = true := by decide
   have hfD : (LP'.funDefs ⟨none, "p"⟩).isEmpty = true := by decide
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · decide
   all_goals first
     | (apply tlsNoRef_of; decide)
@@ -3259,7 +3270,7 @@ theorem mP_init : InitMem LP' mP := by
     intro b blk hb
     rcases b with _ | b <;> simp [mP, pBlk] at hb <;> subst hb <;> simp
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl⟩
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
@@ -3272,6 +3283,7 @@ theorem mP_init : InitMem LP' mP := by
   · intro b blk h
     rcases b with _ | b <;> simp [mP] at h
     subst h; simp only [pBlk, true_iff]; exact .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl
+  · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
   · intro b blk h; rcases b with _ | b <;> simp [mP] at h <;> subst h <;> rfl
 
@@ -3518,7 +3530,7 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
     (hstr : L.strs = []) (hl : L.syms.length < 999) : InitMem L (startMem L) := by
   refine ⟨by simp [startMem, hstr], rfl, ?_, fun i x h => by simp [hstr] at h, ?_, ?_, ?_, ?_, ?_, ?_,
     fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, ⟨_, SemTestsMainArgv.consistent_grid _ (startMem_grid L hl) rfl⟩,
-    fun _ _ => rfl, fun _ _ => rfl⟩
+    fun _ _ => rfl, fun _ _ => rfl, ?_⟩
   · intro b s h
     obtain ⟨u, f, body, hd⟩ := hf s (List.mem_of_getElem? h)
     exact ⟨symBlk L b s, by simp [startMem, h], .fnUnit hd (by simp [symBlk, hd]) rfl rfl rfl rfl, rfl, rfl, rfl⟩
@@ -3542,6 +3554,8 @@ theorem startMem_init (L : Linked) (hf : ∀ s ∈ L.syms, ∃ u f body, L.funDe
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h; rfl
   · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
     simp only [symBlk]; cases s.unit <;> rfl
+  · intro b blk h; simp only [startMem, Option.map_eq_some_iff] at h; obtain ⟨s, -, rfl⟩ := h
+    simp only [symBlk]
 
 theorem grid_allocArg (m : Mem) (n al : Nat) (c : Nat → AByte) (a : Nat) (h : SemTestsMainArgv.Grid m)
     (hn : m.next < 1000) (hs : n ≤ 4096) (ha : 4096 % al = 0) (hA : a = 4096 * (m.next + 1)) :

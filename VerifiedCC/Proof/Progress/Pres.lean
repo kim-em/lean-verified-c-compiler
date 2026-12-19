@@ -549,6 +549,7 @@ theorem SInvAt.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : O
   | exprUBSome => trivial
   | exprConflictUB => trivial
   | callUB => trivial
+  | callPreUB => trivial
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
@@ -716,9 +717,28 @@ theorem SInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List 
   | refl => exact hs
   | step h₁ _ ih => exact ih (SInvAt.step hU h₁.1 hs)
 
-/-- A startup memory satisfies the invariant. -/
-theorem sInv_init {m₀ : Mem} (h : InitMem L m₀) : SInvAt fl L (.wait [] m₀) := by
-  refine ⟨⟨h.noOther, fun b blk hb hal => ?_, h.placed⟩, ⟨List.nodup_nil, fun _ h => by cases h⟩,
+/-- **A startup memory up to recorded placement facts**: with its recorded
+comparisons dropped, `m` is a startup memory (`InitMem`), and some
+placement respects them (`Mem.Consistent`). The statements' initial
+memory, a startup memory with the image's placement of its blocks
+recorded (`Main.pin`, `Main.ImageStart`), is one when some placement
+respects the pins (for the compiled units, the bridge's placement,
+`Main.Chain.refines'`); a hand-built link may pin a block where its
+alignment fails, and then it is not. -/
+def InitMemUpTo (L : Linked) (m : Mem) : Prop :=
+  InitMem L { m with constraints := [] } ∧ ∃ pl, Mem.Consistent m pl
+
+/-- A startup memory is one up to recorded placement facts (it records none). -/
+theorem InitMemUpTo.of_initMem {m : Mem} (h : InitMem L m) : InitMemUpTo L m := by
+  have e : ({ m with constraints := [] } : Mem) = m := by
+    have hc := h.constraints
+    cases m; simp only [Mem.mk.injEq] at hc ⊢; exact ⟨trivial, trivial, trivial, trivial, trivial, trivial, hc.symm, trivial, trivial, trivial⟩
+  exact ⟨e ▸ h, h.placed⟩
+
+/-- A startup memory, up to recorded placement facts, satisfies the invariant. -/
+theorem sInv_init {m₀ : Mem} (h' : InitMemUpTo L m₀) : SInvAt fl L (.wait [] m₀) := by
+  obtain ⟨h, hpl⟩ := h'
+  refine ⟨⟨h.noOther, fun b blk hb hal => ?_, hpl⟩, ⟨List.nodup_nil, fun _ h => by cases h⟩,
     fun _ h => by cases h⟩
   by_cases hs : b < L.syms.length
   · obtain ⟨s, hs'⟩ := Option.isSome_iff_exists.1 (by simpa using hs : (L.syms[b]?).isSome)

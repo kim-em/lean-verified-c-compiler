@@ -148,6 +148,183 @@ loader hypothesis `∀ l, label? l = M.defAddr l` is `model_place`, so the
 asm library's lowering theorems (`dataAddr_correct`, `call_correct`, …)
 apply to code run in the linked program.
 
+## Symbol visibility
+
+The compiler gives an external symbol hidden ELF visibility (`.hidden`,
+`STV_HIDDEN` in `st_other`) under `-fvisibility=hidden`, for the
+definitions without a `visibility` attribute (`Compile.Opts.hiddenDefault`),
+and under `__attribute__((visibility("hidden")))` (on a definition or on
+a declaration it refers to); `visibility("default")` (Lean's
+`LEAN_EXPORT`) keeps the default. Declarations without a `visibility`
+attribute keep the default under `-fvisibility=hidden`, and an internal
+symbol is local and default, attribute or not, as with GCC
+(`Emit.visOf`, `Emit.undefVis`). A hidden declaration's undefined symbol
+is hidden only when the emitted code or data refers to it: one whose
+every use was discarded (`(void)&x;`) is left default, since GNU ld
+requires a definition of every undefined hidden symbol, referred to or
+not, and GCC emits none. `protected` and `internal` are refused, as a
+flag (`Build.verifiedUnhonoured`) and as an attribute: by the intake on
+the declarations it reads (`Slice.checkAttrs`, `C.Linked.WF.noObjAttrs`),
+and by the driver wherever one is written (`Driver.VisAttr`, which also
+refuses a second distinct explicit visibility in a unit (the same
+value written twice passes), a restriction: the
+frontend keeps a symbol's last and GCC its first, and with one per unit
+they agree on the value; an explicit hidden in a unit with an assembler
+label, since GCC 11 emits an asm-named declaration's undefined symbol
+default whatever its attribute; and, as an allowlist of positions, one anywhere but a
+file-scope GNU attribute outside every parenthesis, not after a `*`, not
+on a tag and not in a `typedef`, or a file-scope C23 attribute at the
+start of a declaration (C23 waits: lean-cc refuses `-std=c2x`): so every position where GCC takes it as a
+type's and ignores it, which the frontend could give to the entity, is
+refused, with some GCC honours, docs/COMPLETENESS.md).
+
+**The link-model rule: hidden symbols are not preemptible.** In the
+executables checked (non-PIE and PIE; `-shared` is refused) no name of
+our units is preemptible at all: `Linked.model` has `pre = false`
+(*Symbol resolution and preemption*). Visibility does not change the static
+binding of an admitted link (a hidden definition is still the one
+definition of its name in the link; on the paths that run
+`CLinkCheck` (the driver's link, `--check-image` with C units only) a
+hidden reference no C unit defines is refused, not bound, and the image
+check establishes, on every path, a strong hidden definition within the
+static link that a unit of ours makes hidden itself (`hiddenUndefined`
+and `hiddenByReference` together), and a foreign object linked into the image may still call
+it, as `CallInTarget` admits by address), so `Link.lean` does not
+model it. The linked-image check establishes the rest of the rule of
+the image (`ImageCheck.visProblems`, with `dynamicProblemsWith`): every
+one of our external symbols has, in the image's symbol table, the
+visibility our units give it (the linker merges a symbol's visibilities
+to the most constraining, ELF gABI, so a foreign object that makes one of
+our default definitions hidden is refused, when the image keeps a global
+entry for it: in a shared object, a default definition the image has
+only as a local symbol, as a version script's `local:` or a foreign
+hidden reference makes it, is not compared; our weak definitions and the
+foreign symbols our units refer to with the default visibility are not
+compared: the checked set is the names our units define strongly and
+those they make hidden); in an executable, a hidden definition is never
+in `.dynsym` (no definition in our pieces is, `dynExport`; a shared
+object's exports are `sharedExportProblems`'), so no other image can
+resolve it by name; and a name our units make hidden has a strong
+definition of ours in the image, a global (`STB_GLOBAL`) one or, in a
+dynamically linked executable, a localised one (below), so it binds
+within the static link, never to a shared library. What GNU ld 2.41 does with
+a hidden definition is a matter of its output binding in `.symtab`: it
+keeps it `GLOBAL HIDDEN` in a static non-PIE executable, and in a
+dynamically linked non-PIE one without `--export-dynamic` and without
+an export selection or localisation rule naming it; in the dynamically linked executables measured
+(tests/visibility), under `--export-dynamic` (PIE or not) it makes every
+hidden definition local (`LOCAL DEFAULT`), referred to or not; in a PIE
+without it, it makes local one that an `R_X86_64_PLT32` relocation
+refers to (a call's, or a tail call's `jmp`, which GCC's code uses too;
+the branch then binds directly to the definition), and keeps global one
+that is unreferenced or referred to only by address (RIP-relative or in
+data). The bundled `lld` always makes it `LOCAL HIDDEN`. These are
+examples, not the whole rule: an export selection or a localisation
+rule naming the symbol (`--export-dynamic-symbol`, `--dynamic-list`, a
+version script's `local:`) makes it `LOCAL DEFAULT` in a dynamically
+linked non-PIE too (a static non-PIE link keeps it `GLOBAL HIDDEN`
+under all three, measured with GNU ld 2.41);
+what the check needs is the definition `GLOBAL HIDDEN` in `.symtab`, or,
+in a dynamically linked executable, a localised one: a local symbol the
+ELF reader keeps as a candidate (`Elf.File.localCandidate`: a function
+or object of nonzero size whose ordinary section index names an
+allocated, non-thread-local section holding it, whose name no other
+local symbol, section and file symbols aside, no non-local symbol of
+`.symtab`, defined or not, and no entry of `.dynsym` has;
+`Elf.File.rawSymbols`, the existing shared-object rule of PIC PR 4a and
+4b, extended to dynamically linked executables by #245's second
+part) and the model compares at our definition's address, with its size
+and type (`LinkCheck.symErrors`). No static of ours has the name, since
+our internal symbols carry the unit tag; a foreign file-scope `static`
+of it makes two locals of the name, and the link is refused
+(`hiddenLocalUnwitnessed`), as is a localised definition in a static
+executable, whose locals the reader does not read. A localised
+definition stands only for one of our hidden definitions, with the
+visibility `STV_HIDDEN` (lld) or `STV_DEFAULT` (GNU ld; a protected or
+internal one is refused, `visibility`): in an
+executable, one standing for a name our units define with the default
+visibility is refused (`defaultLocalized`: the image binds the name
+locally, which the default visibility does not; the units checked may
+not be the ones linked, as `--c-unit` without the original
+`-fvisibility=hidden`, or the linker made a default definition local,
+as a foreign hidden reference does in a PIE), and the
+model takes no foreign definition from one, so that a
+reference of ours does not bind to a foreign `static` with a unique
+name. A shared object's localised hidden definitions are refused for
+now (`hiddenLocalized`; the shared-object slice after PIC PR 5). Under
+`-x`, which strips the input objects' local symbols but keeps the
+linker's localised definitions, our units' anchors (their tagged
+section-start labels, `Emit.startLabel`) are gone, and a localised
+definition is no witness that they were not stripped
+(`ImageCheck.localWitness`): the link is refused, as before. A name our
+units make hidden must also be one a unit of ours defines hidden
+(`hiddenByReference`): a hidden declaration's reference alone would make
+a default definition hidden, and whether a compiler keeps the reference
+is not fixed by the source (GCC drops one in code it discards). Nor
+may it be a name GCC may call on its own (`hiddenCallTarget`,
+`libraryName`: a C17 library, math, POSIX or glibc name such as `memset`
+or `memcpy`, or a name C17 7.1.3p1 reserves for every use): GCC lowers a loop
+to such a call, whose undefined symbol it emits default, and in a PIE
+the call's `R_X86_64_PLT32` makes GNU ld localise the hidden definition.
+The intake refuses the same names' explicit hidden attribute on a symbol
+with external linkage (`Driver.hiddenCallTarget`; GCC ignores an
+internal one's), the compile a unit's symbol hidden under one
+(`CUnit.hiddenLibrarySymbol`, `-fvisibility=hidden`'s too), and a hidden reference that an unused
+system-header definition holds, which the intake prunes and GCC at
+`-O0` may emit (`Driver.prunedHiddenRef`), or any external reference
+that a definition GCC may emit holds (`Driver.prunedEmittedRef`: GCC's
+call through `R_X86_64_PLT32` localises a hidden definition in a PIE).
+The definitions counted as emitted are a conservative root set (a
+static function that is not inline or whose inline declaration may
+follow its definition, a file-scope static object) and every removed
+definition the roots reach through internal references. An emitted one
+with assembly is refused whatever it names, because the references of
+an `asm` template are not C references. A hidden function a PIC unit
+defines with a local alias is checked as any hidden definition: its
+unit's calls bind to the alias, so GNU ld keeps it `GLOBAL HIDDEN` in a
+PIE where GCC's `R_X86_64_PLT32` call makes it local (unless another
+trigger localises it: another object's `R_X86_64_PLT32` call,
+`--export-dynamic` or an export selection or localisation rule naming
+it, when the check reads it as a localised definition); both are hidden,
+neither is in `.dynsym`, and the image's binding is the one the program
+and the flags require (round 10 of PR #469 refused it, as a difference
+from GCC's binding, until #245's second part).
+
+**The source side.** `C.Linked.WF` admits default and hidden visibility
+attributes (`noObjAttrs`, `noFunAttrs`, `SymbolAttrs.visOnly`), with
+resolution's rule that a hidden reference is to a symbol a unit defines
+(`visDef`: a hidden declaration counts when its unit refers to the
+name, by the source's references, `usedSyms`; so a discarded address
+still counts, a restriction, and a reference only in a typed
+initialiser, which resolution's `visDef` counts, does not: with no unit
+defining the name, such a link
+is admitted by `Linked.WF` and has no resolution, and the driver
+refuses every admitted initialiser that makes one, `Driver.BoolInit`;
+the GNU builtins that can retain one, as `__builtin_add_overflow_p`'s
+third operand, are the slice's `slice.builtin` refusal).
+Visibility thus decides whether a link is admitted (`openInit` takes
+`Linked.WF`); once it is, the steps and `ExportReach` do not read it,
+and the environment may reach every external definition by name, a
+hidden one too, which over-approximates. Resolving units whose only
+attributes are visibilities, on their primary entries (`globals`,
+`functions`; `sharedGlobals` and `sharedFunctions` are not erased), with
+no inline-only definition, merged zero runs, not `Linked.plain`, in an
+environment where `Linked.nullSym` is false of every name, referenced or
+not (as `LinkEnv.plain`), gives, for every choice, those units with
+those attributes erased (`resolveWith_visOnly`,
+`VerifiedCC/C/VisErase.lean`). They are resolutions exactly when
+`ResolveOK` holds, whose own obligations (`symSpell`, `ldAssign`,
+`ldRefs`) `Linked.WF` does not state (`resolves_visOnly_iff`); the
+closed start states have premises of their own (`closedInitA`). A plain
+link resolves to itself in `LinkEnv.plain` (`resolves_plain`; a resolution in another environment also needs `ResolveOK`).
+
+2026-12-18 (#245, coordinator ruling): visibility is not yet an input of
+`srcOf` or of source startup's shared symbols, as the milestone 14 text
+of PR #236 has it. In the executables supported it changes no source
+behaviour; making the effective default and the attribute overrides
+inputs of the source semantics moves to the `-shared` slice, where
+interposition first matters.
+
 ## External calls
 
 `X64.Step.extCall` is unchanged: at a foreign function's label, with the
@@ -210,8 +387,11 @@ environment.
 ## The linked-image check (PLAN.md, *Testing*, item 6)
 
 `check L R` compares a produced image `R` (`RawImage`: allocated
-sections with flags and bytes, global and weak symbols, as an ELF reader
-gives them) with the model:
+sections with flags and bytes, global and weak symbols and, in a shared object or a dynamically linked
+executable, the local symbols that qualify as candidates,
+`Elf.File.localCandidate`, and the dynamic definitions and PLT entries
+the reader adds, as an ELF reader gives them, `Elf.File.rawSymbols`)
+with the model:
 
 * **sections**: no overlap, no writable-and-executable section, no data
   mapped in the code range (no non-executable section meets it; checked
@@ -244,7 +424,9 @@ gives them) with the model:
 ### Reading the linked file (`Target/Elf.lean`)
 
 `Elf.parse` reads an ELF64 little-endian `EM_X86_64` `ET_EXEC` file, or
-an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), as
+an `ET_DYN` PIE (docs/design/CODE-MODELS.md; milestone 6), or an
+`ET_DYN` shared object (no `PT_INTERP`; docs/design/CODE-MODELS.md,
+section 10), as
 the gABI lays it out: the file header (with extended numbering), the
 program headers, the section headers and their names, the symbol table
 and its strings, and the `SHT_RELA` sections `ld --emit-relocs` keeps.
@@ -278,7 +460,9 @@ review).
   (*Dynamically linked executables* below), or a PIE (`ET_DYN` with
   `DF_1_PIE`, eagerly bound, read at its link addresses, by the driver's
   post-link check and by `lean-cc --check-image`;
-  docs/design/CODE-MODELS.md); no `STT_GNU_IFUNC`; thread-local storage
+  docs/design/CODE-MODELS.md), or an eagerly bound shared object, read
+  likewise (by `lean-cc --check-image`, and by the post-link check of
+  the driver's `-shared`; docs/design/CODE-MODELS.md, section 10); no `STT_GNU_IFUNC`; thread-local storage
   only another object's (see `File.tlsErrors`, *Foreign thread-local
   storage* in `Target/Elf.lean`; issue #290, item 2);
 * a program-header table Linux loads: one to 73 entries. Linux reads the
@@ -311,8 +495,9 @@ review).
   segment without `PF_X` is refused (its bytes would not execute), and a
   segment more permissive than its sections (a writable `.rodata`) makes
   them so, which `check` refuses;
-* the entry point `e_entry` is in an executable section
-  (`Elf.Error.entry`);
+* an executable's entry point `e_entry` is in an executable section
+  (`Elf.Error.entry`; a shared object's `e_entry` is read but not
+  validated as a startup address);
 * every `PT_LOAD` ends, page-rounded, at most at `2 ^ 47` (the canonical
   user half; sectionless segments included), and one that is not
   writable has no zero-filled tail (`p_memsz = p_filesz`): Linux does
@@ -376,7 +561,9 @@ units** and **the declared foreign components**:
   (linker-defined symbols past a section's end, such as `_end`, label no
   byte and are left out; a symbol our units define strongly is never
   taken as foreign, so a wrong value of it is a symbol error). A
-  `ForeignFn` declares a foreign function's arity (its contract); a
+  `ForeignFn` declares a foreign function's contract: its numbers of
+  INTEGER arguments (its arity in the link) and of SSE ones, and its
+  result's class (`--foreign=NAME:SIG`, docs/DRIVER.md); a
   declared function the image lacks is an error (`foreignMissing`), and
   a foreign function our units refer to without a declaration has no
   arity, which `link` rejects (`LinkError.noArity`). The environment's return
@@ -426,7 +613,8 @@ units** and **the declared foreign components**:
   lost included, needs a declared contract (`noContract`), whatever its
   ELF type: a declared foreign function is a function with its
   contract's arity even as an untyped assembly label; a function
-  declared with two arities is refused (`foreignConflict`). The names
+  declared with two different contracts (an argument count or the
+  result's class) is refused (`foreignConflict`). The names
   counted are all those our units mention (`Component.mentions`), not
   only those they leave undefined (`Component.refs`): a unit's call of a
   weak function it defines itself binds, after resolution, to the
@@ -522,8 +710,8 @@ is checked:
 | branch targets | `LinkCheck.instrOk` (the resolved displacement's bytes); `Disasm.decodeErrors` and `disasmErrors` (the decoded or disassembled target is the model's label address); `callTargetProblems` (each destination, resolved at the branch's address, exactly a declared foreign function's address or the start of an instruction of ours) |
 | the asm library's decoder | `Disasm.decodeErrors` |
 | an independent disassembler | `Disasm.disasmErrors` (GNU `objdump`) |
-| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`). Outside it by its options: a user's `-static` or `-z lazy` link with the host C library. Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these gets a note on standard error (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
-| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's delivery of one comes later (PIC PR 6; *Hooks*) |
+| part of the delivery path; `lean-cc` fails on a mismatch | the post-link gate in `Driver/Main.lean` (the map, the records, their replay and the listing of discards, any of which may refuse the link first), then the image comparison `Driver/CheckImage.postLink`, against the units the link kept (*Units the link discarded* in docs/DRIVER.md), after a link of C compiled in the invocation or of objects with unit records, which it replays (*Checking separate links* there): freestanding (`-nostdlib`, static non-PIE) and with the host C library (a PIE or not, as the host gcc's default is or `-pie`/`-no-pie` say; `-z now`, `Driver.hostLinkArgs`), and `-shared` (a shared object, with the C library or without it). Outside it by its options: a user's `-static` or `-z lazy` executable link with the host C library (refused under `-shared`). Not reached for want of checked bytes: a link that included none of its inputs' recorded units (an archive of which it took no member), or whose units have no code or data (declarations alone). Each of these, in an executable's link, gets a note on standard error (under `-shared` each is refused: docs/DRIVER.md, *Shared objects*) (a freestanding one, after the checked-`main` requirement of `CLinkCheck.mainProblem`, which refuses it without one), or is refused under `-fvcc-require-image-check` (a temporary deviation from PLAN.md, docs/TRUST.md) |
+| executable or shared object | non-PIE executables, static or dynamically linked with `-z now` (*Dynamically linked executables*); PIEs with eager binding (milestone 6, docs/design/CODE-MODELS.md); shared objects: the standalone `--check-image` reads one linked externally (PIC PR 4a, docs/design/CODE-MODELS.md, section 10), and the driver's `-shared` links and checks one (PIC PR 6b; docs/DRIVER.md, *Shared objects*) |
 
 ### In the driver (`Driver/CheckImage.lean`)
 
@@ -534,7 +722,9 @@ before it). It runs after a link `lean-cc` performs of C units it compiled in
 the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
 discarded*) and the foreign functions their prototyped declarations name with their
-arities (`CUnit.foreignOf`, `Open.extOf`), and fails the build listing
+contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
+50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
+PR C3 removes them), and fails the build listing
 every problem. It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
@@ -546,10 +736,14 @@ relocations, a PIE or not as gcc links by default (`-Wl,-z,now
 -Wl,--emit-relocs` and no `-pie` or `-no-pie` of the driver's:
 `Driver.hostLinkArgs`, `CheckImage.dynLinkFlags`; *Dynamically linked
 executables* and docs/design/CODE-MODELS.md, section 6; a user's `-pie`
-or `-no-pie` selects the kind, also checked; the environment's return label is then `_start`,
-`CheckImage.envRetFor`). Only what the user asks for explicitly stays
-outside its scope (`Driver.uncheckedReason`): a static glibc
-(`-static`) and lazy binding (`-z lazy`). For those the driver
+or `-no-pie` selects the kind, also checked; the environment's return label is then
+`__vcc_env_ret` if the image defines it, else `_start`,
+`CheckImage.envRetFor`; a `-shared` link, with the C library or
+without it, makes a shared object, checked as one, docs/DRIVER.md,
+*Shared objects*). Only what the user asks for explicitly stays
+outside its scope (`Driver.uncheckedReason`): in an executable's link,
+a static glibc (`-static`) and lazy binding (`-z lazy`; under `-shared`
+both are refused, docs/DRIVER.md, *Shared objects*). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
@@ -557,15 +751,17 @@ docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its
-inputs and no C compiled in the invocation gets a note, and is refused
-under `-fvcc-require-image-check` (PR 21's ninth and tenth reviews).
+inputs and no C compiled in the invocation gets a note in an
+executable's link, and is refused under `-fvcc-require-image-check`
+(PR 21's ninth and tenth reviews), or always under `-shared`
+(docs/DRIVER.md, *Shared objects*).
 `--check-image=FILE` without `--unit`, `--c-unit` or `--loader-only` checks an image
 from its records the same way, and `--check-image=FILE --c-unit=FILE.c...`
 from the given sources. The record-based check reads `FILE` once and
 its result is about those bytes: a consumer keeps that version of the
 file.
 `lean-cc --check-image=FILE --unit=NAME...
---foreign=NAME:ARITY... [--env-ret=LABEL] [--start=SYMBOL]
+--foreign=NAME:SIG... [--env-ret=LABEL] [--start=SYMBOL]
 [--objdump=CMD]` runs the check alone against registered units, and
 `lean-cc --emit-unit=NAME` prints one. The mode option must come first
 (so a value of another option, `-o --emit-unit=x`, never selects a
@@ -907,7 +1103,9 @@ of our globals voids the guarantee (docs/TRUST.md, *The dynamic loader*,
 * TLS: `SecKind` gains `.tdata`/`.tbss`, `model.tp`/`tlsBlock` are set,
   and the image gets a TLS block per thread.
 * Shared objects: `pre` from `CodeModel.indirectName`, interposition
-  (`LinkModel.interpose`), RELRO (read-only after relocation). PIEs are
+  (`LinkModel.interpose`), RELRO (read-only after relocation) as a
+  section kind; the `R_X86_64_JUMP_SLOT` fields' protection is already checked of a
+  shared object (docs/design/CODE-MODELS.md, section 10). PIEs are
   done (milestone 6, docs/design/CODE-MODELS.md): the model is placed at
   the run-time addresses (`Linked.rebase β`), our address words are the
   loader's bias relocations (`R_X86_64_RELATIVE`, and the

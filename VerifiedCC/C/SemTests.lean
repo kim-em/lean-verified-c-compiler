@@ -585,6 +585,7 @@ theorem shl_negative_step (m : Mem) :
   · exact h ⟨_, _, hs' m⟩
   · cases h with
     | placed _ _ hn => exact hn ⟨_, _, hs' _⟩
+    | picked _ _ _ _ hn => exact hn ⟨_, _, hs' _⟩
     | bitField _ hb _ => cases hb
     | volBitField _ _ _ _ _ hb => cases hb
     | _ => simp_all [shlNode, RedInSlice, NodeInSlice, accessed, NullptrRedex, vmStride, vaAccessed, bfAccessed]
@@ -622,7 +623,7 @@ theorem env_free_unit_rejected : (¬ ∃ m', Mem.EnvOps EnvSpec.any.imageArea sh
 
 /-- The contract of `f`: it returns 0, touching nothing. -/
 def retZeroSpec : EnvSpec :=
-  { contract := fun f => if f = "f" then { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
+  { contract := fun f => if f = "f" then { allowed := fun _ _ _ _ _ ev => ev = .extRet (some (.mk 32 0)) [] }
       else Contract.any }
 
 /-- A response the contract does not allow is a contract violation, and

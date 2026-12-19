@@ -87,13 +87,6 @@ theorem sourceCheck_ok {p : Program} (h : sourceCheck p = .ok ()) :
     · cases h
   · cases h
 
-/-- The intake's decision accepts every unit with the source predicates,
-`Typed` and `Scoped`. -/
-theorem sourceCheck_of {p : Program} (hr : (sourceRejections p).isEmpty = true) (ht : Frontend.Typed p)
-    (hs : Proof.Progress.Scoped p) : sourceCheck p = .ok () := by
-  unfold sourceCheck
-  simp only [hr, ite_true, show Frontend.Typed.check p = true from ht,
-    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 /-! ### The intake and the lowering at the flag -/
 
@@ -121,6 +114,14 @@ def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
     if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
+
+/-- The intake's decision at the flag accepts every unit with the source
+predicates, `TypedAt` and `Scoped`. -/
+theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
+    (ht : Frontend.TypedAt fl p) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p = .ok () := by
+  unfold sourceCheckAt
+  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
+    show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
 theorem sourceCheckAt_false : sourceCheckAt false = sourceCheck := rfl
 
@@ -161,6 +162,15 @@ theorem lowerAt_ok {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .
     exact ⟨(sourceCheckAt_ok hc).1, (sourceCheckAt_ok hc).2.1, h⟩
   · cases h
 
+/-- A unit that lowers at the flag is `Scoped`. -/
+theorem lowerAt_scoped {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+    Proof.Progress.Scoped p := by
+  unfold lowerAt at h
+  split at h
+  · rename_i hc
+    exact (sourceCheckAt_ok hc).2.2
+  · cases h
+
 /-- What a successful lowering gives: the source predicates, `Typed`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
@@ -171,35 +181,261 @@ theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
     exact ⟨(sourceCheck_ok hc).1, (sourceCheck_ok hc).2.1, h⟩
   · cases h
 
-/-- A unit that lowers has no string literals (the intake's
-`slice.string`, `Frontend.Slice.InSlice.strings`). -/
-theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : p.strings = #[] := by
-  have hs := congrArg Array.size (Array.isEmpty_iff.1 (lower_ok h).1)
-  unfold sourceRejections at hs
+/-- The string literals of a unit that lowers at the flag are as the
+compiler emits them (the intake's `slice.string`,
+`Frontend.Slice.InSliceAt.strings`). -/
+theorem lowerAt_strings {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+    Frontend.Slice.stringsOk p = true := by
+  have hs := congrArg Array.size (Array.isEmpty_iff.1 (lowerAt_ok h).1)
+  unfold sourceRejectionsAt at hs
   simp only [Array.size_append, List.size_toArray, List.length_nil] at hs
-  apply Frontend.Slice.InSlice.strings
-  unfold Frontend.Slice.InSlice
+  apply Frontend.Slice.InSliceAt.strings (fl := fl)
   rw [Array.isEmpty_iff, ← Array.size_eq_zero_iff]; omega
 
-/-- Units that lower have no string literals, so their startup memories
-have no blocks of them (`C.Linked.strs`, `C.InitMem.strs`). -/
-theorem strs_nil_of_lower {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us) :
-    (⟨T, ps, pf⟩ : C.Linked).strs = [] := by
-  have hall : ∀ p ∈ ps, p.strings = #[] := by
-    have hpw := forall₂_of_mapM h
-    clear h
-    induction hpw with
-    | nil => intro p hp; cases hp
-    | cons hab _ ih =>
-      intro p hp
-      rcases List.mem_cons.1 hp with rfl | hp
-      · exact lower_strings hab
-      · exact ih p hp
-  unfold C.Linked.strs
-  rw [List.flatMap_eq_nil_iff]
-  intro y hy
-  have hm : y.1 ∈ ps := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.1 hy)
-  simp [hall _ hm]
+/-- `strOk` of the literal at index `i` of a unit whose literals are
+`stringsOk`. -/
+theorem strOk_of {p : Program} (h : Frontend.Slice.stringsOk p = true) {i : Nat} {d : StringData}
+    (hd : p.strings.toList[i]? = some d) : Frontend.Slice.strOk p i d = true :=
+  Frontend.Slice.strOk_of_stringsOk h hd
+
+/-- The literals' symbols of a lowered unit (`Lc.Unit.strs`). -/
+theorem unit_strs {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lower.unit T P fl = .ok U) :
+    U.strs = P.strings.toList.map (·.symbol) := by
+  unfold Lower.unit at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
+
+theorem lowerAt_strs {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+    U.strs = p.strings.toList.map (·.symbol) :=
+  unit_strs (lowerAt_ok h).2.2
+
+/-! ### The literals' globals -/
+
+theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : Frontend.Slice.stringsOk p = true :=
+  lowerAt_strings (fl := false) h
+
+theorem strGlobal_name (T : Target) (d : StringData) : (Lower.strGlobal T d).name = ⟨d.symbol, true⟩ := rfl
+theorem strGlobal_init (T : Target) (d : StringData) : (Lower.strGlobal T d).init.isSome = true := rfl
+theorem strGlobal_readOnly (T : Target) (d : StringData) : (Lower.strGlobal T d).readOnly = true := rfl
+
+/-- A literal of a unit whose literals are `stringsOk` names nothing the
+unit declares. -/
+theorem str_declLinkage {p : Program} (h : Frontend.Slice.stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : C.declLinkage p d.symbol = none := by
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
+  have hk := Frontend.Slice.strOk_of_stringsOk h hi
+  simp only [Frontend.Slice.strOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
+  exact hk.1.1.1.1
+
+theorem str_ne_global {p : Program} (h : Frontend.Slice.stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) {g : GlobalVar} (hg : g ∈ p.globals.toList) : g.symbol ≠ d.symbol := by
+  intro e
+  have hl := str_declLinkage h hd
+  unfold C.declLinkage at hl
+  cases hf : p.globals.toList.find? (·.symbol == d.symbol) with
+  | some _ => rw [hf] at hl; cases hl
+  | none => exact absurd (by simp [e]) (List.find?_eq_none.1 hf g hg)
+
+theorem str_ne_fun {p : Program} (h : Frontend.Slice.stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) {f : FunctionDecl} (hf : f ∈ p.functions.toList) : f.symbol ≠ d.symbol := by
+  intro e
+  have hl := str_declLinkage h hd
+  unfold C.declLinkage at hl
+  cases hg : p.globals.toList.find? (·.symbol == d.symbol) with
+  | some _ => rw [hg] at hl; cases hl
+  | none =>
+    rw [hg] at hl
+    simp only [Option.map_eq_none_iff, List.find?_eq_none] at hl
+    exact hl f hf (by simp [e])
+
+/-- Two literals of a unit with one symbol are one (`strOk`). -/
+theorem str_unique {p : Program} (h : Frontend.Slice.stringsOk p = true) {d d' : StringData}
+    (hd : d ∈ p.strings.toList) (hd' : d' ∈ p.strings.toList) (e : d.symbol = d'.symbol) : d = d' := by
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
+  obtain ⟨j, hj⟩ := List.getElem?_of_mem hd'
+  have key : ∀ {i j : Nat} {d d' : StringData}, p.strings.toList[i]? = some d → p.strings.toList[j]? = some d' →
+      d.symbol = d'.symbol → i < j → False := by
+    intro i j d d' hi hj e hij
+    have hk := Frontend.Slice.strOk_of_stringsOk h hj
+    simp only [Frontend.Slice.strOk, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hk
+    have hjl := (List.getElem?_eq_some_iff.1 hj).1
+    have := Array.length_toList (xs := p.strings)
+    have hm : d ∈ p.strings.toList.take j := by
+      rw [List.mem_iff_getElem]
+      refine ⟨i, by simp; omega, ?_⟩
+      simp only [List.getElem_take]; exact (List.getElem?_eq_some_iff.1 hi).2
+    exact hk.1.1.1.2 _ hm e
+  rcases Nat.lt_trichotomy i j with hij | rfl | hij
+  · exact (key hi hj e hij).elim
+  · rw [hi] at hj; cases hj; rfl
+  · exact (key hj hi e.symm hij).elim
+
+/-! ### Removing duplicates -/
+
+theorem mem_foldl_dedup {α : Type} [DecidableEq α] : ∀ (l acc : List α) {x : α},
+    x ∈ l.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) acc → x ∈ acc ∨ x ∈ l
+  | [], _, _, h => .inl h
+  | a :: l, acc, x, h => by
+    simp only [List.foldl_cons] at h
+    rcases mem_foldl_dedup l _ h with h | h
+    · split at h
+      · exact .inl h
+      · rcases List.mem_append.1 h with h | h
+        · exact .inl h
+        · exact .inr (List.mem_cons.2 (.inl (List.mem_singleton.1 h)))
+    · exact .inr (List.mem_cons_of_mem _ h)
+
+theorem foldl_dedup_fresh {α : Type} [DecidableEq α] : ∀ (B acc : List α), B.Nodup → (∀ b ∈ B, b ∉ acc) →
+    B.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) acc = acc ++ B
+  | [], acc, _, _ => by simp
+  | b :: B, acc, hn, hf => by
+    simp only [List.foldl_cons, if_neg (hf b List.mem_cons_self)]
+    rw [foldl_dedup_fresh B (acc ++ [b]) (List.nodup_cons.1 hn).2 ?_]
+    · simp
+    · intro x hx hm
+      rcases List.mem_append.1 hm with hm | hm
+      · exact hf x (List.mem_cons_of_mem _ hx) hm
+      · rw [List.mem_singleton] at hm; subst hm; exact (List.nodup_cons.1 hn).1 hx
+
+/-- Removing the duplicates of `A ++ B`, for `B` without any and none of
+`A`'s. -/
+theorem dedup_append_fresh {α : Type} [DecidableEq α] {A B : List α} (hB : B.Nodup) (hd : ∀ b ∈ B, b ∉ A) :
+    C.dedup (A ++ B) = C.dedup A ++ B := by
+  unfold C.dedup
+  rw [List.foldl_append]
+  apply foldl_dedup_fresh B _ hB
+  intro b hb hm
+  rcases mem_foldl_dedup A [] hm with h | h
+  · cases h
+  · exact hd b hb h
+
+/-! ### The literals' symbols -/
+
+/-- The literals' symbols of a unit, each of its unit `n`. -/
+def strSyms (n : Nat) (P : Program) : List C.Sym := P.strings.toList.map fun d => ⟨some n, d.symbol⟩
+
+theorem strSyms_nodup {n : Nat} {P : Program} (h : Frontend.Slice.stringsOk P = true) : (strSyms n P).Nodup := by
+  unfold strSyms
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_map, List.pairwise_iff_getElem]
+  intro i j hi hj hij e
+  have hk := strOk_of h (List.getElem?_eq_getElem hj)
+  simp only [Frontend.Slice.strOk, Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false,
+    beq_iff_eq] at hk
+  injection e with _ e
+  have hm : P.strings.toList[i] ∈ P.strings.toList.take j := by
+    have := Array.length_toList (xs := P.strings)
+    rw [List.mem_iff_getElem]; exact ⟨i, by simp; omega, by simp⟩
+  exact hk.1.1.1.2 _ hm e
+
+/-- The literals' symbols of a unit are distinct. -/
+theorem strNames_nodup {P : Program} (h : Frontend.Slice.stringsOk P = true) :
+    (P.strings.toList.map (·.symbol)).Nodup := by
+  have := strSyms_nodup (n := 0) h
+  unfold strSyms at this
+  rw [List.nodup_iff_pairwise_ne, List.pairwise_map] at this ⊢
+  exact this.imp fun hne e => hne (by rw [e])
+
+/-- A symbol of unit `u'` qualified by a unit is of `u'`, and names a
+global or function of it. -/
+theorem unitSyms_some {u' : Nat} {P : Program} {x : C.Sym} {w : Nat} (hx : x ∈ C.unitSyms u' P) (hw : x.unit = some w) :
+    w = u' ∧ (C.declLinkage P x.name).isSome := by
+  unfold C.unitSyms at hx
+  rcases List.mem_append.1 hx with hx | hx
+  · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 hx
+    have hg := (List.mem_filter.1 hg).1
+    unfold C.symOf at hw ⊢
+    split at hw
+    · cases hw
+    · rename_i hne
+      cases hw
+      refine ⟨rfl, ?_⟩
+      simp only [hne, ↓reduceIte]
+      unfold C.declLinkage
+      cases hf : P.globals.toList.find? (·.symbol == g.symbol) with
+      | none => rw [List.find?_eq_none] at hf; exact absurd (beq_self_eq_true _) (hf g hg)
+      | some _ => simp
+  · obtain ⟨f, hg, rfl⟩ := List.mem_map.1 hx
+    have hg := (List.mem_filter.1 hg).1
+    unfold C.symOf at hw ⊢
+    split at hw
+    · cases hw
+    · rename_i hne
+      cases hw
+      refine ⟨rfl, ?_⟩
+      simp only [hne, ↓reduceIte]
+      unfold C.declLinkage
+      cases hf : P.globals.toList.find? (·.symbol == f.symbol) with
+      | none =>
+        cases hf' : P.functions.toList.find? (·.symbol == f.symbol) with
+        | none => rw [List.find?_eq_none] at hf'; exact absurd (beq_self_eq_true _) (hf' f hg)
+        | some _ => simp
+      | some _ => simp
+
+/-- A literal's symbol is no symbol of the units (`strOk`: no declaration
+of its unit takes its name). -/
+theorem strSyms_fresh {ps : List Program} {n : Nat} {P : Program} (hP : ps[n]? = some P)
+    (h : Frontend.Slice.stringsOk P = true) {x : C.Sym} (hx : x ∈ strSyms n P) :
+    x ∉ ps.zipIdx.flatMap fun (P, u) => C.unitSyms u P := by
+  intro hm
+  obtain ⟨⟨P', u'⟩, hu, hm⟩ := List.mem_flatMap.1 hm
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hx
+  obtain ⟨rfl, hl⟩ := unitSyms_some hm rfl
+  have hP' := List.mk_mem_zipIdx_iff_getElem?.1 hu
+  rw [hP] at hP'; cases hP'
+  obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
+  have hk := strOk_of h hi
+  simp only [Frontend.Slice.strOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
+  simp [hk.1.1.1.1] at hl
+
+theorem strSyms_unit {n : Nat} {P : Program} {x : C.Sym} (hx : x ∈ strSyms n P) : x.unit = some n := by
+  obtain ⟨_, _, rfl⟩ := List.mem_map.1 hx; rfl
+
+/-- The literals' symbols of units from `n` on, each of its unit. -/
+theorem strs_nodup : ∀ {ps : List Program} (n : Nat), (∀ p ∈ ps, Frontend.Slice.stringsOk p = true) →
+    ((ps.zipIdx n).flatMap fun (P, u) => strSyms u P).Nodup ∧
+      ∀ x ∈ (ps.zipIdx n).flatMap (fun (P, u) => strSyms u P), ∃ k, x.unit = some k ∧ n ≤ k
+  | [], _, _ => ⟨List.nodup_nil, fun _ h => by cases h⟩
+  | P :: ps, n, h => by
+    obtain ⟨ih1, ih2⟩ := strs_nodup (ps := ps) (n + 1) fun p hp => h p (List.mem_cons_of_mem _ hp)
+    simp only [List.zipIdx_cons, List.flatMap_cons]
+    refine ⟨List.nodup_append.2 ⟨strSyms_nodup (h P List.mem_cons_self), ih1, ?_⟩, ?_⟩
+    · intro a ha b hb e; subst e
+      obtain ⟨k, hk, hle⟩ := ih2 a hb
+      rw [strSyms_unit ha] at hk; cases hk; omega
+    · intro x hx
+      rcases List.mem_append.1 hx with hx | hx
+      · exact ⟨n, strSyms_unit hx, Nat.le_refl _⟩
+      · obtain ⟨k, hk, hle⟩ := ih2 x hx; exact ⟨k, hk, by omega⟩
+
+theorem flatMap_zipIdx_strs {fl : Bool} :
+    ∀ {ps : List Program} {us : List Lc.Unit}, Pw (fun p U => lowerAt fl p = .ok U) ps us →
+      ∀ n, (us.zipIdx n).flatMap (fun (U, u) => U.strs.map fun s => (⟨some u, s⟩ : C.Sym)) =
+        (ps.zipIdx n).flatMap (fun (P, u) => strSyms u P)
+  | [], [], .nil, _ => rfl
+  | p :: ps, U :: us, .cons h hs, n => by
+    simp only [List.zipIdx_cons, List.flatMap_cons]
+    rw [flatMap_zipIdx_strs hs (n + 1), lowerAt_strs h, strSyms, List.map_map]; rfl
+
+theorem strs_eq_strSyms (T : Target) (pf : Nat → C.Profile) (ps : List Program) :
+    (⟨T, ps, pf⟩ : C.Linked).strs.map (fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) =
+      ps.zipIdx.flatMap fun (P, u) => strSyms u P := by
+  simp [C.Linked.strs, strSyms, List.map_flatMap, List.map_map, Function.comp_def]
+
+theorem lowerAt_all_strings {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) :
+    ∀ p ∈ ps, Frontend.Slice.stringsOk p = true := by
+  have hpw := forall₂_of_mapM h
+  clear h
+  induction hpw with
+  | nil => intro p hp; cases hp
+  | cons hab _ ih =>
+    intro p hp
+    rcases List.mem_cons.1 hp with rfl | hp
+    · exact lowerAt_strings hab
+    · exact ih p hp
 
 theorem lower_syms_unit {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
     U.syms = Lower.unitRefs p :=
@@ -216,15 +452,70 @@ theorem flatMap_zipIdx_syms {fl : Bool} :
     simp only [List.zipIdx_cons, List.flatMap_cons]
     rw [flatMap_zipIdx_syms hs (n + 1), lower_syms_unit h, unitRefs_syms]
 
-/-- **The linked lowered units have the C units' symbols, in order.** -/
+/-- **The linked lowered units have the C units' static objects, in
+order** (`C.Linked.statics`): their symbols, then their literals'. -/
 theorem lower_syms {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
     (h : ps.mapM (lowerAt fl) = .ok us) :
-    Lc.syms us = (⟨T, ps, pf⟩ : C.Linked).syms := by
-  unfold Lc.syms C.Linked.syms
-  congr 1
-  exact flatMap_zipIdx_syms (forall₂_of_mapM h) 0
+    Lc.syms us = (⟨T, ps, pf⟩ : C.Linked).statics := by
+  have hall := lowerAt_all_strings h
+  unfold Lc.syms C.Linked.statics C.Linked.syms
+  rw [flatMap_zipIdx_syms (forall₂_of_mapM h) 0, flatMap_zipIdx_strs (forall₂_of_mapM h) 0,
+    strs_eq_strSyms, dedup_append_fresh (strs_nodup 0 hall).1]
+  intro x hx
+  obtain ⟨⟨P, n⟩, hn, hx⟩ := List.mem_flatMap.1 hx
+  have hP := List.mk_mem_zipIdx_iff_getElem?.1 hn
+  exact strSyms_fresh hP (hall P (List.mem_of_getElem? hP)) hx
+
+/-- The static objects' list begins with the symbols. -/
+theorem statics_getElem?_syms {L : C.Linked} {b : Nat} {s : C.Sym} (h : L.syms[b]? = some s) :
+    L.statics[b]? = some s := by
+  unfold C.Linked.statics; rw [List.getElem?_append_left (List.getElem?_eq_some_iff.1 h).1]; exact h
+
+/-- A string literal of the linked units is a unit's. -/
+theorem strs_mem {L : C.Linked} {x : Nat × StringData} (hx : x ∈ L.strs) :
+    ∃ P, L.units[x.1]? = some P ∧ x.2 ∈ P.strings.toList := by
+  unfold C.Linked.strs at hx
+  obtain ⟨⟨P, u⟩, hm, hx⟩ := List.mem_flatMap.1 hx
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hx
+  exact ⟨P, List.mk_mem_zipIdx_iff_getElem?.1 hm, hd⟩
+
+/-- A static object past the symbols is a string literal. -/
+theorem statics_lit {L : C.Linked} {b : Nat} (hb : L.syms[b]? = none) :
+    L.statics[b]? = (L.strs[b - L.syms.length]?).map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+  unfold C.Linked.statics
+  rw [List.getElem?_append_right (List.getElem?_eq_none_iff.1 hb), List.getElem?_map]
 
 /-! ### Resolution -/
+
+/-- A static object other than a literal has the block of its symbol. -/
+theorem statics_block {L : C.Linked} {x : C.Sym}
+    (hx : x ∉ L.strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) :
+    (if x ∈ L.statics then some (L.statics.idxOf x) else none) =
+      (if x ∈ L.syms then some (L.syms.idxOf x) else none) := by
+  unfold C.Linked.statics
+  by_cases h : x ∈ L.syms
+  · simp [h, List.idxOf_append]
+  · simp [h, hx]
+
+/-- A symbol a unit declares is no literal's (`strOk`). -/
+theorem symOf_not_strs {T : Target} {pf : Nat → C.Profile} {ps : List Program}
+    (hall : ∀ p ∈ ps, Frontend.Slice.stringsOk p = true) {u : Nat} {P : Program} (hP : ps[u]? = some P)
+    {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
+    C.symOf u s l ∉ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+  rw [strs_eq_strSyms]
+  intro hm
+  obtain ⟨⟨P', n⟩, hn, hm⟩ := List.mem_flatMap.1 hm
+  obtain ⟨d, hd, e⟩ := List.mem_map.1 hm
+  have hP' := List.mk_mem_zipIdx_iff_getElem?.1 hn
+  unfold C.symOf at e
+  split at e
+  · cases e
+  · obtain ⟨rfl, rfl⟩ : n = u ∧ d.symbol = s := by simpa using e
+    rw [hP] at hP'; cases hP'
+    obtain ⟨i, hi⟩ := List.getElem?_of_mem hd
+    have hk := strOk_of (hall P (List.mem_of_getElem? hP)) hi
+    simp only [Frontend.Slice.strOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at hk
+    rw [hk.1.1.1.1] at hl; cases hl
 
 /-- A reference the lowering makes to the global `s` of unit `u`, declared
 there with linkage `l`, resolves to the block the C semantics gives `s`
@@ -234,7 +525,39 @@ theorem resolve_refOfAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : 
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
     Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s := by
   unfold Lc.resolve C.Linked.resolve C.Linked.blockOf
-  simp only [hP, hl, Option.bind_some, symOfRef_refOf, lower_syms (T := T) (pf := pf) h]
+  simp only [hP, hl, symOfRef_refOf, lower_syms (T := T) (pf := pf) h]
+  exact statics_block (symOf_not_strs (lowerAt_all_strings h) hP hl)
+
+/-- A string literal of unit `u`, whose symbol it does not declare,
+resolves to the literal's block (`C.Linked.strBlock`). -/
+theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
+    (h : ps.mapM (lowerAt fl) = .ok us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} (hs : P.strings.any (·.symbol == s) = true) :
+    Lc.resolve us u ⟨s, true⟩ = (⟨T, ps, pf⟩ : C.Linked).strBlock u s := by
+  have hall := lowerAt_all_strings h
+  obtain ⟨d, hd, hds⟩ := List.any_eq_true.1 (Array.any_toList ▸ hs)
+  rw [beq_iff_eq] at hds; subst hds
+  have hB : (⟨some u, d.symbol⟩ : C.Sym) ∈ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+    rw [strs_eq_strSyms]
+    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
+  have hA : (⟨some u, d.symbol⟩ : C.Sym) ∉ (⟨T, ps, pf⟩ : C.Linked).syms := by
+    intro hm
+    rcases mem_foldl_dedup _ [] hm with hm | hm
+    · cases hm
+    · exact strSyms_fresh hP (hall P (List.mem_of_getElem? hP)) (List.mem_map.2 ⟨d, hd, rfl⟩) hm
+  unfold Lc.resolve C.Linked.strBlock
+  simp only [Lc.symOfRef, ite_true, lower_syms (T := T) (pf := pf) h]
+  unfold C.Linked.statics
+  rw [if_pos (List.mem_append_right _ hB), List.idxOf_append, if_neg hA]
+  obtain ⟨⟨u', d'⟩, hm, e⟩ := List.mem_map.1 hB
+  have hex : ∃ x, x ∈ (⟨T, ps, pf⟩ : C.Linked).strs ∧ (x.1 == u && x.2.symbol == d.symbol) = true :=
+    ⟨(u', d'), hm, by simp only [C.Sym.mk.injEq, Option.some.injEq] at e; simp [e.1, e.2]⟩
+  rw [List.findIdx?_eq_some_of_exists hex, Option.map_some, List.idxOf, List.findIdx_map, Nat.add_comm]
+  congr 1
+  refine congrArg (fun q => _ + List.findIdx q _) ?_
+  funext x
+  simp only [Function.comp_def, beq_iff_eq, C.Sym.mk.injEq, Option.some.injEq, Bool.and_eq_true]
+  cases hx : x.1 == u <;> cases hy : x.2.symbol == d.symbol <;> simp_all
 
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
@@ -458,7 +781,8 @@ theorem funDefIn_of_funcInAt {fl : Bool} {ps : List Program} [Profiles ps] {us :
 theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lower.unit T P fl = .ok U) :
     U.decls = P.functions.toList.filterMap fun f =>
       if f.body.isNone && (C.usedSyms P).contains f.symbol then
-        (Lower.sigOf? T f.type fl).map fun sig => ({ name := Lower.refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+        (Lower.sigOf? T f.type fl).map fun sig =>
+          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
       else none := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
@@ -475,7 +799,7 @@ declarations, which `Typed` asks to be prototyped. -/
 theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig := by
+        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = x.2.type.variadic := by
   intro ds hds d hd hn
   obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
@@ -496,7 +820,7 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
       have hp := ht.funcs f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using (by simpa using hp : _ ∧ _).1, hsig⟩
+      refine ⟨(i, f), ?_, by simpa using hp, hsig, rfl⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']
@@ -517,7 +841,7 @@ theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit}
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig :=
+        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig ∧ d.variadic = x.2.type.variadic :=
   decls_protoAt (fl := false) h sym
 
 end VerifiedCC.Proof.Lower

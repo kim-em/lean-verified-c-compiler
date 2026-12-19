@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lean FRO, LLC.
 # Released under the Apache License 2.0; see LICENSE and NOTICE.
 #
-# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--out FILE]:
+# codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]:
 # code size and compile time of lean-cc on the test corpus
 # (docs/BENCHMARKS.md, *Code size and compile time on the test corpus*;
 # docs/design/SSA.md, *The baseline*). Build the compiler first with
@@ -16,7 +16,9 @@
 # systems generate), plus the difftest generator's programs at seeds 1..N
 # (default 50, at most 100000; 0 for none) with the default features and
 # with `+loops,+switch,+goto`, by DIR's own generator
-# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -c` N
+# (DIR/tests/difftest/gen_slice.py). Each file is compiled with `lean-cc -<level> -c` (`<level>` the `--level`, default `O0`;
+# the level requested: a `--cc` wrapper must compile at the level it is
+# given, adding or overriding no `-O` option, which is not checked) N
 # times (default 3, from 1 to 1000). Code size is the object's `.text`
 # size (all sections named `.text`, summed). Compile time is the median over the repetitions (the mean of the
 # two middle readings, rounded down, for an even count) of the
@@ -48,7 +50,9 @@
 # refuses, a time report
 # without a valid positive integer `compileUnit:` reading, or
 # repetitions that disagree on the outcome or on the size).
-# A last row `TOTAL` sums the `ok` rows. Rejected files stay in the
+# A last row `TOTAL` sums the `ok` rows; its status column is the
+# level requested (`--level`, which every compile is given), so that a saved table
+# names it. Rejected files stay in the
 # table, so that a later PR that accepts more is visible. If any file
 # failed, the script prints its diagnostics and exits 1 after writing the
 # table, so a failure cannot pass for a rejection. Without `--out` the
@@ -86,10 +90,11 @@ reps=3
 seeds=50
 timeout=600
 out=
-usage() { echo "usage: $0 [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--out FILE]" >&2; exit 2; }
+level=O0
+usage() { echo "usage: $0 [--reps N] [--seeds N] [--timeout SECS] [--cc PATH] [--corpus DIR] [--level L] [--out FILE]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    --reps|--seeds|--timeout|--cc|--corpus|--out) [ $# -ge 2 ] || usage ;;
+    --reps|--seeds|--timeout|--cc|--corpus|--level|--out) [ $# -ge 2 ] || usage ;;
   esac
   case "$1" in
     --reps) reps=$2; shift 2 ;;
@@ -98,6 +103,7 @@ while [ $# -gt 0 ]; do
     --cc) cc=$2; shift 2 ;;
     --corpus) corpus=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
+    --level) level=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -109,6 +115,9 @@ case "$seeds" in ''|*[!0-9]*|???????*) echo "--seeds: not a number from 0 to 100
 case "$timeout" in ''|*[!0-9]*|??????*) echo "--timeout: not a number of seconds from 1 to 86400: $timeout" >&2; exit 2 ;; esac
 [ "$((10#$timeout))" -ge 1 ] && [ "$((10#$timeout))" -le 86400 ] || { echo "--timeout: not a number of seconds from 1 to 86400: $timeout" >&2; exit 2; }
 reps=$((10#$reps)); seeds=$((10#$seeds)); timeout=$((10#$timeout))
+# The optimisation level of every compile (docs/design/OPT.md, section
+# 4.1): the driver's default, O0, unless given.
+case "$level" in O0|O1|O2|O3|Os|Og) ;; *) echo "--level: not one of O0, O1, O2, O3, Os, Og: $level" >&2; exit 2 ;; esac
 case "$cc" in /*) ;; *) cc="$PWD/$cc" ;; esac
 [ -x "$cc" ] || { echo "$cc: not built; run lake build lean-cc" >&2; exit 1; }
 command -v ld > /dev/null || { echo "ld: not found (each object is checked with ld -r)" >&2; exit 2; }
@@ -319,7 +328,7 @@ diagline=':[0-9]+:[0-9]+: ((warning|error|fatal error): .*[[][^]]+[]]|note: .*)$
 # message ends: the source path comes first and is the source's to
 # choose, so a path containing rejection wording cannot make another
 # failure a rejection.
-rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|; the frontend folded it, so it is outside the verified subset( \(checked in system headers too\))?|\); outside the verified subset|\(as of sizeof\), which is discarded|no typedef name of _Bool\))$'
+rejected='^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|: violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows| \[driver\.(overflow|overflow-check|folded-rem|bool-init|visibility|hidden-library|hidden-sysdef)\])$'
 fail() { status=failed; echo "== $f: $1" >> "$work/failures"; }
 while IFS= read -r f; do
   case "$f" in
@@ -346,7 +355,7 @@ while IFS= read -r f; do
     # deadline counts from the runner's start, a few tens of milliseconds
     # before the compiler's; the wall time is the compiler's alone.
     timeout --kill-after=10 "$timeout" \
-      python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -c "$src" -o "$obj" --time-report="$rep" \
+      python3 -I "$work/run.py" "$(dirname "$src")" "$work/err" "$cc" -"$level" -c "$src" -o "$obj" --time-report="$rep" \
       > "$work/ns" || rc=$?
     D="$diagline" awk '/^((INTERNAL )?PANIC at |uncaught exception)/ && $0 !~ ENVIRON["D"] && n < 5 { print; n++ }' \
       "$work/err" > "$work/panics"
@@ -429,7 +438,7 @@ done < "$list"
 {
   printf 'file\tstatus\ttext_bytes\tcompileUnit_ns\twall_ns\n'
   sort "$rows"
-  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t-\t%.0f\t%.0f\t%.0f\n", n, t, c, w}' "$rows"
+  awk -F'\t' '$2 == "ok" {n++; t += $3; c += $4; w += $5} END {printf "TOTAL(%d ok)\t%s\t%.0f\t%.0f\t%.0f\n", n, lvl, t, c, w}' lvl="$level" "$rows"
 } > "$work/table"
 if [ -n "$out" ]; then cat "$work/table" > "$out"; else cat "$work/table"; fi
 if [ -s "$work/failures" ]; then

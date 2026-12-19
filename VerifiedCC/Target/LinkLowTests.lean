@@ -74,11 +74,11 @@ def dataS : RawSection :=
 def bssS : RawSection := { name := ".bss", addr := 0x404000, size := 16, write := true, nobits := true }
 
 def syms : List RawSym := [
-  { name := "main", value := 0x401000, size := 13, func := true },
-  { name := "helper", value := 0x401010, size := 8, func := true },
-  { name := envRetL, value := 0x401018, size := 0, func := true },
-  { name := "counter", value := 0x403000, size := 8, func := false },
-  { name := "buf", value := 0x404000, size := 16, func := false }]
+  { name := "main", value := 0x401000, size := 13, func := true, obj := false },
+  { name := "helper", value := 0x401010, size := 8, func := true, obj := false },
+  { name := envRetL, value := 0x401018, size := 0, func := true, obj := false },
+  { name := "counter", value := 0x403000, size := 8, func := false, obj := true },
+  { name := "buf", value := 0x404000, size := 16, func := false, obj := true }]
 
 def image : RawImage := { sections := [textS, rodataS, dataS, bssS], symbols := syms }
 
@@ -178,7 +178,7 @@ theorem fixture_initMem : InitMem fixtureL (byte ldState.data.dmem) :=
     show byte ldMem a = some v
     rw [byte_ldMem, ite_t' hin, ← dataByte_eq a hin, hv]
 
-abbrev ldI : Image := fixtureL.toImage ldSt
+abbrev ldI : Image := fixtureL.toImageAs .exe ldSt
 
 theorem ld_addr (l : Label) : ldI.addr l = fixtureL.addr l := fixtureL.addr_eq l
 
@@ -195,7 +195,7 @@ theorem ld_ext_some {g : Label} {n : Nat} (h : ldI.extArity g = some n) : g = "h
     rw [this] at h; cases h
 
 theorem ld_exp {f : Label} (h : ldI.exported f) : f = "main" := by
-  have h : f ∈ fixtureL.exported := h
+  have h : f ∈ fixtureL.exported := h.2
   rw [fixture_boundary.2] at h
   simpa using h
 

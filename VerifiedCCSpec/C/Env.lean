@@ -180,8 +180,11 @@ inductive Event where
   /-- **An access the compiled code must not make** (decision 50,
   docs/design/ABI-MATCH.md, section 4): the source side of a target
   access matched by no source event that touches a static volatile
-  object (`Abi.AccsMatch.forbidden`). No C step makes this event, so no
-  execution of the source has it in its trace: it only lets a target
+  range (`Abi.AccsMatch.forbidden`). No C step on a trace from startup
+  makes this event (`openLTS_abiEvents`; for one step, from a state
+  whose pending events are the units', `State.EmitsOK`,
+  `Step.abiEvents`), so no execution of the source from its initial
+  states has it in its trace: it only lets a target
   event with such an access chop into a block of source events that ends
   there, keeping the prefix of matched accesses before it. -/
   | forbidden
@@ -292,15 +295,211 @@ def envView (m : Mem) : Mem := { m with extDefs := fun _ => none }
 
 end Mem
 
+/-! ### The shared view: memory as the contracts see it
+
+The external contracts (`Contract.pre`, `Contract.allowed`) and the
+top-level caller's contract (`EnvSpec.topLevel`) see memory through a
+projection onto the live blocks shared with the environment
+(`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
+docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
+which erases only `extDefs` and still shows every private block. The
+projection:
+
+* shows no private block: a block the units have not shared, or a dead
+  one, is not in it, and neither are its bytes;
+* is keyed by address and has no block identifiers, so renaming blocks
+  does not change it (identifiers count allocations). Removing a private
+  allocation leaves it unchanged only where the shared bytes keep their
+  values and definedness: a shared byte that is a fragment of a pointer
+  to a private object with a revealed address has a value (`intByte`),
+  which removing that object would mask;
+* masks each byte that has no integer value in the source (`intByte`):
+  an indeterminate byte, or a fragment of a pointer whose pointee has no
+  revealed address (capturing the view is not a read: it reveals
+  nothing, unlike the environment's `EnvOp.read`, `Mem.ReadOK`);
+* keeps the type information of the shared `va_list` areas
+  (`Mem.vaSlots`, `Mem.vaLive`), by address, which a `vprintf` contract
+  needs to know the remaining arguments' types.
+
+A precondition's arguments are given in the same form (`ArgView`): a
+pointer is its address together with the shared blocks its provenance
+may designate, so the precondition keeps provenance (a pointer one past
+one object is not the start of the next one at the same address)
+without block identifiers. -/
+
+/-- What a live shared block is: an object, writable or not, owned by the
+units, by the environment's static storage, or by its allocations
+(`Owner`); or a function designator. -/
+inductive ShKind where
+  | object (writable : Bool) (owner : Owner)
+  | function
+  deriving DecidableEq, Repr
+
+/-- A live block shared with the environment, as a contract sees it: its
+address, size and kind. -/
+structure ShBlock where
+  base : Nat
+  size : Nat
+  kind : ShKind
+  deriving DecidableEq, Repr
+
+/-- A pointer as a contract sees it: its address, and the live shared
+blocks its provenance may designate. The address is there for a pointer
+with empty provenance (an integer converted to a pointer, the null
+pointer among them) and for one into a live shared block; it is none for
+a pointer into a dead or unshared block, so a pointer fragment in an
+argument's bytes (in a structure's padding, which the call need not pass,
+`PadStore`) does not disclose where a private object is. A pointer
+argument's own block, and a fragment's that the call exposes, are shared
+by the time `pre` sees them (`ExposeClosure`). There is no block for a pointer with empty
+provenance (the null pointer among them) or one into a dead or unshared
+block; one for a pointer into a block; two for an unresolved TS 6010
+pointer whose two candidates are both live and shared (`Ptr.amb`, which
+`Mem.norm` resolves where only one is alive), first the block it is one
+past the end of, then the block it is the start of. -/
+structure PtrView where
+  addr : Option Nat
+  blocks : List ShBlock
+  deriving DecidableEq, Repr
+
+/-- A byte of a value as a contract sees it (`AByte`, with each pointer
+fragment's pointer as a `PtrView`). -/
+inductive ByteView where
+  | undef
+  | int (v : BitVec 8)
+  | frag (p : PtrView) (i : Nat)
+  deriving DecidableEq, Repr
+
+/-- A value as a contract sees it: `Val`, with each pointer, also each
+fragment in the bytes of a partly indeterminate value or of a structure
+or union, presented without block identifiers (`PtrView`). -/
+inductive ArgView where
+  | undef
+  | int (v : Int)
+  | ptr (p : PtrView)
+  | mixed (bytes : List ByteView)
+  | void
+  | f32 (b : BitVec 32)
+  | f64 (b : BitVec 64)
+  | c32 (re im : BitVec 32)
+  | c64 (re im : BitVec 64)
+  | agg (bytes : List ByteView)
+  deriving DecidableEq, Repr
+
+/-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
+by address: the slot holds an argument that the call from unit `unit`
+passed with the promoted type `ty`, and it is the next argument when the
+`va_list`'s `gp_offset` is `gp` and its `overflow_arg_area` is the
+address `overflow`: none unless that area is in a live shared block with
+a revealed address, so a private overflow area's placement is not in
+the view. -/
+structure VaSlotView where
+  unit : Nat
+  ty : LeanCFrontend.Ast.CType
+  gp : Nat
+  overflow : Option Nat
+
+/-- **The shared view** (`Mem.sharedView`): the memory the environment
+shares with the units, by address. -/
+structure SharedView where
+  /-- The live shared blocks. -/
+  blocks : ShBlock → Prop
+  /-- `byte a v`: the address `a` is in a live shared object whose byte
+  there has the integer value `v`. A masked byte (indeterminate, or a
+  fragment of a pointer with no revealed address) has no value. -/
+  byte : Nat → BitVec 8 → Prop
+  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
+  live shared object, is `s` (`Mem.vaSlots`). -/
+  vaSlot : Nat → VaSlotView → Prop
+  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
+  (`vaListSize`) inside a live shared object, was initialised by
+  `va_start` or `va_copy` and not ended by `va_end` since
+  (`Mem.vaLive`). -/
+  vaLive : Nat → Prop
+
+/-- What the block is, as a contract sees it (`ShKind`). -/
+def Block.shKind (blk : Block) : ShKind :=
+  match blk.kind with
+  | .object w => .object w blk.owner
+  | .function _ _ => .function
+
+namespace Mem
+
+/-- The block `b` as a contract sees it, if it is live, shared and
+revealed. -/
+def shBlock? (m : Mem) (b : BlockId) : Option ShBlock :=
+  match m.blocks b with
+  | some blk =>
+    if blk.alive && blk.shared then
+      blk.addr.map fun a => ⟨a, blk.size, blk.shKind⟩
+    else none
+  | none => none
+
+/-- A pointer as a contract sees it (`PtrView`), after `Mem.norm`: its
+address only through a live shared block (`shBlock?`), or with no
+provenance. -/
+def ptrView (m : Mem) (p : Ptr) : PtrView :=
+  { addr := match m.norm p with
+      | .blk b o => (m.shBlock? b).map (·.base + o)
+      | .amb _ b₂ _ => (m.shBlock? b₂).map (·.base)
+      | .addr a => some a.toNat,
+    blocks := match m.norm p with
+      | .blk b _ => (m.shBlock? b).toList
+      | .amb b₁ b₂ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
+      | .addr _ => [] }
+
+/-- A byte as a contract sees it (`ByteView`). -/
+def byteView (m : Mem) : AByte → ByteView
+  | .undef => .undef
+  | .int v => .int v
+  | .frag p i => .frag (m.ptrView p) i
+
+/-- A value as a contract sees it (`ArgView`). -/
+def argView (m : Mem) : Val → ArgView
+  | .undef => .undef
+  | .int v => .int v
+  | .ptr p => .ptr (m.ptrView p)
+  | .mixed bs => .mixed (bs.map m.byteView)
+  | .void => .void
+  | .f32 b => .f32 b
+  | .f64 b => .f64 b
+  | .c32 re im => .c32 re im
+  | .c64 re im => .c64 re im
+  | .agg bs => .agg (bs.map m.byteView)
+
+/-- **The shared view of `m`** (`SharedView`): its live shared blocks
+and their bytes, masked where the source has no integer value, and the
+`va_list` records of those blocks, all by address. -/
+def sharedView (m : Mem) : SharedView where
+  blocks B := ∃ b, m.shBlock? b = some B
+  byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
+  vaSlot a s := ∃ b B off u t gp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
+    m.vaSlots b off = some (u, t, gp, bo, o) ∧ s = ⟨u, t, gp, (m.shBlock? bo).map (·.base + o)⟩ ∧
+    off < B.size ∧ B.kind ≠ .function
+  vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
+    off + 24 ≤ B.size ∧ B.kind ≠ .function
+
+/-- The shared view does not depend on `extDefs`. -/
+@[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    sharedView { m with extDefs := d } = sharedView m := rfl
+
+/-- Nor does a value's presentation. -/
+@[simp] theorem argView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
+    argView { m with extDefs := d } = argView m := by
+  funext v; cases v <;> rfl
+
+end Mem
+
 /-! ### External contracts
 
 A contract specifies one external function at the level of the units'
 source semantics. It has two parts:
 
 * `pre`, the units' obligation: a call whose arguments (with their
-  provenance) and memory, after the trace so far, violate it is undefined
-  behaviour of the units, also the call of `exit` that returning from
-  `main` is (`CStep.mainRetUB`)
+  provenance) and shared memory (`Mem.sharedView`, after the call has
+  shared its arguments' blocks), after the trace so far, violate it is
+  undefined behaviour of the units, also the call of `exit` that
+  returning from `main` is (`CStep.mainRetUB`)
   (the library clause that makes it undefined is cited where the contract
   is defined, for example C11 7.22.3.3p2 for `free`);
 * `allowed`, the environment's obligation: which response it may give,
@@ -317,7 +516,9 @@ source semantics. It has two parts:
   it is popped); each event goes to the innermost pending frame only,
   an external call or an `asm` block, so `hist` omits the events
   recorded while an external call or `asm` block nested in a callback
-  is pending, and is not in general a suffix of `log`). A
+  is pending, and is not in general a suffix of `log`), and the shared
+  view of memory (`Mem.sharedView`) just before the response, or, for a
+  callback (`callIn`), after the operations it carries (`ContractOK`). A
   response that is not allowed is a contract violation of the environment
   (`Beh.envBad`), not undefined behaviour.
 
@@ -385,16 +586,24 @@ structure Contract where
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
   units. Meaningful only with `type`. -/
   knr : Bool := false
-  /-- The units' precondition on a call (`pre std log args m`): given the
+  /-- The units' precondition on a call (`pre std log args V`): given the
   trace of the execution before the call (`log`, as for `allowed`: a
   second call of `exit`, from an `atexit` handler during the first, is
   undefined, C11 7.22.4.4p2, and `log` has the first), the arguments, as
-  unit values with their provenance, and the memory at the call as the
-  environment sees it (`Mem.envView`: without the definitions earlier
-  calls bound, which the program does not observe). -/
-  pre : Std → List Event → List Val → Mem → Prop := fun _ _ _ _ => True
-  /-- The environment's permitted responses: `allowed std log args hist e`. -/
-  allowed : Std → List Event → List AbiVal → List Event → Event → Prop := fun _ _ _ _ _ => True
+  unit values with their provenance presented by address (`Mem.argView`),
+  and the shared view of memory (`Mem.sharedView`), both taken after the
+  call has shared its arguments' blocks (`ToAbiList`, `ExposeClosure`),
+  so that a local buffer passed to `strlen` is in the view. The call is
+  undefined for each placement that exposure may choose at which `pre`
+  fails (`Step.callPreUB`), not only when every placement fails. -/
+  pre : Std → List Event → List ArgView → SharedView → Prop := fun _ _ _ _ => True
+  /-- The environment's permitted responses: `allowed std log args hist V e`,
+  where `V` is the shared view (`Mem.sharedView`) of the memory just
+  before the response `e` (the waiting state's: after the operations of
+  the call's earlier `envStep` responses), or, for a `callIn`, of the
+  memory after the operations the event carries, where its arguments
+  are decoded (`ContractOK`). -/
+  allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop := fun _ _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
   silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
@@ -485,7 +694,7 @@ structure EnvSpec where
   /-- **The top-level caller's contract** (PR 21's third review): which
   responses the environment may make while nothing is pending (no
   external call and no `asm` block: `ContractOK`'s case of the empty
-  stack; `topLevel log ev`, after the trace `log`): its calls into the units
+  stack; `topLevel log V ev`, after the trace `log`, with `V` the shared view): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a
@@ -494,9 +703,13 @@ structure EnvSpec where
   violations and which have no step: `EnvViolation`, `AsmViolation`):
   so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
-  top-level caller never passes `0` (`C.ContractOK`). Any response, by
+  top-level caller never passes `0` (`C.ContractOK`). It sees memory as
+  `Contract.allowed` does (`topLevel log V ev`, with `V` the shared
+  view, `Mem.sharedView`): for a `callIn`, after the operations the
+  event carries, so that it can require a valid object behind a pointer
+  argument; for `exit` and `abort`, before theirs. Any response, by
   default. -/
-  topLevel : List Event → Event → Prop := fun _ _ => True
+  topLevel : List Event → SharedView → Event → Prop := fun _ _ _ => True
 
 /-- The most general environment: no contract restricts it, and no
 address is set aside for the program. -/

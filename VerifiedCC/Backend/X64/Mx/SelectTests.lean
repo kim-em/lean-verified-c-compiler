@@ -43,8 +43,11 @@ function.
   every operator and every comparison, against tables written out in
   the tests); `cmp_const_left_wide` (a constant above 32 bits);
   `swap_two_literals` (only the right literal moved); `nested_swaps` (a swap tile under a swap tile: order,
-  scratch registers and the next index); `optU` (`#guard`s): the pipeline's `select` itself picks
-  the `lea`, the swapped `add` and the mirrored `setcc`;
+  scratch registers and the next index); `optU` (`#guard`s): the pipeline's selection at `-O1`
+  (`selectFor`, which is `select` at every nonzero level) picks the `lea`,
+  the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
+  baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
+  is empty (`rfl`) there and `Rules.opt` at every other level (proved);
 * `all_select_ok` (a `#guard`): a function using every instruction and every
   expression former selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
@@ -89,7 +92,7 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 `a` in slot 0. -/
 def incB : Cfg.Block :=
   { params := [],
-    body := [.op (.load (ti 0) (.slot 0) 4), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+    body := [.op (.load (ti 0) (.slot 0) 4 false), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
     term := .ret (some ⟨.cint, .temp (ti 1)⟩) }
 
 def incF : Cfg.Func :=
@@ -320,7 +323,7 @@ theorem ptrAdd_scales : (selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0
 theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).1 =
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
-theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
@@ -423,11 +426,11 @@ def cmpSwapOk (w : Bits) (s : Bool) (op : Cmp) : Bool :=
 theorem cmp_const_left_all : Rules.ints.all (fun p => Rules.Cmp.all.all (cmpSwapOk p.1 p.2)) = true := by
   decide +kernel
 
-/-- Through the pipeline's `select` (not `selectWith Rules.opt`): a
+/-- Through the pipeline's selection (`selectFor`, not `selectWith Rules.opt`): a
 function with a `ptrAdd` at scale 8, `5 + a` and `5 < a`. -/
 def optB : Cfg.Block :=
   { params := [],
-    body := [.op (.load (ti 0) (.slot 0) 4), .op (.load pt (.slot 1) 8), .op (.load ot (.slot 2) 8),
+    body := [.op (.load (ti 0) (.slot 0) 4 false), .op (.load pt (.slot 1) 8 false), .op (.load ot (.slot 2) 8 false),
       .op (.ptrAdd pq (.temp pt) (.temp ot) 8 none),
       .op (.set (ti 1) (.bin .add (.const 5) (.temp (ti 0)))),
       .op (.set (ti 2) (.cmp .lt (.const 5) (.temp (ti 1))))],
@@ -441,11 +444,39 @@ def optF : Cfg.Func :=
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
 
-def optCode : List Mx.Instr := (select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+/-- The options of a unit compiled at `lvl` (`Opts.optLevel`). -/
+def optsAt (lvl : Compile.OptLevel) : Compile.Opts :=
+  { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := lvl }
+
+/-- The code the pipeline's selection (`selectFor`) gives at `-O1`. -/
+def optCode : List Mx.Instr := (selectFor (optsAt .O1) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+
+/-- The code it gives at `-O0` (no optional rule, `rulesFor`). -/
+def optCode0 : List Mx.Instr := (selectFor (optsAt .O0) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)
+
+-- The rules themselves: none at `-O0`, `Rules.opt` at every other level.
+#guard (rulesFor (optsAt .O0)).isEmpty
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (rulesFor (optsAt l)).length == Rules.opt.length
+-- Exactly: the empty list at `-O0`, `Rules.opt` itself at every other
+-- level (rules hold functions, so by proof, not by `#guard`).
+example : rulesFor (optsAt .O0) = [] := rfl
+example (l : Compile.OptLevel) (h : l ≠ .O0) : rulesFor (optsAt l) = Rules.opt := by
+  simp [rulesFor, optsAt, h]
+-- At every nonzero level the pipeline's selection is `select`, with
+-- `Rules.opt`; at `-O0`, the baseline (`selectWith []`).
+#guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
+  toString (repr ((selectFor (optsAt l) optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body))) ==
+    toString (repr ((select optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
+#guard toString (repr optCode0) == toString (repr ((selectWith [] optU).funcs.flatMap fun f => f.blocks.flatMap (·.2.body)))
+-- `-O0` has no indexed `lea` (the baseline multiplies and adds).
+#guard !optCode0.any fun
+  | .lea _ { base := .reg _, index := some _, disp := _ } => true
+  | _ => false
 
 -- The fixture is in SSA form, as the pipeline's input to `select` is.
 #guard Cfg.Ssa.checkUnit optU
-#guard (select optU).check
+#guard (selectFor (optsAt .O1) optU).check
+#guard (selectFor (optsAt .O0) optU).check
 #guard optCode.any fun
   | .lea d { base := .reg b, index := some (i, .s8), disp := 0 } =>
     d == tempReg pq && d != tempReg pt && b == tempReg pt && i == tempReg ot
@@ -501,7 +532,7 @@ def allB : Cfg.Block :=
     body := [.alloc [1],
       .op (.set (ti 0) (.bin .add (.un .neg (.temp (ti 9))) (.bin .div (.const 7) (.bin .rem (.temp (ti 9)) (.const 2))))),
       .op (.set (ti 1) (.cmp .ge (.shift .shl (.temp (ti 0)) (.conv (w' := .b32) (s' := true) (.temp x8))) (.lnot (.un .not (.temp (ti 0)))))),
-      .op (.load (ti 2) (.slot 1) 4), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
+      .op (.load (ti 2) (.slot 1) 4 false), .op (.store (.sym { name := "g" }) (.temp (ti 2)) 4),
       .op (.store (.temp pt) (.const (w := .b8) (s := false) 3) 1),
       .op (.ptrAdd pt (.slot 1) (.const 1) 4 none), .op (.ptrCmp (ti 3) .eq (.temp pt) (.sym { name := "g" })),
       .op (.ptrDiff ot (.slot 1) (.temp pt) 4), .op (.ptrToInt (ti 4) (.temp pt)),
@@ -529,9 +560,9 @@ function's instructions write, in block order. -/
 def scratchDefs (f : Mx.Func) : List Nat :=
   f.blocks.flatMap fun lb => lb.2.body.flatMap fun i => (i.defs.map (·.id)).filter (· % 3 == 1)
 
--- With the pipeline's optional rules (`select`): `optU`'s swapped `add`
--- and mirrored `setcc` write two distinct scratch registers.
-#guard (select optU).funcs.all fun f => (scratchDefs f).Nodup && (scratchDefs f).length == 2
+-- With the pipeline's optional rules (`selectFor` at `-O1`): `optU`'s
+-- swapped `add` and mirrored `setcc` write two distinct scratch registers.
+#guard (selectFor (optsAt .O1) optU).funcs.all fun f => (scratchDefs f).Nodup && (scratchDefs f).length == 2
 
 /- Scratch registers are numbered per function (SSA.md 5.4, S3): each
 is written by one instruction of the function, across all its tiles and
@@ -552,7 +583,7 @@ def twoF : Cfg.Func :=
   { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
       (1, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
@@ -571,7 +602,7 @@ def callJumpF : Cfg.Func :=
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [],
-            body := [.op (.load (ti 0) (.slot 0) 4),
+            body := [.op (.load (ti 0) (.slot 0) 4 false),
               .op (.call none (.indirect (.sym { name := "g" })) { params := [.cint], ret := none } [⟨.cint, .const 1⟩]),
               .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .jump ⟨1, [⟨.cint, .const 2⟩]⟩ }),
@@ -591,7 +622,7 @@ def retF : Cfg.Func :=
   { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
       (1, { params := [], body := [], term := .ret (some ⟨.cint, .const 5⟩) }),
       (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
@@ -607,7 +638,7 @@ def branchF : Cfg.Func :=
   { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
     slots := [{ id := 0, size := 4, align := 4, volatile := [] }], params := [(0, .cint)], entry := 0,
     blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4)],
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 false)],
             term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
       (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
       (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
@@ -625,7 +656,7 @@ def copyF : Cfg.Func :=
     params := [(0, .ptr), (1, .ptr)], entry := 0,
     blocks := [
       (0, { params := [],
-            body := [.op (.load pt (.slot 0) 8), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8),
+            body := [.op (.load pt (.slot 0) 8 false), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 false),
               .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
               .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }

@@ -16,17 +16,17 @@ No other verified C compiler is run, read or shown (decision 47).
 
 | File | Does |
 |---|---|
-| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
+| `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
-| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `wc.input` is the word count's standard input |
+| `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
-| `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills and reaps the whole group (the leader, then the rest for up to 5 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
+| `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
-| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`) |
+| `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
 
@@ -80,9 +80,13 @@ These *host runtimes* are measured on the collection host (a GitHub
 runner, or a local machine), not under the benchmark protocol: they are
 indicative only, and the page labels them so. The index shows lean-cc
 `-O1`'s against gcc `-O1` and clang `-O1`, and each program page all
-levels. The inputs of two classics, `fib.c` and `hanoi.c` (`FIB_MAX`,
-`DISCS` in `programs.toml`), are sized for runs of about 0.2 s or more
-at gcc `-O1`; each of the two rejects a value outside its range with `_Static_assert`: the override is
+levels. Two classics, `fib` and `hanoi`, are also `bench/run.py`
+workloads (`docs/BENCHMARKS.md`; outside the targets' suite), so their
+rows name the workload (`bench`) and take its build, `FIB_MAX` and
+`DISCS` included, from `bench/run.py`, and are still run and checked as
+classics (`run`); their inputs are sized for runs of about 0.5 s at gcc
+`-O1` on the pinned machine, so they also get protocol runtimes and code
+sizes (*Runtime and code size*). Each of the two rejects a value outside its range with `_Static_assert`: the override is
 macro-replaced once (as a macro argument, C17 6.10.3.1), checked as a C
 constant expression in its own type (not with `#if`, whose signed and
 unsigned integers act as `intmax_t` and `uintmax_t`, C17 6.10.1p4), and
@@ -96,10 +100,12 @@ the language whatever a compiler's own default is (GCC 15 and later
 default to GNU C23); so does the host compiler that builds the
 `linux-lib` row's CRC table generator (`gen-crc32table.sh`).
 Options: `--gcc` (default `gcc`; CI uses Ubuntu's `gcc-11` package, a GCC
-11 reference for compile times, not the protocol's pinned GCC 11.5.0 build;
+11 reference for compile times, not the protocol's pinned baseline GCC 14.2.1;
 a compiler given by a path is resolved against the caller's directory),
 `--clang auto|none|PATH` (`auto`, the default, uses `clang` on `PATH` if
-any; without one the clang columns are empty and the page says so),
+any; without one the collection has no clang measurements, and the page says that clang was
+unavailable during collection; the benchmark ratios against clang come from the `--bench` files,
+`bench/results` on the published site, not from the collector),
 `--levels`, `--only a,b`.
 
 A unit is *refused* when lean-cc exits with status 1, the last line of
@@ -129,9 +135,10 @@ failure-shaped line before a line that begins `lean-cc: `
 its output is exactly that of a real panic between two of the driver's
 messages, and the tracker reads it as the failure, not as a refusal. A
 `lean-cc: ` line that ends like one of the located refusals (`(as of
-sizeof), which is discarded`, `no typedef name of _Bool)`) but has no
-located start is not a refusal of its own but the start of a name
-(`part (as of sizeof), which is discarded\nlean-cc: other.c`), and is
+sizeof), which is discarded [driver.folded-rem]`, `no typedef name of
+_Bool) [driver.bool-init]`) but has no located start is not a refusal of
+its own but the start of a name (`part (as of sizeof), which is discarded
+[driver.folded-rem]\nlean-cc: other.c`), and is
 read as an incomplete line. Nor is a rejection with no located start
 that does not name the unit as `lean-cc` was given it: the driver's
 summaries and file-only refusals all begin `lean-cc: UNIT: ` on one line,
@@ -175,17 +182,25 @@ diagnostics at `-O1` are listed on its page, under *Diagnostics*, the
 failures first and marked, so the display limit (50) never hides the
 cause; an error at another level shows its status only. An error is shown as
 such on the page, with its messages, and adds nothing to the refusal and
-unblocker tables. The driver's rejection lines that carry no code are
-recorded with a code the collector gives them: `driver.option` for a
-refused option (Quake's `-fcommon`), `driver.refusal` for any other (a
-folded `%`, an overflowing constant expression). A classic whose run times out is `timeout`, never `same`.
+unblocker tables. The driver's own refusals that say the unit is
+outside the verified subset end in their code (`[driver.overflow]`,
+`[driver.folded-rem]`, `[driver.visibility]` and the like:
+`Driver/Refusal.lean`, `DRIVER_REFUSAL_CODES` in collect.py), and a refused option
+(Quake's `-fcommon`) is recorded as `driver.option`. The driver's summary
+lines (`outside the slice (1 reason above)`, `rejected by
+lean-c-frontend`) follow the reasons they sum up and are not recorded.
+Any other `lean-cc: ` line is an other error; a unit that fails with one
+as its last line (a refusal without a code, such as a C99 unit's
+`<threads.h>`) makes its row an error (`driver.refusal`, the
+collector's code for a rejection line without one, is a fallback that
+none reaches). A classic whose run times out is `timeout`, never `same`.
 
 The refusal reasons are `lean-cc`'s diagnostics at `-O1` (lines
 `FILE:LINE:COL: error: MESSAGE [CODE]`, or without a location `error:
 MESSAGE [CODE]` and the frontend's `lean-cfront: error: MESSAGE [CODE]`),
-and the driver's uncoded refusals with the codes the collector gives
-them: `driver.option` for a refused option (Quake's `-fcommon`, *Packages*)
-and `driver.refusal` for its other rejections.
+and the driver's own coded refusals (`lean-cc: FILE[:LINE:COL]: MESSAGE
+[driver.CODE]`), and a refused option as `driver.option` (Quake's
+`-fcommon`, *Packages*).
 A diagnostic that recurs (a header's, in every unit that includes it) is
 listed once and counted once per distinct unit. Locations are shown
 relative to the program's `tests/MANIFEST` record (to its configured
@@ -193,7 +208,7 @@ source root within the record, so `glibc-libm/s_floor.c`), to this
 repository, or, for any file under the row's generation directory (a
 Lean row's emitted C, Linux's generated `crc32table.h`), as
 `generated/FILE`;
-system headers keep their path, and any other path, also inside a
+system paths (`/usr/include/`, `/usr/lib/gcc/`) keep their path, and any other path, also inside a
 message (quoted paths with spaces too, and a missing include's unquoted
 path with spaces or colons, up to its `: No such file or directory`), is reduced to its file name, so no host path is published. The
 driver's summary lines (`outside the slice (N reasons above)`, `rejected
@@ -365,6 +380,47 @@ builds are in a temporary directory that `collect.py` removes, and the
 Pages artefact is the generated site (the HTML, its stylesheets, the
 banner image and the licence texts of *Look*) and `results.json`.
 
+### Real programs
+
+Small third-party programs and libraries under permissive licences,
+recognisable code that lean-cc's current slice can be measured on. Each
+record is pinned to a git commit or a release tag, fetched by checksum,
+never vendored, and has its licence and evidence in `tests/MANIFEST`. The
+rows with a driver of ours (`scripts/tracker/packages/crypto/`,
+`scripts/tracker/packages/zlib-adler32/`, Apache-2.0, written from the
+libraries' headers, nothing copied) are linked and run. Each driver
+checks the library against the published test vectors of its algorithm
+(or, for ROT-13, an expectation computed independently), exits 1 on a
+mismatch, and prints its results with `putchar` alone, so
+that the driver is inside lean-cc's intake and does not hide the
+library's own result. The drivers assume ASCII character constants and
+the repository's x86-64 target (docs/PROFILE.md):
+
+| Rows | Record | Licence | Driver checks |
+|---|---|---|---|
+| `bcon-md5`, `bcon-sha1`, `bcon-sha256`, `bcon-md2` | `[b-con-crypto]` (Brad Conte's crypto-algorithms) | public domain | the empty message and "abc" (RFC 1321, FIPS 180-4, RFC 1319), and 1000 bytes fed one at a time against fed whole |
+| `bcon-arcfour`, `bcon-base64`, `bcon-rot13` | `[b-con-crypto]` | public domain | RC4's two common examples; RFC 4648's six nonempty "foobar" prefixes, encoded and decoded; ROT-13 twice over both alphabets |
+| `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
+| `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
+
+The other rows are compiled only: a backlog of real code that lean-cc
+does not take yet, each shown on the index with what blocks it. They are
+the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+(the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
+(SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
+`[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
+and `[branchless-utf8]` (header-only, each through a one-line unit of ours
+that includes the header) and `[sha-2]`. When an unblocker lands, re-survey
+the backlog: give each row that now compiles a driver (with its
+algorithm's test vectors), so that it is linked and run too. The
+candidates surveyed and left out: Sebastiano Vigna's xoshiro generators
+(prng.di.unimi.it publishes no pinned revision) and TheAlgorithms/C,
+whose files in the survey that lean-cc took were functions without a
+program.
+
+These records are fetched only by the tracker workflow and local collect
+runs, as the packages' are.
+
 A row may have a generation step (`gen` in `programs.toml`): a script of
 ours that `collect.py` runs once per collection, when it reaches that row
 and before compiling the row with any compiler, to write sources or
@@ -401,8 +457,8 @@ step would stop the page from publishing. The rows keep their order. A reason is
 code with its message, or, for a unit refused without a code, the
 synthetic `refused without a diagnostic code` (under `unclassified`;
 it has no diagnostic, so its count is 0 and the programs it lists are
-what it records); with quoted identifiers masked (`function '…' is
-variadic`), so the same refusal in different functions is one row; two
+what it records); with quoted identifiers masked (`the function '…'
+has a variadic definition`), so the same refusal in different functions is one row; two
 messages that mask alike but go to different unblockers (`__builtin_floor`
 and `__builtin_floorl` in the frontend's `unsupported.builtin` of earlier
 pins, where the second goes to `frontend`) are separate rows.
@@ -456,7 +512,7 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   its region in the second elaboration and reaches the slice), passes the
   first elaboration. The driver's overflow pass, which elaborates again with no system
   headers (`Driver/Overflow.lean`), refuses it before the intake: a
-  `driver.refusal` under `driver`, quoting `[init.flexible-member]` when
+  `driver.overflow-check` under `driver`, quoting `[init.flexible-member]` when
   that is the second pass's first new error and it finds no overflow.
 - `return-void-expr`: where GNU extensions are allowed (a GNU dialect, an
   `__extension__` region, a system header), the frontend elaborates
@@ -472,9 +528,22 @@ ledger decision 76): `computed-goto` (`unsupported.computed-goto`,
   headers (`Driver/Overflow.lean`), so a system header's GNU void return
   can be refused there before the intake. The driver's refusal quotes
   `[stmt.return-value]` inside its own message, which the tracker records
-  as `driver.refusal`, under `driver`. A user source's `return g();`
+  as `driver.overflow-check`, under `driver`. A user source's `return g();`
   under `-std=c17` gets the frontend's own `stmt.return-value`, under
   `return-void-expr`.
+
+Since lean-c-frontend `92db4912` (lean-c-frontend#283), `computed-goto` is
+no longer blocked by the frontend either: GNU labels as values elaborate
+where GNU extensions are enabled (not under `-std=c17`, which gives
+`parse.gnu-extension`), and where they survive elaboration (not as the operand of an ordinary
+`sizeof`) and the intake's walk reaches them, it refuses a label's address (`slice.label-address`, for the
+node, for an object whose initialiser takes one and for a label address
+in a flattened initialiser) and a computed `goto` (`slice.computed-goto`),
+both going to `computed-goto`, until lvcc's semantics has them (#565).
+The frontend's `unsupported.label-address` (a label in a statement
+expression, other operations on one in a static initialiser) and
+`unsupported.computed-goto` (a computed `goto` in a function with a
+variably modified declaration or type name) still go there too.
 
 The unblocker definitions and the classification rules stay configured.
 The page shows an unblocker's row only while a collected program has that
@@ -483,52 +552,81 @@ blocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A known double count: a variadic definition also gets `slice.function`'s "is variadic", the message a variadic call gets too, so it counts under `varargs-calls` as well and is neither unblocker's only blocker, until the intake tells the two apart (#335).
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than six arguments is `slice.call`, under `varargs-calls` (the slice passes every argument in a register); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic") is not reclassified correctly, and is to be collected again.
+A diagnostic whose quoted type names more than one restricted feature
+(`pointer to volatile __int128`, `aligned(16) float`, `array of array of
+an enumerated type`) counts under each of their unblockers: a rule marked
+`also` adds its unblocker beside the first match, so neither is the
+program's only blocker. These rules (field `type`) read only the types
+the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
+`slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
+text they also quote. A refusal that names its own cause (an alignment, a
+size, provenance, a volatile string destination; field `alone`) counts
+under its first match only. `long double _Complex` is
+`unsupported` alone, like `long double`; `complex` is `float _Complex`
+and `double _Complex`.
 A unit the frontend refuses shows only the frontend's reasons: lean-cc's
 own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
 
-The *only-blocker demos* among the classics give the unblockers expected
-to land soon such a program: small programs of our own, each written to
-be refused for one unblocker alone (its `witness` in `programs.toml`,
-an unblocker id other than `unclassified`;
-its leading comment names it too), so
-that its landing can turn a row green whatever order the others land in
-(whether it then compiles is to be seen, as above). A `printf` call with
-a string literal is both `varargs-calls` and `strings`, so each demo
-avoids the others' constructs: `collatz.c` (`varargs-calls`) builds its
-`printf` formats as brace-initialised `char` arrays, not string literals;
-`fizzbuzz.c` (`strings`) prints its words with `fputs`, which is not
-variadic; `roman.c` (`string-init`) uses a string literal only to
-initialise an array; `listsort.c` (`void-ptr`) converts to and from
-`void *` only at `malloc` and `free`; `mandel.c` (`floats`) and `ticks.c` (`volatile`) print with
-`putchar`; `vfilter.c` (`abi-domain`) defines a function with a
-`va_list` parameter, whose pointer value it only discards, with no
-`<stdarg.h>` macro and no variadic definition (so not `varargs-defs`),
-and prints with `putchar`. A demo is *on target* when lean-cc `-O1` (the level the
-index's verdicts are for) compiles it, whatever its diagnostics, or
-refuses it for its witness alone with none of its diagnostics dropped
-(`MAX_DIAGS`). It is *off target* otherwise: refused for anything but its
-witness, refused with diagnostics capped, or neither refused nor compiled
-(an error, a failed link, inputs not found, or no lean-cc `-O1` result
-collected). A demo row that is malformed (its witness an unknown unblocker id or `unclassified`,
-its `results` or their `lean-cc` entry present but not an object, or a
-lean-cc `-O1` record present but not an object with one of the
-collector's verdicts) is neither: `generate.py` reports a data error and exits 1,
-writing no page. Only the demos in the results file are checked (a
-collection with `--only` leaves the others out). The index names
-every demo there off target, with what is observed, and `generate.py
---check-witnesses` exits 3 for one as for a flagged unblocker (one
-summary line for each of the two, with its count, when there are any).
-`tests/tracker_test.py`, which does not run lean-cc,
-checks the demos' rows, that they run to their expected outputs, and that
-their own spelling keeps to these conventions: a textual check of the
-demo's code without its headers (what a header declares or a macro from
-one expands to is not seen: `open` is variadic, and a `char *` argument
-of `fwrite` is converted to its `const void *` parameter), so the guard
-against variadic calls covers the `printf` and `scanf` families only.
-When lean-cc refuses a demo, the off-target check above is what checks
-that its witness is the only blocker observed.
+The *only-blocker demos* among the classics give every unblocker without
+a `no_demo` (all but `unclassified`, below) at least one such program: small programs of our own (Apache-2.0), each written to be
+refused for one unblocker alone (its `witness` in `programs.toml`, an
+unblocker id other than `unclassified`; its leading comment names it
+too), so that a change that removes its refusal can turn a row green whatever
+order the others land in (whether it then compiles is to be seen, as
+above; `common` is a deliberate refusal, so its demo stays refused). Each is an
+ordinary program that does one thing with the one construct its
+unblocker covers, and avoids the others' constructs: a `printf` call
+is `varargs-calls` only past its limits, and a static table of string
+literals (`static const char *const w[] = {"hi"};`) is `strings`, so the
+demos print with, for example, `putchar`, `puts`, `fputs`, or `printf`
+with a literal format. A demo that needs a compiler
+option for its construct (`-fvisibility=protected` for `pic`,
+`-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
+`hardening-debug`, `-fcommon` for `common`, `-std=c17` for
+`return-void-expr`) sets it in its row's `defs`. `trace.c`
+(`varargs-defs`) is a library unit, compiled with `-c` and neither linked
+nor run: a variadic definition that reads its arguments needs a
+`va_list` object, which lean-cc refuses for another reason, so it
+defines a variadic function that ignores them. The test's strict syntax check
+(`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
+GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
+`fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
+`floorprobe.c` pass it but still rely on GCC builtins. `packet.c`
+(`flexible-init`) is refused by lean-c-frontend, its first refusing
+stage; the structure type with a flexible array member that it needs
+would be refused by the intake under `aggregates` too, hidden behind the
+frontend's refusal (as above). An unblocker with no possible demo says
+why in its `no_demo` (in `unblockers.toml`): only `unclassified`.
+
+A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
+are for) compiles it, whatever its diagnostics, or refuses it for its
+witness alone with none of its diagnostics dropped (`MAX_DIAGS`). It is
+*off target* otherwise: refused for anything but its witness, refused
+with diagnostics capped, or neither refused nor compiled (an error, a
+failed link, inputs not found, or no lean-cc `-O1` result collected). A
+demo row that is malformed (its witness an unknown unblocker id or
+`unclassified` or one marked `no_demo`, its `results` or their `lean-cc`
+entry present but not an object, or a lean-cc `-O1` record present but not an object with one of
+the collector's verdicts) is neither: `generate.py` reports a data error
+and exits 1, writing no page. Only the demos in the results file are
+checked (a collection with `--only` leaves the others out). The index
+names every demo there off target, with what is observed, and
+`generate.py --check-witnesses` exits 3 for one as for a flagged
+unblocker (one summary line for each of the two, with its count, when
+there are any).
+
+`tests/tracker_test.py` checks that every unblocker has a demo or a
+`no_demo`, the demos' rows, and that each demo builds with gcc and that
+each linked one runs to its expected output (`NAME.expected`, or a reference computed in the
+test). It then runs `collect.py` over all the demos with a built lean-cc
+(`VCC_TRACKER_LEAN_CC`, or `.lake/build/bin/lean-cc`; the test fails if
+there is none) and checks that each is refused at `-O1` for its witness
+alone, that every unblocker without a `no_demo` is the only blocker of
+some program, and that `generate.py --check-witnesses` exits 0 on that
+collection. So an unblocker left with no only-blocker program fails the
+tests, not just the page's annotation.
 
 ## Deployment and security
 
@@ -536,60 +634,107 @@ that its witness is the only blocker observed.
 `main` (`workflow_run`, which fires for failed and cancelled runs too: its
 `current` job then skips the build, so such a tracker run builds and
 deploys nothing) and on demand (`workflow_dispatch`, on `main`). It has
-no schedule (ledger decision 74): the run that a failed or cancelled CI
-run triggers builds nothing, and a run publishes nothing when `main` has
-moved on during its build, so after a failing CI on `main`, or a run
-overtaken by the next merge, the page stays behind until the next CI run
-on `main` that passes (or a manual run). It has no pull-request or other push trigger. A run for a failed
-or cancelled CI run builds nothing. Otherwise a run publishes only its
-own revision, and only if that revision is `main`'s head when its final
-check runs (`main` may move on after that read, while `deploy-pages`
-publishes; the next run then publishes the newer head): the
-`newer` check reads the head through the API
-(`repos/{owner}/{repo}/git/ref/heads/main`, which needs only `contents:
-read`) and publishes only if it equals the collected revision. It runs
-four times, the same script in each job (`tests/tracker_test.py` runs it
-with a stand-in for `gh`): in a first job, so that a run `main` has
-already passed builds nothing; after generating, before the upload; in a
-`ready` job after the upload, outside the deploy group (below); and last
-inside the deploy job, immediately before `deploy-pages`. A revision
-`main` has moved past, or an API error, publishes nothing; a run for the
-newer head (its CI run, or a manual run) publishes that. Builds are
-grouped by revision: a newer run of the same revision cancels an older
-one, and no run cancels another revision's build.
+no schedule (ledger decision 74) and no pull-request or other push
+trigger. A failed or cancelled CI run triggers no build; a tracker run
+for an earlier, successful CI run may still publish its own revision
+afterwards. A run publishes only its own revision, and only if its final
+check passes: the `newer` check. Main need not still be at the revision.
+Hosted CI on `main` takes longer (30 to 75 minutes) than the usual gap
+between merges, so the earlier rule, which published only `main`'s
+current head, published nothing for a day (2026-12-17 to 18): every CI
+run finished after the next merge. The page usually lags `main` by about
+one CI run (more after a cold build, or when a pending deploy job is
+replaced; below).
+
+The `newer` check reads, through the API (`gh api`), validating in jq,
+before the shell sees them, the answers that decide its verdict (a
+malformed one reads as an API error, and an API error never publishes;
+deployment rows after the first decisive one are not used, each row being
+checked on its own, and a record's older statuses are not used beyond the
+shape check):
+- `main`'s head (`repos/{owner}/{repo}/git/ref/heads/main`: the ref
+  `refs/heads/main`, a commit, a 40-hex SHA). The run's revision equal to
+  it publishes, and nothing more is read;
+- otherwise, whether the revision is an ancestor of the head (`compare`:
+  status `ahead`, with `ahead_by` a positive integer, `behind_by` zero and
+  the revision as base and merge base, from a call that succeeded). In the first three
+  jobs that is all: they only spare a build or a deploy job that could
+  not publish.
+- In the deploy job (`FINAL`), the page's revision, from the
+  `github-pages` deployments (`deployments: read`; the newest 100, and of
+  each the newest 100 statuses), newest first: a row must name the
+  `github-pages` environment and a 40-hex SHA, and each status its own
+  deployment (`deployment_url`). A record is read by its
+  latest status, or, when that is `inactive` (GitHub marks the earlier
+  deployments of an environment inactive when a later one's success status
+  is created, unless that status sets `auto_inactive` to false), by its newest status
+  that is not: that status decides, and one other than a success makes
+  the revision unknown.
+  A success whose environment URL is this repository's page URL with
+  `?revision=` and a 40-hex SHA deployed that revision: the deploy job
+  sets the URL so, and only when `deploy-pages` ran. A success whose URL
+  is exactly the page URL (from before the URL carried the revision)
+  deployed the record's own `sha`, which for a successful deployment of
+  the immediately preceding (head-only) workflow was main's head and the
+  collected revision. A success with an empty URL is a job
+  that deployed nothing, and is passed over, as is the newest record when
+  its latest status is unfinished (`pending`, `queued`, `waiting` or
+  `in_progress`) and its log URL is a job of this run in this repository
+  (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`): the
+  deploy job's own, which GitHub creates when the job starts, so it is
+  the newest (if a list ever left it out and began with an earlier
+  attempt's unfinished record, that record would be taken for this one).
+  Any other record (a failure or error, which may still have deployed;
+  another unfinished one, including an earlier attempt of this run; a
+  malformed record or URL), or an API error, stops the search with the
+  page's revision unknown, as does finding none in those bounds;
+- then whether the revision follows the page's: equal to it (a run may
+  publish the page's revision again), or `compare` `ahead` as above.
+
+When `main` has moved on and a run cannot read the page's revision,
+that run publishes nothing (another run, for `main`'s head or one that
+reads the history, may). The
+check runs four times, the same script in each job but for `FINAL`
+(`tests/tracker_test.py` runs it with a stand-in for `gh` that answers
+raw JSON through jq, as `gh --jq` does, and logs the endpoints called):
+in a first job, so that a run for a revision not on `main` builds
+nothing; after generating, before the upload; in a `ready` job after the
+upload, outside the deploy group (below); and last inside the deploy job,
+immediately before `deploy-pages`. Builds are grouped by revision: a
+newer run of the same revision cancels an older one, and no run cancels
+another revision's build.
 
 Why the page can only move forward. Deploy jobs are serialised: all of
 them are in one concurrency group (`pages`, `cancel-in-progress: false`),
 so at most one runs at a time, and none is cancelled midway. The last
 check runs inside the deploy job, and `deploy-pages` waits for its
-deployment to finish. So a job that passes the check, finding its
-revision R to be `main`'s head, has deployed R before any later deploy
-job starts and makes its own check. That later job deploys only if its
-own revision is `main`'s head at that later time, which is R or a
-descendant of R, because `main` only moves forward (it is never
-force-pushed). Each deployment is therefore `main`'s head at the time of
-its check, and later deployments are of later heads: the page never goes
-back. It may lag: if `main` moves on before a run's deploy job, that run
-publishes nothing, and the page waits for a run of the newer head. A
-pending deploy job may be replaced by a later one (GitHub's default for a
-concurrency group, whatever the revisions); the later one makes its own
-check, so this too can only delay the page, never move it back. It can
-cost the current head its deployment, though, which then waits for
-another run (a dispatched one, or the next merge's). The `ready` job
-makes that unlikely but cannot rule it out: it checks again after the
-upload, outside the group, so a build `main` has moved past (one whose
-upload was slow) does not reach the group; but a job delayed between
-`ready` and the group can still arrive after a newer head's deploy job
-(a dispatched run need not wait for CI) and replace it while it is
-pending. That job then publishes nothing at its own check. Re-running
-only a failed deploy job would reuse the `ready` verdict of an earlier
-attempt, made when `main` may have been another revision, so the deploy
-job runs only in the attempt in which `ready` ran (`ready` records
-`github.run_attempt`): re-running only a failed deploy job deploys
-nothing. A re-run that includes `ready` again (after a failed build, or
-"Re-run all jobs") makes a fresh check in the new attempt, and may deploy
-if the head checks pass. To retry a deploy, or to publish a head whose deployment was
-lost so, dispatch a new run (`workflow_dispatch` on `main`).
+deployment to finish, after which GitHub records the job's success, with
+its URL. So a job that passes the check and deploys R has deployed R
+before any later deploy job starts and makes its own check. The premise
+is that the later job reads that record as final; if its deciding status
+(the latest, past any `inactive` ones) is still unfinished, or anything
+but a success, the page's revision is
+unknown to it, and only `main`'s head publishes. The argument also
+assumes that the deployments list is complete and newest first (GitHub
+lists them by creation, and each deploy job creates its record when it
+starts, so inside the serialised group a later job's record is newer). That later job deploys
+only if its revision is `main`'s head (R or a descendant of R, because
+`main` only moves forward: it is never force-pushed) or follows R.
+Later deployments are therefore of later revisions along `main`: the
+page never goes back. A pending deploy job may be replaced by a later
+one (GitHub's default for a concurrency group, whatever the revisions);
+the later one makes its own check, so this can only delay the page,
+never move it back. It can cost a newer revision its deployment, though,
+if an older revision's job replaces it; the page then waits for another
+run (a dispatched one, or the next CI run's). Re-running only a failed
+deploy job would reuse the `ready` verdict of an earlier attempt, so the
+deploy job runs only in the attempt in which `ready` ran (`ready`
+records `github.run_attempt`): re-running only a failed deploy job
+deploys nothing. A re-run that includes `ready` again (after a failed
+build, or "Re-run all jobs") makes a fresh check in the new attempt, and
+may deploy if the checks pass. To retry a deploy, or to publish a
+revision whose deployment was lost so, dispatch a new run
+(`workflow_dispatch` on `main`).
 
 The argument is about deployments `deploy-pages` saw finish. If it gives
 up instead (its polling times out, or the Pages API keeps failing), it
@@ -601,21 +746,18 @@ failed deploy job shows on the run. Before dispatching a new run for
 `github-pages` environment) that the outstanding deployment has settled
 (finished or cancelled), since a retry that starts while it is pending may
 finish before it; after the retry, check that the live `results.json`
-names `main`'s head.
+names the revision it collected.
 
-The argument holds for runs of this workflow as it now is. A run of an
-earlier version (one in progress when this version reached `main`, or a
-re-run of an old run, which uses the workflow of its own commit) has
-neither the `pages` group nor the final check, and could publish an older
-revision. So when this version lands, cancel any tracker run still in
-progress, and do not re-run tracker runs from before it. Cancelling a run
-does not prove that Pages cancelled a deployment the run had already
-submitted (the cancellation request can fail), and the old runs are
-outside the `pages` group: so before the first run of this version
-publishes, confirm in the repository's Deployments (the `github-pages`
-environment) that every deployment of an old run has settled (finished
-or cancelled), holding the new run (or re-running it after) until they
-have.
+The argument holds for runs of this workflow as it now is, and for runs
+of the version before it, whose deploy job, in the same `pages` group,
+published only `main`'s head (a deployment it made has the page URL with
+no query, so its `sha` is read as its revision; above). A run of a
+version from before the `pages` group (a re-run of an old run, which
+uses the workflow of its own commit) has neither the group nor the final
+check, and could publish an older revision: do not re-run such runs, and
+let any such run already in flight settle, and with it any Pages
+deployment it started (the Pages deployment status, not only the
+environment job's), before relying on the page.
 
 It restores CI's Lake cache (`.lake` alone: ci.yml caches elan apart, and
 this runner installs elan itself), under CI's key, which names the pinned
@@ -646,10 +788,12 @@ is published with the page (`results.json`) and is never committed to
 `main`.
 
 - The workflow's permissions are `contents: read`, which is all the
-  `newer` check needs. Only the deploy job
-  has `pages: write` and `id-token: write`, which `deploy-pages` needs.
-  Checkout keeps no credentials, no secret is used, and every action is
-  pinned by its full commit SHA.
+  first three `newer` checks need. Only the deploy job has
+  `deployments: read` (its check reads the deployment records), and
+  `pages: write` and `id-token: write`, which `deploy-pages` needs.
+  Checkout keeps no credentials; the `newer` checks use the run's
+  automatic token (`github.token`), and no configured secret is needed;
+  every action is pinned by its full commit SHA.
 - The pages are static HTML and CSS: no script, no form, no user input,
   nothing loaded from another site, and a content security policy
   (`default-src 'none'; style-src 'self'; img-src 'self'; base-uri
@@ -660,7 +804,8 @@ is published with the page (`results.json`) and is never committed to
   validated before they are used in file names or links.
 - The results contain the compiler versions, the CPU model, OS and kernel,
   and the diagnostics with sanitised locations. They contain no machine
-  identifier, user name or host path.
+  identifier, user name or host path (system paths keep theirs, such as
+  `/usr/include/stdio.h` or a file under `/usr/lib/gcc/`; Collecting).
 
 Enabling Pages (Settings, Pages, Source: GitHub Actions) is a repository
 setting, done by a maintainer.

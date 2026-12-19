@@ -88,8 +88,24 @@ def flatVal (θ : TempVals) (A : Addrs) : {t : Sty} → Expr t → Option (BitVe
   | _, .sym g => (A.sym g).map (BitVec.ofNat 64)
   | _, .slot s => (A.slot s).map (BitVec.ofNat 64)
   | _, .null => some 0
-  -- Selection does not take floating point yet (`funcFltFree`).
-  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => none
+  -- The floats slice: the flat semantics' operations on the bit
+  -- patterns (`Expr.feval`).
+  | _, .fconst b => some (toW b)
+  | _, .fneg (f := f) a => do
+      let r ← (C.fltNeg f (fltVal f (ofW (← flatVal θ A a)))).bind (fltBits f)
+      pure (toW r)
+  | _, .fcmp (f := f) op a b => do
+      let x ← flatVal θ A a
+      let y ← flatVal θ A b
+      pure (boolBits (← C.fltCmp f op.op (fltVal f (ofW x)) (fltVal f (ofW y))))
+  | _, .ftruth (f := f) a => do
+      pure (boolBits (← C.fltTruth (fltVal f (ofW (← flatVal θ A a)))))
+  | _, .itof (s := s) (f := f) a => do
+      let r ← fltBits f (intToFltS s f (ival s (ofW (← flatVal θ A a))))
+      pure (toW r)
+  | _, .ftoi (f := f) (w := w) (s := s) a => do
+      let r ← fltToIntS w s f (fltVal f (ofW (← flatVal θ A a)))
+      pure (BitVec.ofInt w.n r)
 
 /-! ### Registers and tiles -/
 

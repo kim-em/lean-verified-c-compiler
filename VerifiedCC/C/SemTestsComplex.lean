@@ -1558,7 +1558,7 @@ theorem vol_imag_read :
       (.f64 SemTestsVolatile.nanPat) := by
     rw [hb, ← hv]; exact .flt (SemTestsVolatile.exposeInts _ SemTestsVolatile.nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl
-    (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl hd) (by simp [WriteClash])
+    (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (SemTestsVolatile.aligned0 rfl rfl (by decide))) rfl hd) (by simp)) (by simp [WriteClash])
     (SemTestsVolatile.reveal16 (off := 8)) (.f64 rfl)
 
 /-- ... and a volatile store of `__imag__ z = 1.0` is one `VolStep.store`
@@ -1639,6 +1639,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       exact ⟨id, (fun h => by
         cases h with
         | placed _ hin _ => exact hin
+        | picked _ _ _ hin _ => exact hin
         | nullptrAccess hn => exact hn
         | bitField _ hb _ => cases hb
         | volObj ha => simp [accessed] at ha
@@ -1717,6 +1718,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | picked _ _ _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
       | bitField _ hb _ => cases hb
       | volObj ha hv => simp only [accessed, Option.some.injEq, Prod.mk.injEq] at ha; obtain ⟨-, rfl, -⟩ := ha; exact absurd hv (by decide)
@@ -1739,6 +1741,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       refine ⟨fun h => absurd h.2.1 (by decide), fun h => ?_, fun h => h.2.2 hc⟩
       cases h with
       | placed _ hin _ => exact absurd hin.2.1 (by decide)
+      | picked _ _ _ hin _ => exact absurd hin.2.1 (by decide)
       | nullptrAccess hn => exact absurd hn.1 (by decide)
       | bitField _ hb _ => cases hb
       | earlyRead hc => simp [compoundLhs] at hc
@@ -1893,7 +1896,7 @@ theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
       (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   obtain ⟨m', v, hl, -⟩ := (cplx_access_one none).1
-  exact ⟨v, m', .load rfl ha hl (fun ⟨_, h, _⟩ => by cases h)⟩
+  exact ⟨v, m', .load rfl ha (.other (by simp) hl) (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A read of `__real__ z` records an access of a part (`part`), which
 conflicts with an access of the whole object (`part_conflicts`) and not
@@ -1912,7 +1915,7 @@ theorem cplx_part_touch (X : Ctx) (hX : X.L.target = T) :
     induction l with
     | nil => exact .nil
     | cons _ l ih => exact .other (fun _ _ h => by cases h) ih
-  exact ⟨_, _, .load rfl ha (.mk hres rfl (.flt (hx (List.range 8)) rfl)) (fun ⟨_, h, _⟩ => by cases h)⟩
+  exact ⟨_, _, .load rfl ha (.other (by simp) (.mk hres rfl (.flt (hx (List.range 8)) rfl))) (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A store to a whole `double _Complex` records a write of the whole
 object, and a store to `__real__ z` a write of a part: the footprints
@@ -1955,7 +1958,7 @@ theorem cplx_part_update_touches :
   obtain ⟨m', hs⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.onePt5d
   obtain ⟨m'', hs'⟩ := SemTestsFltCompound.store_d SemTestsFltCompound.one64
   exact ⟨⟨m', .fcompound (a := .f64 0) (z := .f64 SemTestsFltCompound.onePt5d) rfl rfl
-      (SemTestsFltCompound.compoundNC_nil _ _) SemTestsFltCompound.load_d
+      (SemTestsFltCompound.compoundNC_nil _ _) (.other (by simp) SemTestsFltCompound.load_d)
       (.fltToFlt (.inl rfl) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) rfl
       (.f64 rfl (by decide +kernel))
       (.fltToFlt (.inr (.inl rfl)) rfl rfl rfl rfl (.f64f64 (IEEEFloat.C.convertPermitted_self _))) hs
@@ -1998,7 +2001,7 @@ theorem cplx_boundary (L : Linked) (E : EnvSpec) (log : List Event) (u₀ : Nat)
     (hn : m.norm p = .blk b 0) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hpass : ∀ v ∈ vs, Passable m v ∧ v ≠ .void)
     (hkd : blk.kind = .function none "f") {h t knr} (hok : ExtCallOK L E m u₀ "f" fty [x.ty.ty] vs h t knr)
-    (hpre : (E.contract "f").pre (L.profile u₀).std log vs m.envView) {kids' fps'}
+    (hpre : ExtPreOK L E log u₀ "f" m vs) {kids' fps'}
     (hk' : valsOf kids' = some ([.ptr p, .mixed (List.replicate 16 .undef)], fps')) :
     ¬ Step L E log (.ret (.c32 one32 two32) k a [] m) none .wrong ∧
       FltCallOut L E log u₀ m #[x] fty kids ∧
@@ -2099,6 +2102,7 @@ theorem initVol_cplx_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : 
     cases hp
     cases hu with
     | placed _ hin _ => simp [RedInSlice] at hin
+    | picked _ _ _ hin _ => simp [RedInSlice] at hin
     | nullptrAccess hn => exact hn.elim
     | bitField _ hb _ => cases hb
     | volObj ha => simp [accessed] at ha

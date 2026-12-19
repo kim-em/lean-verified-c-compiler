@@ -40,7 +40,7 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
 | Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
-| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `f8a2f9da59645a60adec0c9c91d6e47255290dbb` (its main after lean-c-frontend#281, which merges #276 and #228; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
+| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `92db491270f571a8bc5233977e9f75b820f65cca` (its main after lean-c-frontend#289, which adds `LocalVar.notRegisterable`, with #283, GNU labels as values; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
 | `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), its v4.38.0-rc1 bump (lean-verified-asm#111) | `d905d0e3c61994d2a693204e69b1d17f2bb3a4be` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `35c1bf141`, the revision this repository pins |
 | `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
 | Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` `main` pins too (the dependency exception: Kraken stays on `integration`, as no revision off it is compatible yet; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
@@ -91,7 +91,9 @@ it `as` and `ld`), and explicit preprocessing (`-E`, `-M`, `-MM`) to the host
 `python3`, 3.8 or later, for its export scan and theorem-name check (other
 scripts need more, 3.11, for `tomllib`: the axiom check
 `scripts/check-axioms.sh`, which CI runs on its own, and the executable
-import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs). For C intake, `lean-c-frontend`
+import check `scripts/exe-imports.sh`, which `scripts/audit.sh` runs, and the mutation
+check `scripts/mutation_check.py` with its suite `tests/mutation_check_test.py`, which
+`tests/run.sh` runs). For C intake, `lean-c-frontend`
 preprocesses with the preprocessor `LeanCFrontend.Options.cpp` selects (its
 built-in one by default at the pinned revision; `docs/PREPROCESSING.md`
 there), and probes the host compiler for its environment itself. The
@@ -100,19 +102,23 @@ driver also runs the host `gcc`: once to read its compile default
 source), when the frontend compiles or checks a C input given directly
 with no code-model flag giving the level (`Options.needsPieLevel`: not
 under `-###`, `-E`, `-M` or `-MM`; a recorded unit's replay takes the
-level from its record), and, when C it compiles asks for a
-dependency file, `-save-temps` or `-H`, for one preprocessing pass that
-writes the dependency file or the `.i` file, or prints `-H`'s include
-tree on standard error. The pinned host toolchain is that of
+level from its record), and, when C it compiles asks for
+`-save-temps` or `-H`, for a side preprocessing pass that writes the `.i`
+file or prints `-H`'s include tree on standard error (the host's
+preprocessing, which can differ from the frontend's). The dependency file
+of compiled C is written from the files the frontend's own preprocessor
+read (`Driver/DepFile.lean`, issue #540), not by a host pass. The pinned host toolchain is that of
 the benchmark machine, Amazon Linux 2023: GCC 11.5, binutils 2.41 and
-glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`). It stays
+glibc 2.34 (decision 43; exact versions in `docs/BENCHMARKS.md`): its
+system `gcc`, not the GCC 14 (`gcc14-gcc`) and Clang 20 (`clang-20`)
+installed there as the benchmark baselines (protocol version 5). It stays
 authoritative. Hosted CI is a drift detector for it: the `ci.yml` job
 runs on `ubuntu-latest` in a container of the official Docker Hub
 `ubuntu:24.04` image, pinned by its index digest
 `sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
 (the build of 2026-12-14, read from the registry on 2026-12-17), with
 everything from its apt archive: `gcc-11` as `gcc`, `cc` and `cpp`
-(symbolic links in `/usr/local/bin`; the image has no other gcc),
+(symbolic links: `gcc`, its tools and `cpp` in `/usr/bin`, so that with `PATH` unset lean-cc's launcher (libuv's `/usr/bin:/bin`) finds GCC 11 too, and `cc` in `/usr/local/bin`, since the image's `/usr/bin/cc` is clang; the image has no other gcc),
 binutils, Meson 1.3.2, Clang 18 with its sanitizer runtimes
 (`libclang-rt-18-dev`; the job checks that ASan/UBSan programs
 link and run; the harness runs without MSan there, through
@@ -138,6 +144,13 @@ The images tried before: the runner's own (`ubuntu-latest`, 26.04: GCC 15,
 binutils 2.45) failed on toolchain drift (`as -s`, CMake 4's `ctest`
 summary), and `ubuntu:22.04` fell short of the pin (binutils 2.38 has no
 `ld -w`; Meson 0.61; Clang 14's MemorySanitizer crashes under the runner
-kernel's mmap randomisation). The hosted nightly jobs (`nightly.yml`)
-still run on `ubuntu-latest` itself; its `pinned` job runs on the
+kernel's mmap randomisation). Of the hosted nightly jobs (`nightly.yml`),
+`long`, which runs every area of `tests/run.sh` (with the pinned real
+projects required; without MSan, as `ci.yml`'s job, and with actionlint
+only if present), runs in the same container, set up as `ci.yml`'s
+job is (on `ubuntu-latest` itself it failed on the same drift: `as -s`, and
+GCC 15.2 accepting a function declared in a `for` clause 1 under `-std=c17`
+and not mapping `__FILE__` in an `#include` under `-fmacro-prefix-map`, as
+GCC 14.2 does too; issue #573). `cerberus`, `kernel` and `difftest`
+still run on `ubuntu-latest` itself, and its `pinned` job runs on the
 self-hosted benchmark machine (`docs/BENCHMARKS.md`).

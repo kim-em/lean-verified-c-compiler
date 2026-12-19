@@ -113,7 +113,8 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact valOk_voidPtr ht.2 _
     | ptrToInt _ hs => exact valOk_styOf (hT ▸ hs) _
-    | intToPtr _ => simp [Typed.node', Typed.intConv] at ht
+    | intToPtr _ =>
+      simp only [Typed.node', Bool.and_eq_true] at ht; exact valOk_ptr ht.2 _
     | convInt _ _ hs => exact valOk_styOf (hT ▸ hs) _
     | convPtr hk _ hs =>
       exact valOk_styOf (hT ▸ hs) _
@@ -195,11 +196,11 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | callVoid _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
     | callVal _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
 
 /-! ### With the flag
@@ -235,11 +236,6 @@ theorem void_flt? {q : QualType} (h : q.ty = .void) : Slice.QualType.flt? q = no
   cases hk : Slice.QualType.flt? q with
   | none => rfl
   | some k => rw [flt?_ty hk] at h; cases h
-
-/-- The lowered type of a slice type, with the flag. -/
-theorem styOfT_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    styOf? Target.x86_64_linux q.ty true = some (sty τ) := by
-  rw [styOf?_true (slice_not_float h), styOf?_slice h]
 
 theorem styOf_float {T : Target} {k : FloatKind} {t : Sty} (h : styOf? T (.float k) true = some t) :
     ∃ f, t = .flt f := by
@@ -289,7 +285,7 @@ theorem valOk_flt {ty : QualType} {f : C.FFmt} {x : Expr (.flt f)} (h : ValOk ty
 /-- A result of the lowering's scalar type of `ty`, with the flag. -/
 theorem valOk_styOfT {ty : QualType} {t : Sty} (h : styOf? Target.x86_64_linux ty.ty true = some t) (x : Expr t) :
     ValOk ty (some ⟨t, x⟩) :=
-  valOk_some fun τ hτ => by rw [styOfT_slice hτ] at h; cases h; rfl
+  valOk_some fun τ hτ => by rw [styOf?_sliceFl hτ] at h; cases h; rfl
 
 /-- The lowered result type of a function type, with the flag: that of
 its result type, or none for `void`. -/
@@ -317,6 +313,16 @@ theorem sigOfT_ret {f : FunType} {sig : Sig} (h : sigOf? Target.x86_64_linux f t
 derived beside its `DecidableEq`). -/
 theorem fltKind_beq {a b : Option FloatKind} : (a == b) = true ↔ a = b := by
   rcases a with _ | x <;> rcases b with _ | y <;> (try cases x) <;> (try cases y) <;> decide
+
+/-- `fltKind_beq` on lists. -/
+theorem fltList_beq : ∀ {a b : List (Option FloatKind)}, (a == b) = true → a = b
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | x :: xs, y :: ys, h => by
+    have h' : ((x == y) && (xs == ys)) = true := h
+    rw [Bool.and_eq_true] at h'
+    rw [fltKind_beq.mp h'.1, fltList_beq h'.2]
 
 theorem isSome_flt? {q : QualType} (h : (Slice.QualType.slice? q).isSome = true) : Slice.QualType.flt? q = none := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
@@ -442,7 +448,8 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
     | intToPtr _ =>
       split at ht
       · simp +decide [Typed.nodeF, Slice.fltConvOk] at ht
-      · simp [Typed.node', Typed.intConv] at ht
+      · simp only [Typed.node', Bool.and_eq_true] at ht
+        exact ⟨valOk_ptr ht.2 _, fltOk_none (qIsPtr_flt? ht.2)⟩
     | unary he _ =>
       split at ht
       · rename_i hf
@@ -626,7 +633,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
         exact valOkT_congr ht.1.1.2.1 ht.1.1.2.2 (valOkT_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
         obtain ⟨_, h'⟩ := slice_intTy ht.1.1.2
-        rw [hT, styOfT_slice h'] at hc
+        rw [hT, styOf?_sliceFl h'] at hc
         exact absurd hc (by simp [sty_ne_flt])
     | fincDec _ hs _ _ _ =>
       rename_i pre _ _ _ _ _ _ _ _ _ _ _ _ _ _
@@ -639,12 +646,13 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
             (valOkT_styOf (hT ▸ hs) _)
       · simp only [Typed.node', Bool.and_eq_true] at ht
         obtain ⟨_, h'⟩ := tyOf_intTy ht.1.1.2
-        rw [hT, styOfT_slice h'] at hs
+        rw [hT, styOf?_sliceFl h'] at hs
         exact absurd hs (by simp [sty_ne_flt])
     | callVoid _ _ hsig hr =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
         Bool.and_eq_true, beq_iff_eq, fltKind_beq] at ht
       have hv := (sigOfT_ret (hT ▸ hsig)).2 hr
+      rw [Frontend.Slice.callType_ret] at hv
       have hs := ht.1.1.1.2.1.1
       have hf := ht.1.1.1.2.1.2
       exact valOkT_none (hs.symm.trans (slice_voidTy hv)) (hf.symm.trans (void_flt? hv))
@@ -652,6 +660,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
         Bool.and_eq_true, beq_iff_eq, fltKind_beq] at ht
       have hv := (sigOfT_ret (hT ▸ hsig)).1 _ hr
+      rw [Frontend.Slice.callType_ret] at hv
       exact valOkT_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkT_styOf hv _)
 
 end VerifiedCC.Proof.Lower

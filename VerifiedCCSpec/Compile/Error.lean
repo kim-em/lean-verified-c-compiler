@@ -33,6 +33,17 @@ inductive CompileError where
   | internal (pass : String) (msg : String)
   deriving Repr
 
+/-- The optimisation level (`-O0`, `-O1`, …; docs/design/OPT.md, F2): one
+value for each level the driver accepts, so that no level is silently
+identified with another. `O0` runs no optional optimisation (no
+optional middle-end pass and no optional selection rule; the mandatory
+pipeline, linearisation and SSA construction among it, runs at every
+level); until a level gets its own pass list, every other level runs
+the same ones. -/
+inductive OptLevel where
+  | O0 | O1 | O2 | O3 | Os | Og
+  deriving Repr, BEq, DecidableEq, Inhabited
+
 /-- Options that affect code generation. -/
 structure Opts where
   /-- A tag distinct for each unit of a link (the driver derives it from
@@ -53,6 +64,34 @@ structure Opts where
   compiler's x86-64 emitter, see `Backend.X64.hasAlias` and
   `Backend.X64.callLabel`. -/
   codeModel : VerifiedAsm.CodeModel
+  /-- Whether the unit gives the external symbols it defines that have no
+  `visibility` attribute hidden ELF visibility (`-fvisibility=hidden`;
+  the driver refuses `-fvisibility=protected` and `internal`). A
+  `visibility` attribute overrides it; declarations without one keep the
+  default. A declaration's undefined symbol takes its own attribute's
+  visibility when the emitted code or data refers to it, else the
+  default (`Backend.X64.Emit.undefVis`: a use the compiler discarded,
+  `(void)&x`, leaves no relocation, and the undefined symbol stays
+  default, where GNU ld would require a definition of an undefined hidden
+  symbol). GCC emits no symbol for a declaration it
+  does not refer to; it may discard more uses than this compiler
+  (`(void)x` on a non-volatile object, which this compiler loads), so the
+  image check refuses a definition made hidden only by such a reference
+  (`ImageCheck.hiddenByReference`). It does not change the source semantics (`Main.srcOf` does
+  not read it): in the executables the theorems are about, no definition
+  can be interposed, and the environment may reach every external
+  definition by name whatever its visibility (`C.ExportReach`, an
+  over-approximation; docs/C-SEMANTICS.md, *Visibility and
+  interposition*). Making visibility an input of the source semantics is
+  left to the shared-library slice (docs/design/LINKING.md, *Symbol
+  visibility*). -/
+  hiddenDefault : Bool := false
+  /-- The optimisation level the unit is compiled at, which the driver
+  sets from the command line (`Driver.Codegen.optLevel`). A compiler-side
+  option, like `unitTag`: the source semantics does not depend on it, and
+  the statements, which take one `Opts` per unit, cover every level and
+  every mixture of levels in a link. -/
+  optLevel : OptLevel := .O0
   deriving Repr, Inhabited
 
 end VerifiedCC.Compile

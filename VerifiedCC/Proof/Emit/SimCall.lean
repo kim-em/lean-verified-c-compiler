@@ -265,35 +265,37 @@ theorem OSteps.instrF {P : MachineState → Prop} {k : Nat} {i : _root_.Instr} {
         (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
     rw [step_at hG hc hz s hpc, hi]
   rw [← hstep] at hw
-  have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
-  refine ⟨fun l t' ht => ?_, fun s' ht => ?_, ?_⟩
-  · obtain ⟨hl, h'⟩ := open_steps_all hni (hk.noVol.1 _) hw l t' ht
+  have hours : Open.OurCode I s.pc := hpc ▸ hk.ours
+  have hnr : ¬ Open.InnerRet ctl s.pc := hpc ▸ hk.notRet
+  refine ⟨fun l t' ht => ?_, fun l s' ht => ?_, ?_⟩
+  · obtain ⟨hl, h'⟩ := open_steps_all hours hnr hw l t' ht
     refine ⟨hl, ?_⟩
     rcases h' with h' | ⟨f, hf, hn, rfl⟩ | ⟨s', h1, _⟩
     · exact Or.inl h'
     · exact absurd (hF f hf) hn
     · exact Or.inr ⟨s', h1⟩
-  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hni (hk.noVol.1 _) hw none _ ht
+  · obtain ⟨-, h'⟩ := open_steps_all (h := h) hours hnr hw l _ ht
     rcases h' with h' | ⟨_, _, _, h'⟩ | ⟨s'', h1, h2⟩
     · cases h'
     · cases h'
     · cases h1; exact h2
   · obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
+    obtain ⟨accs, ho⟩ := ho.outA
     have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
-    have := WpF.out hw ho
+    have := WpF.out hw ho.out
     match o, this with
-    | .next s', _ => exact ⟨_, .exec hni hsz (hk.noVol.ordinary s) ho⟩
-    | .fault f, h' => exact ⟨_, .guard hni hsz (hk.noVol.faultOk s) ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
+    | .next s', _ => exact ⟨_, _, .exec hours hnr hsz ho⟩
+    | .fault f, h' => exact ⟨_, _, .guard hours hnr hsz ho (hF f (h'.2.1 f rfl)).1 (hF f (h'.2.1 f rfl)).2⟩
     | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
 /-- Under its premises (see the statement), an instruction whose `JumpWp`
-has no faults takes one silent step of the open process, to a state
-satisfying `P` (a witness of that step). -/
+has no faults takes one step of the open process, with the label of its
+data accesses, to a state satisfying `P` (a witness of that step). -/
 theorem OSteps.instr_run {P : MachineState → Prop} {k : Nat} {c : Kraken.Sized Directive} {i : _root_.Instr}
     {s : MachineState} (hG : ExeGood I.base) (hk : OInstrAt I ctl k i) (hc' : I.base.exe.program[k]? = some c)
     (hi' : c.directive = .instr i) (hpc : s.pc = I.base.exe.addrOf k)
     (hw : JumpWp I.base (fun _ => False) (I.base.exe.addrOf k) c P s.data) :
-    ∃ s', Open.Step I (.run s ctl h) none (.run s' ctl h) ∧ P s' := by
+    ∃ l s', Open.Step I (.run s ctl h) l (.run s' ctl h) ∧ Quiet l ∧ P s' := by
   replace hw : letI := I.base.exe.labels; letI := I.base.exe.resolver
       WpF I.base s.data.dmem (fun _ => False) P
         (Directive.interp (.instr i) s.data ⟨s.pc, I.base.exe.addrOf (k + 1)⟩
@@ -305,16 +307,19 @@ theorem OSteps.instr_run {P : MachineState → Prop} {k : Nat} {c : Kraken.Sized
         (fun d => .done ⟨d, I.base.exe.addrOf (k + 1)⟩) (fun pc d => .done ⟨d, pc⟩)) := by
     rw [step_at hG hc hz s hpc, hi]
   rw [← hstep] at hw
-  have hni : ¬ Open.Intercepted I ctl s.pc := hpc ▸ hk.plain
+  have hours : Open.OurCode I s.pc := hpc ▸ hk.ours
+  have hnr : ¬ Open.InnerRet ctl s.pc := hpc ▸ hk.notRet
   obtain ⟨o, ho⟩ := Out.exists (I.base.perms s.data.dmem) (Executable.step I.base.exe s .done)
+  obtain ⟨accs, ho⟩ := ho.outA
   have hsz : Fetch I.base s.pc := hpc ▸ fetch_at hG hk.at_
-  have := WpF.out hw ho
+  have := WpF.out hw ho.out
   match o, this with
-  | .next s', hP => exact ⟨s', .exec hni hsz (hk.noVol.ordinary s) ho, hP.1 s' rfl⟩
+  | .next s', hP => exact ⟨_, s', .exec hours hnr hsz ho, memLabel_quiet .., hP.1 s' rfl⟩
   | .fault f, h' => exact (h'.2.1 f rfl).elim
   | .unimplemented m, h' => exact absurd rfl (h'.2.2 m)
 
-variable {σ : Type} {S : LTS σ C.Event} {M : Open.OState → σ → Prop} {s₀ : σ}
+variable {σ : Type} {EM : Abi.X64Event → List C.Event → Prop} {S : LTS σ C.Event} {M : Open.OState → σ → Prop}
+  {s₀ : σ}
 
 /-- **The call instruction**: placed at `kc`, its effects (`JumpWp`) land
 in `J`, from where every state completes the source step or runs it in
@@ -325,20 +330,21 @@ theorem ev_jumpAt {J : MachineState → Prop} {k kc : Nat} {c : Kraken.Sized Dir
     (hi : c.directive = .instr i) (hpc : t.pc = I.base.exe.addrOf kc)
     (hF : ∀ f, F f → GuardFault I.base t.data.dmem f ∧ StackFaultAt I.base t.pc t.data.regs f)
     (hw : JumpWp I.base F (I.base.exe.addrOf kc) c J t.data)
-    (hJ : ∀ t', J t' → (∃ s', Plus S s₀ [] s' ∧ M (.run t' ctl h) s') ∨ Ev (Open.lts I) S M s₀ k (.run t' ctl h)) :
-    Ev (Open.lts I) S M s₀ (k + 1) (.run t ctl h) := by
+    (hq : ∀ {l}, Quiet l → LblBy EM l [])
+    (hJ : ∀ t', J t' → (∃ s', Plus S s₀ [] s' ∧ M (.run t' ctl h) s') ∨ Ev EM (Open.lts I) S M s₀ k (.run t' ctl h)) :
+    Ev EM (Open.lts I) S M s₀ (k + 1) (.run t ctl h) := by
   have hs : OSteps I ctl h J t := by
     refine OSteps.instrF hG hk hpc hF ?_
     rw [← hi, hpc, ← addrOf_succ_eq hc]
     exact hw
   refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ?_, fun l t' hst => ?_⟩
-  · obtain ⟨t', ht'⟩ := hs.2.2; exact ⟨none, t', ht'⟩
-  · obtain ⟨rfl, ht'⟩ := hs.1 l t' hst
+  · obtain ⟨l, t', ht'⟩ := hs.2.2; exact ⟨l, t', ht'⟩
+  · obtain ⟨hl, ht'⟩ := hs.1 l t' hst
     rcases ht' with rfl | ⟨s', rfl⟩
-    · exact .inr ⟨rfl, .inl trivial⟩
-    · rcases hJ s' (hs.2.1 s' hst) with hq | he
-      · exact .inl (by simpa using hq)
-      · exact .inr ⟨rfl, .inr he⟩
+    · exact .inr ⟨hq hl, .inl trivial⟩
+    · rcases hJ s' (hs.2.1 l s' hst) with ⟨s'', hp, hm⟩ | he
+      · exact .inl ⟨[], s'', hq hl, hp, hm⟩
+      · exact .inr ⟨hq hl, .inr he⟩
 
 end OpenCall
 
@@ -411,43 +417,40 @@ theorem argsFit_width : ∀ (ps : List (Bits × Mx.VReg)) (args : List Mx.Arg) (
 def CallIn (E : ECtx) (u : Nat) (i : Mx.Instr) : Prop :=
   ∃ (un : Mx.Unit) (fn : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat), E.P[u]? = some un ∧ fn ∈ un.funcs ∧ fn.block l = some b ∧ b.body[k]? = some i
 
-/-- **The units' foreign calls are the boundary's** (lane G3 is adding a
-matching premise or property of `Open`): a direct call of a function no
-unit defines, with outside linkage, is a call of a foreign function of
-the interface (`Open.Image.ext`) with the call's widths, at an address;
-an indirect call to the address of a function symbol with outside
-linkage that no unit defines is a call of that foreign function, at that
-address, when the call fits the function's declarations (`Mx.declFits`;
-otherwise `Mx.Step.callIndWrong`): its arguments' widths are the
-declared ones, and so is the result's if the call takes it (a call that
-discards it may call a non-`void` function, so the boundary's result
-width `r` is only constrained then).
+/-- **The units' foreign calls leave our code** (hypotheses on the link):
+a direct call of a function no unit defines, with outside linkage, has at
+most six arguments and goes to the address of its name, outside our code
+and no return address of the environment's (`Open.ForeignRet`); so does
+an indirect call to the address of a function symbol with outside linkage
+that no unit defines, when the call fits the function's declarations
+(`Mx.declFits`; otherwise `Mx.Step.callIndWrong`). There the open process
+calls out (`Open.Step.callOut`), and the ABI relation reads the call's
+target through the link's addresses (`addr`: `Abi.Ctx.addr`).
 
-The indirect call's widths are its pointer type's, which may differ from
-the declaration's; such a call is undefined in C. `C.ExtDefOK` checks
+The indirect call's widths are its pointer type's (and, through a
+variadic type, its trailing arguments', C17 6.5.2.2p7); when they fail
+the fixed-prefix or result-width check against the declaration, the
+call is undefined in C (6.5.2.2p9). `C.ExtDefOK` checks
 every declaration against the environment's definition type `t`, with or
 without a contract (C17 6.2.7p2), and `ExtTypeOK` the call's type
 against `t` (6.5.2.2p9); slice 1's function types are prototyped, and
 compatible prototyped types lower to one signature
-(`Proof.Common.sigOf?_compat`), so the call has no `C.CallStep` and
+(`Proof.Common.sigOf?_compat`; at the IR, `Mx.declFits` asks the call's
+widths to be the declaration's, or, for a variadic one, to start with
+them, with its result width), so the call has no `C.CallStep` and
 `Step.callUB` applies. The intermediate languages check it as
-`Lc.ExtSigOK` and `Mx.declFits` (lane E6). `indirect` follows from the
-interface's declared foreign functions (`ExtDecl`, `extIndirect_of`). -/
+`Lc.ExtSigOK` and `Mx.declFits` (lane E6). -/
 structure ExtIntercepted (E : ECtx) : Prop where
   direct : ∀ u f args ret, CallIn E u (.call f args ret) → f.internal = false → Mx.findDirect E.P u f = none →
-    E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧ args.length ≤ 6 ∧
-      ∃ pc, E.I.base.addr f.name = some pc
+    args.length ≤ 6 ∧ ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧
+      ∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra
   indirect : ∀ u g args ret (x : BitVec 64) sym, CallIn E u (.callInd g args ret) →
     Mx.symAt E.P E.FL x.toNat = some sym → Mx.findDef E.P sym = none → sym.unit = none →
     Mx.declFits E.P sym.name args ret = true →
-    ∃ r, E.I.ext sym.name = some ⟨args.map (fun a => .int a.w.n), r.map .int⟩ ∧ r = ret.map (·.1.n) ∧
-      args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x)
-  /-- No two foreign functions share an address (`Open.Boundary.extInj`). -/
-  extInj : ∀ g g' sig sig' pc, E.I.ext g = some sig → E.I.ext g' = some sig' →
-    E.I.base.addr g = some pc → E.I.base.addr g' = some pc → g = g'
-  /-- Every foreign function's signature fits the argument registers
-  (`Open.Boundary.arity`). -/
-  fits : ∀ g sig, E.I.ext g = some sig → sig.fitsRegs = true
+    args.length ≤ 6 ∧ E.I.base.addr sym.name = some (Int64.ofBitVec x) ∧ ¬ Open.OurCode E.I (Int64.ofBitVec x) ∧
+      ∀ ra, Open.ForeignRet E.I ra → x ≠ ra
+  /-- The ABI relation's addresses are the image's. -/
+  addr : ∀ l pc, E.I.base.addr l = some pc → E.abiAddr l = some pc.toBitVec.toNat
 
 /-- **What the call obligations assume of the link and of `Mx.Ok`** (owed
 by `placed_ctxOf`). -/
@@ -680,14 +683,13 @@ call of a foreign function, the environment has control. -/
 theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
-    {g : _root_.Label} {RA : BitVec 64} {T : Int64}
+    {RA : BitVec 64} {T : Int64}
     (hshape : MemShape E.I d.dmem) (hhp : a.heap = h)
     (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
     (hhomes : ActHomes E a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
-    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) {w : Option Nat}
-    (hw : w = ret.map (·.1.n)) :
-    Match E (.wait ⟨pushed d RA, T⟩ (.ext g (Saved.of (pushed d RA).regs) RA (w.map .int) :: ctl) h)
+    (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) :
+    Match E (.wait ⟨pushed d RA, T⟩ (.ext (Saved.of (pushed d RA).regs) RA (.at T) :: ctl) h)
       (.wait (.pending a ret is t :: stk) m a.sp a.heap) := by
   have hok := hrest.frameOK
   have hin := hok.frameIn
@@ -695,7 +697,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
   have htop : a.sp ≤ E.I.base.top := by have := hin.2.2.1; unfold Mx.Act.sp; omega
   have hrsp : (Saved.of (pushed d RA).regs).rsp.toNat = a.sp - 8 := pushed_rsp d RA hsp8
   have hB : Bridge.Flat.frameBase a.sp = a.sp := sp_aligned hok
-  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) hw ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
+  refine ⟨.pending hok hcs hRA (by rw [hrsp]; omega) ?_ ?_, ?_, by rw [bound_ext, hrsp]; omega, hhp⟩
   · exact actHomes_congr (hV.of hok) (fun y hy => pushed_out d RA hsp8 (by omega)) (fun r hr => by
       rw [savedView_of _ r hr, pushed_reg _ _ (by rintro rfl; simp [allocatable] at hr)]) hhomes
   · have := sp_le_ra hok
@@ -753,7 +755,7 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     (hw : ∀ (F : Fault → Prop), readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = none →
       byte t.data.dmem (2 ^ 64 - 1) = none → F (.noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) →
       JumpWp E.I.base F (E.I.base.exe.addrOf jc) c (fun _ => False) t.data) :
-    Ev (Open.lts E.I) S M s₀ 1 (.run t ctl h) := by
+    Ev E.EM (Open.lts E.I) S M s₀ 1 (.run t ctl h) := by
   have hg : E.I.base.guardLo + 4096 ≤ E.I.base.stackLo := hGB
   have hlt : (t.data.regs.get64 .rsp).toNat < 2 ^ 64 := BitVec.isLt _
   have h8 : 8 ≤ sp := by omega
@@ -763,7 +765,7 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
   have hnone : byte t.data.dmem (sp - 8) = none := hshape.1 _ (by omega) (by omega)
   refine ev_jumpAt (k := 0) (F := fun f => f = .noWrite (accSpan (t.data.regs.get64 .rsp - 8) 8)) hP.good hk hc hi hpc
     ?_ (hw _ (by rw [hA]; exact mapM_none_of (k := 0) (by omega) (by simpa using hnone)) hshape.2.2 rfl)
-    (fun _ h => h.elim)
+    (fun h => ECtx.quiet h) (fun _ h => h.elim)
   rintro f rfl
   have hl : (accSpan (t.data.regs.get64 .rsp - 8) 8).lower.val = sp - 8 := by rw [accSpan_lower, hA]
   have hu : (accSpan (t.data.regs.get64 .rsp - 8) 8).upper.val = sp := by
@@ -782,62 +784,67 @@ theorem ev_call_pushFault {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hGB : 
     rw [instrs_at hP.good hc hic hz hd hi']
     exact .inr (by show (accSpan _ 8).lower.val = _; rw [accSpan_lower]; rfl)
 
+/-- The `i`-th argument register (`Backend.X64.argRegs`) is the
+classifier's `i`-th INTEGER register (`AbiClassify.argGpr`). -/
+theorem argGpr_of_argRegs (d : MachineData) : ∀ (i : Nat) (R : Reg64), Backend.X64.argRegs[i]? = some R →
+    AbiClassify.argGpr d i = (d.regs.get64 R).toNat
+  | 0, R, h | 1, R, h | 2, R, h | 3, R, h | 4, R, h | 5, R, h => by
+    simp [Backend.X64.argRegs] at h; subst h; rfl
+  | i + 6, R, h => by simp [Backend.X64.argRegs] at h
+
+/-- **A call's arguments where the psABI puts them**: the source's
+arguments (`Mx.abiArgs`) are the low bits of the argument registers. -/
+theorem argsAt_abiArgs (ρ : Mx.Regs) (d : MachineData) (top : Nat) (args : List Mx.Arg) (hl : args.length ≤ 6)
+    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
+    Abi.ArgsAt (Mx.abiArgs ρ args) d top ∧ (∀ v ∈ Mx.abiArgs ρ args, AbiClassify.IntArg v) ∧
+      (Mx.abiArgs ρ args).length ≤ 6 := by
+  have hint : ∀ v ∈ Mx.abiArgs ρ args, AbiClassify.IntArg v := by
+    intro v hv
+    obtain ⟨x, -, rfl⟩ := List.mem_map.mp hv
+    exact bits_n_abi x.w
+  have hlen : (Mx.abiArgs ρ args).length ≤ 6 := by simpa [Mx.abiArgs] using hl
+  refine ⟨AbiClassify.argsAt_of_regs hint hlen fun i w x hv => ?_, hint, hlen⟩
+  obtain ⟨y, hy, he⟩ : ∃ y, args[i]? = some y ∧ C.AbiVal.mk y.w.n (Mx.low y.w (ρ y.reg)) = C.AbiVal.mk w x := by
+    simpa [Mx.abiArgs, List.getElem?_map] using hv
+  simp only [C.AbiVal.mk.injEq] at he
+  obtain ⟨rfl, hx⟩ := he
+  rw [← eq_of_heq hx]
+  have hi : i < 6 := by have := (List.getElem?_eq_some_iff.mp hy).1; omega
+  obtain ⟨R, hR⟩ : ∃ R, Backend.X64.argRegs[i]? = some R :=
+    ⟨Backend.X64.argRegs[i]'(by simp [Backend.X64.argRegs]; omega), by simp⟩
+  rw [argGpr_of_argRegs d i R hR, ← hq (y, R) (mem_zip_of_getElem? hy hR)]
+  simp [Mx.low, BitVec.toNat_setWidth]
+
 /-- **At a foreign function's address**: the boundary's call out, the
 source's foreign call. -/
-theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) (hRX : RetNotExt E) {t : MachineState}
-    {ctl : List Open.Ctl} {h : Open.Heap} {g : _root_.Label} {sig : Open.AbiSig} {ra : BitVec 64}
+theorem ev_extAt {E : ECtx} (hX : ExtIntercepted E) {t : MachineState}
+    {ctl : List Open.Ctl} {h : Open.Heap} {g : String} {vs : List C.AbiVal} {ra : BitVec 64}
     {s₀ s' : Mx.State}
-    (hg : E.I.ext g = some sig) (hlen : sig.fitsRegs = true) (haddr : E.I.base.addr g = some t.pc)
+    (hours : ¬ Open.OurCode E.I t.pc) (hnr : ∀ ra, Open.ForeignRet E.I ra → t.pc.toBitVec ≠ ra)
+    (haddr : E.I.base.addr g = some t.pc)
+    (hargs : Abi.ArgsAt vs t.data E.I.base.top) (hal : Abi.AlOk vs t.data)
     (halign : (t.data.regs.rsp.toNat + 8) % 16 = 0) (hdf : t.data.df = false)
     (hra : load64 t.data.dmem t.data.regs.rsp.toNat = some ra)
     (hlo : E.I.base.stackLo ≤ t.data.regs.rsp.toNat) (hhi : t.data.regs.rsp.toNat + 8 ≤ E.I.base.top)
     (henv : EnvForeign E.I ctl)
-    (hsrc : Plus E.src s₀ [.extCall g (Open.argVals sig.args t.data)] s')
-    (hm : Match E (.wait t (.ext g (Saved.of t.data.regs) ra sig.ret :: ctl) h) s') :
-    Ev (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
-  have hint : Open.Intercepted E.I ctl t.pc := .inl ⟨g, sig, hg, haddr⟩
-  refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.extCall hg hlen haddr halign hdf hra hlo hhi⟩,
+    (hsrc : Plus E.src s₀ [.extCall g vs] s')
+    (hm : Match E (.wait t (.ext (Saved.of t.data.regs) ra (.at t.pc) :: ctl) h) s') :
+    Ev E.EM (Open.lts E.I) E.src (Match E) s₀ 1 (.run t ctl h) := by
+  have hin : ¬ Open.InnerRet ctl t.pc := by
+    rintro ⟨sv, ra', ctl', rfl, hpc⟩
+    exact hnr ra' (henv sv ra' ctl' rfl) hpc
+  refine ⟨fun hf => by simp [Open.lts] at hf, fun _ => .inl ⟨_, _, Open.Step.callOut hours hin hra hlo hhi⟩,
     fun l t' hst => ?_⟩
   cases hst with
-  | exec hn => exact absurd hint hn
-  | vol hn => exact absurd hint hn
-  | guard hn => exact absurd hint hn
-  | trap hn => exact absurd hint hn
-  | hwFault hn => exact absurd hint hn
-  | unimpl hn => exact absurd hint hn
-  | @extCall _ _ _ g' sig' ra' hg' _ ha' _ _ hra' _ _ =>
-    have := hX.extInj g' g sig' sig _ hg' hg ha' haddr
-    subst this
-    rw [hg] at hg'; cases hg'
+  | exec hn => exact absurd hn hours
+  | guard hn => exact absurd hn hours
+  | trap hn => exact absurd hn hours
+  | hwFault hn => exact absurd hn hours
+  | unimpl hn => exact absurd hn hours
+  | @callOut _ _ _ ra' _ _ hra' _ _ =>
     rw [hra] at hra'; cases hra'
-    exact .inl ⟨s', hsrc, hm⟩
-  | @retOut _ sv ra' w ctl' _ hpc _ _ =>
-    exfalso
-    have hfr := henv sv ra' w ctl' rfl
-    apply hRX ra' hfr g sig hg
-    rw [haddr, ← hpc, Int64.ofBitVec_toBitVec]
-
-theorem abi_zip (ρ : Mx.Regs) (r : Reg64s) : ∀ (args : List Mx.Arg) (rs : List Reg64), args.length ≤ rs.length →
-    (∀ q ∈ args.zip rs, Mx.low q.1.w (r.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) →
-    ((args.map (·.w.n)).zip (rs.map r.get64)).map (fun p => Open.abiOf p.1 p.2) = Mx.abiArgs ρ args
-  | [], _, _, _ => rfl
-  | x :: args, [], hl, _ => by simp at hl
-  | x :: args, R :: rs, hl, hq => by
-    simp only [List.map_cons, List.zip_cons_cons, Mx.abiArgs] at hq ⊢
-    rw [show List.map (fun x => C.AbiVal.mk x.w.n (Mx.low x.w (ρ x.reg))) args = Mx.abiArgs ρ args from rfl,
-      ← abi_zip ρ r args rs (by simp at hl; omega) fun q hq' => hq q (List.mem_cons_of_mem _ hq')]
-    congr 1
-    have := hq (x, R) (List.mem_cons_self ..)
-    simp only [Open.abiOf]
-    exact congrArg _ this
-
-/-- The arguments the boundary reads are the source's. -/
-theorem argVals_eq (ρ : Mx.Regs) (d : MachineData) (args : List Mx.Arg) (hl : args.length ≤ 6)
-    (hq : ∀ q ∈ args.zip Backend.X64.argRegs, Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (ρ q.1.reg)) :
-    Open.argVals (args.map (fun a => .int a.w.n)) d = Mx.abiArgs ρ args := by
-  rw [show args.map (fun a => Open.AbiSlot.int a.w.n) = (args.map (·.w.n)).map .int by rw [List.map_map]; rfl,
-    Open.argVals_int]
-  exact abi_zip ρ d.regs args Backend.X64.argRegs hl hq
+    exact .inl ⟨[.extCall g vs], _, Abi.EvMatch.one ⟨hX.addr g t.pc haddr, hargs, hal, hdf, halign⟩, hsrc, hm⟩
+  | retOut hpc => exact absurd ⟨_, _, _, rfl, hpc⟩ hin
 
 /-- **Straight-line code, then a call instruction**: if every state at the
 call instruction (after `pre`, in `Q`) runs the source step in two more
@@ -851,7 +858,7 @@ theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List 
     (hfin : ∀ t : MachineState, OInstrAt E.I ctl (j + (sized pre).length) i1 →
       E.I.base.exe.program[j + (sized pre).length]? = some ⟨c1, dirSize c1⟩ →
       t.pc = E.I.base.exe.addrOf (j + (sized pre).length) → Q t.data →
-      Ev (Open.lts E.I) E.src (Match E) s₀ 2 (.run t ctl h)) :
+      Ev E.EM (Open.lts E.I) E.src (Match E) s₀ 2 (.run t ctl h)) :
     SimAt E (.run s ctl h) s₀ := by
   obtain ⟨hc, -⟩ := hpl.append.2.cons
   obtain ⟨hk0, -⟩ := hrun.append.2.cons
@@ -859,7 +866,7 @@ theorem simAt_seqCall {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List 
     rcases hk0 with ⟨i', hi', hk⟩ | hz
     · rw [hi1] at hi'; cases hi'; exact hk
     · have := hP.good.instrSized _ (List.mem_of_getElem? hc) i1 hi1; omega
-  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun t ht => hfin t hk hc ht.1 ht.2)
+  exact .inr ⟨_, ev_of_oreach' (k := 2) (fun h => ECtx.quiet h) (fun t ht => hfin t hk hc ht.1 ht.2)
     (oreach_of_seqWp hP.good _ j s hpl.append.1 hrun.append.1 hpc hw)⟩
 
 theorem rsp_sub8_toNat {r : BitVec 64} {sp : Nat} (h : r.toNat = sp) (h8 : 8 ≤ sp) : (r - 8).toNat = sp - 8 := by
@@ -947,14 +954,14 @@ theorem importCall_wp {E : ECtx} (hX : ExtIntercepted E) {t : MachineState} {ctl
     (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
     (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
       ¬ E.I.base.ReadOnlyAt x) :
-    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
-      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
+    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧
+      (∀ ra, Open.ForeignRet E.I ra → pc.toBitVec ≠ ra) ∧
       args.length ≤ 6 ∧ JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc)
         ⟨callRel (callLabel (E.opts u) (E.fns u) f), dirSize (callRel (callLabel (E.opts u) (E.fns u) f))⟩
         (· = ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩) t.data := by
   have hLf := callLabel_foreign hfd hint
-  obtain ⟨hext, hlen, pc, haddr⟩ := hX.direct _ _ _ _ hcall hint hfd
-  refine ⟨hLf, pc, haddr, hext, hlen, ?_⟩
+  obtain ⟨hlen, pc, haddr, hours, hnr⟩ := hX.direct _ _ _ _ hcall hint hfd
+  refine ⟨hLf, pc, haddr, hours, hnr, hlen, ?_⟩
   have hc' := hc
   rw [hLf] at hk hc' ⊢
   have hex := hk.at_.exec
@@ -985,16 +992,15 @@ theorem importCall_lowering {E : ECtx} (hP : Placed E) (hX : ExtIntercepted E) {
     (hold : readBytes (byte t.data.dmem) (t.data.regs.get64 .rsp - 8).toNat 8 = some old)
     (hW : ∀ x, (t.data.regs.get64 .rsp - 8).toNat ≤ x → x < (t.data.regs.get64 .rsp - 8).toNat + 8 →
       ¬ E.I.base.ReadOnlyAt x) :
-    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧
-      E.I.ext f.name = some ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩ ∧
-      Open.Step E.I (.run t ctl h) none
+    callLabel (E.opts u) (E.fns u) f = f.name ∧ ∃ pc, E.I.base.addr f.name = some pc ∧ ¬ Open.OurCode E.I pc ∧
+      ∃ l, Quiet l ∧ Open.Step E.I (.run t ctl h) l
         (.run ⟨pushed t.data (E.I.base.exe.addrOf (jc + 1)).toBitVec, pc⟩ ctl h) := by
-  obtain ⟨hLf, pc, haddr, hext, -, hw⟩ := importCall_wp hX hcall hint hfd hk hc hold hW
-  obtain ⟨s', hst, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
-  exact ⟨hLf, pc, haddr, hext, hst⟩
+  obtain ⟨hLf, pc, haddr, hours, -, -, hw⟩ := importCall_wp hX hcall hint hfd hk hc hold hW
+  obtain ⟨l, s', hst, hl, rfl⟩ := OSteps.instr_run (h := h) hP.good hk hc rfl hpc hw
+  exact ⟨hLf, pc, haddr, hours, l, hl, hst⟩
 
 /-- **A direct call at its `call` instruction** (the arguments moved). -/
-theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
+theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {f : SymRef} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
@@ -1005,7 +1011,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
     (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data)
     (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) :
-    Ev (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
+    Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f)))).toBitVec =
       contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
@@ -1034,17 +1040,20 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
   rcases hfd : Mx.findDirect E.P a.unit f with _ | ⟨u, fn⟩
   · -- foreign: the import call's effect (`importCall_wp`)
     have hint := hC.noUndefInternal _ _ _ _ hcall hfd
-    obtain ⟨-, pc0, haddr, hext, hlen, hw0⟩ := importCall_wp hX hcall hint hfd hk0 hc0 hold hW
+    obtain ⟨-, pc0, haddr, hours, hnr, hlen, hw0⟩ := importCall_wp hX hcall hint hfd hk0 hc0 hold hW
     have e := addrOf_succ_eq hc
     dsimp only at e
     rw [← e, hRAd] at hw0
-    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0 ?_
+    refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk0 hc0 rfl hpc (fun _ h => h.elim) hw0
+      (fun h => ECtx.quiet h) ?_
     rintro t' rfl
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩)
-      (sig := ⟨args.map (fun a => .int a.w.n), ret.map (fun p => .int p.1.n)⟩) (ra := RA)
+    obtain ⟨hargs, hint', hlen'⟩ := argsAt_abiArgs a.regs (pushed t.data RA) E.I.base.top args hlen fun q hq => by
+      rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq
+    refine .inr (ev_extAt (t := ⟨pushed t.data RA, pc0⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hours hnr haddr hargs (AbiClassify.alOk_of_al_zero hint' hlen' (hst.al_pushed RA)) ?_
+      (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
@@ -1052,17 +1061,11 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
       rw [hrsp']; exact pushed_load _ _ hsp8
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
-    · rw [argVals_eq a.regs _ args hlen fun q hq => by
-        rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
-      exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · have hret : ret.map (fun p => Open.AbiSlot.int p.1.n) = (ret.map (·.1.n)).map .int := by
-        rw [Option.map_map]; rfl
-      show Match E (.wait _ (.ext _ _ RA (ret.map (fun p => Open.AbiSlot.int p.1.n)) :: ctl) h) _
-      rw [hret]
-      exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA rfl
+    · exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
   · -- internal
     refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
-      (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) ?_
+      (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quiet h) ?_
     rintro t' rfl
     have hargs := hfit u fn hfd
     obtain ⟨un, hu, hfn, hlab⟩ := hC.direct _ _ _ _ hfd
@@ -1138,7 +1141,7 @@ theorem drop_succ_of {α : Type _} {xs : List α} {k : Nat} {x : α} {rest : Lis
 
 /-- **A direct call at its body position.** -/
 theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
-    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
+    (hN : SlotsNodup E) (hGB : GuardBig E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {f : SymRef} {args : List Mx.Arg}
     {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
@@ -1189,7 +1192,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
           rw [he'.regs q.2 (fun h' => hrax (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]
           exact hl q hq, hd'⟩) ?_
   rintro t hk' hc' htpc ⟨he, hl, hal⟩
-  refine ev_call_direct hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
+  refine ev_call_direct hP hC hX hN hGB hk' hc' htpc ?_ hcs hcall hhp
     (callState_of hP.valid (fun r hr' => by
       simp only [List.mem_append, List.mem_singleton] at hr'
       rcases hr' with hr' | rfl
@@ -1204,7 +1207,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
 
 /-- **An indirect call at its `call` instruction** (the arguments moved,
 the target in `r10`). -/
-theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E) (hRX : RetNotExt E)
+theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
     (hN : SlotsNodup E) (hGB : GuardBig E) {t : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr}
     {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {k jc : Nat}
@@ -1218,7 +1221,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
         Mx.argsFit fn.params (Mx.abiArgs a.regs args) = true) ∨
       (∃ sym, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = none ∧ sym.unit = none ∧
         Mx.declFits E.P sym.name args ret = true)) :
-    Ev (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
+    Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.callInd g args ret :: is) term stk m) 2 (.run t ctl h) := by
   have hRA : (E.I.base.exe.addrOf jc + .ofNat (dirSize (callReg .r10))).toBitVec = contAddr E a l k := by
     unfold contAddr ECtx.addr; rw [hcont, ← addrOf_succ_eq hc]
   have hok := hst.rest.frameOK
@@ -1241,7 +1244,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       JumpWp E.I.base (fun _ => False) (E.I.base.exe.addrOf jc) ⟨callReg .r10, dirSize (callReg .r10)⟩ J t.data := by
     intro J hJ; rw [← hRAd, ← hr10] at hJ; exact jumpWp_callReg hex hold hW hJ
   refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
-    (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) ?_
+    (hw (fun t' => t' = ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) rfl) (fun h => ECtx.quiet h) ?_
   rintro t' rfl
   rcases hsrc with ⟨sym, u, fn, hsym, hfd, hargs⟩ | ⟨sym, hsym, hfd, hun, hdf⟩
   · -- internal
@@ -1258,12 +1261,15 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       refine pfault_match hst.rsp hlo htopsp hst.rest hu hfn ?_ rfl
       rw [hB, hC.stackLo, frameOf_size] at hfits; omega
   · -- foreign
-    obtain ⟨r, hext, hr, hlen, haddr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
+    obtain ⟨hlen, haddr, hours, hnr⟩ := hX.indirect _ _ _ _ _ _ hcall hsym hfd hun hdf
     have hrsp' : ((pushed t.data RA).regs.get64 .rsp).toNat = a.sp - 8 := pushed_rsp _ _ hsp8
-    refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩)
-      (sig := ⟨args.map (fun a => .int a.w.n), r.map .int⟩) (ra := RA)
+    obtain ⟨hargs, hint', hlen'⟩ := argsAt_abiArgs a.regs (pushed t.data RA) E.I.base.top args hlen fun q hq => by
+      rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq
+    refine .inr (ev_extAt (t := ⟨pushed t.data RA, Int64.ofBitVec (a.regs g)⟩) (ra := RA)
       (s' := .wait (.pending a ret is term :: stk) m a.sp a.heap)
-      hX hRX hext (hX.fits _ _ hext) haddr ?_ (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
+      hX hours (fun ra hra => by rw [Int64.toBitVec_ofBitVec]; exact hnr ra hra) haddr hargs
+      (AbiClassify.alOk_of_al_zero hint' hlen' (hst.al_pushed RA)) ?_
+      (by show (pushed t.data RA).df = false; rw [pushed_df]; exact hst.df)
       ?_ ?_ ?_ henv ?_ ?_)
     · show (((pushed t.data RA).regs.get64 .rsp).toNat + 8) % 16 = 0
       rw [hrsp', show a.sp - 8 + 8 = a.sp by omega, ← hB]; exact frameBase_mod16 _
@@ -1271,14 +1277,12 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
       rw [hrsp']; exact pushed_load _ _ hsp8
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
-    · rw [argVals_eq a.regs _ args hlen fun q hq => by
-        rw [pushed_reg _ _ (argRegs_ne_rsp' (List.of_mem_zip hq).2)]; exact hst.low q hq]
-      exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
-    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA hr
+    · exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
 
 /-- **An indirect call at its body position.** -/
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)
-    (hRX : RetNotExt E) (hN : SlotsNodup E) (hGB : GuardBig E)
+    (hN : SlotsNodup E) (hGB : GuardBig E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg}
     {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
@@ -1354,7 +1358,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
           rw [he'.regs q.2 (fun h' => hrax (by rw [← (List.mem_singleton.mp h')]; exact (List.of_mem_zip hq).2))]
           exact hl q hq, by rw [he'.regs .r10 (by simp)]; exact hd, hd'⟩) ?_
   rintro t hk' hc' htpc ⟨he, hl, hr, hal⟩
-  refine ev_call_indirect hP hC hX hRX hN hGB hk' hc' htpc ?_ hcs hcall hhp
+  refine ev_call_indirect hP hC hX hN hGB hk' hc' htpc ?_ hcs hcall hhp
     (callState_of hP.valid (fun r hr' => by
       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr'
       rcases hr' with hr' | rfl | rfl

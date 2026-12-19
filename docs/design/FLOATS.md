@@ -51,11 +51,11 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F9 | NaNs | payloads are chosen at the producing operation within `Permitted`, and are preserved bit for bit by every copy, load, store, `memcpy`, cast to the same type, `-x`, `fabs` and the ABI |
 | F10 | Signed zeros | exact, as in IEEE 754. No folding or rewrite may change the sign of a zero |
 | F11 | Memory | a new chunk, `Chunk.flt f` with `f` a format (`.f32` or `.f64`). Its bytes are the little-endian bit pattern, so they are the same bytes as an unsigned integer of its width |
-| F12 | ABI events | a new `AbiVal.sse w v` constructor, so events carry the register class. The lifting reads SSE arguments from `%xmm0`–`%xmm7` and SSE results from `%xmm0` |
-| F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). The trusted lifting has its own small rule, and the two are proved to agree. The complex slice extends both |
+| F12 | ABI events | a new `AbiVal.sse w v` constructor, so C events carry the register class, which the source's types give; the machine label has none, and the relation reads each value where a value of its class goes. SSE arguments are read from `%xmm0`–`%xmm7`, or, once those are used up, from their stack slots (section 8), and SSE results from `%xmm0` (by the lifting when this was written; since decision 50's PR C2c by the boundary relation, `Abi.AbiMatch`, where the classifier places them; for a call in, the stack slots are read inside the inbound window below `top`) |
+| F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the trusted boundary rules do; the intake, emission and the checked link still count six in total, section 8); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected (no `%al` handling yet). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake and emission still count six in total, section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -398,9 +398,11 @@ not be enough if the macro told source code otherwise. So:
   dependency-only modes): the host's `stdc-predef.h`
   would derive `__STDC_IEC_559__` again from an overridden
   `__GCC_IEC_559`, and the passes would diverge. The same host pass
-  writes the dependency file and the `.i` of `-save-temps` beside a
-  compilation, so these follow the compiled program's branches too
-  (`tests/run.sh`, *the profile's feature macros*). Checked with the
+  writes the `.i` of `-save-temps` beside a compilation, so for these
+  macros it follows the compiled program's branches too; the dependency
+  file is written from the frontend's own preprocessing (issue #540), so
+  it follows them whatever the host pass does (`tests/run.sh`, *the
+  profile's feature macros*). Checked with the
   host GCC 11.5: with these, `gcc -E -dM` defines neither
   `__STDC_IEC_559__` nor `__STDC_IEC_559_COMPLEX__`, in C11 and C2x
   modes (`stdc-predef.h` derives them from `__GCC_IEC_559` and
@@ -530,7 +532,7 @@ sequence.
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
 | `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
 | `double` → `float` | source: `ToFloatPermitted`: round to nearest for numbers, overflow gives ±∞; any quiet NaN for a quiet NaN, **anything** for a signalling NaN | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss`, which is `Double.toFloat` (deterministic; within the permitted set) |
-| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
+| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | `Mx.fcvt` with the same format: the home's bits, a binary32 normalised by a 32-bit `mov` |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
 
 `(unsigned)-0.5` is `0` and defined: the truncated value is `0`
@@ -688,14 +690,21 @@ a `float` of the same width travel in different registers.
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
-`CallLayout.al` only when `sig.variadic` is true, and the core sets no
-`%al` today. So `Slice`'s existing rejection of unprototyped function
-types ("the slice needs prototypes") is kept for every function
-type, float-free ones and K&R definitions included. Admitting unprototyped calls belongs with the varargs slice, which
-handles `%al` (by setting it from the SSE count of the actual arguments,
-an exact and therefore valid upper bound).
+`CallLayout.al` only when `sig.variadic` is true. The core clears `%al`
+before every call (`xor %eax, %eax`, decision 50's PR C2b), which is a
+valid bound only for a call that passes no vector argument. So
+`Slice`'s existing rejection of unprototyped function types ("the
+slice needs prototypes") is kept for every function type, float-free
+ones and K&R definitions included. Admitting unprototyped calls belongs
+with the varargs slice, whose pending work is computing `%al` from the
+SSE count of the actual arguments, an exact and therefore valid upper
+bound.
 
-**The lifting** (`Target/X64/Open.lean`, trusted):
+**The lifting** (`Target/X64/Open.lean`, trusted), as planned and built
+by floats PR 2. Decision 50's PR C2c removed it again: the target has no
+signatures (`argVals`, `retVal`, `AbiSlot`, `AbiSig.fitsRegs`, `extOf`
+and `Boundary.arity` are gone), and `Abi.AbiMatch` places SSE values
+where the classifier does (docs/design/ABI-MATCH.md):
 - `argVals` takes a list of slots, `AbiSlot := int w | sse w`, instead
   of widths. INTEGER slots are read from `%rdi … %r9` in order, and SSE
   slots from `%xmm0 … %xmm7` in order, as `.sse w ((zmm i).setWidth w)`;
@@ -758,7 +767,9 @@ These are new cases plus one changed parameter type, so the
 statement-deps goldens change. The commit is marked TRUSTED and explains
 this.
 
-**Status (floats PR 2, the ABI at the target).** Landed:
+**Status (floats PR 2, the ABI at the target).** Landed (and, but for
+`AbiVal.sse` and the TRUST.md premises, removed from the target by
+decision 50's PR C2c, above):
 - `AbiVal.sse`, `AbiSlot`, `argVals`/`retVal` over the `%xmm` registers,
   `AbiSig.fitsRegs` in `extOf`, both boundary steps and `Boundary`
   (the intake's `bounds.params`, emission's `callArgsOk` and
@@ -766,7 +777,9 @@ this.
   `LinkError.arity` still bound the total count by six);
 - `abiSlot` for the interface;
 - the TRUST.md premises of section 3;
-- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`).
+- `classify_scalar_agrees` (`VerifiedCC/Target/ClassifyAgree.lean`,
+  deleted in decision 50's PR C2c, when the boundary relation took the
+  classifier into the trusted base).
 
 **Status (floats PR 2b, the ABI on the C side).** Landed: `ToAbi.f32`,
 `ToAbi.f64`, `OfAbi.f32`, `OfAbi.f64` and `ToAbiRet.missingFlt`, so a
@@ -790,12 +803,39 @@ units or the environment, are ordinary steps, and PR 2b's interim rules
 for them are gone: `FltCallOut`'s second case and `Step.callInUB`'s K&R
 premise.
 
-Deferred:
-- to the compiler's ABI PR, which first passes a floating value:
-  `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
-  link check's per-class bound, and emission's per-class caps. The
-  intake refuses floating point, so these see INTEGER-only signatures,
-  for which a count and the slots agree.
+**Status (floats PR S2b1, the linked-image check's contracts).**
+Landed, revising the plan above, whose `AbiSig.fitsRegs` decision 50's
+PR C2c removed:
+- `ImageCheck.ForeignFn` carries per-class counts, not a slot list: its
+  INTEGER arguments (`arity`, the link model's arity, which the trusted
+  link text already describes as a number of integer arguments, so
+  `Link.lean` and the statement's `ForeignFor.arity` are unchanged), its
+  SSE arguments (`sse`) and its result's class (`sseRet`, a result in
+  `%xmm0`). Within the registers, which is all the compiler passes,
+  SysV gives each argument the next register of its own class, so the
+  counts fix the occupied registers of each bank whatever the order of
+  the classes (which parameter uses which register is the prototype's);
+- `ImageCheck.protoOf` counts a prototype's parameters by class
+  (`sseTy`: `float` and `double`, through `C.abiFmt`) and takes its
+  result's; `foreignConflicts` and `arityProblems` compare whole
+  contracts, so, when the caller supplies the units' prototypes
+  (`checkFile`'s `protos`, as the driver does for C units), a contract
+  that disagrees with the matching prototype in either bank or in the
+  result's class is refused (the prototype
+  `double f(void)` places the result in `%xmm0`, so the prototype
+  comparison refuses `--foreign=f:0`, an INTEGER or `void` result,
+  against it);
+- the per-class bound: six INTEGER arguments by `LinkError.arity`, as
+  before, and eight SSE ones by the image check (`sseProblems`);
+- `--foreign=NAME:N[+M][:sse|:int]` (`CheckImage.parseForeign`):
+  `NAME:N` keeps its meaning (`N` INTEGER arguments, an INTEGER or
+  `void` result).
+
+Deferred to PR S2b2, which first passes a floating value: emission's
+per-class caps (with `Bounds`'s `[bounds.params]` per class, imported by
+the emission checks). The intake refuses floating point, so these see
+INTEGER-only signatures, for which the total and the INTEGER count
+agree.
 
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →
@@ -825,14 +865,17 @@ The design:
   direct induction. So the classifier stays out of the trusted base.
 - **`__int128` is outside this ABI slice** (F16). Under SysV,
   `__int128 f(__int128 x, double y)` passes `x` in two INTEGER registers
-  and returns in `%rax:%rdx` (low half in `%rax`), so the one-piece rule
+  and returns in `%rdx:%rax` (low half in `%rax`), so the one-piece rule
   and the agreement lemma above are false for it. The intake rejects
   any parameter or result of a function type whose type is wider than
   eight bytes (`[floats.abi-width]`; today this means `__int128` and
   `unsigned __int128`, whatever lane A admits for them as values).
-  Supporting them means counting INTEGER eightbytes in `AbiSlot` (a
+  Supporting them meant counting INTEGER eightbytes in `AbiSlot` (a
   two-piece slot) and in `fitsRegs`, which belongs with the aggregate
-  ABI slice, where multi-piece arguments arrive anyway.
+  ABI slice, where multi-piece arguments arrive anyway. Since decision
+  50's PR C2c the boundary relation already places a 16-byte INTEGER
+  value as the classifier does (`Abi.AbiMatch`), so what remains is the
+  intake's and the emitter's.
 - **Complex reuse.** The complex slice adds `complexFloat`/
   `complexDouble` to the adapter, and to the lifting's rule (one SSE
   slot of 64 bits holding both parts, or two slots of 64 bits), then
@@ -841,7 +884,17 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then variadic functions stay rejected (`Slice`).
+  Until then the emitter sets `%al` to 0 before every call
+  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  variadic functions pass integer and pointer arguments only (floating
+  types are refused, `Slice.checkFunType`, and trailing floating
+  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
+  floats flag the intake admits a variadic call with a floating named
+  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
+  calls needs `%al` to be an upper bound, at most 8, on the vector
+  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
+  `AlOk`; the exact count is one such bound).
+  Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
 
@@ -1068,11 +1121,10 @@ seams serve (`MidM`, `exprMatch`) and the statements of the seams
 themselves (`MidEnter`, `MidStep`) were still at `false`. The match has
 since been put at the flag in 3b-2h1 (`MidMAt`, `exprMatchAt`), the
 seams' statements in 3b-2h2 (`MidEnterAt`, `MidStepAt`), and the seams
-proved there in 3b-2h4 (below). What remains of floats PR 3b-2 is the
-assembly, listed below: the statement simulation, the calls' match
-(`exprMatch_call`) and the call step's simulation (`call_reach`), the
-returns' and the environment's
-steps (`ret_step`, `wait_step`), the startup memory's object sizes (`objPos_init`), the
+proved there in 3b-2h4 (below). When part B landed, what remained of
+floats PR 3b-2 was the rest of the assembly, listed below (its part A,
+the statement simulation at the flag, and its part B, the calls, the
+returns and the environment at the flag, had landed): the startup memory's object sizes (`objPos_init`), the
 target's progress (`exprMatch_codeOK`,
 `rel_progress`), the construction of `SettingAt` from a successful
 lowering at the flag and the linked source's premises (its
@@ -1081,8 +1133,10 @@ that each lower can define the same external symbol), with its
 `DefsOKAt` and `ObjsPos` fields, as `sliceFacts_setting` gives them at
 `false` (`DefsOKAt` itself is at either flag, and
 `SInvAtTests.dblUnit_defsOKAt` proves a concrete `true` instance),
-`Lower.correct` and the lowering's totality (`Lower.total`), all still
-at `false` or open.
+`Lower.correct` and the lowering's totality (`Lower.total`), all then
+at `false` or open. Parts C and D have since put them all at the
+flag (`objPos_init`, `rel_progress`, `settingAt`, `correctAt` in part
+C, `Lower.total` in part D, below).
 
 **Status (floats PR 3b-2g, the heads at the flag).** Every head's own
 steps hold at either flag (`HeadOKAt`): the integer heads of
@@ -1155,8 +1209,8 @@ type is its lowered type (`sigOf?_ret_of`). The names without `At` are
 the `false` instances, so the statement simulation is unchanged.
 
 The stages of floats PR 3b-2 after 3b-2g, and where each assumption is
-discharged. 3b-2h1 to 3b-2h4 have landed; the assembly and the pin flip
-are open:
+discharged. 3b-2h1 to 3b-2h4 and the assembly's parts A to D have
+landed; the pin flip is open:
 - floats PR 3b-2h1: the relations at the flag, above;
 - floats PR 3b-2h2: the relations and statements of the step at the
   flag. These are the overall relation's parts (`StRAt`, `MSAt`,
@@ -1195,21 +1249,25 @@ are open:
   definition with a floating parameter (`slice.function`), so this
   refuses no unit it admits. `DefsOKAt true` stays a hypothesis of
   `SettingAt true`, satisfiable (`SInvAtTests.dblUnit_defsOKAt`, of
-  `double f(void) { return 1.0; }` and its lowering at `true`). Open
-  item: its proof from the lowering at `true` for every unit, as
-  `sliceFacts_setting` is at `false`, is the assembly PR's below;
+  `double f(void) { return 1.0; }` and its lowering at `true`). When
+  3b-2h3 landed, its proof from the lowering at `true` for every unit was
+  open, `sliceFacts_setting` being at `false`; the assembly's part C has
+  since put `sliceFacts_setting` at the flag, and it stays a field of
+  `SettingAt true`, which `settingAt` builds;
 - floats PR 3b-2h4: the expression step's parts and seams at either
   flag, so the expression-step theorem at `true` (`exprMatch_step_all`)
   takes no part or seam as a hypothesis: only its premises, the setting
   (`SettingAt true`), a matched expression state (`MSAt`), its
   invariant (`InvAt true`) and a target step from a statement `S` with
-  `NotCall S`. `ExprFacts.step` stays at `false`; at `true` the theorem
-  stands alone, for the assembly. The steps of call instructions,
-  `callUB` included, are the calls' proof's:
+  `NotCall S`. When 3b-2h4 landed, `ExprFacts.step` was at `false` and
+  the theorem at `true` stood alone; the assembly's part A has since
+  put it into the facts at the flag (`ExprFactsAt`, `exprFactsAt`). The steps of call instructions,
+  `callUB` included, are the calls' proof's. When 3b-2h4 landed,
   the calls' match (`exprMatch_call`, which proves `CallReady`, a ready
   call or C's silent failure, or a handoff), the call step's simulation
   (`call_reach`, the call transition and its label), and the target's
-  progress are still at `false`: `exprMatch_codeOK` (if the residual
+  progress were at `false`; the assembly's part B has since put the
+  first two at the flag, and part C the target's progress (it was at `false`): `exprMatch_codeOK` (if the residual
   lowered code has a first statement, it is `StOK`; it can be empty, as
   after a true `do` condition, where the target continues by
   `skipLoop`) and `rel_progress` (from a matched
@@ -1235,25 +1293,111 @@ are open:
   `Slice.QualType.flt?`; not a `const double` member), whose access is
   its format's chunk (`accessOf_initTy`, in `done_init`). The paths of a `switch`'s jumps are at the flag
   too (`PathRAt`, `SeekRAt`, `lowS_seek`, `enterR`). The statement
-  simulation (`SimStmt*`) stays at `false`: it is the assembly's;
-- the assembly (open): the statement simulation (`SimStmt*`), the
-  calls' match and step (`exprMatch_call`, `call_reach`), the returns'
-  and the environment's steps (`ret_step`, `wait_step`), the startup
-  memory's object sizes (`objPos_init`) and the target's progress
-  (`exprMatch_codeOK`, `rel_progress`) at the flag, `Lower.correct` at
-  the flag, its units' typing as `∀ P ∈ L.units, TypedAt fl P`
-  (`Progress.UnitsAt.typed`), `SettingAt fl` from the lowering at the
-  flag and the linked source's premises (`WF`), with its `DefsOKAt fl`
-  and `ObjsPos` fields, and `Lower.total` at the flag. Open item: a closed end-to-end
-  instance at `true`, a unit with a closed `SettingAt true` and a
-  concrete matched state with `InvAt true`, on which the expression
-  step runs (`exprMatch_step_all`, and through it `done_cond`,
-  `done_init`, whose handoff (`HandoffAt`, C's `Step.initV` done, the
-  match `StRAt.zero` with a `ZeroRun`) leaves the store and any address calculation
-  still to run, so the instance follows it into the statement
-  simulation (`SimStmtInit.zero_instr`) to run them, the seams of a
-  floating compound
-  assignment, and `enterR` along a `switch`'s path). 3b-2h4's tests
+  simulation (`SimStmt*`) stayed at `false`: it is the assembly's;
+- the assembly, part A: the statement simulation at either flag. The
+  statement step lemmas (`SimStmt*`, `stmt_reach`), the zero
+  initialisations' (`zeroH`, `ZeroHAt fl`) and the facts of the
+  expression match the assembly takes (`ExprFactsAt fl`, with
+  `CallReadyAt fl`) are at the flag. An initialiser's step that stores
+  an expression's value (`initStore_init`) takes the subobject's
+  `styOf?` at the flag. The subobjects that step's match admits
+  (`initTy fl`) are the first slice's scalar types and, at `true`, also
+  unqualified `float` and `double` of default alignment. None is a
+  structure or union (`initTy_notComp`), so C's `initStore` premise on
+  a composite subobject's volatility holds vacuously. `stmtAt_reach` is the statement
+  simulation for `exprMatchAt fl`. It takes the start and the step of
+  the expression match at the flag (`exprFactsAt`: `exprMatch_start`,
+  `exprMatch_step_all`) and, as hypotheses then still to prove at
+  `true`, the code's first statement (`ExprCodeOKH`, `exprMatch_codeOK`
+  at `false`), the calls' readiness (`exprMatch_call` at `false`) and
+  the step of a ready call (`CallHAt fl`, `call_reach` at `false`).
+  Part B discharged the last two, and part C the first. Its tests are `StmtAtTests`;
+- the assembly, part B: the calls, the returns and the environment at
+  either flag. The calls' match (`exprMatch_call`, `callSearch`, with
+  the ready call's arguments at `AbiTyRAt fl` and its signature from
+  `sigOf?` at `fl`), the step of a ready call (`call_reach`), the
+  returns' (`ret_step`, with `toAbiRetAt_lc`, `toAbiRetAt_c`) and the
+  environment's steps (`wait_step`, with an external call's result read
+  by `ofAbiRetAt_lc` and the calls in at `DefsOKAt fl`) are at the flag. At `true` a call may pass and return `float` and
+  `double` values. Their ABI values are their formats' (`abiTyRAt_cases`,
+  `ofAbiAt_c`, `toAbiAt_c`, `Proof/Lower/FrameAt.lean`). At a floating
+  parameter, `C.entryVal` is the identity (`entryIds_call`). The binding
+  itself converts a K&R `float` parameter's received `double`
+  (`C.BindParams.consFlt`, C17 6.9.1p10); for a lowered definition
+  `ParamOK` rules that out, since the received and declared floating
+  kinds agree. The
+  callee's received parameter types slice as its declared ones at either
+  flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
+  floating types are the same type, so a call into a definition of the
+  linked units has the callee's signature at either flag (`call_sig`,
+  `Common.sigOf?_compatIn`; such a callee is not variadic). An
+  external call's signature agrees with every declaration of its symbol
+  in the lowered units (it is the declaration's, or, for a variadic one,
+  starts with its parameters and has its result) (`Common.extSigOK_of_extCallOK`, with the units'
+  declarations `us.map (·.decls)`), through the environment's definition
+  type, which C asks to be compatible with each declaration and with the
+  call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here
+  checks a foreign implementation or its declarations.
+  When part B landed, the statement simulation (`stmtAt_reach`) and the
+  steps of every matched state (`msAt_reach`: statements, expressions,
+  returns and the environment) took only the code's first statement
+  (`ExprCodeOKH`), which part C discharged. Its tests are `StmtAtTests`, with a `double`
+  argument's ABI values in both directions and the `double (double)`
+  prototype's signature and result at `true` only;
+- the assembly, part C: the refinement at either flag. The code's first
+  statement (`exprMatch_codeOK`) and the target's progress
+  (`ret_progress`, `ms_progress`, `rel_progress`) are at the flag, so
+  `exprFactsAt fl` takes no hypothesis and `stmtAt_reach` no longer
+  takes `ExprCodeOKH`, only its local premises (the setting, the match,
+  the invariant and the target's step). The relation of
+  the simulation is `RelAt fl`, and `bsimAt fl` is the backward
+  simulation of `exprMatchAt fl`. The definitions' facts follow from the
+  lowering at the flag (`SF.DefSliceAt fl`, `SF.defOK`,
+  `sliceFacts_setting`): a floating parameter is received and declared
+  as one floating type (`checkFunction_factsAt`), aligned as its format
+  (`check_align_flt`), and lowered to its format (`flt_facts`). With the
+  units' `TypedAt fl` and `Scoped` from the lowering itself
+  (`lowerAt_units`), `settingAt` gives `SettingAt fl` from
+  `ps.mapM (lowerAt fl) = .ok us` and the linked source's `WF`, before
+  any startup memory is chosen. `correctAt` then takes a startup memory up
+  to recorded placement facts (`InitMemUpTo`, as `CorrectStatement`
+  does), gets its objects' positive sizes from the lowering and it
+  (`objPos_init`, from `TypedAt fl`), and gives the refinement:
+  `Lower.correct`'s conclusion at the flag. Its closed
+  instance at `true` is `ClosedAtTests`: a unit with a floating
+  parameter, initialiser, comparison (of `double` operands, an `int`
+  result, so not a floating controlling expression) and compound
+  assignment, a `switch` on
+  an `ftoi`, an `itof` cast and an external call with `double` and
+  `float` arguments and a `double` result. The lowering at `true`
+  accepts it and the lowering at `false` refuses it, both decided by
+  the kernel. Its `WF` is proved, which closes `SettingAt true`
+  (`cUnit_setting`) and the refinement (`cUnit_refines`). The binding of
+  its `double` parameter to `-0.0` goes through `actR_entry` on that
+  setting. `StmtAtTests` has the bit-level fixtures: a mixed `int`,
+  binary32 `-0.0` and binary64 NaN argument list, outgoing (encoded the
+  same by C and the target, each bridge direction checked) and incoming
+  to a callback (decoded the same), a
+  binary32 return and a `float` function's closing brace
+  (`missingFlt`), a pending `float` call's SSE and INTEGER responses
+  (`RetShape`, `EnvViolation`), a mixed callback's `ArgsFit` and its
+  `callIn` step's history, and a
+  mixed cross-unit signature with the external declaration check
+  (`extSigOK_of_extCallOK`, instantiated). `ClosedAtTests` also takes
+  the callee and the signature of the call in `f`'s lowered body, checks
+  that the callee is the external `g`, and checks the closed unit's
+  lowered declarations of `g` against the signature, and
+  a unit defining a `double` object at startup (`objPos_init`). Still
+  open (later than part D): a concrete matched state with
+  `InvAt true` on which the expression step runs (`exprMatch_step_all`,
+  and through it `done_cond`, `done_init`, whose handoff (`HandoffAt`,
+  C's `Step.initV` done, the match `StRAt.zero` with a `ZeroRun`) leaves
+  the store and any address calculation still to run, so a test would
+  follow it into the statement simulation (`SimStmtInit.zero_instr`),
+  the seams of a floating compound assignment, and `enterR` along a
+  `switch`'s path). The closed instance covers these only through the
+  general proofs that `cUnit_refines` instantiates; no test runs them
+  step by step. 3b-2h4's tests
   (`ExprStepAtTests`) check these cases below that level: truth values
   and single lowered steps (`Lc.Step.ite`, `InstrStep.farith`), the
   whole lowered statements of their sources (an initialiser's
@@ -1261,12 +1405,33 @@ are open:
   `switch`'s paths in C and in the lowering, and the seams' statements
   at `true` as types. The stage-level executions of a floating
   combined redex, from its lowered load to its store through `MidHAt
-  true`, are `MatchTests`'; no test runs a `ZeroRun`. Also deferred to that instance: step-level runs of
+  true`, are `MatchTests`'; no test runs a `ZeroRun`. Also deferred: step-level runs of
   the floating loop continuations and of a `switch`'s own `ftoi`
   selector, byte-level checks of a floating member's `init`, and
   further fixtures (a `float` condition from source, a `for` with a
   first clause and a floating test and step, a floating selector with
   no match and no `default`);
+- the assembly, part D: `Lower.total` at the flag (`total`,
+  `Proof/Lower/Total.lean`): under the intake's premises at the flag
+  (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`, `Scoped`), the
+  lowering succeeds with a well-formed `Lc` unit
+  (`∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`, the form composition
+  consumes). Its parts are at either flag: the expressions'
+  (`Proof/Lower/RvalueAt.lean`: a lemma per form of `Typed.nodeF`, at
+  `true`, which the induction uses once the flag is `true`; the calls
+  with floating arguments and results; and the mutual induction
+  `rvalue_ok`, `node_ok`, `lvalue_succ`, `args_succ` and `list_succ`,
+  with the result's type added by `rvalue_succ` and, for a floating
+  value, `rvalue_succT`; the
+  forms of `Typed.node'` but the call stay in `Proof/Lower/Rvalue.lean`), the
+  statements' (`stmt_succ`: a floating test, `CondOk`; an initialiser's
+  floating store, `succ_initStoreT`; a floating result, `RetOk`), and
+  the functions' and the unit's (`func_ok`, `unit_ok`, with floating
+  parameters and results). `ClosedAtTests` proves the premises at `true`
+  for the closed unit (and that the slice at `false` refuses it) and
+  instantiates `total` there, giving the unit of the closed setting with
+  its `Lc.Ok`. The step-by-step run listed open above is still open;
+  it does not block selection;
 - **the pin flip** (after floats PR 3b-2 and selection), which makes
   `Typed.check` `Typed.checkAt true` (and `Slice.check` `checkAt true`).
   It is the PR that supplies `∀ P ∈ L.units, TypedAt true P`, from the
@@ -1280,16 +1445,41 @@ an activation `ActRAt fl` in the function's context, and a `StartAt fl`
 start), floating constants and calls included. Nor do the redex steps
 (`red_TR`, `RStepA.tr`, `TInvAt.rstep`).
 
-Not yet: `Lower.correct` and the lowering's totality with the flag on
-(the rest of floats PR 3b-2). The proofs toward them that hold at
-`floats = false` only include the statement simulation (`SimStmt*`), the
-calls' match (`exprMatch_call`), the target's progress
-(`exprMatch_codeOK`, `rel_progress`), `sliceFacts_setting` and
-`Lower.total`;
-the expression step (`exprMatch_step_all`) holds at either flag
-(3b-2h4). Before
-the pin flips, `Frontend.Bounds` must also count the parameters per
+With part D, floats PR 3b-2 is complete. The lowering's totality holds
+at either flag (`total`, part D). Its premises are the five source
+predicates at the flag (`InSliceAt fl`, `Bounds`, `Names`, `TypedAt fl`,
+`Scoped`), and it gives the successful lowering. `Lower.correct`'s
+conclusion holds at either flag (`correctAt`, part C), from the
+successful lowerings, the linked source's `WF` and a startup memory
+(`InitMem`). It builds the setting at the flag (`settingAt`) and the
+startup memory's `ObjPos` (`objPos_init`) and applies `refinesAt`, which
+takes the setting, `InitMem` and `ObjPos`. `refinesAt` uses `bsimAt`,
+which takes the setting and an environment and obtains the facts of the
+expression match (`exprFactsAt fl`) itself. The parts it
+assembles hold at either flag too: the expression step
+(`exprMatch_step_all`), the calls (`exprMatch_call`, `call_reach`), the
+returns and the environment (`ret_step`, `wait_step`), the target's
+progress (`rel_progress`), the statement simulation (`stmtAt_reach`) and
+the steps of every matched state (`msAt_reach`). None takes a separate
+hypothesis such as `ExprCodeOKH`. For the global facts, `stmtAt_reach`,
+`msAt_reach`, `exprMatch_step_all`, `exprMatch_call`, `call_reach` and
+`rel_progress` take the setting at the flag (`SettingAt`; `rel_progress` also the facts `ExprFactsAt fl`).
+`ret_step` takes the units' facts (`UnitsAt fl`), the return facts
+(`RetsOKAt fl`) and the
+resumption of internal calls (`ResumesInt`). `wait_step` takes the
+units' facts, the lowering, `DefsOKAt fl` and the resumption of external calls
+(`ResumesExt`). Each also has its own local premises: the step theorems
+(`stmtAt_reach`, `msAt_reach`, `exprMatch_step_all`, the latter with a
+`NotCall` statement, `ret_step`, `wait_step`) take a match, its
+invariant and the target's step; `call_reach` also `CallReadyAt` (a
+ready call, or C's silent failure before it); `exprMatch_call`, which
+gives `CallReadyAt` or a handoff, a match and its invariant, with no
+target step; and
+`rel_progress` a related pair whose target is not final (3b-2h4 and the
+assembly's parts A, B and C). Still open: the step-by-step run
+listed above. Before the pin flips, `Frontend.Bounds` must also count the parameters per
 register bank. It still refuses more than six parameters of any type
+in a definition, a declaration that is used, or a call's type
 (`Bounds.tooMany`), so seven `double` parameters, which F16's eight SSE
 registers would pass, are refused.
 
@@ -1397,7 +1587,8 @@ a comparison the negation rule of section 4 applies: eliminating that
 - new instructions: `fbin f op dst a b`, `fsqrt f dst a`, `cvtff`,
   `cvtif (w ∈ {32, 64})`, `cvtfi (w ∈ {32, 64})`, `u64tof`, `ftou64`,
   and `fsetcc f c dst a b` with `c ∈ {oeq, une, ogt, oge}`. There is
-  also `Term.fbr`, keeping flags fused (D4);
+  also `Term.fbr`, keeping flags fused (D4), a later optional rule (see
+  "As built" below);
 - `<` and `<=` are `ogt`/`oge` with the operands swapped;
 - `fneg` and `fabs` are integer operations on the bits (`xor` or `btc`,
   `and` or `btr`, with the sign mask), so no `%xmm`, constant pool or
@@ -1409,6 +1600,87 @@ a comparison the negation rule of section 4 applies: eliminating that
   Binary32 patterns are zero-extended imm32 stores to the low half with
   the high half zeroed, or the same GPR path. There is no `.rodata`
   pool, so the fragments stay label-closed.
+
+**As built: selection (#692, S1).** `Mx` has `fbin`, `fneg`, `fcvt`,
+`itof`, `ftoi`, `fsetcc` and `ftest` on 64-bit virtual registers
+(`Mx.lean`). Their semantics (`Mx/Sem.lean`) are the IR's flat bit
+functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
+`C.fltCmp`, `C.fltTruth`, `intToFltS` and `fltToIntS`. `fsetcc` takes
+the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
+swapped operands is emission's (S2). A floating constant is an
+immediate of its bits (`fconstCode`), and `fneg` is its own instruction
+until emission lowers it to the sign-bit operation above. A conversion
+to `_Bool` is the truth value (`ftruth`, C17 6.3.1.2p1), not `ftoi`. `ftoi` whose
+value truncated toward zero is out of the integer type's range, or of a
+NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
+in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
+semantics has no value, so the tile's soundness never needs it to run
+(`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
+through `exprTile` and `selInstr_flat`); `Select.correct` still takes
+`ShapeExtra`, whose `funcFltFree` rules out every function with a
+floating operation, and lifting it (S3) has to carry the rules through
+that simulation. Each floating operation's table signature has a baseline
+rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
+floating result and a floating return, which go to S2 with the rest of
+the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating
+branch (a branch tests an integer value, which a floating comparison or
+truth test, possibly negated or otherwise combined, produces), so the
+baseline needs none.
+
+There is one register bank. A floating vreg is an ordinary 64-bit vreg,
+binary32 zero-extended, so register allocation and the frame are
+unchanged: floating values spill to the same 8-byte slots, which need no
+16-byte alignment (homes are read and written by general-register `mov`,
+and every SSE instruction emitted has register operands only, so no SSE
+memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
+only within one instruction's sequence, never across instructions or
+calls. The pipeline's `funcFltFree` keeps the floating instructions out
+of the selected code until S3, which drops it.
+
+**As built: emission (#692, S2a).** Each floating instruction has a
+sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
+first operand is loaded into `%rax` and its second, if any, into `%rcx`;
+a core computes the result in `%rax`, zero-extended for binary32, and it
+is stored to the destination's home. The SSE cores use `%xmm13`–`%xmm15`
+as scratch: an operand moves in by `movq` (or is converted from a general
+register by `cvtsi2s*`), and a result moves back by `movd`, which
+zero-extends a binary32 result, or `movq` (or is converted into a general
+register by `cvtts*2si`); a comparison's result comes from the flags
+(`setcc`), and `-x` and a same-format conversion use general registers
+only. Where they differ from the table of section 5, the sequences are:
+- an integer narrower than 64 bits is extended to 64 bits (`movsx` or
+  `cdqe`, Kraken's `cbw` at 64 bits; or `movzx` or a 32-bit `mov`) and
+  converted with the 64-bit `cvtsi2s{s,d}q`; that is one rounding of
+  the exact value, and an unsigned one is below `2^63` once extended;
+- `uint64` → F is `Builtin.u64ToFloat` with `cmov` in place of its
+  branch (`u64ToFltCore`): the conversion of `(n >> 1) | (n & 1)`,
+  doubled, selected when the top bit is set;
+- `Mx.ftoi` to any integer type but `uint64` is the 64-bit
+  `cvtts{s,d}2si`, whose low bits are the result wherever the conversion
+  is defined (the defined range lies within `int64`); to `uint64` it is
+  a port of `Builtin.floatToU64`, keeping its `cmovnc` (`fltToU64Core`:
+  the constant built in a general register and an XMM-to-XMM `movq` in
+  place of `movaps`). Both candidates are converted, and the discarded
+  one may raise the masked invalid flag, which the MXCSR contract allows
+  (docs/TRUST.md). A conversion to
+  `_Bool` is not `ftoi` but the truth test (`ftest`, C17 6.3.1.2p1);
+- `-x` flips the sign bit with a general-register `xor`, and a
+  same-format conversion is the identity on the bits (a 32-bit `mov`
+  clears the high half of a binary32);
+- a comparison is one `ucomis{s,d}` (operands swapped for `<` and `<=`)
+  and `seta`/`setae`, or for `==` and `!=` also the parity flag
+  (`sete` and `setnp`, `setne` or `setp`); the truth value is `!=`
+  against `+0.0` loaded by `movq` from a zeroed general register.
+
+The stepping proofs are local (`Proof/Emit/SeqFlt.lean`: `seq_sse`
+steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
+the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
+`X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
+`X86Float.Consumer.toU64Seq_of_toInt?` and
+`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+(`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
+`unitChecks` no longer refuses a floating instruction. Floating
+parameters, arguments and results (the ABI) are S2b's.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -1465,7 +1737,8 @@ New trusted content, each item in a TRUSTED commit with its reason:
   memory operands and modifiers, in the repin commit (section 1);
 - `Target/X64/Open.lean`: `AbiSlot`, the SSE argument and result registers,
   and the per-bank `AbiSig.fitsRegs` in `extOf`, `extCall`, `callIn`
-  and `Boundary` (section 8);
+  and `Boundary` (section 8; since decision 50's PR C2c, `Abi.AbiMatch`'s
+  SSE cases instead);
 - `C/Value.lean`, `C/Mem.lean`, `C/Expr.lean`, `C/Step.lean`: `Val.f32`/
   `f64`, `Chunk.flt`, the float rules of section 4, the conversions of
   section 5 and the undefined case of F8, each citing its clause;
@@ -1519,8 +1792,8 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission use one arity predicate (pending: intake and emission still count six) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | `AbiSig.fitsRegs` imported by `Bounds`, `extOf` and emission's `callArgsOk`/`unitChecks`; `Emit.total` re-proved from the per-bank premise (section 8) |
-| the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed) | `X86Asm.Call.Properties` |
+| intake, interface, boundary and emission use one arity predicate (pending: intake and emission still count six; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | one per-bank predicate shared by `Bounds` and emission's `callArgsOk`/`unitChecks` (planned as `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures); `Emit.total` re-proved from the per-bank premise (section 8) |
+| the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
 | totality | `lower` rejects only by the intake predicates, all of them named and decidable: the existing ones, F16's (per-bank arity, pending; single-eightbyte signatures, prototypes, no `__int128` conversions) and the proposed `[floats.fenv]`; `select` and `emit` total on every unit that passes them | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
@@ -1999,7 +2272,7 @@ Title: `[from lean-verified-c-compiler] Reject (or record) #pragma STDC FENV_ACC
 >
 > This is AI-generated (Claude Code).
 
-Now (lean-c-frontend f8a2f9da, `LeanCFrontend/Elab/Types.lean`): a
+Now (lean-c-frontend 92db4912, `LeanCFrontend/Elab/Types.lean`): a
 misplaced `FENV_ACCESS` pragma is diagnosed, and a valid one is
 recorded in the AST.
 
@@ -2185,8 +2458,14 @@ it to be closed.
    change.
 4. IR types, `Expr`, `Instr`, `lower` and its proof.
 5. The bridge's chunk cases.
-6. `Mx`, `select` and `emit`, with the sequences, the stepping lemmas
-   (R1, or local ones) and `classify_scalar_agrees`.
+6. `Mx`, `select` and `emit`, with the sequences and the stepping lemmas
+   (R1, or local ones). `classify_scalar_agrees`, which this step used
+   to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
+   classifier itself (section 11). The split is #692's: S1 is `Mx` and
+   selection of the floating operations (section 9, "As built"); S2a is
+   emission of the floating instructions, the unsigned 64-bit sequences
+   included (section 9, "As built: emission"); S2b is the floating ABI at
+   calls, returns and parameters; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

@@ -480,7 +480,7 @@ theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Kept m m' :=
 theorem ofBlocks {m m' : Mem} (h : m'.blocks = m.blocks) : Kept m m' := ofKeeps (Keeps.ofBlocks h)
 
 theorem alloc {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) (n al : Nat) (vol : List (Nat × Nat)) (kind : BlockKind)
-    (owner : Owner) : Kept m (m.alloc n al vol kind owner).1 :=
+    (owner : Owner) {rl : Bool} : Kept m (m.alloc n al vol kind owner rl).1 :=
   ⟨fun b blk hb => ⟨blk, by simp [alloc_blocks, hI.ne_next hb, hb], rfl, rfl, rfl, rfl, rfl, id⟩⟩
 
 theorem persist {m m' : Mem} (h : Kept m m') : Persist m m' :=
@@ -594,10 +594,10 @@ theorem bindParams_sim (hfl : fl.WF fn) (hposd : ∀ d ∈ fn.slots, 0 < d.size)
         mod_sub (Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero h16) (Nat.dvd_of_mod_eq_zero hb16)))
           hoal (by omega)
       have hmapx : ∀ i, i < d.size → (f (base - o + i)).isSome := fun i hi => hmap _ (by omega) (by omega)
-      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) hpos hal (by omega)
+      have hI₀ := hI.allocAt (al := d.align) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) hpos hal (by omega)
         (by omega) hclear hmapx
-      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit
-      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit
+      have hext₀ := hI.memExt_alloc (base - o) d.size d.align d.volatile (.object d.writable) .unit (rl := false)
+      have hk₀ := Kept.alloc hI d.size d.align d.volatile (.object d.writable) .unit (rl := false)
       have hblk₀ : (m.alloc d.size d.align d.volatile (.object d.writable)).1.blocks m.next = some (newBlock m d.size d.align d.volatile (.object d.writable) .unit) := by
         simp [alloc_blocks]
       have hp : PtrTgt (extTa ta m.next (base - o)) (m.alloc d.size d.align d.volatile (.object d.writable)).1 (.blk m.next 0) (base - o) :=
@@ -1054,7 +1054,7 @@ theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv 
     rcases hev with ⟨s, rfl⟩ | rfl
     · exact .inl hb
     · exact .inl hb
-  · by_cases hc : ContractOK E log stk ev
+  · by_cases hc : ContractOK E log m.sharedView stk ev
     · rcases hev with ⟨s, rfl⟩ | rfl
       · have hs : Step instrSem gs E log (.wait stk m) (some (.exit s ops)) .halted := .exit hc hops
         exact .inr ⟨_, .inr (.inr ⟨ta, halted_inv hhalt ta (reach_step hI.reach hs)⟩), plus1 hs⟩
@@ -1225,7 +1225,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
@@ -1269,7 +1269,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)

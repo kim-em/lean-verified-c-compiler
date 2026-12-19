@@ -32,6 +32,8 @@ set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -158,7 +160,7 @@ theorem section_of_func (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
 /-- An emitted unit's pieces are not erased by resolution: its
 definitions are strong, so none is preempted. -/
 theorem erase_emitted {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     (hstrong : ∀ d ∈ c.defs, d.weak = false) (p : Link.Piece) :
     Link.erase cs i p c = { p with foreign := c.foreign } := by
   unfold Link.erase
@@ -181,7 +183,7 @@ theorem erase_emitted {cs : List Link.Component} {envRet : Kraken.Label} {L : Li
 /-- **A function's code in the linked program**: the `.text` piece of its
 unit holds it, after the unit's start label. -/
 theorem linked_func {cs : List Link.Component} {envRet : Kraken.Label} {L : Link.Linked}
-    (hl : Link.link cs envRet = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
+    (hl : Link.link cs envRet prof = .ok L) {i : Nat} {c : Link.Component} (hc : cs[i]? = some c)
     {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj} {bases : List Nat}
     (hobj : emit o u alloc = .ok obj) (hcomp : c = obj.component bases) (hlen : obj.sections.length ≤ bases.length)
     {fi : Nat} {f : Mx.Func} (hf : u.funcs[fi]? = some f) :
@@ -311,7 +313,7 @@ objects' sections are all placed (`hcover`). -/
 theorem funcAt_exists {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length)
     {u fi : Nat} {un : Mx.Unit} {f : Mx.Func} (hu : ms[u]? = some un) (hf : un.funcs[fi]? = some f) :
@@ -380,11 +382,12 @@ theorem placed_cont {u : Nat} {un : Mx.Unit} {fi : Nat} {f : Mx.Func} {l : IR.La
       (callPre (sctxOf (optsOf os u) (fnsOf ms u) fi f (al f)) i).length := by
   simp only [placementOf, funcOf_eq hu hf, hb, hi, Option.map_some, Option.getD_some]
 
-theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) :
+theorem stackRW_of {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀ prof) :
     ∀ x, (L.toImage st).stackLo ≤ x → x < (L.toImage st).top → ¬ (L.toImage st).ReadOnlyAt x := by
   rintro x h1 h2 ⟨r, hr, hr1, hr2⟩
   have := hld.loaded.readOnly r hr
   have := hld.loaded.order
+  dsimp only [Link.Linked.toImageAs] at *
   omega
 
 theorem sym_of {s₀ : MachineState} (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
@@ -599,7 +602,7 @@ theorem funcLabels {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     FuncLabels (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
@@ -664,7 +667,7 @@ theorem labelsPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hcover : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → o.sections.length ≤ b.length) :
     LabelsPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
@@ -964,10 +967,6 @@ structure LinkGaps (os : List Opts) (ms : List Mx.Unit) (objs : List Obj) (bases
     ∀ x, b ≤ x → x < b + n →
       ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
         ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top)
-  /-- The open process has no volatile access (milestone 4): no unit
-lists one (`Link.Component.vols`), and no object has a volatile part
-(`IfaceMx.noVol`). -/
-  noVol : NoVol (Open.image L st F)
 
 theorem mem_layoutFrom : ∀ (ps : List Link.Piece) (pos : Nat) (c : Link.SDir), c ∈ Link.Linked.layoutFrom pos ps →
     (∃ p ∈ ps, c ∈ p.dirs) ∨ 0 < c.size ∧ ∃ n, c = Link.blank n
@@ -993,10 +992,11 @@ theorem mem_exe {L : Link.Linked} {c : Link.SDir} (h : c ∈ L.exe.program) :
 
 /-- **`ExeGood` of the linked image.** -/
 theorem exeGood {L : Link.Linked}
-    {st : Link.Linked.Stack} {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀) (hS : PiecesPlaceable L) :
+    {st : Link.Linked.Stack} {s₀ : MachineState} (hld : Link.LinkLoaded L st s₀ prof) (hS : PiecesPlaceable L) :
     ExeGood (L.toImage st) where
   ov := by
     have := hld.loaded.extent
+    dsimp only [Link.Linked.toImageAs] at this
     show (L.exe.program.map (·.size)).sum < 2 ^ 64
     have : ((L.toImage st).exe.program.map (·.size)).sum ≤ 2 ^ 47 := by omega
     exact Nat.lt_of_le_of_lt this (by decide)
@@ -1025,14 +1025,14 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L) :
     let E := ctxOf os ms al objs L st F (placementOf L os ms al)
     ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func), E.P[u]? = some un → un.funcs[fi]? = some f →
       ∀ (m : Nat) (c : Kraken.Sized Directive), (sized (emitFunc (E.opts u) (E.fns u) fi f (E.al f)))[m]? = some c →
         ∀ i, c.directive = .instr i →
         InstrAt E.I.base (E.pl.entry u fi + m) i ∧
-        (∀ g sig, E.I.ext g = some sig → E.I.base.addr g ≠ some (E.I.base.exe.addrOf (E.pl.entry u fi + m))) ∧
+        Open.OurCode E.I (E.I.base.exe.addrOf (E.pl.entry u fi + m)) ∧
         ¬ Open.InRanges E.I.foreignCode (E.I.base.exe.addrOf (E.pl.entry u fi + m)).toBitVec.toNat := by
   intro E u un fi f hu hf m c hc i hi
   have hent : E.pl.entry u fi = entryOf L os ms al u fi := rfl
@@ -1061,8 +1061,14 @@ theorem placedPlain {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     rw [ha, ha', hat, hat']; omega
   · intro hint
     exact hnoint _ (hld.link.loaded.boundary.stub _ hint)
-  · intro g sig hext haddr
-    exact hnoint _ (hld.boundary.extStub g sig _ hext haddr)
+  · refine ⟨(p.base, p.hi), ?_, ?_, ?_⟩
+    · simp only [E, ctxOf, Open.image, Open.ourTextOf, List.mem_map, List.mem_filter, Bool.and_eq_true,
+        Bool.not_eq_true', beq_iff_eq]
+      exact ⟨p, ⟨hp, hpf, hpk⟩, rfl⟩
+    · show p.base ≤ (L.exe.addrOf _).toBitVec.toNat
+      rw [ha, hat]; omega
+    · show (L.exe.addrOf _).toBitVec.toNat < p.hi
+      rw [ha, hat]; omega
   · rintro ⟨r, hr, hr1, hr2⟩
     simp only [E, ctxOf, Open.image, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hr
     obtain ⟨q, ⟨hq, hqf, -⟩, rfl⟩ := hr
@@ -1085,12 +1091,11 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
     Placed (ctxOf os ms al objs L st F (placementOf L os ms al)) where
   good := exeGood hld.link hS
-  noVol := hg.noVol
   func u un fi f hu hf :=
     placedAt_of_funcAt (st := st) (entryOf_spec (funcAt_exists he hl hb hL hld.link.wf hcov hu hf)) hu hf
   plain := placedPlain he hl hb hL hld hg hcov hS
@@ -1112,7 +1117,7 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
 /-- **The guard covers the 16 bytes below the stack**: it is at least
 `Open.guardMin` bytes (`Open.Boundary.guard`). -/
 theorem guard16_of {L : Link.Linked} {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
-    (hld : Open.LinkLoaded L st F s₀) : st.guardLo + 16 ≤ st.stackLo := by
+    (hld : Open.LinkLoaded L st F s₀ prof) : st.guardLo + 16 ≤ st.stackLo := by
   have := hld.boundary.guard
   simp only [Open.guardMin] at this
   show (Open.image L st F).base.guardLo + 16 ≤ (Open.image L st F).base.stackLo
@@ -1209,10 +1214,9 @@ theorem placed_sub {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : M
     rcases hP.kinds u un fi f hu hf _ c hc' with ⟨i, hdc⟩ | hz
     · obtain ⟨hat, hext, hfor⟩ := hP.plain u un fi f hu hf _ c hc' i hdc
       rw [← Nat.add_assoc] at hat hext hfor
-      refine .inl ⟨i, hdc, hat, ?_, hP.noVol⟩
-      rintro (⟨g, sig, hg, ha⟩ | ⟨sv, ra, w, ctl', rfl, hra⟩)
-      · exact hext g sig hg ha
-      · exact instr_ne_foreignRet hat hfor (henv sv ra w ctl' rfl) hra
+      refine .inl ⟨i, hdc, hat, hext, ?_⟩
+      rintro ⟨sv, ra, ctl', rfl, hra⟩
+      exact instr_ne_foreignRet hat hfor (henv sv ra ctl' rfl) hra
     · exact .inr hz
 
 /-- **`TrampPlaced`** for the link's placement. -/
@@ -1220,8 +1224,8 @@ theorem trampPlaced {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
     TrampPlaced (ctxOf os ms al objs L st F (placementOf L os ms al)) := by
   intro u un fi f l b w cc x y t fl i e hu hf hbl ht hie hne
@@ -1252,8 +1256,8 @@ theorem placed_ctxOf {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hok : ∀ m ∈ ms, m.Ok)
     (hl : os.length = ms.length) (hb : bases.length = objs.length) (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet = .ok L)
-    (hld : Open.LinkLoaded L st F s₀) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
+    (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
+    (hld : Open.LinkLoaded L st F s₀ prof) (hg : LinkGaps os ms objs bases L st F) (hcov : BasesCover objs bases) (hS : PiecesPlaceable L)
     (hD : FuncLabelsDistinct os ms) (hal : ∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) :
     ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ LabelsPlaced (ctxOf os ms al objs L st F pl) ∧
       TrampPlaced (ctxOf os ms al objs L st F pl) ∧ FramesPlaced (ctxOf os ms al objs L st F pl) ∧

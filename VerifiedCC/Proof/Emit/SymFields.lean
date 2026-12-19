@@ -15,7 +15,7 @@ Every symbol of the units with an address is one of four kinds
 (`symClass_of`): an object a unit defines, in our non-text piece of its
 kind; a function a unit defines, in our `.text` piece; a foreign object
 the units declare (`Open.Iface.objs`), inside a foreign data piece; a
-foreign function the units declare (`Open.Iface.ext`), inside a foreign
+foreign function the units declare (`Open.Iface.extNames`), inside a foreign
 `.text` piece. From it, the `symAddr`, `sym`, `oneSize` and `disjoint`
 fields of `LayoutGaps` (`symAddr_of`, `symBounds_of`, `oneSize_of`,
 `disjoint_of`; `layoutGaps_of` assembles them with `globalAlign` given), and every byte of a symbol, or owned by the units, lies
@@ -28,6 +28,8 @@ objects of one kind are those of its section, which are distinct.
 -/
 
 namespace VerifiedCC.Proof.Emit
+
+variable {prof : VerifiedCC.Target.Link.Profile}
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
@@ -70,7 +72,7 @@ theorem global_label_mem {o : Opts} {u : Mx.Unit} {obj : Obj} (h : emit o u al =
 /-- A label of a unit's object is among its component's linked labels. -/
 theorem objLabel_comp {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     {u : Nat} {o : Obj} (ho : objs[u]? = some o) (hstrong : ∀ d ∈ o.defs, d.weak = false) {l : Kraken.Label}
     (hl : l ∈ o.labels) :
@@ -94,7 +96,7 @@ theorem objLabel_comp {objs : List Obj} {bases : List (List Nat)}
 duplicate-label check). -/
 theorem objLabel_unit {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
-    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet = .ok L)
+    (hb : bases.length = objs.length) (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L)
     (hwf : L.wfErrors = [])
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     {u u' : Nat} {o o' : Obj} (ho : objs[u]? = some o) (ho' : objs[u']? = some o')
@@ -176,7 +178,7 @@ theorem globalLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {
     (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y y' : Lc.Global} (hy : y ∈ un.globals) (hy' : y' ∈ un.globals)
     {items items' : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) (hi' : y'.init = some items')
     (heq : symLabel (optsOf os u) y.name = symLabel (optsOf os u) y'.name) : y = y' := by
@@ -228,7 +230,7 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un') {r r' : SymRef}
     (hr : DefIn un r) (hr' : DefIn un' r') (heq : symLabel (optsOf os u) r = symLabel (optsOf os u') r') :
     u = u' ∧ r = r' := by
@@ -267,7 +269,7 @@ theorem defLabel_inj {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bas
 in our non-text piece `p`; (2) a function unit `u` defines, its label
 starting a run of a byte in our `.text` piece `p`; (3) a foreign object
 the units declare (`F.objs`, with the declarations' size `n`); (4) a
-foreign function the units declare (`F.ext`), of size `1`. -/
+foreign function the units declare (`F.extNames`), of size `1`. -/
 def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.Iface) (s : C.Sym) (n a : Nat) :
     Prop :=
   (∃ (u : Nat) (un : Mx.Unit) (y : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) (p : Link.Piece),
@@ -279,7 +281,7 @@ def SymClass (os : List Opts) (ms : List Mx.Unit) (L : Link.Linked) (F : Open.If
       LabelRunIn L (symLabel (optsOf os u) fn.name) 1 p ∧ p.foreign = false ∧ p.kind = .text ∧
       symNat L (symLabel (optsOf os u) fn.name) = some a) ∨
   (∃ al, s.unit = none ∧ (s.name, n, al) ∈ F.objs ∧ Open.addrNat L s.name = some a) ∨
-  (s.unit = none ∧ n = 1 ∧ s.name ∈ F.ext.map (·.1) ∧ Open.addrNat L s.name = some a)
+  (s.unit = none ∧ n = 1 ∧ s.name ∈ F.extNames ∧ Open.addrNat L s.name = some a)
 
 theorem mx_symsOf_mem {ms : List Mx.Unit} {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
     ∃ u un, ms[u]? = some un ∧ ((∃ y ∈ un.globals, s = Cfg.symOfRef u y.name ∧ n = y.size) ∨
@@ -318,7 +320,7 @@ variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (L
 theorem ourObj_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length)
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {y : Lc.Global} (hy : y ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : y.init = some items) {s : C.Sym} (hs : s = Cfg.symOfRef u y.name) :
     ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s y.size a := by
@@ -332,7 +334,7 @@ theorem ourFun_class (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok obj
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {fn : Mx.Func} (hfn : fn ∈ un.funcs)
     {s : C.Sym} (hs : s = Cfg.symOfRef u fn.name) :
     ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s 1 a := by
@@ -348,7 +350,7 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
     (hI : IfaceMx os ms F) {s : C.Sym} {n : Nat} (h : (s, n) ∈ Mx.symsOf ms) :
     ∃ a, (Emit.layout L objs st).symAddr s = some a ∧ SymClass os ms L F s n a := by
   have hwf := hld.link.wf
@@ -387,13 +389,11 @@ theorem symClass_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs
       obtain ⟨⟨un', hu', hfn⟩, hsym⟩ := mx_findDef_spec hfd
       exact ourFun_class he hl hb hbs hf hL hwf hu' hfn hsym.symm
     | none =>
-      have hlk := hI.extDecl u un d hu hd hint hfd (declsLe_of he hl u un d hu hd)
+      have hlk := hI.extDecl u un d hu hd hint hfd
       have hsu : (Cfg.symOfRef u d.name).unit = none := by simp [Cfg.symOfRef, hint]
       have hsn : (Cfg.symOfRef u d.name).name = d.name.name := by simp [Cfg.symOfRef, hint]
-      obtain ⟨pc, hpc⟩ := hld.boundary.extAddr d.name.name _ hlk
-      have hpc' : L.addr d.name.name = some pc := (L.addr_eq _).symm.trans hpc
-      refine ⟨pc.toBitVec.toNat, by rw [symAddr_ext hsu, hsn]; simp [Open.addrNat, hpc'],
-        .inr (.inr (.inr ⟨hsu, rfl, by rw [hsn]; exact mem_of_lookup hlk, by rw [hsn]; simp [Open.addrNat, hpc']⟩))⟩
+      obtain ⟨a, ha⟩ := declFun_addr hld.declsFit hlk
+      exact ⟨a, by rw [symAddr_ext hsu, hsn, ha], .inr (.inr (.inr ⟨hsu, rfl, by rw [hsn]; exact hlk, by rw [hsn]; exact ha⟩))⟩
   · exact ourFun_class he hl hb hbs hf hL hwf hu hfn rfl
 
 end classify
@@ -419,9 +419,9 @@ theorem lookup_of_mem {α β : Type} [BEq α] [LawfulBEq α] {x : α} :
       exact lookup_of_mem h
 
 theorem fun_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {g : _root_.Label}
-    (hg : g ∈ F.ext.map (·.1)) {a : Nat} (ha : Open.addrNat L g = some a) :
+    (hg : g ∈ F.extNames) {a : Nat} (ha : Open.addrNat L g = some a) :
     ∃ p ∈ L.pieces, p.foreign = true ∧ p.kind = .text ∧ p.base ≤ a ∧ a + 1 ≤ p.hi := by
-  obtain ⟨p, hp, h1, h2, h3, h4⟩ := declFun_placed h (List.mem_append_left _ hg) ha
+  obtain ⟨⟨p, hp, h1, h2, -, h3, h4⟩, -⟩ := declFun_placed h (List.mem_append_left _ hg) ha
   exact ⟨p, hp, h1, h2, h3, h4⟩
 
 theorem obj_bounds {L : Link.Linked} {F : Open.Iface} (h : Open.declsFit L F = true) {l : _root_.Label} {n al : Nat}
@@ -449,43 +449,43 @@ theorem pieces_meets {L : Link.Linked} (hwf : L.wfErrors = []) {p q : Link.Piece
 
 section fields
 
-variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
-theorem symClass_at (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+theorem symClass_at (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
-    (ha : (Emit.layout L objs st).symAddr s = some a) : SymClass os ((gs.map select).map prepare) L F s n a := by
-  rw [← Select.symsOf_select, ← Destruct.symsOf_prepare] at h
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) {s : C.Sym} {n a : Nat} (h : (s, n) ∈ Bridge.symsOf gs)
+    (ha : (Emit.layout L objs st).symAddr s = some a) : SymClass os ((Select.selUnits O gs).map prepare) L F s n a := by
+  rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a', ha', hc⟩ := symClass_of he hl hb hbs hf hL hld hI h
   rw [ha] at ha'; cases ha'
   exact hc
 
 /-- **`LayoutGaps.symAddr`**: every symbol of the units has an address. -/
-theorem symAddr_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+theorem symAddr_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) :
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ s n, (s, n) ∈ Bridge.symsOf gs → s ∈ Cfg.syms gs → ((Emit.layout L objs st).symAddr s).isSome := by
   intro s n h _
-  rw [← Select.symsOf_select, ← Destruct.symsOf_prepare] at h
+  rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h
   obtain ⟨a, ha, -⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
   rw [ha]; rfl
 
 /-- **`LayoutGaps.sym`**: a symbol's extent is above address 0, below
 `addrBound`, and off the stack and the 16 bytes below it. -/
-theorem symBounds_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+theorem symBounds_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) :
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ s n a, (s, n) ∈ Bridge.symsOf gs → (Emit.layout L objs st).symAddr s = some a → 0 < a ∧
       a + n ≤ C.Mem.addrBound ∧ (a + n + 16 ≤ st.stackLo ∨ st.top ≤ a) := by
   intro s n a h ha
@@ -495,10 +495,10 @@ theorem symBounds_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p =>
 /-- **`LayoutGaps.oneSize`**: the entries of one symbol have one size
 (`IfaceMx.sameSize` for objects; declarations and functions have size
 `1`, and no symbol is both, `IfaceMx.oneKind`). -/
-theorem oneSize_of (hI : IfaceMx os ((gs.map select).map prepare) F) :
+theorem oneSize_of (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ s n n', (s, n) ∈ Bridge.symsOf gs → (s, n') ∈ Bridge.symsOf gs → n = n' := by
   intro s n n' h h'
-  rw [← Select.symsOf_select, ← Destruct.symsOf_prepare] at h h'
+  rw [← Select.symsOf_selUnits, ← Destruct.symsOf_prepare] at h h'
   obtain ⟨u, un, hu, hc⟩ := mx_symsOf_mem h
   obtain ⟨u', un', hu', hc'⟩ := mx_symsOf_mem h'
   rcases hc with ⟨y, hy, hs, rfl⟩ | ⟨d, hd, hs, rfl⟩ | ⟨fn, hfn, hs, rfl⟩ <;>
@@ -521,7 +521,7 @@ theorem ours_meets {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases
     (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u u' : Nat} {un un' : Mx.Unit} (hu : ms[u]? = some un) (hu' : ms[u']? = some un') {r r' : SymRef}
     (hr : DefIn un r) (hr' : DefIn un' r') (hne : Cfg.symOfRef u r ≠ Cfg.symOfRef u' r') {n n' a a' : Nat}
     {p p' : Link.Piece} (hrun : LabelRunIn L (symLabel (optsOf os u) r) n p)
@@ -545,7 +545,7 @@ theorem addrNat_some {L : Link.Linked} {l : _root_.Label} {a : Nat} (h : Open.ad
 
 section disjoint
 
-variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
@@ -555,12 +555,12 @@ extents. Ours are runs of distinct labels (`defLabel_inj`,
 as are foreign objects and foreign functions (`pieces_disjoint`); foreign
 objects are disjoint (`declsFit`); foreign functions have distinct
 addresses (`Open.Boundary.extInj`) and size `1`. -/
-theorem disjoint_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+theorem disjoint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) :
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ s n s' n' a a', (s, n) ∈ Bridge.symsOf gs → (s', n') ∈ Bridge.symsOf gs → s ≠ s' →
       (Emit.layout L objs st).symAddr s = some a → (Emit.layout L objs st).symAddr s' = some a' →
       ¬ Bridge.Meets a n a' n' := by
@@ -622,13 +622,11 @@ theorem disjoint_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => 
   · intro hmt
     have hae : a = a' := by unfold Bridge.Meets at hmt; omega
     subst hae
-    obtain ⟨sig, hsig⟩ := lookup_of_mem hm
-    obtain ⟨sig', hsig'⟩ := lookup_of_mem hm'
     obtain ⟨pc, hpc, hpa⟩ := addrNat_some hsa
     obtain ⟨pc', hpc', hpa'⟩ := addrNat_some hsa'
     have hpe : pc' = pc := Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (hpa'.trans hpa.symm))
     subst hpe
-    exact hne (sym_eq_of_ext hsu hsu' (hld.boundary.extInj _ _ sig sig' pc' hsig hsig'
+    exact hne (sym_eq_of_ext hsu hsu' (hld.boundary.extInj _ hm _ hm' pc'
       ((L.addr_eq _).trans hpc) ((L.addr_eq _).trans hpc')))
 
 end disjoint
@@ -670,7 +668,7 @@ theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (
 
 section footprint
 
-variable {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+variable {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
   {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
@@ -684,12 +682,12 @@ stack, and every byte of a symbol's extent, is in the loaded image's
 footprint: ours in our pieces (`Image.visible`), a foreign object in its
 symbol's extent (`declsFit`, `objsFit`), a foreign function in the
 `.text` hull. -/
-theorem symsInFootprint_of (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+theorem symsInFootprint_of (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) :
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ x, Cfg.Owned gs (Emit.layout L objs st) x ∨ Bridge.InSym gs (Emit.layout L objs st) x →
       ¬ ((Emit.layout L objs st).stackLo - 16 ≤ x ∧ x < (Emit.layout L objs st).top) → Open.footprint L st F x := by
   intro x hx hs
@@ -718,15 +716,15 @@ end footprint
 
 /-- **`LayoutGaps` but for `globalAlign`** (the section alignment of the
 units' objects, proved apart). -/
-theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+theorem layoutGaps_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+    (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F)
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F)
     (hga : ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
       (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0) :
     LayoutGaps os gs objs L st :=

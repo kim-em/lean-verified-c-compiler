@@ -347,6 +347,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
+    | picked _ _ _ hr _ => simp [RedInSlice] at hr
     | nullptrAccess h _ _ => exact h.elim
     | bitField _ hr _ => cases hr
     | volObj ha => simp [accessed] at ha
@@ -355,6 +356,7 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
     | volAgg ha _ _ hc => cases ha <;> cases hc
   case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases plug_val hp
   case callUB => cases plug_val ‹Plug _ _ _ _›
+  case callPreUB => cases plug_val ‹Plug _ _ _ _›
   case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case stmtExprUB => cases plug_val ‹Plug _ _ _ _›
@@ -403,5 +405,47 @@ theorem switch_entry_case (E : EnvSpec) (k : Cont) (a : Act) (stk : List Frame) 
           (.seq [.case 1 1 sx] (.endBlock [] (.loopDo duffLoop cn (.seq [] (.endBlock [] (.endSwitch k)))))) a stk m) :=
   ⟨.switchS, .exprStep (src_no_conflict _) (.of_plug (by rfl) .here) .intConst,
     .switchV duff_case_in_loop (duff_enter a m k)⟩
+
+/-! ### GNU labels as values have no rule (lean-c-frontend#283)
+
+The intake refuses them (`slice.label-address`, `slice.computed-goto`);
+the semantics gives them no behaviour (docs/C-SEMANTICS.md, *`switch`,
+labels and `goto`*). -/
+
+/-- A computed `goto` is stuck at its statement: no step of any kind, its
+operand not evaluated. -/
+theorem computed_goto_stuck (L : Linked) (E : EnvSpec) (log : List Event) (e : Ast.Expr) (k : Cont) (a : Act)
+    (stk : List Frame) (m : Mem) (ev : Option Event) (s' : State) :
+    ¬ Step L E log (.stmt (.computedGoto e) k a stk m) ev s' := by
+  intro h; cases h
+
+/-- A label's address is stuck as a source expression: `kidsOf` does not
+unfold it, no `Red` step, no `RedUB`, and it is not in `NodeInSlice` at
+any type. -/
+theorem label_addr_stuck (X : Ctx) (f l : String) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
+    kidsOf (.labelAddr f l) = none ∧
+      ¬ NodeInSlice X.L.target (.labelAddr f l) ty ∧
+      (¬ ∃ r m', Red X (.src (.mk (.labelAddr f l) ty cat loc)) m r m') ∧
+      ¬ RedUB X (.src (.mk (.labelAddr f l) ty cat loc)) m := by
+  refine ⟨rfl, fun h => by simp [NodeInSlice] at h, ?_, ?_⟩
+  · rintro ⟨r, m', h⟩
+    cases h with
+    | unfold hk => cases hk
+    | vmUnfold hk => cases hk
+  · intro h
+    cases h with
+    | placed _ hs _ => exact hs
+    | nullptrAccess hn _ _ => exact hn
+    | bitField _ hb _ => cases hb
+    | picked _ _ _ hs _ => exact hs
+    | volObj ha => simp [accessed] at ha
+    | volBitField ha => simp [bfAccessed] at ha
+    | volVa ha => simp [vaAccessed] at ha
+    | volAgg ha => simp [accessed] at ha
+
+/-- A label address in a flattened static initialiser has no startup
+bytes (`initItemBytes`). -/
+theorem label_addr_item_no_bytes (L : Linked) (u : Nat) (f l : String) :
+    initItemBytes L u (.labelAddr f l) = none := rfl
 
 end VerifiedCC.C.SemTestsJump

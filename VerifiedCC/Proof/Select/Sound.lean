@@ -49,15 +49,9 @@ theorem ActRel.regs_set {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (ρ : Regs) 
   ⟨h.unit, h.base, h.frame, hρ⟩
 
 theorem eval_flatVal {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty} {e : Expr t}
-    {v : BitVec t.width} (he : fa.eval FL e = some v) (hef : exprFltFree e = true) :
+    {v : BitVec t.width} (he : fa.eval FL e = some v) :
     flatVal (ofFTemps fa.temps) (actAddrs FL a) e = some (toW v) := by
-  rw [h.addrs]; exact Expr.flat_eq_flatVal _ _ _ e v hef he
-
-set_option hygiene false in
-/-- An operand of an expression with no floating operation (`hff`) has
-none. -/
-macro "flt_sub" : tactic =>
-  `(tactic| (simp only [exprFltFree, Bool.and_eq_true] at hff; first | exact hff | exact hff.1 | exact hff.2))
+  rw [h.addrs]; exact Expr.flat_eq_flatVal _ _ _ e v he
 
 theorem RegsHold.congr {θ θ' : TempVals} {ρ : Regs} (h : RegsHold θ ρ) (he : ∀ t x, θ t x = θ' t x) :
     RegsHold θ' ρ := fun t x => (h t x).trans (he t x)
@@ -176,7 +170,7 @@ theorem single_out {a : Act} {mem : FMem} {i : Mx.Instr} {k : Nat} {w : Bits} {y
 
 theorem temp_sound (t : Sty) : RuleSound (.temp t) none holeCode := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa a mem h _ v hv
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i x
   split at hm
@@ -189,7 +183,7 @@ theorem temp_sound (t : Sty) : RuleSound (.temp t) none holeCode := by
 
 theorem const_sound (w : Bits) (s : Bool) : RuleSound (.const w s) none holeCode := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa a mem h _ v hv
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i c
   split at hm
@@ -202,18 +196,18 @@ theorem const_sound (w : Bits) (s : Bool) : RuleSound (.const w s) none holeCode
 
 theorem null_sound : RuleSound .null none nullCode := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa a mem h _ v hv
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq, Option.some.injEq] at hm
   simp only [Cfg.FAct.eval, Expr.feval, Option.some.injEq] at hv; subst hv
   exact ⟨a.regs, _, rfl, rfl, rfl⟩
 
 theorem sym_sound : RuleSound .sym none symCode := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa a mem h _ v hv
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq, Option.some.injEq] at hm
   rename_i g
   subst hm
-  have hf := eval_flatVal h hv hff
+  have hf := eval_flatVal h hv
   cases hp : FL.symAddr (Cfg.symOfRef a.unit g) with
   | none => simp only [flatVal, actAddrs, hp] at hf; cases hf
   | some p =>
@@ -225,11 +219,11 @@ theorem sym_sound : RuleSound .sym none symCode := by
 
 theorem slot_sound : RuleSound .slot none slotCode := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa a mem h _ v hv
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq, Option.some.injEq] at hm
   rename_i sl
   subst hm
-  have hf := eval_flatVal h hv hff
+  have hf := eval_flatVal h hv
   cases hp : a.frame.slotOff sl with
   | none => simp only [flatVal, actAddrs, hp] at hf; cases hf
   | some off =>
@@ -294,17 +288,17 @@ theorem une_holes {t : Sty} {a : Expr t} {k : Nat} {os : Operands} {fa : Cfg.FAc
 
 theorem un_sound (w : Bits) (s : Bool) (op : IntUn) : RuleSound (.un w s op .reg) none (unCode op w) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a
   split at hm
   · rename_i hc; obtain ⟨rfl, rfl, rfl⟩ := hc
     simp only [Option.some.injEq] at hm; subst hm
     obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, -⟩ := hv
-    have hfa := eval_flatVal h hva (by flt_sub)
+    have hfa := eval_flatVal h hva
     have hra' : low w₁ (act.regs ra) = va := hra va hva
     simp only [flatVal, hfa, Option.map_some, Option.some.injEq] at hf
     refine single_out (y := (toW (t := .int w₁ s₁) v).setWidth 64) ?_ (low_setWidth _ _)
@@ -315,17 +309,17 @@ theorem un_sound (w : Bits) (s : Bool) (op : IntUn) : RuleSound (.un w s op .reg
 
 theorem lnot_sound (w : Bits) (s : Bool) : RuleSound (.lnot w s .reg) none (lnotCode w) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ a
   split at hm
   · rename_i hc; obtain ⟨rfl, rfl⟩ := hc
     simp only [Option.some.injEq] at hm; subst hm
     obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, -⟩ := hv
-    have hfa := eval_flatVal h hva (by flt_sub)
+    have hfa := eval_flatVal h hva
     have hra' : low w₁ (act.regs ra) = va := hra va hva
     simp only [flatVal, hfa, Option.map_some, Option.some.injEq] at hf
     refine single_out (y := (toW (t := .cint) v).setWidth 64) ?_ (low_setWidth _ _)
@@ -341,19 +335,19 @@ theorem lnot_sound (w : Bits) (s : Bool) : RuleSound (.lnot w s .reg) none (lnot
 theorem cmp_sound (w : Bits) (s : Bool) (op : Cmp) :
     RuleSound (.cmp w s op .reg .expr) none (cmpCode w (cmpCond s op)) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a b
   split at hm
   · rename_i hc; obtain ⟨rfl, rfl, rfl⟩ := hc
     simp only [both, Option.bind_some, Option.map_some, Option.some.injEq] at hm; subst hm
     obtain ⟨ra, ob, rfl, hob, -, hra, hrb⟩ := bin_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vb, hvb, -⟩ := hv
     have hra' : low w₁ (act.regs ra) = va := hra va hva
     have hrb' : low w₁ (opVal act.regs ob) = vb := hrb vb hvb
-    simp only [flatVal, eval_flatVal h hva (by flt_sub), eval_flatVal h hvb (by flt_sub), Option.bind_eq_bind, Option.bind_some,
+    simp only [flatVal, eval_flatVal h hva, eval_flatVal h hvb, Option.bind_eq_bind, Option.bind_some,
       Option.pure_def, Option.some.injEq] at hf
     refine single_out (y := (toW (t := .cint) v).setWidth 64) ?_ (low_setWidth _ _)
     rw [← hf]
@@ -366,18 +360,18 @@ theorem cmp_sound (w : Bits) (s : Bool) (op : Cmp) :
 theorem conv_sound (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) :
     RuleSound (.conv w s w' s' .expr) none (convCode w s w') := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ w₂ s₁ s₂ a
   split at hm
   · rename_i hc; obtain ⟨rfl, rfl, rfl, rfl⟩ := hc
     simp only [Option.some.injEq] at hm; subst hm
     obtain ⟨oa, rfl, hoa, hra⟩ := une_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, -⟩ := hv
     have hra' : low w₁ (opVal act.regs oa) = va := hra va hva
-    simp only [flatVal, eval_flatVal h hva (by flt_sub), Option.map_some, Option.some.injEq] at hf
+    simp only [flatVal, eval_flatVal h hva, Option.map_some, Option.some.injEq] at hf
     by_cases hw : w₂.n ≤ w₁.n
     · simp only [hw, ↓reduceIte] at hf
       refine ⟨act.regs, oa, by simp [convCode, hw, execs], by simp [convCode, hw, Operands.opnd], ?_⟩
@@ -408,7 +402,7 @@ def shiftOp (s : Bool) : Shift → Mx.ShiftOp
 theorem shift_sound (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) (op : Shift) :
     RuleSound (.shift w s w' s' op .reg .expr) none (shiftCode (shiftOp s op) w) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ w₂ s₁ s₂ op₁ a n
   split at hm
@@ -427,12 +421,12 @@ theorem shift_sound (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) (op : Shift) :
     simp only [List.cons.injEq] at hq hq'
     obtain ⟨rfl, rfl⟩ := hq
     obtain ⟨rfl, rfl⟩ := hq'
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vn, hvn, -⟩ := hv
     have hra' : low w₁ (opVal act.regs (.reg ra)) = va := hra va hva
     have hrn : low w₂ (opVal act.regs ob) = vn := hrb vn hvn
-    simp only [flatVal, eval_flatVal h hva (by flt_sub), eval_flatVal h hvn (by flt_sub), Option.bind_eq_bind, Option.bind_some] at hf
+    simp only [flatVal, eval_flatVal h hva, eval_flatVal h hvn, Option.bind_eq_bind, Option.bind_some] at hf
     obtain ⟨c, hc, hf⟩ := option_bind_eq_some.mp hf
     by_cases hlt : c < w₁.n
     · simp only [hlt, ↓reduceIte, Option.some.injEq] at hf
@@ -454,19 +448,19 @@ theorem shift_sound (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) (op : Shift) :
 theorem alu_sound (w : Bits) (s : Bool) (op : IntBin) (alu : Mx.Alu) (hop : aluOf op = some alu) :
     RuleSound (.bin w s op .reg .expr) none (aluCode alu w) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a b
   split at hm
   · rename_i hc; obtain ⟨rfl, rfl, rfl⟩ := hc
     simp only [both, Option.bind_some, Option.map_some, Option.some.injEq] at hm; subst hm
     obtain ⟨ra, ob, rfl, hob, -, hra, hrb⟩ := bin_holes hs hh
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vb, hvb, -⟩ := hv
     have hra' : low w₁ (act.regs ra) = va := hra va hva
     have hrb' : low w₁ (opVal act.regs ob) = vb := hrb vb hvb
-    simp only [flatVal, eval_flatVal h hva (by flt_sub), eval_flatVal h hvb (by flt_sub), Option.bind_eq_bind, Option.bind_some] at hf
+    simp only [flatVal, eval_flatVal h hva, eval_flatVal h hvb, Option.bind_eq_bind, Option.bind_some] at hf
     refine single_out (y := (toW (t := .int w₁ s₁) v).setWidth 64) ?_ (low_setWidth _ _)
     cases op₁ <;> simp only [aluOf, reduceCtorEq, Option.some.injEq] at hop <;> subst hop <;>
       simp only [binVal, Option.some.injEq] at hf <;> rw [← hf] <;>
@@ -477,7 +471,7 @@ theorem alu_sound (w : Bits) (s : Bool) (op : IntBin) (alu : Mx.Alu) (hop : aluO
 theorem div_sound (w : Bits) (s : Bool) (op : IntBin) (hop : aluOf op = none) :
     RuleSound (.bin w s op .reg .reg) none (divCode s w op) := by
   refine ⟨?_, instrSound_of_expr rfl _ _⟩
-  intro t' e m hm _ hff k os hs P FL R fa act mem h hh v hv
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
   cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
   rename_i w₁ s₁ op₁ a b
   split at hm
@@ -485,12 +479,12 @@ theorem div_sound (w : Bits) (s : Bool) (op : IntBin) (hop : aluOf op = none) :
     simp only [both, Option.bind_some, Option.map_some, Option.some.injEq] at hm; subst hm
     obtain ⟨ra, ob, rfl, -, hreg, hra, hrb⟩ := bin_holes hs hh
     obtain ⟨rb, rfl⟩ := hreg rfl
-    have hf := eval_flatVal h hv hff
+    have hf := eval_flatVal h hv
     simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨va, hva, vb, hvb, -⟩ := hv
     have hra' : low w₁ (act.regs ra) = va := hra va hva
     have hrb' : low w₁ (act.regs rb) = vb := hrb vb hvb
-    simp only [flatVal, eval_flatVal h hva (by flt_sub), eval_flatVal h hvb (by flt_sub), Option.bind_eq_bind, Option.bind_some] at hf
+    simp only [flatVal, eval_flatVal h hva, eval_flatVal h hvb, Option.bind_eq_bind, Option.bind_some] at hf
     refine single_out (y := (toW (t := .int w₁ s₁) v).setWidth 64) ?_ (low_setWidth _ _)
     cases op₁
     all_goals (try (simp [aluOf] at hop; done))
@@ -836,7 +830,7 @@ theorem load_sound (t : Sty) : RuleSound (.load t .addr) none (loadCode t) := by
   refine ⟨exprSound_of_instr rfl _ _, ?_⟩
   intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
   cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
-  rename_i t₁ x p al
+  rename_i t₁ x p al _
   split at hm
   · rename_i ht; subst ht
     simp only [Pat.matchE, Pat.matchAt, withMeta, Option.map_some, Option.some.injEq] at hm; subst hm
@@ -1035,8 +1029,7 @@ theorem ptrDiff_sound : RuleSound (.ptrDiff .reg .reg) none ptrDiffCode := by
   subst hm
   obtain ⟨ra, ob, rfl, hra, hrbOK, hreg, hva, hvb⟩ := two_holes hs hh
   obtain ⟨rb, rfl⟩ := hreg rfl
-  obtain ⟨-, hs₀⟩ := hs₀
-  simp only [ScaleLegal] at hs₀
+  simp only [Legal, ScaleLegal] at hs₀
   simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hi
   obtain ⟨v, hev, w, hew, hi⟩ := hi
   have h0 : scale ≠ 0 := by have := hs₀.1; omega
@@ -1129,5 +1122,177 @@ theorem copy_sound : RuleSound (.copy .reg .reg) none copyCode := by
   exact ⟨ρ', he, trivial⟩
 
 end Instrs
+
+/-! ### Floating point -/
+
+section Floats
+
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool}
+
+/-- A floating register's format bits, from the low bits at its `Mx` width. -/
+theorem fget_of {f : C.FFmt} {r : BitVec 64} {v : BitVec f.bits} (h : low (width (.flt f)) r = toW (t := .flt f) v) :
+    fget f r = v := by
+  have : fget f r = ofW (t := .flt f) (low (width (.flt f)) r) := by cases f <;> rfl
+  rw [this, h, ofW_toW]
+
+/-- A floating result, zero-extended, is the `Mx` write at its width. -/
+theorem set_fput (ρ : Regs) (r : VReg) {f : C.FFmt} (x : BitVec f.bits) :
+    ρ.set r (fput x) = ρ.setW (width (.flt f)) r (toW (t := .flt f) x) := by
+  cases f <;> rfl
+
+theorem fconst_sound (f : C.FFmt) : RuleSound (.fconst f) none fconstCode := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa a mem h _ v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i f₁ b
+  split at hm
+  · rename_i hc; subst hc
+    simp only [Option.some.injEq] at hm; subst hm
+    simp only [Cfg.FAct.eval, Expr.feval, Option.some.injEq] at hv; subst hv
+    refine ⟨a.regs, _, rfl, rfl, ?_⟩
+    simp only [opVal, Match.nat, List.getElem?_cons_zero]
+    cases f₁ <;> rw [BitVec.ofNat_toNat] <;> exact low_setWidth _ _
+  · cases hm
+
+theorem fneg_sound (f : C.FFmt) : RuleSound (.fneg f .reg) none (fnegCode f) := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i f₁ a
+  split at hm
+  · rename_i hc; subst hc
+    simp only [Option.some.injEq] at hm; subst hm
+    obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
+    simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+    obtain ⟨va, hva, c, hc, hv⟩ := hv
+    refine single_out (y := (toW (t := .flt f₁) v).setWidth 64) ?_ (low_setWidth _ _)
+    simp only [exec, Operands.reg, Operands.opnd, List.getElem?_cons_zero, fget_of (hra va hva), hc,
+      Option.bind_some, hv, Res.ofOption_some, Res.ok_bind, Res.pure_eq, set_fput, Regs.setW]
+  · cases hm
+
+theorem fcmp_sound (f : C.FFmt) (op : Cmp) : RuleSound (.fcmp f op .reg .reg) none (fcmpCode f op) := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i f₁ op₁ a b
+  split at hm
+  · rename_i hc; obtain ⟨rfl, rfl⟩ := hc
+    simp only [both, Option.bind_some, Option.map_some, Option.some.injEq] at hm; subst hm
+    obtain ⟨ra, ob, rfl, -, -, hreg, hva, hvb⟩ := two_holes (ms := []) hs hh
+    obtain ⟨rb, rfl⟩ := hreg rfl
+    simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hv
+    obtain ⟨x, hx, y, hy, c, hc, hv⟩ := hv
+    cases hv
+    refine single_out (y := (toW (t := .cint) (boolBits c)).setWidth 64) ?_ (low_setWidth _ _)
+    simp only [exec, Operands.reg, Operands.opnd, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      fget_of (hva x hx), fget_of (show low _ (act.regs rb) = _ from hvb y hy), hc, Res.ofOption_some, Res.ok_bind, Res.pure_eq, Regs.setW]
+    rfl
+  · cases hm
+
+theorem ftruth_sound (f : C.FFmt) : RuleSound (.ftruth f .reg) none (ftruthCode f) := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i f₁ a
+  split at hm
+  · rename_i hc; subst hc
+    simp only [Option.some.injEq] at hm; subst hm
+    obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
+    simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at hv
+    obtain ⟨x, hx, c, hc, hv⟩ := hv
+    cases hv
+    refine single_out (y := (toW (t := .cint) (boolBits c)).setWidth 64) ?_ (low_setWidth _ _)
+    simp only [exec, Operands.reg, Operands.opnd, List.getElem?_cons_zero, fget_of (hra x hx), hc,
+      Res.ofOption_some, Res.ok_bind, Res.pure_eq, Regs.setW]
+    rfl
+  · cases hm
+
+theorem itof_sound (w : Bits) (s : Bool) (f : C.FFmt) : RuleSound (.itof w s f .reg) none (itofCode w s f) := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i w₁ s₁ f₁ a
+  split at hm
+  · rename_i hc; obtain ⟨rfl, rfl, rfl⟩ := hc
+    simp only [Option.some.injEq] at hm; subst hm
+    obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
+    simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+    obtain ⟨x, hx, hv⟩ := hv
+    have hra' : low w₁ (act.regs ra) = x := hra x hx
+    refine single_out (y := (toW (t := .flt f₁) v).setWidth 64) ?_ (low_setWidth _ _)
+    simp only [exec, Operands.reg, Operands.opnd, List.getElem?_cons_zero, hra', hv,
+      Res.ofOption_some, Res.ok_bind, Res.pure_eq, set_fput, Regs.setW]
+  · cases hm
+
+/-- `ftoi` (to an integer type other than `_Bool`, whose conversion is
+`ftruth`, C17 6.3.1.2p1) is undefined (`.wrong`) exactly where the flat
+conversion is:
+when the value truncated toward zero is out of the integer type's range,
+and for a NaN or an infinity (C17 6.3.1.4p1, and 4p2 for the non-finite
+values; ordinary C, not Annex F.4).
+The rule is required to run only where the source evaluates, so the
+conversion is in range here. -/
+theorem ftoi_sound (f : C.FFmt) (w : Bits) (s : Bool) : RuleSound (.ftoi f w s .reg) none (ftoiCode f w s) := by
+  refine ⟨?_, instrSound_of_expr rfl _ _⟩
+  intro t' e m hm _ k os hs P FL R fa act mem h hh v hv
+  cases e <;> simp only [Pat.matchE, Pat.matchAt, reduceCtorEq] at hm
+  rename_i f₁ w₁ s₁ a
+  split at hm
+  · rename_i hc; obtain ⟨rfl, rfl, rfl⟩ := hc
+    simp only [Option.some.injEq] at hm; subst hm
+    obtain ⟨ra, rfl, -, hra⟩ := un_holes hs hh
+    simp only [Cfg.FAct.eval, Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at hv
+    obtain ⟨x, hx, r, hr, rfl⟩ := hv
+    refine single_out (y := (toW (t := .int w₁ s₁) (BitVec.ofInt w₁.n r)).setWidth 64) ?_ (low_setWidth _ _)
+    simp only [exec, Operands.reg, Operands.opnd, List.getElem?_cons_zero, fget_of (hra x hx), hr,
+      Res.ofOption_some, Res.ok_bind, Res.pure_eq, Regs.setW]
+    rfl
+  · cases hm
+
+end Floats
+
+section FloatInstrs
+
+variable {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool}
+
+theorem farith_sound (f : C.FFmt) (op : FBin) : RuleSound (.farith f op .reg .reg) none (farithCode f op) := by
+  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
+  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
+  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
+  rename_i f₁ x op₁ a b
+  split at hm
+  · rename_i hc; obtain ⟨rfl, rfl⟩ := hc
+    simp only [Pat.matchE, Pat.matchAt, both, Option.bind_some, Option.map_some, Option.some.injEq] at hm
+    subst hm
+    obtain ⟨ra, ob, rfl, -, -, hreg, hva, hvb⟩ := two_holes (ms := []) hs hh
+    obtain ⟨rb, rfl⟩ := hreg rfl
+    instr_step hi
+    obtain ⟨v, hev, w, hew, rfl, rfl⟩ := hi
+    refine ⟨_, ?_, destHolds_setW fa.temps x (farithBits op₁ f₁ v w) act.regs⟩
+    simp only [farithCode, destOf, instrDst, Dest.r, Operands.reg, Operands.opnd, List.getElem?_cons_zero,
+      List.getElem?_cons_succ, List.map, sx]
+    simp only [execs, exec, fget_of (hva v hev), fget_of (show low _ (act.regs rb) = _ from hvb w hew),
+      Res.pure_eq, set_fput]
+  · cases hm
+
+theorem fconv_sound (f f' : C.FFmt) : RuleSound (.fconv f f' .reg) none (fconvCode f f') := by
+  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
+  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
+  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
+  rename_i f₁ f₂ x a
+  split at hm
+  · rename_i hc; obtain ⟨rfl, rfl⟩ := hc
+    simp only [Pat.matchE, Pat.matchAt, Option.some.injEq] at hm; subst hm
+    obtain ⟨r, rfl, -, hv⟩ := oner_holes (ms := []) hs hh
+    instr_step hi
+    obtain ⟨v, hev, rfl, rfl⟩ := hi
+    refine ⟨_, ?_, destHolds_setW fa.temps x (fconvBits f₁ f₂ v) act.regs⟩
+    simp only [fconvCode, destOf, instrDst, Dest.r, Operands.reg, Operands.opnd, List.getElem?_cons_zero,
+      List.map, sx]
+    simp only [execs, exec, fget_of (hv v hev), Res.pure_eq, set_fput]
+  · cases hm
+
+end FloatInstrs
 
 end VerifiedCC.Backend.X64.Rules

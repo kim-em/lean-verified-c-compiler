@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.SliceFacts
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Destruct.Prepare
+import VerifiedCC.Proof.Select.Syms
 import VerifiedCCSpec.Target.X64.Open
 
 /-!
@@ -27,8 +28,7 @@ linearisation and the selection:
   parameters' widths (`select_linearise`, `unit_select_linearise`:
   definitional);
 * **the types of the slice**: `styOf?` and `C.abiWidth` agree
-  (`abiWidth_of_styOf`), so the signature `abiSig` the interface gives a
-  function is `abiOfSig` of the one the lowering gives it (`abiSig_of_sigOf`).
+  (`abiWidth_of_styOf`, `mapM_abiWidth`).
 
 Owner: lane A.
 -/
@@ -94,12 +94,13 @@ declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
 theorem unit_globals {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) :
-    Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) U.globals := by
+    ∃ gs, Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
+      U.globals = gs ++ P.strings.toList.map (Lower.strGlobal T) := by
   unfold Lower.unit at h
   obtain ⟨gs, hgs, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
-  exact forall₂_of_mapM hgs
+  exact ⟨gs, forall₂_of_mapM hgs, rfl⟩
 
 theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
     (h : Lower.global T cs g = .ok y) :
@@ -123,17 +124,26 @@ theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc
   · rfl
   · rw [hc] at this; cases this
 
-/-- A global of a lowered unit is the lowering of a kept object. -/
+/-- A global of a lowered unit is the lowering of a kept object, or a
+string literal's read-only global (`Lower.strGlobal`). -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {y : Lc.Global}
-    (hy : y ∈ U.globals) : ∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y := by
-  obtain ⟨g, hg, hgy⟩ := pw_mem_right (unit_globals h) y hy
-  obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
-  exact ⟨g, hg, hk, hgy⟩
+    (hy : y ∈ U.globals) : (∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y) ∨
+      ∃ d ∈ P.strings.toList, y = Lower.strGlobal T d := by
+  obtain ⟨gs, hpw, he⟩ := unit_globals h
+  rw [he] at hy
+  rcases List.mem_append.1 hy with hy | hy
+  · obtain ⟨g, hg, hgy⟩ := pw_mem_right hpw y hy
+    obtain ⟨hg, hk⟩ := List.mem_filter.1 hg
+    exact .inl ⟨g, hg, hk, hgy⟩
+  · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hy
+    exact .inr ⟨d, hd, rfl⟩
 
 /-- A kept object of a unit is lowered to one of its globals. -/
 theorem mem_of_global {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit T P = .ok U) {g : GlobalVar}
-    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y :=
-  pw_mem_left (unit_globals h) g (List.mem_filter.2 ⟨hg, hk⟩)
+    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y := by
+  obtain ⟨gs, hpw, he⟩ := unit_globals h
+  obtain ⟨y, hy, hgy⟩ := pw_mem_left hpw g (List.mem_filter.2 ⟨hg, hk⟩)
+  exact ⟨y, he ▸ List.mem_append_left _ hy, hgy⟩
 
 /-! ### The lowering's functions -/
 
@@ -182,51 +192,53 @@ theorem decl_of_mem {T : Target} {P : Ast.Program} {U : Lc.Unit} (h : Lower.unit
 
 /-! ### Linearisation and selection -/
 
-/-- The selected linearisation of a unit: its globals and declarations,
-and the selection of the linearisation of each of its functions. -/
-theorem select_linearise (U : Lc.Unit) :
-    (select (middle U)).globals = U.globals ∧ (select (middle U)).decls = U.decls ∧
-      (select (middle U)).funcs = U.funcs.map fun f => Select.selFunc Rules.opt (middleFunc f) := by
+/-- The selected linearisation of a unit, for any optional rules `opt`:
+its globals and declarations, and the selection of the linearisation of
+each of its functions. -/
+theorem select_linearise {opt : List Rules.Rule} (U : Lc.Unit) :
+    (selectWith opt (middle U)).globals = U.globals ∧ (selectWith opt (middle U)).decls = U.decls ∧
+      (selectWith opt (middle U)).funcs = U.funcs.map fun f => Select.selFunc opt (middleFunc f) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [select, selectWith, middle_eq, List.map_map, Function.comp_def]
+  simp [selectWith, middle_eq, List.map_map, Function.comp_def]
 
-theorem selFunc_lin (f : Lc.Func) :
-    (Select.selFunc Rules.opt (middleFunc f)).name = f.name ∧ (Select.selFunc Rules.opt (middleFunc f)).sig = f.sig ∧
-      (Select.selFunc Rules.opt (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
+theorem selFunc_lin {opt : List Rules.Rule} (f : Lc.Func) :
+    (Select.selFunc opt (middleFunc f)).name = f.name ∧ (Select.selFunc opt (middleFunc f)).sig = f.sig ∧
+      (Select.selFunc opt (middleFunc f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) :=
   ⟨rfl, rfl, rfl⟩
 
-/-- The allocated selection of a unit's linearisation: its globals and
-declarations, and the allocation of the selection of the linearisation of
-each of its functions (`prepare`: allocation renames registers and
-destruction turns block parameters into moves, neither touches names or
-signatures). -/
-theorem unit_select_linearise (U : Lc.Unit) :
-    (prepare (select (middle U))).globals = U.globals ∧
-      (prepare (select (middle U))).decls = U.decls ∧
-      (prepare (select (middle U))).funcs =
-        U.funcs.map fun f => prepareFunc (Select.selFunc Rules.opt (middleFunc f)) := by
+/-- The allocated selection of a unit's linearisation, for any optional
+rules `opt`: its globals and declarations, and the allocation of the
+selection of the linearisation of each of its functions (`prepare`:
+allocation renames registers and destruction turns block parameters into
+moves, neither touches names or signatures). -/
+theorem unit_select_linearise {opt : List Rules.Rule} (U : Lc.Unit) :
+    (prepare (selectWith opt (middle U))).globals = U.globals ∧
+      (prepare (selectWith opt (middle U))).decls = U.decls ∧
+      (prepare (selectWith opt (middle U))).funcs =
+        U.funcs.map fun f => prepareFunc (Select.selFunc opt (middleFunc f)) := by
   refine ⟨rfl, rfl, ?_⟩
-  simp [prepare, select, selectWith, middle_eq, List.map_map, Function.comp_def]
+  simp [prepare, selectWith, middle_eq, List.map_map, Function.comp_def]
 
-theorem funcA_lin (f : Lc.Func) :
-    (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).name = f.name ∧
-      (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc Rules.opt (middleFunc f))).params.map (·.1) =
+theorem funcA_lin {opt : List Rules.Rule} (f : Lc.Func) :
+    (prepareFunc (Select.selFunc opt (middleFunc f))).name = f.name ∧
+      (prepareFunc (Select.selFunc opt (middleFunc f))).sig = f.sig ∧
+      (prepareFunc (Select.selFunc opt (middleFunc f))).params.map (·.1) =
         f.params.zipIdx.map fun p => Mx.width p.1.2 := by
   refine ⟨rfl, rfl, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_lin f).2.2, List.map_map]; rfl
+  rw [Destruct.prepareFunc_params_fst, (selFunc_lin (opt := opt) f).2.2, List.map_map]; rfl
 
-/-- Unit `u` of the allocated selected linearisations. -/
-theorem ms_get {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
-    (h : (((lcs.map middle).map select).map prepare)[u]? = some un) :
-    ∃ U, lcs[u]? = some U ∧ un = prepare (select (middle U)) := by
-  simp only [List.getElem?_map, Option.map_eq_some_iff] at h
+/-- Unit `u` of the allocated selected linearisations, unit `u` selected
+with optional rules `O u`. -/
+theorem ms_get {O : Nat → List Rules.Rule} {lcs : List Lc.Unit} {u : Nat} {un : Mx.Unit}
+    (h : ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un) :
+    ∃ U, lcs[u]? = some U ∧ un = prepare (selectWith (O u) (middle U)) := by
+  simp only [Select.selUnits, List.getElem?_map, List.getElem?_mapIdx, Option.map_eq_some_iff] at h
   obtain ⟨m, ⟨g, ⟨U, hU, rfl⟩, rfl⟩, rfl⟩ := h
   exact ⟨U, hU, rfl⟩
 
-theorem ms_get_of {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
-    (((lcs.map middle).map select).map prepare)[u]? = some (prepare (select (middle U))) := by
-  simp [List.getElem?_map, h]
+theorem ms_get_of {O : Nat → List Rules.Rule} {lcs : List Lc.Unit} {u : Nat} {U : Lc.Unit} (h : lcs[u]? = some U) :
+    ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some (prepare (selectWith (O u) (middle U))) := by
+  simp [Select.selUnits, List.getElem?_map, h]
 
 /-! ### Types of the slice -/
 
@@ -242,27 +254,6 @@ theorem abiWidth_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux 
     · rw [h] at h'; exact h'.symm
   | pointer q => simp only [styOf?, Option.some.injEq] at h; subst h; rfl
   | _ => simp [styOf?] at h
-
-/-- A type of the lowering has an INTEGER slot of its width. -/
-theorem abiSlot_of_styOf {t : CType} {s : Sty} (h : styOf? Target.x86_64_linux t = some s) :
-    VerifiedCC.Target.Open.abiSlot Target.x86_64_linux t = some (.int (Mx.width s).n) := by
-  have hw := abiWidth_of_styOf h
-  cases t with
-  | float k => simp [styOf?] at h
-  | _ => simp [VerifiedCC.Target.Open.abiSlot, hw]
-
-/-- The slots of a list of types of the lowering. -/
-theorem mapM_abiSlot {l : List CType} {ss : List Sty} :
-    l.mapM (styOf? Target.x86_64_linux) = some ss →
-      l.mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) = some (ss.map fun t => .int (Mx.width t).n) := by
-  induction l generalizing ss with
-  | nil => intro h; simp only [List.mapM_nil, pure, Option.some.injEq] at h; subst h; rfl
-  | cons t l ih =>
-    intro h
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq] at h
-    obtain ⟨s, hs, ss', hss, rfl⟩ := h
-    simp [List.mapM_cons, abiSlot_of_styOf hs, ih hss]
 
 /-- The widths of a list of types of the lowering. -/
 theorem mapM_abiWidth {l : List CType} {ss : List Sty} :
@@ -295,28 +286,6 @@ theorem sigOf?_inv {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux f = s
     simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨t, ht, rfl⟩ := h
     exact ⟨hps', .inr ⟨hv, t, ht, rfl⟩⟩
-
-/-- `abiSig` from the argument slots and the result of `sigOf?`. -/
-theorem abiSig_of {ps : List CType} {r : CType} {A : List VerifiedCC.Target.Open.AbiSlot} {s : Sig}
-    (hA : ps.mapM (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux) = some A)
-    (hr : (r = .void ∧ s.ret = none) ∨ (r ≠ .void ∧ ∃ t, styOf? Target.x86_64_linux r = some t ∧ s.ret = some t)) :
-    VerifiedCC.Target.Open.abiSig Target.x86_64_linux ps r = some ⟨A, s.ret.map fun t => .int (Mx.width t).n⟩ := by
-  unfold VerifiedCC.Target.Open.abiSig
-  rw [hA]
-  rcases hr with ⟨rfl, hs⟩ | ⟨hv, t, ht, hs⟩
-  · simp [hs]
-  · have e : (match r with
-        | .void => (pure none : Option (Option VerifiedCC.Target.Open.AbiSlot))
-        | t => (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux t).map some) =
-        (VerifiedCC.Target.Open.abiSlot Target.x86_64_linux r).map some := by
-      cases r <;> first | exact absurd rfl hv | rfl
-    simp [e, abiSlot_of_styOf ht, hs]
-
-/-- **The interface's signature of a declaration is its lowering's.** -/
-theorem abiSig_of_sigOf {f : FunType} {s : Sig} (h : sigOf? Target.x86_64_linux f = some s) :
-    VerifiedCC.Target.Open.abiSig Target.x86_64_linux (f.params.map (·.ty)) f.ret.ty =
-      some ⟨s.params.map fun t => .int (Mx.width t).n, s.ret.map fun t => .int (Mx.width t).n⟩ :=
-  abiSig_of (mapM_abiSlot (sigOf?_inv h).1) (sigOf?_inv h).2
 
 /-- The lowering's type of a slice type. -/
 def stySl : Frontend.Slice.Ty → Sty

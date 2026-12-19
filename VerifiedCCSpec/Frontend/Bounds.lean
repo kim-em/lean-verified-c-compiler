@@ -20,9 +20,13 @@ frontend's `WellTyped` does not say so).
 
 Justification: the first slice passes every argument in the six integer
 argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; psABI §3.2.3), and the target lifting's external calls read
-exactly those (`Boundary.arity`). Arguments on the stack come with the
-varargs and ABI slice, which removes this bound. The object size bound is
+`r8`, `r9`; psABI §3.2.3), where the ABI relation places them
+(`AbiMatch`'s `ArgsAt`). Arguments on the stack are a later slice, which
+removes this bound. The bound here is on declared parameters; a call of
+a variadic function passes its trailing arguments too, and the intake
+bounds those calls' arguments in all (`Slice.checkVaArgs`,
+`Typed.callArity`), so a seventh argument of such a call is refused
+there. The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
@@ -58,7 +62,7 @@ def checkExpr : Expr → Array Rejection
 
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => #[]
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => checkExpr e
@@ -97,7 +101,7 @@ def checkStmt : Stmt → Array Rejection
   | .while c b | .doWhile b c | .switch c b => checkExpr c ++ checkStmt b
   | .for c s b _ => (c.map checkExpr).getD #[] ++ (s.map checkExpr).getD #[] ++ checkStmt b
   | .case _ _ s | .default s | .label _ s => checkStmt s
-  | .ret (some e) => checkExpr e
+  | .ret (some e) | .computedGoto e => checkExpr e
   | .vlaBound _ e | .vlaAlloc _ e _ => checkExpr e
   | .vlaExit _ j => checkStmt j
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
@@ -122,7 +126,7 @@ def itemLen : DataItem → Nat
   | .float32 _ => 4
   | .float64 _ => 8
   | .float80 _ | .float128 _ => 16
-  | .addr _ _ => 8
+  | .addr _ _ | .labelAddr _ _ => 8
 
 /-- An object the unit defines, or declares and uses (as `Lower.unit`
 keeps it), that is too large: its type's size, or its initialiser's

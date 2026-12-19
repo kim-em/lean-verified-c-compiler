@@ -223,6 +223,8 @@ structure Spec where
   bssAddr : Nat := 0x401208
   mainName : Nat := 1
   mainShndx : Nat := 1
+  /-- `main`'s `st_other` (its visibility in the low two bits). -/
+  mainOther : Nat := 0
   entry : Nat := 0x400100
   seg0memsz : Nat := 0x104
   dataName : Nat := 7
@@ -240,8 +242,8 @@ def shdr (name type flags addr off size : Nat) (link info entsize : Nat := 0) (a
   le 4 name ++ le 4 type ++ le 8 flags ++ le 8 addr ++ le 8 off ++ le 8 size ++ le 4 link ++ le 4 info ++
     le 8 align ++ le 8 entsize
 
-def sym (name info shndx value size : Nat) : List UInt8 :=
-  le 4 name ++ [info.toUInt8, 0] ++ le 2 shndx ++ le 8 value ++ le 8 size
+def sym (name info shndx value size : Nat) (other : Nat := 0) : List UInt8 :=
+  le 4 name ++ [info.toUInt8, other.toUInt8] ++ le 2 shndx ++ le 8 value ++ le 8 size
 
 def strs (ss : List String) : List UInt8 := ss.flatMap fun s => s.toUTF8.toList ++ [0]
 
@@ -255,7 +257,7 @@ def elf (sp : Spec := {}) : ByteArray :=
     le 8 sp.entry ++ le 8 64 ++ le 8 0x300 ++ le 4 0 ++ le 2 64 ++ le 2 56 ++ le 2 2 ++ le 2 64 ++ le 2 7 ++ le 2 4
   let phdrs := phdr sp.seg0type sp.seg0flags 0 0x400000 0x104 sp.seg0memsz ++ phdr 1 sp.seg1flags 0x200 sp.seg1vaddr 8 16
   let shstr := strs ["", ".text", ".data", ".bss", ".shstrtab", ".symtab", ".strtab"]
-  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 ++ sym 6 0x11 2 0x401200 4
+  let symtab := sym 0 0 0 0 0 ++ sym 8 1 2 0x401204 4 ++ sym sp.mainName 0x12 sp.mainShndx 0x400100 4 sp.mainOther ++ sym 6 0x11 2 0x401200 4
   let strtab := strs ["", "main", "x", "loc"]
   let shdrs := List.replicate 64 0 ++ shdr 1 1 sp.textFlags 0x400100 0x100 4 ++ shdr sp.dataName sp.dataType sp.dataFlags 0x401200 sp.dataOff sp.dataSize (align := sp.dataAlign) ++
     shdr 13 8 3 sp.bssAddr 0x208 8 ++ shdr 18 3 0 0 0x240 shstr.length ++
@@ -282,8 +284,8 @@ theorem elf_ok : True := by
   trivial
 
 def okSyms : List RawSym :=
-  [{ name := "main", value := 0x400100, size := 4, func := true },
-    { name := "x", value := 0x401200, size := 4, func := false }]
+  [{ name := "main", value := 0x400100, size := 4, func := true, obj := false },
+    { name := "x", value := 0x401200, size := 4, func := false, obj := true }]
 
 def okBytes : List (List UInt8) := [[0xc3, 0x90, 0x90, 0x90], [1, 2, 3, 4, 5, 6, 7, 8], []]
 
@@ -296,6 +298,22 @@ theorem elf_ok_syms : True := by
 
 theorem elf_ok_bytes : True := by
   run_tac expectEq (sectionBytes) (some okBytes)
+  trivial
+
+/-- A symbol's visibility is the low two bits of `st_other` (ELF gABI,
+`ELF64_ST_VISIBILITY`; #245): `main` is `STV_DEFAULT` by default,
+`STV_HIDDEN` with `st_other` 2 or `0xfe`, `STV_PROTECTED` with 3,
+`STV_INTERNAL` with 1 or `0xfd`. -/
+def mainVis (sp : Spec := {}) : Option (Option Nat) :=
+  (Elf.parse (elf sp)).toOption.map fun f => (f.symbols.find? (·.name == "main")).map (·.vis)
+
+theorem elf_sym_vis : True := by
+  run_tac expectEq (mainVis) (some (some 0))
+  run_tac expectEq (mainVis { mainOther := 2 }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 0xfe }) (some (some 2))
+  run_tac expectEq (mainVis { mainOther := 3 }) (some (some 3))
+  run_tac expectEq (mainVis { mainOther := 1 }) (some (some 1))
+  run_tac expectEq (mainVis { mainOther := 0xfd }) (some (some 1))
   trivial
 
 /-- Segment 0 writable (`PF_W`): `.text` is writable, though its flags say not. -/
@@ -583,8 +601,8 @@ symbols `environ`, a weak object. -/
 theorem dyn_ok : True := by
   run_tac expectEq ((dynF).isDynamic) true
   run_tac expectEq (dynErr (dynF)) none
-  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true }])
-  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, weak := true }]
+  run_tac expectEq ((dynF).pltSymbols.toOption) (some [{ name := "labs", value := 0x400050, size := 16, func := true, obj := false }])
+  run_tac expectEq ((dynF).dynDefSymbols) [{ name := "environ", value := 0x400180, size := 8, func := false, obj := true, weak := true }]
   run_tac expectEq ((dynF).dynTargets) [(0x400100, 0x400108), (0x400180, 0x400188)]
   trivial
 
@@ -1536,13 +1554,16 @@ theorem pie_reader : True := by
 /-! ### Shared objects (milestone 6, PIC PR 4a)
 
 docs/design/CODE-MODELS.md, section 10: `pieF` without its program
-interpreter and its `PT_PHDR`, and without `DF_1_PIE`. -/
+interpreter and its `PT_PHDR`, and without `DF_1_PIE`; `rel8` (a
+relative relocation) replaces the `.rela.dyn` COPY, and `plt7` stays in
+`.rela.plt`, since the checker's shared-object
+profile refuses `R_X86_64_COPY` (PIC PR 4b). -/
 
 /-- `DT_FLAGS_1` with `DF_1_NOW` alone. -/
 def sharedTags : List (Nat × Nat) := dynTagsOk ++ [(0x6ffffffb, 1)]
 
-def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) : Elf.File :=
-  let f := pieF (tags := tags) (phdr := false) (type := type)
+def sharedF (tags : List (Nat × Nat) := sharedTags) (type : Nat := 3) (dynRel : Elf.Reloc := rel8) : Elf.File :=
+  let f := pieF (tags := tags) (phdr := false) (type := type) (dynRel := dynRel)
   let segments := f.segments.filter (·.type != Elf.PT_INTERP)
   { f with segments, header := { f.header with phnum := segments.length } }
 
@@ -1666,20 +1687,33 @@ def locDyn : List Elf.Symbol :=
    { index := 1, name := "dyn", value := 0, size := 0, bind := 1, type := 2, shndx := 0 },
    { index := 2, name := "ldyn", value := 0x10a8, size := 4, bind := 0, type := 2, shndx := 1 }]
 
-/-- **A shared object's local definitions** (GNU ld's hidden ones): its
-loader view's symbols are the global ones and each local function or
-object of nonzero size inside its allocated section whose name no other
-local, no non-local symbol and no dynamic symbol has (`localsSyms`); an
+/-- `localsF` as a dynamically linked executable (`ET_EXEC` with a
+program interpreter), or a position-independent one (`ET_DYN` with it). -/
+def localsExe (syms : List Elf.Symbol) (pie : Bool) (dyn : List Elf.Symbol := []) : Elf.File :=
+  let f := localsF syms (shared := pie) (dyn := dyn)
+  let interp : Elf.Segment :=
+    { index := 0, type := Elf.PT_INTERP, flags := 4, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 1 }
+  { f with segments := [interp] }
+
+/-- **The local definitions of a shared object or a dynamically linked
+executable** (GNU ld's and lld's hidden ones, #245): its loader view's
+symbols (PLT entries and dynamic definitions aside) are the global ones and each local function or object of nonzero
+size inside its allocated section (`Elf.File.localCandidate` has the full
+rule) whose name no other local, no
+non-local symbol and no dynamic symbol has (`localsSyms`); a static
 executable's are the global ones alone. -/
 theorem shared_locals : True := by
   run_tac (expectEq ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true },
-           { name := "hid", value := 0x1010, size := 4, func := true },
-           { name := "obj", value := 0x1030, size := 8, func := false },
-           { name := "meta", value := 0x10a0, size := 4, func := true },
-           { name := "sect", value := 0x10b8, size := 4, func := true }]))
-  run_tac (expectEq ((localsF localsSyms (shared := false) (dyn := locDyn)).rawSymbols).toOption
-    (some [{ name := "g", value := 0x1008, size := 4, func := true }]))
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false },
+           { name := "hid", value := 0x1010, size := 4, func := true, obj := false },
+           { name := "obj", value := 0x1030, size := 8, func := false, obj := true },
+           { name := "meta", value := 0x10a0, size := 4, func := true, obj := false },
+           { name := "sect", value := 0x10b8, size := 4, func := true, obj := false }]))
+  run_tac (expectEq ((localsF localsSyms (shared := false)).rawSymbols).toOption
+    (some [{ name := "g", value := 0x1008, size := 4, func := true, obj := false }]))
+  run_tac (expectEq (((localsExe localsSyms false (dyn := locDyn)).rawSymbols).toOption,
+      ((localsExe localsSyms true (dyn := locDyn)).rawSymbols).toOption)
+    (((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption, ((localsF localsSyms (dyn := locDyn)).rawSymbols).toOption))
   -- `dyn` and `ldyn` are taken by the dynamic symbol table alone.
   run_tac expectEq ((((localsF localsSyms).rawSymbols).toOption).map (·.map (·.name))) (some ["g", "hid", "obj", "dyn", "meta", "ldyn", "sect"])
   trivial
@@ -1702,8 +1736,30 @@ refusal is the address comparison's, not a missing symbol's; at its
 checked address it passes. -/
 theorem shared_local_moved : True := by
   run_tac (expectEq ((((localsF movedSyms).rawSymbols).toOption).map (·.find? (·.name == "hid")))
-    (some (some { name := "hid", value := 0x100f, size := 4, func := true })))
+    (some (some { name := "hid", value := 0x100f, size := 4, func := true, obj := false })))
   run_tac expectEq (hidOk movedSyms, hidOk localsSyms) (some false, some true)
+  trivial
+
+/-- `symOkWith` of a model definition `d` at `a` against the loader view
+of the executable (`localsExe`, PIE or not) with `syms`. -/
+def exeOk (syms : List Elf.Symbol) (pie : Bool) (a : Int64) (d : Link.SymDef) : Option Bool :=
+  ((localsExe syms pie).rawSymbols).toOption.map fun rs =>
+    symOkWith (fun n => rs.find? (·.name == n)) (fun n => if n == d.name then some a else none) (fun _ => false) d
+
+/-- **An executable's localised definitions are compared as a shared
+object's are** (#245): the moved `hid` is refused at its checked address,
+and the localised object `obj` (8 bytes at `0x1030`) passes as itself and
+is refused with another address, size or kind. -/
+theorem exe_local_compared : True := by
+  run_tac (expectEq ([false, true].map fun pie => (exeOk movedSyms pie 0x1010 { name := "hid", size := 4 },
+      exeOk localsSyms pie 0x1010 { name := "hid", size := 4 }))
+    [(some false, some true), (some false, some true)])
+  run_tac (expectEq ([false, true].map fun pie =>
+      [exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1038 { name := "obj", size := 8, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 4, func := false },
+       exeOk localsSyms pie 0x1030 { name := "obj", size := 8, func := true }])
+    [[some true, some false, some false, some false], [some true, some false, some false, some false]])
   trivial
 
 /-- Sections for `localCandidate`: `.text` at `0x1000` (index 1), one not
@@ -2117,10 +2173,10 @@ theorem pie_abs_code : True := by
   trivial
 
 def alignU (al : Nat) : ImageCheck.CompiledUnit := { name := "u", pieces := [{ kind := .data, dirs := [], align := al }], defs := [] }
-def alignF : Open.Iface := { ext := [], entries := [], objs := [("o", 4, 8192)] }
+def alignF : Open.Iface := { extNames := [], objs := [("o", 4, 8192)], objAligns := [], vols := [] }
 /-- An array of unknown size declared elsewhere with `_Alignas(8192)`:
 only in `objAligns` (#169's fourth review). -/
-def alignAF : Open.Iface := { ext := [], entries := [], objAligns := [("a", 8192, 1)] }
+def alignAF : Open.Iface := { extNames := [], objs := [], objAligns := [("a", 8192, 1)], vols := [] }
 def align8F : Elf.File :=
   { ImageTests.relocFile 2 with
     segments := [{ index := 0, type := Elf.PT_LOAD, flags := 6, offset := 0, vaddr := 0, filesz := 0, memsz := 0, align := 8192 }] }
@@ -2423,6 +2479,257 @@ theorem pie_data_at_bias : True := by
   run_tac expectEq (Elf.dataByteAt biasR [(0x403000, 0x402000)] 0 0x403001) (some 0x20)
   trivial
 
+/-! ### Shared objects (PIC PR 4b): the relocation rules
+
+docs/design/CODE-MODELS.md, section 10. -/
+
+/-- `pieG` as a shared object: without its `PT_INTERP` and `PT_PHDR`, and
+`DT_FLAGS_1` `DF_1_NOW` alone. -/
+def sharedG : Elf.File :=
+  let f := pieG
+  let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+  { f with segments, header := { f.header with phnum := segments.length },
+           dynamic := f.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+
+/-- `dynSyms` with `labs` (the `R_X86_64_JUMP_SLOT`'s symbol) defined at
+`0x400050`, in section 2, which holds it. -/
+def defSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 } else d
+
+/-- `dynSyms` with its third entry (index 2, `environ`, which
+`sharedF`'s relative relocation does not use) a second, defined `labs`:
+the slot's own symbol stays undefined, and the table keeps the three
+entries its 72 bytes hold. -/
+def twinSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 2 then { d with name := "labs", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
+
+/-- `dynSyms` with its third entry a defined `twice`, which a second
+`R_X86_64_JUMP_SLOT` names (`laterSlotRelocs`). -/
+def laterSlotSyms : List Elf.Symbol :=
+  dynSyms.map fun d => if d.index == 2 then { d with name := "twice", value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 } else d
+
+/-- `sharedF`'s relocations with a second slot, for `twice`: a focused
+test of the relocation loop (`dynamicErrors`), whose table size tags
+still describe one slot. -/
+def laterSlotRelocs : List Elf.RelocSection :=
+  [{ index := 7, name := ".rela.plt", target := 3, relocs := [plt7, { plt7 with offset := 0x400108, sym := 2 }] },
+   { index := 8, name := ".rela.dyn", target := 0, relocs := [rel8] }]
+
+/-- An `R_X86_64_GLOB_DAT` for `environ`, which `dynSyms` defines. -/
+def glob6 : Elf.Reloc := { offset := 0x400180, type := 6, sym := 2, addend := 0 }
+
+/-- **A shared object's relocations**: an `R_X86_64_64` naming an object
+the library defines is not a bias relocation (the executable's object
+can preempt it), where in a PIE naming `pieG`'s qualifying global it is; an `R_X86_64_COPY` is refused,
+where a PIE's passes; an `R_X86_64_JUMP_SLOT` for a name the library
+defines is refused, where a PIE's is the PLT check's; and an initialiser
+or finaliser tag may occur once, where an executable's may repeat.
+The slot rule is by name: another `.dynsym` entry defining the slot's
+name is refused too. -/
+theorem shared_relocs : True := by
+  run_tac expectEq ((sharedG).isShared, (sharedG).biasRelocs, (pieG).biasRelocs) (true, [], [(0x400180, 0x400184)])
+  run_tac expectEq ((sharedG).selfObjects.size, (pieG).selfObjects.size) (0, 1)
+  -- It is symbolic instead: the dynamic checks (`dynamicErrors`) accept
+  -- it, and its field is a symbolic target (which the image check keeps off our pieces).
+  run_tac expectEq (dynErr sharedG) none
+  run_tac expectEq (((sharedG).symbolicTargets.contains (0x400180, 0x400188)), ((pieG).symbolicTargets.contains (0x400180, 0x400188))) (true, false)
+  -- A protected (`STV_PROTECTED`) definition too.
+  run_tac (expectEq (let g : Elf.File := { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with other := 3 } else d }
+      (g.biasRelocs, g.symbolicTargets.contains (0x400180, 0x400188))) ([], true))
+  run_tac expectEq (dynErr (sharedF (dynRel := copy5))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac (expectEq (dynErr (sharedF (dynRel := { copy5 with type := 16 })))
+    (some (.dynReloc 8 0 "type 16 is not R_X86_64_64, _GLOB_DAT, _JUMP_SLOT or _RELATIVE (in a shared object)")))
+  run_tac expectEq (dynErr (pieF)) none
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac expectEq (dynErr { pieF with dynsyms := defSlotSyms }) none
+  -- A later slot is checked too: the first (`labs`) is allowed, the
+  -- second names `twice`, which the library defines. (Its field at
+  -- `0x400108` is past `.got`: the name refusal comes first.)
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs })
+    (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A twin of type `STT_NOTYPE`, and a slot whose own symbol is a
+  -- defined local, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with bind := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- `DT_RELACOUNT` in a shared object: over the relative relocation it
+  -- passes; over a symbolic record, or past the table, it is refused.
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 1)]))) none
+  run_tac (expectEq (dynErr (sharedF (dynRel := glob6) (tags := sharedTags ++ [(0x6ffffff9, 1)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  run_tac (expectEq (dynErr (sharedF (tags := sharedTags ++ [(0x6ffffff9, 2)])))
+    (some (.dynamic "DT_RELACOUNT counts entries of DT_RELA that are not R_X86_64_RELATIVE (or is not 0 in a non-PIE)")))
+  -- A COPY first in its table, before another record; a COPY of a
+  -- `STT_NOTYPE` symbol of 4 bytes.
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [copy5, rel8] } else rs })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  run_tac (expectEq (dynErr { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with type := 0, size := 4 } else d })
+    (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object")))
+  -- A defined slot first in its table, an undefined one after it.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := laterSlotSyms, dynRelocs := laterSlotRelocs.map fun rs => { rs with relocs := rs.relocs.reverse } })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A COPY of a strong definition, its table before `DT_JMPREL`'s.
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map (fun d => if d.index == 2 then { d with bind := 1 } else d) }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.reverse }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  -- The slot's own defined symbol an object, or hidden.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := defSlotSyms.map fun d => if d.index == 1 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A repeated tag in a library with no relocation table.
+  run_tac do
+    let g := sharedF (tags := (sharedTags.filter fun (t, _) => ![2, 7, 8, 9, 20, 23].contains t) ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with dynRelocs := [] }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
+  -- A COPY into a section of type `SHT_NOBITS`: the section type alone
+  -- (the destination stays in the file-backed part of its load, which
+  -- the reader's `rawSection` refuses as `nobitsInFile`).
+  run_tac do
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.name == ".dynbss" then { x with type := 8 } else x }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  run_tac do
+    -- Relocation and dynamic sections by their tags and type, not their
+    -- names (the decoded table's and the section header's).
+    let ren (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := f.dynRelocs.map fun rs => { rs with name := ".rela.foreign" },
+               sections := f.sections.map fun x => if x.type == 4 then { x with name := ".rela.foreign" } else x }
+    expectEq (dynErr (ren (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (ren { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (tags := sharedTags ++ [(12, 0x400050), (12, 0x400058)])
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 6 then { x with name := ".dyn2" } else x }
+    expectEq (dynErr g) (some (.dynamic s!"dynamic tag {Elf.hex 12} more than once"))
+  -- The defined names from `SHT_DYNSYM` under another name; a COPY in a
+  -- table whose `sh_info` names a section, a defined slot in one whose
+  -- `sh_info` is 0; a COPY with no `DT_JMPREL` table, a defined slot with
+  -- no `DT_RELA` table.
+  run_tac do
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with sections := g.sections.map fun x => if x.type == 11 then { x with name := ".dsym" } else x }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 8 then { rs with target := 6 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g : Elf.File := { sharedF with dynsyms := defSlotSyms }
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.map fun rs => if rs.index == 7 then { rs with target := 0 } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g := sharedF (dynRel := copy5) (tags := sharedTags.filter fun (t, _) => ![2, 20, 23].contains t)
+    let g : Elf.File := { g with dynRelocs := g.dynRelocs.filter (·.index == 8) }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    let g := sharedF (tags := sharedTags.filter fun (t, _) => ![7, 8, 9].contains t)
+    let g : Elf.File := { g with dynsyms := defSlotSyms, dynRelocs := g.dynRelocs.filter (·.index == 7) }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- Middles: a COPY between two records; a defined slot between two
+  -- undefined ones; a table between two empty relocation sections (on the null section); the
+  -- slot's name defined between two other definitions; a 16-byte COPY.
+  run_tac do
+    let g : Elf.File := { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 8 then { rs with relocs := [rel8, copy5, glob6] } else rs }
+    expectEq (dynErr g) (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object"))
+    let three := [plt7, { plt7 with offset := 0x400108, sym := 2 }, { plt7 with offset := 0x400110 }]
+    let g : Elf.File := { sharedF with dynsyms := laterSlotSyms, dynRelocs := (sharedF).dynRelocs.map fun rs => if rs.index == 7 then { rs with relocs := three } else rs }
+    expectEq (dynErr g) (some (.dynReloc 7 1 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let pad (f : Elf.File) : Elf.File :=
+      { f with dynRelocs := [{ index := 0, name := ".rela.a", target := 0, relocs := [] }] ++ f.dynRelocs ++ [{ index := 0, name := ".rela.b", target := 0, relocs := [] }] }
+    expectEq (dynErr (pad (sharedF (dynRel := copy5)))) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+    expectEq (dynErr (pad { sharedF with dynsyms := defSlotSyms }))
+      (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let defd (i : Nat) (n : String) : Elf.Symbol := { index := i, name := n, value := 0x400050, size := 0, bind := 1, type := 2, shndx := 2 }
+    let g : Elf.File := { sharedF with dynsyms := dynSyms.take 2 ++ [defd 2 "a", defd 3 "labs", defd 4 "b"] }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+    let g : Elf.File := { sharedF (dynRel := copy5) with dynsyms := dynSyms.map fun d => if d.index == 2 then { d with size := 16 } else d }
+    expectEq (dynErr g) (some (.dynReloc 8 0 "R_X86_64_COPY in a shared object"))
+  -- A versioned definition (version index 2) of the slot's name.
+  run_tac do
+    let f := pieG (bytes := lkBytes (glast := envHash ||| 1) (bloomw := envBloom) (versym := [0, 1, 2]))
+    let segments := f.segments.filter fun g => g.type != Elf.PT_INTERP && g.type != Elf.PT_PHDR
+    let g : Elf.File := { f with segments, header := { f.header with phnum := segments.length } }
+    let g : Elf.File := { g with dynamic := g.dynamic.map fun (t, v) => if t == 0x6ffffffb then (t, 1) else (t, v) }
+    let g : Elf.File := { g with dynsyms := g.dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d }
+    expectEq (dynErr g) (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines"))
+  -- An `ET_EXEC`'s defined slot is not this rule's.
+  run_tac expectEq (dynErr { dynF with dynsyms := defSlotSyms }) none
+  -- A COPY after a relative relocation is refused at its index (its
+  -- field at `0x400188` is past `.dynbss`: the COPY refusal comes first).
+  run_tac (expectEq (dynErr { sharedF with dynRelocs := (sharedF).dynRelocs.map fun rs =>
+      if rs.index == 8 then { rs with relocs := [rel8, { copy5 with offset := 0x400188 }] } else rs })
+    (some (.dynReloc 8 1 "R_X86_64_COPY in a shared object")))
+  -- An object twin, and an absolute one, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 1 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := Elf.SHN_ABS, value := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- An `STT_COMMON` twin, and a `STB_GNU_UNIQUE` object twin, count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 5 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with type := 1, bind := Elf.STB_GNU_UNIQUE } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- A weak, and a hidden, definition of the name count too.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with other := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- An `R_X86_64_GLOB_DAT` naming a definition of the library passes,
+  -- its field symbolic.
+  run_tac expectEq (dynErr (sharedF (dynRel := glob6))) none
+  run_tac expectEq ((sharedF (dynRel := glob6)).symbolicTargets.contains (0x400180, 0x400188)) true
+  -- Name-wide: another entry of `.dynsym` defining the slot's name.
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Whatever the slot's own symbol's type or binding (`STT_NOTYPE`, weak).
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with type := 0 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 1 then { d with bind := 2 } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- The definition before the undefined entry the slot names.
+  run_tac (expectEq (dynErr { sharedF with
+      dynsyms := dynSyms.map (fun d => if d.index == 1 then { d with shndx := 2, value := 0x400050 }
+        else if d.index == 2 then { d with name := "labs", value := 0, size := 0, bind := 1, type := 2, shndx := 0 } else d),
+      dynRelocs := (sharedF).dynRelocs.map fun rs => { rs with relocs := rs.relocs.map fun r => if r.type == 7 then { r with sym := 2 } else r } })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  -- Two undefined entries of the name pass.
+  run_tac expectEq (dynErr { sharedF with dynsyms := twinSlotSyms.map fun d => if d.index == 2 then { d with shndx := 0, value := 0 } else d }) none
+  -- Across versions: in `sharedG`, the slot's `labs` has version index
+  -- 2 (a needed version) and a defined twin index 1.
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs" } else d })
+    (some (.dynReloc 7 0 "R_X86_64_JUMP_SLOT for a name the shared object's .dynsym defines")))
+  run_tac (expectEq (dynErr { sharedG with dynsyms := (sharedG).dynsyms.map fun d => if d.index == 2 then { d with name := "labs", shndx := 0, value := 0 } else d })
+    none)
+  -- Each of the six tags, repeated with two different values and with
+  -- the same value.
+  run_tac do
+    for t in [12, 13, 25, 26, 27, 28] do
+      for v in [0x400058, 0x400050, 0] do
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- The first occurrence the table's first record.
+        expectEq (dynErr (sharedF (tags := [(t, 0x400050)] ++ sharedTags ++ [(t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- A first value 0.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- Not adjacent: another of the six between the repetitions.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (if t == 12 then 13 else 12, 0x400060), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+        -- Three times.
+        expectEq (dynErr (sharedF (tags := sharedTags ++ [(t, 0x400050), (t, v), (t, v)])))
+          (some (.dynamic s!"dynamic tag {Elf.hex t} more than once"))
+  run_tac expectEq (dynErr (sharedF (tags := sharedTags ++ [(12, 0x400050), (13, 0x400050)]))) none
+  -- An executable's may repeat, each of the six, in a PIE and in a
+  -- dynamically linked `ET_EXEC`.
+  run_tac do
+    for t in [12, 13, 25, 26, 27, 28] do
+      for v in [0x400058, 0x400050] do
+        expectEq (dynErr (pieF (tags := pieTags ++ [(t, 0x400050), (t, v)]))) none
+        expectEq (dynErr (dynF (tags := dynTagsOk ++ [(t, 0x400050), (t, v)]))) none
+  trivial
+
 /-! ### Foreign thread-local storage
 
 `tlsF`: the small static executable (`elf`) as a link with another
@@ -2509,7 +2816,7 @@ thread-local `x` no symbol (its value is no address). -/
 theorem tls_ok : True := by
   run_tac (expectEq ((tlsView (tlsF)).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".tdata", 0x401200, 8, true, false, false),
-      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true }])))
+      (".bss", 0x401208, 8, true, false, true)], [{ name := "main", value := 0x400100, size := 4, func := true, obj := false }])))
   -- No thread-local symbol, local ones included, is left for placement.
   run_tac expectEq ((tlsF.symbols.any (·.type == 6)), (tlsF.definedSymbols.any (·.type == 6))) (true, false)
   -- An empty initialization image, and `p_align` 1; one at an address
@@ -3039,7 +3346,7 @@ theorem relro_padding_whole : True := by
   run_tac expectEq ((rpWhole.toRawImage).toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView (rpWhole (kept := true))).toOption)
     (some (okSections ++ [(".relro_padding", 0x401210, 0x7f0, true, false, true)],
-      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false }])))
+      okSyms ++ [{ name := "p", value := 0x401300, size := 0, func := false, obj := true }])))
   run_tac expectEq ((rpWhole (loadEnd := 0x401b00)).toRawImage.toOption.map fun R => R.sections.map (·.bytes.toList)) (some okBytes)
   run_tac (expectEq ((tlsView rpLld).toOption)
     (some ([(".text", 0x400100, 4, false, true, false), (".got", 0x401200, 8, true, false, false),

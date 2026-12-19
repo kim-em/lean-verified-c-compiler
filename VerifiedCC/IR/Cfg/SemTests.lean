@@ -71,7 +71,7 @@ def voidSig : Sig := { params := [], ret := none }
 
 /-- A function with slots 0 and 1 (4 bytes each) and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
-  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, []⟩, ⟨1, 4, 4, true, []⟩, ⟨2, 2 ^ 64, 1, true, []⟩], params := [], entry := 0, blocks }
+  { name := ⟨"f", false⟩, sig, slots := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 2 ^ 64, 1, true, [], false⟩], params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
 
@@ -221,7 +221,7 @@ theorem retOut_local_exposed (E : EnvSpec) :
 /-- A unit defining `g` and declaring the external `h`. -/
 def gFn : Func := { name := ⟨"g", false⟩, sig := voidSig, slots := [], params := [], entry := 0, blocks := [(0, blkRet none)] }
 
-def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig⟩], funcs := [gFn] }
+def unitG : Unit := { target := "x86_64-linux", syms := [⟨"h", false⟩, ⟨"g", false⟩], globals := [], decls := [⟨⟨"h", false⟩, voidSig, false⟩], funcs := [gFn] }
 
 /-- The memory with `h` (block 0, the environment's) and `g` (block 1,
 unit 0's), as in the startup state. -/

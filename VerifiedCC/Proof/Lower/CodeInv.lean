@@ -1078,10 +1078,21 @@ theorem linv_member {e c i ty cat l} (ih : LInvAt X fl e) : LInvAt X fl (.mk (.m
   · exact (run_fail k₁).elim
 
 theorem linv_other {n ty c l} (h₁ : ∀ x, n ≠ .var (.local x)) (h₂ : ∀ g, n ≠ .var (.global g))
-    (h₃ : ∀ e sb, n ≠ .deref e sb) (h₄ : ∀ e c i, n ≠ .member e c i) : LInvAt X fl (.mk n ty c l) := by
+    (h₃ : ∀ e sb, n ≠ .deref e sb) (h₄ : ∀ e c i, n ≠ .member e c i)
+    (h₅ : ∀ s, n ≠ .stringLit s := by intro _ h; cases h) : LInvAt X fl (.mk n ty c l) := by
   intro s a s' h
-  rw [lvalue, lvalueNode.eq_5 X n fl h₁ h₂ h₃ h₄] at h
+  rw [lvalue, lvalueNode.eq_6 X n fl h₁ h₂ h₅ h₃ h₄] at h
   exact (run_fail h).elim
+
+theorem linv_str {s₀ ty c l} : LInvAt X fl (.mk (.stringLit s₀) ty c l) := by
+  intro s a s' h
+  rw [lvalue, lvalueNode] at h
+  split at h
+  · rename_i hc
+    rw [Bool.and_eq_true] at hc
+    obtain ⟨rfl, rfl⟩ := run_pure h
+    exact ⟨[], Em.refl rfl, .str hc.1 hc.2⟩
+  · exact (run_fail h).elim
 
 theorem ainv_nil : AInvAt X fl [] := by
   intro s vs s' h
@@ -1257,6 +1268,7 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .atomicCompareExchange .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .atomicSignalFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .labelAddr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
 
 /-- **Designators**: every successful lowering of a designator is
 described by `LowLAt X fl`. -/
@@ -1268,8 +1280,7 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
     (by intro _ _ _ h; cases h)
   | .mk (.floatConst _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
-  | .mk (.stringLit _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
-    (by intro _ _ _ h; cases h)
+  | .mk (.stringLit _) _ _ _ => linv_str
   | .mk (.conv _ _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.unary _ _ _) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
@@ -1354,6 +1365,8 @@ theorem lvalue_inv : ∀ e : Ast.Expr, LInvAt X fl e
   | .mk (.sizeofType ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
   | .mk (.alignofType ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
+    (by intro _ _ _ h; cases h)
+  | .mk (.labelAddr ..) _ _ _ => linv_other (by intro _ h; cases h) (by intro _ h; cases h) (by intro _ _ h; cases h)
     (by intro _ _ _ h; cases h)
 
 theorem args_inv : ∀ args : Array Ast.Expr, AInvAt X fl args.toList

@@ -9,9 +9,15 @@ import VerifiedCC.Proof.Ssa.Preserve
 /-!
 # Emission's premises, from the source
 
-`Emit.total'` takes, of the selected unit `m = select (middle q)` of a
-lowered unit `q`, `NamesOk'` and emission's checks `unitChecks`. This
-file proves the instruction-level parts from the lowering's facts
+This file proves, of the selected unit `m = selectWith opt (middle q)`
+(any optional rules `opt`) of a lowered unit `q`, the facts behind
+`NamesOk'` and emission's checks `unitChecks`. `Emit.total'` takes
+those premises of the *prepared* unit `prepare m` (preparation, which
+destroys SSA block parameters, can change the code and so the sections
+`unitChecks` reads), and `Main/Total.lean` supplies them by the
+transport lemmas `Proof.Destruct.prepare_ok`,
+`Proof.Destruct.namesOk'_prepare` and `Proof.Destruct.unitChecks_prepare`
+from the facts on `m`. This file proves the instruction-level parts from the lowering's facts
 (`EmitFacts.lean`, `LinChecks.lean`): SSA construction keeps them
 (`BlockGood.rw`), and selection keeps the symbols of the `Cfg` code
 (`selInstr_syms`) and its calls' callees, widths and argument counts
@@ -137,11 +143,15 @@ open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
 through a prototyped type `fty` compatible with `d`'s, with the widths
-of `fty`'s signature. No other instruction is a call. -/
+of the signature of its call type (`Slice.callType fty args`: `fty`'s
+for a non-variadic `fty`, else its parameters followed by the trailing
+arguments' types), with at most `Slice.maxCallArgs` arguments if
+variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
-  | .call f rs ret => ∃ s ln d fty sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux fty = some sig ∧
+      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+      Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
   | .callInd .. => False
   | _ => True
@@ -259,8 +269,8 @@ theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) 
     (h : CallGood P S i) : CallGood P S (renI u d i) := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, h7⟩ := h
-    refine ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, ?_⟩
+    obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
     rw [← h7]; cases dst <;> rfl
   | _ => trivial
 
@@ -329,7 +339,7 @@ variable {p : Ast.Program} {opt : List Rules.Rule}
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨⟨hs, s, ln, d, fty, hf, hl, hu, hd, hc, hpr, hsig, hdst⟩, hok⟩ := h
+    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
     cases hr : sig.ret.all (!·.isFlt)
@@ -340,7 +350,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, ?_, ?_⟩
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · rw [← hdst]; cases dst <;> rfl
   | _ =>
@@ -430,12 +440,13 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b)
 
 /-- **The blocks of the selected unit of a lowered unit**: their
 instructions are `MGood`, their terminators name the unit's symbols, and
-return values of their function's result width. -/
-theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.select (Compile.middle q)).funcs) :
+return values of their function's result width, for any optional rules
+`opt`. -/
+theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt (Compile.middle q)).funcs) :
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
   have hok := lower_lcOk hq
-  simp only [Backend.X64.select, Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
+  simp only [Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
   have hb := middle_good hq hok hfn
   intro lb hlb
@@ -443,10 +454,10 @@ theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X6
   rcases hlb with rfl | hlb
   · exact ⟨entryBlock_good _, by simp [entryBlock, termSyms], by simp [entryBlock, Backend.X64.retWidthOk]⟩
   · obtain ⟨l, mb⟩ := lb
-    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks Rules.opt hlb
-    have := selBlock_good (opt := Rules.opt) (hb _ hlb') k
+    obtain ⟨b, k, hlb', rfl⟩ := mem_selBlocks opt hlb
+    have := selBlock_good (opt := opt) (hb _ hlb') k
     refine ⟨this.1, this.2.1, ?_⟩
-    cases hterm : (selBlock Rules.opt b k).1.term with
+    cases hterm : (selBlock opt b k).1.term with
     | ret v =>
       cases v with
       | some v =>

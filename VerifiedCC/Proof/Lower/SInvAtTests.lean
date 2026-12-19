@@ -68,7 +68,7 @@ example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
 1.0; }` never gets stuck from a startup memory. -/
 example (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblUnit]) m₀) (tr : List C.Event) :
     ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
-  C.progress E _ dblUnit_unitsAt h₀ tr
+  C.progress E _ dblUnit_unitsAt (Progress.InitMemUpTo.of_initMem h₀) tr
 
 /-- Every C step from a waiting state of `dblUnit` with `SInvAt true`, a
 call in to `f` among them, keeps `SInvAt true`. -/

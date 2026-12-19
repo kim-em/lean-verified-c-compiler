@@ -71,7 +71,7 @@ def Instr.tag : Instr → String
   | .set _ (.itof _) => "set itof"
   | .set _ (.ftoi _) => "set ftoi"
   | .set _ _ => "set"
-  | .load (t := t) _ _ _ => s!"load {reprStr t}"
+  | .load (t := t) _ _ _ c => s!"load {reprStr t}{if c then " char" else ""}"
   | .store (t := t) _ _ _ => s!"store {reprStr t}"
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
@@ -173,7 +173,7 @@ def eNum {t : Sty} : Expr t → String
 what, and what is stored and returned. -/
 def flow : Lc.Stmt → List String
   | .instr (.set x e) => [s!"t{x.idx} := {eNum e}"]
-  | .instr (.load x _ _) => [s!"t{x.idx} := load"]
+  | .instr (.load x _ _ _) => [s!"t{x.idx} := load"]
   | .instr (.store _ v _) => [s!"store {eNum v}"]
   | .instr (.farith x op a b) =>
     let o := match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div"
@@ -1318,13 +1318,25 @@ def declsVariadic (v : Bool) (name : String) : Ast.Program :=
   { declsProg with functions := declsProg.functions.map fun f =>
       if f.name == name then { f with type := match f.type with | .mk r _ _ p => .mk r [intTy] v p } else f }
 
-/-- A used declaration is not variadic (`Typed.check`, for
-`Target.Open.extOf_lookup`: the interface intercepts no variadic
-function); an unused one may be, and the used one with the same fixed
-parameter and no ellipsis is accepted. -/
+/-- A used declaration may be variadic (`Typed.check`; a call of it is
+typed at its own signature, `Slice.callType`), as an unused one may, and
+the used one with the same fixed parameter and no ellipsis is accepted. -/
 theorem typed_decl_variadic :
     (Frontend.Typed.check (declsVariadic true "used"), Frontend.Typed.check (declsVariadic true "unused"),
-      Frontend.Typed.check (declsVariadic false "used")) = (false, true, true) := by
+      Frontend.Typed.check (declsVariadic false "used")) = (true, true, true) := by
+  decide +kernel
+
+/-- `Typed.callArity`: a call through `int g(int, ...)` passes at least
+its named argument and at most `Slice.maxCallArgs` in all; a call
+through a non-variadic type passes exactly its parameters. -/
+theorem typed_callArity :
+    let i0 : Ast.Expr := .mk (.intConst 0) intTy .rvalue { file := "t.c", line := 1, col := 1 }
+    let va : Ast.FunType := .mk intTy [intTy] true true
+    (Frontend.Typed.callArity va #[], Frontend.Typed.callArity va #[i0], Frontend.Typed.callArity va #[i0, i0, i0, i0, i0, i0],
+      Frontend.Typed.callArity va #[i0, i0, i0, i0, i0, i0, i0],
+      Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0],
+      Frontend.Typed.callArity (.mk intTy [intTy] false true) #[i0, i0]) =
+    (false, true, true, false, true, false) := by
   decide +kernel
 
 theorem typed_funType_proto :
@@ -1359,7 +1371,8 @@ theorem typed_usedDecl_slice :
 /-! Lane A22: a call's function type is compatible with the callee's
 declaration in the unit (`Typed.calleeCompat`, C17 6.5.2.2p2, p9;
 6.7.6.3p15), so that the lowered direct call has its declaration's
-signature (`Emit.callDeclared`). -/
+signature, or, for a variadic declaration, extends its parameters with
+the same result (`Emit.callDeclared`). -/
 
 /-- The callee `g`, decayed, in `int g(void);`'s unit. -/
 def calleeG : Ast.Expr :=

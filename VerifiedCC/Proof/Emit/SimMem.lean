@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimTerm
+import VerifiedCC.Proof.Emit.SimFlt
 
 /-!
 # Memory operands and `store`
@@ -181,8 +182,8 @@ theorem Rest.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     · rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
     · exact Rest.congrR hV hN hr (fun y hy => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy]))
         (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hcok])) (fun r hr _ => hρ r hr))
-  | env hok hra hni hsv hsp hout hw hfr hbo hp =>
-    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hw hfr hbo
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    refine .env hok ?_ hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
       (Pend.congrR hV hN hp (fun y hy => hM y (by simp [hy])))
     rw [load_ra_congrR hN hok (fun y hy => hM y (by simp [hy]))]; exact hra
 
@@ -192,8 +193,8 @@ theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
     (h : Pend E M stk ctl) (hM : ∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) : Pend E M' stk ctl := by
   cases h with
   | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ g sv ra' w' hok hcs hra hsp hw hh hr =>
-    refine .pending hok hcs hra hsp hw
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hh hr =>
+    refine .pending hok hcs hra hsp
       (actHomes_congrR hV hok (fun y hy => hM y (by simp [Mx.stkReserved, hy])) (fun _ _ => rfl) hh) ?_
     exact Rest.congrR hV hN hr (fun y hy => hM y (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
@@ -539,6 +540,8 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
   | div => exact simAt_div hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv
   | call f args ret => exact absurd rfl (hc f args ret)
   | callInd g args ret => exact absurd rfl (hci g args ret)
+  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest =>
+    exact simAt_flt hP hhp hdf hmem hb hdrop hterm hbody hbody.2.2.2.frameOK.frameIn henv trivial
   | _ => exact simAt_straightM hP hhp hdf hmem hb hdrop hterm hbody henv trivial
 
 end VerifiedCC.Proof.Emit

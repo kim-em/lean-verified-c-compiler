@@ -285,6 +285,168 @@ def shiftCore (op : Mx.ShiftOp) (w : Bits) : Code :=
 /-- `cmp rax, rcx` at width `w`. -/
 def cmpCore (w : Bits) : Code := [i64 (w := kw w) (.cmp (.reg (rw (kw w) .rax)) (.reg (rw (kw w) .rcx)))]
 
+/-! ### Floating point
+
+A floating value lives in a 64-bit home like any other (binary32
+zero-extended, docs/design/FLOATS.md, section 9). A floating instruction
+loads its first operand into `rax` and its second, if any, into `rcx`; its
+core leaves the result in `rax`, which is stored to the destination's
+home. The SSE cores use `%xmm13`-`%xmm15` as scratch: an operand moves in
+by `movq` (or is converted from a general register by `cvtsi2s*`), and a
+result moves back by `movd`, which zero-extends a binary32 result, or
+`movq` (or is converted into a general register by `cvtts*2si`); a
+comparison's result comes from the flags, and `fneg` and a same-format
+`fcvt` use general registers only.
+`%xmm13`-`%xmm15` are the only vector registers emission writes, and
+none is live after its instruction's sequence; every SSE instruction has
+register operands only, so no SSE memory operand, and no alignment,
+arises. -/
+
+/-- An SSE instruction, at 64-bit address size. -/
+def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)
+
+/-- The SSE scratch registers. -/
+def x13 : AvxReg .W128 := .xmm .mm13
+def x14 : AvxReg .W128 := .xmm .mm14
+def x15 : AvxReg .W128 := .xmm .mm15
+
+/-- The `Mx` width of a format's bits. -/
+def fbits : C.FFmt → Bits
+  | .f32 => .b32
+  | .f64 => .b64
+
+/-- `x :=` all 64 bits of `R` (`movq`). -/
+def toX (x : AvxReg .W128) (R : Reg64) : Directive := isse (.movIn .W64 x (.reg (r64 R)))
+
+/-- `R :=` the low lane of `x` in format `f`, zero-extended (`movd`, `movq`). -/
+def ofX (f : C.FFmt) (R : Reg64) (x : AvxReg .W128) : Directive :=
+  match f with
+  | .f32 => isse (.movOut .W32 (.reg (r32 R)) x)
+  | .f64 => isse (.movOut .W64 (.reg (r64 R)) x)
+
+/-- The arithmetic instruction `d := d op s` in format `f`. -/
+def fbinOp (f : C.FFmt) (op : FBin) (d s : AvxReg .W128) : AvxOperation .W128 :=
+  match f, op with
+  | .f32, .add => .addss d (.avx s) | .f32, .sub => .subss d (.avx s)
+  | .f32, .mul => .mulss d (.avx s) | .f32, .div => .divss d (.avx s)
+  | .f64, .add => .addsd d (.avx s) | .f64, .sub => .subsd d (.avx s)
+  | .f64, .mul => .mulsd d (.avx s) | .f64, .div => .divsd d (.avx s)
+
+/-- `ucomiss`/`ucomisd a, b`. -/
+def ucomiOp (f : C.FFmt) (a b : AvxReg .W128) : AvxOperation .W128 :=
+  match f with
+  | .f32 => .ucomiss a (.avx b)
+  | .f64 => .ucomisd a (.avx b)
+
+/-- `cvtsi2ss`/`cvtsi2sd x, R` from 64 bits. -/
+def cvtsiOp (f : C.FFmt) (x : AvxReg .W128) (R : Reg64) : AvxOperation .W128 :=
+  match f with
+  | .f32 => .cvtsi2ss .W64 x (.reg (r64 R))
+  | .f64 => .cvtsi2sd .W64 x (.reg (r64 R))
+
+/-- `cvttss2si`/`cvttsd2si R, x` into 64 bits. -/
+def cvttOp (f : C.FFmt) (R : Reg64) (x : AvxReg .W128) : AvxOperation .W128 :=
+  match f with
+  | .f32 => .cvttss2si .W64 (r64 R) (.avx x)
+  | .f64 => .cvttsd2si .W64 (r64 R) (.avx x)
+
+/-- The sign bit of format `f`. -/
+def signBit : C.FFmt → BitVec 64
+  | .f32 => 0x80000000
+  | .f64 => 0x8000000000000000
+
+/-- `2 ^ 63` in format `f`. -/
+def two63 : C.FFmt → BitVec 64
+  | .f32 => 0x5F000000
+  | .f64 => 0x43E0000000000000
+
+/-- `rax := rax op rcx` in format `f`. -/
+def fbinCore (f : C.FFmt) (op : FBin) : Code :=
+  [toX x14 .rax, toX x15 .rcx, isse (fbinOp f op x14 x15), ofX f .rax x14]
+
+/-- `rax := -rax` in format `f`: the sign bit flipped (`xor` at the
+format's width, which zero-extends a binary32 result). -/
+def fnegCore (f : C.FFmt) : Code := ldImm .rcx (signBit f) ++ aluCore .xor (fbits f)
+
+/-- `rax :=` `rax` converted from format `f` to `f'`. -/
+def fcvtCore (f f' : C.FFmt) : Code :=
+  match f, f' with
+  | .f32, .f64 => [toX x14 .rax, isse (.cvtss2sd x14 (.avx x14)), ofX .f64 .rax x14]
+  | .f64, .f32 => [toX x14 .rax, isse (.cvtsd2ss x14 (.avx x14)), ofX .f32 .rax x14]
+  | f, _ => zext (fbits f) .rax
+
+/-- `rax :=` the unsigned 64-bit `rax` in format `f`, branch-free: below
+`2 ^ 63` the signed conversion; otherwise the conversion of
+`h = (n >> 1) | (n & 1)`, doubled (lean-verified-asm's
+`Builtin.u64ToFloat`, with `cmov` for its branch). -/
+def u64ToFltCore (f : C.FFmt) : Code :=
+  [i64 (w := .W32) (.mov (.reg (r32 .rcx)) (.reg (r32 .rax))),
+   i64 (w := .W32) (.and (.reg (r32 .rcx)) (.imm (.int64 1))),
+   i64 (w := .W64) (.add (.reg (r64 .rcx)) (.reg (r64 .rcx))),
+   i64 (w := .W64) (.or (.reg (r64 .rcx)) (.reg (r64 .rax))),
+   i64 (w := .W64) (.shr (.reg (r64 .rcx)) (.imm8 (.int64 1))),
+   i64 (w := .W64) (.test (.reg (r64 .rax)) (.reg (r64 .rax))),
+   i64 (w := .W64) (.cmovcc .ns (r64 .rcx) (.reg (r64 .rax))),
+   isse (cvtsiOp f x14 .rcx),
+   isse (.movq x15 x14),
+   isse (fbinOp f .add x15 x14),
+   ofX f .rcx x14,
+   ofX f .rdx x15,
+   i64 (w := .W64) (.test (.reg (r64 .rax)) (.reg (r64 .rax))),
+   i64 (w := .W64) (.cmovcc .s (r64 .rcx) (.reg (r64 .rdx))),
+   movReg .rax .rcx]
+
+/-- `rax :=` the `w`-bit integer `rax` of signedness `s` in format `f`:
+extended to 64 bits, then the signed 64-bit conversion, except for an
+unsigned 64-bit integer (`u64ToFltCore`). -/
+def itofCore (w : Bits) (s : Bool) (f : C.FFmt) : Code :=
+  if s then sextRax w ++ [isse (cvtsiOp f x14 .rax), ofX f .rax x14]
+  else if w = .b64 then u64ToFltCore f
+  else zext w .rax ++ [isse (cvtsiOp f x14 .rax), ofX f .rax x14]
+
+/-- `rax :=` `rax` in format `f` as an unsigned 64-bit integer, where
+that is defined, branch-free: the signed conversion below `2 ^ 63`,
+otherwise that of `x - 2 ^ 63` with the top bit flipped
+(lean-verified-asm's `Builtin.floatToU64`). -/
+def fltToU64Core (f : C.FFmt) : Code :=
+  [toX x14 .rax] ++ ldImm .rcx (two63 f) ++
+  [toX x15 .rcx, isse (.movq x13 x14), isse (fbinOp f .sub x13 x15), isse (cvttOp f .rcx x13)] ++
+  ldImm .rdx immSpecial ++
+  [i64 (w := .W64) (.xor (.reg (r64 .rcx)) (.reg (r64 .rdx))),
+   isse (cvttOp f .rax x14),
+   isse (ucomiOp f x14 x15),
+   i64 (w := .W64) (.cmovcc .nc (r64 .rax) (.reg (r64 .rcx)))]
+
+/-- `rax :=` `rax` in format `f` truncated to a `w`-bit integer of
+signedness `s`, where that is defined: the 64-bit truncation, whose low
+`w` bits are the result, except to an unsigned 64-bit integer
+(`fltToU64Core`). -/
+def ftoiCore (f : C.FFmt) (w : Bits) (s : Bool) : Code :=
+  if !s && w = .b64 then fltToU64Core f
+  else [toX x14 .rax, isse (cvttOp f .rax x14)] ++ zext w .rax
+
+/-- The flag tests of a floating comparison after `ucomis a, b` (or
+`b, a` for `<` and `<=`, `fcmpSwap`): `seta`/`setae`, or for `==` and
+`!=` the parity flag too, since an unordered result sets ZF. Leaves the
+result in `al`. -/
+def fcmpSet : Cmp → Code
+  | .gt | .lt => [i64 (w := .W8) (.setcc .a (.reg (rw .W8 .rax)))]
+  | .ge | .le => [i64 (w := .W8) (.setcc .nc (.reg (rw .W8 .rax)))]
+  | .eq => [i64 (w := .W8) (.setcc .z (.reg (rw .W8 .rax))), i64 (w := .W8) (.setcc .np (.reg (rw .W8 .rcx))),
+            i64 (w := .W8) (.and (.reg (rw .W8 .rax)) (.reg (rw .W8 .rcx)))]
+  | .ne => [i64 (w := .W8) (.setcc .nz (.reg (rw .W8 .rax))), i64 (w := .W8) (.setcc .p (.reg (rw .W8 .rcx))),
+            i64 (w := .W8) (.or (.reg (rw .W8 .rax)) (.reg (rw .W8 .rcx)))]
+
+/-- Whether a comparison compares its operands swapped. -/
+def fcmpSwap : Cmp → Bool
+  | .lt | .le => true
+  | _ => false
+
+/-- `rax := (rax op rcx) ? 1 : 0` in format `f`. -/
+def fsetccCore (f : C.FFmt) (op : Cmp) : Code :=
+  [toX x14 .rax, toX x15 .rcx, isse (if fcmpSwap op then ucomiOp f x15 x14 else ucomiOp f x14 x15)] ++
+  fcmpSet op ++ zext .b8 .rax
+
 /-- The Kraken sequence of an `Mx` instruction. -/
 def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .mov w d s => c.ldOp w .rax s ++ zext w .rax ++ c.stV d .rax
@@ -307,6 +469,14 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
   | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
   | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
+  | .fbin f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fbinCore f op ++ c.stV d .rax
+  | .fneg f d a => c.ldV .rax a ++ fnegCore f ++ c.stV d .rax
+  | .fcvt f f' d a => c.ldV .rax a ++ fcvtCore f f' ++ c.stV d .rax
+  | .itof w s f d a => c.ldV .rax a ++ itofCore w s f ++ c.stV d .rax
+  | .ftoi f w s d a => c.ldV .rax a ++ ftoiCore f w s ++ c.stV d .rax
+  | .fsetcc f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fsetccCore f op ++ c.stV d .rax
+  -- The truth value: `a != +0.0`.
+  | .ftest f d a => ldImm .rcx 0 ++ c.ldV .rax a ++ fsetccCore f .ne ++ c.stV d .rax
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

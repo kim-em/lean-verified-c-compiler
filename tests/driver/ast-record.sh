@@ -68,7 +68,8 @@ import json, sys, hashlib
 r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
-assert r["format"] == "vcc-ast-record" and r["version"] == 2
+assert open("fnv1a.rec","rb").read().endswith(b"}\n"), "no final newline"
+assert r["format"] == "vcc-ast-record" and r["version"] == 4
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
@@ -190,7 +191,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-3\0")
+i = b.index(b"vcc-unit-5\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -199,8 +200,113 @@ open("tampered.o","wb").write(b)
 r = json.load(open("fnv1a.rec"))
 r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)
 open("tampered.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
-expect_refused "an object whose note names other assembly" "names another tag or assembly" \
+expect_refused "an object whose note names other assembly" "names another tag, optimisation level or assembly" \
   --check-ast-record=tampered.rec tampered.o
+# The optimisation level (version 4): recorded in config.codegen.optLevel,
+# which the identity names and the check recompiles at. A record of an
+# -O1 compile whose level is edited to O0 is refused: for a unit whose
+# code depends on the level (p[i]'s indexed lea), by the replayed
+# assembly; for one whose code does not, by the object's note, which
+# records the level.
+printf 'long at(long *p, long i) { return p[i]; }\n' > lvs.c
+printf 'int one(void) { return 1; }\n' > lvf.c
+if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O1 -c lvf.c -o lvf.o -fvcc-ast-record=lvf.rec >> r.log 2>&1 \
+   && py 'import json; assert json.load(open("lvs.rec"))["config"]["codegen"]["optLevel"] == "O1"' \
+   && "$cc" --check-ast-record=lvs.rec lvs.o > k.log 2>&1 && has "matches lvs.o" < k.log \
+   && "$cc" -O0 -c lvs.c -o lvs0.o -fvcc-ast-record=lvs0rec.rec > r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
+  pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
+else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
+# The level and the visibility together: an -O1 -fvisibility=hidden
+# record of the level-sensitive unit names both (the settings, the
+# identity), and checks; its visibility or its level edited alone is
+# refused.
+if "$cc" -O1 -fvisibility=hidden -c lvs.c -o lvsh.o -fvcc-ast-record=lvsh.rec > r.log 2>&1 \
+   && py 'import json; r = json.load(open("lvsh.rec")); c = r["config"]["codegen"]; assert (c["optLevel"], c["visibility"]) == ("O1", "hidden"), c' \
+   && "$cc" --check-ast-record=lvsh.rec lvsh.o > k.log 2>&1 && has "matches lvsh.o" < k.log \
+   && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["visibility"] = "default"; json.dump(r, open("lvshv.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvshv.rec lvsh.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && py 'import json; r = json.load(open("lvsh.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvshl.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvshl.rec lvsh.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
+  pass "check: an -O1 -fvisibility=hidden record names both and checks; either edited alone is refused"
+else fail "check: -O1 hidden record ($(tail -2 r.log k.log))"; fi
+# The level and an explicit PIE level together: -O1 -fpie and -O1
+# -fno-pie records of the level-sensitive unit each name both, and check;
+# the -fpie one's PIE level edited to 0 is refused (the note records 1).
+if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 && "$cc" -O1 -fno-pie -c lvs.c -o lvsp0.o -fvcc-ast-record=lvsp0.rec >> r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvsp1.rec"))["config"]["codegen"]; b = json.load(open("lvsp0.rec"))["config"]["codegen"]; assert (a["optLevel"], a["pie"], b["optLevel"], b["pie"]) == ("O1", 1, "O1", 0)' \
+   && "$cc" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has "matches lvsp1.o" < k.log \
+   && "$cc" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has "matches lvsp0.o" < k.log \
+   && py 'import json; r = json.load(open("lvsp1.rec")); r["config"]["codegen"]["pie"] = 0; json.dump(r, open("lvsp1x.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility or preprocessing than the record" < k.log; then
+  pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
+else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
+# The level and the PIC-only model together: a -fPIC -O1 record of a
+# unit whose code depends on both (p[i]'s indexed lea at -O1, the alias
+# call of its own function under pic) names pic 2, PIE level 0 and O1,
+# and checks. Each setting edited alone is refused by the check that
+# reads it: the code model's PIC level (config.codegen.pic 0, nonPic, no
+# alias) and the level (O0) by the replayed assembly, the provenance's
+# PIC level (source.pic 0) by the object's note.
+printf 'long at(long *p, long i) { return p[i]; }\nlong use(long *p, long i) { return at(p, i); }\n' > lvc.c
+if "$cc" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \
+   && py 'import json; c = json.load(open("lvc.rec"))["config"]["codegen"]; s = json.load(open("lvc.rec"))["source"]; assert (c["optLevel"], c["pie"], c["pic"], s["pie"], s["pic"]) == ("O1", 0, 2, 0, 2), (c, s)' \
+   && "$cc" --check-ast-record=lvc.rec lvc.o > k.log 2>&1 && has "matches lvc.o" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["pic"] = 0; json.dump(r, open("lvcp.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["source"]["pic"] = 0; json.dump(r, open("lvcs.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility or preprocessing than the record" < k.log \
+   && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvcl.rec", "w"))' \
+   && ! "$cc" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
+  pass "check: a -fPIC -O1 record names pic 2, PIE level 0 and O1 and checks; its code model, its level or its provenance PIC level edited alone is refused"
+else fail "check: -fPIC -O1 record ($(tail -2 r.log k.log))"; fi
+# Every spelling records its own level (the writer's, and the note's, which
+# the check compares): -O is O1, the last level given wins.
+lvok=1
+for sp in "-O0:O0" "-O:O1" "-O1:O1" "-O2:O2" "-O3:O3" "-Os:Os" "-Og:Og" "-O1 -O0:O0" "-O0 -O3:O3"; do
+  flags=${sp%:*}; want=${sp##*:}
+  # shellcheck disable=SC2086
+  if "$cc" $flags -c lvf.c -o lvsp.o -fvcc-ast-record=lvsp.rec > r.log 2>&1 \
+     && py 'import json, sys; assert json.load(open("lvsp.rec"))["config"]["codegen"]["optLevel"] == sys.argv[1]' "$want" \
+     && "$cc" --check-ast-record=lvsp.rec lvsp.o > k.log 2>&1; then :
+  else lvok=0; fail "record: '$flags' does not record $want ($(tail -1 r.log k.log))"; fi
+done
+[ $lvok = 1 ] && pass "record: each level spelling (-O0, -O, -O1 … -Og, the last given) records its level, and the record checks"
+# The level-independent unit: the untouched record checks, and its O0 and
+# O1 assembly agree, so only the level in the JSON differs below.
+if "$cc" --check-ast-record=lvf.rec lvf.o > k.log 2>&1 && has "matches lvf.o" < k.log \
+   && "$cc" -O0 -c lvf.c -o lvf0.o -fvcc-ast-record=lvf0rec.rec > r.log 2>&1 \
+   && py 'import json; a = json.load(open("lvf.rec")); b = json.load(open("lvf0rec.rec")); assert a["object"]["asmSha256"] == b["object"]["asmSha256"]'; then
+  pass "check: the level-independent unit's -O1 record checks, and its -O0 and -O1 assembly agree"
+else fail "check: level-independent control ($(tail -2 r.log k.log))"; fi
+for u in lvs lvf; do py '
+import json, sys
+r = json.load(open(sys.argv[1] + ".rec")); r["config"]["codegen"]["optLevel"] = "O0"
+open(sys.argv[1] + "0.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")' $u; done
+expect_refused "a level-dependent unit's record at another level" "compiles to other assembly than the record names" \
+  --check-ast-record=lvs0.rec lvs.o
+expect_refused "a level-independent unit's record at another level" "names another tag, optimisation level or assembly" \
+  --check-ast-record=lvf0.rec lvf.o
+# Between two nonzero levels too (O1 edited to O2, whose assembly is the
+# same): the note's exact level is compared.
+py '
+import json
+r = json.load(open("lvf.rec")); r["config"]["codegen"]["optLevel"] = "O2"
+open("lvf2.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a level-independent unit's O1 record edited to O2" "names another tag, optimisation level or assembly" \
+  --check-ast-record=lvf2.rec lvf.o
+# A level missing, of another type, or not one lean-cc knows (O4, o1).
+for m in 'del:has no member '"'"'config.codegen.optLevel'"'"'' 'num:'"'"'config.codegen.optLevel'"'"' is not a string' \
+         'null:'"'"'config.codegen.optLevel'"'"' is not a string' 'O4:optimisation level is not one this lean-cc compiles at' \
+         'o1:optimisation level is not one this lean-cc compiles at'; do
+  k=${m%%:*}; py '
+import json, sys
+r = json.load(open("lvf.rec")); cg = r["config"]["codegen"]; k = sys.argv[1]
+if k == "del": del cg["optLevel"]
+else: cg["optLevel"] = {"num": 1, "null": None}.get(k, k)
+open("lvbad.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")' "$k"
+  expect_refused "a record whose level is $k" "${m#*:}" --check-ast-record=lvbad.rec lvf.o
+done
 # Provenance the note does not have: another dialect.
 py '
 import json
@@ -232,13 +338,26 @@ refused_by() {
 # Each format and producer gate on its own, on an otherwise valid record.
 refused_by "another format" "not an AST record" fnv1a.rec fnv1a.o 'r["format"] = "vcc-other-record"'
 refused_by "another producer tool" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["tool"] = "other-cc"'
-refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
+refused_by "a c-source record claiming the frozen producer" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "frozen-ast"'
+refused_by "another producer input" "another producer" fnv1a.rec fnv1a.o 'r["producer"]["input"] = "other"'
+# The intake inputs come before the AST (check 4, then 5).
+refused_by "an unknown intake kind before a missing AST" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "other"; del r["ast"]'
+refused_by "another producer version" "producer values (lean-cc version, executable SHA-256) are not this lean-cc's" fnv1a.rec fnv1a.o 'r["producer"]["version"] = "0.0.0-other"'
+# The other producer's members are refused (check 4).
+refused_by "a frozen member in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["frozen"] = {"noteFormat": "vcc-unit-frozen-2", "manifest": "0" * 64, "main": "src/m.c"}'
+refused_by "pinned-record inputs in a c-source record" "members of the other producer's" fnv1a.rec fnv1a.o 'r["intakeInputs"]["manifest"] = "{}"'
+refused_by "a pinned record input alone in a c-source record" "other producer's (a frozen unit's record's intake input \`record\`)" fnv1a.rec fnv1a.o 'r["intakeInputs"]["record"] = "{}"'
+# A missing or unexpected intake input is named.
+refused_by "a c-source record without its system files" "intake inputs lack \`systemFiles\`" fnv1a.rec fnv1a.o 'del r["intakeInputs"]["systemFiles"]'
+refused_by "an unexpected intake input in a c-source record" "unexpected member \`extra\`" fnv1a.rec fnv1a.o 'r["intakeInputs"]["extra"] = 0'
 refused_by "another toolchain" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["toolchain"]["pinned"] = "leanprover/lean4:v0"'
 refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r["pins"]["LeanCFrontend"] = "0" * 40'
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
 refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
+refused_by "a dataSections of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["dataSections"] = "yes"'
+refused_by "an optLevel that is not one of its spellings" "optimisation level is not one this lean-cc compiles at" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["optLevel"] = "O4"'
 refused_by "another profile value" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["overflow"] = "wrapping"'
 refused_by "a profile with no edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["std"]'
 refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
@@ -253,21 +372,21 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 2.0-style passes; a
+# The numeric members by value: each spelled 3.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":2,", "\"version\":2.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":4,", "\"version\":4.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (2.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (3.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":2," in s
-open("huge.rec","w").write(s.replace("\"version\":2,", "\"version\":2e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":4," in s
+open("huge.rec","w").write(s.replace("\"version\":4,", "\"version\":4e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -417,18 +536,56 @@ py '
 r = open("fnv1a.rec").read()
 open("repeat.rec","w").write(r.replace("{\"format\":", "{\"unit\":{\"sha256\":\"0\",\"document\":\"x\"},\"format\":", 1))'
 expect_refused "a record repeating a member" "repeats a member name" --check-ast-record=repeat.rec fnv1a.o
+# Checks 1 and 2's format, version, repeated names and producer tool and
+# input are decided before the executable is hashed: with no sha256sum
+# on PATH, a c-source record failing one is refused by its own
+# diagnostic (and a valid one, the control, cannot be checked).
+notool() {  # NAME PATTERN REC
+  if (PATH=/nonexistent "$cc" --check-ast-record="$3" fnv1a.o) > r.log 2>&1; then fail "no sha256sum: $1 accepted"
+  elif has -- "$2" < r.log; then pass "no sha256sum: $1 refused by its own diagnostic"
+  else fail "no sha256sum: $1 refused for another reason: $(tail -2 r.log)"; fi
+}
+notool "a valid c-source record (the control)" "file: sha256sum" fnv1a.rec
+if mutate fnv1a.rec nt1.rec 'r["format"] = "vcc-other-record"' && [ -s nt1.rec ]; then notool "another format" "not an AST record" nt1.rec; else fail "no sha256sum: another format: the fixture could not be made"; fi
+if mutate fnv1a.rec nt2.rec 'r["version"] = 1' && [ -s nt2.rec ]; then notool "another version" "another version than this lean-cc" nt2.rec; else fail "no sha256sum: another version: the fixture could not be made"; fi
+if mutate fnv1a.rec nt3.rec 'r["producer"]["tool"] = "other-cc"' && [ -s nt3.rec ]; then notool "another producer tool" "another producer" nt3.rec; else fail "no sha256sum: another producer tool: the fixture could not be made"; fi
+notool "a repeated member" "repeats a member name" repeat.rec
 # Another AST encoding version.
 py '
 import json
 r = json.load(open("fnv1a.rec")); r["ast"]["encodingVersion"] = 2
 open("otherenc.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "an AST in another encoding version" "another encoding" --check-ast-record=otherenc.rec fnv1a.o
+# Another AST encoding name (the version and the document kept).
+py '
+import json
+r = json.load(open("fnv1a.rec")); r["ast"]["encoding"] = "other"
+open("otherencname.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "an AST under another encoding name" "another encoding" --check-ast-record=otherencname.rec fnv1a.o
 # A namespace on a C source unit's tag.
 py '
 import json
 r = json.load(open("fnv1a.rec")); r["config"]["unitTag"]["namespace"] = "Foo"
 open("ns.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a C source unit tag with a namespace" "namespace and root must be null" --check-ast-record=ns.rec fnv1a.o
+refused_by "a C source unit tag with a root" "namespace and root must be null" fnv1a.rec fnv1a.o 'r["config"]["unitTag"]["root"] = "src"'
+# The tag rederived from the source path: the canonical path changed
+# alike in the record and in the object's note (the object's digest and
+# size refreshed, the tag and the assembly's hashes kept), so every
+# comparison of note and record agrees, and only the rederivation
+# refuses it.
+if objcopy --dump-section .note.vcc.unit=tg.n fnv1a.o tg.dump > /dev/null 2>&1 && cp fnv1a.o tg.o && py '
+import json, hashlib, subprocess
+r = json.load(open("fnv1a.rec")); c = r["source"]["canonical"]; c2 = c[:-len("fnv1a.c")] + "fnv1z.c"
+n = open("tg.n", "rb").read(); assert n.count(c.encode()) == 1
+open("tg.n", "wb").write(n.replace(c.encode(), c2.encode()))
+subprocess.run(["objcopy", "--update-section", ".note.vcc.unit=tg.n", "tg.o"], check=True)
+b = open("tg.o", "rb").read()
+r["source"]["canonical"] = c2; r["config"]["unitTag"]["path"] = c2
+r["object"]["sha256"] = hashlib.sha256(b).hexdigest(); r["object"]["size"] = len(b)
+open("tg.rec", "w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'; then
+  expect_refused "a C source unit tag that is not its (consistently changed) source path's" "not the one lean-cc derives from its source path" --check-ast-record=tg.rec tg.o
+else fail "check: rederived tag: the fixture could not be made"; fi
 # The profile's members in another order: the same profile.
 py '
 import json
@@ -436,13 +593,46 @@ r = json.load(open("fnv1a.rec")); r["config"]["profile"] = dict(reversed(list(r[
 open("reorder.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 "$cc" --check-ast-record=reorder.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log \
   && pass "check: the profile's members in another order" || fail "check: reordered profile ($(tail -2 r.log))"
-# A code-generation setting missing.
+# An informational code-generation setting missing.
 py '
 import json
-r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
+r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["functionSections"]
 open("nocg.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
 expect_refused "a record missing a code-generation setting" "code-generation settings are not all present" \
   --check-ast-record=nocg.rec fnv1a.o
+# The visibility missing, or another than the replay compiles under: it
+# is a theorem input (Opts.hiddenDefault, #245).
+py '
+import json
+r = json.load(open("fnv1a.rec")); del r["config"]["codegen"]["visibility"]
+open("novis.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")
+r = json.load(open("fnv1a.rec")); r["config"]["codegen"]["visibility"] = "hidden"
+open("hidvis.rec","w").write(json.dumps(r, separators=(",",":"), ensure_ascii=False) + "\n")'
+expect_refused "a record missing its visibility" "no member 'config.codegen.visibility'" \
+  --check-ast-record=novis.rec fnv1a.o
+expect_refused "a record claiming a hidden compile of a default one" "compiles to other assembly" \
+  --check-ast-record=hidvis.rec fnv1a.o
+# A hidden compile: recorded as such, other assembly than the default
+# one, and replayed under -fvisibility=hidden (#245).
+if "$cc" -fvisibility=hidden -c fnv1a.c -o fnvh.o -fvcc-ast-record=fnvh.rec > ch.log 2>&1 \
+   && py '
+import json
+a = json.load(open("fnv1a.rec")); h = json.load(open("fnvh.rec"))
+assert h["config"]["codegen"]["visibility"] == "hidden" and a["config"]["codegen"]["visibility"] == "default"
+assert h["object"]["asmSha256"] != a["object"]["asmSha256"]' \
+   && "$cc" --check-ast-record=fnvh.rec fnvh.o > r.log 2>&1 && has "matches fnvh.o" < r.log; then
+  pass "check: a -fvisibility=hidden record is replayed under it"
+else fail "check: the hidden record ($(tail -2 ch.log r.log))"; fi
+# A unit whose definitions all have an explicit visibility compiles to
+# the same assembly either way: the note's visibility is compared.
+cat > expdef.c <<'C'
+__attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 1u; }
+C
+if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
+  mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
+  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility or preprocessing than the record" \
+    --check-ast-record=expdefh.rec expdef.o
+else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:
 # the replayed compilation is not the object's.
 py '
@@ -478,9 +668,13 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":2,/"version":3,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":4,/"version":5,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the level in the identity" "another version" \
+  --check-ast-record=<(sed 's/"version":4,/"version":3,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the visibility" "another version" \
+  --check-ast-record=<(sed 's/"version":4,/"version":2,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the edition" "another version" \
-  --check-ast-record=<(sed 's/"version":2,/"version":1,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":4,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.
@@ -772,6 +966,24 @@ elif has "error" < r.log && cmp -s keep.o keep.o.1 && cmp -s keep.rec keep.rec.1
      && "$cc" --check-ast-record=keep.rec keep.o > /dev/null 2>&1; then
   pass "record: a failing compile leaves the object and record as they were, still a matching pair"
 else fail "record: failing compile: $(tail -2 r.log)"; fi
+
+# --- The round trip (#480): a program the round trip refuses gets no
+# record; without -fvcc-ast-record= it compiles. The pinned codec gives
+# no program its structural comparison refuses (tests/lean/FrozenTests.lean
+# reaches it with another decoder). Here the type-tree bound: a
+# pointer type of 4097 nodes (4096 pointer levels), synthetic (settled
+# ruling 9 of #483).
+py 'print("extern int " + "*" * 4096 + "p;\nint f(void) { return 7; }")' > deep.c
+"$cc" -c deep.c -o deep.o > r6.log 2>&1 || fail "round trip: the C source path does not compile deep.c without a record: $(tail -1 r6.log)"
+"$cc" -c deep.c -o deep2.o -fvcc-ast-record=deep2.rec > r7.log 2>&1 && fail "round trip: the C source path recorded a program over the type-tree bound" \
+  || { has "more than 4096 nodes as a tree" < r7.log && [ ! -e deep2.rec ] && cmp -s deep.o deep2.o \
+       && pass "round trip: -fvcc-ast-record refuses a program over the type-tree bound, after writing its object" \
+       || fail "round trip: c-source: $(tail -1 r7.log)"; }
+# An earlier record at the destination is kept.
+cp fnv1a.rec deep3.rec
+"$cc" -c deep.c -o deep3.o -fvcc-ast-record=deep3.rec > r8.log 2>&1 && fail "round trip: replaced an earlier record" \
+  || { has "more than 4096 nodes as a tree" < r8.log && cmp -s deep.o deep3.o && cmp -s fnv1a.rec deep3.rec \
+       && pass "round trip: the refusal, after the object, keeps an earlier record's bytes" || fail "round trip: earlier record: $(tail -1 r8.log)"; }
 
 echo "ast-record: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

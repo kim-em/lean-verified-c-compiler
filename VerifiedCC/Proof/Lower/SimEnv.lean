@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Rel
+import VerifiedCC.Proof.Lower.FrameAt
 import VerifiedCC.Proof.CStep.Placed
 
 /-!
@@ -12,7 +13,7 @@ The steps of `Lc` while the environment has control (`Lc.State.wait`),
 against the C semantics' steps, in the terms of the overall relation
 (`Rel.lean`): for each, C takes the step with the same label, to a state
 that matches with the invariants, or to undefined behaviour or a
-contract violation (`Matched`).
+contract violation (`MatchedAt fl`, at the flag `fl` of the lowering).
 
 * `envIdle_step`, `envStep_step`, `exit_step`,
   `abort_step`: the same operations on memories equal but for `extDefs`
@@ -26,16 +27,18 @@ contract violation (`Matched`).
   one in C (`envViolation_lc`);
 * `extRet_step`: the innermost external call returns; C reads the ABI
   value at the call's C result type as `Lc` reads it at the lowered one
-  (`ofAbiRet_lc`), and fills the suspended expression's hole with it.
+  (`ofAbiRetAt_lc`), and fills the suspended expression's hole with it.
   How the suspended expression then matches is the expression match's
   (`ResumesExt`, a hypothesis on `EMatch`);
 * `callIn_step`, `callInUB_step`: the environment calls a function by
   its address; the function block is the C definition's, whose lowering
-  `Lc` runs (`funDefIn_of_funcIn`); C reads the arguments as `Lc` does,
+  `Lc` runs (`funDefIn_of_funcInAt`); C reads the arguments as `Lc` does,
   and binds the parameters as `Lc` does (`actR_entry`). What this needs of
-  each definition of the units (`DefOK`: not variadic, its parameters'
-  ABI types lowered alike, bound as the lowering binds them, of positive
-  sizes) are facts of the first slice, a hypothesis here (`DefsOK`).
+  each definition of the units (`DefOKAt fl`: not variadic, its
+  parameters' ABI types lowered alike, `AbiTyRAt fl`, bound as the
+  lowering binds them, of positive sizes, in the ABI relation's domain,
+  `DefOKAt.covered`) are facts of the first slice,
+  a hypothesis here (`DefsOKAt fl`).
 
 `wait_step` collects them: every step of a matching `Lc` state in which
 the environment has control is matched.
@@ -101,7 +104,7 @@ theorem objPos_readOK {m m' : Mem} {a v} (h : ReadOK m a v m') (hp : ObjPos m) :
   obtain ⟨_, _, _, _, _, h2, _, h4⟩ := h
   exact objPos_exposeClosure h4 (objPos_exposeFrags h2 hp)
 
-theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al v k o} (hn : 0 < n) : ObjPos (m.alloc n al v k o).1 := by
+theorem objPos_alloc {m : Mem} (hp : ObjPos m) {n al v k o} {rl : Bool} (hn : 0 < n) : ObjPos (m.alloc n al v k o rl).1 := by
   intro b blk hb hal hob
   rw [alloc_blocks] at hb
   split at hb
@@ -224,10 +227,10 @@ theorem DefOKAt.incoming_nonAtomic {fl : Bool} {P : Program} {d : FunctionDecl} 
   simp only [List.map_map] at this
   exact this
 
-/-- The shape the C semantics reads a type the lowering gives an ABI
-type with (`C.tyShape`) is the lowered type's (`Cfg.shapeOf`). -/
-theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
-    {c : CType} {t : Sty} (h : styOf? T c = some t) : C.tyShape T cs es c = some (Cfg.shapeOf t) := by
+/-- `tyShape_of_styOf` without the floats slice. -/
+theorem tyShape_of_styOf_false {T : Target} {cs : Array LeanCFrontend.Ast.Composite}
+    {es : Array LeanCFrontend.Ast.EnumInfo} {c : CType} {t : Sty} (h : styOf? T c = some t) :
+    C.tyShape T cs es c = some (Cfg.shapeOf t) := by
   cases t with
   | int w s =>
     obtain ⟨k, rfl⟩ : ∃ k, c = .int k := by
@@ -244,19 +247,43 @@ theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {
   | ptr => obtain ⟨q, rfl⟩ := styOf_ptr h; rfl
   | flt f => exact (styOf_flt h).elim
 
-/-- The shapes of the ABI types the lowering accepts, as `tyShape`
-reads them. -/
-theorem abiTyR_shapes {T : Target} {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo} :
-    ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyR T) cs ts →
+/-- The shape the C semantics reads a type the lowering gives an ABI
+type with (`C.tyShape`) is the lowered type's (`Cfg.shapeOf`), at the
+flag `fl` of the lowering: at `true`, a `float` or `double` with an ABI
+format (`C.noAbiTy`, which excludes `long double`) has the SSE shape of
+its format. -/
+theorem tyShape_of_styOf {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
+    {fl : Bool} {c : CType} {t : Sty} (h : styOf? T c fl = some t) (hn : C.noAbiTy T c = false) :
+    C.tyShape T cs es c = some (Cfg.shapeOf t) := by
+  cases fl with
+  | false => exact tyShape_of_styOf_false h
+  | true =>
+    by_cases hc : ∃ k, c = .float k
+    · obtain ⟨k, rfl⟩ := hc
+      simp only [styOf?, Option.map_eq_some_iff] at h
+      obtain ⟨f, hf, rfl⟩ := h
+      have ha : C.abiFmt T k = some f := by
+        cases k with
+        | longDouble => simp [C.noAbiTy, C.abiFmt] at hn
+        | _ => simpa [C.abiFmt] using hf
+      cases f <;> simp [C.tyShape, ha, Cfg.shapeOf, C.FFmt.bits]
+    · have h' : styOf? T c false = some t := by
+        rw [← styOf?_true (fun k hk => hc ⟨k, hk⟩)]; exact h
+      exact tyShape_of_styOf_false h'
+
+/-- The shapes of the ABI types the lowering accepts at the flag `fl`,
+as `tyShape` reads them. -/
+theorem abiTyR_shapes {T : Target} {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
+    {fl : Bool} : ∀ {cs : List CType} {ts : List Sty}, Pw (AbiTyRAt fl T) cs ts →
       cs.map (fun c => C.tyShape T tb te c.nonAtomic) = ts.map (fun t => some (Cfg.shapeOf t))
   | [], [], .nil => rfl
   | c :: cs, t :: ts, .cons h hs => by
     have hna : c.nonAtomic = c := by simpa using abiTyR_nonAtomic (T := T) (cs := [c]) (.cons h .nil)
-    simp only [List.map_cons, hna, tyShape_of_styOf h.1, abiTyR_shapes hs]
+    simp only [List.map_cons, hna, tyShape_of_styOf h.1 h.2.2, abiTyR_shapes hs]
 
 /-- The shape rule for a return in `Lc` gives C's. -/
-theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {stk stk'}
-    (hs : StkR EM ps us stk stk') {r : Option C.AbiVal} (h : Lc.RetShape stk' r) : C.RetShape (srcL ps) stk r := by
+theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool} {stk stk'}
+    (hs : StkRAt EM ps us fl stk stk') {r : Option C.AbiVal} (h : Lc.RetShape stk' r) : C.RetShape (srcL ps) stk r := by
   have hnu : ∀ c w, r ≠ some (.unread c w) := by
     rintro c w rfl
     cases stk' with
@@ -278,7 +305,7 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
         | none, _, _ => simp only [C.RetShape, hv]; exact trivial
         | some (.mk ..), _, h | some (.sse ..), _, h | some (.agg ..), _, h => exact h.elim
         | some (.unread ..), hnu, _ => exact absurd rfl (hnu _ _)
-      · have hsh := tyShape_of_styOf (cs := (srcL ps).comps a.unit) (es := (srcL ps).enums a.unit) ht.1
+      · have hsh := tyShape_of_styOf (cs := (srcL ps).comps a.unit) (es := (srcL ps).enums a.unit) ht.1 ht.2.2
         match r, hnu, h with
         | none, _, h => exact h.elim
         | some (.mk ..), _, h | some (.sse ..), _, h | some (.agg ..), _, h =>
@@ -288,8 +315,8 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
 
 /-- A definition the lowering accepts is covered, with the linked
 program's tables. -/
-theorem DefOK.covered_src {ps : List Program} [Profiles ps] {u : Nat} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOK P d body fn) :
+theorem DefOKAt.covered_src {fl : Bool} {ps : List Program} [Profiles ps] {u : Nat} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    {fn : Lc.Func} (hP : ps[u]? = some P) (h : DefOKAt fl P d body fn) :
     C.DefCovered (srcL ps).target ((srcL ps).comps u) ((srcL ps).enums u) d.type body = true := by
   have hc : (srcL ps).comps u = P.composites := by simp [C.Linked.comps, hP]
   have he : (srcL ps).enums u = P.enums := by simp [C.Linked.enums, hP]
@@ -297,7 +324,7 @@ theorem DefOK.covered_src {ps : List Program} [Profiles ps] {u : Nat} {P : Progr
 
 /-- The parameters' shapes of a definition the lowering accepts, as C
 reads them, are its lowering's. -/
-theorem DefOK.shapes {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (h : DefOK P d body fn)
+theorem DefOKAt.shapes {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (h : DefOKAt fl P d body fn)
     {tb te} {args : List C.AbiVal} (hfit : Cfg.ArgsFit (fn.params.map (·.2)) args) :
     body.params.toList.map (fun p => C.tyShape Target.x86_64_linux tb te p.incoming.ty.nonAtomic) =
       args.map (fun a => some a.shape) := by
@@ -338,7 +365,7 @@ def ResumesExt (EM : EMatch) : Prop :=
 
 /-! ### The step lemmas -/
 
-variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
 theorem _root_.VerifiedCC.C.Mem.MemEq.envOps {A} {mC mL mL₁ : C.Mem} (hm : MemEq mC mL) {ops} (h : mL.EnvOps A ops mL₁) :
     mC.EnvOps A ops (mL₁.withExt mC.extDefs) := by
@@ -351,51 +378,51 @@ theorem memEq_withExt (m : C.Mem) (d) : MemEq (m.withExt d) m := rfl
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
-theorem InvAt.step {fl : Bool} (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
+theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) : InvAt fl ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs⟩
 
-theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) :
-    Progress.MemOK (srcL ps) m [] stk := hinv.1
+theorem wait_memOK {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) :
+    Progress.MemOKAt fl (srcL ps) m [] stk := hinv.1
 
-theorem wait_objPos {stk : List C.Frame} {m : C.Mem} (hinv : Inv ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
+theorem wait_objPos {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
 
 omit [Profiles ps] in
 theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
-    (hf : SuspR EM ps us e c k a dst K a') (hr : RetTyR Target.x86_64_linux rt rt') (hs : StkR EM ps us stk stk')
+    (hf : SuspRAt EM ps us fl e c k a dst K a') (hr : RetTyRAt fl Target.x86_64_linux rt rt') (hs : StkRAt EM ps us fl stk stk')
     (ev : C.Event) :
-    StkR EM ps us (.pending f args (hist ++ [ev]) rt e c k a :: stk) (.pending f args (hist ++ [ev]) rt' dst K a' :: stk') :=
+    StkRAt EM ps us fl (.pending f args (hist ++ [ev]) rt e c k a :: stk) (.pending f args (hist ++ [ev]) rt' dst K a' :: stk') :=
   .cons (.pending hf hr) hs
 
 /-! ### Contract violations -/
 
-theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyR Target.x86_64_linux rt rt')
+theorem lc_ofAbiRet_back {m₁ m₂ : C.Mem} {d} {rt : QualType} {rt' : Option Sty} (hr : RetTyRAt fl Target.x86_64_linux rt rt')
     {cs es r v} (h : C.OfAbiRet (srcL ps) cs es (m₁.withExt d) rt.ty r m₂ v) : Cfg.OfAbiRet m₁ rt' r (m₂.withExt m₁.extDefs) v := by
-  have := (ofAbiRet_c hr h).ext m₁.extDefs
+  have := (ofAbiRetAt_c hr h).ext m₁.extDefs
   simpa using this
 
 /-- The function the environment calls, by its address: the C
 definition of its block, whose lowering `Lc` runs. -/
-theorem callInTarget_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInTarget_lc (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
-      Lower.func Target.x86_64_linux P d body = .ok fn ∧ DefOK P d body fn := by
+      Lower.func Target.x86_64_linux P d body fl = .ok fn ∧ DefOKAt fl P d body fn := by
   obtain ⟨b, blk, sym, hb, hal, hsh, ha, hk, hfn⟩ := h
-  obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcIn hl hfn
+  obtain ⟨P, d, body, hP, hdef, hf⟩ := funDefIn_of_funcInAt hl hfn
   have hok := hD u sym P d body fn hP hdef hf
   exact ⟨P, d, body, hP, ⟨b, blk, sym, by rw [hm.blocks]; exact hb, hal, hsh, ha, hk, hdef, hok.variadic⟩, hf, hok⟩
 
 /-- Where `Lc` has no function to call, C has none either. -/
-theorem noTarget_c (hl : ps.mapM lower = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
+theorem noTarget_c (hl : ps.mapM (lowerAt fl) = .ok us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
     (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
   rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, -⟩
-  obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefIn hl hdef
+  obtain ⟨P, fn, -, hfn, -⟩ := funcIn_of_funDefInAt hl hdef
   exact hno ⟨u, fn, b, blk, sym, by rw [← hm.blocks]; exact hb, hal, hsh, ha, hk, hfn⟩
 
 /-- The shape rule for a call in, in `Lc`, gives C's: the callee and
 its parameters' shapes are the same. -/
-theorem callInShape_c (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInShape_c (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f args} (h : Lc.CallInShape us mL f args) : C.CallInShape (srcL ps) mC f args := by
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
@@ -404,8 +431,8 @@ theorem callInShape_c (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {mC mL : C.
 
 /-- **Contract violations.** Every contract violation of the environment
 in `Lc` is one in C. -/
-theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk' mC mL}
-    (hs : StkR EM ps us stk stk') (hm : MemEq mC mL) {ev}
+theorem envViolation_lc (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps) {stk stk' mC mL}
+    (hs : StkRAt EM ps us fl stk stk') (hm : MemEq mC mL) {ev}
     (h : Lc.EnvViolation us E log stk' mL ev) : C.EnvViolation (srcL ps) E log stk mC ev := by
   cases ev with
   | extRet r ops =>
@@ -415,7 +442,7 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
     rcases h with hb | ⟨m₁, hops, hnp | hc | ⟨f, args, hist, rt', dst, K, a', stk₀, rfl, hno⟩⟩
     · exact .inl (hm.envBadOps hb)
     · exact .inr ⟨_, hm.envOps hops, .inl (hs.notPending hnp)⟩
-    · exact .inr ⟨_, hm.envOps hops, .inr (.inl fun h => hc ((hs.contractOK _) h))⟩
+    · exact .inr ⟨_, hm.envOps hops, .inr (.inl fun h => hc (hm.sharedView ▸ (hs.contractOK _) h))⟩
     · obtain ⟨rt, e, c, k, a, stk₁, rfl, _, hr, _⟩ := hs.pending
       refine .inr ⟨_, hm.envOps hops, .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₁, rfl, ?_⟩)⟩
       rintro ⟨m₂, v, hv⟩
@@ -427,30 +454,30 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
     have hm₁ := memEq_withExt m₁ mC.extDefs
     refine .inr ⟨_, hm.envOps hops, callInShape_c hl hD hm₁ hsh, ?_⟩
     rcases h with hc | hno | ⟨u, fn, ht, hno⟩
-    · exact .inl fun h => hc ((hs.contractOK _) h)
+    · exact .inl fun h => hc (hm₁.sharedView ▸ (hs.contractOK _) h)
     · exact .inr (.inl (noTarget_c hl hm₁ hno))
     · obtain ⟨P, d, body, hP, ht', -, hok⟩ := callInTarget_lc hl hD hm₁ ht
       refine .inr (.inr ⟨u, d, body, ht', fun ⟨m₂, vs, hv⟩ => ?_⟩)
       rw [hok.incoming_nonAtomic] at hv
-      exact hno ⟨_, vs, by simpa using (ofAbiList_c hok.abi hv).ext m₁.extDefs⟩
+      exact hno ⟨_, vs, by simpa using (ofAbiListAt_c hok.abi hv).ext m₁.extDefs⟩
   | callInUncovered => cases h
   | forbidden => cases h
   | exit st ops =>
     unfold C.EnvViolation
     rcases h with hb | ⟨m₁, hops, hc⟩
     · exact .inl (hm.envBadOps hb)
-    · exact .inr ⟨_, hm.envOps hops, fun h => hc ((hs.contractOK _) h)⟩
+    · exact .inr ⟨_, hm.envOps hops, fun h => hc (hm.sharedView ▸ (hs.contractOK _) h)⟩
   | abort ops =>
     unfold C.EnvViolation
     rcases h with hb | ⟨m₁, hops, hc⟩
     · exact .inl (hm.envBadOps hb)
-    · exact .inr ⟨_, hm.envOps hops, fun h => hc ((hs.contractOK _) h)⟩
+    · exact .inr ⟨_, hm.envOps hops, fun h => hc (hm.sharedView ▸ (hs.contractOK _) h)⟩
   | envStep ops =>
     unfold C.EnvViolation
     rcases h with hb | ⟨m₁, hops, hnp | hc⟩
     · exact .inl (hm.envBadOps hb)
     · exact .inr ⟨_, hm.envOps hops, .inl (hs.notPending hnp)⟩
-    · exact .inr ⟨_, hm.envOps hops, .inr fun h => hc ((hs.contractOK _) h)⟩
+    · exact .inr ⟨_, hm.envOps hops, .inr fun h => hc (hm.sharedView ▸ (hs.contractOK _) h)⟩
   | extCall => cases h
   | retOut => cases h
   | vol => cases h
@@ -462,17 +489,17 @@ theorem envViolation_lc (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {stk stk'
 /-! ### The steps -/
 
 /-- The environment broke its contract. -/
-theorem envBad_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps) {i stk m stk' m' ev}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (h : Lc.EnvViolation us E log stk' m' ev) :
-    Matched EM ps us E log (.wait stk m) (some ev) .envWrong := by
+theorem envBad_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps) {i stk m stk' m' ev}
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (h : Lc.EnvViolation us E log stk' m' ev) :
+    MatchedAt EM ps us fl E log (.wait stk m) (some ev) .envWrong := by
   cases hms with
   | wait hs hdc hm => exact ⟨_, .envBad (envViolation_lc hl hD hs hm h), .inr (.inl rfl)⟩
 
 /-- The environment computes silently (whatever the call's contract
 says: `C.Step.envIdle`). -/
 theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
-    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : Inv ps (.wait stk m)) :
-    Matched EM ps us E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
+    (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m)) :
+    MatchedAt EM ps us fl E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -, -⟩ := hs.pending
@@ -480,15 +507,15 @@ theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
 
 /-- The environment makes operations during a call: as its contract
 allows, at the calling unit's edition, or C's environment breaks it. -/
-theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args hist rt dst K a' ops m₁}
-    (hms : MS EM ps us i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
-    (hinv : Inv ps (.wait stk m)) (hops : m'.EnvOps E.imageArea ops m₁) :
-    Matched EM ps us E log (.wait stk m) (some (.envStep ops))
+theorem envStep_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' f args hist rt dst K a' ops m₁}
+    (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
+    (hinv : InvAt fl ps (.wait stk m)) (hops : m'.EnvOps E.imageArea ops m₁) :
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.envStep ops))
       (.wait (.pending f args (hist ++ [.envStep ops]) rt dst K a' :: stk') m₁) := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt₀, e, c, k, a, stk₀, rfl, hf, hr, hs₀⟩ := hs.pending
-    by_cases ha : C.ContractOK (srcL ps) E log (.pending f args hist rt₀ e c k a :: stk₀) (.envStep ops)
+    by_cases ha : C.ContractOK (srcL ps) E log m.sharedView (.pending f args hist rt₀ e c k a :: stk₀) (.envStep ops)
     rotate_left
     · -- A response the call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, .inr ha⟩), .inr (.inl rfl)⟩
@@ -501,13 +528,13 @@ theorem envStep_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' f args his
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
 not check), C's environment breaks its contract (`C.Step.envBad`). -/
-theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+theorem exit_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' st ops m₁}
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps E.imageArea ops m₁) :
-    Matched EM ps us E log (.wait stk m) (some (.exit st ops)) .halted := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.exit st ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
-    by_cases hc : C.ContractOK (srcL ps) E log stk (.exit st ops)
+    by_cases hc : C.ContractOK (srcL ps) E log m.sharedView stk (.exit st ops)
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.exit (L := srcL ps) hc (hm.envOps hops)
@@ -515,13 +542,13 @@ theorem exit_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' st ops m₁}
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
-theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+theorem abort_step (hU : Progress.UnitsAt fl (srcL ps)) {i stk m stk' m' ops m₁}
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps E.imageArea ops m₁) :
-    Matched EM ps us E log (.wait stk m) (some (.abort ops)) .halted := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.abort ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
-    by_cases hc : C.ContractOK (srcL ps) E log stk (.abort ops)
+    by_cases hc : C.ContractOK (srcL ps) E log m.sharedView stk (.abort ops)
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hm.envOps hops, hc⟩), .inr (.inl rfl)⟩
     have hst := C.Step.abort (L := srcL ps) hc (hm.envOps hops)
@@ -529,7 +556,7 @@ theorem abort_step (hU : Progress.Units (srcL ps)) {i stk m stk' m' ops m₁}
 
 /-- A suspended frame of the progress invariant has its call hole. -/
 theorem pending_hole {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
-    (h : Progress.MemOK L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+    (h : Progress.MemOKAt fl L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
@@ -540,12 +567,12 @@ suspended expression's hole; the expression match resumes
 (`ResumesExt`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
+theorem extRet_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
-    (hms : MS EM ps us i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
-    (hinv : Inv ps (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
+    (hinv : InvAt fl ps (.wait stk m))
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) :
-    Matched EM ps us E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂) := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hV, hsusp⟩, hr, hs₀⟩ := hs.pending
@@ -553,11 +580,11 @@ theorem extRet_step (hU : Progress.Units (srcL ps)) (hres : ResumesExt EM)
     obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
     obtain ⟨e', hpl⟩ := hpl₀.plugRet
     have hops' := hm.envOps hops
-    by_cases ha : C.ContractOK (srcL ps) E log (.pending f args hist rt e c k a :: stk₀) (.extRet r ops)
+    by_cases ha : C.ContractOK (srcL ps) E log m.sharedView (.pending f args hist rt e c k a :: stk₀) (.extRet r ops)
     rotate_left
     · -- A result the call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad ⟨retShape_c hs (Lc.retShape_pending hv.fits), .inr ⟨_, hops', .inr (.inl ha)⟩⟩, .inr (.inl rfl)⟩
-    rcases ofAbiRet_lc (ps := ps) hr (hv.ext m.extDefs) with hv' | hno
+    rcases ofAbiRetAt_lc (ps := ps) hr (hv.ext m.extDefs) with hv' | hno
     rotate_left
     · -- A result C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
       exact ⟨_, .envBad ⟨retShape_c hs (Lc.retShape_pending hv.fits), .inr ⟨_, hops', .inr (.inr ⟨f, args, hist, rt, e, c, k, a, stk₀, rfl,
@@ -588,26 +615,26 @@ activations, and the function bodies with their continuations, match.
 Where the contract of the pending call (or the top-level caller's)
 forbids the call (`C.ContractOK`, which `Lc` checks only at top level),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+theorem callIn_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops u fn m₁ m₂ vs σ' m₃ bs}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hb : BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
-    Matched EM ps us E log (.wait stk m) (some (.callIn f args ops))
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' } (Lc.recordEv stk' (.callIn f args ops)) m₃) := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
-    by_cases hc : C.ContractOK (srcL ps) E log stk (.callIn f args ops)
+    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs).sharedView stk (.callIn f args ops)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiListAt_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · -- An argument C does not read (a `_Bool` neither 0 nor 1): the environment broke its contract.
@@ -621,7 +648,7 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
       (by rw [hok.incoming_nonAtomic]; exact hv') hnv hb'
     obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf
     refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
-      (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowK.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
+      (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
       (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
     exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
@@ -629,25 +656,25 @@ theorem callIn_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us
 
 /-- A callback whose parameters cannot be placed, in `Lc`, cannot be in
 C either; or C's environment breaks its contract (`C.ContractOK`). -/
-theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+theorem callInUB_step (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops u fn m₁ m₂ vs}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps E.imageArea ops m₁) (hv : Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs)
     (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) :
-    Matched EM ps us E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
+    MatchedAt EM ps us fl E log (.wait stk m) (some (.callIn f args ops)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extDefs
     obtain ⟨P, d, body, hP, ht', hf, hok⟩ := callInTarget_lc hl hD hm₁ ht
     have hops' := hm.envOps hops
-    by_cases hc : C.ContractOK (srcL ps) E log stk (.callIn f args ops)
+    by_cases hc : C.ContractOK (srcL ps) E log (m₁.withExt m.extDefs).sharedView stk (.callIn f args ops)
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hv'' : C.OfAbiList Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) (m₁.withExt m.extDefs) (body.params.toList.map (·.incoming.ty)) args
         (m₂.withExt m.extDefs) vs ∨ NoReadList (body.params.toList.map (·.incoming.ty)) args := by
-      have := ofAbiList_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
+      have := ofAbiListAt_lc (tb := (srcL ps).comps u) (te := (srcL ps).enums u) hok.abi (hv.ext m.extDefs); simpa [List.map_map] using this
     rcases hv'' with hv' | hno
     rotate_left
     · exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, hv.fits⟩), .inr (.inr ⟨u, d, body, ht',
@@ -663,10 +690,10 @@ theorem callInUB_step (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
-theorem wait_step (hU : Progress.Units (srcL ps)) (hl : ps.mapM lower = .ok us) (hD : DefsOK ps)
+theorem wait_step (hU : Progress.UnitsAt fl (srcL ps)) (hl : ps.mapM (lowerAt fl) = .ok us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
-    (hms : MS EM ps us i (.wait stk' m') (.wait stk m)) (hinv : Inv ps (.wait stk m))
-    (h : Lc.Step us E log (.wait stk' m') l t') : Matched EM ps us E log (.wait stk m) l t' := by
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl ps (.wait stk m))
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl E log (.wait stk m) l t' := by
   cases h with
   | extRet hops hv => exact extRet_step hU hres hms hinv hops hv
   | callIn _ ht hops hv hb => exact callIn_step hU hl hD hms hinv ht hops hv hb

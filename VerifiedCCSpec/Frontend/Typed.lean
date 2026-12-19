@@ -85,7 +85,7 @@ Owner: lane A.
 namespace VerifiedCC.Frontend.Typed
 
 open LeanCFrontend LeanCFrontend.Ast
-open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy)
+open VerifiedCC.Frontend.Slice (Ty QualType.slice? QualType.flt? QualType.object? isVoidTy callType)
 
 /-- The context of a function body: the target, the unit, and the types
 of the function's objects. -/
@@ -191,13 +191,24 @@ conversion: the lowering converts both by `convTo`. -/
 def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
   (toCompute == .usualArith || toCompute == .intPromotion) && fromCompute == .assign
 
-/-- A function type of the slice: not variadic and prototyped
-(`Slice.checkFunType`), its parameters and result slice types (or
-`void`). A call's type is prototyped, so C's check of an external call
-against the environment's definition gives the call's signature to every
-declaration (`Proof.Common.extSigOK_of_extCallOK`). Variadic definitions
-have a semantics (`CallStep.internalVa`) that the progress proofs do not
-cover yet; the compiler's slice refuses them too. -/
+/-- A function type of `Typed`: not variadic and prototyped, its
+parameters and result slice types (or `void`; floating ones too with
+`floats`). A call is typed at `Slice.callType` (for a variadic type, its
+parameters followed by the trailing arguments' types, not variadic), so
+this, with `argList`, checks a variadic call's trailing argument types
+at the flag (`node'`); and a definition is typed at its own type
+(`func`), so a variadic definition fails it. `Slice` checks more:
+`Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
+refuses floating trailing arguments whatever the flag and bounds the
+argument count (as `callArity` here), and `Slice.checkFunction` refuses
+variadic definitions with their own message. Since the call's type is
+prototyped, C's check of an external call against the environment's
+definition gives every lowered declaration the call's signature, or, for a
+variadic declaration, a signature whose parameters are a prefix of the
+call's and whose result is the call's
+(`Proof.Common.extSigOK_of_extCallOK`, `Lc.DeclSigOK`). Variadic
+definitions have a semantics (`CallStep.internalVa`) that the progress
+proofs do not cover yet. -/
 def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
   | false => !f.variadic && f.prototyped && f.params.all (fun q => (QualType.slice? q).isSome) &&
     ((QualType.slice? f.ret).isSome || isVoidTy f.ret)
@@ -205,6 +216,15 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
   | true => !f.variadic && f.prototyped &&
     f.params.all (fun q => (QualType.slice? q).isSome || (QualType.flt? q).isSome) &&
     ((QualType.slice? f.ret).isSome || (QualType.flt? f.ret).isSome || isVoidTy f.ret)
+
+/-- A call passes as many arguments as the type it passes them as has
+parameters (`Slice.callType`: for a variadic type, at least its named
+parameters' number), and a call through a variadic type at most
+`Slice.maxCallArgs` (`Slice.checkVaArgs`; `Bounds` bounds the others
+through their callee's declaration). -/
+def callArity (fty : FunType) (args : Array Expr) : Bool :=
+  args.size == (callType fty args).params.length &&
+    (!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -219,9 +239,11 @@ with the parameters of the called function's prototype; 6.5.2.2p9: a
 call through a type not compatible with the function's is undefined;
 6.7.6.3p15: function type compatibility, `C.funCompat`). The frontend
 calls through the type of the function designator, which is its
-declaration's, so this holds of its output; it ties the signature the
-lowering gives a direct call (`sigOf?` of the call's type) to the
-signature of the unit's declaration (`sigOf?` of its type). -/
+declaration's, so this holds of its output. It relates the function
+types: the lowering gives a direct call `sigOf?` of its call type
+(`Slice.callType`), which is the declaration's signature for a
+non-variadic type and extends its parameters, with the same result, for
+a variadic one. -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
@@ -405,6 +427,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .conv .pointerToPointer e _ _, fl => expr X e fl && isPtr e && (qIsPtr ty || qIsVoidPtr ty)
   -- A scalar to `_Bool` (C17 6.3.1.2).
   | .conv .toBool e _ _, fl => expr X e fl && isScalar e && qIsBool ty
+  -- A pointer to an object type of the slice to an integer type other
+  -- than `_Bool` (C17 6.3.2.3p6), and an integer to such a pointer
+  -- (6.3.2.3p5); `Slice.ptrToIntConv`, `Slice.intToPtrConv`.
+  | .conv .pointerToInt e _ _, fl => expr X e fl && isPtr e && (qIsIntTy ty && !qIsBool ty)
+  | .conv .intToPointer e _ _, fl => expr X e fl && isIntTy e && qIsPtr ty
   -- Between integer types, never to `_Bool` (whose conversion is
   -- `toBool`, not `convInt`'s truncation by the lowering's `convTo`).
   | .conv k e _ _, fl => intConv k && expr X e fl && isIntTy e && (qIsIntTy ty && !qIsBool ty)
@@ -439,8 +466,11 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   | .incDec _ _ l k ct _, fl => arithOk k (QualType.slice? ct) && lvalue X l fl && isIntTy l && qIsIntTy ct &&
       (QualType.slice? ty == tyOf l && !qIsBool l.ty)
   | .ptrIncDec _ _ l _, fl => lvalue X l fl && isPtr l && QualType.slice? ty == tyOf l
-  | .call fn args fty _, fl => callee X fn && funTypeOk fty fl && retMatches fty ty fl &&
-      args.size == fty.params.length && argList X args.toList fty.params fl && calleeCompat X fty fn
+  -- A call through a variadic type is typed at the type it passes its
+  -- arguments as (`callType`: the trailing ones at their own types).
+  | .call fn args fty _, fl => callee X fn && funTypeOk (callType fty args) fl && retMatches fty ty fl &&
+      callArity fty args && argList X args.toList (callType fty args).params fl &&
+      calleeCompat X fty fn
   -- A byte swap or bit count of one operand (`bitBuiltinOk`), and
   -- `__builtin_unreachable()` and `__builtin_trap()`, of type `void`.
   | .builtin b ⟨[e]⟩ _ _, fl => expr X e fl && bitBuiltinOk b (tyOf e) (QualType.slice? ty)
@@ -462,6 +492,9 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
 def lvalue (X : Ctx) : Expr → (floats : Bool := false) → Bool
   | .mk (.var (.local x)) _ _ _, _ => (X.varTy x).isSome
   | .mk (.var (.global s none)) _ _ _, _ => (C.declLinkage X.P s).isSome
+  -- A string literal of the unit (`C.Red.stringLit`), whose symbol no
+  -- declaration of the unit takes (`C.Linked.resolve`).
+  | .mk (.stringLit s) _ _ _, _ => (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s)
   | .mk (.deref e _) _ _ _, fl => expr X e fl && isPtr e
   | .mk (.member e c i) _ _ _, fl => lvalue X e fl && decide (e.cat = .lvalue) && memberOk X c i
   | _, _ => false
@@ -526,7 +559,7 @@ def caseRanges : Stmt → List (Int × Int)
   | .ite _ t e => caseRanges t ++ caseRanges e
   | .while _ b | .doWhile b _ | .for _ _ b _ => caseRanges b
   | .vlaExit _ j => caseRanges j
-  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .switch _ _ | .expr _ | .init _ _ | .goto _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def caseRangesArr : Array Stmt → List (Int × Int)
@@ -579,7 +612,7 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
   | .case _ _ s, fl | .default s, fl | .label _ s, fl => stmt X ret s fl
   | .goto _, _ => true
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
-  | .pragma _, _ => false
+  | .pragma _, _ | .computedGoto _, _ => false
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → Bool
   | ⟨ss⟩, fl => stmtList X ret ss fl
@@ -615,7 +648,7 @@ def exprLocals : Expr → List String
 def nodeLocals : ExprNode → List String
   | .var (.local x) => [x]
   | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ => []
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => []
   | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprLocals e
@@ -669,7 +702,7 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .case _ _ s | .default s | .label _ s => stmtScoped inScope s
   | .goto _ => true
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
-  | .pragma _ => false
+  | .pragma _ | .computedGoto _ => false
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss
@@ -715,7 +748,7 @@ def labelNames : Stmt → List String
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labelNames b
   -- The semantics' jump (`C.seek`) does not enter the statements outside
   -- the slice (`vlaExit` among them), so their labels are none.
-  | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null
+  | .expr _ | .init _ _ | .goto _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
   | .pragma _ => []
 
@@ -736,7 +769,7 @@ def gotoNames : Stmt → List String
   | .ite _ t e => gotoNames t ++ gotoNames e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => gotoNames b
   | .vlaExit _ j => gotoNames j
-  | .expr _ | .init _ _ | .break | .continue | .ret _ | .null
+  | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
 
 def gotoNamesArr : Array Stmt → List String
@@ -820,9 +853,9 @@ the functions the unit defines have distinct symbols,
 and so do all its functions (one entry per function, so that the C
 semantics' `Linked.funDefIn` finds its definition),
 the typing facts the lowering uses hold for each of them, every
-declaration the unit uses is prototyped and not variadic (as `Slice`
-checks; the lowering's `decls`, `Lower.unit`, are those declarations;
-`Target.Open.extOf` intercepts only those), with a
+declaration the unit uses is prototyped (as `Slice` checks; it may be
+variadic; the lowering's `decls`, `Lower.unit`, are those declarations;
+`Target.Open.extNamesOf` lists only used ones), with a
 signature of the slice (`usedDeclsOk`), every
 global object the unit defines, or declares and uses (`C.usedSyms`, as
 `Lower.unit` keeps them: the objects that get a startup block or reach
@@ -840,7 +873,7 @@ def checkAt (floats : Bool) (p : Program) : Bool :=
     (fun g => (C.objSize Target.x86_64_linux p.composites g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
     | some b => func Target.x86_64_linux p f b floats
-    | none => !(C.usedSyms p).contains f.symbol || (f.type.prototyped && !f.type.variadic)) &&
+    | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped) &&
   usedDeclsOk p floats
 
 /-- **The typing facts of the language the compiler accepts**: `checkAt`

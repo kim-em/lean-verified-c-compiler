@@ -1,5 +1,5 @@
-BASE: gcc-O1 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O1)
-NEW:  gcc-Os (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -Os)
+BASE: gcc14-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
+NEW:  gcc14-gcc-Os (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -Os)
 ratio = NEW / BASE; summary = geometric mean
 
 workload                  base s     new s   ratio  notes
@@ -16,20 +16,24 @@ bg-binarytrees                 -         -       -  excluded: not timed in NEW
 sqlite-speedtest1              -         -       -  excluded: not timed in NEW
 lua-tables                     -         -       -  excluded: not timed in NEW
 lua-objects                    -         -       -  excluded: not timed in NEW
-runtime geomean                                  -  over 0 workloads; worst -
+fib                            -         -       -  excluded: not timed in NEW (not in the targets)
+hanoi                          -         -       -  excluded: not timed in NEW (not in the targets)
+runtime geomean                                  -  over 0 workloads (the targets' suite); worst -
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
-coremark                          0.879            0.814            0.980            0.802            0.974
-embench-md5sum                    0.876            0.485            3.588            0.406            3.727
-embench-tarfind                   0.972            0.805            0.935            0.734            0.929
-embench-depthconv                 0.954            0.928            0.935            0.916            0.929
-bg-nbody                          0.928            0.800            1.000            0.736            1.000
-bg-fannkuchredux                  1.009            0.953            1.000            0.882            1.000
-bg-spectralnorm                   0.926            0.813            1.000            0.715            1.000
-bg-mandelbrot                     0.978            0.914            1.000            0.840            1.000
-bg-fasta                          0.935            0.846            1.000            0.779            1.000
-bg-binarytrees                    0.973            0.898            0.947            0.811            0.953
-sqlite-speedtest1                 0.856            0.816            0.945            0.816            0.947
-lua-tables                        0.900            0.884            0.810            0.883            0.824
-geomean                           0.931            0.819            1.069            0.763            1.073
+coremark                          0.843            0.752            0.980            0.745            0.979
+embench-md5sum                    0.873            0.481            3.588            0.403            3.727
+embench-tarfind                   0.974            0.812            0.935            0.742            0.929
+embench-depthconv                 0.847            0.633            0.935            0.560            0.929
+bg-nbody                          1.002            0.912            1.000            0.880            1.000
+bg-fannkuchredux                  0.983            0.883            1.000            0.818            1.000
+bg-spectralnorm                   0.908            0.778            1.000            0.697            1.000
+bg-mandelbrot                     0.937            0.808            1.000            0.721            1.000
+bg-fasta                          0.933            0.846            1.000            0.804            1.000
+bg-binarytrees                    0.971            0.895            0.947            0.794            0.953
+sqlite-speedtest1                 0.843            0.802            0.939            0.802            0.941
+lua-tables                        0.884            0.859            0.806            0.860            0.818
+fib                               0.957            0.928            1.000            0.765                -  (not in the targets)
+hanoi                             0.948            0.874            1.000            0.713                -  (not in the targets)
+geomean (targets)                 0.915            0.778            1.068            0.721            1.072

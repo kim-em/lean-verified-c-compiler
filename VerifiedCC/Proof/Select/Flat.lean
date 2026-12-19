@@ -258,69 +258,93 @@ theorem conv_ofInt {n m : Nat} (s : Bool) (x : BitVec n) :
 /-! ### The theorem -/
 
 theorem Expr.flat_eq_flatVal (sym : SymRef → Option Nat) (slot : SlotId → Option Nat) (env : FTemps) :
-    ∀ {t : Sty} (e : Expr t) (v : BitVec t.width), exprFltFree e = true → e.feval sym slot env = some v →
+    ∀ {t : Sty} (e : Expr t) (v : BitVec t.width), e.feval sym slot env = some v →
       flatVal (ofFTemps env) ⟨slot, sym⟩ e = some (toW v) := by
   intro t e
   induction e with
-  | temp x => intro v hf h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
-  | const c => intro v hf h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
+  | temp x => intro v h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
+  | const c => intro v h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
   | @bin w s op a b iha ihb =>
-    intro v hf h
-    simp only [exprFltFree, Bool.and_eq_true] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨x, hx, y, hy, r, hr, rfl⟩ := h
     have hn : 0 < w.n := by cases w <;> decide
-    simp only [flatVal, iha x hf.1 hx, ihb y hf.2 hy, Option.bind_eq_bind, Option.bind_some]
+    simp only [flatVal, iha x hx, ihb y hy, Option.bind_eq_bind, Option.bind_some]
     exact binVal_of_arith hn s op x y r hr
   | @shift w w' s s' op a n iha ihn =>
-    intro v hf h
-    simp only [exprFltFree, Bool.and_eq_true] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨x, hx, y, hy, r, hr, rfl⟩ := h
     obtain ⟨hc, hlt, he⟩ := shift_of_arith s s' op x y r hr
-    simp only [flatVal, iha x hf.1 hx, ihn y hf.2 hy, Option.bind_eq_bind, Option.bind_some]
+    simp only [flatVal, iha x hx, ihn y hy, Option.bind_eq_bind, Option.bind_some]
     have hc' : countVal s' (toW (t := .int w' s') y) = some y.toNat := hc
     simp only [hc', Option.bind_some, hlt, ↓reduceIte, ← he]
     cases op <;> rfl
   | @un w s op a iha =>
-    intro v hf h
-    simp only [exprFltFree] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨x, hx, r, hr, rfl⟩ := h
-    simp only [flatVal, iha x hf hx, Option.map_some]
+    simp only [flatVal, iha x hx, Option.map_some]
     rw [← un_of_arith s op x r hr]
     cases op <;> rfl
   | @cmp w s op a b iha ihb =>
-    intro v hf h
-    simp only [exprFltFree, Bool.and_eq_true] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
     obtain ⟨x, hx, y, hy, h⟩ := h
     injection h with h; subst h
-    simp only [flatVal, iha x hf.1 hx, ihb y hf.2 hy, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+    simp only [flatVal, iha x hx, ihb y hy, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
     have : cmpVal s op (toW (t := .int w s) x) (toW (t := .int w s) y) = C.cmpNum op.op (ival s x) (ival s y) :=
       (cmp_num s op x y).symm
     rw [this]; rfl
   | @lnot w s a iha =>
-    intro v hf h
-    simp only [exprFltFree] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
     obtain ⟨x, hx, h⟩ := h
     injection h with h; subst h
-    simp only [flatVal, iha x hf hx, Option.map_some]
+    simp only [flatVal, iha x hx, Option.map_some]
     have : (ival s x == 0) = decide (x = 0) := lnot_num s x
     simp only [boolBits, this]
     show some (if x = (0 : BitVec (Sty.int w s).width) then (1 : BitVec 32) else 0) = some (if decide (x = 0) then 1 else 0)
     by_cases hx0 : x = 0 <;> simp [hx0]
   | @conv w w' s s' a iha =>
-    intro v hf h
-    simp only [exprFltFree] at hf
+    intro v h
     simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨x, hx, rfl⟩ := h
-    simp only [flatVal, iha x hf hx, Option.map_some]
+    simp only [flatVal, iha x hx, Option.map_some]
     exact congrArg some (conv_ofInt s x).symm
-  | sym g => intro v hf h; exact h
-  | slot s => intro v hf h; exact h
-  | null => intro v hf h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
-  | fconst | fneg | fcmp | ftruth | itof | ftoi => intro v hf; cases hf
+  | sym g => intro v h; exact h
+  | slot s => intro v h; exact h
+  | null => intro v h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
+  | @fconst f b => intro v h; simp only [Expr.feval, Option.some.injEq] at h; subst h; rfl
+  | @fneg f a iha =>
+    intro v h
+    simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, r, hr, hb⟩ := h
+    simp only [flatVal, iha x hx, Option.bind_eq_bind, Option.bind_some, ofW_toW, hr, hb, Option.pure_def]
+  | @fcmp f op a b iha ihb =>
+    intro v h
+    simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨x, hx, y, hy, c, hc, h⟩ := h
+    injection h with h; subst h
+    simp only [flatVal, iha x hx, ihb y hy, Option.bind_eq_bind, Option.bind_some, ofW_toW, hc, Option.pure_def]
+    rfl
+  | @ftruth f a iha =>
+    intro v h
+    simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨x, hx, c, hc, h⟩ := h
+    injection h with h; subst h
+    simp only [flatVal, iha x hx, Option.bind_eq_bind, Option.bind_some, ofW_toW, hc, Option.pure_def]
+    rfl
+  | @itof w s f a iha =>
+    intro v h
+    simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, hb⟩ := h
+    simp only [flatVal, iha x hx, Option.bind_eq_bind, Option.bind_some, ofW_toW, hb, Option.pure_def]
+  | @ftoi f w s a iha =>
+    intro v h
+    simp only [Expr.feval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨x, hx, r, hr, rfl⟩ := h
+    simp only [flatVal, iha x hx, Option.bind_eq_bind, Option.bind_some, ofW_toW, hr, Option.pure_def]
+    rfl
 
 end VerifiedCC.Backend.X64.Select

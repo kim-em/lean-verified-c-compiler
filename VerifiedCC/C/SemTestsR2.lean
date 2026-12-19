@@ -98,6 +98,7 @@ theorem compound_read_conflict_ub (m' : Mem) (r' : RExpr) :
   | compound _ hacc hnc hl =>
     have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -429,7 +430,7 @@ theorem static_fn_undefined_unlinkable : ¬ LSF.WF := by
 /-! ### Impossible reads are no violation -/
 
 /-- A contract that allows nothing. -/
-def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ => False } }
+def noneSpec : EnvSpec := { contract := fun _ => { allowed := fun _ _ _ _ _ _ => False } }
 
 /-- The environment returns from `f` after reading 5 at 16, where the
 units' shared object holds 0: the response is impossible, so it is not a
@@ -458,7 +459,7 @@ theorem impossible_read_not_envbad :
 
 /-- `exit` terminates with status 0, and may not compute forever. -/
 def exitSpec : EnvSpec :=
-  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ _ => False }
+  { contract := fun f => if f = "exit" then { allowed := fun _ _ _ _ _ ev => ev = .exit 0 [], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- During the `exit` that returning from `main` is, even though its
@@ -484,7 +485,7 @@ theorem exit_idle_stays (r : AbiVal) (a : Act) (m : Mem) :
 /-- `putchar('A')` writes `A` to standard output and returns it. -/
 def putcharSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
+      { allowed := fun _ _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65] } else Contract.any }
 
 def putcharFrame (k : Cont) : Frame := .pending "putchar" [.mk 32 65] [] intTy (.hole []) .discard k actA
 

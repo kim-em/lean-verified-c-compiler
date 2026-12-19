@@ -8,6 +8,7 @@ import VerifiedCC.Compile.Overflow
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.IR.Expr.Sem
@@ -199,6 +200,14 @@ def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   match sigOf? T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
+
+/-- Whether a read through an lvalue of type `q` is a character read
+(`C.Mem.LoadV`: its chunk is a one-byte integer's, which a `_Bool`'s is
+not), so that its `load` is flagged (`Instr.load`). -/
+def charRead (T : Target) (q : QualType) : Bool :=
+  match C.accessOf T q with
+  | some (.int 1 _, _) => true
+  | _ => false
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
@@ -429,7 +438,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.T ty fl
     let al ← alignOfQ X.T e.ty
     let x ← fresh t
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T e.ty))
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -614,7 +623,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
@@ -628,7 +637,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
@@ -661,7 +670,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let vi ← needVal (← rvalue X i fl)
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← ptrAddFresh (.temp q) vi sz sub
     emitI (.store a q' al)
     pure (some ⟨.ptr, q'⟩)
@@ -671,7 +680,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
@@ -685,7 +694,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let tc ← styOf X.T ct true
     let al ← alignOfQ X.T l.ty
     let x ← fresh tl
-    emitI (.load x a al)
+    emitI (.load x a al (charRead X.T l.ty))
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -710,7 +719,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let a ← lvalue X l fl
     let al ← alignOfQ X.T l.ty
     let q ← fresh .ptr
-    emitI (.load q a al)
+    emitI (.load q a al false)
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
     emitI (.store a (.temp q') al)
@@ -721,7 +730,9 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
-    let sig ← sigOf X.T fty fl
+    -- A variadic call passes its trailing arguments at their own types
+    -- (`Slice.callType`).
+    let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
       emitI (.call none callee sig vs)
@@ -783,7 +794,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
-  | .atomicFence _, _ | .atomicSignalFence _, _ =>
+  | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"
 
 /-- Lower an lvalue (or function designator) to its address. -/
@@ -796,6 +807,14 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
     | some s => pure (.slot s)
     | none => fail s!"the local '{x}' is not an object of the function"
   | .var (.global s none), _ => do pure (.sym (← symRef X s))
+  -- A string literal designates its array object (`Red.stringLit`,
+  -- `C.Linked.strBlock`), the unit's read-only global of the literal's
+  -- symbol (`strGlobal`), of internal linkage; a name the unit declares
+  -- would denote its symbol instead (`C.Linked.resolve`), which the intake
+  -- rules out (`Slice.checkStrings`).
+  | .stringLit s, _ =>
+    if (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
+    else fail s!"the string literal '{s}' is not one of the unit's"
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
     -- The member at its offset in the unit's composite table
@@ -863,7 +882,7 @@ def nlabels : Ast.Stmt → Nat
   | .ite _ t e => nlabels t + nlabels e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => nlabels b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => 0
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => 0
 
 def nlabelsArr : Array Ast.Stmt → Nat
   | ⟨ss⟩ => nlabelsList ss
@@ -883,7 +902,7 @@ def labs : Ast.Stmt → List (Option String)
   | .ite _ t e => labs t ++ labs e
   | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => labs b
   | .expr _ | .init _ _ | .goto _ | .break | .continue | .ret _ | .null | .vlaBound .. | .vlaAlloc ..
-  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => []
+  | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ | .computedGoto _ => []
 
 def labsArr : Array Ast.Stmt → List (Option String)
   | ⟨ss⟩ => labsList ss
@@ -1180,7 +1199,7 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
     | some n => pure (.goto n [])
     | none => fail s!"'goto {l}' has no label in the function"
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
-  | .asm .., _ | .pragma _, _ => fail "a statement outside the lowering's scope"
+  | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
 
 def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
@@ -1216,14 +1235,15 @@ def retFnPtr (q : QualType) : Bool :=
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
 `const` object's read-only (`C.localKind`), one with a volatile part
 volatile (`C.volRanges`, which looks only at the structures and unions
-the slot's type holds), of the alignment of the
+the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+(`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
     let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type } : SlotDecl)
+    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
@@ -1239,7 +1259,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
-`const` object (`const int y;` declared, not defined) is read-only, whatever the
+`const` object that is not a definition (nor a tentative one) is read-only, whatever the
 frontend's placement flag (`GlobalVar.readOnly` is only for initialised
 definitions): its definition may be in a foreign read-only section, and
 in C a store to it is undefined (its startup block's kind is
@@ -1259,6 +1279,16 @@ def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileE
   let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
   pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
 
+/-- The read-only global of a string literal (C11 6.4.5p6: an array of
+static storage duration; p7: modifying it is undefined): of the literal's
+symbol `.str.N`, internal to its unit, as large and as aligned as its
+startup block (`C.StrBlock`), holding its code units, each an integer of
+the element type's width (`C.unitBytes`). -/
+def strGlobal (T : Target) (d : StringData) : Lc.Global :=
+  let w := C.unitSize T d.elem
+  { name := ⟨d.symbol, true⟩, size := d.units.size * w, align := (T.intLayout d.elem).align,
+    readOnly := true, init := some (d.units.map (DataItem.int w ·)) }
+
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
 (`C.usedSyms`), then the functions likewise. An unused declaration is no
@@ -1269,6 +1299,16 @@ def unitRefs (P : Program) : List SymRef :=
       (fun g => refOf g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
+
+/-- The external symbols of a unit that have a `visibility` attribute,
+with whether it is hidden (`Lc.Unit.visAttrs`): the intake admits only
+the default and hidden ones (`Slice.checkAttrs`). GCC ignores the
+visibility of an internal symbol, and so does emission. -/
+def visAttrs (P : Program) : List (String × Bool) :=
+  (P.globals.toList.filterMap fun g => if g.linkage == .external then
+      g.attrs.visibility.map fun v => (g.symbol, v == .hidden) else none) ++
+    P.functions.toList.filterMap fun f => if f.linkage == .external then
+      f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
 
 /-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
 def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
@@ -1286,12 +1326,18 @@ def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileErr
   -- left out too.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
-      (sigOf? T f.type floats).map fun sig => ({ name := refOf f.symbol f.linkage, sig } : Lc.FuncDecl)
+      (sigOf? T f.type floats).map fun sig =>
+        ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
     | some b => some <$> func T P f b floats
     | none => pure none
-  pure { target := P.target, syms, globals, decls, funcs }
+  -- The string literals' objects: their symbols (`Lc.Unit.strs`, whose
+  -- blocks follow every unit's symbols', `C.Linked.statics`) and their
+  -- read-only globals (`strGlobal`).
+  let strs := P.strings.toList.map (·.symbol)
+  let globals := globals ++ P.strings.toList.map (strGlobal T)
+  pure { target := P.target, syms, strs, globals, decls, funcs, visAttrs := visAttrs P }
 
 end Lower
 

@@ -353,7 +353,7 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
     exact ⟨ht, hk', hj.2.2⟩
   | switchEnterUB | switchUB => trivial
   | exprStep => exact hj
-  | exprUB | exprUBSome | exprConflictUB | callUB => trivial
+  | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB => trivial
   | vol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp he).1.not_volStep hv).elim
@@ -454,7 +454,7 @@ theorem SJInvAt.star (hU : UnitsAt fl L) {s s' : State × List Event} {tr : List
   | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2⟩
 
 /-- A startup memory satisfies both invariants. -/
-theorem sjInv_init {m₀ : Mem} (h : InitMem L m₀) : SInvAt fl L (.wait [] m₀) ∧ JInv (.wait [] m₀) :=
+theorem sjInv_init {m₀ : Mem} (h : InitMemUpTo L m₀) : SInvAt fl L (.wait [] m₀) ∧ JInv (.wait [] m₀) :=
   ⟨sInv_init h, fun _ h => by cases h⟩
 
 end VerifiedCC.Proof.Progress

@@ -117,7 +117,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .var (.local _), ty, c, loc, _ => RC.nil _
   | .intConst _, _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
-  | .stringLit _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .stringLit _, _, _, _, _ => RC.nil _
   | .conv k e _ _, _, _, _, _ => rc_mk (by simp) fun _ => by
     cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
   | .unary _ k e, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
@@ -142,7 +142,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .ptrCompoundAssign a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .incDec _ _ a _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
-  | .call fn ⟨args⟩ fty _, _, _, loc, _ => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty) (list_rc args)
+  | .call fn ⟨args⟩ fty _, _, _, loc, _ => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty ⟨args⟩) (list_rc args)
   | .builtin bi ⟨args⟩ _ _, _, _, loc, _ => rc_mk (by simp) fun _ => by
     cases bi
     case memcpy =>
@@ -151,6 +151,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
       | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp only [checkNode]; exact RC.reject _
     all_goals exact RC.skip (list_rc args)
   | .vaArg _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
+  | .labelAddr .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundLit _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stmtExpr _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .sizeofType .., _, _, _, _ | .alignofType .., _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
@@ -172,10 +173,11 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .atomicFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicSignalFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
 
-theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) : RC (checkCallee loc fn fty) (C.exprRefs fn) := by
+theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
+    RC (checkCallee loc fn fty args) (C.exprRefs fn) := by
   unfold checkCallee
   split
-  · exact RC.skipR (RC.refer _)
+  · exact RC.skipR (RC.skipR (RC.refer _))
   · exact RC.reject _
   · exact RC.reject _
 
@@ -250,7 +252,7 @@ theorem stmt_rc : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st) (C.stmtR
   | _, .continue => RC.nil _
   | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
   | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
-  | _, .asm .. | _, .pragma _ => by unfold checkStmt; exact RC.reject _
+  | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by unfold checkStmt; exact RC.reject _
 
 theorem stmtList_rc : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss) (C.stmtListRefs ss)
   | _, [] => RC.nil _
@@ -428,10 +430,10 @@ theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejec
     f.type.prototyped = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1
+  have := h.1.1.1.1.1.1
   unfold checkFunType at this
   simp only [rej_append, isEmpty_append] at this
-  have := this.1.1.1
+  have := this.1.1
   split at this
   · assumption
   · exact nomatch this
@@ -440,24 +442,6 @@ theorem checkFunction_prototyped {f : FunctionDecl} (h : (checkFunction f).rejec
 theorem used_decl_prototyped {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
     (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
   checkFunction_prototyped (used_decl_checked h hf hu)
-
-/-- A checked function's type is not variadic. -/
-theorem checkFunction_variadic {f : FunctionDecl} (h : (checkFunction f).rejections.isEmpty = true) :
-    f.type.variadic = false := by
-  unfold checkFunction at h
-  simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1
-  unfold checkFunType at this
-  simp only [rej_append, isEmpty_append] at this
-  have := this.1.1.2
-  split at this
-  · exact nomatch this
-  · next hv => exact Bool.eq_false_iff.2 hv
-
-/-- **A function the unit uses and does not define is not variadic.** -/
-theorem used_decl_variadic {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hu : f.symbol ∈ C.usedSyms p) : f.type.variadic = false :=
-  checkFunction_variadic (used_decl_checked h hf hu)
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {p : Program} (h : InSlice p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

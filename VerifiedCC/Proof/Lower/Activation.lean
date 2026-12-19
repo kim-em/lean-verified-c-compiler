@@ -66,6 +66,10 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     show Lc.resolve us a'.unit (refOf g ln) = _
     rw [hr.unit]
     exact resolve_refOfAt (T := Target.x86_64_linux) h hr.prog hl
+  str := fun s _ hs => by
+    show Lc.resolve us a'.unit ⟨s, true⟩ = _
+    rw [hr.unit]
+    exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
 
 theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
     {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
@@ -86,8 +90,9 @@ theorem ActRAt.setDst {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (dst : Opt
 /-- `SlotsOK` reads only the activation's function body. -/
 theorem SlotsOK.congr {T cs slotOf decls} {a a₁ : C.Act} (h : SlotsOK T cs slotOf decls a)
     (hb : a₁.body = a.body) : SlotsOK T cs slotOf decls a₁ := by
-  refine ⟨h.1, fun x s lv hx hlv => h.2 x s lv hx ?_⟩
-  unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
+  refine ⟨h.1, fun x s lv hx hlv => ?_⟩
+  have hlv' : a.localVar x = some lv := by unfold C.Act.localVar at hlv ⊢; rwa [hb] at hlv
+  rw [hb]; exact h.2 x s lv hx hlv'
 
 /-- A scope's allocation, related as `block_step` relates it. -/
 theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.Act} {σ : Slots}
@@ -210,14 +215,15 @@ theorem slotR_start {slotOf : String → Option SlotId} {u d body} :
     SlotR slotOf (fun _ => none) (C.Act.start u d body).locals := fun _ _ _ => rfl
 
 /-- **Entering a definition.** The lowered binding of the parameters is
-the C binding, and the activations are related. -/
-theorem actR_entry {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat} {d : FunctionDecl}
-    {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
-    (hf : Lower.func Target.x86_64_linux P d body = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
+the C binding, and the activations are related, at the flag `fl` of the
+definition's lowering. -/
+theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {u : Nat}
+    {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} (hP : ps[u]? = some P)
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn) (he : EntryOK Target.x86_64_linux P d body fn)
     {vs : List C.Val} (hv : Pw (EntryId Target.x86_64_linux) body.params.toList vs) {m m' : C.Mem} {σ' : Slots}
     {bs : List Spike.BlockId} (h : BindParams fn.slots (fun _ => none) m fn.params vs σ' m' bs) :
     ∃ a', C.BindParams (srcL ps) (C.Act.start u d body) m body.params.toList vs a' m' bs ∧
-      ActR ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
+      ActRAt fl ps us P a' { Lc.Act.start u fn with slots := σ' } ∧ a'.body = body := by
   have hinj := (he.slots (C.Act.start u d body) rfl).1
   have hcs : (srcL ps).comps (C.Act.start u d body).unit = P.composites := by simp [C.Linked.comps, C.Act.start, hP]
   obtain ⟨a', hb, hr, hfn, hbd, hu⟩ :=

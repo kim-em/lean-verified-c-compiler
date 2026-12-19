@@ -20,6 +20,8 @@ multiple of its declarations' alignment (`Open.declsFit`).
 
 namespace VerifiedCC.Proof.Emit
 
+variable {prof : VerifiedCC.Target.Link.Profile}
+
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
@@ -33,7 +35,7 @@ theorem ourObj_aligned {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {b
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hwf : L.wfErrors = [])
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hwf : L.wfErrors = [])
     {u : Nat} {un : Mx.Unit} (hu : ms[u]? = some un) {g : Lc.Global} (hg : g ∈ un.globals)
     {items : Array LeanCFrontend.Ast.DataItem} (hi : g.init = some items) {a : Nat}
     (ha : symNat L (symLabel (optsOf os u) g.name) = some a) : 0 < g.align ∧ a % g.align = 0 := by
@@ -64,24 +66,25 @@ theorem ourObj_symAddr {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {L
 
 /-- **`LayoutGaps.globalAlign`**: every object of the units, at its
 address, is aligned. -/
-theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {bases : List (List Nat)}
+theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
     {F : Open.Iface} {s₀ : MachineState}
-    (he : (os.zip ((gs.map select).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
-    (hl : os.length = ((gs.map select).map prepare).length) (hb : bases.length = objs.length)
+    (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
+    (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hal : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       ∀ (k : Nat) (s : ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base → base % s.align = 0)
-    (hL : Link.link (compsOf objs bases foreign) envRet = .ok L) (hld : Open.LinkLoaded L st F s₀)
-    (hI : IfaceMx os ((gs.map select).map prepare) F) :
+    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ((Select.selUnits O gs).map prepare) F) :
     ∀ u g x, gs[u]? = some g → x ∈ g.globals → ∀ a,
       (Emit.layout L objs st).symAddr (Cfg.symOfRef u x.name) = some a → 0 < x.align ∧ a % x.align = 0 := by
   intro u g x hg hx a ha
   have hwf := hld.link.wf
-  have hu : ((gs.map select).map prepare)[u]? = some (prepare (select g)) := by simp [hg]
-  have hx' : x ∈ (prepare (select g)).globals := by simpa [select, selectWith] using hx
+  have hu : ((Select.selUnits O gs).map prepare)[u]? = some (prepare (selectWith (O u) g)) := by
+    simp [Select.selUnits, hg]
+  have hx' : x ∈ (prepare (selectWith (O u) g)).globals := by simpa [selectWith] using hx
   -- A definition `y` (unit `u'`) of `x`'s symbol.
-  have viaDef : ∀ u' un' (y : Lc.Global) items, ((gs.map select).map prepare)[u']? = some un' → y ∈ un'.globals →
+  have viaDef : ∀ u' un' (y : Lc.Global) items, ((Select.selUnits O gs).map prepare)[u']? = some un' → y ∈ un'.globals →
       y.init = some items → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name → 0 < x.align ∧ a % x.align = 0 := by
     intro u' un' y items hu' hy hi hsym
     rw [hsym, ourObj_symAddr he hl hu' hy hi] at ha
@@ -97,7 +100,7 @@ theorem globalAlign_of {os : List Opts} {gs : List Cfg.Unit} {objs : List Obj} {
       obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'
       exact viaDef u _ y' items' hu hy' hi' (by rw [hn'])
     | false =>
-      by_cases hex : ∃ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((gs.map select).map prepare)[u']? = some un' ∧
+      by_cases hex : ∃ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((Select.selUnits O gs).map prepare)[u']? = some un' ∧
           y' ∈ un'.globals ∧ y'.name = x.name ∧ y'.init.isSome
       · obtain ⟨u', un', y', hu', hy', hn', hi'⟩ := hex
         obtain ⟨items', hi'⟩ := Option.isSome_iff_exists.mp hi'

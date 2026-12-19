@@ -57,7 +57,7 @@ terminates (C11 7.22.4.4p2): it may terminate at once only if none was
 registered. -/
 def atexitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ hist ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] ∈ log → hist ≠ []) }
+      { allowed := fun _ log _ hist _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] ∈ log → hist ≠ []) }
     else Contract.any }
 
 /-- The contract of `exit` sees the registration made by an earlier,
@@ -128,7 +128,7 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
 /-- `spin` writes `A` to standard output, then computes for ever. -/
 def spinSpec : EnvSpec :=
   { contract := fun f => if f = "spin" then
-      { allowed := fun _ _ _ hist ev => hist = [] ∧ ev = .envStep [.output 1 65],
+      { allowed := fun _ _ _ hist _ ev => hist = [] ∧ ev = .envStep [.output 1 65],
         diverge := fun _ _ _ hist => hist = [.envStep [.output 1 65]] } else Contract.any }
 
 def spinFrame (hist : List Event) (k : Cont) : Frame := .pending "spin" [] hist voidTy (.hole []) .discard k actA
@@ -418,6 +418,8 @@ theorem compound_placement_ub :
     | compound _ hacc _ hl hc₁ hk har =>
       have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
+      cases hl with
+      | other _ hl =>
       cases hl with
       | mk hr hb hd =>
         cases hr with

@@ -41,7 +41,7 @@ variable {X : Typed.Ctx} {ret : QualType}
 
 theorem Setting.mod {Γ Γ' : Env} (hS : Setting Γ X) (h1 : Γ'.target = Γ.target) (h2 : Γ'.prog = Γ.prog)
     (h3 : Γ'.vars = Γ.vars) : Setting Γ' X :=
-  ⟨h1.trans hS.target, h2.trans hS.prog, h3.trans hS.vars, hS.funSyms, hS.funChecked, hS.globalChecked⟩
+  ⟨h1.trans hS.target, h2.trans hS.prog, h3.trans hS.vars, hS.funSyms, hS.funChecked, hS.globalChecked, hS.strs⟩
 
 theorem find_name {l : List LocalVar} (hnd : (l.map (·.name)).Nodup) {v : LocalVar} (hv : v ∈ l) :
     l.find? (·.name == v.name) = some v := by
@@ -259,7 +259,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
   | .vlaBound .., _, _, _, _, _, _, hc, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _
   | .vlaFree _, _, _, _, _, _, _, hc, _, _
   | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
-  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ => by
+  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
     simp [Slice.checkStmt, reject_ne] at hc
   | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
     simp only [Slice.checkStmt] at hc

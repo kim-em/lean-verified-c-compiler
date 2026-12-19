@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.CStep.Alloc
+import VerifiedCC.Proof.CStep.LoadV
 import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.SimPlug
 
@@ -54,6 +55,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
       cases he with
       | localVar => simp [kidsOf] at hk
       | globalVar => simp [kidsOf] at hk
+      | stringLit => simp [kidsOf] at hk
       | intConst => simp [kidsOf] at hk
       | floatConst => simp [kidsOf] at hk
       | sizeofType => simp [kidsOf] at hk
@@ -290,7 +292,7 @@ theorem red_notLv {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (h
 
 theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : Pres m m' := by
   induction h with
-  | load _ _ hl => exact load_pres hl
+  | load _ _ hl => exact loadV_pres hl
   | conv hc => exact conv_pres hc
   | convEnumFlt _ _ hc => exact conv_pres hc
   | ptrEq _ _ he => exact observe_pres he
@@ -305,9 +307,9 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | overflow _ _ _ _ hs => exact store_pres hs
   | memcpy _ _ _ _ hb => exact copy_pres _ _ _ hb _ _
   | compound _ _ _ hl hc₁ _ _ hc₂ hs =>
-    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+    exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | ptrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
-  | incDec _ _ _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
+  | incDec _ _ _ _ _ hl _ hs => exact (loadV_pres hl).trans (store_pres hs)
   | ptrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | vmPtrCompound _ _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | vmPtrIncDec _ _ hl _ hs => exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
@@ -329,10 +331,10 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
-    exact (load_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
+    exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)
   | intPtrAdd _ _ _ hl _ hc hs =>
-    exact (load_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
+    exact (loadV_pres hl).trans ((commitAdd_pres _ _ _).trans ((conv_pres hc).trans (store_pres hs)))
   | loadNullptr _ _ hl => exact load_pres hl
   | assignNullptr _ _ _ _ hs => exact store_pres hs
   | bfLoad _ _ _ hr => exact (commit_pres _ _ _).trans (bfRead_pres hr)
@@ -612,6 +614,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   cases h with
   | localVar hx => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hx; exact ⟨_, _, .localVar hb⟩
   | globalVar hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .globalVar hb⟩
+  | stringLit hs => obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hs; exact ⟨_, _, .stringLit hb⟩
   | intConst => exact ⟨_, _, .intConst⟩
   | floatConst ht hf hv => exact ⟨_, _, .floatConst ht hf hv⟩
   | sizeofType => exact ⟨_, _, .sizeofType⟩

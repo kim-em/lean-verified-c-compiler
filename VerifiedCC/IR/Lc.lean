@@ -269,50 +269,76 @@ structure Global where
   deriving Repr
 
 /-- A function the unit declares but does not define, with its
-signature (an external function, or another unit's). -/
+signature (an external function, or another unit's), and whether it is
+variadic (its signature then has the named parameters only; a call passes
+them and any number of others, `ExtSigOK`). -/
 structure FuncDecl where
   name : SymRef
   sig : Sig
+  variadic : Bool
   deriving Repr
 
+/-- A call's signature `sig` agrees with the declaration `d`: it is
+`d`'s, or, for a variadic `d`, it has `d`'s result and starts with `d`'s
+parameters (the named ones; the call's others are the trailing
+arguments, C17 6.5.2.2p7). -/
+def DeclSigOK (d : FuncDecl) (sig : Sig) : Prop :=
+  if d.variadic then d.sig.params <+: sig.params ∧ d.sig.ret = sig.ret else d.sig = sig
+
 /-- **An external call agrees with the declarations.** A call of the
-environment's function `sym` with signature `sig` has the signature of
-every declaration of `sym` with external linkage in the units (`decls`,
-one list per unit). In C an external call is checked against the
+environment's function `sym` with signature `sig` agrees with every
+declaration of `sym` with external linkage in the units (`decls`, one
+list per unit; `DeclSigOK`: it has the declaration's signature, or, for
+a variadic declaration, its result and its parameters as a prefix). In C an external call is checked against the
 environment's definition type `t` (`C.ExtCallOK`): every declaration is
 compatible with `t` (C17 6.2.7p2), and so is the call's type (6.5.2.2p9);
 slice 1's function types are prototyped, and compatible prototyped types
 lower to the same signature (`Proof.Common.sigOf?_compat`), so a call
 that breaks this is undefined in C too (`Proof.Common.extSigOK_of_extCallOK`). -/
 def ExtSigOK (decls : List (List FuncDecl)) (sym : String) (sig : Sig) : Prop :=
-  ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } → d.sig = sig
+  ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := sym, internal := false } → DeclSigOK d sig
 
 /-- A translation unit. -/
 structure Unit where
   /-- The frontend's target name (`LeanCFrontend.Target.name`). -/
   target : String
-  /-- Every symbol the C unit declares or defines, in the C semantics'
-  order (its globals, then its functions: `C.unitSyms`), including
-  declarations outside the slice that the unit does not use. The
-  symbols of linked `Lc` units are therefore those of the C units, in the
-  same order, and block `i` of the startup memory is the same symbol for
-  both (`C.InitMem`). -/
+  /-- The symbols of the C unit, in the C semantics' order (its globals,
+  then its functions: `C.unitSyms`, `Lower.unitRefs`): those it defines,
+  and those it declares and uses (`C.usedSyms`). A declaration the unit
+  does not use is none. The symbols of linked `Lc` units are therefore
+  those of the C units, in the same order, and block `i` of the startup
+  memory is the same symbol for both (`C.InitMem`). -/
   syms : List SymRef := []
+  /-- The symbols of the unit's string literals (`.str.N`, the C unit's
+  `strings`, in order), each also a read-only global of the unit with
+  internal linkage. Their blocks follow every unit's symbols' (`Lc.syms`,
+  as `C.Linked.statics`). -/
+  strs : List String := []
   globals : List Global
   decls : List FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission's input for the
+  visibility of a definition's ELF symbol (`Emit.visOf`) and of an
+  undefined symbol the emitted code or data still refers to
+  (`Emit.undefVis`; one whose every use was discarded stays default).
+  Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 /-! ### Well-formedness (`Lc.Ok`)
 
 What is not structural, stated and decided (PLAN.md, *Typed intermediate
 languages*: invariants that are not structural are stated explicitly and
-checked): every `exit` leaves only enclosing constructs; every slot used
-is declared, with a positive alignment, and is bound once (by the
-parameters or by one `scope`), so that a slot has at most one live
-instance (which lets the memory bridge give it a static frame offset);
-each temporary has one type; calls and returns agree with their
-signatures. -/
+checked): every `exit` leaves only enclosing constructs; every slot
+declaration has a positive alignment, and every slot the parameters or a
+`scope` bind is declared and is bound once, so that a slot has at most
+one live instance (which lets the memory bridge give it a static frame
+offset); calls and returns agree with their signatures. A slot an
+expression names is not checked here (naming an undeclared one is the
+instruction's undefined behaviour; after linearisation,
+`ShapeExtra.check` asks every slot a block names to be declared), and a temporary is identified with its type
+(`ATemp`), so one number at two types is two temporaries (`Func.check`). -/
 
 /-- The slots an expression names. -/
 def _root_.VerifiedCC.IR.Expr.slotRefs : {t : Sty} → Expr t → List SlotId
@@ -345,7 +371,7 @@ def _root_.VerifiedCC.IR.Callee.temps : Callee → List (Nat × Sty)
 /-- The slots an instruction names. -/
 def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .set _ e => e.slotRefs
-  | .load _ p _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
+  | .load _ p _ _ | .ptrToInt _ p | .ptrTruth _ p => p.slotRefs
   | .store p v _ | .init p v _ => p.slotRefs ++ v.slotRefs
   | .ptrAdd _ p k _ _ => p.slotRefs ++ k.slotRefs
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => p.slotRefs ++ q.slotRefs
@@ -357,7 +383,7 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .set (t := t) x e => (x.idx, t) :: e.temps
-  | .load (t := t) x p _ => (x.idx, t) :: p.temps
+  | .load (t := t) x p _ _ => (x.idx, t) :: p.temps
   | .store p v _ | .init p v _ => p.temps ++ v.temps
   | .ptrAdd x p k _ _ => (x.idx, .ptr) :: p.temps ++ k.temps
   | .ptrCmp x _ p q => (x.idx, .cint) :: p.temps ++ q.temps

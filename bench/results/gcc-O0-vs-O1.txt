@@ -1,37 +1,41 @@
-BASE: gcc-O1 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O1)
-NEW:  gcc-O0 (gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5); flags -O0)
+BASE: gcc14-gcc-O1 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O1)
+NEW:  gcc14-gcc-O0 (gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7); flags -O0)
 ratio = NEW / BASE; summary = geometric mean
 
 workload                  base s     new s   ratio  notes
-coremark                 14.2233   43.8442   3.083  > 2x
-embench-md5sum            0.4108    0.8999   2.191  > 2x
-embench-tarfind           0.4010    0.2944   0.734  noisy (spread 0%/7%)
-embench-depthconv         0.4177    1.4114   3.379  > 2x
-bg-nbody                  0.4581    0.9648   2.106  > 2x
-bg-fannkuchredux          0.1790    0.3322   1.856  
-bg-spectralnorm           0.4219    0.4692   1.112  
-bg-mandelbrot             0.5277    1.4841   2.812  > 2x
-bg-fasta                  0.3991    0.4482   1.123  
-bg-binarytrees            0.2593    0.2839   1.095  
-sqlite-speedtest1         0.5917    1.2080   2.042  > 2x
-lua-tables                0.3668    0.6375   1.738  
-lua-objects               0.6779    1.4380   2.121  > 2x
-runtime geomean                              1.787  over 13 workloads; worst 3.379
+coremark                 13.9406   43.2828   3.105  > 2x
+embench-md5sum            0.4663    0.8990   1.928
+embench-tarfind           0.3663    0.2940   0.802
+embench-depthconv         0.3951    1.4116   3.573  > 2x
+bg-nbody                  0.4445    0.9650   2.171  > 2x
+bg-fannkuchredux          0.1696    0.3323   1.959
+bg-spectralnorm           0.4220    0.4704   1.115
+bg-mandelbrot             0.5243    1.4946   2.851  > 2x
+bg-fasta                  0.3970    0.4502   1.134
+bg-binarytrees            0.2602    0.2827   1.086
+sqlite-speedtest1         0.5951    1.2100   2.033  > 2x
+lua-tables                0.3617    0.6450   1.783
+lua-objects               0.6698    1.4489   2.163  > 2x
+fib                       0.4603    0.5175   1.124  not in the targets
+hanoi                     0.4113    0.6199   1.507  not in the targets
+runtime geomean                              1.810  over 13 workloads (the targets' suite); worst 3.573
 
 code size (one entry per distinct build):
 workload                 exe.load_memsz         exe.text       exe.rodata         obj.text       obj.rodata
-coremark                          1.378            1.722            0.923            1.763            0.930
-embench-md5sum                    1.039            1.137            1.000            1.160            1.000
-embench-tarfind                   1.028            1.258            1.000            1.363            1.000
-embench-depthconv                 1.142            1.353            1.000            1.440            1.000
-bg-nbody                          1.109            1.368            1.000            1.467            1.043
-bg-fannkuchredux                  1.201            1.762            1.105            2.311            1.000
-bg-spectralnorm                   1.146            1.607            1.000            1.918            1.067
-bg-mandelbrot                     1.045            1.197            1.000            1.333            1.176
-bg-fasta                          1.045            1.223            1.020            1.329            1.020
-bg-binarytrees                    1.034            1.212            1.000            1.364            1.054
-sqlite-speedtest1                 1.368            1.496            0.997            1.497            0.987
-lua-tables                        1.464            1.676            1.076            1.684            1.015
-geomean                           1.158            1.402            1.009            1.526            1.023
+coremark                          1.342            1.629            0.923            1.679            0.935
+embench-md5sum                    1.039            1.133            1.000            1.161            1.000
+embench-tarfind                   1.029            1.263            1.000            1.370            1.000
+embench-depthconv                 1.124            1.272            1.000            1.356            1.000
+bg-nbody                          1.206            1.559            1.000            1.754            1.043
+bg-fannkuchredux                  1.129            1.460            1.105            1.859            1.000
+bg-spectralnorm                   1.090            1.410            1.000            1.665            1.067
+bg-mandelbrot                     1.007            1.074            1.000            1.170            1.176
+bg-fasta                          1.044            1.205            1.020            1.340            1.020
+bg-binarytrees                    1.036            1.212            1.000            1.364            1.054
+sqlite-speedtest1                 1.350            1.480            0.994            1.481            0.984
+lua-tables                        1.446            1.644            1.076            1.657            1.013
+fib                               0.985            1.096            1.000            1.251                -  (not in the targets)
+hanoi                             0.984            1.069            1.000            1.140                -  (not in the targets)
+geomean (targets)                 1.145            1.349            1.009            1.471            1.023
 
-compile time sqlite3.c: base 7.742s new 2.940s ratio 0.380; peak RSS 342436 / 280808 KiB
+compile time sqlite3.c: base 9.179s new 3.215s ratio 0.350; peak RSS 353668 / 288684 KiB

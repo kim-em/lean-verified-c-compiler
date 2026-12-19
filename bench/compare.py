@@ -9,12 +9,16 @@
 # larger). The summary of a set of ratios is their geometric mean,
 # exp(mean(ln r)). Only workloads whose output was checked in both files
 # take part; any other workload is listed as excluded, and with --targets an
-# excluded workload is a failure (a workload cannot drop out silently).
+# excluded workload of the targets' suite is a failure (a workload cannot drop out silently).
+# Workloads outside the targets' suite (run.py's targets=False: the
+# classics) are reported with their ratios but take no part in the
+# summaries, the worst ratio or the exclusions the targets count.
 #
 # --targets evaluates the PLAN's thresholds against BASE, which must be the
 # pinned gcc -O1 baseline:
 #   runtime: geomean <= 1.15 and every workload <= 2.0       (hard)
 #   code size: geomean of total loadable size <= 1.25        (soft: reported)
+# all over the targets' suite (the classics are reported beside it).
 #   compile time of sqlite3.c <= 3.0                         (hard)
 # It exits 1 if a hard target fails. A verdict is given only for
 # protocol-grade inputs (see protocol_problems below): target mode, the
@@ -44,7 +48,13 @@ NOISY_SPREAD = 0.05
 
 # The pinned protocol (docs/BENCHMARKS.md).
 PROTOCOL_VERSION = bench_run.PROTOCOL_VERSION
-PINNED_GCC = "gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)"
+# The baseline compilers (protocol version 5): GCC 14, run as gcc14-gcc
+# (plain gcc is the machine's GCC 11.5, the host toolchain, not a
+# baseline), and Clang 20, run as clang-20 --no-default-config. The
+# targets' BASE must be PINNED_GCC; PINNED_CLANG is the Clang every
+# committed clang results file records (tests/bench-smoke.sh).
+PINNED_GCC = "gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)"
+PINNED_CLANG = "clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)"
 PINNED_CPU = "AMD EPYC 9R14"
 PINNED_CPU_NUMBER = 8
 PINNED_ONLINE_CPUS = 192
@@ -181,7 +191,7 @@ def main():
     names = list(dict.fromkeys(list(bw) + list(nw) + list(base.get("failures", {}))
                                + list(new.get("failures", {}))))
     names = [n for n in names if n != "compile-time"]
-    out = dict(base=label(base), new=label(new), runtime={}, size={}, excluded={})
+    out = dict(base=label(base), new=label(new), runtime={}, size={}, excluded={}, excluded_reported={})
 
     print(f"BASE: {label(base)}")
     print(f"NEW:  {label(new)}")
@@ -200,9 +210,13 @@ def main():
             why = "output not checked"
         elif b.get("args") != w.get("args") or b.get("build_id") != w.get("build_id"):
             why = "different run arguments or build (e.g. smoke against target mode)"
+        target = bench_run.in_targets(n)
         if why:
-            out["excluded"][n] = why
-            print(f"{n:22} {'-':>9} {'-':>9} {'-':>7}  excluded: {why}")
+            # A workload outside the targets' suite (a classic) is listed,
+            # but its exclusion does not fail "no excluded workloads".
+            out["excluded" if target else "excluded_reported"][n] = why
+            print(f"{n:22} {'-':>9} {'-':>9} {'-':>7}  excluded: {why}"
+                  + ("" if target else " (not in the targets)"))
             continue
         rb, rn = b["runtime"]["median"], w["runtime"]["median"]
         r = rn / rb
@@ -211,15 +225,18 @@ def main():
             notes.append(f"noisy (spread {b['runtime']['rel_spread']:.0%}/{w['runtime']['rel_spread']:.0%})")
         if r > RUNTIME_WORST_MAX:
             notes.append("> 2x")
-        timed.append(r)
-        out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4))
-        print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}  {'; '.join(notes)}")
+        if target:
+            timed.append(r)
+        else:
+            notes.append("not in the targets")
+        out["runtime"][n] = dict(base=rb, new=rn, ratio=round(r, 4), targets=target)
+        print(f"{n:22} {rb:9.4f} {rn:9.4f} {r:7.3f}" + (f"  {'; '.join(notes)}" if notes else ""))
     gm = geomean(timed)
     worst = max(timed) if timed else None
     out["runtime_geomean"] = rnd(gm)
     out["runtime_worst"] = rnd(worst)
-    print(f"{'runtime geomean':22} {'':9} {'':9} {fmt(gm)}  over {len(timed)} workloads; "
-          f"worst {fmt(worst, 0)}")
+    print(f"{'runtime geomean':22} {'':9} {'':9} {fmt(gm)}  over {len(timed)} workloads "
+          f"(the targets' suite); worst {fmt(worst, 0)}")
 
     print("\ncode size (one entry per distinct build):")
     seen = {}
@@ -229,6 +246,11 @@ def main():
             continue
         bid = b.get("build_id", n)
         if bid in seen.values():
+            # A build both suites use is represented by a workload of the
+            # targets' suite, so that it counts in the targets' summary.
+            prev = next(k for k, v in seen.items() if v == bid)
+            if bench_run.in_targets(n) and not bench_run.in_targets(prev):
+                seen = {(n if k == prev else k): v for k, v in seen.items()}
             continue
         seen[n] = bid
     hdr = "".join(f" {m[0] + '.' + m[1]:>16}" for m in SIZE_METRICS)
@@ -241,14 +263,15 @@ def main():
             x, y = bw[n]["size"][m[0]].get(m[1]), nw[n]["size"][m[0]].get(m[1])
             if x and y:
                 r = y / x
-                per_metric[m].append(r)
+                if bench_run.in_targets(n):
+                    per_metric[m].append(r)
                 out["size"][n][f"{m[0]}.{m[1]}"] = dict(base=x, new=y, ratio=round(r, 4))
                 row.append(f" {r:16.3f}")
             else:
                 row.append(f" {'-':>16}")
-        print(f"{n:22}{''.join(row)}")
+        print(f"{n:22}{''.join(row)}" + ("" if bench_run.in_targets(n) else "  (not in the targets)"))
     gms = {m: geomean(v) for m, v in per_metric.items()}
-    print(f"{'geomean':22}" + "".join(f" {fmt(gms[m], 16)}" for m in SIZE_METRICS))
+    print(f"{'geomean (targets)':22}" + "".join(f" {fmt(gms[m], 16)}" for m in SIZE_METRICS))
     out["size_geomean"] = {f"{m[0]}.{m[1]}": rnd(g) for m, g in gms.items()}
 
     ct = None
@@ -272,8 +295,8 @@ def main():
         sg = gms[SIZE_METRICS[0]]
         checks = [
             ("runtime geomean <= 1.15", gm is not None and gm <= RUNTIME_GEOMEAN_MAX, True),
-            ("every workload <= 2.0x", worst is not None and worst <= RUNTIME_WORST_MAX, True),
-            ("no excluded workloads", not out["excluded"], True),
+            ("every workload of the targets' suite <= 2.0x", worst is not None and worst <= RUNTIME_WORST_MAX, True),
+            ("no excluded workloads in the targets' suite", not out["excluded"], True),
             ("compile time sqlite3.c <= 3.0x", ct is not None and ct <= COMPILE_TIME_MAX, True),
             ("total loadable size geomean <= 1.25 (soft)", sg is not None and sg <= SIZE_GEOMEAN_SOFT, False),
         ]

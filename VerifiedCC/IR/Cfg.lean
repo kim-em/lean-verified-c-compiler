@@ -100,9 +100,19 @@ structure Unit where
   the startup memory is symbol `i` of `Cfg.syms`, deduplicated across
   units as `C.Linked.syms` is. -/
   syms : List SymRef := []
+  /-- The symbols of the unit's string literals (`Lc.Unit.strs`, copied
+  by linearisation). -/
+  strs : List String := []
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission's input for the
+  visibility of a definition's ELF symbol (`Emit.visOf`) and of an
+  undefined symbol the emitted code or data still refers to
+  (`Emit.undefVis`; one whose every use was discarded stays default).
+  Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 end VerifiedCC.IR.Cfg

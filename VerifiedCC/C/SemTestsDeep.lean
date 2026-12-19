@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.C.SemTestsMainArgv
+import VerifiedCC.C.SemTestsDeepTactics
 
 /-!
 # Tests: running out of address space (issue #309)
@@ -271,6 +272,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
       simp [RedInSlice, NullptrRedex, accessed, vaAccessed] at *
   | exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   | callUB hp => cases hp
+  | callPreUB hp => cases hp
   | stmtExprUB _ hp => cases hp
   | exprAggUB hp => cases hp
   | call _ hc => cases hc <;> (have hp := ‹Plug _ _ _ _›; cases hp)
@@ -1023,16 +1025,6 @@ def plCh (b : BlockId) : Nat :=
 def plBad (b : BlockId) : Nat :=
   if b = 0 then 1 else if b = 1 then 24 else if b = 2 then 12 else if b = 3 then Mem.addrBound
     else Mem.addrBound + 16
-
-/-- Consistency of a placement of `mCh`, or of `mCh` with some blocks
-updated, by cases on its blocks. -/
-macro "ch_cases" : tactic => `(tactic|
-  (refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by simp [Mem.update, mCh] at hc⟩
-   · rcases b with _ | _ | _ | _ | _ | b <;> simp [Mem.update, mCh] at hb <;> subst hb <;>
-       simp [plCh, plBad, chL, chH, chX, chY, chZ, Block.Fits, Mem.addrBound]
-   · rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
-       simp [Mem.update, mCh] at hb hb' hne <;> subst hb hb' <;>
-       simp [plCh, plBad, chL, chH, chX, chY, chZ, Mem.addrBound]))
 
 /-- `mCh` once `x` is revealed at 12, whether exposed or shared yet. -/
 def ChBad (m : Mem) : Prop :=

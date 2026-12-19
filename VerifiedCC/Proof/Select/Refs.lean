@@ -39,7 +39,7 @@ def argsSlots : List AExpr → List SlotId
   | ⟨_, e⟩ :: es => exprSlots e ++ argsSlots es
 
 def instrSlots : IR.Instr → List SlotId
-  | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
+  | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSlots e
   | .store p v _ | .init p v _ => exprSlots p ++ exprSlots v
   | .ptrAdd _ p k _ _ => exprSlots p ++ exprSlots k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSlots p ++ exprSlots q
@@ -60,7 +60,7 @@ def exprSyms : {t : Sty} → Expr t → List SymRef
 
 /-- The symbols the operands of a straight-line instruction name. -/
 def instrSymsIR : IR.Instr → List SymRef
-  | .set _ e | .load _ e _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSyms e
+  | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e => exprSyms e
   | .store p v _ | .init p v _ => exprSyms p ++ exprSyms v
   | .ptrAdd _ p k _ _ => exprSyms p ++ exprSyms k
   | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprSyms p ++ exprSyms q
@@ -170,7 +170,8 @@ theorem matchAt_in : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt
     · simp only [Option.some.injEq] at h; subst h
       exact ⟨fun b hb => by simp only [List.mem_singleton] at hb; subst hb; trivial, (fun _ h => nomatch h)⟩
     · cases h
-  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb =>
+  | bin _ _ _ pa pb iha ihb | cmp _ _ _ pa pb iha ihb | shift _ _ _ _ _ pa pb iha ihb
+  | fcmp _ _ pa pb iha ihb =>
     intro t e m h he
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
@@ -179,11 +180,19 @@ theorem matchAt_in : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt
       obtain ⟨ha, hb⟩ := ExprIn.two rfl rfl he
       exact (iha _ _ _ h₁ ha).append (ihb _ _ _ h₂ hb)
     · cases h
-  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih =>
+  | un _ _ _ pa ih | lnot _ _ pa ih | conv _ _ _ _ pa ih | fneg _ pa ih | ftruth _ pa ih | itof _ _ _ pa ih
+  | ftoi _ _ _ pa ih =>
     intro t e m h he
     cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
     split at h
     · exact ih _ _ _ h he
+    · cases h
+  | fconst _ =>
+    intro t e m h he
+    cases e <;> simp only [Pat.matchAt, reduceCtorEq] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact ⟨(fun _ h => nomatch h), fun v hv => by simp only [List.mem_singleton] at hv; subst hv; trivial⟩
     · cases h
   | sym | slot | null =>
     intro t e m h he
@@ -193,7 +202,7 @@ theorem matchAt_in : ∀ (p : Pat) (t : Sty) (e : Expr t) (m : Match), p.matchAt
     all_goals simp only [List.mem_singleton, List.not_mem_nil] at hv
     all_goals subst hv
     all_goals first | exact he.2 _ (by simp [exprSyms]) | exact he.1 _ (by simp [exprSlots])
-  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy =>
+  | set | load | store | init | ptrAdd | ptrCmp | ptrDiff | ptrToInt | intToPtr | ptrTruth | copy | farith | fconv =>
     intro t e m h; cases e <;> simp [Pat.matchAt] at h
 
 theorem matchE_in {p : Pat} {t : Sty} {e : Expr t} {m : Match} (h : p.matchE e = some m) (he : ExprIn S G e) :
@@ -278,8 +287,7 @@ theorem selExpr_in_lt (opt : List Rule) : ∀ (n : Nat) {t : Sty} (e : Expr t), 
     ExprIn S G e → CodeIn S G (selExpr opt e k).1
   | 0, _, _, h, _, _ => absurd h (Nat.not_lt_zero _)
   | n + 1, t, e, hn, k, he => by
-    rcases sigOf_expr_cases e with ⟨s, hsig⟩ | ⟨r, hsig⟩
-    case inr => rw [selExpr_refused opt e k hsig]; exact CodeIn.nil
+    obtain ⟨s, hsig⟩ := sigOf_expr_table e
     rw [selExpr_eq (hs := hsig)]
     dsimp only
     generalize pick opt e s hsig = p

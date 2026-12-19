@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Profile
+import VerifiedCCSpec.Compile.Error
 
 /-!
 # The catalogue of code-generation, warning and machine flags
@@ -26,10 +27,12 @@ the host steps that handle the user's own preprocessing and assembly
 debug information for a `.S` input, as with GCC). Nothing is silently
 dropped: the backend receives the settings with each input, and a setting
 it cannot carry out yet is refused before anything runs (`Driver.build`'s
-`refusal`), with two documented exceptions, accepted though the backend
+`refusal`), with three documented exceptions, accepted though the backend
 does nothing for them: the layout requests `-ffunction-sections` and
-`-fdata-sections` (the backend keeps its layout), and
-`-fstack-clash-protection` (the dated exception of decision 62:b);
+`-fdata-sections` (the backend keeps its layout),
+`-fstack-clash-protection` (the dated exception of decision 62:b), and
+`-fno-unwind-tables` with `-fno-asynchronous-unwind-tables` (the unwind
+tables are emitted all the same);
 `docs/DRIVER.md` lists what each field promises and which the current
 backend honours.
 
@@ -39,8 +42,11 @@ message:
   `-funsigned-char`, `-fcommon`, …);
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
-* it asks for a guarantee that a later milestone provides (`-shared`:
-  milestone 6's checked `-shared` link, PIC PR 6b; the hardening options: milestone
+* it asks the linker for what the driver does itself (the linker's
+  spellings of `-shared`: the driver's checked `-shared` links shared
+  objects);
+* it asks for a guarantee that a later milestone provides (the
+  hardening options: milestone
   11, except `-fstack-clash-protection`, accepted before then under the
   dated exception of decision 62:b; `-ftls-model=`: milestone 9);
 * it asks for instrumentation the compiler does not provide
@@ -53,10 +59,19 @@ message:
 
 namespace Driver
 
-/-- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations. -/
-inductive OptLevel where
-  | O0 | O1 | O2 | O3 | Os | Og
-  deriving Repr, BEq, Inhabited
+/- `-O` levels. `-O` is `-O1`. `-O0` means no optional optimisations.
+The compiler's own type (`Compile.OptLevel`), which the driver passes to
+the compiler unchanged (`Compile.Opts.optLevel`). -/
+export VerifiedCC.Compile (OptLevel)
+
+/-- A level's spelling, without the dash (`O0`, `O1`, …): as the unit
+record and the AST record store it. -/
+def optLevelName : OptLevel → String
+  | .O0 => "O0" | .O1 => "O1" | .O2 => "O2" | .O3 => "O3" | .Os => "Os" | .Og => "Og"
+
+/-- The level spelled `s` (`optLevelName`), if it is one. -/
+def optLevelOfName? (s : String) : Option OptLevel :=
+  ([.O0, .O1, .O2, .O3, .Os, .Og] : List OptLevel).find? (optLevelName · == s)
 
 /-- `-fvisibility=`. -/
 inductive Visibility where
@@ -115,7 +130,10 @@ structure Codegen where
   /-- `-f[no-]asynchronous-unwind-tables`: unwind tables precise at every
   instruction. -/
   asyncUnwindTables : Option Bool := none
-  /-- `-fexceptions`: unwinding through C frames (cleanup handlers). -/
+  /-- `-fexceptions`: unwinding (a foreign exception, a forced unwind)
+  through the compiled C frames to foreign handlers; the verified backend
+  carries it out by its unwind tables, and compiles no cleanup handler of
+  its own. -/
   exceptions : Bool := false
   /-- `-fno-builtin` (or `-ffreestanding`): no library function is given
   its library semantics beyond the generic external-call contract. -/
@@ -170,9 +188,9 @@ def whySemantics : String := "it changes the meaning of programs (PLAN.md: flags
 def whyFloat : String := "it changes floating-point semantics (results, exceptions or errno), which follow Annex F with the default MXCSR"
 def whyAbi : String := "it changes the ABI or the representation of types (the target is the System V x86-64 psABI)"
 def whyTarget : String := "lean-cc targets baseline x86-64 (SSE2), LP64, System V (docs/PROFILE.md, CPU features); further CPU features need an explicit option that does not exist yet"
-def whyPic : String := "lean-cc's own shared-library link waits for milestone 6's checked -shared link, PIC PR 6b (after PIC PRs 4b and 5; PIC PR 4a's --check-image already checks a shared object linked elsewhere; docs/design/CODE-MODELS.md section 10); -fpic and -fPIC objects for executables are accepted"
+def whyPic : String := "a shared object is linked by the driver's -shared (milestone 6, PIC PR 6b: the driver adds its own linker flags and checks the library; docs/design/CODE-MODELS.md section 10), not by a linker word that the driver would not see"
 def whyStaticPie : String := "lean-cc does not link static PIEs: a hosted one relocates itself before main (the C library's startup), which nothing models, and no milestone plans them (docs/design/CODE-MODELS.md section 6)"
-def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, milestone 6's planned GNU ld -Bsymbolic-functions link (docs/design/CODE-MODELS.md section 10, PR 6b)"
+def whySymbolic : String := "symbolic binding (-symbolic) is not modelled: -symbolic is the SVR4 driver spelling, which GCC turns into a linker option only on some targets (on GNU/Linux it adds none), and checked local binding for libraries is a separate policy, the driver's -shared, which links with GNU ld's -Bsymbolic-functions (docs/design/CODE-MODELS.md section 10, PR 6b)"
 def whyHardening : String := "the hardening options arrive in milestone 11, each with its stated guarantee; accepting one now would silently drop the protection"
 def whyInstrument : String := "instrumentation (sanitizers, profiling, coverage) is not provided by this compiler"
 def whyTls : String := "TLS arrives in milestone 9"
@@ -307,6 +325,13 @@ def classifyF (a body : String) : Verdict :=
   | "visibility=internal" => acc fun c => { c with visibility := .internal }
   | "visibility=protected" => acc fun c => { c with visibility := .«protected» }
   -- Changes the meaning of programs.
+  -- GCC emits the unused inline functions of the system headers, static
+  -- inline ones included, which the intake prunes, where
+  -- `Driver.prunedEmittedRef` counts only those an emitted definition
+  -- reaches (issue #245, rounds 12 and 13 of PR #469). (-fkeep-static-functions
+  -- keeps the static functions that are not inline, which the check
+  -- counts as emitted at every level already: accepted.)
+  | "keep-inline-functions" => rej "it makes GCC emit unused inline functions, static inline ones included, which lean-cc's intake leaves out (Slice.prune): their calls could change a hidden symbol's linked binding (issue #245, docs/COMPLETENESS.md)"
   | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
   | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
@@ -440,5 +465,11 @@ def classify (a : String) : Verdict :=
       || a == "--pedantic-errors" then .accept id
   else if a.startsWith "--param=" then .accept fun c => { c with tuning := c.tuning.push a }
   else .other
+
+/-- `-fvisibility=hidden` is in effect: the verified backend gives the
+external definitions without a `visibility` attribute hidden visibility
+(`Compile.Opts.hiddenDefault`; `protected` and `internal` it refuses,
+`Build.verifiedUnhonoured`). -/
+def Codegen.hidden (c : Codegen) : Bool := c.visibility == .hidden
 
 end Driver

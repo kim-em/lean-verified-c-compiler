@@ -25,7 +25,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
-  | .set x _ | .load x _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
+  | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
   | .store .. | .init .. | .copy .. => none
   | .call d .. => d.map (·.2.idx)
@@ -285,6 +285,7 @@ theorem lowL_temps {fl : Bool} {X : ECtx} {e n code a n'} : LowLAt X fl e n code
     n ≤ n' ∧ WritesIn n n' code ∧ ReadsBelow n' a
   | .local _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
   | .global _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
+  | .str _ _ => ⟨Nat.le_refl _, .nil, fun p hp => by simp [Expr.temps] at hp⟩
   | .deref h => by
     obtain ⟨h₁, h₂, h₃⟩ := lowR_temps h
     exact ⟨h₁, h₂, h₃ _ rfl⟩

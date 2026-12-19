@@ -3,8 +3,10 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.Args
+import Driver.Refusal
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
 import Driver.PlacementAttr
@@ -15,6 +17,8 @@ import LeanCFrontend.Syntax.Print
 import LeanCFrontend.Syntax.Lexer
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCC.Compile.Lower
+import VerifiedCC.Target.ImageCheck
+import VerifiedCCSpec.C.LinkAttrs
 
 /-!
 # C input through `lean-c-frontend`
@@ -74,10 +78,12 @@ or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
 is read after the command line and would override it. The dependency
-options (`-MD`, `-MMD`, `-MF`, ...), `-save-temps` and `-H` are carried
-out by the host preprocessor in a step of their own (`Driver/Build.lean`),
-the frontend still reading the C source; with `-fsyntax-only`, which
-writes nothing, the dependency options and `-save-temps` are refused
+file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
+preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
+`-save-temps`' `.i` and `-H`'s include tree come from the host
+preprocessor, in a side pass of their own (`Driver/Build.lean`), the
+frontend still reading the C source; with `-fsyntax-only`, which writes
+nothing, the dependency options and `-save-temps` are refused
 (`Driver/Main.lean`).
 
 A `for` clause 1 may declare only objects with storage class `auto` or
@@ -168,10 +174,15 @@ and the conditional features of C17 6.10.8.3), which the frontend's
 profile and `frontendMacros` set and the host preprocessing pass sets
 the same way (`profileCppArgs`), and the standard macros glibc's
 `stdc-predef.h` derives from them. A user's `-D` or `-U` of one is
-refused: the host's implicit `stdc-predef.h` would derive
-`__STDC_IEC_559__` from an overridden `__GCC_IEC_559`, which the
-frontend (without that implicit include) would not, so the dependency
-file would follow another branch than the compiled program. -/
+refused when compiling, as the driver reserves these names to keep the
+profile's definitions and omissions (`-U__STDC_IEC_559__` too).
+Where the host's side pass runs (`-save-temps`' `.i`, `-H`'s list), an
+override could also make it follow another branch than the compiled
+program: for a source that does not include `stdc-predef.h` itself
+(through `<features.h>`, say), the host's implicit include would derive
+`__STDC_IEC_559__` from `-D__GCC_IEC_559=2`, which the frontend (without
+that implicit include) would not. (The dependency file of compiled C
+lists the frontend's own reads, issue #540.) -/
 def profileMacroNames : List String :=
   ["__GCC_IEC_559", "__GCC_IEC_559_COMPLEX", "__STDC_IEC_559__", "__STDC_IEC_559_COMPLEX__",
     "__STDC_IEC_60559_BFP__", "__STDC_IEC_60559_COMPLEX__", "__STDC_NO_VLA__", "__STDC_NO_ATOMICS__",
@@ -752,6 +763,136 @@ the system `<threads.h>` (`threadsHeaderIn`) cannot be told. -/
 def threadsUnknownRefusal (path : String) : String :=
   s!"lean-cc: {path}: a C99 unit preprocessed by the host preprocessor (--cpp=external) is not supported: the intake has no record of the files that pass reads, so whether the unit reads <threads.h> (C11 7.26, which C99 does not have) cannot be told; use the built-in preprocessor"
 
+/-- The symbols the unit `P` gives an explicit hidden visibility
+attribute (`SymbolAttrs.visibility`, on a declaration or a definition). -/
+def explicitHidden (P : Ast.Program) : Std.HashSet String :=
+  let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
+  P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
+
+/-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
+10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
+not define, that a definition the pruning removes (`Slice.prune`, `q` the
+pruned unit) refers to. The pruning removes an unused definition of a
+system header with internal linkage; GCC at `-O0` may emit it (it does
+for a static function that is not inline, and for a static object), and
+with it the hidden undefined symbol, which makes the linked definition
+hidden, where lean-cc's unit emits none. Refused conservatively, whether
+or not the kept definitions refer to the symbol too: a kept reference
+can be one emission discards (`(void)&x`). A restriction. -/
+def prunedHiddenRef (p q : Ast.Program) : Option String :=
+  let hid := explicitHidden p
+  if hid.isEmpty then none else
+  let defined : Std.HashSet String :=
+    let h := q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+    q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) h
+  let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
+  let keptGlobals : Std.HashSet String :=
+    q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+  -- The references of the definitions the pruning removed (and of the
+  -- other names' bodies removed with their symbol).
+  let removed : List String :=
+    (p.functions.toList.filter fun f => f.body.isSome && !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
+        VerifiedCC.Frontend.Slice.funRefs ++
+      (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
+        VerifiedCC.Frontend.Slice.globalRefs
+  removed.find? fun n => hid.contains n && !defined.contains n
+
+/-- **An external reference of a pruned definition GCC emits** (issue
+#245, round 11 of PR #469): a name with external linkage that a
+definition the pruning removes (`Slice.prune`, `q` the pruned unit)
+refers to, when GCC at `-O0` may emit that definition: a static function
+that is not inline (or whose first inline declaration may follow its
+definition), a file-scope static object, and every removed definition
+these reach through internal references (a `static inline` helper one
+calls, a function whose address one holds: round 12 of PR #469). GCC
+does not emit an unused `static inline` function no such root reaches
+(the driver refuses `-fkeep-inline-functions`, which would make it;
+`-fkeep-static-functions` keeps only the roots, counted at every
+optimisation level). GCC's code for it can refer to the
+name (a call through `R_X86_64_PLT32`, which in a position-independent
+executable makes GNU ld localise a hidden definition of it, in this
+unit or another), and under a pragma that optimises it, to a name of
+GCC's choosing (`printf_unlocked` lowered to `puts_unlocked`); lean-cc's
+unit has neither reference, so whether the linked definition is hidden
+could depend on code it does not emit. Refused conservatively, whatever
+the name's visibility (a restriction). -/
+def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
+  let keptFuns : Std.HashSet String := q.functions.foldl (fun h f => if f.body.isSome then h.insert f.symbol else h) {}
+  let keptGlobals : Std.HashSet String :=
+    q.globals.foldl (fun h g => if g.status != .declaration then h.insert g.symbol else h) {}
+  -- The unit's names without external linkage, and its literals.
+  let internal : Std.HashSet String :=
+    let h := p.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
+    let h := p.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
+    p.strings.foldl (fun h d => h.insert d.symbol) h
+  -- Each removed definition's references, with those of the other
+  -- names' bodies removed with its symbol (`sharedFunctions`), and
+  -- whether GCC at -O0 emits it unreferenced (a root).
+  let removedFuns := p.functions.toList.filter fun f => f.body.isSome && !keptFuns.contains f.symbol
+  let refsOf (f : Ast.FunctionDecl) : List String :=
+    VerifiedCC.Frontend.Slice.funRefs f ++
+      (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap VerifiedCC.Frontend.Slice.funRefs
+  let removedGlobals := p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol
+  -- A block-scope static object (`LinkAttrs.ownedBy`) is emitted with its
+  -- function, not on its own (round 14 of PR #469): an edge from the
+  -- function, not a root.
+  let ownerOf (g : Ast.GlobalVar) : Option String :=
+    (removedFuns.find? fun f => VerifiedCC.C.ownedBy p f.symbol g).map (·.symbol)
+  let owned : List (String × String) := removedGlobals.filterMap fun g => (ownerOf g).map (·, g.symbol)
+  let nodes : List (String × List String) :=
+    removedFuns.map (fun f => (f.symbol, refsOf f ++ (owned.filter (·.1 == f.symbol)).map (·.2))) ++
+      removedGlobals.map (fun g => (g.symbol, VerifiedCC.Frontend.Slice.globalRefs g))
+  -- Whether GCC saw the function as inline when it read the body: the
+  -- frontend's `isInline` merges every declaration's, so a declaration
+  -- that is not before the definition (in its file) makes it ambiguous,
+  -- counted as a root (GCC emits a body defined before its first inline
+  -- declaration: round 14 of PR #469).
+  let surelyInline (f : Ast.FunctionDecl) : Bool :=
+    f.isInline && match f.declLocs.toList.find? (·.status == .definition) with
+      | some d => f.declLocs.all fun e => e.status == .definition ||
+          (e.loc.file == d.loc.file && e.loc.offset < d.loc.offset)
+      | none => false
+  let roots : List String :=
+    (removedFuns.filter (!surelyInline ·)).map (·.symbol) ++
+      (removedGlobals.filter fun g => (ownerOf g).isNone).map (·.symbol)
+  -- What GCC emits: the roots and every removed definition they reach
+  -- through internal references (a static inline helper a root calls, a
+  -- function whose address a root object holds).
+  let emitted := VerifiedCC.Frontend.Slice.reachable nodes roots ++ roots
+  let refs := nodes.filter (emitted.contains ·.1) |>.flatMap (·.2)
+  -- An emitted body with assembly (`asm` statements' templates, a
+  -- shared name's body included): its references are not C references
+  -- (`stmtRefs` reads an `asm`'s operands only), so it is refused
+  -- whatever it names (round 13 of PR #469: `__asm__("call h")`).
+  let asmOf (f : Ast.FunctionDecl) : List String :=
+    (match f.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []) ++
+      (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap fun g =>
+        match g.body with | some b => VerifiedCC.C.stmtAsms b.body | none => []
+  match (removedFuns.filter fun f => emitted.contains f.symbol && (asmOf f).any (· != "")).head? with
+  | some f => some (.inr f.name)
+  | none => (refs.find? fun n => !internal.contains n).map .inl
+
+/-- **A hidden visibility on a library or reserved name**
+(`ImageCheck.libraryName`: the C17 library's functions, `memset`,
+`memcpy`, ..., the POSIX and glibc functions GCC calls, and the names
+C17 7.1.3 reserves for every use), one GCC may call on its own: the unit `P` gives one
+an explicit hidden attribute (a declaration's too; a definition hidden
+by `-fvisibility=hidden` is `CUnit.hiddenLibrarySymbol`'s). GCC can lower code to a call of such a name (a loop to
+`memset`) and drop a call the source writes, and the undefined symbol
+of a call it makes itself is default whatever the declaration's
+attribute (GCC 11, measured: round 9 of PR #469), so the object's
+visibility would depend on GCC's optimisation. Refused (a restriction). -/
+def hiddenCallTarget (P : Ast.Program) : Option String :=
+  -- Only symbols with external linkage: GCC ignores the attribute of an
+  -- internal one, and C17 7.1.3p1 reserves library names for external
+  -- linkage (round 12 of PR #469).
+  let internal : Std.HashSet String :=
+    let h := P.functions.foldl (fun h f => if f.linkage != .external then h.insert f.symbol else h) {}
+    P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
+  (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -814,9 +955,10 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- recording the files it reads (`Intake.reads`: a later write of the
   -- driver, the AST record, must replace none of them).
   -- Only the files whose contents it reads (`Host.readFile`: headers,
-  -- `#embed` resources), noted as the ordinary host reads them: a lookup
-  -- or `__has_include` that only asks whether a file exists, or its name
-  -- or timestamp, opens nothing more and is not one.
+  -- `#embed` resources), noted as the ordinary host reads them, once the
+  -- read has given their bytes: a lookup or `__has_include` that only
+  -- asks whether a file exists, or its name or timestamp, opens nothing
+  -- more and is not one, nor is a read that fails.
   let readsRef ← IO.mkRef (#[] : Array String)
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records without answering any (`PlacementAttr.queryRefused`).
@@ -837,8 +979,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
-                readsRef.modify (·.push p)
-                hook base.readFile p,
+                let b ← hook base.readFile p
+                if b.isSome then readsRef.modify (·.push p)
+                pure b,
               query? := some fun q => do queriesRef.modify (·.push q); pure none }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
             env.preIncludes path (← InternalCpp.readMain path)
@@ -894,7 +1037,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | none => ""
     return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
-    return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4); the frontend folded it, so it is outside the verified subset"
+    return .error (subsetRefusal .overflow path "a constant expression overflows (C11 6.6p4); the frontend folded it, so it is " "")
   -- The elaborator drops the warnings of system headers, and user code
   -- can pass for one (a system macro expanded into it, `#line`, a line
   -- marker in the source), so the overflow check is made again with no
@@ -903,18 +1046,29 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- error before an overflow: then the check fails closed.
   match Overflow.overflowIn fo' (displayName path) (text?.getD "") ds with
   | .overflow d =>
-    return .error s!"lean-cc: {path}: a constant expression overflows (C11 6.6p4){(d.range.map fun r => s!" at {r.start}").getD ""}; the frontend folded it, so it is outside the verified subset (checked in system headers too)"
+    return .error (subsetRefusal .overflow path s!"a constant expression overflows (C11 6.6p4){(d.range.map fun r => s!" at {r.start}").getD ""}; the frontend folded it, so it is " " (checked in system headers too)")
   | .incomplete d =>
-    return .error s!"lean-cc: {path}: the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency the frontend gives system headers, and elaborated without it, it is rejected ({d.render}); outside the verified subset"
+    return .error (subsetRefusal .overflowCheck path s!"the check for overflowing constant expressions (C11 6.6p4) could not be completed: the program depends on the leniency the frontend gives system headers, and elaborated without it, it is rejected ({d.render}); " "")
   | .clean => pure ()
   -- A remainder the frontend folded is refused, whatever its fold checks
   -- (C17 6.5.5p6; `Driver.FoldedRem`).
   if let some pos := (FoldedRem.foldedRemsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: a '%' (or '%=') that the program does not evaluate at run time is outside the verified subset: lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded"
+    return .error (subsetRefusal .foldedRem (toString pos) "a '%' (or '%=') that the program does not evaluate at run time is " ": lean-cc conservatively refuses every one the frontend folds in a constant expression, rather than depend on how completely its fold checks for undefined behaviour (C17 6.5.5p6), and one in an operand that is never evaluated (as of sizeof), which is discarded")
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error s!"lean-cc: {pos}: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; outside the verified subset (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)"
+    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)")
+  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
+  -- refused with the slice's reasons. Every path below that returns a
+  -- unit returns `pa`'s rejections instead when there are any.
+  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
+    queryRejections (← queriesRef.get)
+  -- A visibility the elaborated unit does not show: the frontend keeps
+  -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
+  -- `pa` refuses the unit already (a visibility after a pointer
+  -- declarator's `*` is refused there, with the slice's reasons).
+  if let some pos := if pa.isEmpty then (VisAttr.visAttrsIn fo'.dialect (displayName path) (text?.getD "")).head? else none then
+    return .error (subsetRefusal .visibility (toString pos) "this visibility attribute is " ": lean-cc admits, in one unit, one explicit visibility, default or hidden, written any number of times, with an argument of one string, at file scope and only where GCC and the frontend both give it to the declared entity: a GNU __attribute__ outside every parenthesis, not after a *, not on a tag (struct, union or enum, its name or its closing brace, qualifiers looked through) and not in a typedef. Refused besides: one nested in another attribute, one in a block, a specifier holding a pragma the parser keeps (#pragma GCC diagnostic), and an explicit hidden in a unit with a possible assembler label (an __asm__ after a declarator, or, counted conservatively, an asm statement after a parenthesis) (GCC 11 emits the undefined symbol of an asm-named declaration, int x __asm__(\"y\") with the storage-class keyword for external linkage and used, default whatever its attribute; refused for the whole unit, definitions included) (GCC keeps a symbol's first visibility, the frontend its last, and the frontend gives some attributes GCC ignores to the entity, so the elaborated unit could differ from GCC's; issue #245, docs/COMPLETENESS.md). To compile it, write each visibility attribute at the start of a file-scope declaration (__attribute__((visibility(\"hidden\"))) int x;; a block declaration's attribute is refused wherever it is written: move the declaration to file scope), or remove one GCC ignores, and give every visibility attribute of the unit the same value. For definitions, keep LEAN_EXPORT's visibility(\"default\") and hide the other definitions with -fvisibility=hidden instead of visibility(\"hidden\"). A hidden declaration of a symbol defined elsewhere cannot be replaced by the flag (an undefined symbol stays default under -fvisibility=hidden): for this check alone it can move to a unit whose explicit visibility is hidden, but a checked link also needs the symbol's definition hidden in its own checked unit, so give the definition the hidden visibility there, or remove the declaration's attribute. (#pragma GCC visibility is refused by the frontend.)")
   -- The unit without the unused definitions of system headers is the one
   -- checked against the slice and the one returned for compilation.
   -- The intake's decision is the one `lower` makes (`Compile.sourceCheck`,
@@ -922,6 +1076,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- the accepted set of `TotalIntakeStatement`, Intake ∧ Bounds ∧ Names
   -- (`Main.sourceCheck_ok_iff`).
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
+  if let some n := hiddenCallTarget p then
+    return .error (subsetRefusal .hiddenLibrary path s!"the visibility(\"hidden\") of {n} is " ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))")
+  if let some n := prunedHiddenRef p q then
+    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)")
+  let emittedRef := prunedEmittedRef p q
+  if let some (.inr fn) := emittedRef then
+    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)")
+  if let some (.inl n) := emittedRef then
+    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " ", conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)")
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static
@@ -939,10 +1102,6 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- should keep it).
   if let .error e := Check.checkWellTyped fo.target q then
     return .error s!"lean-cc: {path}: the frontend's checker rejects the unit without its unused header definitions ({e.msg}); this is a bug in lean-cc's intake"
-  -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
-  -- refused with the slice's reasons.
-  let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
-    queryRejections (← queriesRef.get)
   match VerifiedCC.Compile.sourceCheck q with
   | .ok () =>
     -- Alignment specifiers of members, which the elaborated unit no

@@ -219,8 +219,9 @@ call may start); C's catch-up evaluates no operand the lowered code evaluates af
 call); the call's type lowers to
 `sig` (`sigOf?`, so its result type to `sig.ret`), which the result's
 destination has (`DstTy`); and the expression
-suspended at the call matches the code after the instruction. -/
-def CallReady (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
+suspended at the call matches the code after the instruction. At the
+flag `fl` of the lowering (`AbiTyRAt fl`, `sigOf?` at `fl`). -/
+def CallReadyAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (K : Lc.Cont) (a' : Lc.Act) (m' : C.Mem)
     (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) : Prop :=
   SilentBad (C.openLTS (srcL ps) E) (.expr e c k a stk m, log) ∨
@@ -232,42 +233,50 @@ def CallReady (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit
       (∀ k ∈ kids', k.done.isSome) → fn' = fn ∧ cargs' = cargs ∧ fty' = fty ∧ gen' = gen ∧ ty' = ty ∧ kids' = kids) ∧
     Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp ∧
     Cfg.evalList instrSem (a'.ctx us) a'.temps args = some vs ∧
-    Pw (AbiTyR Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
-    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux fty = some sig ∧ DstTy dst sig.ret ∧
+    Pw (AbiTyRAt fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)) ∧
+    Pw ArgFits (args.map (·.1)) vs ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig ∧
+    DstTy dst sig.ret ∧
     (∀ P, ps[a.unit]? = some P → X.E = (funcCtx Target.x86_64_linux P a.body).E) ∧ X.vars = funcVars a.body ∧
     ∀ e', C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) (.hole fps.flatten) e' →
       EM.susp X e' c k a dst (kflat K).1 (kflat K).2 a'
 
+/-- `CallReadyAt` without the floats slice. -/
+abbrev CallReady := CallReadyAt false
+
 /-- A statement other than a call instruction. -/
 def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
-/-- **What the assembly takes of the expression match.** -/
-structure ExprFacts where
+/-- **What the assembly takes of the expression match**, of the lowering
+at the flag `fl` (`SettingAt fl`, `MSAt`, `InvAt fl`). -/
+structure ExprFactsAt (fl : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {P X e c k code B a a' stk m mL}, ActR ps us P a a' →
-    X.E = (funcCtx Target.x86_64_linux P a.body).E → Inv ps (.expr (.src e) c k a stk m) →
-    Start (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
+  start : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt fl ps (.expr (.src e) c k a stk m) →
+    StartAt fl (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
-    MS (EM ps us) ps us i (.stmt S K a' stk' m') (.expr e c k a stk m) → Inv ps (.expr e c k a stk m) →
+  step : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl ps (.expr e c k a stk m) →
     NotCall S → Lc.Step us E log (.stmt S K a' stk' m') l t' →
-    Reach (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
-      Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
+    ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
+      HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
   /-- The first statement of the code an expression match runs, if
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {P X e c k a m mL code B a'}, ActR ps us P a a' →
+  codeOK : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {ps us} [Profiles ps], Setting ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
-    MS (EM ps us) ps us i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    Inv ps (.expr e c k a stk m) → CallReady (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
-      Handoff (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
+  call : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+    MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
+    InvAt fl ps (.expr e c k a stk m) → CallReadyAt fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+      HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
+
+/-- `ExprFactsAt` without the floats slice. -/
+abbrev ExprFacts := ExprFactsAt false
 
 end VerifiedCC.Proof.Lower

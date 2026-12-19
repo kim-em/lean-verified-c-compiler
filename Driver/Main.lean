@@ -9,6 +9,7 @@ import Driver.CheckImage
 import Driver.CLinkCheck
 import Driver.UnitRecord
 import Driver.AstRecord
+import Driver.Frozen
 
 /-!
 # `lean-cc`, the compiler driver
@@ -69,8 +70,10 @@ def versionBanner : String :=
 
 /-- Expand `@file` response files, recursively (GCC semantics: a missing
 file leaves the argument as it is). A file that is already being expanded
-(a cycle) is an error; there is no depth limit. -/
-partial def expandResponse (args : List String) (active : List String := []) : IO (List String) := do
+(a cycle) is an error; there is no depth limit. The names of the files
+read are added to `read` (for `frozenMain`: its outputs are not one). -/
+partial def expandResponse (args : List String) (active : List String := [])
+    (read : Option (IO.Ref (Array String)) := none) : IO (List String) := do
   let mut out := #[]
   for a in args do
     if a.startsWith "@" && a.length > 1 then
@@ -79,7 +82,8 @@ partial def expandResponse (args : List String) (active : List String := []) : I
         let real := (← IO.FS.realPath path).toString
         if active.contains real then die s!"lean-cc: response file '{path}' includes itself"
         let s ← IO.FS.readFile path
-        out := out ++ (← expandResponse (splitResponse s).toList (real :: active))
+        if let some r := read then r.modify (·.push path)
+        out := out ++ (← expandResponse (splitResponse s).toList (real :: active) read)
       else out := out.push a
     else out := out.push a
   return out.toList
@@ -114,6 +118,10 @@ structure Compiled where
   record's); its code model is `CUnit.codeModelOf` of the two. -/
   pie : Nat
   pic : Nat
+  /-- The optimisation level it was compiled at (`Codegen.optLevel`, or
+  the unit record's, `Record.level`, for a replayed unit): no default, so
+  that every construction names it. -/
+  optLevel : OptLevel
 
 /-- Compile one compilable input to assembly text. `fo` are the
 frontend's options for C inputs, or the reason they cannot be had (an
@@ -123,13 +131,15 @@ backend cannot honour were refused before anything ran (`verifiedRefusal`);
 it honours all the others as it is. Each compiled unit is recorded in
 `units`, for the linked-image check, and its assembly ends with its unit
 record (`UnitRecord.noteAsm`, of `CUnit.recordOf` with the options `o`),
-which every object made of it carries into the links it goes into. -/
+which every object made of it carries into the links it goes into. With
+the assembly it gives the files the frontend's preprocessor read
+(`Intake.reads`), from which the build writes a dependency file. -/
 def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Options)
-    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO String := do
+    (fo : Except String LeanCFrontend.Options) (settings : Codegen) (i : Input) : IO CompileOut := do
   match i.lang with
   | .c => do
-    -- The frontend reads a file; standard input was consumed by the host
-    -- preprocessor where a dependency file, -save-temps or -H asked for it.
+    -- The frontend reads a file (C from standard input is refused before
+    -- any step runs, `cPreflight`).
     if i.path == "-" then
       die "lean-cc: -: C from standard input is not supported yet (lean-c-frontend reads its input from a file)"
     let fo ← match fo with
@@ -143,14 +153,20 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let tag := CUnit.uniqueTag ((← units.get).toList.map (·.obj.tag)) (← CUnit.canonical i.path)
     -- The object and its printed text, from one pure function
     -- (`CUnit.emitText`, `emitText_eq`): compiled and printed together.
-    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) p) with
+    match ← timed ref s!"compileUnit:{i.path}" (IO.lazyPure fun _ => CUnit.emitText i.path tag profile (CUnit.codeModelOf o.pieLevel o.picLevel) o.codegen.hidden settings.optLevel p) with
     | .ok (obj, asm) =>
-      let r := (← CUnit.recordOf i.path o tag asm).encode
+      -- A hidden library or reserved name is refused (issue #245).
+      if let some n := CUnit.hiddenLibrarySymbol obj then die (CUnit.hiddenLibraryRefusal i.path n)
+      let r := (← CUnit.recordOf i.path o settings.optLevel tag asm).encode
       -- The intake and the assembly are kept only for an AST record.
       let rec_ := o.astRecord.isSome
       units.modify (·.push { path := i.path, prog := p, obj, record := r, intake := if rec_ then some ik else none,
-                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel })
-      return asm ++ UnitRecord.noteAsm r
+                             asm := if rec_ then asm else "", profile, pie := o.pieLevel, pic := o.picLevel,
+                             optLevel := settings.optLevel })
+      -- The files the frontend's preprocessor read, for the dependency
+      -- file (`Step.compile`; issue #540).
+      let reads := if !hasDepFile o then none else ik.reads.map (·.toArray)
+      return { asm := asm ++ UnitRecord.noteAsm r, reads }
     | .error e => die e
   | .cpp_output =>
     die s!"lean-cc: {i.path}: preprocessed (.i) input is not supported yet; pass the .c source"
@@ -188,6 +204,10 @@ def cPreflight (o : Options) (fo : Except String LeanCFrontend.Options) : IO Uni
   -- Before the freestanding startup is assembled (#442's first review).
   if let some w := bareDepOption o then
     unless o.dryRun do die (bareDepMsg w)
+  if mgWithDepFile o then
+    unless o.dryRun do die mgDepMsg
+  if let some w := emptyQuotedTarget o then
+    unless o.dryRun do die (emptyTargetMsg w)
 
 
 /-- The identity of the file at `path` (device, inode, size and
@@ -195,6 +215,18 @@ modification time), if there is one: whether a link wrote it. -/
 def fileStamp (path : String) : IO (Option String) := do
   let out ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i:%s:%y", "--", path] }
   return if out.exitCode == 0 then some out.stdout else none
+
+/-- Why `-fvcc-frozen-record=FILE` cannot be given with the options `o`,
+if it cannot: the records are of the frozen units a final link includes,
+which its linked-image check replays (docs/DRIVER.md, *Frozen units*),
+so it needs a final link (not `-c`, `-S`, `-E` or `-r`), and a file name. -/
+def frozenRecordRefusal? (o : Options) : Option String := do
+  let f ← o.frozenRecords[0]?
+  let no (f why : String) : Option String := some s!"lean-cc: -fvcc-frozen-record={f}: {why}"
+  if let some g := o.frozenRecords.find? (fun g => g.isEmpty || g == "-") then no g "the record needs a file name" else
+  if o.mode != .link || isPartialLink o then
+    no f "only in a final link (the records are of the frozen units the link includes, replayed by its linked-image check)" else
+  none
 
 /-- Why `-fvcc-ast-record=FILE` cannot be given with the options `o`, if
 it cannot: it records one unit compiled to an object, so it needs `-c`
@@ -396,13 +428,230 @@ def writeAstRecord (o : Options) (f : String) (us : Array Compiled) : IO Unit :=
   let exe ← AstRecord.executableSha256
   let src : AstRecord.Source := {
     version := versionString, executableSha256 := exe, intake := ik,
-    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic },
+    unitDocument := doc, opts := { unitTag := u.obj.tag, profile := u.profile, codeModel := CUnit.codeModelOf u.pie u.pic,
+                                   hiddenDefault := o.codegen.hidden, optLevel := u.optLevel },
     tagPath := note.canonical, codegen := o.codegen, pieLevel := o.pieLevel, picLevel := o.picLevel,
     object := bytes, asm := u.asm, note }
   let text ← match AstRecord.encode src with
     | .ok text => pure text
     | .error e => die s!"lean-cc: -fvcc-ast-record={f}: {e}"
   publishAstRecord f text
+
+/-- What `lean-cc --compile-frozen` is given (`frozenArgs`). -/
+structure FrozenArgs where
+  ast : String := ""
+  record : String := ""
+  manifest : String := ""
+  package : String := ""
+  output : String := ""
+  astRecord : String := ""
+  optLevel : OptLevel := .O0
+  functionSections : Bool := false
+  dataSections : Bool := false
+  pie : Option Nat := none
+
+/-- The arguments of `lean-cc --compile-frozen` (docs/DRIVER.md, *Frozen
+units*), or why they are not: the inputs (`--ast=`, `--pinned-record=`,
+`--manifest=`, `--package=`), the outputs (`-o`, `-fvcc-ast-record=`),
+the PIE level (`-fno-pie` and its spellings, `-fpie`, `-fPIE`, the last
+given, which must be), the optimisation level (the last given, `-O0`
+with none: the level the unit is compiled at), the section flags (as the
+driver takes them: provenance), and `-fvisibility=default`; nothing
+else. -/
+def frozenArgs (args : List String) : Except String FrozenArgs := do
+  -- The documents, the package and the record are given once each (a
+  -- repeat would leave an input named but unread, which the outputs
+  -- could then overwrite); `-o`, the PIE level and the other settings,
+  -- as on the source path, the last given.
+  let once := ["--ast=", "--pinned-record=", "--manifest=", "--package=", "-fvcc-ast-record="]
+  let rec go (a : FrozenArgs) (seen : List String) : List String → Except String FrozenArgs
+    | [] => pure a
+    | "-o" :: f :: rest => go { a with output := f } seen rest
+    | ["-o"] => throw "lean-cc: --compile-frozen: -o is given without its file (-o FILE)"
+    | x :: rest => do
+      let val (p : String) : Option String := (x.dropPrefix? p).map (·.toString)
+      if let some p := once.find? (x.startsWith ·) then
+        if seen.contains p then
+          throw s!"lean-cc: --compile-frozen: {p} is given more than once (each document, the package and the record are given once)"
+      let seen := (once.filter (x.startsWith ·)) ++ seen
+      if let some v := val "--ast=" then go { a with ast := v } seen rest
+      else if let some v := val "--pinned-record=" then go { a with record := v } seen rest
+      else if let some v := val "--manifest=" then go { a with manifest := v } seen rest
+      else if let some v := val "--package=" then go { a with package := v } seen rest
+      else if let some v := val "-fvcc-ast-record=" then go { a with astRecord := v } seen rest
+      else if x.startsWith "-o" && x.length > 2 then go { a with output := (x.drop 2).toString } seen rest
+      else if ["-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains x then go { a with pie := some 0 } seen rest
+      else if x == "-fpie" then go { a with pie := some 1 } seen rest
+      else if x == "-fPIE" then go { a with pie := some 2 } seen rest
+      else if x == "-fvisibility=default" then go a seen rest
+      else if x == "-ffunction-sections" || x == "-fno-function-sections" then
+        go { a with functionSections := x == "-ffunction-sections" } seen rest
+      else if x == "-fdata-sections" || x == "-fno-data-sections" then
+        go { a with dataSections := x == "-fdata-sections" } seen rest
+      else
+        let lvl : Option OptLevel := match x with
+          | "-O0" => some .O0 | "-O" | "-O1" => some .O1 | "-O2" => some .O2 | "-O3" => some .O3
+          | "-Os" => some .Os | "-Og" => some .Og | _ => none
+        match lvl with
+        | some l => go { a with optLevel := l } seen rest
+        | none => throw s!"lean-cc: --compile-frozen: '{x}' is not an option of a frozen compile (docs/DRIVER.md, *Frozen units*)"
+  let a ← go {} [] args
+  for (v, n) in [(a.ast, "--ast="), (a.record, "--pinned-record="), (a.manifest, "--manifest="),
+                 (a.package, "--package="), (a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+    if v.isEmpty then throw s!"lean-cc: --compile-frozen: {n} is required"
+  if a.output == "-" || a.astRecord == "-" then throw "lean-cc: --compile-frozen: the object and the record must be files"
+  if a.pie.isNone then
+    throw "lean-cc: --compile-frozen: the PIE level must be given (-fno-pie, -fpie or -fPIE): a frozen compile has no host compile whose default it would follow"
+  return a
+
+/-- The device and inode of the regular file `p` names in this process,
+or `none` if it names none (confirmed absent, as an output not made yet:
+the lookup reports no such file; or not a regular file: a pipe, a
+terminal, a device, which no write truncates). The type is that of the
+file opened through the name, in this process
+(`System.FilePath.metadata`); a lookup that fails otherwise (`EACCES`,
+`ELOOP`, `EIO`) is refused, not taken as absence, since the name may
+still be one of the inputs. The identity is `stat`'s, in a child, of a
+name that means the same there: for a descriptor of this process
+(`/proc/self/`, `/dev/fd/`, `/dev/stdin` as `/proc/PID/...`, PID in the
+namespace of the mounted `/proc`, the directory `/proc/self` resolves to
+here), that spelling, which `stat -L` follows to the open file even when
+it was unlinked (whose real path, `x (deleted)`, can name another file);
+otherwise the real path (`IO.FS.realPath`). A regular
+file whose identity cannot be found is refused, not skipped. (Only names
+compared with an existing destination are looked up: `frozenSameFile`.) -/
+def frozenFileId (p : String) : IO (Option String) := do
+  let some md ← (try pure (some (← System.FilePath.metadata p)) catch e =>
+      match e with
+      | .noFileOrDirectory .. => pure none
+      | _ => throw (IO.userError s!"lean-cc: --compile-frozen: {p}: its file type cannot be read ({e}), so it cannot be told apart from the inputs and outputs; refused")) | return none
+  unless md.type == .file do return none
+  -- This process's directory as the mounted `/proc` names it (its PID in
+  -- the mount's PID namespace, which `getPID`'s need not be), as
+  -- `AstRecord.executableSha256` finds it.
+  let dir : Option String ←
+    try pure (some (← IO.FS.realPath (System.FilePath.mk "/proc/self")).toString) catch _ => pure none
+  let own : Option String := dir.bind fun d =>
+    if let some r := p.dropPrefix? "/proc/self/" then some s!"{d}/{r.toString}"
+    else if let some r := p.dropPrefix? "/dev/fd/" then some s!"{d}/fd/{r.toString}"
+    else match p with
+      | "/dev/stdin" => some s!"{d}/fd/0"
+      | "/dev/stdout" => some s!"{d}/fd/1"
+      | "/dev/stderr" => some s!"{d}/fd/2"
+      | _ => none
+  -- A descriptor of this process by its own spelling first: `stat -L` of
+  -- `/proc/PID/fd/N` follows the descriptor to its file, while the real
+  -- path of an unlinked one can name another file (`x (deleted)`).
+  let name ← match own with
+    | some o => pure (some o)
+    | none => try pure (some (← IO.FS.realPath (System.FilePath.mk p)).toString) catch _ => pure none
+  let unknown := s!"lean-cc: --compile-frozen: {p}: a regular file whose device and inode cannot be found, so it cannot be told apart from the outputs; refused"
+  let some n := name | throw (IO.userError unknown)
+  let r ← IO.Process.output { cmd := "stat", args := #["-L", "-c", "%d:%i", "--", n] }
+  unless r.exitCode == 0 do throw (IO.userError unknown)
+  return some r.stdout.trimAscii.toString
+
+/-- Is the existing output `out` one of the files `others`, the inputs or
+the other output, by device and inode (`frozenFileId`): the same file
+under two names, two hard links, or a descriptor of this process? -/
+def frozenSameFile (out : String) (others : List String) : IO Bool := do
+  let some o ← frozenFileId out | return false
+  for r in others do
+    if (← frozenFileId r) == some o then return true
+  return false
+
+/-- `lean-cc --compile-frozen ...` (docs/DRIVER.md, *Frozen units*): the
+frozen-AST compile (`Frozen.compile`) of the program `--ast=` (in the
+frontend's encoding) elaborated in the pinned environment `--manifest=`
+with the record `--pinned-record=`, for the package `--package=`; its
+assembly, with its frozen unit record (`UnitRecord.FrozenNote`),
+assembled by the host gcc to the object `-o`, then its AST record
+(`AstRecord.frozenEncode`) published at `-fvcc-ast-record=`
+(`publishAstRecord`). -/
+def frozenMain (args : List String) (responseFiles : List String := []) : IO UInt32 := do
+  try
+    let a ← match frozenArgs args with
+      | .ok a => pure a
+      | .error e => die e
+    let some pie := a.pie | die "lean-cc: --compile-frozen: no PIE level"
+    let read (f : String) : IO String := do
+      try IO.FS.readFile f catch e => die s!"lean-cc: --compile-frozen: {f}: {e}"
+    let p ← match LeanCFrontend.Ast.JsonCodec.decodeString (← read a.ast) with
+      | .ok p => pure p
+      | .error e => die s!"lean-cc: --compile-frozen: {a.ast}: not a program in the frontend's encoding: {e}"
+    let r ← match LeanCFrontend.Pinned.Record.parse (← read a.record) with
+      | .ok r => pure r
+      | .error e => die s!"lean-cc: --compile-frozen: {a.record}: {e}"
+    let m ← match LeanCFrontend.Pinned.Manifest.parse (← read a.manifest) with
+      | .ok m => pure m
+      | .error e => die s!"lean-cc: --compile-frozen: {a.manifest}: {e}"
+    -- As for `-fvcc-ast-record=` with `-c`: the executable's digest, the
+    -- two outputs distinct, and each a regular file or absent.
+    unless ← System.FilePath.pathExists "/proc/self/exe" do
+      die "lean-cc: --compile-frozen: /proc/self/exe is not available (no procfs mounted), so the record cannot name this lean-cc's executable digest; refused"
+    let same := match ← writableFile a.astRecord, ← writableFile a.output with
+      | some x, some y => x == y
+      | _, _ => false
+    -- Also as one existing file by its device and inode (two hard links):
+    -- the object's write would truncate the record (`frozenSameFile`).
+    if same || (← frozenSameFile a.output [a.astRecord]) then
+      die s!"lean-cc: -fvcc-ast-record={a.astRecord}: the record and the object (-o) name one file"
+    -- No output is one of the inputs, by real path or by device and inode:
+    -- the documents, and the response files the arguments came from.
+    for (d, n) in [(a.output, "-o"), (a.astRecord, "-fvcc-ast-record=")] do
+      if ← frozenSameFile d [a.ast, a.record, a.manifest] then
+        die s!"lean-cc: --compile-frozen: {n} {d} names one of the inputs (--ast=, --pinned-record=, --manifest=); it is not overwritten"
+      if ← frozenSameFile d responseFiles then
+        die s!"lean-cc: --compile-frozen: {n} {d} names a response file the arguments were read from; it is not overwritten"
+    for (d, isRec) in [(a.output, false), (a.astRecord, true)] do
+      if let some e ← astRecordDestRefusal? d isRec then die e
+    let input : Frozen.Input := { program := p, record := r, manifest := m, package := a.package }
+    let settings : Frozen.Settings :=
+      { pie, optLevel := a.optLevel, functionSections := a.functionSections, dataSections := a.dataSections }
+    let out ← match Frozen.compile input settings with
+      | .ok o => pure o
+      | .error e => die (if e.startsWith "lean-cc:" then e else s!"lean-cc: --compile-frozen: {e}")
+    let desc := out.note.encode
+    let dir ← mkTempDir
+    try
+      let s := dir ++ "/unit.s"
+      let o := dir ++ "/unit.o"
+      CUnit.writeFileChecked s (out.asm ++ UnitRecord.noteAsm desc).toUTF8
+      let r ← IO.Process.output { cmd := "gcc", args := #["-c", "-x", "assembler", s, "-o", o] }
+      if r.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: the host assembler failed: {r.stderr.trimAscii}"
+      let bytes ← IO.FS.readBinFile o
+      -- The object the checker takes (`AstRecord.checkWith`): an ELF64
+      -- x86-64 relocatable object, carrying exactly the unit's record.
+      unless AstRecord.isRelocatable bytes && UnitRecord.elfForTarget bytes do
+        die "lean-cc: --compile-frozen: the host assembler did not make an ELF64 x86-64 relocatable object (is gcc a compiler for x86_64-linux?)"
+      unless (UnitRecord.notesOfElf bytes).toOption == some [desc] do
+        die "lean-cc: --compile-frozen: the assembled object does not carry exactly the unit's record"
+      if let some e ← astRecordDestRefusal? a.output false then die e
+      CUnit.writeFileChecked a.output bytes
+      -- The record is published only for an object that synchronises
+      -- (`sync FILE`, coreutils fsync of the file by its name, after the
+      -- write's handle is closed) and reads back exactly, as
+      -- `publishAstRecord` does for the record: the two conditions
+      -- observed, not crash durability of a new name (its directory is
+      -- not synchronised).
+      -- The path resolved here, not in the child (whose descriptors
+      -- differ: `/proc/self/fd/N/unit.o`).
+      let synced ← IO.FS.realPath a.output
+      let sy ← IO.Process.output { cmd := "sync", args := #["--", synced.toString] }
+      if sy.exitCode != 0 then
+        die s!"lean-cc: --compile-frozen: {a.output}: the object could not be synchronised ({sy.stderr.trimAscii}); no record is written"
+      unless (← IO.FS.readBinFile a.output) == bytes do
+        die s!"lean-cc: --compile-frozen: {a.output}: the object does not read back as written; no record is written"
+      let exe ← AstRecord.executableSha256
+      publishAstRecord a.astRecord (AstRecord.frozenEncode
+        { version := versionString, executableSha256 := exe, out, object := bytes })
+    finally
+      IO.FS.removeDirAll dir
+    return 0
+  catch e =>
+    IO.eprintln (toString e)
+    return 1
 
 def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- Informational queries are answered and nothing is compiled, as in GCC.
@@ -473,15 +722,39 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     match linkRefusal o false, linkRefusal o true with
     | some e, some _ => die e
     | r0, r1 =>
-      IO.eprintln "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show"
+      IO.eprintln (if o.shared then
+          "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: it is the checked shared link, which the link gets only with records in them"
+        else "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show")
       if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
       if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
   else if let some e := linkRefusal o (!scanned.isEmpty) then die e
+  -- The CRT search variables (`crtSearchVars`, D1) under `-shared`.
+  if o.shared && finalLink then
+    -- A linker input that is neither an ELF file nor an archive is a
+    -- linker script of the user's (GNU ld reads it as one), refused as
+    -- `-T` is (`sharedScriptOptions`, D1).
+    unless o.dryRun do
+      for i in o.inputs do
+        if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then
+          let head ← try (do
+              let h ← IO.FS.Handle.mk i.path .read
+              h.read 8) catch _ => pure ByteArray.empty
+          let elf := head.size ≥ 4 && head.extract 0 4 == ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩
+          let ar := head == "!<arch>\n".toUTF8 || head == "!<thin>\n".toUTF8
+          unless elf || ar || head.isEmpty do
+            die s!"lean-cc: '{i.path}' is not supported with -shared: it is neither an ELF file nor an archive, so GNU ld would read it as a linker script of the link's own, which can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
+    for v in crtSearchVars do
+      if (← IO.getEnv v).isSome then
+        let what := if v == "COMPILER_PATH" then "which programs gcc runs, the linker among them"
+          else "which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links"
+        die s!"lean-cc: -shared: the environment sets {v}, which changes {what}; a checked shared object's CRT objects and link are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10); unset it"
   let scannedRecs := scanned
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C
   -- library flags and no linked-image check (`isPartialLink`).
-  let exe := finalLink && (o.inputs.any (·.lang == .c) || !scanned.isEmpty)
+  -- Under `-###` with `-shared`, the plan shown is the checked shared
+  -- link, the only one `-shared` makes (`sharedRefusal`).
+  let exe := finalLink && (o.inputs.any (·.lang == .c) || !scanned.isEmpty || (o.dryRun && o.shared))
   let free := exe && isFreestanding o
   -- A link with the C library the user asked to be outside the check's
   -- scope (decided on the effective options of the link, `uncheckedReason`).
@@ -605,10 +878,20 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let extra := outRecs.filter fun r => !here.any (·.record == r)
         if let some r := extra.find? fun r => !scannedRecs.contains r then
           unless staged do IO.FS.removeFile path
-          let what := match UnitRecord.decode r with
-            | .ok d => d.path
-            | .error e => e
-          die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
+          -- A frozen note by a short label: a frozen unit has no .c
+          -- source to link here.
+          match UnitRecord.decodeFrozen r with
+          | .ok n =>
+            -- Named on the command line, it is found by the pre-scan: a
+            -- hosted link outside the check's scope then takes it, and a
+            -- checked one replays it from its AST record
+            -- (`-fvcc-frozen-record=`).
+            let remedy := if unchecked.isSome && !isFreestanding o then "name the object or archive that holds it on the command line"
+              else "name the object or archive that holds it on the command line, with its AST record (-fvcc-frozen-record=), from which the linked-image check replays it"
+            die s!"lean-cc: {out}: the link put a lean-cc unit (a frozen-AST unit, {n.root}/{n.path}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; {remedy}"
+          | .error _ =>
+            let what := UnitRecord.recordName r
+            die s!"lean-cc: {out}: the link put a lean-cc unit ({what}) into the image that the driver did not find in its inputs before the link, so it was not linked to be checked; name the object or archive that holds it on the command line, or link its .c source here"
         if !exe then return
         -- A link outside the check's scope replays and checks nothing
         -- (PR 61's second review): it gets the note, and
@@ -634,6 +917,25 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
         let ownerRecs ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty)
         let recsOf : Std.HashMap String (List String) := ownerRecs.foldl (fun m (n, rs) => m.insert n rs) {}
+        -- `link.shared.foreign` (milestone 6, PIC PR 6b): a shared object's
+        -- inputs are lean-cc's units (each with its records) and GCC's CRT
+        -- objects alone (`sharedCrtObjects`), so the foreign code the check
+        -- trusts as the environment's, the initialiser and finaliser
+        -- targets included (`ImageCheck.initFiniProblems`), is GCC's.
+        let mut crtOwners : Std.HashMap String String := {}
+        if o.shared then
+          let crts ← sharedCrtObjects
+          for n in owners do
+            if (recsOf.getD n []).isEmpty then
+              let rp ← try pure (← IO.FS.realPath n).toString catch _ => pure n
+              let some (k, _) := crts.find? (·.2 == rp)
+                | die s!"lean-cc: {out}: link.shared.foreign: the shared object has input sections from '{n}', which is neither a lean-cc unit nor one of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) as the host gcc finds them with no options; a checked shared object holds no other foreign object (docs/design/CODE-MODELS.md section 10)"
+              if let some (m, _) := crtOwners.toList.find? (·.2 == k) then
+                die s!"lean-cc: {out}: link.shared.foreign: GCC's {k} is in the link twice, as '{m}' and as '{n}'; a checked shared object has each CRT object once, as gcc links it"
+              crtOwners := crtOwners.insert n k
+          for (k, _) in crts do
+            unless crtOwners.toList.any (·.2 == k) do
+              die s!"lean-cc: {out}: link.shared.foreign: the link has no input section from GCC's {k}; a checked shared object has each of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) once, as gcc links it"
         -- Each input section of unit records the map lists, one by one
         -- (#467's eighth to tenth reviews): one a linker script discarded
         -- (`/DISCARD/`) or placed in another output section, where it is
@@ -667,18 +969,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         for (n, rs) in ownerRecs do
           for r in rs do
             unless outRecs.contains r do
-              let what := match UnitRecord.decode r with
-                | .ok d => d.path
-                | .error e => e
+              let what := UnitRecord.recordName r
               die s!"lean-cc: {out}: the link included {n}, a lean-cc unit ({what}), but its unit record is not in the image (a linker script discarded it?), so the unit would not be checked; not supported"
           unless rs.isEmpty || placed.contains n do
             die s!"lean-cc: {out}: the link included {n}, which has unit records, but the linker's map shows no input section {UnitRecord.sectionName} of it placed in the output, so how many times the image must carry them is not known; not supported"
         let outCounts : Std.HashMap String Nat := (CheckImage.recordCounts outRecs).foldl (fun m (r, k) => m.insert r k) {}
         for (r, (k, n)) in expected.toList do
           if outCounts.getD r 0 < k then
-            let what := match UnitRecord.decode r with
-              | .ok d => d.path
-              | .error e => e
+            let what := UnitRecord.recordName r
             die s!"lean-cc: {out}: the inputs the link included carry the unit record of {what} {k} times ({n} among them), but the image carries it {outCounts.getD r 0} times (a linker script discarded one? or a partial link, ld -r, left one object more than one input section {UnitRecord.sectionName}, each counted as a copy of the object: not supported), so a unit would not be checked; not supported"
         -- A shared library the link loaded (named by a linker script's
         -- `INPUT`, which the pre-scan does not read) keeps its notes out
@@ -689,17 +987,58 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- among its inputs (PR 61's fifth review): foreign code, as
         -- lean-cc's objects are never LTO bytecode.
         let tmp ← UnitRecord.gccTempDir
+        -- Under `-shared`, a linker script the link loaded (by any
+        -- library option, gcc's own `-lc` and `-lgcc_s` among them) is the
+        -- toolchain's, in one of gcc's or ld's own directories (by real
+        -- path): one a `-L` directory of the user's supplies, or a
+        -- sysroot moved, is a script of the link's own (D1).
+        let toolDirs ← if o.shared then
+            List.filterMapM (fun (d : String) => do
+              try pure (some (← IO.FS.realPath d).toString) catch _ => pure none) pre.toolDirs
+          else pure []
         for l in UnitRecord.mapLoads mapText do
           unless ← System.FilePath.pathExists l do
             if pre.lto && UnitRecord.isLtransTemp tmp l then continue
             die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so whether it is a shared library with lean-cc's units cannot be known; not supported for a checked link"
           if ← System.FilePath.isDir l then continue
+          if o.shared then
+            let head ← try (do (← IO.FS.Handle.mk l .read).read 8) catch _ => pure ByteArray.empty
+            unless head.isEmpty || UnitRecord.isElf head || UnitRecord.isArchive head do
+              let rp ← try pure (← IO.FS.realPath l).toString catch _ => pure l
+              let dir := ((System.FilePath.mk rp).parent.map (·.toString)).getD ""
+              unless toolDirs.contains dir do
+                die s!"lean-cc: {out}: the link loaded the linker script '{l}', which is not one of the toolchain's (in gcc's or ld's own library directories): a script of the link's own can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
           if ← UnitRecord.sharedWithRecords l then
-            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile"
+            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile"
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
+        -- The frozen units' AST records (`-fvcc-frozen-record=`), each
+        -- replayed once (never from source: `CheckImage.sidecarOf`), read
+        -- only when the image carries a frozen note.
+        let frozenNote (r : String) := r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00")
+        let mut sidecars : Array CheckImage.Sidecar := #[]
+        if extra.any frozenNote then
+          for f in o.frozenRecords do
+            let text ← try IO.FS.readFile f catch e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
+            match ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.sidecarOf versionString f text) with
+            | .ok sc =>
+              if let some p := sidecars.find? (·.note == sc.note) then
+                die s!"lean-cc: -fvcc-frozen-record={f}: the AST record of the frozen unit {sc.replay.name} is given twice (also {p.file})"
+              sidecars := sidecars.push sc
+            | .error e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
         for (r, _) in CheckImage.recordCounts extra do
+          -- A frozen unit's note: bound to the AST record whose replay
+          -- gives exactly it, as `--check-image --ast-record=` binds it.
+          if frozenNote r then
+            let fz ← match UnitRecord.decodeFrozen r with
+              | .ok fz => pure fz
+              | .error e => die s!"lean-cc: {out}: {e}"
+            let some sc := sidecars.find? (·.note == fz)
+              | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level): give its AST record with -fvcc-frozen-record="
+            replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
+                                        pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level }
+            continue
           let d ← match UnitRecord.decode r with
             | .ok d => pure d
             | .error e => die s!"lean-cc: {out}: {e}"
@@ -712,10 +1051,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            -- Recompiled under its record's profile, as `compileRecorded` does.
+            -- Recompiled under its record's profile and level, as `compileRecorded` does.
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
-                                        profile := (CUnit.replayDriverOptions d).cProfile }
+                                        profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }
         let us := here ++ replayed.toList
+        -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
+        -- PIE or non-PIC unit's code may bind its calls to preemptible
+        -- symbols or need text relocations.
+        if o.shared then
+          for u in us do
+            unless CUnit.codeModelOf u.pie u.pic == .pic do
+              die s!"lean-cc: {out}: -shared: the unit '{u.path}' was not compiled as PIC (-fpic or -fPIC); a shared object's units must all be"
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).
@@ -748,9 +1094,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         let mut lines : Array String := #[]
         for (u, gone) in us.zip ds do
           if gone then
-            match UnitRecord.decode u.record with
-            | .ok d => lines := lines ++ (List.replicate (copies.getD u.record 1) (CheckImage.discardedLine out d ++ "\n")).toArray
-            | .error e => die s!"lean-cc: {out}: {e}"
+            let line ← match UnitRecord.decodeFrozen u.record, UnitRecord.decode u.record with
+              | .ok fz, _ => pure (CheckImage.discardedFrozenLine out fz)
+              | _, .ok d => pure (CheckImage.discardedLine out d)
+              | _, .error e => die s!"lean-cc: {out}: {e}"
+            lines := lines ++ (List.replicate (copies.getD u.record 1) (line ++ "\n")).toArray
         -- Written and flushed before the diagnostics of the checks that
         -- follow, and before the output
         -- is published (#467's fifth review).
@@ -762,6 +1110,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- link took no member): nothing is checked, which
         -- `-fvcc-require-image-check` refuses (PR 61's first review).
         if us.isEmpty then
+          if o.shared then
+            die s!"lean-cc: {out}: -shared: the link included none of the lean-cc units its inputs carry (an archive of lean-cc's units of which it took no member?), so the shared object would not be checked; a checked shared object holds at least one lean-cc unit with code or data"
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the link included none of the lean-cc units its inputs carry, so the linked-image check has no unit to check"
           notChecked.set (some "the link included none of the lean-cc units its inputs carry")
@@ -770,6 +1120,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- nothing to compare (PR 61's second review): not checked.
         let cus := us.map fun u => CUnit.unitOfObj u.path u.obj
         unless CUnit.hasCheckedBytes cus do
+          if o.shared then
+            die s!"lean-cc: {out}: -shared: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the shared object; a checked shared object holds at least one lean-cc unit with code or data"
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the image"
           notChecked.set (some "its lean-cc units have no code or data (declarations alone), so the check would compare nothing")
@@ -785,7 +1137,22 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           -- startup code), else `_start` (glibc's; `CheckImage.envRetFor`).
           timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
-            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag)))) (display := out))
+            (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
+            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag)))
+            (envRet := if o.shared then some CheckImage.sharedEnvRet else none)
+            (start := if o.shared then none else some CheckImage.defaultStart) (display := out))
+          -- A shared object: each file with records is its units alone
+          -- but for read-only call frame information, and the
+          -- initialisers and finalisers are the CRT's
+          -- (`CheckImage.sharedProvenanceProblems`).
+          if o.shared then
+            let rows ← match UnitRecord.mapRows mapText with
+              | .ok rs => pure rs
+              | .error e => die s!"lean-cc: {out}: the linker's map cannot be read: {e}"
+            let ps ← CheckImage.sharedProvenance path (us.map fun u => CUnit.unitOfObj u.path u.obj)
+              (CUnit.foreignOf (us.map (·.prog))) rows (fun n => !(recsOf.getD n []).isEmpty) (crtOwners[·]?)
+            unless ps.isEmpty do
+              die (String.intercalate "\n" (s!"lean-cc: {out}: the shared object is not one lean-cc checks:" :: ps.map fun p => s!"  {p}"))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
           if free then
@@ -811,16 +1178,20 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
 
 def main (args : List String) : IO UInt32 := do
   try
-    let args ← expandResponse args
+    let rsp ← IO.mkRef (#[] : Array String)
+    let args ← expandResponse args (read := some rsp)
     -- `--check-image` and `--emit-unit` (Driver/CheckImage.lean), selected
     -- by the first argument only (so no option's value selects them).
-    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf args
+    if CheckImage.wants args then return ← CheckImage.main mkTempDir pieLevelOf versionString args
     -- `--check-ast-record=REC OBJ` (Driver/AstRecord.lean), likewise.
     if args.head?.any (·.startsWith "--check-ast-record=") then return ← AstRecord.main versionString args
+    -- `--compile-frozen ...` (`frozenMain`), likewise.
+    if args.head? == some "--compile-frozen" then return ← frozenMain args.tail (← rsp.get).toList
     match parse args with
     | .error e => IO.eprintln e; return 1
     | .ok o =>
       if let some e := astRecordRefusal? o then IO.eprintln e; return 1
+      if let some e := frozenRecordRefusal? o then IO.eprintln e; return 1
       if let some f := o.astRecord then
         -- The executable's digest is read through /proc/self (Linux): without
         -- it, refused before the compile, not after the object is written.

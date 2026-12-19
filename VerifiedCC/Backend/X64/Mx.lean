@@ -141,6 +141,36 @@ inductive Instr where
   | shift (op : ShiftOp) (w : Bits) (dst a : VReg) (n : Opnd)
   /-- `dst := (a c b) ? 1 : 0` at width `w`, 32-bit result. -/
   | setcc (w : Bits) (c : Cond) (dst a : VReg) (b : Opnd)
+  /-- **The floats slice.** Floating instructions, on registers holding
+  bit patterns: a binary32 value in the low 32 bits, zero-extended; a
+  binary64 value in all 64 (docs/design/FLOATS.md, section 9, *`Mx`*).
+  Each writes its destination's 64 bits. `dst := a op b` in format `f`
+  (`addss`/`addsd`, …). -/
+  | fbin (f : C.FFmt) (op : FBin) (dst a b : VReg)
+  /-- `dst := -a` in format `f`: the sign bit flipped. -/
+  | fneg (f : C.FFmt) (dst a : VReg)
+  /-- `dst := a` converted from format `f` to `f'` (`cvtss2sd`,
+  `cvtsd2ss`; the identity to the same format). -/
+  | fcvt (f f' : C.FFmt) (dst a : VReg)
+  /-- `dst := a`, an integer of width `w` and signedness `s`, converted to
+  format `f` (`cvtsi2ss`/`cvtsi2sd`, or the unsigned 64-bit sequence). -/
+  | itof (w : Bits) (s : Bool) (f : C.FFmt) (dst a : VReg)
+  /-- `dst := a` in format `f` truncated to an integer of width `w` and
+  signedness `s`, not `_Bool` (whose conversion is the truth value,
+  C17 6.3.1.2p1: `ftest`) (`cvttss2si`/`cvttsd2si`, or the unsigned 64-bit
+  sequence); undefined when the value truncated toward zero is out of
+  the type's range (C17 6.3.1.4p1), and for a NaN or an infinity (C17
+  4p2: 6.3.1.4p1 defines the conversion of finite values only; ordinary
+  C, not Annex F.4). -/
+  | ftoi (f : C.FFmt) (w : Bits) (s : Bool) (dst a : VReg)
+  /-- `dst := (a op b) ? 1 : 0` in format `f`, a 32-bit result
+  (`ucomiss`/`ucomisd`, then flag tests that include the parity flag
+  for `==` and `!=`, since an unordered result sets ZF): a comparison
+  with a NaN is false, except `!=`, which is true. -/
+  | fsetcc (f : C.FFmt) (op : Cmp) (dst a b : VReg)
+  /-- `dst := (a != 0) ? 1 : 0` in format `f`, a 32-bit result: the truth
+  value of a floating value (a NaN is true, `-0.0` false). -/
+  | ftest (f : C.FFmt) (dst a : VReg)
   /-- A call by the System V convention: arguments of the given widths
   and signedness (at most six integer arguments in the first slice),
   and the result's width if the callee returns one, with the register
@@ -194,6 +224,13 @@ structure Unit where
   globals : List Lc.Global
   decls : List Lc.FuncDecl
   funcs : List Func
+  /-- The unit's external symbols that have a `visibility` attribute, the
+  default (`false`) or hidden (`true`): emission's input for the
+  visibility of a definition's ELF symbol (`Emit.visOf`) and of an
+  undefined symbol the emitted code or data still refers to
+  (`Emit.undefVis`; one whose every use was discarded stays default).
+  Nothing else reads it. -/
+  visAttrs : List (String × Bool) := []
   deriving Repr
 
 /-! ### Well-formedness

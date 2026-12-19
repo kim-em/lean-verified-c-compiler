@@ -36,7 +36,7 @@ def x1 : Temp .cint := ⟨1⟩
 def set1 : Instr := .set x0 (.const (s := true) (w := .b32) 1)
 def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 
-def slots4 : List SlotDecl := [⟨0, 4, 4, true, []⟩, ⟨1, 4, 4, true, []⟩, ⟨2, 4, 4, true, []⟩, ⟨3, 4, 4, true, []⟩]
+def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 4, 4, true, [], false⟩, ⟨3, 4, 4, true, [], false⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
   { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], body }
@@ -106,7 +106,7 @@ functions, defined functions. -/
 def unitSym : Lc.Unit :=
   { target := "x86_64-linux", syms := [⟨"g", false⟩, ⟨"f", false⟩, ⟨"h", false⟩],
     globals := [{ name := ⟨"g", false⟩, size := 4, align := 4, readOnly := false, init := none }],
-    decls := [⟨⟨"h", false⟩, ⟨[], none⟩⟩], funcs := [fnOf .skip] }
+    decls := [⟨⟨"h", false⟩, ⟨[], none⟩, false⟩], funcs := [fnOf .skip] }
 
 theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 

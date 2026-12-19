@@ -14,6 +14,25 @@ Protocol changes:
   machine is a dedicated instance (kernel, OS build and glibc release as
   in the table below), and the idle rule allows an end load of up to 2 for
   the benchmark's own process. The sample results were re-measured.
+- **Version 4** (2026-12-18): two workloads, `fib` and `hanoi`, the
+  tracker's classics of those names (`scripts/tracker/classics`), which
+  `lean-cc` compiles today, so that its runtime and code size can be
+  measured under this protocol before it compiles the suite. They are
+  measured and reported like every workload, but are outside the suite
+  the PLAN's targets are over (see *Targets*). Their sources are
+  repository inputs (`protocol.inputs`). The sample results were
+  re-measured.
+- **Version 5** (2026-12-19, ledger decision 105, option c): the
+  baseline GCC is GCC 14 (`gcc14-gcc`, 14.2.1), not the machine's system
+  GCC 11.5, and Clang 20 (`clang-20`, 20.1.8) is installed on the pinned
+  machine and pinned for the clang baselines (see *The baseline
+  compilers and flags*). Installing the `clang20` package added 13
+  packages (Clang 20 and LLVM 20's libraries, compiler-rt, libomp, and
+  GCC 14: `gcc14`, `gcc14-c++`, `cpp14`, `gcc14-libstdc++-devel`,
+  `libatomic`) and changed no installed package: the kernel, the OS
+  release, glibc, binutils and the system `gcc` are as before, so the
+  machine's other pins stand. Every sample result was re-measured, and
+  clang's were measured for the first time.
 
 The scripts are:
 
@@ -39,6 +58,8 @@ current directory or in a fetched tree can be imported.
 | Kernel | `6.12.120-145.219.amzn2023.x86_64` |
 | C library | glibc 2.34 (`glibc-2.34-231.amzn2023.0.8`) |
 | Binutils | GNU as/ld 2.41 (`binutils-2.41-50.amzn2023.0.5`) |
+| System compiler | GCC 11.5.0 (`gcc`, package `gcc-11.5.0-5.amzn2023.0.5`): the host toolchain (docs/TOOLCHAIN.md, decision 43), which `lean-cc`'s driver runs; not a baseline |
+| Baseline compilers | GCC 14.2.1 (`gcc14-gcc`, package `gcc14-14.2.1-7.amzn2023.0.3`) and Clang 20.1.8 (`clang-20`, package `clang20-20.1.8-4.amzn2023.0.1`); see below |
 | ASLR | on (`randomize_va_space = 2`), left on |
 | THP | `madvise` |
 
@@ -46,15 +67,39 @@ Every results file records the CPU model, kernel, OS, libc, the pinned CPU
 and the load average at start and end, so a result from another machine is
 recognisable.
 
-## The baseline compiler and flags
+## The baseline compilers and flags
 
-- **GCC 11.5.0** (`gcc (GCC) 11.5.0 20240719 (Red Hat 11.5.0-5)`, package
-  `gcc-11.5.0-5.amzn2023.0.5`), the system compiler of the pinned machine.
-- **Runtime baseline: `gcc -O1`.** Every runtime ratio is against it.
+- **GCC 14.2.1** (`gcc14-gcc (GCC) 14.2.1 20250110 (Red Hat 14.2.1-7)`,
+  package `gcc14-14.2.1-7.amzn2023.0.3`), run as `gcc14-gcc`
+  (`compare.py`'s `PINNED_GCC`). As a label of a protocol-5 baseline (`gcc -O1`,
+  the `gcc-O1.json` results, the targets' base) `gcc` names this GCC, so the
+  baseline `gcc -O1` is `gcc14-gcc -O1`; a command that runs another GCC
+  (the hosted smoke check, *Nightly runs*) or a past measurement says
+  which. The machine's plain `gcc` is its system GCC 11.5, the host
+  toolchain, which is not a baseline (protocol version 5). Its default
+  target is `-march=x86-64-v2`; GCC 14's and Clang 20's is
+  `-march=x86-64` (`-Q --help=target`, `-###`), and no `-march` is given,
+  so a comparison with protocol 4's GCC 11.5 results also compares the
+  two defaults.
+- **Clang 20.1.8** (`clang version 20.1.8 (AWS 20.1.8-4.amzn2023.0.1)`,
+  package `clang20-20.1.8-4.amzn2023.0.1`), run as `clang-20
+  --no-default-config` (`compare.py`'s `PINNED_CLANG`), for the clang
+  baselines the tracker compares with. Without `--no-default-config`
+  it would load `/etc/clang20/x86_64-amazon-linux-gnu-clang.cfg`
+  (`--gcc-triple=x86_64-amazon-linux`), an option its command does not
+  show (docs/TRACKER.md). With or without it, Clang selects GCC 14's
+  installation (`/usr/lib/gcc/x86_64-amazon-linux/14`: its start files
+  and `libgcc`) and links with the system `ld`. The flags below are
+  Clang's too, after `--no-default-config`. Clang is not a base of the
+  targets.
+- **Runtime baseline: `gcc -O1`.** Every runtime target is against it
+  (other levels, and clang's, are reported beside it).
 - **Code size:** reported against both `gcc -O1` and `gcc -Os`.
 - **Compile time:** against `gcc -O1` on `sqlite3.c`.
-- No other flags: no `-march`, no `-fPIC` beyond GCC's own default (on this
-  system GCC produces PIE executables by default), no LTO, no
+- No other flags: no `-march`, no `-fPIC` or `-fPIE` beyond the
+  compiler's own default (on this system GCC 11, GCC 14 and Clang 20
+  all produce non-PIE executables by default, ELF type `EXEC`,
+  measured on 2026-12-19), no LTO, no
   `-ffast-math`. The compiler under test gets the same flags. `lean-cc`'s
   `-O1` is compared with `gcc -O1`.
 - Each workload is built by compiling every source file separately to an
@@ -69,7 +114,7 @@ Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
 licence and its evidence). The sizes are chosen so that each workload runs
 for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 
-| Workload | Source (pinned in `tests/MANIFEST`) | Licence | Build | Run | Output check |
+| Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
 | `coremark` | CoreMark, eembc/coremark `1f483d5b` | Apache-2.0 | the 5 core files + `posix/core_portme.c`, `-DPERFORMANCE_RUN=1`, `-DFLAGS_STR="<flags>"`, `-lrt` | target mode: `0x0 0x0 0x66 400000 7 1 2000` (performance seeds, 400000 iterations, 2000-byte data); smoke mode: 20000 iterations (see *CoreMark and its run rules*) | target mode: CoreMark's own verdict "Correct operation validated." and no error of any kind (which includes its at-least-10-s rule), `CoreMark Size : 666`, `crcfinal` equals the recorded value; plus an untimed validation build (`-DVALIDATION_RUN=1`, seeds `0x3415 0x3415 0x66`, same iterations) held to the same checks. Smoke mode: per-algorithm CRCs validated (no `[0]ERROR!` CRC line, no "Cannot validate"); the too-short-run error is accepted |
 | `embench-md5sum` | Embench-IoT `09c2ed8c`, `src/md5sum/md5.c` | MIT | + `bench/embench/harness.c` (ours), `-DGLOBAL_SCALE_FACTOR=3000` | (none) | the workload's own `verify_benchmark` |
@@ -84,6 +129,8 @@ for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine.
 | `sqlite-speedtest1` | SQLite 3.55.0 amalgamation + `test/speedtest1.c` from `sqlite-src-3550000` | blessing (public domain) | `sqlite3.c` and `speedtest1.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`, `-lm` | `--verify --memdb --size 25` (default test set `mix1`, in-memory database) | `Verification Hash:` line equals the recorded value |
 | `lua-tables` | Lua 5.4.9 interpreter (`src/*.c` except `luac.c`) running `bench/lua/tables.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | `-DLUA_COMPAT_5_3 -DLUA_USE_LINUX`, `-Wl,-E -ldl -lm` (upstream's `linux` target) | `bench/lua/tables.lua 4` | sha256 of stdout |
 | `lua-objects` | same interpreter, `bench/lua/objects.lua` (ours) | Lua: MIT; script: Apache-2.0 (ours) | same | `bench/lua/objects.lua 2` | sha256 of stdout (the script also asserts its VM result against a direct computation) |
+| `fib` | `scripts/tracker/classics/fib.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DFIB_MAX=38` | (none) | sha256 of stdout; and stdout begins `0 1 1 2 3 5` and ends `24157817 39088169` (fib(37), fib(38)), one number per line |
+| `hanoi` | `scripts/tracker/classics/hanoi.c` (ours; not in the targets) | Apache-2.0 (ours) | `-DDISCS=27` | (none) | sha256 of stdout; and stdout is one line, `134217727` (2^27 - 1 moves) and the moves' checksum |
 
 Notes on the selection:
 
@@ -114,15 +161,30 @@ Notes on the selection:
   result, which is the correctness check.
 - **Lua:** the scripts are this repository's own (Apache-2.0). Their output does
   not depend on `pairs` order or addresses.
+- **Classics** (`fib`, `hanoi`; suite `Classics`): two of the software
+  tracker's small programs (docs/TRACKER.md), and the only workloads
+  `lean-cc` compiles today. Recursive integer arithmetic, with a little output (`putchar`):
+  they say nothing about the suite's mix, so they are **not in the
+  targets' suite** (`targets=False` in `bench/run.py`): `compare.py`
+  reports their ratios but leaves them out of the geometric means, the
+  worst ratio and the exclusions that the targets count. Their sizes
+  (`FIB_MAX`, `DISCS`) are also what the tracker builds, since the
+  tracker takes their build from `bench/run.py`. They belong to no
+  `tests/MANIFEST` record (`record` is `repo`), so nothing is fetched or
+  verified for them; their two sources are fingerprinted in
+  `protocol.inputs`, like the other repository inputs.
 
 ### Expected values
 
 `bench/expected.tsv` holds the value each timed run's output must
 reproduce: a sha256 of stdout, or the string a check regex extracts. The
-values were recorded with `gcc -O0` (`run.sh --update-expected`), and the
-`gcc -O1` run reproduces each of them; `coremark@target` (the target-mode
-CoreMark run, whose `crcfinal` depends on the iteration count) was recorded
-with `gcc -O1` and reproduced by `gcc -O0`. Independently of GCC, the Benchmarks
+values were recorded with GCC 11.5 at `-O0` (`run.sh --update-expected`),
+before protocol 5, and its `-O1` run reproduced each of them;
+`coremark@target` (the target-mode CoreMark run, whose `crcfinal` depends
+on the iteration count) was recorded with GCC 11.5 at `-O1` and
+reproduced at `-O0`. Every protocol-5 baseline run (GCC 14 and Clang 20,
+`-O0` to `-O3`, all in target mode) reproduces every one of them that
+target mode checks (`coremark@target`, not smoke mode's `coremark`). Independently of GCC, the Benchmarks
 Game programs are also checked at small sizes against upstream's reference
 outputs, CoreMark validates its own CRCs for known seeds, Embench workloads
 check their own results, and speedtest1 and the Lua scripts are checked for
@@ -134,7 +196,8 @@ workload, and a failed workload cannot drop out of a comparison silently
 
 1. `bench/fetch.sh` (needs the network once; afterwards
    `bench/fetch.sh --verify-only` checks the cache without the network).
-2. `bench/run.sh --cc gcc -O1 --out <file>` for the baseline, and
+2. `bench/run.sh --cc gcc14-gcc -O1 --out <file>` for the baseline
+   (`--cc clang-20 --no-default-config -O1` for the clang one), and
    `bench/run.sh --cc <compiler> -O1 --out <file>` for the compiler under
    test. Options: `--mode target|smoke` (default `target`, the protocol;
    `smoke` only shortens CoreMark, for checking the harness), `--reps N`
@@ -199,14 +262,22 @@ mismatch in a record the run does not use is not.
 
 For each workload, `ratio = median(new) / median(base)`; above 1 means the
 compiler under test is slower. The suite summary is the geometric mean
-`exp(mean(ln ratio))` over the workloads whose output was checked in both
-files. Every workload counts once: the suite is not weighted by suite or
+`exp(mean(ln ratio))` over the workloads of the targets' suite (all but
+the classics) whose output was checked in both files. Every workload of the targets' suite counts once: the suite is not weighted by suite or
 by runtime. A workload that failed to build, run or check in either file
-is listed as excluded, and with `--targets` any exclusion is a failure.
+is listed as excluded, and with `--targets` any exclusion from the
+targets' suite is a failure (a classic's is listed, and fails nothing).
 
 ## Targets
 
-From PLAN.md, *Testing* item 9. The base is `gcc -O1`.
+From PLAN.md, *Testing* item 9. The base is `gcc -O1`. The targets are
+over the PLAN's suite: CoreMark, Embench-IoT, the Benchmarks Game,
+SQLite and Lua. The classics (`fib`, `hanoi`) are not in it; their
+ratios are reported beside it, and a classic recorded as failed in one
+file is listed (`excluded_reported`) without failing "no excluded
+workloads". A classic missing from a file altogether (neither measured
+nor recorded as failed) still means no verdict, like any missing
+workload (below).
 
 - **Runtime:** geometric mean of the ratios **at most 1.15**, and **no
   single workload above 2.0**. Per-workload ratios are always reported.
@@ -222,15 +293,17 @@ time, no exclusions) fails; the code-size target is reported only.
 **A verdict needs protocol-grade inputs.** `--targets` gives PASS or FAIL
 only when both results files were measured under this protocol:
 
-- protocol version 3, `--mode target`, 5 timed runs after 1 warm-up, and
+- protocol version 5, `--mode target`, 5 timed runs after 1 warm-up, and
   the pinned compile-time experiment (`sqlite3.c`, 3 times);
-- every workload of the suite accounted for (measured, or recorded as a
-  failure, which then fails the "no excluded workloads" target), no
+- every workload of the table, the classics too, accounted for
+  (measured, or recorded as a failure, which then fails the "no excluded
+  workloads" target unless it is a classic), no
   unknown workload, and every measured workload run with the canonical
   target-mode arguments and build (for CoreMark, 400000 iterations);
 - the same input fingerprints as the checkout running `compare.py`: the
   sha256 of `tests/MANIFEST` (which pins every fetched file) and of each
-  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`),
+  repository-owned workload input (`bench/embench/*`, `bench/lua/*.lua`,
+  `scripts/tracker/classics/fib.c` and `hanoi.c`),
   recorded by `run.py` as `protocol.inputs`;
 - the compiler command (`--cc`) a single program, with every flag in the
   checked flag list; BASE the pinned GCC with exactly `-O1` and no link
@@ -253,7 +326,9 @@ between any two files are always available.
 
 PLAN.md says the thresholds were calibrated in December 2026 against a
 parity reference that measured 1.14x `gcc -O1` (worst 1.90x, range
-0.90-1.90x) on a different 29-workload suite, and asks for the ratio to be
+0.90-1.90x) on a different 29-workload suite (a GCC whose build PLAN.md
+does not name, measured before protocol 5: not the GCC 14 baseline
+here), and asks for the ratio to be
 rechecked on this suite. That reference is another verified C compiler.
 The PLAN's provenance rules forbid running another verified C compiler or
 inspecting its output, so **we cannot re-measure the reference on this
@@ -367,17 +442,21 @@ compiled).
 
 ## Code size and compile time on the test corpus
 
-The workloads above are outside the slices `lean-cc` compiles today, so
+The workloads above, apart from the classics, are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
-[--corpus DIR] [--out FILE]` (build the compiler first with `lake build
-lean-cc`; the script measures whatever binary is there) compiles every C
+[--corpus DIR] [--level L] [--out FILE]` (build the compiler first with `lake build
+lean-cc`; the script measures whatever binary is there; `--level`, from
+milestone 8's PR 1a, is the level every compile is given, `O0` by
+default, named in the `TOTAL` row's status column as the level
+requested: a `--cc` wrapper must compile at the level it is given,
+adding or overriding no `-O` option, which the script does not check) compiles every C
 source under `tests/` (except `tests/out`, `tests/intake/reject` and the
 build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
 (`gen_slice.py`, default features, and `+loops,+switch,+goto`) with
 `lean-cc -c`, three times each (no `-std` flag, so the driver's
-default dialect, GNU17 (as is the pinned GCC 11's; GCC 15 and later
+default dialect, GNU17 (as is the pinned machine's GCC 11's and 14's; GCC 15 and later
 default to GNU23), not strict C17: trigraphs, for one,
 stay off, so `tests/regalloc/c17/trigraph.c` is rejected here and
 accepted with `-std=c17`), and writes one row per file: its status,
@@ -533,6 +612,7 @@ one directory on the shared development host:
 | Dominance-order colouring (SSA.md 10, PR 7b; its `lean-cc` at `931cc717`) | `474f5313` | 4 091 951 → 4 090 549 (−1 402, −0.03 %; of the 178 files with code, 87 smaller, 1 larger (+4 bytes), 90 unchanged, and 7 with no `.text` in either run; `tests/` 167 278 → 167 194, generated 3 924 673 → 3 923 355) | 6.11 s → 6.27 s (+2.7 %, within the host's noise; load average about 85) | none (185 ok, 25 rejected in both) |
 | `construct_ssa`, proofs only (SSA.md 10, PR 7c; its `lean-cc` at `f84e469f`) | `2e8c5696` | 4 091 951 → 4 091 951 (unchanged: every file's `.text` identical; measured on a base before PR 7b, and since the change is proofs only, PR 7b's figures above carry over) | 6.23 s → 6.05 s (−2.8 %, within the host's noise; load average about 60) | none (185 ok, 25 rejected in both) |
 | The first optional rules (SSA.md 10, PR 6c; its `lean-cc` at `add90634`) | `786efb64` | 4 090 549 → 3 926 842 (−163 707, −4.00 %; of the 178 files with code, 124 smaller, none larger, 54 unchanged, and 7 with no `.text` in either run; `tests/` 167 194 → 162 606, generated 3 923 355 → 3 764 236) | 6.04 s → 6.28 s (+3.9 %; load average about 85, so not separable from the host's noise; the 90 optional rules are tried at each node eligible for optional matching: straight-line instructions and tiled expressions other than temporaries, `?c` constants and direct addresses, not call or terminator roots; SSA.md 6.3, *As implemented (PR 6c)*) | none (185 ok, 25 rejected in both) |
+| `Rules.opt` off at `-O0` (OPT.md F3, milestone 8 PR 1a; its `lean-cc` at `dce4b4aa9`; `--level O0`) | `8a10ad341` (the merge base of `dce4b4aa9`) | 3 926 842 → 4 090 549 (+163 707, +4.17 %; of the 178 files with code, 124 larger, none smaller, 54 unchanged, and 7 with no `.text` in either run; `tests/` 162 606 → 167 194, generated 3 764 236 → 3 923 355: the first optional rules' row, reversed) | 6.18 s → 6.07 s (−1.9 %, within the host's noise; load average about 45 to 70); whole invocations' `wall_ns` 63.19 s → 64.59 s (+2.2 %; by set, `tests/` 25.19 s → 26.00 s, +3.2 %, generated 38.01 s → 38.59 s, +1.5 %); peak RSS (`/usr/bin/time %M`), each of the 185 files compiled once by each: the maximum 103.0 → 101.3 MB over `tests/` and 105.3 → 105.3 MB over the generated programs, per file within −3.4 % to +6.2 % | none (185 ok, 25 rejected in both) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no
@@ -608,10 +688,10 @@ validation seeds (`0x3415,0x3415,0x66`), with a 2000-byte buffer. There are
 two modes:
 
 - **Target mode** (`--mode target`, the default, and the only mode
-  `compare.py --targets` accepts): 400000 iterations, about 14.2 s at
-  `gcc -O1` on the pinned machine (about 28000 iterations/s), so a
-  compiler up to about 1.4x faster than `gcc -O1` on CoreMark still meets
-  the 10 s minimum. Both the timed performance runs and the untimed
+  `compare.py --targets` accepts): 400000 iterations, about 13.9 s at
+  `gcc -O1` on the pinned machine (about 28700 iterations/s), so a
+  compiler up to about 1.39x faster than `gcc -O1`'s median on CoreMark
+  should still meet the 10 s minimum (an estimate: every run must) (the fastest baseline, `gcc -O2`, takes 12.3 s). Both the timed performance runs and the untimed
   validation run (same iteration count) must print CoreMark's
   "Correct operation validated." with no `ERROR!` and no "Errors
   detected"; CoreMark itself counts a run shorter than 10 s as an error, so
@@ -651,14 +731,14 @@ else (ledger decision 14), with a GitHub Actions self-hosted runner
   inbound rules, no public address); it reaches GitHub through a NAT
   gateway, and is administered only through Systems Manager.
 
-The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline in target
+The `pinned` job runs `bench/fetch.sh`, the `gcc -O1` baseline (`gcc14-gcc`) in target
 mode pinned to CPU 8, and the `-Os` sizes, and uploads the result files as
 an artifact. A result that breaks the *Quiet host* rule gets no verdict
 from `compare.py --targets`; the job still records it.
 
 The hosted nightly job (`.github/workflows/nightly.yml`) runs a smoke
 check only: `bench/fetch.sh`, then `bench/run.sh --cc gcc -O1 --mode smoke
---cpu -1` (no pinning: hosted runners have fewer than 9 CPUs). It caches
+--cpu -1` with the container's plain `gcc`, GCC 11 (no pinning: hosted runners have fewer than 9 CPUs). It caches
 the downloads with `actions/cache`, keyed on `tests/MANIFEST` and
 `bench/fetch.sh`; `fetch.sh` verifies every checksum and every unpacked
 tree on a cache hit just as after a download.
@@ -666,25 +746,78 @@ tree on a cache hit just as after a download.
 ## Sample results
 
 `bench/results/` holds results files from the pinned machine (our own
-measurements, not third-party material), taken on 2026-12-14 under
-protocol version 3 from commit `88d7b23`:
+measurements, not third-party material), taken on 2026-12-19 between
+07:45 and 08:57 AEDT under protocol version 5, from commit `a961f855e`
+(the workload table and the repository's workload sources are protocol
+4's; the recorded `tests/MANIFEST` fingerprint is that commit's whole
+manifest, which records other than the benchmark inputs have changed
+since protocol 4's measurement). They are one matched set: one protocol
+version, the same input fingerprints and the same machine
+(`tests/bench-smoke.sh` checks it; a later edit of `tests/MANIFEST`
+leaves the set matched but makes `compare.py --targets` report stale
+fingerprints, as under *Targets*). `lean-cc` is protocol 4's binary,
+built on the pinned machine from commit `946415805`, run as
+`--cc lean-cc`, from `PATH`, and re-measured so that its results are of
+this protocol version too. Every run started with every load average at
+most 0.90 and ended with every one at most 1.10:
 
-- `gcc-O1.json`: the baseline, full run in target mode (load averages
-  at most 0.15 at the start and 0.94 at the end). `compare.py --targets` of the
-  baseline against itself gives a verdict, so it is protocol-grade.
-- `gcc-O0.json`: `gcc -O0`, full run (at most 0.28 at the start, 1.0 at the end).
-- `gcc-Os-size.json`: `gcc -Os`, sizes only (`--size-only`).
-- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`: `compare.py` output.
+- `gcc-O1.json`: the baseline (`gcc14-gcc -O1`), full run in target
+  mode. `compare.py --targets` of the baseline against itself gives a
+  verdict in a checkout of the measurement commit, so it is
+  protocol-grade; in a checkout whose `tests/MANIFEST` differs (any later
+  edit, also of a record that is not a benchmark input) it gives none
+  (stale fingerprints) until the baseline is re-measured.
+- `gcc-O0.json`, `gcc-O2.json`, `gcc-O3.json`: full runs, the tracker's
+  other baseline levels.
+- `gcc-Os-size.json`: `gcc14-gcc -Os`, sizes only (`--size-only`).
+- `clang-O0.json` to `clang-O3.json`: `clang-20 --no-default-config` at
+  each level, full runs, the tracker's clang baselines.
+- `lean-cc-O1.json`: `lean-cc -O1`, full run. It refuses every workload
+  of the targets' suite and the compile-time experiment (recorded as
+  failures), and builds, runs and checks the two classics.
+- `gcc-O0-vs-O1.txt`, `gcc-Os-vs-O1-size.txt`,
+  `lean-cc-O1-vs-gcc-O1.txt`: `compare.py` output (the last with
+  `--targets`, which fails, as it must while `lean-cc` refuses the
+  suite).
+
+A file with a noisy workload was re-measured, and the latest run is the
+one committed: `gcc-O1` and `gcc-O3` once (no noisy workload in either
+now), `clang-O1` once and `clang-O2` and `clang-O3` twice. Clang's
+`hanoi` is noisy in all eight of its runs at `-O1` to `-O3` (spread 16 %
+to 46 %; its samples range from 0.21 to 0.35 s), so the
+committed `clang-O1` to `-O3` files keep it, and `compare.py` marks it
+noisy; `clang-O3` also has `lua-objects` at 5.2 %. Clang is not a base
+of the targets, so none of this affects a verdict. Every other file has
+no noisy workload.
+
+`lean-cc -O1` on the classics (`fib` 1.94 s, `hanoi` 2.05 s) against
+the baselines:
+
+| | gcc -O0 | gcc -O1 | gcc -O2 | gcc -O3 | clang -O0 | clang -O1 | clang -O2 | clang -O3 |
+|---|---|---|---|---|---|---|---|---|
+| `fib` | 3.74x | 4.21x | 13.69x | 14.26x | 3.68x | 7.17x | 7.17x | 7.17x |
+| `hanoi` | 3.31x | 4.98x | 10.95x | 10.77x | 3.90x | 7.64x | 8.83x | 7.49x |
+
+Against `gcc -O1`, total loadable size 1.26x and 1.30x, object `.text`
+4.70x and 3.93x.
 
 Sanity check, `gcc -O0` against `gcc -O1`: every output check passes under
-both; the runtime geometric mean is **1.79x** (13 workloads, worst
-`embench-depthconv` 3.38x, CoreMark 3.08x in target mode); total loadable
-size 1.16x, object `.text` 1.53x; and `-O0` compiles `sqlite3.c` in 0.38x
-the time (2.94 s against 7.74 s). `embench-tarfind` is faster at `-O0`
-(0.73x); this is GCC's behaviour on this program, reproduced across runs.
-`embench-tarfind` is marked noisy in the `-O0` run (spread 7%).
-`gcc -Os` against `gcc -O1`: total loadable size 0.93x, object `.text`
-0.76x.
+both; the runtime geomean over the targets' suite is **1.81x** (13
+workloads, worst `embench-depthconv` 3.57x, CoreMark 3.11x in target
+mode); total loadable size 1.15x, object `.text` 1.47x; and `-O0`
+compiles `sqlite3.c` in 0.35x the time (3.22 s against 9.18 s).
+`embench-tarfind` is faster at `-O0` (0.80x), as it was with GCC 11.
+Against `gcc -O1`: `gcc -O2` and `-O3` 0.80x and 0.78x;
+`clang -O0` to `-O3` 1.94x, 0.84x, 0.79x and 0.77x; Clang compiles
+`sqlite3.c` at `-O1` in 1.39x `gcc -O1`'s time. `gcc -Os` against
+`gcc -O1`: total loadable size 0.91x, object `.text` 0.72x.
+
+Against protocol 4's GCC 11.5 baseline, `gcc -O1` (GCC 14) changes
+little at runtime: `fib` 0.460 s and `hanoi` 0.411 s, as before; it
+compiles `sqlite3.c` in 9.18 s, against GCC 11.5's 7.76 s. The two also
+differ in their default target (`-march=x86-64` against `x86-64-v2`,
+above), so this comparison cannot separate the effect of the compiler
+version from that of the default target.
 
 ## TODO
 

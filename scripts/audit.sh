@@ -6,7 +6,9 @@
 #     (scripts/Audit.lean): no axioms declared, transitive axioms only the
 #     standard three, no extern or implemented_by;
 # that the specification imports nothing from the compiler
-# (scripts/spec-imports.sh); that the executable lean-cc imports no
+# (scripts/spec-imports.sh); that the proof tools VerifiedCCLogic import
+# only the specification and nothing trusted imports them
+# (scripts/logic-imports.sh); that the executable lean-cc imports no
 # test module and not the umbrella VerifiedCC (scripts/exe-imports.sh);
 # and that Driver/Pins.lean names the toolchain and the manifest's
 # revisions (scripts/check-pins.sh).
@@ -19,18 +21,30 @@ python3 -I scripts/audit_source.py "${files[@]}" || status=1
 # Module names of every tracked library module (not the audit scripts,
 # nor the scripts tests/driver/*.sh run with `lean --run`, which are not
 # modules of any library; the textual check above covers both).
-mods=()
+# The roots of the other executables (lakefile.toml's lean_exe entries
+# besides lean-cc's Driver.Main) each define their own top-level `main`,
+# which one environment cannot hold twice, so each is audited in an
+# environment of its own.
+mapfile -t exes < <(awk '/^\[\[/ { e = ($0 == "[[lean_exe]]") } e && $1 == "root" { gsub(/"/, "", $3); print $3 }' lakefile.toml) \
+  || { echo "audit: cannot read the executables of lakefile.toml" >&2; exit 2; }
+mods=(); solo=()
 for f in "${files[@]}"; do
   case "$f" in
-    scripts/* | tests/driver/*) ;;
-    tests/lean/*) m=${f#tests/lean/}; m=${m%.lean}; mods+=("${m//\//.}") ;;
-    *) m=${f%.lean}; mods+=("${m//\//.}") ;;
+    scripts/* | tests/driver/*) continue ;;
+    tests/lean/*) m=${f#tests/lean/}; m=${m%.lean}; m=${m//\//.} ;;
+    *) m=${f%.lean}; m=${m//\//.} ;;
   esac
+  own=0
+  for x in "${exes[@]}"; do [ "$x" = "$m" ] && [ "$m" != Driver.Main ] && own=1; done
+  if [ $own = 1 ]; then solo+=("$m"); else mods+=("$m"); fi
 done
-LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
+LAKE_RESTORE_ARTIFACTS=true lake build "${mods[@]}" "${solo[@]}" >/dev/null 2>&1 || { echo "audit: not every module builds" >&2; exit 2; }
 lake env lean --run scripts/Audit.lean "${mods[@]}" || status=1
+for m in "${solo[@]}"; do lake env lean --run scripts/Audit.lean "$m" || status=1; done
 # The specification imports nothing from the compiler (with its self-test).
 scripts/spec-imports.sh || status=1
+# The proof tools are imported by nothing trusted (with its self-test).
+scripts/logic-imports.sh || status=1
 # lean-cc links no test module (with its self-test).
 scripts/exe-imports.sh || status=1
 # The pins the AST records carry are the manifest's (Driver/Pins.lean).

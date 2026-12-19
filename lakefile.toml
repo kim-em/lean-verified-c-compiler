@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 
 [[require]]
 name = "Kraken"
@@ -10,7 +10,7 @@ rev = "35c1bf141c01885dcd01135abf90a5be1a7cf003"
 [[require]]
 name = "LeanCFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "f8a2f9da59645a60adec0c9c91d6e47255290dbb"
+rev = "92db491270f571a8bc5233977e9f75b820f65cca"
 
 # The floating-point model: the C view (C11 Annex F) of binary32 and
 # binary64 that the C semantics uses (docs/C-SEMANTICS.md, *Floating
@@ -36,6 +36,13 @@ relaxedAutoImplicit = false
 [[lean_lib]]
 name = "VerifiedCCSpec"
 
+# Proof tools for C units, not trusted: the symbolic executor `c_exec`
+# and function specifications (milestone 14, #241). It imports
+# the specification only, and nothing trusted imports it
+# (`scripts/logic-imports.sh`).
+[[lean_lib]]
+name = "VerifiedCCLogic"
+
 [[lean_lib]]
 name = "VerifiedCC"
 
@@ -51,8 +58,16 @@ root = "Driver.Main"
 [[lean_lib]]
 name = "Driver"
 
+# The frozen-AST inputs (a pinned elaboration's program and record) for
+# tests/driver/frozen-ast.sh: a test tool, standing in for `include_c`.
+# Not a default target: tests/run.sh builds it for the driver area.
+[[lean_exe]]
+name = "vcc-frozen-fixture"
+srcDir = "tests/lean"
+root = "FrozenFixture"
+
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests"]
+roots = ["DriverTests", "FrozenTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "HandoffTests", "LogicTests"]

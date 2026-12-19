@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsVolatile
+import VerifiedCC.IR.Instr.LoadV
 
 /-!
 # Semantics tests of multi-event steps and volatile read-modify-write
@@ -167,7 +168,7 @@ theorem vol_add_events :
     ∃ m', VolRMW T P (vadd 3) (mem 8 seven) [rdEv, .vol true 20 (.mk 32 10)] (.val (.int 10) [rd, wr]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 10, .int 0, .int 0, .int 0] := by
   refine ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl (compoundNC_of noConflict_rd)
-    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+    (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
   intro blk' h
@@ -183,6 +184,8 @@ theorem vol_add_only (evs : List Event) (r' : RExpr) (m' : Mem) (h : VolRMW T P 
   cases h with
   | compound _ hacc _ hl _ ha hc₁ hk ha' hc₂ _ _ hb =>
     cases hacc
+    cases hl with
+    | other _ hl =>
     cases hl with
     | mk hres hbk hd =>
       cases hres
@@ -261,7 +264,7 @@ def vinc (pre inc : Bool) : RExpr := .op (incN pre inc) intTy [.loc (.blk 0 4) [
 theorem vol_postinc_events :
     ∃ m', VolRMW T P (vinc false true) (mem 8 seven) [rdEv, .vol true 20 (.mk 32 8)] (.val (.int 7) [rd, wr]) m' :=
   ⟨_, .incDec (pre := false) (inc := true) (r := 8) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) (kl := .int) (kc := .int) rfl rfl rfl rfl
-    rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl) rfl
+    rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl) rfl
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
 
 /-- **`--v` reads 7 and writes 6, and its value is the new value**
@@ -269,7 +272,7 @@ theorem vol_postinc_events :
 theorem vol_predec_events :
     ∃ m', VolRMW T P (vinc true false) (mem 8 seven) [rdEv, .vol true 20 (.mk 32 6)] (.val (.int 6) [rd, wr]) m' :=
   ⟨_, .incDec (pre := true) (inc := false) (r := 6) (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) (kl := .int) (kc := .int) rfl rfl rfl rfl
-    rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl) rfl
+    rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl) rfl
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
 
 /-! ### `p++` and `p += 1` for `int *volatile p` pointing to `x`
@@ -333,7 +336,7 @@ theorem vol_add_after_call_ok :
   ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
     ⟨by rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all,
       by unfold Conflict Touch.Same; decide⟩
-    (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+    (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by unfold WriteClash Touch.Same; decide) (.int rfl)⟩
 
@@ -361,6 +364,8 @@ theorem vol_add_comma_ub (evs : List Event) (r' : RExpr) (m' : Mem) :
   cases h with
   | compound _ hacc hnc hl =>
     cases hacc
+    cases hl with
+    | other _ hl =>
     cases hl with
     | mk hres _ _ =>
       cases hres
@@ -390,6 +395,8 @@ theorem vol_add_overflow_no_step : ¬ ∃ evs r' m', VolRMW T P (vadd intMax) (m
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
     cases hacc
     cases hl with
+    | other _ hl =>
+    cases hl with
     | mk hres hbk hd =>
       cases hres
       simp only [mem, ↓reduceIte, Option.some.injEq] at hbk
@@ -411,8 +418,8 @@ event before its undefined behaviour:** `v += INT_MAX` steps to
 theorem vol_add_overflow_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr (vadd intMax) .discard k a [] (mem 8 seven)) none (.emit [rdEv] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
-    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl
-    (.inl ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.reveal .refl)
+    (.inl ⟨_, .mk rfl rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
       exact vol_add_overflow_no_step)
 
 /-- **The read is in the trace before the undefined behaviour:** the
@@ -434,12 +441,14 @@ theorem vol_add_overflow_has_read (E : EnvSpec) (log : List Event) (a : Act) (k 
     evs.length = 1 := by
   cases h with
   | volRMWUB _ hp hr hm he =>
-    cases revealMore_fixed mem_addrs hm
     cases hp with
     | here =>
-      rcases he with ⟨_, _, rfl⟩ | ⟨hn, -⟩
-      · rfl
-      · exact absurd ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)⟩ hn
+      rcases hm with hm | ⟨-, hc, -⟩
+      · cases revealMore_fixed mem_addrs hm
+        rcases he with ⟨_, _, rfl⟩ | ⟨hn, -⟩
+        · rfl
+        · exact absurd ⟨_, .mk rfl rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)⟩ hn
+      · obtain ⟨_, _, _, _, ht, ha, -⟩ := hc; cases ht; cases ha
     | @kid _ _ _ i _ _ _ _ hk hp =>
       exfalso
       match i, hk with
@@ -523,7 +532,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
       rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
       all_goals first | exact absurd hv (by decide) | simp_all [compoundLhs, RExpr.done]
     | enumFlt => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-    | placed _ hin _ =>
+    | placed _ hin _ | picked _ _ _ hin _ =>
       rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
       · exact absurd hin.2.1 (by decide)
       · simp [RedInSlice] at hin
@@ -556,6 +565,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | volUB hp hvr =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [VolRedex, vadd, addN] at hvr
   | callUB hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+  | callPreUB hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | stmtExprS _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | stmtExprUB _ hp => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | volRMW _ hp hv =>
@@ -611,16 +621,18 @@ event:** `v += 1` at a misaligned address (offset 1) steps to
 `.emit [] .wrong`. -/
 theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr (vadd 1 (.blk 0 1)) .discard k a [] (mem)) none (.emit [] .wrong) := by
-  have hno : ∀ {c al b off m₁ x}, accessOf T vintTy = some (c, al) → ¬ (mem).Load c al (.blk 0 1) b off m₁ x := by
+  have hno : ∀ {c al b off m₁ x}, accessOf T vintTy = some (c, al) → ¬ (mem).LoadV c al (.blk 0 1) b off m₁ x := by
     intro c al b off m₁ x hacc hl
     have : accessOf T vintTy = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
+    cases hl with
+    | other _ hl =>
     cases hl with
     | mk hres =>
       cases hres with
       | blk _ _ _ _ hal => exact absurd (hal _ placement16) (by decide)
   refine .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
-    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl (.inr ⟨?_, rfl⟩) ?_
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.reveal .refl) (.inr ⟨?_, rfl⟩) ?_
   · rintro ⟨ev, hr⟩
     cases hr with
     | mk ht hacc hl =>
@@ -638,8 +650,8 @@ theorem vol_add_indet_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr (.op addN intTy [.loc (.blk 0 4) [], .val .undef []]) .discard k a [] (mem 8 seven)) none
       (.emit [rdEv] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
-    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ .refl
-    (.inl ⟨_, .mk rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.reveal .refl)
+    (.inl ⟨_, .mk rfl rfl (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl), rfl⟩) (by
       rintro ⟨evs, r', m', h⟩; cases h)
 
 /-! ### `v += w` for two volatile objects: `w` is read first
@@ -672,7 +684,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
       [wEv, rdEv, .vol true 20 (.mk 32 7)]
       (.expr (.val (.int 7) [rdW, rd, wr]) .discard k a [] m', log ++ [wEv, rdEv, .vol true 20 (.mk 32 7)]) := by
   have hw : VolStep L wload (mem 8 seven) wEv (.val (.int 0) [rdW]) (mem 8 seven) :=
-    .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl (.mk resolve0 rfl decode0) (by simp [WriteClash])
+    .load (c := .int 4 true) (al := 4) (b := 0) (off := 0) (base := 16) rfl rfl (.ofLoad (.mk resolve0 rfl decode0) (by simp)) (by simp [WriteClash])
       (reveal16 (off := 0)) (.int rfl)
   have h₁ : (openLTS L E).step (.expr vaddW .discard k a [] (mem 8 seven), log) (some wEv)
       (.expr (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) .discard k a [] (mem 8 seven),
@@ -681,7 +693,7 @@ theorem vol_add_volatile_rhs_trace (E : EnvSpec) (log : List Event) (a : Act) (k
   have hv : ∃ m', VolRMW T (L.prog a.unit) (.op addN intTy [.loc (.blk 0 4) [], .val (.int 0) [rdW]]) (mem 8 seven)
       [rdEv, .vol true 20 (.mk 32 7)] (.val (.int 7) [rdW, rd, wr]) m' :=
     ⟨_, .compound (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl
-      (compoundNC_of (noConflict_reads _ (by decide))) (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (reveal16 (off := 4)) (.int rfl)
+      (compoundNC_of (noConflict_reads _ (by decide))) (.ofLoad (.mk (resolve4 (Nat.le_refl _)) rfl decode7) (by simp)) (reveal16 (off := 4)) (.int rfl)
       (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
       (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (noClash_reads _ (by decide) _) (.int rfl)⟩
   obtain ⟨m', hv⟩ := hv
@@ -754,6 +766,8 @@ theorem vol_rmw_read_conflict_no_write (E : EnvSpec) (log : List Event) (a : Act
           | incDec _ hacc _ _ _ hl =>
             cases hacc
             cases hl with
+            | other _ hl =>
+            cases hl with
             | mk hres =>
               cases hres
               exact hnc (confE_read_conflicts _)
@@ -806,6 +820,8 @@ theorem vol_rmw_conflict_at_position (E : EnvSpec) (log : List Event) (a : Act) 
           cases hv with
           | incDec _ hacc _ _ _ hl =>
             cases hacc
+            cases hl with
+            | other _ hl =>
             cases hl with
             | mk hres =>
               cases hres
@@ -949,8 +965,8 @@ theorem vol_rmw_lvalue_once (E : EnvSpec) (log : List Event) (a : Act) (k : Cont
       (.of_plug (by rfl) (.kid (i := 0) rfl .here)) .deref,
     .volRMW (onceE_no_conflict _ (fun _ _ _ _ _ h => nomatch h)) .here
       (.compound (c := .int 4 true) (al := 4) (b := 1) (off := 0) (base := 32) rfl rfl (compoundNC_of (noConflict_nil_right _))
-        (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl
-          (.int (exposeInts _ [0, 0, 0, 0]) rfl))
+        (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl
+          (.int (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp))
         (.known rfl rfl rfl) (.int rfl)
         (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
         (.mk (.blk rfl rfl rfl (by decide) (fun _ hc => by simp only [Mem.locOf, placed (b := 1) (a := 32) rfl rfl hc.1])) rfl rfl rfl)
@@ -994,7 +1010,7 @@ theorem vol_uchar_add_events :
         (.val (.int 44) [⟨false, 0, 4, 1, false, false, false, .plain⟩, ⟨true, 0, 4, 1, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 44] := by
   refine ⟨_, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 4) (base := 16) rfl rfl
-    (compoundNC_of (noConflict_reads _ (by decide))) (.mk resolveC rfl decode100) (reveal16 (off := 4)) (.int rfl)
+    (compoundNC_of (noConflict_reads _ (by decide))) (.ofLoad (.mk resolveC rfl decode100) (by simp)) (reveal16 (off := 4)) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk resolveC rfl rfl rfl) (noClash_nil _) (.int rfl), ?_⟩
   intro blk' h
@@ -1026,8 +1042,8 @@ theorem bmem_resolve (m : Mem) (hb : m.blocks 0 = some bBlk0) : m.Resolve (.blk 
 `c` reads 0. -/
 theorem sadd_step : ∃ evs r' m', VolRMW T P sadd bmem evs r' m' :=
   ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl (compoundNC_of (noConflict_nil_right _))
-    (.mk (bmem_resolve _ rfl) rfl
-      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 256 (by decide) (by decide)) rfl)) .nil) rfl))
+    (.ofLoad (.mk (bmem_resolve _ rfl) rfl
+      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (bmem_reveal 256 (by decide) (by decide)) rfl)) .nil) rfl)) (by simp))
     (.known rfl rfl rfl) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
     (.mk (bmem_resolve _ rfl) rfl rfl rfl) (noClash_nil _) (.int rfl)⟩
@@ -1038,6 +1054,13 @@ theorem sadd_no_step_at25 : ¬ ∃ evs r' m', VolRMW T P sadd (bmemAt 25) evs r'
   cases h with
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
     cases hacc
+    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+    rotate_left
+    · cases hl₀ with
+      | mk hres _ _ =>
+        cases hres
+        simp only [bmemAt, bmem, Mem.update, ↓reduceIte, Option.some.injEq, show (0 : Nat) ≠ 1 from by decide] at hb
+        subst hb; simp [bBlk0] at hu
     cases hl with
     | mk hres hbk hd =>
       cases hres
@@ -1095,10 +1118,246 @@ at 25. -/
 theorem sadd_placed_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr sadd .discard k a [] bmem) none (.emit [.vol false 16 (.mk 8 25)] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
-    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.step (bmem_reveal 25 (by decide) (by decide)) .refl)
-    (.inl ⟨_, .mk rfl rfl (.mk (bmem_resolve _ rfl) rfl
-      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl)) (.known rfl rfl rfl) (.int rfl), rfl⟩)
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩ (.reveal (.step (bmem_reveal 25 (by decide) (by decide)) .refl))
+    (.inl ⟨_, .mk rfl rfl (.ofLoad (.mk (bmem_resolve _ rfl) rfl
+      (.int (.fragLive ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.known rfl rfl rfl) rfl)) .nil) rfl)) (by simp)) (.known rfl rfl rfl) (.int rfl), rfl⟩)
     sadd_no_step_at25
+
+/-! ### Undefined behaviour that depends on a pick: `c += INT_MAX` on a never-written `c`
+
+`volatile signed char c` (block 0 of `mem 8 undefs`, at 16), never
+written. `c += INT_MAX` reads `c`, which picks a byte
+(`Mem.LoadChar.pick`): with 1 the sum overflows (C17 6.5p5), so the
+read-modify-write is undefined after the read of 1 (`Step.volRMWUB`
+through `RevealPick.pick`), with no write. -/
+
+/-- `mem 8 undefs` once byte 0 is picked as `x`. -/
+def upick (x : BitVec 8) : Mem := (mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 0 [.int x])
+
+theorem upick_resolve (x : BitVec 8) : (upick x).Resolve (.blk 0 0) 1 1 0 0 :=
+  .blk (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+    (by simp [Mem.setBytes, blk, Chunk.size]) (fun _ _ => Nat.mod_one _)
+
+theorem upick_load : (upick 1).Load (.int 1 true) 1 (.blk 0 0) 0 0 (upick 1) (.int (intOfBytes true [1])) :=
+  .mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1]) (upick_resolve 1) (by simp [upick, Mem.update])
+    (show Mem.Decode _ (.int 1 true) [.int 1] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl)
+
+/-- With `c` picked as 1, `1 + INT_MAX` overflows: no step. -/
+theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T P sadd (upick 1) evs r' m' := by
+  rintro ⟨evs, r', m', h⟩
+  cases h with
+  | compound _ hacc _ hl _ _ hc₁ hk ha' =>
+    cases hacc
+    rcases Mem.loadV_cases hl with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+    rotate_left
+    · cases hl₀ with
+      | mk hres _ _ =>
+        cases hres
+        simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hb
+        subst hb; simp [Mem.setBytes] at hu
+    cases hl with
+    | mk hres hbk hd =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hbk
+      subst hbk
+      have hd' : Mem.Decode _ (.int 1 true) [.int 1] _ _ := hd
+      cases hd' with
+      | int _ hi =>
+        simp [Mem.intBytes, Mem.intByte] at hi
+        subst hi
+        obtain ⟨h₁, rfl⟩ := conv_to_int hc₁
+        cases h₁; cases hk
+        have hov : intArith .add true 32 (convInt T .int (intOfBytes true [1#8])) intMax = none := by decide
+        rw [hov] at ha'
+        cases ha'
+      | indet _ _ he hn => cases he <;> simp_all [Mem.intBytes, Mem.intByte]
+
+/-- **`c += INT_MAX` on a never-written `c` is undefined after the read of
+1** (the read is made, then the overflow, and nothing is written). -/
+theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 1)] .wrong) :=
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
+    ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩
+    (.pick (x := 1) .refl ⟨_, _, true, 1, rfl, rfl, .blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)⟩
+      (.mk rfl rfl rfl rfl))
+    (.inl ⟨_, .mk rfl rfl (.ofLoad upick_load (by simp)) (.known (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1])
+      (by simp [upick, Mem.update, Mem.commit]) rfl rfl) (.int rfl), rfl⟩)
+    sadd_no_step_pick1
+
+/-! ### Defined read-modify-writes of a never-written volatile character
+
+`volatile unsigned char c` (block 0 of `mem 8 undefs`, at 16), never
+written and not `register`-like (its address is taken, as a volatile
+object's is for its events). The read picks (`Mem.LoadV`, C1), so
+`c += 1` and `c++` take their steps from the picked byte. -/
+
+def ucharQT : QualType := .mk (.int .uchar) {} none
+
+/-- The read of `c` picks `x`. -/
+theorem undefs_pick (s : Bool) (x : BitVec 8) :
+    (mem 8 undefs).LoadV (.int 1 s) 1 (.blk 0 0) 0 0 (upick x) (.int (intOfBytes s [x])) :=
+  .char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+    (.indet (by simp) (by simp [Chunk.isByte, Chunk.size])
+      (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl)
+
+theorem upick_reveal (x : BitVec 8) : (upick x).Reveal 0 (upick x) 16 :=
+  .known (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+
+/-- `c += 1`. -/
+def uaddN : ExprNode := .compoundAssign .add (.signed 32) (lv vucharTy) (rv intTy) intTy .usualArith .assign false
+def uadd : RExpr := .op uaddN ucharQT [.loc (.blk 0 0) [], .val (.int 1) []]
+
+/-- **`c += 1` on a never-written volatile `c` reads the pick and writes
+the sum** (`VolRMW.compound`, whose read is `Mem.LoadV`): with 255
+picked, `255 + 1` is 256 in `int`, converted back to `unsigned char` as
+0 (C17 6.3.1.3p2, 6.5.16.2p3); the events are the read of 255 and the
+write of 0, and `c`'s byte is 0 after it. -/
+theorem uadd_pick_steps : ∃ fp m', VolRMW T P uadd (mem 8 undefs)
+    [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 0) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
+  refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (base := 16) (x := .int 255) (a := 255)
+    (s := true) (w := 32) (z := 256) (z' := .int 0) (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255)
+    (m₄ := upick 255) (m₅ := upick 255)
+    rfl rfl (compoundNC_of (noConflict_nil_right _)) (undefs_pick false 255) (upick_reveal 255) (.int rfl)
+    ?_ rfl (by decide) ?_
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl), ?_⟩
+  · exact .int (by simp) rfl rfl
+  · exact .int (by simp) rfl rfl
+  · simp [Mem.update, Mem.commit, Mem.setBytes, upick, mem, blk]; decide
+
+/-- `c++`. -/
+def uinc : RExpr := .op (.incDec false true (lv vucharTy) (.signed 32) intTy false) ucharQT [.loc (.blk 0 0) []]
+
+/-- **`c++` on a never-written volatile `c` reads the pick and writes
+its successor** (`VolRMW.incDec`, whose read is `Mem.LoadV`): with 255
+picked, the events are the read of 255 and the write of 0, the
+expression's value is 255 (postfix, C17 6.5.2.4p2), and `c`'s byte is 0
+after it (6.3.1.3p2). -/
+theorem uinc_pick_steps : ∃ fp m', VolRMW T P uinc (mem 8 undefs)
+    [.vol false 16 (.mk 8 255), .vol true 16 (.mk 8 0)] (.val (.int 255) fp) m' ∧
+    (m'.blocks 0).map (·.contents 0) = some (.int 0) := by
+  refine ⟨_, _, .incDec (pre := false) (inc := true) (kl := .uchar) (kc := .int) (c := .int 1 false) (al := 1)
+    (b := 0) (off := 0) (base := 16) (s := true) (w := 32) (x := 255) (r := 256)
+    (m₁ := upick 255) (m₂ := upick 255) (m₃ := upick 255) (m₄ := upick 255 |>.update 0 (Mem.setBytes (Mem.setBytes (blk 8 undefs) 0 [.int 255]) 0 [.int 0]))
+    rfl rfl rfl rfl rfl (undefs_pick false 255) (upick_reveal 255) (.int rfl) (by decide)
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 255]) (upick_resolve 255) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl), ?_⟩
+  simp [Mem.update, Mem.setBytes, upick, mem, blk]
+
+/-- `c /= 0`. -/
+def udivN : ExprNode := .compoundAssign .div (.signed 32) (lv vucharTy) (rv intTy) intTy .usualArith .assign false
+def udiv : RExpr := .op udivN ucharQT [.loc (.blk 0 0) [], .val (.int 0) []]
+
+/-- **The read of `c /= 0` is made before its undefined division**
+(`VolRMWRead`, whose read is `Mem.LoadV`): in the memory as it is, with
+`c` never written, the read picks and has its event, so the events
+`Step.volRMWUB` gives before `wrong` (`VolRMWReadEvs`) are that read's,
+never the empty prefix (C17 6.5.5p5; *Volatile read-modify-write*). -/
+theorem udiv_read_event (x : BitVec 8) :
+    VolRMWRead T udiv (mem 8 undefs) (.vol false 16 (.mk 8 (BitVec.ofInt 8 (intOfBytes false [x])))) :=
+  .mk (b := 0) (off := 0) (m₁ := upick x) (base := 16) rfl rfl (undefs_pick false x) (upick_reveal x) (.int rfl)
+
+theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs) [] := by
+  rintro (⟨_, _, h⟩ | ⟨hn, -⟩)
+  · cases h
+  · exact hn ⟨_, .mk (b := 0) (off := 0) (m₁ := upick 0) (base := 16) rfl rfl (undefs_pick false 0) (upick_reveal 0)
+      (.int rfl)⟩
+
+/-- `c += INT_MAX` steps from any memory whose read of `c` gives 0 and
+leaves `upick 0`: `0 + INT_MAX` fits `int`. -/
+theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (upick 0) (.int (intOfBytes true [0]))) :
+    ∃ evs r' m', VolRMW T P sadd m evs r' m' :=
+  ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
+    (compoundNC_of (noConflict_nil_right _)) hl (upick_reveal 0) (.int rfl)
+    (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) rfl rfl)
+    (noClash_nil _) (.int rfl)⟩
+
+/-- The read of `upick x`'s `c` as a `signed char` is `x`'s value. -/
+theorem upick_loadV_inv {x : BitVec 8} {m₁ : Mem} {v : Val} {b off : Nat}
+    (h : (upick x).LoadV (.int 1 true) 1 (.blk 0 0) b off m₁ v) : v = .int (intOfBytes true [x]) := by
+  rcases Mem.loadV_cases h with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
+  · cases hl with
+    | mk hres hbk hd =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hbk
+      subst hbk
+      have hd' : Mem.Decode _ (.int 1 true) [.int x] _ _ := hd
+      cases hd' with
+      | int _ hi => simp [Mem.intBytes, Mem.intByte] at hi; exact hi ▸ rfl
+      | indet _ _ he hn => cases he <;> simp_all [Mem.intBytes, Mem.intByte]
+  · cases hl₀ with
+    | mk hres _ _ =>
+      cases hres
+      simp only [upick, Mem.update, ↓reduceIte, Option.some.injEq] at hb
+      subst hb; simp [Mem.setBytes] at hu
+
+/-- **`c += INT_MAX` on a never-written volatile `c` has no `read 0 →
+wrong` trace** (`Step.volRMWUB` reads its event from the memory it
+judges, `RevealPick`'s): a read of 0 leaves the sum `INT_MAX`, which
+fits `int` (C17 6.5p5), so the redex then has a step, and only a read
+whose arithmetic fails (`sadd_pick_ub`: 1) comes before `wrong`. -/
+theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
+    ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 0)] .wrong) := by
+  suffices ∀ evs, evs = [.vol false 16 (.mk 8 0)] →
+      ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit evs .wrong) from this _ rfl
+  intro evs hevs0 h
+  cases h with
+  | volRMWReadConflictUB _ hp hv hc =>
+    cases hp with
+    | here => cases hv <;> exact noConflict_val hc
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+      · cases hp'; cases hv
+      · cases hp'; cases hv
+      · cases h
+  | call _ hc _ => cases hc
+  | volRMWUB _ hp hr hrp hevs hn =>
+    cases hp with
+    | kid hk hp' =>
+      rcases List.mem_iff_getElem?.2 ⟨_, hk⟩ with _ | ⟨_, _ | ⟨_, h⟩⟩
+      · cases hp'; exact hr.elim
+      · cases hp'; exact hr.elim
+      · cases h
+    | here =>
+    rcases hevs with ⟨ev, hrd, rfl⟩ | ⟨_, rfl⟩
+    · cases hrd with
+      | mk ht hacc hl hrv hva =>
+        simp only [rmwTarget, sadd] at ht
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ht)
+        cases hacc
+        cases hrp with
+        | reveal hm =>
+          obtain rfl := revealMore_fixed mem_addrs hm
+          exact hn (sadd_steps_of (undefs_pick true 0))
+        | @pick m₀ b off x m₁ hm hc hpk =>
+          obtain rfl := revealMore_fixed mem_addrs hm
+          obtain ⟨t, p, s, al, ht', -, hres⟩ := hc
+          simp only [readTarget, sadd, Option.some.injEq, Prod.mk.injEq] at ht'
+          obtain ⟨-, rfl⟩ := ht'
+          cases hres
+          cases hpk with
+          | @mk blk hb _ _ _ =>
+            simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+            have hv := upick_loadV_inv (x := x) hl
+            subst hv
+            cases hva with
+            | @int _ _ n hsz =>
+              obtain rfl := Option.some.inj ((show scalarSize T (.int .schar) = some 1 from rfl).symm.trans hsz)
+              have hx : x = 0 := by
+                simp only [List.cons.injEq, Event.vol.injEq, AbiVal.mk.injEq, and_true, true_and] at hevs0
+                have hz : BitVec.ofInt 8 (intOfBytes true [x]) = 0 := eq_of_heq hevs0.2
+                revert hz
+                generalize x = y
+                revert y
+                decide
+              subst hx
+              exact hn (sadd_steps_of (.ofLoad (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0)
+                (by simp [upick, Mem.update])
+                (show Mem.Decode _ (.int 1 true) [.int 0] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl))
+                (by simp)))
+    · cases hevs0
 
 /-! ### Pointer read-modify-write exposes nothing
 
@@ -1319,8 +1578,8 @@ theorem vol_vm_ptr_add_oob_no_step :
 theorem vol_vm_ptr_add_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr (.op (vmAddN (lv vptrTy)) ptrTy [.loc (.blk 0 0) [], .val (.int 3) [], .val (.int 12) []])
       .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
-  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
-    (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_add_oob_no_step
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ (.reveal .refl)
+    (.inl ⟨_, .mk rfl rfl (.ofLoad memR_load (by simp)) (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_add_oob_no_step
 
 /-- `int (*p)[9]`'s rows: 36 bytes, the element size as written. -/
 def szE36 : Ast.Expr := .mk (.intConst 36) (.mk (.int .ulong) {} none) .rvalue default
@@ -1394,8 +1653,8 @@ theorem vol_vm_ptr_inc_oob_no_step :
 theorem vol_vm_ptr_inc_oob_step (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step L E log (.expr (.op (.vmPtrIncDec false true (lv vptrTy) szE36) ptrTy [.loc (.blk 0 0) [], .val (.int 36) []])
       .discard k a [] memR) none (.emit [.vol false 16 (.mk 64 32)] .wrong) :=
-  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ .refl
-    (.inl ⟨_, .mk rfl rfl memR_load (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_inc_oob_no_step
+  .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here ⟨rfl, rfl⟩ (.reveal .refl)
+    (.inl ⟨_, .mk rfl rfl (.ofLoad memR_load (by simp)) (.known rfl rfl rfl) memR_volAbi, rfl⟩) vol_vm_ptr_inc_oob_no_step
 
 /-- The update is a redex of the slice once its operands are values
 (`NodeInSlice`: a non-volatile pointer object), so with no step it is
@@ -1424,7 +1683,7 @@ def heldP4 : List AByte := (List.range 8).map fun i => .frag (.blk 1 12) i
 theorem vm_rmw_early_read (a : Act) :
     Red ⟨L, a⟩ (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy)]) memR
       (.op (vmSubN (lv ptrTy)) ptrTy [.loc (.blk 0 0) [], .src (rv intTy), .val (.agg (Mem.getBytes blkP 0 8)) []]) memR :=
-  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) memR_load rfl rfl
+  .compoundRead (blk := blkP) rfl rfl rfl rfl rfl (fun ⟨_, _, _, _, _, _, _, _, hp, _⟩ => by cases hp) (.ofLoad memR_load (by simp)) rfl rfl
     (by decide)
 
 /-- The element size starts after the held read. -/
