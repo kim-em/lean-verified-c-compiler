@@ -29,13 +29,18 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 * `ModelOnly`: the failures `Opt.Refines`' escapes may not use
   (`Proof/Opt/Refines.lean`). Until the classification of the model's
   failures lands (PR 1b-ii), every failure counts as model-only, so a
-  pass's proof may not justify a target behaviour by the source reaching
-  undefined behaviour (it may still drop a source behaviour ending in
-  one when the target's behaviours have other permitted witnesses).
+  pass's proof may not use the source's undefined behaviour as an escape
+  (a target behaviour differing from the source's after a prefix where
+  the source reaches undefined behaviour). An exact match, a target
+  `ub tr` matched by the source's own `ub tr`, is no escape and stays
+  allowed; it may also drop a source behaviour ending in undefined
+  behaviour when the target's behaviours have other permitted witnesses.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
 * `Pass.Correct`: the contract. `schedule_correct`: every pass of the
   schedule meets it. `run_refines`: the schedule, each unit at its own
-  level, refines its input.
+  level, refines its input: `Sem.Refines` unconditionally (the conjunct
+  `Main/Compose.lean` consumes), and `Opt.Refines ModelOnly` under
+  `NoModelOnly` of the input.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -144,9 +149,11 @@ def Refs (g : Cfg.Unit) (k : RefKey) : Prop := ∃ f ∈ g.funcs, k ∈ funcRefs
 
 /-- How a foreign symbol is referred to: called directly (`call`, from a
 `call` key), or its address named in an expression (`addr`, from a `sym`
-key). They are kept apart because a direct call is what makes the
-linker give a shared-library function its PLT entry, and an address use
-need not. -/
+key). They are kept apart because, on the supported PLT path, a direct
+call's relocation is what makes the linker give a shared-library
+function its PLT entry, and an address use need not (a direct call
+beside a foreign GOT use, which gives `.plt.got`, is a documented linker
+restriction: docs/design/LINKING.md). -/
 inductive ForeignKind where
   | call
   | addr

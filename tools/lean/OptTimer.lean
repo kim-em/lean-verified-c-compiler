@@ -12,8 +12,10 @@ import VerifiedCC.Compile.Pipeline
 # `opt-timer`: the pipeline's stages, timed one by one
 
 docs/design/OPT.md, section 2.3, *Reporting*, and section 5. `lake exe
-opt-timer [--runs=N] [OPTION...] FILE.c` takes `lean-cc`'s options
-(`Driver.parse`, as `lean-cc -S OPTION... FILE.c`) and resolves them as
+opt-timer [--runs=N] [--asm=OUT] [OPTION...] FILE.c` takes, after its
+own options, some of `lean-cc`'s compile options (`takes`: the level, the
+code-model flags, `-std=`, `-fvisibility=`, `-w`, joined `-D`, `-U`,
+`-I`), parses them as `lean-cc -S OPTION... FILE.c` (`Driver.parse`) and resolves them as
 `lean-cc` does: the host compiler's PIE default when no code-model flag
 is given (`Driver.pieLevelOf`), the frontend's options and predefined
 macros (`Driver.frontendOptions`), the profile, code model, visibility
@@ -33,10 +35,11 @@ counts, and whether the object's assembly is `compileUnit`'s
 
 It times one assembly compile of one C input: it refuses what `lean-cc
 -S` refuses before compiling (an option the verified backend does not
-honour, `Driver.verifiedRefusal`; another mode or a query; an output
-other than `--asm=OUT`, which may not be the input) and after it (a
-hidden library name, `CUnit.checkHiddenLibrary`). It does not read
-response files (`@file`): give the options themselves.
+honour, `Driver.verifiedRefusal`; the frontend's refusals, before the PIE
+probe) and after it (a hidden library name, `CUnit.checkHiddenLibrary`),
+and every option it does not take. `--asm=OUT` may not be the input (by
+path or by file identity, `Driver.isOneOf`), and both outputs are
+flushed and checked.
 
 It is a measurement tool, not `lean-cc`: the driver reaches the compiler
 only through `compileProgram` (scripts/main-compiler.txt), and these
@@ -92,43 +95,53 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × St
     s!"\{\"pass\":\"{Driver.jsonEscape n}\",\"changed\":{c},\"noChange\":{u},\"fallback\":{f}}"
   return (obj, obj.asm.print, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
 
-def usage : String := "usage: opt-timer [--runs=N] [--asm=OUT] [lean-cc option...] FILE.c"
+def usage : String := "usage: opt-timer [--runs=N] [--asm=OUT] [OPTION...] FILE.c"
+
+/-- The compile options `opt-timer` takes: the level, the code-model
+flags, the dialect, the visibility default, `-w`, and joined `-D`, `-U`
+and `-I`. Every other option is refused, so that nothing `lean-cc -S`
+would do besides the one compile (a dependency file, a host side pass, a
+record) is asked for and silently left out. -/
+def takes (a : String) : Bool :=
+  a.startsWith "-O" || a.startsWith "-std=" || a.startsWith "-fvisibility=" || a == "-w" ||
+    ["-fpie", "-fPIE", "-fpic", "-fPIC", "-fno-pie", "-fno-PIE", "-fno-pic", "-fno-PIC"].contains a ||
+    ((a.startsWith "-D" || a.startsWith "-U" || a.startsWith "-I") && a.length > 2)
 
 def main (args : List String) : IO UInt32 := do
+  -- The timer's own options come first; the rest are `lean-cc`'s, then the file.
   let mut runs := 1
-  let mut rest : Array String := #[]
   let mut asmOut : Option String := none
-  for a in args do
-    if a.startsWith "--asm=" then asmOut := some (a.drop "--asm=".length).toString
-    else if a.startsWith "--runs=" then
-      match (a.drop "--runs=".length).toString.toNat? with
-      | some n => if n > 0 then runs := n else throw (IO.userError usage)
-      | none => throw (IO.userError usage)
-    else if a.startsWith "@" && a.length > 1 then
-      throw (IO.userError s!"opt-timer: {a}: response files are not read; give the options themselves")
-    else rest := rest.push a
+  let mut rest := args
+  repeat
+    match rest with
+    | a :: r =>
+      if a.startsWith "--asm=" then asmOut := some (a.drop "--asm=".length).toString; rest := r
+      else if a.startsWith "--runs=" then
+        match (a.drop "--runs=".length).toString.toNat? with
+        | some n => if n > 0 then runs := n; rest := r else throw (IO.userError usage)
+        | none => throw (IO.userError usage)
+      else break
+    | [] => break
+  let some path := rest.getLast? | throw (IO.userError usage)
+  if path.startsWith "-" || path.startsWith "@" then throw (IO.userError usage)
+  for a in rest.dropLast do
+    unless takes a do
+      throw (IO.userError s!"opt-timer: {a}: not an option opt-timer takes (-O, the code-model flags, -std=, -fvisibility=, -w, and joined -D, -U and -I)")
   -- `lean-cc -S OPTION... FILE.c`'s options, resolved as `lean-cc` resolves them.
-  let o ← match Driver.parse ("-S" :: rest.toList) with
+  let o ← match Driver.parse ("-S" :: rest) with
     | .ok o => pure o
     | .error e => throw (IO.userError e)
-  -- One assembly compile of one C input, and nothing else: no other mode,
-  -- query, output, plan or record.
-  unless o.mode == .assemble && o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.dryRun &&
-      o.output.isNone && o.timeReport.isNone && o.astRecord.isNone && o.saveTemps.isNone do
-    throw (IO.userError s!"opt-timer: only one assembly compile is timed ({usage}): no -o, mode, query, -###, --time-report, -save-temps or AST record")
   let i ← match o.inputs.toList with
-    | [i] => if i.lang == .c && i.path != "-" then pure i else throw (IO.userError s!"opt-timer: {i.path}: not a C file")
+    | [i] => if i.lang == .c && i.path == path then pure i else throw (IO.userError s!"opt-timer: {i.path}: not a C file")
     | _ => throw (IO.userError s!"opt-timer: exactly one C input is timed ({usage})")
   -- What the verified backend does not honour is refused, as `lean-cc` refuses it.
   if let some e := Driver.verifiedRefusal o.codegen i then throw (IO.userError e)
-  -- The assembly is not written over the input.
+  -- The assembly is not written over the input (by real path or by file identity).
   if let some f := asmOut then
-    let canon (p : String) : IO String := do
-      match ← (IO.FS.realPath p).toBaseIO with
-      | .ok r => pure r.toString
-      | .error _ => pure p
-    if (← canon f) == (← canon i.path) then
+    if ← Driver.isOneOf f [i.path] then
       throw (IO.userError s!"opt-timer: --asm={f}: the input file '{i.path}' is the same file")
+  -- The frontend's options are refused before the host's PIE probe, as `lean-cc` refuses them.
+  if let .error e := Driver.frontendOptions o then throw (IO.userError e)
   let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o
   let fo ← match Driver.frontendOptions o with
     | .ok f => pure f
@@ -144,8 +157,11 @@ def main (args : List String) : IO UInt32 := do
     let (obj, asm, line) ← run opts ik.unit
     -- What `lean-cc` refuses after emission is refused here too.
     if let .error e := Driver.CUnit.checkHiddenLibrary i.path obj then throw (IO.userError e)
-    IO.println line
-    if let some f := asmOut then IO.FS.writeFile f asm
+    -- Both written and flushed (a full device is an error), the assembly first.
+    if let some f := asmOut then Driver.CUnit.writeFileChecked f asm.toUTF8
+    let out ← IO.getStdout
+    out.putStrLn line
+    out.flush
   return 0
 
 end OptTimer

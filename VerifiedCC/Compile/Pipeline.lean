@@ -111,14 +111,23 @@ def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
     if progExtra g then .ok () else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
   else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
 
-/-- Compile one translation unit for back end `B`. -/
-def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj := do
+/-- Compile one translation unit for back end `B`, with middle-end passes
+`ps` (those of the unit's level run, `Opt.passesAt`). The compiler runs
+the schedule (`compileWith`); other pass lists are for tests of the
+pipeline's reporting. -/
+def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) :
+    Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.run o (ssa (linearise lc))
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))
   checkLinearised r.1
   let obj ← B.emit o (B.select o r.1)
   pure (B.report obj r.2)
+
+/-- Compile one translation unit for back end `B`: with the schedule's
+passes (`Opt.run`). -/
+def compileWith (B : Backend) (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError B.Obj :=
+  compileWithPasses Opt.schedule B o p
 
 /-- Compile one translation unit for x86-64: the asm library's checked
 program and its model. The caller must check the frontend's `WellTyped`
@@ -177,7 +186,7 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true ∧
         ∃ obj₀, X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj₀ ∧
           obj = obj₀.withPasses (Opt.run o (middle lc)).2 := by
-  unfold compileUnit compileWith
+  unfold compileUnit compileWith compileWithPasses
   constructor
   · intro hc
     cases h : lower p with
@@ -189,21 +198,21 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised (Opt.run o (ssa (linearise lc))).1 with
+        cases hg : checkLinearised (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
           cases u
           rw [hg] at hc
           obtain ⟨h₄, h₅⟩ := checkLinearised_ok.mp hg
           simp only [x64_select, x64_emit] at hc
-          cases he : X64.emit o (X64.prepare (X64.selectFor o (Opt.run o (ssa (linearise lc))).1)) X64.place with
+          cases he : X64.emit o (X64.prepare (X64.selectFor o (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1)) X64.place with
           | error e => rw [he] at hc; cases hc
           | ok obj₀ =>
             rw [he] at hc
             cases hc
             exact ⟨lc, rfl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
   · rintro ⟨lc, hl, h₁, h₂, h₃, h₄, h₅, obj₀, he, rfl⟩
-    unfold middleAt middle at h₄ h₅ he
+    unfold middleAt middle Opt.run at h₄ h₅ he
     simp only [bind, Except.bind, hl, checkLowered_ok.mpr ⟨h₁, h₂, h₃⟩, checkLinearised_ok.mpr ⟨h₄, h₅⟩]
     simp only [x64_select, x64_emit, he]
     rfl

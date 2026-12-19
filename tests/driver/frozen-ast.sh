@@ -906,6 +906,21 @@ C
 "$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json > l1b.log 2>&1 && ./linked && ! has "was not run" < l1b.log \
   && LC_ALL=C readelf -h linked | has -E 'Type: +DYN' \
   && pass "link: a hosted PIE link of a frozen object (-fPIE) and a C source is checked, from its AST record" || fail "link: with the record: $(tail -2 l1b.log)"
+# Its time report records both compilations: the C source, and the frozen
+# unit's replay from its AST record (docs/DRIVER.md, `--time-report`).
+rm -f tr.jsonl
+"$cc" -pie main.c a.o -o linked -fvcc-frozen-record=a.o.vcc.json --time-report=tr.jsonl > l1t.log 2>&1 && \
+  has -F '"compilations":2,' < tr.jsonl && has -F '"pass":"replay:a.o.vcc.json"' < tr.jsonl \
+  && pass "link: the time report records the source and the frozen replay" || fail "link: time report: $(head -c 300 tr.jsonl) $(tail -1 l1t.log)"
+# A frozen replay refused after its compilation (the record names other
+# assembly) is still reported: both compilations, though the link fails.
+tamper 'r["object"]["asmSha256"]="0"*64' ta.json
+rm -f tr.jsonl
+"$cc" -pie main.c a.o -o linked -fvcc-frozen-record=ta.json --time-report=tr.jsonl > l1r.log 2>&1 \
+  && fail "link: a frozen record naming other assembly accepted" \
+  || { has "compiles to other assembly" < l1r.log && has -F '"compilations":2,' < tr.jsonl \
+       && pass "link: a frozen replay refused after its compilation is in the time report" \
+       || fail "link: refused replay's time report: $(head -c 300 tr.jsonl) $(tail -1 l1r.log)"; }
 if gcc -c main.c -o main.o 2>/dev/null && gcc main.o a.o -Wl,-z,lazy -o gcclinked 2>/dev/null; then
   ./gcclinked && pass "run: the frozen unit computes f(2) = 7" || fail "run: the frozen unit's f(2) is not 7"
   "$cc" --check-image=gcclinked > l2.log 2>&1 && fail "check-image: accepted an image with a frozen unit" \

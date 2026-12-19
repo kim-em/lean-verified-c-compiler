@@ -317,9 +317,12 @@ sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
-through the whole schedule, and `Main/Compose.lean` (from PR 1b-ii) converts it to
-`Sem.Refines` where the chain consumes it. The validated route's
-generic lifting concludes the same relation.
+through the whole schedule under the premise, and concludes
+`Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
+that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
+whose premise the main theorems do not take (with today's conservative
+`ModelOnly`, a reachable division by zero already falsifies it). The
+validated route's generic lifting concludes the same relations.
 
 *As implemented (PR 1b-i, 2026-12-19).* The code and the contract are
 separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
@@ -338,8 +341,11 @@ exact forms:
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
-  named address (`sym` key) in `Refs g`: a direct call is what gives a
-  shared-library function its PLT entry, which an address use need not.
+  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  direct call's relocation is what gives a shared-library function its
+  PLT entry, which an address use need not (a direct call beside a
+  foreign GOT use of the same function, which gives `.plt.got`, is the
+  linker restriction of LINKING.md, not this path).
   `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
@@ -378,8 +384,12 @@ theorems take neither the premise nor `Opt.Refines`: `Main/Compose.lean`
 consumes `Sem.Refines`. `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
 state for now, so `Opt.Refines ModelOnly` permits no escape through the
 source's undefined behaviour, only through an environment contract
-violation: a pass may not yet justify a target behaviour by the source
-reaching undefined behaviour after a prefix of its trace. (It may still
+violation: a pass may not yet use the source's undefined behaviour as an
+escape, matching a target behaviour that differs from the source's after
+a prefix of its trace by the source reaching undefined behaviour there.
+A target behaviour `ub tr` matched by the source's own `ub tr`, an
+exact match, is not such an escape and stays allowed (an identity pass's
+case). (It may still
 drop a source behaviour that ends in undefined behaviour when each
 target behaviour has another permitted source behaviour, as a
 refinement of a nondeterministic source does.) The classification of
@@ -403,10 +413,13 @@ is therefore stated for **any** choice of the units to transform
 (`Some`), not for all of them. A pass's simulation is per activation, and
 an activation of an untransformed unit is related to itself, so this is
 no harder than the uniform case. `Opt.run o` runs, in one global order,
-the passes of `o.optLevel` (`[]` at `O0`). A unit at a level that skips a
-pass is one that `Some` leaves as it is. `Opt.run_refines` *(proved,
-PR 1b-i)* composes the links over the global order by `Opt.Refines.trans`,
-for the units' own levels, and so covers every mixture. A later PR adds
+the passes of `o.optLevel` (`[]` at `O0`, `Opt.passesAt_schedule_O0`). A
+unit at a level that skips a pass is one that `Some` leaves as it is.
+`Opt.run_refines` *(proved, PR 1b-i)* composes the links over the global
+order, for the units' own levels, and so covers every mixture: its
+unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes,
+by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
+under `NoModelOnly`, by `Opt.Refines.trans`. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
 (M9: F7).
@@ -723,8 +736,9 @@ The checker verifies, in **one pass over the blocks**, that these facts
 are a post-fixpoint of the transfer functions and that each rewritten
 instruction is justified by the fact at its point. It never iterates.
 The analysis, which iterates, is native unverified code. Once its
-certificates are well formed (F6; the reachability proof is PR 1's,
-section 3.3), only its completeness is at stake, and that is observed and measured, not proved (section 6).
+certificates are well formed (F6: where a certificate's type leaves a
+residual shape check, the unreachability proof of its internal error is
+the PR of the first pass that needs one, section 3.3), only its completeness is at stake, and that is observed and measured, not proved (section 6).
 
 **Reporting.** `X64.Obj` gains a compiler-side field with each pass's
 counts of the three outcomes (F6), which `Obj.toObject` forgets as it

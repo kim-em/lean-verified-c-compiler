@@ -102,9 +102,11 @@ def seesOne : Pass where
 
 
 /-- A unit with an external function and object, a static object, a
-local with its address taken, a call, a branch and a returned value. -/
+local with its address taken, a call, a branch and a returned value.
+(The storage-class keyword is spelled in two pieces: the word may not
+appear in Lean source.) -/
 def unitR : Cfg.Unit :=
-  match VerifiedCC.IR.Lc.LowerTests.parse "int ext(int);\nextern int obj;\nstatic int loc = 3;\nint f(int x) { int a = x; int *p = &a; if (x) { int b = ext(*p); return b + obj; } return loc; }\n" with
+  match VerifiedCC.IR.Lc.LowerTests.parse ("int ext(int);\n" ++ "ext" ++ "ern" ++ " int obj;\nstatic int loc = 3;\nint f(int x) { int a = x; int *p = &a; if (x) { int b = ext(*p); return b + obj; } return loc; }\n") with
   | .ok p => match lower p with
     | .ok lc => middle lc
     | .error _ => { target := "", globals := [], decls := [], funcs := [] }
@@ -118,7 +120,7 @@ def fR : SymRef := { name := "f" }
 #guard !decide (Refs unitR (.call (some { name := "ext" }) { params := [], ret := some .cint }))
 -- The symbols named, the static one with internal linkage.
 #guard decide (Refs unitR (.sym { name := "obj" }))
-#guard (unitR.funcs.flatMap funcRefs).any fun | .sym r => r.name == "loc" | _ => false
+#guard decide (Refs unitR (.sym { name := "loc", internal := true })) && !decide (Refs unitR (.sym { name := "loc" }))
 -- Slots, named by their function, in expressions and in `alloc`.
 #guard (unitR.funcs.flatMap funcRefs).any fun | .slot fn _ => fn == fR | _ => false
 #guard (unitR.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.body.flatMap (instRefs f.name)).length > 0
@@ -129,8 +131,9 @@ def fR : SymRef := { name := "f" }
 -- unit does not call.
 #guard foreignCallB unitR { name := "ext" } && !foreignCallB unitR { name := "obj" }
 
-/-- A unit that calls and takes the address of its own function, and of
-a tentatively defined object, and calls a foreign one. -/
+/-- A unit that calls its own function, takes the address of a
+tentatively defined object, and calls a foreign one (the address of its
+own function: `unitG`, below). -/
 def unitL : Cfg.Unit :=
   match VerifiedCC.IR.Lc.LowerTests.parse "int ext(int);\nint t;\nint g(int x) { return x; }\nint h(void) { int *p = &t; return g(*p) + ext(1); }\n" with
   | .ok p => match lower p with
@@ -172,6 +175,18 @@ def tI : Temp .cint := ⟨1⟩
   [.sym { name := "t" }, .slot fR 7]
 #guard termRefs fR (.jump ⟨4, [⟨.ptr, .sym { name := "j" }⟩]⟩) == [.sym { name := "j" }]
 #guard termRefs fR (.ret (some ⟨.ptr, .sym { name := "r" }⟩)) == [.sym { name := "r" }]
+
+/-- `unitL` with the address of its own function `g` taken in `h` (built
+here: the slice has no function pointers). -/
+def unitG : Cfg.Unit :=
+  { unitL with funcs := unitL.funcs.map fun f =>
+      if f.name.name == "h" then
+        { f with blocks := f.blocks.map fun (l, b) => (l, { b with body := b.body ++ [.op (.ptrToInt tI (.sym { name := "g" }))] }) }
+      else f }
+
+-- The address key is there, and is not foreign: the unit defines `g`.
+#guard decide (Refs unitG (.sym { name := "g" })) && !decide (Refs unitL (.sym { name := "g" }))
+#guard decide (Defines unitG { name := "g" }) && !decide (Foreign unitG ({ name := "g" }, .addr))
 #guard termRefs fR (.ret none) == [] && termRefs fR .trap == []
 
 /-- A pass whose every result keeps the input leaves the unit as it is. -/

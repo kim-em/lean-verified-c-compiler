@@ -118,6 +118,11 @@ def schedule : List Pass := []
 def passesAt (ps : List Pass) (l : OptLevel) : List Pass :=
   ps.filter (·.levels.contains l)
 
+/-- **`-O0` runs no pass** (docs/design/OPT.md, F3): an invariant of the
+schedule, separate from each pass's proof, so that registering a pass
+with `.O0` among its levels fails here, by evaluation. -/
+theorem passesAt_schedule_O0 : passesAt schedule .O0 = [] := rfl
+
 /-- Run passes `ps` in order on unit `g`, with each one's counts. -/
 def runPasses : List Pass → Cfg.Unit → Cfg.Unit × List (String × Nat × Nat × Nat)
   | [], g => (g, [])

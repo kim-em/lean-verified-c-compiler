@@ -75,7 +75,7 @@ premise of Theorem 2' (`NoStuckStatement`). docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}
     (h : compileObj o p = .ok obj) : sourceCheck p = .ok () := by
-  unfold compileObj compileUnit compileWith lower at h
+  unfold compileObj compileUnit compileWith compileWithPasses lower at h
   cases hs : sourceCheck p with
   | ok u => cases u; rfl
   | error e => simp [hs] at h; cases h

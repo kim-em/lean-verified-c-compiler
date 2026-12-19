@@ -2842,8 +2842,8 @@ rm -f "$out/time.jsonl"
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
-    "$opt_timer" $lvl --runs=2 "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] for r in rs), rs' \
+    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(isinstance(t["ns"], int) and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,
@@ -2851,16 +2851,20 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
   # before the unit note, for a source whose code depends on `__PIE__`.
   printf '#ifdef __PIE__\nint datum = 2;\n#else\nint datum = 1;\n#endif\nint get(void) { return datum; }\n' > "$out/opt-pie.c"
   for f in "" -fno-pie -fPIE -fPIC "-O0 -fPIE"; do
-    "$opt_timer" -O1 $f --asm="$out/opt-pie-t.s" "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
+    "$opt_timer" --asm="$out/opt-pie-t.s" -O1 $f "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
       "$cc" -O1 $f -S "$out/opt-pie.c" -o "$out/opt-pie-d.s" && \
       python3 -I -c 'import sys; d=open(sys.argv[1]).read(); t=open(sys.argv[2]).read(); k=d.rfind("\n\t.section .note.vcc.unit,"); assert t and k > 0 and d[:k] == t' \
         "$out/opt-pie-d.s" "$out/opt-pie-t.s" && \
       pass "opt-timer ${f:-(default)}: lean-cc's assembly" || fail "opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 "$out/opt-timer.err")"
   done
-  # What lean-cc -S refuses, it refuses: an option the verified backend
-  # does not honour, another mode, two inputs, an output, its input as --asm.
-  cp "$fx/b.c" "$out/opt-src.c"
-  for args in "-fno-plt $fx/b.c" "-E $fx/b.c" "-fsyntax-only $fx/b.c" "$fx/a.c $fx/b.c" "-o $fx/b.c" "--asm=$out/opt-src.c $out/opt-src.c"; do
+  # It refuses every option it does not take (an unhonoured setting, another
+  # mode, a dependency file, a host side pass, an output), two inputs, its
+  # input as --asm (by path or by a hard link), and a full device.
+  cp "$fx/b.c" "$out/opt-src.c"; rm -f "$out/opt-hl.s"; ln "$out/opt-src.c" "$out/opt-hl.s"
+  for args in "-fno-plt $fx/b.c" "-E $fx/b.c" "-fsyntax-only $fx/b.c" "-MD -MF $out/opt.d $fx/b.c" "-H $fx/b.c" \
+      "-fvcc-frozen-record=$out/x.json $fx/b.c" "$fx/a.c $fx/b.c" "-o $out/opt-o.s $fx/b.c" \
+      "--asm=$out/opt-src.c $out/opt-src.c" "--asm=$out/opt-hl.s $out/opt-src.c" "--asm=/dev/full $fx/b.c" \
+      "-O1 --runs=2 $fx/b.c"; do
     "$opt_timer" $args > /dev/null 2>"$out/opt-timer.err"; r=$?
     [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses: $args" || fail "opt-timer accepts: $args (exit $r)"
   done

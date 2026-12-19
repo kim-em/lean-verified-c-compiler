@@ -3570,19 +3570,27 @@ theorem timing_appends : True := by
 
 /-- The middle end's outcome counts through the object and the report
 (docs/design/OPT.md, section 2.3, *Reporting*): two compilations of one
-source (distinct tags), with different nonempty counts, a fallback
-among them, one a replay, attached as the pipeline attaches them
-(`Backend.report`, `X64.Obj.withPasses`), recorded as the driver records
+source under one tag, so that only the compilation ordinal tells them
+apart, with different nonempty counts, a fallback among them, one a
+replay. The first's counts are attached by hand (`Backend.report`,
+`X64.Obj.withPasses`); the second's come from a test-only pass list run
+through the pipeline's own attachment (`compileWithPasses`; the
+shipped schedule is empty). Both are recorded as the driver records
 them (`recordOutcomes`) and written by `writeTiming`. Each record
-carries its unit's source, tag and origin, in order. -/
+carries its unit's source, tag, origin and compilation, in order. -/
 def timingOutcomes : IO Bool := do
   let some p := (VerifiedCC.IR.Lc.LowerTests.parse "int f(int x) { return x; }").toOption | return false
-  let comp (tag : String) := VerifiedCC.Compile.compileUnit { unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } p
-  let (.ok a, .ok b) := (comp "u1", comp "u2") | return false
-  -- Emission's object carries none until the pipeline attaches them.
-  unless a.passes.isEmpty do return false
+  let o : VerifiedCC.Compile.Opts := { unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  -- A pass that falls back on every function, scheduled at `-O1` only.
+  let refusing : VerifiedCC.Compile.Opt.Pass :=
+    { name := "refusing", prep := fun g => { unit := g }, run := fun _ _ => .fallback, needsSsa := false, levels := [.O1] }
+  let viaPasses (lvl : VerifiedCC.Compile.OptLevel) :=
+    VerifiedCC.Compile.compileWithPasses [refusing] VerifiedCC.Backend.x64 { o with optLevel := lvl } p
+  let (.ok a, .ok b, .ok b0) := (VerifiedCC.Compile.compileUnit o p, viaPasses .O1, viaPasses .O0) | return false
+  -- The shipped schedule reports nothing; the test list reports its one
+  -- function's fallback at `-O1` and is not run at `-O0`.
+  unless a.passes.isEmpty && b0.passes.isEmpty && b.passes == [{ name := "refusing", fallback := 1 }] do return false
   let a := VerifiedCC.Backend.x64.report a [("fold", 1, 2, 0), ("dce", 0, 2, 1)]
-  let b := VerifiedCC.Backend.x64.report b [("fold", 0, 3, 0)]
   let ref ← IO.mkRef ({} : Timing)
   recordOutcomes ref "f.c" false a
   recordOutcomes ref "f.c" true b
@@ -3601,8 +3609,9 @@ def timingOutcomes : IO Bool := do
       let .ok k := o.getObjValAs? Nat "noChange" | none
       let .ok f := o.getObjValAs? Nat "fallback" | none
       some (i, u, t, r, n, c, k, f)
-    return os.map row == [some (0, "f.c", "u1", false, "fold", 1, 2, 0), some (0, "f.c", "u1", false, "dce", 0, 2, 1),
-      some (1, "f.c", "u2", true, "fold", 0, 3, 0)]
+    let .ok n := j.getObjValAs? Nat "compilations" | return false
+    return n == 2 && os.map row == [some (0, "f.c", "u", false, "fold", 1, 2, 0), some (0, "f.c", "u", false, "dce", 0, 2, 1),
+      some (1, "f.c", "u", true, "refusing", 0, 0, 1)]
   finally
     IO.FS.removeDirAll d
 

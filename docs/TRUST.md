@@ -251,8 +251,11 @@ the outcomes of the runs that produced the bodies (`Opt.Pass.apply`
 computes both from one run), and `Obj.toObject` forgets them, so no
 statement reads them. The audit equations tie them to the object
 `compileProgram` returns, not to the report: that the driver writes each
-unit's counts, compiled or replayed, with that unit's source and tag
-(`Driver.recordOutcomes`, `Timing.outcomes`) is
+unit's counts, compiled or replayed (a frozen replay even when its
+record is refused after the compilation, `CheckImage.replaySidecar`),
+with that unit's source, tag and compilation ordinal, and counts the
+compilations (`Driver.recordOutcomes`, `Timing.outcomes`,
+`Timing.compilations`), is
 trusted driver behaviour, like writing the assembly. `opt-timer` (`lake
 exe opt-timer`), which times the pipeline's stages one by one, is a
 measurement tool outside the driver; it resolves `lean-cc`'s options as

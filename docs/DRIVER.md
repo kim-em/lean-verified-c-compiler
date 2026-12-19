@@ -1175,8 +1175,16 @@ compilations of one source can share a tag), the unit's source
 (`unit`), the emitted object's tag (`tag`), and whether it was
 recompiled for a checked link's image check (`replay`: a recorded
 source unit, whether or not it matches its object, or a frozen unit's
-AST record given with `-fvcc-frozen-record=`, whether or not the link
-uses it).
+AST record given with `-fvcc-frozen-record=` and replayed because the
+image carries a frozen unit, whether or not the link uses it and whether
+or not its replay is accepted: a record refused after its unit compiled,
+because it names other assembly or lacks a code-generation setting, is
+still reported, before the link fails). The top-level `compilations`
+counts the invocation's completed compilations, those with no outcome
+rows included: at today's empty schedule (OPT.md, section 8) `outcomes`
+is `[]` and `compilations` tells a run that compiled nothing from one
+that compiled two units. The rows are told apart by `compilation`, not
+by `(unit, tag)`.
 
 ## Lean's Lake
 

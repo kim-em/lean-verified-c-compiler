@@ -497,6 +497,26 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   ensure (tag == CUnit.tagOf d.canonical)
     "the record's unit tag is not the one lean-cc derives from its source path"
 
+/-- Does `ob`, the frozen unit's recompiled object, print the assembly the
+record `j` names (`checkFrozen`; `CheckImage.replaySidecar`, which compares
+it itself so that the compilation is reported however the check ends)? -/
+def frozenAsm (j : Json) (ob : Backend.X64.Obj) : Except String Unit := do
+  ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString ob.asm.print)
+    "the record's unit compiles to other assembly than the record names"
+
+/-- The informational code-generation settings of the record `j`, present:
+`functionSections` and `dataSections` of their type (their values are
+not otherwise checked: they change no compiled code). `visibility` is
+a theorem input (`hiddenOf`: default or hidden; a frozen record's must
+be default, `checkFrozen`), and `optLevel` is checked by the producer's
+replay (`checkSource`, `checkFrozen`: the level the unit is recompiled
+at). Checked after the replay (`checkParsed`; `CheckImage.replaySidecar`). -/
+def codegenPresent (j : Json) : Except String Unit := do
+  let cg ← field j ["config", "codegen"]
+  let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
+  ensure (isBool "functionSections" && isBool "dataSections")
+    "the record's code-generation settings are not all present, of their types"
+
 /-- The replay of a frozen unit's record `j` (`producer.input`
 `"frozen-ast"`, docs/LVCC-COMPILE.md, *Frozen units*): its intake from
 the recorded manifest `m` and pinned record `r` (`frozenInputs`;
@@ -507,9 +527,12 @@ frozen unit record (`UnitRecord.FrozenNote`). The other arguments are
 `checkSource`'s, but for `notes`: without an object (`none`, the image
 check's replay of a sidecar, `CheckImage`), the note the object must
 carry is not compared but returned, with the compiled object and the
-profile. -/
+profile. With `asm` false, the recompiled object's assembly is not
+compared with the record's (`frozenAsm`): the caller compares it
+(`CheckImage.replaySidecar`). -/
 def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.Program) (doc : String)
-    (notes : Option (List String)) : Except String (UnitRecord.FrozenNote × Backend.X64.Obj × C.Profile) := do
+    (notes : Option (List String)) (asm : Bool := true) :
+    Except String (UnitRecord.FrozenNote × Backend.X64.Obj × C.Profile) := do
   let digest := m.digest
   -- The intake, replayed from the AST and the intake inputs. A pruned
   -- program that is the record's unit passed the unit's checks
@@ -549,10 +572,9 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc compiles at"
   let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false lvl q
-  let asm := ob.asm.print
-  ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
-    "the record's unit compiles to other assembly than the record names"
-  let note : UnitRecord.FrozenNote := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie, level := lvl, ns, root, path }
+  if asm then frozenAsm j ob
+  let note : UnitRecord.FrozenNote :=
+    { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print), pie, level := lvl, ns, root, path }
   if let some notes := notes then
     let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
     let d ← UnitRecord.decodeFrozen n
@@ -656,9 +678,13 @@ producers' records share here, then the producer's replay
 `checkWith`'s, the digest of the unit.
 `checkWith` takes the record's text and the object; `checkParsed` the record `j` and its
 producer's input `input` that `producerOf` gave (so that `main` parses
-the record once). -/
+the record once). With `asm` false (a frozen record's replay without its
+object), the checks after the compilation, the assembly's
+(`frozenAsm`) and the code-generation settings' (`codegenPresent`), are
+left to the caller, `CheckImage.replaySidecar`, so that it has the
+compiled object however they end. -/
 def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe version : String)
-    (ast : Option String) : Except String Replayed := do
+    (ast : Option String) (asm : Bool := true) : Except String Replayed := do
   -- A frozen record's executable digest is provenance (IMAGE-CHECK.md
   -- section 5): a checker built independently from the same sources and
   -- pins replays it. A C source record's must be this lean-cc's.
@@ -711,18 +737,8 @@ def checkParsed (j : Json) (input : String) (obj : Option ByteArray) (exe versio
         throw s!"the record's AST is not well typed ({e.msg})"
       checkSource j sys p q doc (notes.getD [])
       pure none
-    | .inr (m, r) => some <$> checkFrozen j m r p q doc notes
-  -- The informational code-generation settings, present:
-  -- `functionSections` and `dataSections` of their type (their values are
-  -- not otherwise checked: they change no compiled code). `visibility` is
-  -- a theorem input, read above (`hiddenOf`: default or hidden; a frozen
-  -- record's must be default, `checkFrozen`), and `optLevel` is checked
-  -- by the producer's replay (`checkSource`, `checkFrozen`: the level the
-  -- unit is recompiled at).
-  let cg ← field j ["config", "codegen"]
-  let isBool (k : String) := match cg.get? k with | some (.bool _) => true | _ => false
-  ensure (isBool "functionSections" && isBool "dataSections")
-    "the record's code-generation settings are not all present, of their types"
+    | .inr (m, r) => some <$> checkFrozen j m r p q doc notes asm
+  if asm then codegenPresent j
   -- The AST given: exactly the record's elaborated AST.
   if let some a := ast then
     let p ← (Ast.JsonCodec.decodeString a).mapError fun e => s!"the AST given does not decode: {e.msg}"

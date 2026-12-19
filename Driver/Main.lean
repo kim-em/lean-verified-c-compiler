@@ -963,9 +963,11 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         if extra.any frozenNote then
           for f in o.frozenRecords do
             let text ← try IO.FS.readFile f catch e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
-            match ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.sidecarOf versionString f text) with
+            let (ob, res) ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.replaySidecar versionString f text)
+            -- Its counts, whether or not the replay is accepted (a pass ran).
+            if let some (name, ob) := ob then recordOutcomes ref name true ob
+            match res with
             | .ok sc =>
-              recordOutcomes ref sc.replay.name true sc.ob
               if let some p := sidecars.find? (·.note == sc.note) then
                 die s!"lean-cc: -fvcc-frozen-record={f}: the AST record of the frozen unit {sc.replay.name} is given twice (also {p.file})"
               sidecars := sidecars.push sc
