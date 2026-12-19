@@ -2827,9 +2827,15 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p
 for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
   rm -f "$out/time.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [], o' \
-    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (none scheduled)" || fail "time report: outcome counts at $lvl"
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
 done
+# A checked separate link of the two objects recompiles both for the image
+# check: each replay is recorded too.
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
+  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
+    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
 rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts.
@@ -2837,19 +2843,28 @@ opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
     "$opt_timer" $lvl --runs=2 "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","regalloc","destruct","place","emit"] for r in rs), rs' \
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,
   # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
   # before the unit note, for a source whose code depends on `__PIE__`.
   printf '#ifdef __PIE__\nint datum = 2;\n#else\nint datum = 1;\n#endif\nint get(void) { return datum; }\n' > "$out/opt-pie.c"
-  for f in "" -fno-pie -fPIE; do
+  for f in "" -fno-pie -fPIE -fPIC "-O0 -fPIE"; do
     "$opt_timer" -O1 $f --asm="$out/opt-pie-t.s" "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
       "$cc" -O1 $f -S "$out/opt-pie.c" -o "$out/opt-pie-d.s" && \
-      head -c "$(wc -c < "$out/opt-pie-t.s")" "$out/opt-pie-d.s" | cmp -s - "$out/opt-pie-t.s" && \
+      python3 -I -c 'import sys; d=open(sys.argv[1]).read(); t=open(sys.argv[2]).read(); k=d.rfind("\n\t.section .note.vcc.unit,"); assert t and k > 0 and d[:k] == t' \
+        "$out/opt-pie-d.s" "$out/opt-pie-t.s" && \
       pass "opt-timer ${f:-(default)}: lean-cc's assembly" || fail "opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 "$out/opt-timer.err")"
   done
+  # What lean-cc -S refuses, it refuses: an option the verified backend
+  # does not honour, another mode, two inputs, an output, its input as --asm.
+  cp "$fx/b.c" "$out/opt-src.c"
+  for args in "-fno-plt $fx/b.c" "-E $fx/b.c" "-fsyntax-only $fx/b.c" "$fx/a.c $fx/b.c" "-o $fx/b.c" "--asm=$out/opt-src.c $out/opt-src.c"; do
+    "$opt_timer" $args > /dev/null 2>"$out/opt-timer.err"; r=$?
+    [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses: $args" || fail "opt-timer accepts: $args (exit $r)"
+  done
+  cmp -s "$fx/b.c" "$out/opt-src.c" && pass "opt-timer leaves its input" || fail "opt-timer overwrote its input"
   "$opt_timer" -Ox "$fx/b.c" > /dev/null 2>"$out/opt-timer.err"; r=$?
   [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses an option lean-cc refuses" || fail "opt-timer: unknown level (exit $r)"
 else

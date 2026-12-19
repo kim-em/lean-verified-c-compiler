@@ -317,7 +317,7 @@ sources are the "Less defined than C17" table of docs/C-SEMANTICS.md, the
 indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
-through the whole schedule, and `Main/Compose.lean` converts it to
+through the whole schedule, and `Main/Compose.lean` (from PR 1b-ii) converts it to
 `Sem.Refines` where the chain consumes it. The validated route's
 generic lifting concludes the same relation.
 
@@ -336,8 +336,11 @@ exact forms:
   for each slot named (in an expression, an `alloc` or a `free`) with
   the function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
-  no object definition of that name) with a direct call or a named
-  address in `Refs g`. A witness of the plan (`Opt.Witness`) names the
+  no object definition with that reference, linkage included; an object
+  declaration is not a definition) with a direct call (`call` key) or a
+  named address (`sym` key) in `Refs g`: a direct call is what gives a
+  shared-library function its PLT entry, which an address use need not.
+  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
   it to `Some`, no pass may set `needsSsa`;
@@ -351,7 +354,8 @@ sizes, calls and returns, per unit); its `slots` field, the slot
 discipline, comes with section 2.2 in PR 1b-ii. `Opt.Start` states its
 facts of the units' headers (`unitHead`: each function's blocks
 dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
-`sym` (each symbol's block allocated and below `m₀.next`), `noOther`,
+`sym` (each symbol's block has an entry in the block table, below
+`m₀.next`; an entry, not a live block), `noOther`,
 and `funs` (`Bridge.FunKindOK` for every function block).
 
 `Opt.Refines MO T t S s` (`Proof/Opt/Refines.lean`) is: every behaviour
@@ -737,7 +741,7 @@ or an allowed check). Per-pass times come from a separate tool, not
 `lean-cc` (`lake exe opt-timer`), which runs the pipeline stage by stage
 on a unit, in its own runs, following the compiler's pass schedule for
 the selected options: lowering, `checkLowered`, linearisation, SSA
-construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation, destruction
+construction, each middle-end pass, `checkLinearised`, selection, each `Mx` pass, allocation with destruction (`prepare`), placement
 and emission, each timed, each pass with its checks. Its results are
 reported apart from the protocol's `compile_time.<input>.per_pass`,
 which keeps `--time-report`'s aggregate stages (docs/BENCHMARKS.md).
@@ -1018,7 +1022,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 * **PR 1, its trust record** (ruling 19): that the audit equations do
   not cover the level a record writer stores; and the image check's
   scope, the checked units' linked code and data, not the C library's.
-* **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad`,
+* **PR 1, `Opt.Refines`**: the exact definitions of `Opt.GenuineBad` (as implemented, `GenuineUbAfter`),
   of the premise, of `Opt.BSim` and `Opt.MxBSim`; the proofs that
   `Opt.BSim` gives `Opt.Refines`, that it implies `Sem.Refines`, and that
   it is transitive. *(1b-i, 2026-12-19: `Opt.Refines`, `GenuineUbAfter`

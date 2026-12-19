@@ -100,9 +100,6 @@ def seesOne : Pass where
 
 /-! ### The references (`Refs`, `Foreign`) -/
 
-instance (g : Cfg.Unit) (r : SymRef) : Decidable (Defines g r) := by unfold Defines; infer_instance
-instance (g : Cfg.Unit) (k : RefKey) : Decidable (Refs g k) := by unfold Refs; infer_instance
-instance (g : Cfg.Unit) (r : SymRef) : Decidable (Foreign g (r, .addr)) := by unfold Foreign; infer_instance
 
 /-- A unit with an external function and object, a static object, a
 local with its address taken, a call, a branch and a returned value. -/
@@ -128,12 +125,49 @@ def fR : SymRef := { name := "f" }
 -- What the unit defines, and so its foreign references.
 #guard decide (Defines unitR fR) && !decide (Defines unitR { name := "ext" }) && !decide (Defines unitR { name := "obj" })
 #guard decide (Foreign unitR ({ name := "obj" }, .addr)) && !decide (Foreign unitR (fR, .addr))
+-- A foreign direct call (`foreignCallB_iff`), and none for a symbol the
+-- unit does not call.
+#guard foreignCallB unitR { name := "ext" } && !foreignCallB unitR { name := "obj" }
+
+/-- A unit that calls and takes the address of its own function, and of
+a tentatively defined object, and calls a foreign one. -/
+def unitL : Cfg.Unit :=
+  match VerifiedCC.IR.Lc.LowerTests.parse "int ext(int);\nint t;\nint g(int x) { return x; }\nint h(void) { int *p = &t; return g(*p) + ext(1); }\n" with
+  | .ok p => match lower p with
+    | .ok lc => middle lc
+    | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+  | .error _ => { target := "", globals := [], decls := [], funcs := [] }
+
+#guard unitL.funcs.length == 2
+-- A call of a function the unit defines is not foreign; nor is the address
+-- of an object it defines tentatively (C17 6.9.2p2); the foreign call is.
+#guard decide (Refs unitL (.call (some { name := "g" }) { params := [.cint], ret := some .cint }))
+#guard !foreignCallB unitL { name := "g" } && foreignCallB unitL { name := "ext" }
+#guard decide (Refs unitL (.sym { name := "t" })) && decide (Defines unitL { name := "t" }) &&
+  !decide (Foreign unitL ({ name := "t" }, .addr))
 
 -- Indirect calls, edges and terminators, on instructions built here (the
 -- slice has no function pointers).
 #guard instrRefs fR (.call none (.indirect (.sym { name := "fp" })) { params := [.ptr], ret := none } [⟨.ptr, .slot 3⟩]) ==
   [.call none { params := [.ptr], ret := none }, .sym { name := "fp" }, .slot fR 3]
 #guard instRefs fR (.alloc [1, 2]) == [.slot fR 1, .slot fR 2] && instRefs fR (.free [2]) == [.slot fR 2]
+-- Each pointer operand of the body instructions, in order.
+def sA : Expr .ptr := .sym { name := "a" }
+def sB : Expr .ptr := .slot 9
+def tP : Temp .ptr := ⟨0⟩
+def tI : Temp .cint := ⟨1⟩
+#guard instrRefs fR (.load tP sA 8 false) == [.sym { name := "a" }]
+#guard instrRefs fR (.store sA sB 8) == [.sym { name := "a" }, .slot fR 9]
+#guard instrRefs fR (.init sB sA 8) == [.slot fR 9, .sym { name := "a" }]
+#guard instrRefs fR (.ptrAdd tP sA (.temp ⟨2⟩) 4 none) == [.sym { name := "a" }]
+#guard instrRefs fR (.ptrCmp tI .eq sA sB) == [.sym { name := "a" }, .slot fR 9]
+#guard instrRefs fR (.ptrDiff ⟨3⟩ sB sA 4) == [.slot fR 9, .sym { name := "a" }]
+#guard instrRefs fR (.ptrToInt tI sA) == [.sym { name := "a" }]
+#guard instrRefs fR (.ptrTruth tI sB) == [.slot fR 9]
+#guard instrRefs fR (.copy sA sB 4) == [.sym { name := "a" }, .slot fR 9]
+#guard instrRefs fR (.set tP sB) == [.slot fR 9]
+#guard instrRefs fR (.call (some ⟨.ptr, tP⟩) (.direct { name := "d" }) { params := [.ptr], ret := some .ptr } [⟨.ptr, sB⟩]) ==
+  [.call (some { name := "d" }) { params := [.ptr], ret := some .ptr }, .slot fR 9]
 #guard termRefs fR (.branch (Expr.const (w := .b32) (s := true) 1) ⟨4, [⟨.ptr, .sym { name := "t" }⟩]⟩ ⟨5, [⟨.ptr, .slot 7⟩]⟩) ==
   [.sym { name := "t" }, .slot fR 7]
 #guard termRefs fR (.jump ⟨4, [⟨.ptr, .sym { name := "j" }⟩]⟩) == [.sym { name := "j" }]

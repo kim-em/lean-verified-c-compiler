@@ -3591,7 +3591,8 @@ def timingOutcomes : IO Bool := do
     writeTiming (d ++ "/t.json") ["x"] (← ref.get)
     let .ok j := Lean.Json.parse (← IO.FS.readFile (d ++ "/t.json")).trimAscii.toString | return false
     let .ok os := j.getObjValAs? (List Lean.Json) "outcomes" | return false
-    let row (o : Lean.Json) : Option (String × String × Bool × String × Nat × Nat × Nat) := do
+    let row (o : Lean.Json) : Option (Nat × String × String × Bool × String × Nat × Nat × Nat) := do
+      let .ok i := o.getObjValAs? Nat "compilation" | none
       let .ok u := o.getObjValAs? String "unit" | none
       let .ok t := o.getObjValAs? String "tag" | none
       let .ok r := o.getObjValAs? Bool "replay" | none
@@ -3599,9 +3600,9 @@ def timingOutcomes : IO Bool := do
       let .ok c := o.getObjValAs? Nat "changed" | none
       let .ok k := o.getObjValAs? Nat "noChange" | none
       let .ok f := o.getObjValAs? Nat "fallback" | none
-      some (u, t, r, n, c, k, f)
-    return os.map row == [some ("f.c", "u1", false, "fold", 1, 2, 0), some ("f.c", "u1", false, "dce", 0, 2, 1),
-      some ("f.c", "u2", true, "fold", 0, 3, 0)]
+      some (i, u, t, r, n, c, k, f)
+    return os.map row == [some (0, "f.c", "u1", false, "fold", 1, 2, 0), some (0, "f.c", "u1", false, "dce", 0, 2, 1),
+      some (1, "f.c", "u2", true, "fold", 0, 3, 0)]
   finally
     IO.FS.removeDirAll d
 

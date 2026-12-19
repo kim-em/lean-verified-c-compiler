@@ -965,6 +965,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             let text ← try IO.FS.readFile f catch e => die s!"lean-cc: -fvcc-frozen-record={f}: {e}"
             match ← timed ref s!"replay:{f}" (IO.lazyPure fun _ => CheckImage.sidecarOf versionString f text) with
             | .ok sc =>
+              recordOutcomes ref sc.replay.name true sc.ob
               if let some p := sidecars.find? (·.note == sc.note) then
                 die s!"lean-cc: -fvcc-frozen-record={f}: the AST record of the frozen unit {sc.replay.name} is given twice (also {p.file})"
               sidecars := sidecars.push sc
@@ -978,7 +979,6 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
               | .error e => die s!"lean-cc: {out}: {e}"
             let some sc := sidecars.find? (·.note == fz)
               | die s!"lean-cc: {out}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}) has no AST record among the -fvcc-frozen-record= files whose replay gives its note, so it cannot be checked (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level): give its AST record with -fvcc-frozen-record="
-            recordOutcomes ref sc.replay.name true sc.ob
             replayed := replayed.push { path := sc.replay.name, prog := sc.replay.unit, obj := sc.ob, record := r,
                                         pie := fz.pie, pic := 0, profile := sc.replay.profile, optLevel := fz.level }
             continue
@@ -988,13 +988,14 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d) with
           | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
           | .ok (p, obj, same) =>
+            -- Its counts, whether or not the image's object is its (a pass ran).
+            recordOutcomes ref d.path true obj
             -- A unit that recompiles to other assembly than its object's
             -- is refused (PR 61's third review): the image holds the old
             -- object's bytes, and what the recompiled unit lacks (a
             -- definition removed since) would be taken for foreign code.
             unless same do
               die (CUnit.staleMessage out d)
-            recordOutcomes ref d.path true obj
             -- Recompiled under its record's profile and level, as `compileRecorded` does.
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }

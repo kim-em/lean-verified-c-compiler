@@ -42,7 +42,8 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   composition independent of which `lower` is in place;
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
-* after the middle end (`linearise`, then `ssa`), lane D's `ShapeExtra` of its output
+* after the middle end (`linearise`, then `ssa`, then the passes of the
+  unit's level, `middleAt`), lane D's `ShapeExtra` of its output
   (`ShapeExtra.check`, `Proof/Select/Ok.lean`), the premise of
   `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
   takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` is lane C's

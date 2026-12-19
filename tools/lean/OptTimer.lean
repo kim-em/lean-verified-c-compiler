@@ -24,11 +24,19 @@ compiler's pipeline (`Compile.compileWith`) stage by stage, timing each:
 lowering, `checkLowered`, linearisation, SSA construction, each
 middle-end pass of the level's schedule (`Opt.passesAt Opt.schedule`, in
 order, with its outcome counts), `checkLinearised`, selection,
-allocation, destruction, placement and emission. `--asm=OUT` writes the
+allocation with destruction (`prepare`, function by function, as the
+back end runs them), placement and emission. `--asm=OUT` writes the
 assembly (as `lean-cc -S` writes it, before its unit note). Each run prints one
 JSON line: the level, the stages' times in nanoseconds, the passes'
 counts, and whether the object's assembly is `compileUnit`'s
 (`agrees`), so that the stages timed are the compiler's.
+
+It times one assembly compile of one C input: it refuses what `lean-cc
+-S` refuses before compiling (an option the verified backend does not
+honour, `Driver.verifiedRefusal`; another mode or a query; an output
+other than `--asm=OUT`, which may not be the input) and after it (a
+hidden library name, `CUnit.checkHiddenLibrary`). It does not read
+response files (`@file`): give the options themselves.
 
 It is a measurement tool, not `lean-cc`: the driver reaches the compiler
 only through `compileProgram` (scripts/main-compiler.txt), and these
@@ -57,7 +65,7 @@ def stageE {α β : Type} (acc : IO.Ref (Array (String × Nat))) (name : String)
 
 /-- One run on program `p` at options `o`: the stages' times, the
 passes' counts, and whether the assembly is `compileUnit`'s. -/
-def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (String × String) := do
+def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (X64.Obj × String × String) := do
   let acc ← IO.mkRef #[]
   let lc ← stageE acc "lower" lower p
   stageE acc "checkLowered" (checkLowered p) lc
@@ -71,8 +79,9 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (String × String) := do
     counts := counts.push c
   stageE acc "checkLinearised" checkLinearised g
   let m ← stage acc "select" (X64.selectFor o) g
-  let m ← stage acc "regalloc" X64.Regalloc.unit m
-  let m ← stage acc "destruct" X64.Destruct.unit m
+  -- Allocation and destruction function by function, as the back end
+  -- runs them (`X64.prepare`).
+  let m ← stage acc "prepare" X64.prepare m
   let t ← stage acc "place" X64.placeTable m
   let obj ← stageE acc "emit" (fun m => X64.emit o m (X64.placeFrom t)) m
   let agrees := match compileUnit o p with
@@ -81,7 +90,7 @@ def run (o : Opts) (p : LeanCFrontend.Ast.Program) : IO (String × String) := do
   let stages := (← acc.get).toList.map fun (n, ns) => s!"\{\"stage\":\"{Driver.jsonEscape n}\",\"ns\":{ns}}"
   let cs := counts.toList.map fun (n, c, u, f) =>
     s!"\{\"pass\":\"{Driver.jsonEscape n}\",\"changed\":{c},\"noChange\":{u},\"fallback\":{f}}"
-  return (obj.asm.print, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
+  return (obj, obj.asm.print, s!"\{\"level\":\"{Driver.optLevelName o.optLevel}\",\"stages\":[{",".intercalate stages}],\"outcomes\":[{",".intercalate cs}],\"agrees\":{agrees}}")
 
 def usage : String := "usage: opt-timer [--runs=N] [--asm=OUT] [lean-cc option...] FILE.c"
 
@@ -95,26 +104,46 @@ def main (args : List String) : IO UInt32 := do
       match (a.drop "--runs=".length).toString.toNat? with
       | some n => if n > 0 then runs := n else throw (IO.userError usage)
       | none => throw (IO.userError usage)
+    else if a.startsWith "@" && a.length > 1 then
+      throw (IO.userError s!"opt-timer: {a}: response files are not read; give the options themselves")
     else rest := rest.push a
-  let some path := rest.back? | throw (IO.userError usage)
-  if path.startsWith "-" then throw (IO.userError usage)
   -- `lean-cc -S OPTION... FILE.c`'s options, resolved as `lean-cc` resolves them.
   let o ← match Driver.parse ("-S" :: rest.toList) with
     | .ok o => pure o
     | .error e => throw (IO.userError e)
+  -- One assembly compile of one C input, and nothing else: no other mode,
+  -- query, output, plan or record.
+  unless o.mode == .assemble && o.queries.isEmpty && !o.depsOnly && !o.syntaxOnly && !o.dryRun &&
+      o.output.isNone && o.timeReport.isNone && o.astRecord.isNone && o.saveTemps.isNone do
+    throw (IO.userError s!"opt-timer: only one assembly compile is timed ({usage}): no -o, mode, query, -###, --time-report, -save-temps or AST record")
+  let i ← match o.inputs.toList with
+    | [i] => if i.lang == .c && i.path != "-" then pure i else throw (IO.userError s!"opt-timer: {i.path}: not a C file")
+    | _ => throw (IO.userError s!"opt-timer: exactly one C input is timed ({usage})")
+  -- What the verified backend does not honour is refused, as `lean-cc` refuses it.
+  if let some e := Driver.verifiedRefusal o.codegen i then throw (IO.userError e)
+  -- The assembly is not written over the input.
+  if let some f := asmOut then
+    let canon (p : String) : IO String := do
+      match ← (IO.FS.realPath p).toBaseIO with
+      | .ok r => pure r.toString
+      | .error _ => pure p
+    if (← canon f) == (← canon i.path) then
+      throw (IO.userError s!"opt-timer: --asm={f}: the input file '{i.path}' is the same file")
   let o ← if o.needsPieLevel then pure { o with hostPieLevel := (← Driver.pieLevelOf o) } else pure o
   let fo ← match Driver.frontendOptions o with
     | .ok f => pure f
     | .error e => throw (IO.userError e)
-  let ik ← match ← Driver.frontendSliceFull fo path (macroMaps := Driver.macroPrefixMaps o.codegen.prefixMaps) with
+  let ik ← match ← Driver.frontendSliceFull fo i.path (macroMaps := Driver.macroPrefixMaps o.codegen.prefixMaps) with
     | .ok ik => pure ik
     | .error e => throw (IO.userError e)
-  let opts : Opts := { unitTag := Driver.CUnit.uniqueTag [] (← Driver.CUnit.canonical path),
+  let opts : Opts := { unitTag := Driver.CUnit.uniqueTag [] (← Driver.CUnit.canonical i.path),
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
                        hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel }
   for _ in [0:runs] do
-    let (asm, line) ← run opts ik.unit
+    let (obj, asm, line) ← run opts ik.unit
+    -- What `lean-cc` refuses after emission is refused here too.
+    if let .error e := Driver.CUnit.checkHiddenLibrary i.path obj then throw (IO.userError e)
     IO.println line
     if let some f := asmOut then IO.FS.writeFile f asm
   return 0
