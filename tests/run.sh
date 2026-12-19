@@ -2820,6 +2820,32 @@ rm -f "$out/time.jsonl"
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
+# --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
+# *Reporting*): one entry per pass per compiled unit, at the level the
+# unit ran. The schedule is empty until M1, so every level reports none;
+# each pass's PR adds its counts here.
+for lvl in -O0 -O1 -O2 -Os; do
+  rm -f "$out/time.jsonl"
+  "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [], o' \
+    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (none scheduled)" || fail "time report: outcome counts at $lvl"
+done
+rm -f "$out/time.jsonl"
+# The stage-by-stage timer runs the compiler's stages: its assembly is
+# `compileUnit`'s, at each level, with the schedule's counts.
+opt_timer="$root/.lake/build/bin/opt-timer"
+if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
+  for lvl in -O0 -O1; do
+    "$opt_timer" $lvl --runs=2 "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err"
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","regalloc","destruct","place","emit"] for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+  done
+  "$opt_timer" -Ox "$fx/b.c" > /dev/null 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has "not a level the driver accepts" < "$out/opt-timer.err" && pass "opt-timer refuses an unknown level" || fail "opt-timer: unknown level (exit $r)"
+else
+  fail "lake build opt-timer failed: $(tail -3 "$out/opt-timer-build.log")"
+fi
+
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "driver: -dumpmachine" || fail "driver: -dumpmachine"

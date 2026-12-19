@@ -96,6 +96,10 @@ import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules

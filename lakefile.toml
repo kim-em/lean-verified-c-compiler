@@ -59,6 +59,14 @@ name = "vcc-frozen-fixture"
 srcDir = "tests/lean"
 root = "FrozenFixture"
 
+# The pipeline's stages timed one by one, each middle-end pass with its
+# outcome counts (docs/design/OPT.md, section 2.3, *Reporting*): a
+# measurement tool, not `lean-cc`. Not a default target.
+[[lean_exe]]
+name = "opt-timer"
+srcDir = "tools/lean"
+root = "OptTimer"
+
 # Build-time unit tests (`#guard`). Built by `lake build Tests`.
 [[lean_lib]]
 name = "Tests"
