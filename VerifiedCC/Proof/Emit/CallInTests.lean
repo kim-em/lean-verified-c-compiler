@@ -1,0 +1,71 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Emit.SimCallIn
+import VerifiedCC.Target.AbiTests
+
+/-!
+# A call in's stack arguments at their bounds (`stackIn`, `inArgs`)
+
+With `%rsp = 0x1000` at the callee's entry, the first stack slot is at
+`0x1008`, and `hole` maps `[0x1008, 0x100F)`: seven bytes, the slot's
+last one unmapped. A 32-bit argument there is readable when its value
+bytes end at or below the free stack's end (`top`), its padding
+unmapped (`Abi.Readable` covers the value bytes only); it is `unread`
+when they end past `top`; a 64-bit one, whose last byte is unmapped, is
+`unread` whatever `top`.
+-/
+
+namespace VerifiedCC.Proof.Emit.CallInTests
+
+open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Target.AbiTests VerifiedCC.Backend.X64
+open VerifiedCC.Proof.Emit
+
+/-- The callee's entry, `%rsp = 0x1000`, with `hole` as memory. -/
+def holeEntry : MachineData := { regs := { rsp := 0x1000 }, dmem := hole }
+
+theorem memBytes_hole4 : Abi.memBytes hole 0x1008 4 = some [0, 0, 0, 0] := by
+  rw [Abi.memBytes, show List.range 4 = [0, 1, 2, 3] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole]
+  decide
+
+theorem memBytes_hole8 : Abi.memBytes hole 0x1008 8 = none := by
+  rw [Abi.memBytes, show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
+  simp only [List.mapM_cons, List.mapM_nil, byte_hole]
+  decide
+
+/-- Value bytes mapped and padding unmapped: readable. -/
+theorem stackIn_padding_unmapped : stackIn holeEntry 0x1010 .b32 0 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+  show (if 0x1008 + 4 ≤ 0x1010 then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rw [memBytes_hole4]; rfl
+
+/-- Value bytes ending exactly at `top`: readable. -/
+theorem stackIn_at_top : stackIn holeEntry 0x100C .b32 0 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+  show (if 0x1008 + 4 ≤ 0x100C then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rw [memBytes_hole4]; rfl
+
+/-- Value bytes ending one past `top`, though mapped: not readable. -/
+theorem stackIn_past_top : stackIn holeEntry 0x100B .b32 0 = none := by
+  show (if 0x1008 + 4 ≤ 0x100B then (Abi.memBytes hole 0x1008 4).map Mx.ofBytes else none) = _
+  rfl
+
+/-- A 64-bit argument whose last byte is unmapped: not readable. -/
+theorem stackIn_unmapped : stackIn holeEntry 0x1010 .b64 0 = none := by
+  show (if 0x1008 + 8 ≤ 0x1010 then (Abi.memBytes hole 0x1008 8).map Mx.ofBytes else none) = _
+  rw [memBytes_hole8]; rfl
+
+/-- Seven 32-bit parameters (registers zero): the seventh passed when
+its value bytes end at `top`, `unread` one byte below. -/
+def seven : List (Bits × Mx.VReg) := (List.range 7).map fun i => (.b32, ⟨i⟩)
+
+theorem inArgs_at_top :
+    (inArgs seven holeEntry 0x100C)[6]? = some (.mk Bits.b32.n ((Mx.ofBytes [0, 0, 0, 0]).setWidth Bits.b32.n)) := by
+  have h : inVal holeEntry 0x100C 6 .b32 = some (Mx.ofBytes [0, 0, 0, 0]) := stackIn_at_top
+  simp [inArgs, seven, h]; rfl
+
+theorem inArgs_past_top : (inArgs seven holeEntry 0x100B)[6]? = some (.unread false Bits.b32.n) := by
+  have h : inVal holeEntry 0x100B 6 .b32 = none := stackIn_past_top
+  simp [inArgs, seven, h]
+
+end VerifiedCC.Proof.Emit.CallInTests

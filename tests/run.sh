@@ -3686,6 +3686,19 @@ printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1
 if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then
   pass "intake: a call through a seven-fixed-parameter variadic prototype is accepted"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
+# Its foreign callee keeps the link's arity gate (six fixed parameters,
+# LinkError.arity, until abi-match PR C3): linked with a gcc definition,
+# the checked link refuses it and writes nothing.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\nint main(void) { return f() != 0; }\n' \
+  > "$out/va-seven-main.c"
+printf 'int v(int a, int b, int c, int d, int e, int f, int g, ...) { return a + g; }\n' > "$out/va-seven-def.c"
+rm -f "$out/va-seven"
+if ! gcc -c "$out/va-seven-def.c" -o "$out/va-seven-def.o" 2>"$out/s1.err"; then fail "intake: va-seven-def.c: gcc: $(head -2 "$out/s1.err")"
+elif "$cc" "$out/va-seven-main.c" "$out/va-seven-def.o" -o "$out/va-seven" 2>"$out/s1.err"; then
+  fail "link: a foreign callee with seven fixed parameters must be refused by the arity gate"
+elif grep -q 'LinkError.arity "v"' "$out/s1.err" && [ ! -e "$out/va-seven" ]; then
+  pass "link: a foreign variadic callee with seven fixed parameters is refused by the arity gate, no image"
+else fail "link: va-seven: $(head -4 "$out/s1.err")"; fi
 # 23 fixed parameters: the call's bound (slice.call), then both
 # parameter bounds (bounds.params, at the declaration and at the call),
 # in that order.

@@ -17,7 +17,7 @@ Build-time tests, on C sources parsed and elaborated by the frontend
   the call), structured control flow (`loop`, `block`, `exit`), scopes,
   initialisations;
 * the source predicates: a unit outside the slice or with a
-  function of seven parameters is rejected with its reasons (`Slice`,
+  function of 23 parameters is rejected with its reasons (`Slice`,
   `Bounds`);
 * every program of `tests/intake/accept` satisfies `Typed` and lowers
   to a well-formed unit

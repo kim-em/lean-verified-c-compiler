@@ -1009,11 +1009,10 @@ first PR and agreed with lane G before its proof starts.
   operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, variadic definitions and incoming stack
-  parameters (planned to remove `Bounds`'s six-parameter limits, see
-  `Bounds.check`; its other checks stay; calls of variadic functions,
-  with outgoing stack arguments up to 22 in all, are in the slice since
-  call-stack-args).
+  with the shared classifier, and variadic definitions (incoming stack
+  parameters are in the slice since #755, `Bounds.maxParams` 22; calls
+  of variadic functions, with outgoing stack arguments up to 22 in all,
+  since call-stack-args).
 
 ## 7. Work breakdown
 

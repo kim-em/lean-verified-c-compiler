@@ -2,9 +2,9 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  * Released under the Apache License 2.0; see LICENSE and NOTICE.
  *
- * scripts/tracker/classics/words.c: a checksum of an array of words
- * walked by a byte cursor, each word read through the cursor converted
- * back to a word pointer (software tracker, docs/TRACKER.md).
+ * scripts/tracker/classics/words.c: a checksum of an array of words,
+ * each word read through its byte pointer converted back to a word
+ * pointer (software tracker, docs/TRACKER.md).
  *
  * The bounds demo: its only construct outside lean-cc's intake is the
  * conversion of a byte pointer back to a pointer to the word it points
@@ -16,13 +16,18 @@
 
 static const char hex[] = "0123456789abcdef";
 
-static unsigned checksum(const unsigned char *cur, int n) {
+/* The bytes of one word: a character view of it (C17 6.3.2.3p7). */
+static const unsigned char *bytes_of(const unsigned *w) { return (const unsigned char *)w; }
+
+/* Each word read back through its character view, the conversion back
+   giving a pointer to the word (C17 6.3.2.3p7). */
+static unsigned checksum(const unsigned *data, int n) {
   unsigned s = 0;
   int i;
   for (i = 0; i < n; i++) {
-    const unsigned *w = (const unsigned *)cur;
+    const unsigned char *b = bytes_of(&data[i]);
+    const unsigned *w = (const unsigned *)b;
     s = (s << 5 | s >> 27) ^ *w;
-    cur += sizeof(unsigned);
   }
   return s;
 }
@@ -33,7 +38,7 @@ int main(void) {
   int i;
   for (i = 0; i < 8; i++)
     data[i] = 0x9e3779b9u * (unsigned)(i + 1);
-  s = checksum((const unsigned char *)data, 8);
+  s = checksum(data, 8);
   for (i = 28; i >= 0; i -= 4)
     putchar(hex[(s >> i) & 15u]);
   putchar('\n');

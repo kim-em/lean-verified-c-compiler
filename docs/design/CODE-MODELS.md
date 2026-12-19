@@ -1257,12 +1257,11 @@ names another, and that PR may refine, merge or replace them.
   stack argument starts at `%rsp + 8`, which is the caller's pre-call
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
-  The calls into our units pass every argument in registers (`Bounds`:
-  six parameters, `stackSize = 0`), so the area is empty; only our
-  calls out, of variadic functions, pass stack arguments (since
-  call-stack-args). Once calls in take stack parameters,
-  the area, from the pre-call `%rsp` up by the call's argument size, is
-  a second bound kept apart from the first: no live announcement may
+  Calls into our units take stack parameters since #755 (`Bounds`: up
+  to 22 parameters, the seventh on in the area), and our calls out pass
+  stack arguments since call-stack-args, so the area is not empty in
+  general. The area, from the pre-call `%rsp` up by the call's argument
+  size, is a second bound kept apart from the first: no live announcement may
   intersect it either, and the window's end is that area's end, not the
   pre-call `%rsp`. The premise is about the stack range
   only: a buffer elsewhere, on the heap or in static data, at a lower

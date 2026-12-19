@@ -158,14 +158,15 @@ is the frame's bottom, `[rsp, rsp + outArea)` during the body, and it
 holds only the stack arguments of the call being made. -/
 def outArea : Nat := 128
 
-/-- The function may call out: it has an indirect call, or a direct call
-of an external-linkage symbol other than itself (a call of a function of
-the units, `Mx.Step.callInt`, needs no area, but which of them that is
-lies outside the unit). A call of an internal-linkage symbol is of the
-unit's own function (`Mx.Step.callExt` asks `f.internal = false`). A
-direct call passing more than six arguments, of any function, also
-counts: its stack arguments go in the outgoing argument area, where the
-callee reads its parameters past the sixth (`prologue`). -/
+/-- The function has the outgoing argument area: it may call out (an
+indirect call, or a direct call of an external-linkage symbol other than
+itself: the environment's argument window, `Open.argWindow`; a call of a
+function of the units, `Mx.Step.callInt`, needs no window, but which of
+them that is lies outside the unit; a call of an internal-linkage symbol
+is of the unit's own function, as `Mx.Step.callExt` asks
+`f.internal = false`), or it has a direct call passing more than six
+arguments, of any function, whose stack arguments go in the area, where
+the callee reads its parameters past the sixth (`prologue`). -/
 def callsOut (f : Mx.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
     | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)

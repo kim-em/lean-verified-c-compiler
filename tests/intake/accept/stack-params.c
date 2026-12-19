@@ -44,7 +44,7 @@ static unsigned long many22(unsigned long a0, unsigned long a1, unsigned long a2
 
 /* A recursive one: its own calls pass stack arguments too. */
 static long rec8(long n, long a, long b, long c, long d, long e, long f, long g) {
-  if (n == 0) return a + b + c + d + e + f + g;
+  if (n == 0) return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g;
   return rec8(n - 1, g, a, b, c, d, e, f + n);
 }
 

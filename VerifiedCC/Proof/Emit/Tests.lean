@@ -322,8 +322,7 @@ def nothereDecl (internal : Bool) : VerifiedCC.IR.Lc.FuncDecl := { name := nothe
 #guard dirPlaceable ⟨.word 8 (.int64 0), 8⟩
 
 
-/-- 23 parameters fail emission's checks; 22 pass, as do seven (named,
-for the mutation check). -/
+/-- 23 parameters fail emission's checks; 22 pass, as do seven. -/
 theorem many_params_unchecked :
     unitChecks (manyParams 23) [] = false ∧ unitChecks (manyParams 22) [] = true ∧
       unitChecks (manyParams 7) [] = true := by

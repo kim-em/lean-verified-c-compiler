@@ -1032,7 +1032,9 @@ linked-image check's foreign functions count their arguments per class
 `LinkError.arity` bounds by six; SSE, `sse`, at most eight; and the
 result's class, `sseRet`; `--foreign=NAME:N[+M][:sse|:int]`). Emission's
 caps are about INTEGER-only units today: `unitChecks` counts a defined
-function's or used declaration's parameters against six, and
+function's or used declaration's parameters against 22 (`Emit.maxArgs`,
+since stack parameters, #755; a foreign callee's fixed parameters stay
+at most six, `LinkError.arity`), and
 `Emit.callArgsOk` a call's arguments against 22 (`Emit.maxArgs`: six in
 registers, sixteen in the outgoing stack area, since call-stack-args),
 until the compiler passes floating values and both count per bank
@@ -1473,9 +1475,12 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   result of class SSE (`Emit.callArgsOk`, `unitChecks`) until floats
   S2b2b passes them in `%xmm0`-`%xmm7` (docs/design/FLOATS.md).
 - The compiler's functions and the declarations a unit uses have at
-  most six INTEGER parameters, all in registers (`Bounds`); only a call of a variadic
-  function passes more, up to 22 (`Slice.maxCallArgs`), the seventh and later
-  in the caller's outgoing argument area at the bottom of its frame
+  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755),
+  and a call passes up to 22 arguments (`Slice.maxCallArgs`), the seventh
+  and later in the caller's outgoing argument area at the bottom of its
+  frame, where a function of the units reads them at its entry; a foreign
+  callee's fixed parameters stay at most six (the link's arity gate,
+  `LinkError.arity`, until abi-match PR C3)
   (`Frame.outArea`, which the environment may change during the call,
   `Open.argWindow`); `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
