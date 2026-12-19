@@ -1211,20 +1211,24 @@ theorem notVariadic_of_checkFunction {f : FunctionDecl} {b : FunctionBody} (hb :
   · simp [hv, hb, reject_ne] at h'
 
 /-- **The trailing arguments of a checked variadic call** (`Slice.checkVaArgs`):
-at most `Slice.maxCallArgs` arguments in all, the trailing ones of slice
-types. -/
+at most `Slice.maxCallArgs` arguments of class INTEGER and
+`Slice.maxSseArgs` of class SSE, the trailing ones of slice types. -/
 theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args : Array Expr}
     (h : (Slice.checkVaArgs loc name fty args).rejections.isEmpty = true) (hv : fty.variadic = true) :
-    args.size ≤ Slice.maxCallArgs ∧
+    (Slice.intCount (Slice.callType fty args).params ≤ Slice.maxCallArgs ∧
+      Slice.sseCount (Slice.callType fty args).params ≤ Slice.maxSseArgs) ∧
       ∀ a ∈ args.toList.drop fty.params.length, (Slice.QualType.slice? a.ty).isSome = true := by
   unfold Slice.checkVaArgs at h
   rw [if_pos hv] at h
   simp only [rej_append, isEmpty_append] at h
-  obtain ⟨h1, h2⟩ := h
-  refine ⟨?_, fun a ha => ?_⟩
+  obtain ⟨⟨h1, h1'⟩, h2⟩ := h
+  refine ⟨⟨?_, ?_⟩, fun a ha => ?_⟩
   · split at h1
     · assumption
     · simp [reject_ne] at h1
+  · split at h1'
+    · assumption
+    · simp [reject_ne] at h1'
   · have := (Lower.SliceCheck.foldl_empty _ (fun a => (Slice.checkTy loc s!"a variadic argument of '{name}'" a.ty).rejections)
       (fun acc a => rfl) _ _ h2).2 a ha
     unfold Slice.checkTy at this
@@ -1549,7 +1553,7 @@ theorem res_call (hS : Setting Γ X) {fn : Expr} {args : Array Expr} {fty : FunT
             refine ⟨hlen, ?_⟩
             cases hvf : fty.variadic
             · exact .inl rfl
-            · exact .inr (hlen ▸ (checkVaArgs_parts hva hvf).1)
+            · exact .inr (checkVaArgs_parts hva hvf).1
           · have hz : ∀ ap ∈ (args.toList.take fty.params.length).zip fty.params,
                 ap.1.ty.ty.erase = ap.2.ty.nonAtomic.erase := by
               intro ap h

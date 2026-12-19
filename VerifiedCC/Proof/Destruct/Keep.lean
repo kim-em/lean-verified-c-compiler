@@ -263,14 +263,14 @@ sections, from the original's. -/
 theorem unitChecks_unit {m : Mx.Unit} {secs : List ObjSection} (h : unitChecks m secs = true) :
     unitChecks (Destruct.unit m) secs = true := by
   unfold unitChecks at h ⊢
-  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h ⊢
-  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩, h8⟩ := h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩ := h
   have hfun : ∀ f ∈ (Destruct.unit m).funcs, ∃ f0 ∈ m.funcs, f = func f0 := by
     intro f hf
     simp only [unit_funcs, List.mem_map] at hf
     obtain ⟨f0, hf0, rfl⟩ := hf
     exact ⟨f0, hf0, rfl⟩
-  refine ⟨⟨⟨⟨⟨⟨?_, h2⟩, ?_⟩, h4⟩, h5⟩, ?_⟩, fun f hf => ?_⟩
+  refine ⟨⟨⟨⟨⟨?_, h2⟩, ?_⟩, h4⟩, h5⟩, ?_⟩
   · intro f hf
     obtain ⟨f0, hf0, rfl⟩ := hfun f hf
     refine ⟨(h1 f0 hf0).1, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
@@ -294,7 +294,5 @@ theorem unitChecks_unit {m : Mx.Unit} {secs : List ObjSection} (h : unitChecks m
         cases i <;> simp only [callDeclared, any_name_unit, unit_decls]]
       exact h7 f0 hf0 lb0 h0 i hi0
     · rfl
-  · obtain ⟨f0, hf0, rfl⟩ := hfun f hf
-    exact h8 f0 hf0
 
 end VerifiedCC.Proof.Destruct

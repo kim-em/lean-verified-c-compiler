@@ -1205,32 +1205,38 @@ semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
 the seventh argument on, to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
-before the call); the emitted code sets `%al` to 0 before every call
-(no vector registers, psABI 3.5.7).
+before the call); the emitted code sets `%al` before every call to its
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
+shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  arguments in all (`slice.call`: with integer and pointer arguments
-  only, six go in registers and the rest on the stack, in the 128-byte
-  outgoing argument area, which is the target's argument window,
-  ABI-MATCH.md 4, so at most 16 there; the count is a total, also with
-  the internal floats flag, under which a floating fixed parameter would
-  take a vector register instead), and a trailing argument whose type is not
+  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  class since floats S2b2b: six INTEGER ones go in registers and the
+  rest on the stack, in the 128-byte outgoing argument area, which is
+  the target's argument window, ABI-MATCH.md 4, so at most 16 there;
+  with the internal floats flag a floating named parameter takes a
+  vector register and counts against the eight SSE ones; with the
+  shipped flag off there is none), and a trailing argument whose type is not
   an integer or pointer type of the slice (`slice.type`; a `double`
   argument is refused even with floats on, since it would go in a
   vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
   definitions, the used declarations and the calls' function types, at
-  22, so a call through a 23-parameter variadic prototype also gets
-  `bounds.params`; one through a seven-parameter prototype is in the
-  intake, its foreign callee refused by the link's arity gate,
-  `LinkError.arity`, six fixed parameters, until abi-match PR C3).
+  22 INTEGER and eight SSE ones, so a call through a variadic prototype
+  of 23 INTEGER parameters also gets `bounds.params`; one through a
+  prototype of seven INTEGER parameters is in the intake, its foreign
+  callee refused by the link's arity gate, `LinkError.arity`, six fixed
+  INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
+  `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
+  so seven fixed SSE parameters fit both, though the flags-off C intake
+  refuses them).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).
 * The declarations (`Lc.FuncDecl.variadic`) of variadic functions match
   a call whose parameters extend theirs and whose result is theirs
   (`Lc.DeclSigOK` by types; `Mx.declFits` and `Emit.callDeclared` by
-  widths), and the linked-image check gives a variadic
+  widths and register classes), and the linked-image check gives a variadic
   prototype the arity of its fixed parameters (`ImageCheck.protosOf`,
   `CUnit.foreignOf`).
 
