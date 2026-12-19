@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-20 03:30 AEDT, main at `8492fc072` (#793, merged 03:18).
+As of 2026-12-20 07:30 AEDT, main at `ac4eba005` (#761, merged 07:13).
 All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
@@ -10,11 +10,12 @@ all four.
 
 ## Hosted CI and the tracker page
 
-- CI on main last passed at `85cbe5d00` (#769, 01:59). The runs at
-  `308d8233b`, `846ab347b` and `5e18548b3` were cancelled by later pushes;
-  `92c88697b` (#834) is in progress and `8492fc072` (#793) is queued.
-- The live page is generated from results of 02:09, at revision
-  `5fef22da6` (#792): 25 compile, 78 refused, 103 programs.
+- CI on main last passed at `976db064a` (#816, finished 06:47). The runs
+  at `370275578`, `91fd577db`, `ed9d15a88` and `93eff4f7f` were cancelled
+  by later pushes; `ab5f37694` (#860) is in progress and `ac4eba005`
+  (#761) is pending.
+- The live page is generated from results of 06:49, at revision
+  `976db064a` (#816): 27 compile, 78 refused, 105 programs.
 
 ## Milestones
 
@@ -26,138 +27,146 @@ assume the current pace on main holds and rest on the work in flight below.
 | 1 | Skeleton and boundaries | done | |
 | 2 | The memory-bridge spike | done | |
 | 3 | First slice | done | |
-| 4 | Language slices | in progress | about a week |
+| 4 | Language slices | in progress (aggregates A #718, floats S2b2b #800 and S3a #856, bounds PRs 2–3 #843 and #860 merged) | about a week |
 | 5 | Driver for real builds | in progress | 1–2 weeks; follows the tracker unblockers |
-| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; #645 PR B merged, #751) | about 2 days |
+| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done; #645 PR C1 #816 and PR D #806 merged) | about 2 days |
 | 7 | SSA and the proved allocator | done (#306) | |
-| 8 | Optimisation slices | in progress (1b-i #713, 1b-ii-a #793 merged) | 1–2 weeks |
-| 9 | Further language slices | in progress (semantics) | 2–3 weeks |
+| 8 | Optimisation slices | in progress (1b-ii-b #802, 1b-ii-c #858 merged) | 1–2 weeks |
+| 9 | Further language slices | in progress (semantics; VLA design #873 open) | 2–3 weeks |
 | 10 | Concurrency | in progress (stdio design merged, #430) | 3–4 weeks |
-| 11 | Hardening and debug information | in progress (S1a #792, S1b1 #834 merged; plan #758 open) | 2–3 weeks after #758 merges |
-| 12 | Real code at scale | plan in review (#777); RC-1 is #795 | 3–4 weeks |
-| 13 | AArch64 | in progress (R1 #760 merged); plan #757 waits on Kim's answer to Q1–Q5 | 4–6 weeks |
-| 14 | C function specifications and Lean-toolchain interop | in progress (#756 merged; #820 open) | 2–3 weeks |
+| 11 | Hardening and debug information | in progress (plan #758 and S1b2 #854 merged) | 2–3 weeks |
+| 12 | Real code at scale | in progress (plan #777 merged; RC-1 #795 open) | 3–4 weeks |
+| 13 | AArch64 | in progress (plan #757 and R2 #823 merged) | 4–6 weeks |
+| 14 | C function specifications and Lean-toolchain interop | in progress (#820 merged, #239 closed; #872 open) | 2–3 weeks |
 
-- **4.** Floats: S2b2b (#800) is at its gate, then S3; about 1–2 days.
-  Aggregates A/B/C (#718, #771, #778), fn-ptr F3a/F3b (#752, #782) and
-  bounds PRs 2–3 (#843, then the next; PR 1 is #776, merged): 2–4 days.
-- **6.** #645's PR C1 (#816), C2a (#835), C2b (no PR yet) and D (#806) are
-  in flight.
-- **8.** 1b-ii-b (#802) is re-gating.
+- **4.** Floats S3b is next, 1–2 days. Aggregates B/C (#771, #778) are
+  re-gating. Fn-ptr F3a/F3b (#752, #782) are in review, 2–3 days. Bounds
+  is done (#755 closed).
+- **6.** #645 PR C2a (#835) is queued to merge; C2b follows.
+- **8.** 1c, constant folding (#863), is in review.
+- **9.** The VLA and alloca design (#873, `docs/design/VLA.md`) and PR 7a,
+  and volatile c-1a, are in progress.
+- **11.** P2a, the canary slot (#866), is in review.
+- **12.** RC-1 (#795) is queued to merge; RC-1b (#848) is in review. The
+  plan's D1–D4 wait on Kim (ledger 165).
+- **13.** The plan's Q1–Q5 wait on Kim (ledger 163).
+- **14.** #699's second view (#872, TRUSTED) is in review.
 
 ## Work in flight
 
-Heads are the live PR heads at 03:30.
+Heads are the live PR heads at 07:30.
 
-- #800 (`e87e50bf9`): floats S2b2b, xmm emission (TRUSTED). At its gate.
-- #752 (`d5c563d4f`): fn-ptr F3a, function pointers in the intake
-  (TRUSTED). Codex round 5.
-- #782 (`8067374f6`, draft): fn-ptr F3b-i, function-pointer parameters,
-  results, members and conversions (TRUSTED). Codex round 4.
-- #718 (`b2e7efc30`): aggregates PR A, automatic structures without an
-  initialiser. Codex round 17.
-- #771 (`0afbd6cd6`, draft): aggregates PR B, structure assignment
-  (TRUSTED). Codex round 5.
-- #778 (`1d1076cf7`): aggregates PR C, arrays of arrays and pointers to
-  arrays (TRUSTED). Final checks.
-- #843 (`bc6fc38c8`): bounds PR 2, narrowing-size scalar pointer
-  conversions (TRUSTED). At its stop round, gating.
-- #802 (`3862c6f54`, draft): milestone 8 PR 1b-ii-b. Re-gating.
-- #758 (`d37e0f87f`): milestone 11 plan. Codex round 19.
-- #777 (`bc85f4c54`): milestone 12 plan. Gating.
-- #757 (`198aa75e1`): milestone 13 plan. Codex round 23.
-- #795 (`87eacf84f`): RC-1, BoolInit's integer scanner (milestone 12).
-  Astra round 7.
-- #823 (`b63e4d901`): milestone 13 R2, the lifting leaves `Target/X64/`
-  (TRUSTED). Gate 4.
-- #806 (`875ce1bf8`, draft): #645 PR D, the stack-buffer run fixtures.
-  Re-gating.
-- #816 (`28cc0e9f3`): #645 PR C1, the call in's stack-bottom witness and
-  the heap-aware free stack (TRUSTED). Gating.
-- #835 (`e70112449`, draft): #645 PR C2a, the stack the units' calls hold
-  (TRUSTED). Codex round 4.
-- #762 (`a1ef2fe53`): documentation queue (TRUSTED, docstrings only).
-  Gating.
-- #836 (`3e3e6e9f6`): docs PR A, pre-existing items from #781, #804 and
-  #819.
-- #821 (`1f48fe18d`): tracker and CI report fixes (#766). Codex round 4.
-- #761 (`f73533000`): test-harness fixes (#748, #717, #649). Codex
-  round 7.
-- #785 (`325b2a8b5`): an initialiser list's values in any order, C17
-  6.7.9p23 (c17-148, TRUSTED). Codex round 6.
-- #820 (`92950ff81`): milestone 14, per-return snapshot masks (#699)
-  (TRUSTED). Its round 2 was the stop round.
-- #784 (`fbcb0f250`): PLAN.md, four stale passages. Waits on Kim
-  (ledger 162).
-- #749 (`35365fa9a`, draft): port to lean-hardware-float's value-type API
+**Merge queue.** Lean merges wait for #785. The order is #785, #853, #795,
+#778, #835.
+
+- #785 (`bda751d2b`): an initialiser list's values are evaluated in any
+  order, C17 6.7.9p23 (c17-148, TRUSTED).
+- #853 (`6bf8a7088`): the frozen unit's system files in `VerifiedCCSpec`
+  (#731, TRUSTED).
+- #795 (`aab630a6e`): RC-1, BoolInit's integer scanner (milestone 12).
+- #778 (`2a1a0a1cb`): aggregates PR C, arrays of arrays and pointers to
+  arrays (TRUSTED).
+- #835 (`dda0a6325`, draft): #645 PR C2a, the stack the units' calls hold
+  (TRUSTED).
+
+**In review or gating.**
+
+- #863 (`d0b898b3c`): milestone 8 PR 1c, constant folding (M1).
+- #836 (`7747097db`): docs, pre-existing items from #781, #804 and #819.
+- #821 (`235a53284`): tracker and CI report fixes (#766).
+- #771 (`bd984b7c5`, draft): aggregates PR B, structure assignment
+  (TRUSTED).
+- #752 (`2cc873a24`): fn-ptr F3a, function pointers in the intake
+  (TRUSTED).
+- #782 (`83f2cad2d`, draft): fn-ptr F3b-i, function-pointer parameters,
+  results, members and conversions (TRUSTED).
+- #865 (`e440924ee`): `_Noreturn` functions in the intake, except on
+  `main` (functions unblocker PR A, TRUSTED).
+- #866 (`6b5e21317`): milestone 11 P2a, the canary slot.
+- #872 (`a6807b9eb`): milestone 14, the views at the last handoffs (#699,
+  TRUSTED).
+- #848 (`589ecc81f`): milestone 12 RC-1b, integer members of static
+  aggregates (#807).
+- #873 (`6ea5153b9`): milestone 9, the VLA and alloca design.
+
+**No PR yet.** Floats S3b; volatile c-1a; milestone 9 VLA PR 7a; the
+harness defects batch (#779, #773).
+
+**Other.**
+
+- #784 (`fbcb0f250`): PLAN.md, four stale passages. Waits on Kim (ledger
+  162).
+- #749 (`a2dc94585`, draft): port to lean-hardware-float's value-type API
   and adopt lean-c-frontend decision 56 (new pins for all four
   dependencies).
 - #709 (`592a36476`, draft): aggregates plan. #712 (`ac5b62d62`, draft):
   fn-ptr plan.
+- lean-c-frontend #365 (`__builtin_alloca`, open), then #374
+  (`Program.eraseEnums`, open), which unblocks enums (#416 here).
 
-**Frontend pin queue.** On lean-c-frontend main and serialised behind
-the pin bump after #749: #338 (closes #330), #341, #343 and #346
-(nullToPointer, closes #327), all merged there. Open there: #342, #344,
-#347 and #350–#352. Three live frontend miscompiles are tracked here:
-#829 (lean-c-frontend #342), #837 (#344) and #844 (the #837 family).
-
-## Merged since the last snapshot (#684)
+## Merged since the last snapshot (#847)
 
 | PR | Merge commit | Time | What |
 |---|---|---|---|
-| #706 | `33330ef68` | 19 Dec 22:38 | Pointer subtraction through the intake (ptr-diff, TRUSTED) |
-| #714 | `1792f7cb0` | 19 Dec 23:19 | Tracker sample theorems: fib's C theorem and machine-code corollary (#698) |
-| #756 | `c67487508` | 19 Dec 23:54 | CallSpec and CallEntry see the shared view (#239, TRUSTED) |
-| #713 | `ed5d0b660` | 00:05 | Milestone 8 PR 1b-i: the pass framework, with an empty pass list |
-| #767 | `fc6b9d373` | 00:42 | Docs: COMPLETENESS and COMPILER-ARCH pre-existing defects (#764) |
-| #751 | `36631ba94` | 00:45 | The layout witness on the boundary events (#645 PR B, TRUSTED) |
-| #759 | `c66ab0614` | 00:56 | CI: authenticated, backed-off tracker fetches; the daily run uses its own copy (#675) |
-| #792 | `5fef22da6` | 01:08 | Stack clash S1a: `StackProbed`, proved of every emitted code section |
-| #760 | `8a032f8bb` | 01:27 | Milestone 13 R1: the back end owns its selection premise (`Backend.ready`) |
-| #794 | `308d8233b` | 01:55 | Docs: foreign startup pointers and announcements (restrictions 7 and 8, #746) |
-| #769 | `85cbe5d00` | 01:59 | Tracker sample theorems: hanoi's first number printed, in C and machine code (#698) |
-| #776 | `846ab347b` | 02:29 | Stack parameters: `Bounds.maxParams` is 22 (bounds PR 1 of #755, TRUSTED) |
-| #825 | `5e18548b3` | 02:55 | Foreign startup pointers keep only their rebuilt provenance (#805 item 2, c17-154, TRUSTED) |
-| #834 | `92c88697b` | 03:09 | Stack clash S1b1: the register classifier against Kraken, and how `%rsp` moves |
-| #793 | `8492fc072` | 03:18 | M8 PR 1b-ii-a: the slot discipline, and the Theorem 2 chain over any schedule |
+| #757 | `3d2df9e4f` | 03:43 | Milestone 13: plan |
+| #802 | `b60b054fd` | 03:45 | M8 PR 1b-ii-b: model-only classification, `Opt.BSim`/`MxBSim`, `Opt.TEq`, witness plan, cap calculator |
+| #777 | `cf7086eb8` | 03:47 | Milestone 12: plan |
+| #806 | `d45ad122e` | 03:50 | Tests: the stack-buffer run fixtures of CODE-MODELS section 10 (#645 PR D) |
+| #800 | `3035eea33` | 04:07 | Floats S2b2b, xmm emission: SSE parameters, arguments and results (#692, TRUSTED) |
+| #851 | `0f928e26b` | 04:25 | Docs: M8 follow-up |
+| #823 | `1fe0f2a00` | 04:30 | The lifting leaves `Target/X64/` (milestone 13 R2, TRUSTED) |
+| #758 | `1bbacae44` | 04:45 | Milestone 11: plan |
+| #843 | `9a0a1385d` | 04:47 | `Slice.checkBackCast` admits a narrowing-size scalar pointer conversion (bounds PR 2 of #755, TRUSTED) |
+| #816 | `976db064a` | 05:06 | The call in's stack-bottom witness and the heap-aware free stack (#645 PR C1, TRUSTED) |
+| #820 | `c33e0dc85` | 05:40 | Per-return snapshot masks (#699, TRUSTED) |
+| #858 | `5539ba73a` | 05:50 | M8 PR 1b-ii-c: totality generic in the pass schedule (#770) |
+| #762 | `a7cc7cf14` | 05:53 | Documentation queue (TRUSTED, docstrings only) |
+| #833 | `370275578` | 06:08 | Docs: pre-existing defects from the #762, #767, #792 and #794 reviews (batch B) |
+| #856 | `91fd577db` | 06:09 | `Select.correct` with floats: drop `funcFltFree` (#692, S3a) |
+| #718 | `ed9d15a88` | 06:18 | Aggregates PR A: admit automatic structures without an initialiser |
+| #860 | `ab5f37694` | 06:46 | `Slice.checkCompCast` removed (bounds PR 3 of #755, TRUSTED) |
+| #854 | `93eff4f7f` | 06:57 | The stack-clash guarantee; the dated exception ends (S1b2, TRUSTED) |
+| #761 | `ac4eba005` | 07:13 | Tests: harness fixes from #748, #717 and #649 |
 
-Times are 20 Dec unless marked.
+All on 20 Dec.
 
 ## Issues of interest
 
-All open.
+All open unless marked.
 
-- **#290** (verified_extern): the pieces a downstream verification project
-  needs. Done: frozen-AST compile API (#483), foreign `PT_TLS` (#532), PIE
-  linking (#244), the AST-only image check (#648, #662), the `LinkedFrom`
-  handoff (#680), consistent placement of the pinned startup memory
-  (#735). Left: the fixture instantiating `CImplements.toImage`, which
-  waits on #36, #239 and #240 (all open).
-  Last status comment 19 Dec 00:42.
-- **#729** (from lean-ffi-proofs): a call-in bridge, `CImplements` from
-  `VerifiedCCLogic`'s `Exec` for scalar parameters. lean-ffi-proofs has a
-  working version against `00d3b2ff` and asks whether to open it as a PR
-  here or keep it on its side; no reply yet.
+- **#290** (downstream verification project): the pieces it needs. Left:
+  the fixture instantiating `CImplements.toImage`, which waits on #36 and
+  #240 (open); #239 closed 05:43. Last status comment 19 Dec 00:42.
+- **#729** (from lean-ffi-proofs): a call-in bridge. Answered 03:31: open
+  it as a PR here, in `VerifiedCCLogic`.
 - **#731** (from lean-ffi-proofs): occurrence-keyed `systemFiles` in
-  `VerifiedCCSpec`, kernel-reducible. No reply yet.
-- **#243** (verified_extern): lean-cc as Lake's C compiler. The in-repo
-  Lake fixture passes; the issue closes when a pinned third-party Lake
-  package's `extern_lib` C builds, links and passes its tests under an
-  unmodified Lake. Needs `lean.h`, so after milestone 9 (atomics).
-- **Milestone 14:** #239 (`CallInTotal`, `CImplements`, `ImageGuarantee`;
-  #756 merged), #240 (`CImplements.toImage`), #699 (the parts #237
-  deferred; #820 open).
-- **#698**: tracker sample theorems. fib (#714) and hanoi (#769) are
-  merged.
-- **#829, #837, #844**: frontend miscompiles. Fixes are in progress on the
-  lean-c-frontend side (#342, #344, #347, #350–#352) and land here with the pin bump after
-  #749.
-- **#748**: pre-existing test-harness defects; #761 fixes them.
+  `VerifiedCCSpec`. Accepted; PR #853.
+- **#243**: lean-cc as Lake's C compiler. After milestone 9 (atomics).
+- **Milestone 14:** #240 (`CImplements.toImage`), #699 (the parts #237
+  deferred; #820 merged, #872 open). #239 closed.
+- **#698**: tracker sample theorems.
+- **#829, #837, #844**: frontend miscompiles. lean-c-frontend #342, #344,
+  #347 and #350–#352 are closed there; the fixes reach here with the pin
+  bump after #749.
+- **#748**: pre-existing test-harness defects. Still open after #761.
 - **#719**: `Red.memcpy` picks `.undef` bytes at the copy (c17-149).
-- **#514**: pointer-fragment copies (c17-143, c17-144); #771 adds
-  structure assignment as a further route to both.
+- **#514**: pointer-fragment copies (c17-143, c17-144); #771 adds a
+  further route to both.
+- **#861**: #645 PR C2a follow-ups from #835's review.
+- **#867**: the intake accepts `inline main` (C17 6.7.4p4).
+- **#868**: floats, floating trailing arguments of variadic calls.
+- **#869**: floats, arrays of `float`/`double` and pointers to them.
+- **#870**: floats, qualified floating types.
+- **#871**: floats, `#pragma STDC FENV_ROUND FE_DYNAMIC` in `<math.h>`'s
+  classification macros.
+- **#874**: the intake accepts `sizeof` of a function designator (C17
+  6.5.3.4p1).
+- **#875**: noreturn by symbol (`Linked.NoreturnFn`, `noInlineMain` over
+  `sharedFunctions`).
 
 ## Waiting for Kim
 
-- #784 (PLAN.md stale passages, ledger 162).
-- #757's Q1–Q5 (milestone 13 plan, ledger 163).
+- 162: #784 (PLAN.md stale passages).
+- 163: #757's Q1–Q5 (`docs/design/AARCH64.md` section 8).
+- 164: #758's open questions (`docs/design/HARDENING.md` section 9).
+- 165: #777's D1–D4 (`docs/design/REAL-CODE.md` section 5.3).

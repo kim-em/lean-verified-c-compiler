@@ -482,7 +482,11 @@ accepted, as GCC assembles it (to ELF64).
 
 **Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
-`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]` and the debug-tuning `-g` options;
+`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]`, and the debug-tuning `-g`
+options, which are accepted but set no field (`-gz=zlib` and
+`-grecord-gcc-switches`, say: those `Flags.classifyG` accepts, which
+are not all of GCC's, so `-gno-gnu-pubnames` is accepted and
+`-ggnu-pubnames` refused);
 the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
 and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]stack-clash-protection`
@@ -510,7 +514,7 @@ asks of the backend:
 | `plt`, `semanticInterposition` | call through the GOT when `plt` is false; while `semanticInterposition` holds, never assume a non-interposable definition, except for the `pic` model's own-unit aliases, as follows. Under the `pic` model the unit's direct calls of the external-linkage functions it defines target their local aliases whatever `semanticInterposition` says (calls of its `static` functions use their unit-qualified labels, as in every model; this is lean-cc's rule, not a copy of GCC's code generation: GCC under `-fPIC -fsemantic-interposition` emits `call f@PLT` for an ordinary call of one default-visibility function from another, but binds some calls locally itself, such as a recursive call, `call g.localalias`): the final links are executables and the driver's checked shared objects (a partial link, `-r`, makes an object that carries its units' records forward to a final link, which is checked or not by the rules of the `pic` row above, *Checking separate links*). A definition in an executable comes first in the dynamic linker's lookup order, so nothing a shared library supplies could interpose on it; a shared object is linked with `-Bsymbolic-functions`, so its own calls of the functions it defines bind to them whatever another object defines (D1, *Shared objects* below); the image check refuses a link where another definition took its place (`--allow-multiple-definition`, say) |
 | `prefixMaps` | apply the maps to paths in debug information and `__FILE__` |
 | `ident` | omit the `.ident` note when false |
-| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) cannot change a program's meaning and are recorded only so that nothing is dropped unseen |
+| `tuning` | nothing: GCC's optimiser-tuning flags (`-funroll-loops`, `-fno-tree-*`, `-finline-limit=`, `--param`, …) are recorded only so that nothing is dropped unseen, and the verified backend reads none of them, so they change nothing it emits. They are not meaning-neutral in GCC: one can change a predefined macro (`-fno-inline` defines `__NO_INLINE__`, so a program that tests it can return differently under `-O2` and `-O2 -fno-inline`) or the result of an optimisation-sensitive extension (`__builtin_constant_p`), and lean-cc's checked unit follows neither (the predefined-macro restriction, below) |
 
 ## Code-generation settings
 
@@ -528,9 +532,11 @@ code; the C and target execution rules do not consult them, though a
 program that unwinds through its own frames can observe them).
 The setting that no backend has to act on is `tuning`. The verified
 backend receives `optLevel` in each unit's `Compile.Opts`
-(`Opts.optLevel`): at `-O0` it runs no optional pass (instruction
-selection uses no optional rule, `X64.rulesFor`); at every other level
-it applies the optional selection rules (`Rules.opt`). The correctness
+(`Opts.optLevel`): at `-O0` it runs no optional pass (no middle-end
+pass, `Opt.run`, and no optional selection rule, `X64.rulesFor`); at
+every other level it runs the middle end's schedule (`Opt.run`: constant
+folding, docs/design/OPT.md section 3.3, *M1*) and applies the optional
+selection rules (`Rules.opt`). The correctness
 theorems hold at every level, and for links of units compiled at
 different levels.
 
@@ -1336,9 +1342,14 @@ or not its replay is accepted: a record refused after its unit compiled,
 because it names other assembly or lacks a code-generation setting, is
 still reported, before the link fails). The top-level `compilations`
 counts the invocation's completed compilations, those with no outcome
-rows included: at today's empty schedule (OPT.md, section 8) `outcomes`
-is `[]` and `compilations` tells a run that compiled nothing from one
-that compiled two units. A compilation's rows share its `compilation`,
+rows included. The rows are per compilation, at that compilation's own
+level: a compilation at `-O0`, which runs no pass (OPT.md, section 8),
+contributes none, and one at any other level a row for constant folding
+(`fold`, OPT.md section 3.3, *M1*); a replay runs at the level its unit
+was recorded with, whatever the link's own `-O`. So an invocation whose
+compilations are all at `-O0` has `outcomes` `[]`, and there
+`compilations` tells a run that compiled nothing from one that compiled
+two units. A compilation's rows share its `compilation`,
 one row per pass its level ran, in pass order; rows are grouped by
 `compilation`, not by `(unit, tag)`.
 
@@ -1835,8 +1846,8 @@ missing, which the launcher passes over and the replay takes, and then
 fails, a wrapper that
 chooses its toolchain by the directory of its own `$0`, and a `PATH`
 that grows past the system's limits once made absolute. A relative `XDG_CACHE_HOME` or `HOME` (where the frontend writes
-its own headers) or `TZDIR` (the time zone database of `__DATE__` and
-`__TIME__`) is the caller's: it is read against the driver's directory
+its own headers) or `TZDIR` (the time zone database of `__DATE__`,
+`__TIME__` and `__TIMESTAMP__`) is the caller's: it is read against the driver's directory
 meanwhile. A record's working directory must be absolute
 (`UnitRecord.decode`). The replays run one after the other. A limit: a
 directory replaced or renamed during the build is outside what lean-cc
@@ -1996,7 +2007,13 @@ is.
   source, a header or an option changed since it was compiled): rebuild
   the object. A known limit: the record does not hold the translation
   time, so the replay expands `__DATE__` and `__TIME__` with its own
-  (or that of the `SOURCE_DATE_EPOCH` in effect), and a unit whose
+  (or that of the `SOURCE_DATE_EPOCH` in effect), `__TIMESTAMP__`
+  depends on the modification time of the file it is expanded in (the
+  source file or a header) and on the time zone when the replay runs
+  (`SOURCE_DATE_EPOCH` does not fix it, and touching a header can change
+  it; when the file's metadata or the local zone cannot be read it is
+  the placeholder `"??? ??? ?? ??:??:?? ????"`, which touching the file
+  leaves as it is), and a unit whose
   assembly then hashes differently from its record's fails this way (a refusal,
   never an unchecked image; #385). The standalone `--check-image` of a
   recorded image, when it replays the image's records (not under
@@ -2005,8 +2022,9 @@ is.
   refusal, and a matching one lets the other checks proceed. One `SOURCE_DATE_EPOCH` (digits only, a Unix time GCC
   accepts: a sign, which GCC takes and the replay's built-in preprocessor
   does not, can itself make the two disagree) in effect at the unit's
-  compilation, the link and any replaying `--check-image` makes those expansions
-  reproducible (a rebuild alone can fail again a second later);
+  compilation, the link and any replaying `--check-image` makes the
+  expansions of `__DATE__` and `__TIME__` reproducible, not those of
+  `__TIMESTAMP__` (a rebuild alone can fail again a second later);
 * two units carry one tag (the same file compiled twice, for example
   with different `-D`), so their anchors would be ambiguous: among every
   replayed record, before the discards are read;
@@ -2274,7 +2292,10 @@ compiler detection, and each is tested:
 - `-E -dM -` from standard input (Meson);
 - `-Wl,--version` with no input (Meson's linker probe), which runs exactly
   gcc's link line;
-- `-Werror` making a warning fatal;
+- `-Werror` making a warning fatal under `-E`, which forwards it to the
+  host preprocessor (with C input that is compiled or checked, as under
+  `-fsyntax-only`, `-Werror` is refused before the frontend runs: see the
+  refusals with C input above);
 - `-c -o NAME` with names Automake probes (`conftest2.o`, odd characters,
   subdirectories, no suffix).
 

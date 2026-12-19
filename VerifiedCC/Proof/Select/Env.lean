@@ -155,6 +155,7 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     exact copyBytes_dom hm
   all_goals
     first
+    | (cases h; done)
     | (obtain ⟨_, _, _, _, -, rfl⟩ := h; exact .refl _)
     | (obtain ⟨_, _, -, rfl⟩ := h; exact .refl _)
     | (obtain ⟨_, _, _, _, -, rfl⟩ := h; exact .refl _)

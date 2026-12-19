@@ -6,7 +6,7 @@ import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 
 /-!
-# Regression tests of selection's checks on floating code
+# Regression tests of selection's checks on floating code and volatile accesses
 
 Since #692's S3a, `FuncExtra.check` has no floating-point condition:
 selection's simulation carries floating operations and floating values
@@ -150,6 +150,22 @@ theorem flt_shape_accepted :
       ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
         (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
       ShapeExtra.check (unitOf (edgeFn D)) = true := by decide
+
+/-! ### Volatile accesses (volatile part (c))
+
+Selection lowers a volatile access with `load`'s or `store`'s tile, which
+makes no event, so its premise refuses one (`instExtra`, `Cfg.isVol`)
+until the tile makes the event (docs/TARGET-SEMANTICS.md, *Volatile
+accesses*). The same accesses, not volatile, pass. -/
+
+theorem vol_refused :
+    FuncExtra.check (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0) = false ∧
+    FuncExtra.check (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0) = false ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0)) = false ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = false ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.load (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0)) = true ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.store (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = true := by
+  decide
 
 /-- `r f(p x) { return x; }` in `Mx`. -/
 def mxId (p r : Sty) : Mx.Func :=

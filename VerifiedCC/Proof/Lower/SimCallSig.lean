@@ -39,34 +39,59 @@ theorem slice_ctype {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q 
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   exact ht
 
+/-- `QualType.elem?` of a type that is no array of a fixed length is its
+`CType.slice?` (with the slice's qualifiers). -/
+theorem elem_of_nonarray {t : CType} {qs : Quals} {w : Option String} {σ : Slice.Ty}
+    (h : Slice.QualType.elem? (.mk t qs w) = some σ) (ht : ∀ e n, t ≠ .array e (.fixed n)) :
+    Slice.CType.slice? t = some σ := by
+  cases t with
+  | array e n =>
+    cases n with
+    | fixed n => exact absurd rfl (ht e n)
+    | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  | _ =>
+    simp only [Slice.QualType.elem?] at h
+    split at h
+    · exact h
+    · cases h
+
+mutual
 /-- Compatible slice types are the same slice type. -/
 theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice.CType.slice? a = some τ →
     Slice.CType.slice? b = some τ' → C.tyCompat a b = true → τ = τ'
   | τ, τ', a, b, ha, hb, hc => by
-    rcases ctype_slice ha with ⟨k₁, -, rfl, rfl⟩ | ⟨q, σ, rfl, rfl⟩ <;>
-      rcases ctype_slice hb with ⟨k₂, -, rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
-    · simp only [C.tyCompat] at hc
-      obtain rfl := IntKind.eq_of_beq' hc; rfl
-    · simp [C.tyCompat] at hc
+    rcases ctype_slice ha with ⟨k₁, -, rfl, rfl⟩ | ⟨q, σ, hq, rfl⟩
+    · rcases ctype_slice hb with ⟨k₂, -, rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
+      · simp only [C.tyCompat] at hc
+        obtain rfl := IntKind.eq_of_beq' hc; rfl
+      · simp [C.tyCompat] at hc
+    rw [hq] at ha hc
+    rcases ctype_slice hb with ⟨k₂, -, rfl, rfl⟩ | ⟨q', σ', rfl, rfl⟩
     · simp [C.tyCompat] at hc
     · -- A slice type compatible with a pointer to `void` (or a
       -- structure) has the same target, and no other slice type does.
-      have noS₂ : ∀ {t qs w σ₂}, Slice.QualType.slice? q' = some σ₂ →
-          C.qtCompat (.mk t qs w) q' = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
-        intro t qs w σ₂ h₂ hc ht hp
+      have noS₂ : ∀ {t qs w σ₂}, Slice.QualType.elem? q' = some σ₂ →
+          C.qtCompat (.mk t qs w) q' = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) →
+          (∀ e n, t ≠ .array e n) → False := by
+        intro t qs w σ₂ h₂ hc ht hp ha
         obtain ⟨t', qs', w'⟩ := q'
-        have h₂' := slice_ctype h₂
-        simp only [QualType.ty] at h₂'
-        rcases ctype_slice h₂' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
-          cases t <;> simp_all [C.tyCompat, C.qtCompat]
-      have noS₁ : ∀ {t qs w σ₁}, Slice.QualType.slice? q = some σ₁ →
-          C.qtCompat q (.mk t qs w) = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) → False := by
-        intro t qs w σ₁ h₁ hc ht hp
+        cases t' with
+        | array e n => cases t <;> simp_all [C.tyCompat, C.qtCompat]
+        | _ =>
+          have h₂' := elem_of_nonarray h₂ (by simp)
+          rcases ctype_slice h₂' with ⟨k, -, h, -⟩ | ⟨r, _, h, -⟩ <;> cases h <;>
+            cases t <;> simp_all [C.tyCompat, C.qtCompat]
+      have noS₁ : ∀ {t qs w σ₁}, Slice.QualType.elem? q = some σ₁ →
+          C.qtCompat q (.mk t qs w) = true → (∀ k, t ≠ .int k) → (∀ r, t ≠ .pointer r) →
+          (∀ e n, t ≠ .array e n) → False := by
+        intro t qs w σ₁ h₁ hc ht hp ha
         obtain ⟨t', qs', w'⟩ := q
-        have h₁' := slice_ctype h₁
-        simp only [QualType.ty] at h₁'
-        rcases ctype_slice h₁' with ⟨k, -, rfl, -⟩ | ⟨r, _, rfl, -⟩ <;>
-          cases t <;> simp_all [C.tyCompat, C.qtCompat]
+        cases t' with
+        | array e n => cases t <;> simp_all [C.tyCompat, C.qtCompat]
+        | _ =>
+          have h₁' := elem_of_nonarray h₁ (by simp)
+          rcases ctype_slice h₁' with ⟨k, -, h, -⟩ | ⟨r, _, h, -⟩ <;> cases h <;>
+            cases t <;> simp_all [C.tyCompat, C.qtCompat]
       rcases ptr_slice ha with ⟨c, qs, w, rfl, he₁⟩ | ⟨qs, w, rfl, he₁⟩ | ⟨σ₁, h₁, he₁⟩
       · cases he₁
         rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
@@ -75,27 +100,61 @@ theorem slice_compat : ∀ (τ : Slice.Ty) {τ' : Slice.Ty} {a b : CType}, Slice
           rw [hc.2]
         · simp [C.tyCompat, C.qtCompat] at hc
         · simp only [C.tyCompat] at hc
-          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+          exact (noS₂ h₂ hc (by simp) (by simp) (by simp)).elim
       · cases he₁
         rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
         · simp [C.tyCompat, C.qtCompat] at hc
         · cases he₂; rfl
         · simp only [C.tyCompat] at hc
-          exact (noS₂ h₂ hc (by simp) (by simp)).elim
+          exact (noS₂ h₂ hc (by simp) (by simp) (by simp)).elim
       · cases he₁
         rcases ptr_slice hb with ⟨c', qs', w', rfl, he₂⟩ | ⟨qs', w', rfl, he₂⟩ | ⟨σ₂, h₂, he₂⟩
         · simp only [C.tyCompat] at hc
-          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+          exact (noS₁ h₁ hc (by simp) (by simp) (by simp)).elim
         · simp only [C.tyCompat] at hc
-          exact (noS₁ h₁ hc (by simp) (by simp)).elim
+          exact (noS₁ h₁ hc (by simp) (by simp) (by simp)).elim
         · cases he₂
-          obtain ⟨t, qs, w⟩ := q
-          obtain ⟨t', qs', w'⟩ := q'
-          have h₁' := slice_ctype h₁
-          have h₂' := slice_ctype h₂
-          simp only [QualType.ty] at h₁' h₂'
-          simp only [C.tyCompat, C.qtCompat, Bool.and_eq_true] at hc
-          rw [slice_compat _ h₁' h₂' hc.2]
+          simp only [C.tyCompat] at hc
+          rw [elem_compat h₁ h₂ hc]
+termination_by _ _ a => sizeOf a
+decreasing_by all_goals (subst_vars; simp_wf; try omega)
+
+/-- Compatible element types of the slice (`Slice.QualType.elem?`) are
+the same slice type: arrays of compatible elements of one fixed length
+(C17 6.7.6.2p6), or compatible slice types. -/
+theorem elem_compat : ∀ {q q' : QualType} {σ σ' : Slice.Ty}, Slice.QualType.elem? q = some σ →
+    Slice.QualType.elem? q' = some σ' → C.qtCompat q q' = true → σ = σ'
+  | .mk t qs w, .mk t' qs' w', σ, σ', h₁, h₂, hc => by
+    by_cases ht : ∃ e n, t = .array e (.fixed n)
+    · obtain ⟨e, n, ht⟩ := ht
+      rw [ht] at h₁ hc
+      simp only [Slice.QualType.elem?] at h₁
+      split at h₁
+      · obtain ⟨σe, he, rfl⟩ := Option.map_eq_some_iff.1 h₁
+        cases t' with
+        | array e' n' =>
+          cases n' with
+          | fixed n' =>
+            simp only [Slice.QualType.elem?] at h₂
+            split at h₂
+            · obtain ⟨σe', he', rfl⟩ := Option.map_eq_some_iff.1 h₂
+              simp only [C.qtCompat, C.tyCompat, C.arrayLenCompat, Bool.and_eq_true, beq_iff_eq] at hc
+              rw [elem_compat he he' hc.2.1, hc.2.2]
+            · cases h₂
+          | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h₂
+        | _ => simp [C.qtCompat, C.tyCompat] at hc
+      · cases h₁
+    · have ht' : ∀ e n, t ≠ .array e (.fixed n) := fun e n h => ht ⟨e, n, h⟩
+      have h₁' := elem_of_nonarray h₁ ht'
+      simp only [C.qtCompat, Bool.and_eq_true] at hc
+      by_cases ht₂ : ∃ e n, t' = .array e (.fixed n)
+      · obtain ⟨e, n, rfl⟩ := ht₂
+        have : Slice.CType.slice? t ≠ none := by rw [h₁']; simp
+        cases t <;> simp_all [C.tyCompat, Slice.CType.slice?]
+      · exact slice_compat σ h₁' (elem_of_nonarray h₂ fun e n h => ht₂ ⟨e, n, h⟩) hc.2
+termination_by q => sizeOf q
+decreasing_by all_goals (subst_vars; simp_wf; omega)
+end
 
 /-- `argList`: the arguments have the parameters' slice types. -/
 theorem argList_slices {Y : Typed.Ctx} :

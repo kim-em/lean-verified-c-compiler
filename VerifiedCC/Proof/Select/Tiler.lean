@@ -23,7 +23,7 @@ of optional rules (each carries its proofs), with no proof per tile:
   the holes' tiles (by induction on the expression's size, `ExprSound`
   of the rule, and `ScratchSsa`'s writes for the frame);
 * `selInstr_flat`: for an instruction other than a call, where the flat
-  semantics runs it, its tile runs to the same memory with the
+  semantics runs it by `FAct.instr` (never a volatile access, `FAct.vinstr`'s), its tile runs to the same memory with the
   registers holding the new temporaries (`InstrSound`, and
   `ScratchSsa`'s writes: only scratch registers and the destination).
 
@@ -509,7 +509,8 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals simp [Cfg.FAct.instr] at hi
 
-/-- Every instruction other than a call: the flat result is the tile's. -/
+/-- Every instruction that `FAct.instr` runs (not a call, not a volatile
+access): the flat result is the tile's. -/
 theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : Legal i) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :

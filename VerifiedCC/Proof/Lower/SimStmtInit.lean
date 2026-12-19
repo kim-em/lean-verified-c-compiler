@@ -163,8 +163,10 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
         (.zero hb his hk (by rw [cfg_skip, hK]; simp) (hall _ _ hst)) (Nat.le_refl _) hstk hd) ?_
       have : meas .skip K < meas (.instr ins) K := by simp [meas, stSize]
       omega
-    | instrUB _ hno => exact absurd hex hno
+    | instrUB _ _ hno => exact absurd hex hno
     | call hc' => cases hc' <;> simp [Cfg.isCall] at hnc
     | callUB hc' => rw [hnc] at hc'; cases hc'
+    | vol hs => obtain ⟨_, _, hs'⟩ := hex; exact absurd (VolInstrStep.isVol hs) (by rw [InstrStep.isVol hs']; decide)
+    | volUB hv => obtain ⟨_, _, hs'⟩ := hex; rw [InstrStep.isVol hs'] at hv; cases hv
 
 end VerifiedCC.Proof.Lower

@@ -449,7 +449,16 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 `--shard I/N` keeps the mutations whose index in the list is I-1 modulo N
 (so shards 1/N to N/N run the list once; with `--list`, lists them);
 mutation identifiers as arguments select a subset (of the shard, if one
-is given).
+is given). SIGTERM, SIGHUP and SIGINT (`timeout`, a closed terminal,
+Ctrl-C; not one the run was started to ignore; a second one is ignored) stop the run, once its
+handlers are installed at start-up: the process
+group of each running `lake` (started in a session of its own) is sent
+SIGTERM, and what is left of it SIGKILL 10 s later; no further mutant
+starts; the scratch directory is removed (unless `--keep`); the
+script's exit status is 128 plus the signal's number (`timeout` itself
+reports 124 unless given `--preserve-status`) (#779;
+`tests/mutation_check_test.py` stops a run, and itself, to check it).
+SIGKILL cannot be handled, and leaves the scratch directory.
 
 It is not part of `tests/run.sh`. The whole list, about 3,000 mutations at
 about 40 s per mutant per core for its build, takes about 8.3 hours of
@@ -4278,8 +4287,10 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `objSize`, `objAlign`, `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
-`C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays,
-also as members on an initialiser's path (`Slice.rowsOnPath`).
+`C/SemTestsMultidim.lean`. The intake admits arrays of arrays of
+the integer and pointer types of the slice since aggregates PR C (*Arrays of arrays and pointers to arrays
+in the intake*, below), and still refuses an automatic initialiser
+through one, the object's own or a member's (`Slice.rowsOnPath`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4292,6 +4303,22 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
+
+## Arrays of arrays and pointers to arrays in the intake (aggregates PR C)
+
+`Slice.QualType.elem?`, `Slice.Ty.arr`, and the
+changes to `Slice.QualType.object?`, `Slice.CType.slice?` and the decay
+case of `Slice.checkConv` (docs/design/SLICES.md, *Arrays of arrays and
+pointers to arrays*), checked by tests/lean/MultidimTests.lean.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mdc-elem-zero` | Frontend/Slice | elem?: an array of length 0 is a pointer's target | MultidimTests `ptr_to_array_types` | |
+| `mdc-elem-quals` | Frontend/Slice | elem?: an array level's qualifiers are not checked | MultidimTests `ptr_to_array_types` | |
+| `mdc-object-count` | Frontend/Slice | object?: an array of arrays counts its outer elements only | MultidimTests `object_multidim` | |
+| `mdc-object-depth` | Frontend/Slice | object?: only one-dimensional arrays are objects | MultidimTests `object_multidim` | |
+| `mdc-decay-any` | Frontend/Slice | checkConv: an array decays to a pointer to any slice type | MultidimTests `decay_row` | |
+| `mdc-ptr-target` | Frontend/Slice | CType.slice?: a pointer's target is a slice type only, not an array | MultidimTests `ptr_to_array_types` | |
 
 ## Small constructs, C semantics
 
@@ -5572,13 +5599,15 @@ was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 ### Initialiser store order (C17 6.7.9p19, p23)
 
-Every `Step.init*` rule of a declared object now takes the first
-pending step only, so the order mutations make a rule take the last
-step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
+Every `Step.init*` rule of a declared object that writes a pending
+initialisation step makes the first pending step's write only
+(`Step.initAgg`'s whole-object prefill comes before the steps; a later value may be evaluated first, below), so the
+order mutations make a rule take the last step instead (`c-r1-init-order`, `m4v-zero-order`, `io-string-order`);
 `m4v-zero-split`,
 `str-init-drop-siblings` and `bf-init-store` got new hunks. A compound
 literal's evaluations are split from its writes: its value is evaluated
-by `Red.litPick` (any pending store), kept by `Red.litEval` and held by
+by `Red.litPick` (any pending store; one with the implicit conversion
+as if by assignment only as the first pending step's, since #688), kept by `Red.litEval` and held by
 `Red.litHold` (`litHold`: for every store of the same expression, a GNU
 range's), and written in list order by `Red.litStore` and the others.
 The literal mutations got hunks naming the slots, and `cl-agg-keep`,
@@ -5589,7 +5618,9 @@ steps through `zeroParts`, now gone): `cl-zero-split` got a new hunk,
 `cl-zero-agg-foot` was added, and `cl-zero-parts` and
 `cl-zero-parts-fam` were removed with `zeroParts`. The intake refuses designators that
 put the list out of layout order when a value may have a side effect or
-read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
+read an object (`Slice.checkInitOrder`: at first because the frontend's
+steps were in layout order, until lean-c-frontend#166; it is kept as the
+guard of the cases where GCC's order differs):
 `s1-init-order`, `s1-init-order-pure`, `s1-init-order-adjacent`,
 `s1-init-order-steps`, `s1-names-local-var` and `s1-names-local-comma`,
 `s1-names-local-call` (`Expr.namesLocal`) and `s1-reads-nothing-float` were added. Removed with what they mutated: `m4v-init-order`,
@@ -5603,14 +5634,48 @@ read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `bf-init-zero` (whose rules changed, their hunks not): all killed in
 their named tests.
 
+A declared object's values are evaluated in any order (issue #688): any
+store's value, the first's included, may be evaluated before the steps
+ahead of it (one with the implicit conversion as if by assignment,
+`convAtWrite`, only as the head step's; none while a GNU
+range temporary's assignment is pending) (`Step.initEarly`, `Step.initSlotsEarly`) and held
+(`Step.initHoldV`); the slots are then taken in list order, a pending
+step as `initRest`'s first (`Step.initSlotsStep`), a held value written
+(`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), a zero step over an array
+with volatile parts split in place (`Step.initSlotsSplit`); with no slot
+left the initialisation is done (`Step.initSlotsNil`). The `io-early-*`,
+`io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
+mutations were added, one or more per rule. A value whose outermost node is the frontend's
+implicit conversion as if by assignment (`convAtWrite`) is evaluated
+early only as the head step, in a declaration
+(`io-early-conv`, `io-slots-early-conv`) and in a compound literal
+(`cl-pick-conv`, `cl-bf-pick-conv`).
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
+| `io-early-next` | C/Step | Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
+| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
+| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temp_no_early` | |
+| `io-early-head` | C/Step | Step.initEarly: the first step's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_first_held` | |
+| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_slots_head_held` | |
+| `io-early-conv` | C/Step | Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier pending write, where its conversion could fail before that write | C/SemTestsR1 `init_conv_waits` | |
+| `io-slots-early-conv` | C/Step | Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind an earlier held value's pending write | C/SemTestsR1 `init_slots_conv_waits` | |
+| `io-store-ok-vol` | C/InitOrder | VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated early, though only a structure or union's write there has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | |
+| `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
+| `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
+| `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |
+| `io-held-void` | C/Step | Step.initSlotsHeld: the held value is not the one stored | C/SemTestsR1 `init_held_store` | |
+| `io-heldbf-float` | C/Step | Step.initSlotsHeldBF: a held bit-field value is written as a floating one | C/SemTestsBitfields `bf_held_store` | |
+| `io-slots-nil` | C/Step | Step.initSlotsNil: the end of the slots is undefined | C/SemTestsR1 `init_slots_done` | |
 | `cl-agg-keep` | C/Expr | Red.litStartAgg: a literal evaluated again zeroes the determinate bytes no step writes | C/SemTestsCompLit `lit_reeval_partial_starts` | |
 | `cl-eval-fp` | C/Expr | Red.litEval: the footprint before the evaluation is dropped | C/SemTestsCompLit `lit_inits_no_conflict` | C/SemTestsCompLitBF `lit_bf_store_keeps_fp` |
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |
 | `cl-store-ub` | C/Expr | RedUB.litStoreUB: a held value that cannot be stored is not undefined | C/SemTestsCompLit `lit_void_store_ub` | |
 | `cl-store-bf-ub` | C/Expr | RedUB.litStoreBFUB: a held bit-field value that cannot be written is not undefined | C/SemTestsCompLitBF `lit_bf_void_ub` | |
+| `cl-pick-conv` | C/Expr | Red.litPick: a value with the implicit conversion as if by assignment is picked behind an earlier pending write, where its conversion could fail before that write | C/SemTestsCompLit `lit_conv_waits` | |
+| `cl-bf-pick-conv` | C/Expr | Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked behind an earlier pending write | C/SemTestsCompLitBF `lit_bf_conv_waits` | |
 | `s1-init-order` | Frontend/Slice | Slice.checkInitOrder: designators that put the list out of layout order, with a value that has a side effect or reads an object, are in the slice | tests/lean/IntakeTests `init_order_rejected` | the `slice.init-order` guards |
 | `s1-init-order-pure` | Frontend/Slice | Slice.checkInitOrder: an out-of-order list of values that read nothing is refused | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
@@ -7644,3 +7709,36 @@ startup step at `main`'s address.
 | `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
 | `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
 | `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |
+
+## The stack the units' calls hold (#645 PR C2a)
+
+Registered and run once on the PR (all killed by their named test).
+The same PR re-anchored 21 earlier mutations whose hunks quoted
+`E.imageArea` or a rule the breach premises extended (`c-contract-extret`,
+`c-r2-callin-ub-event`, `c-r2-impossible-read`, `c-c4-area-step`,
+`extret-decode-before-ops`, `asm-violation-noblock`, `sg-noreturn-ext-abi`,
+`atom-envviol-nonatomic`, `ea-noreturn-enums`, `c1-envviol-callin-shape`,
+`c1-uncov-badops`, `c1-envviol-extret-conv`, `rf-envplace-ub`,
+`cv-callin-before`, `cv-envviol-shape-before`, `cv-callinvol-before`,
+`cv-callinub-before`, `cs-envplace-fail-drop`, `cs-envplace-outcome-drop`,
+`cs-cimpl-inv-before`, `cs-cimpl-inv-some`); each was run again and is
+killed by its named test.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `c-active-callin` | C/Env | ActiveCall.next: a call in pushes no call in progress | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extcall` | C/Env | ActiveCall.next: a call out records no witness | C/SemTestsStackOwn `active_out` | not measured |
+| `c-active-extret` | C/Env | ActiveCall.next: a call out's return (`extRet`) keeps its witness | C/SemTestsStackOwn `active_after_ret` | not measured |
+| `c-active-retout` | C/Env | ActiveCall.next: a return out pops no call | C/SemTestsStackOwn `active_returned` | not measured |
+| `c-holds-waiting` | C/Env | ActiveCall.Holds: a waiting call holds its range from its bottom | C/SemTestsStackOwn `area_above` | not measured |
+| `c-holds-running` | C/Env | ActiveCall.Holds: a running call holds nothing | C/SemTestsStackOwn `area_running` | not measured |
+| `c-area-image-only` | C/Env | EnvSpec.area: only the image's area | C/SemTestsStackOwn `area_frames` | not measured |
+| `c-envmeets-dead` | C/Env | Mem.EnvMeets: a dead announcement still meets the range | C/SemTestsStackOwn `callIn_dead_ok` | not measured |
+| `c-envmeets-top` | C/Env | Mem.EnvMeets: the range's end is inclusive | C/SemTestsStackOwn `callIn_above_ok` | not measured |
+| `c-envmeets-lo` | C/Env | Mem.EnvMeets: a buffer ending at the range's low end meets it | C/SemTestsStackOwn `callIn_below_lo_ok` | not measured |
+| `c-envmeets-empty` | C/Env | Mem.EnvMeets: an empty range can be met | C/SemTestsStackOwn `empty_range_ok` | not measured |
+| `c-retbreach-top` | C/Env | RetBreach: the return judges the call's whole range | C/SemTestsStackOwn `ret_breach_above_witness` | not measured |
+| `c-viol-ret-breach` | C/Step | EnvViolation (extRet): a return leaving an announcement below the witness is no violation | C/SemTestsStackOwn `ret_breach_envBad` | not measured |
+| `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
+| `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
+| `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |

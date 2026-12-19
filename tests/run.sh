@@ -2026,6 +2026,40 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
+#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
+#     __TIMESTAMP__, which follows the modification time of the file it is
+#     expanded in. Unchanged, the link is checked; after the header is
+#     touched, with its bytes and the epoch the same, the replay is stale
+#     and the link is refused, publishing nothing.
+mkdir -p "$sl/ts/inc"
+printf 'const char *vcc_ts(void) { return __TIMESTAMP__; }\n' > "$sl/ts/inc/ts.h"
+printf '#include "ts.h"\n' > "$sl/ts/c.c"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app" "$sl/ts/app2"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -c -Iinc c.c -o c.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app) 2>>"$out/stage.err" \
+   && touch -d '2021-06-01 12:00:00 UTC' "$sl/ts/inc/ts.h" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app2) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app2" ]; then
+  pass "separate link: SOURCE_DATE_EPOCH does not fix __TIMESTAMP__: a header touched after the compile makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ in a touched header: $(head -3 "$out/stage.err")"; fi
+#     The same header with its bytes and modification time fixed, under a
+#     zone found only through the caller-relative TZDIR: the replay reads
+#     the zone there even with SOURCE_DATE_EPOCH set (the link is checked;
+#     a replay that ignored TZDIR would expand the placeholder), and after
+#     the zone's offset changes the replay is stale and the link refused.
+mkdir -p "$sl/ts/tz/Vcc"
+cp /usr/share/zoneinfo/Etc/GMT-5 "$sl/ts/tz/Vcc/Zone"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app3" "$sl/ts/app4"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -o c2.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app3) 2>>"$out/stage.err" \
+   && cp /usr/share/zoneinfo/Etc/GMT+3 "$sl/ts/tz/Vcc/Zone" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app4) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
+  pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -3479,8 +3513,38 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
+# writes nothing and succeeds: identical stale outputs left from before
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
+  rm -f "$out/repro-fail/count"
+  nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
+     reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
 # report_meets REPORT PYTHON-CONDITION: the first line of the time report
@@ -3531,23 +3595,84 @@ timed_pair "time report covers delegated stages" "$delegated" "the linked image 
 
 # --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
 # *Reporting*): one entry per pass per compiled unit, at the level the
-# unit ran. The schedule is empty until M1, so every level reports none;
-# each pass's PR adds its counts here.
-for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
-  rm -f "$out/time.jsonl"
+# unit ran. The schedule is constant folding (M1), at every level but
+# -O0. Each pass's PR adds its counts here.
+#   outcome_rows REPORT...: the outcome rows of each report, by unit, the
+#   compilation ordinal dropped (so that a unit's rows in a two-unit
+#   invocation compare with its own compilation's).
+outcome_rows='import json, sys
+def rows(f):
+    r = json.loads(open(f).readline())
+    d = {}
+    for o in r["outcomes"]:
+        d.setdefault(o["unit"], []).append({k: v for k, v in o.items() if k != "compilation"})
+    return r, d
+'
+#   At -O0 nothing runs: two units recorded, no rows.
+rm -f "$out/time.jsonl"
+"$cc" -O0 "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+  "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
+#   At every other level, one fold row per unit, each the unit's own
+#   compilation's (a.c's folds -7 / 2's negation, so its counts differ
+#   from b.c's, which has nothing to fold).
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
-    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
+  "$cc" $lvl -S "$fx/a.c" -o "$out/tla.s" --time-report="$out/ta.jsonl" && "$cc" $lvl -S "$fx/b.c" -o "$out/tlb.s" --time-report="$out/tb.jsonl" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ub, 1)], r
+assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 1, 0)] and c(b[ub]) == [("fold", 0, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$fx/a.c" "$fx/b.c" \
+    && pass "time report: outcome counts at $lvl (a fold row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
 done
-# A checked separate link of the two objects recompiles both for the image
-# check: each replay is recorded too.
-"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
-  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
-    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
+#   The fold in the emitted code: 6 * 7 is an imul at -O0, the constant
+#   42 at every other level.
+printf 'int f(void) { return 6 * 7; }\n' > "$out/fold.c"
+fok=1
+"$cc" -O0 -S "$out/fold.c" -o "$out/fold-O0.s" && grep -q imul "$out/fold-O0.s" && ! grep -q '\$42\b' "$out/fold-O0.s" || fok=0
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  "$cc" $lvl -S "$out/fold.c" -o "$out/fold$lvl.s" && grep -q '\$42\b' "$out/fold$lvl.s" && ! grep -q imul "$out/fold$lvl.s" || fok=0
+done
+[ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
+  || fail "constant folding: 6 * 7 not folded as expected"
+# A checked separate link of two objects recompiles both for the image
+# check: each replay is recorded too, with its unit's own counts. Both
+# units are compiled at -O1, and each has code that depends on the level
+# (a fold: an imul at -O0, the constant 42 at -O1), so that a replay at
+# -O0 would fail the check (-O1 and -O2 give the same code here).
+printf 'int g(void);\nint main(void) { return g() - 6 * 7; }\n' > "$out/ra.c"
+printf 'int g(void) { return 2 * 21; }\nint h(int x) { return x; }\n' > "$out/rb.c"
+rok=1
+for u in ra rb; do
+  "$cc" -O0 -S "$out/$u.c" -o "$out/$u-0.s" && "$cc" -O1 -S "$out/$u.c" -o "$out/$u-1.s" && \
+    grep -q imul "$out/$u-0.s" && ! grep -q '\$42\b' "$out/$u-0.s" && grep -q '\$42\b' "$out/$u-1.s" && ! grep -q imul "$out/$u-1.s" || rok=0
+done
+rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
+[ $rok = 1 ] && "$cc" -O1 -c "$out/ra.c" -o "$out/ora.o" --time-report="$out/ta.jsonl" && "$cc" -O1 -c "$out/rb.c" -o "$out/orb.o" --time-report="$out/tb.jsonl" && \
+  "$cc" -fvcc-require-image-check "$out/ora.o" "$out/orb.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  timeout --kill-after=10 60 "$out/tlr" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+n = [p["pass"] for p in r["passes"]]
+assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
+assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
+assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ub]), r
+strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
+assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$out/ra.c" "$out/rb.c" \
+    && pass "time report: a checked separate link of two -O1 units with level-dependent code, the image checked, each replay recorded with its unit's own counts" \
+    || fail "time report: replayed units recorded"
 # A replay whose source changed since its object was compiled is refused,
 # and recorded before the refusal.
-cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   printf '%s\n' 'int bump2(int x) { return x + 1; }' >> "$out/stale.c" && rm -f "$out/time.jsonl" && \
   ! "$cc" "$out/oa.o" "$out/ostale.o" -o "$out/tls" --time-report="$out/time.jsonl" 2>"$out/tls.err" && \
   has -F "recompiles to other assembly than its object's" < "$out/tls.err" && \
@@ -3555,13 +3680,23 @@ cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages: its assembly is
-# `compileUnit`'s, at each level, with the schedule's counts.
+# `compileUnit`'s, at each level, with the schedule's counts (at -O1,
+# constant folding's, timed as its own stage, with a.c's counts in its
+# own lean-cc report; none at -O0).
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
-    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
-      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+    rm -f "$out/ta.jsonl"
+    "$opt_timer" --runs=2 $lvl "$fx/a.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    "$cc" $lvl -S "$fx/a.c" -o "$out/ot.s" --time-report="$out/ta.jsonl" && \
+    python3 -I -c 'import json,sys
+rs = [json.loads(l) for l in open(sys.argv[1])]
+own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
+mid = ["pass:fold"] if sys.argv[2] != "O0" else []
+want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
+assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,
   # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
@@ -4622,7 +4757,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
 printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
-else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
 # Issue #62: a cast to a typeof type may convert to _Bool with no _Bool
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
@@ -4631,8 +4766,46 @@ else grep -q "^lean-cc: $out/boolinit.c:2:[0-9]*: this token of the initialiser 
 # the helper level, DriverTests' bool_init_typeof).
 printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
-else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool" "$out/s1.err" \
+else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
+# Milestone 12's RC-1 (Codex round 1 on PR #795, issue #807): an integer
+# object's static initialiser names only enumeration constants, typedef
+# names of integer types other than _Bool or an enumerated type, tags and
+# offsetof members, and forms no pointer value outside an unevaluated
+# operand (but a comma operand's string); in a unit with a scope hazard
+# (BoolInit.scopeHazard) no identifier at all (ri-hazard), since
+# the frontend folds pointer arithmetic, its overflow and references to
+# undefined names without a check. Each form is refused at its token;
+# real code's forms pass (tests/intake/accept/static-int-idents.c).
+# ri-nested-td and ri-proto are scope-hazard units (a tag body in
+# parentheses), refused by the strict scan, and refused by the ordinary
+# scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
+# _Bool one): they pass under both; the fallback's own case is
+# ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
+# ri-block-td's.
+for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+         'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
+         'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
+         'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
+         'ri-lit|long t = (long)(int *)0;|1:22' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
+         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
+  n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
+  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.bool-init)"
+  else grep -q "^lean-cc: $out/$n.c:$at: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer.* \\[driver\\.bool-init\\]$" "$out/s1.err" \
+    && pass "intake: $n.c refused at $at (driver.bool-init)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
+done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper

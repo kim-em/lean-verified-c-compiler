@@ -570,7 +570,7 @@ theorem enter_objs {L : Linked} {a a' : Act} {m m' : Mem} {fs : List PathFrame} 
 theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') → k.scopes = bs ++ k'.scopes
   | .stop, _, _, h => by cases h
   | .seq _ k, _, _, h => breakOut_scopes (k := k) h
-  | .initRest _ _ _ k, _, _, h => breakOut_scopes (k := k) h
+  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => breakOut_scopes (k := k) h
   | .endBlock bs₀ k, bs, k', h => by
     simp only [Cont.breakOut, Option.map_eq_some_iff] at h
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
@@ -586,7 +586,7 @@ theorem breakOut_scopes : ∀ {k : Cont} {bs k'}, k.breakOut = some (bs, k') →
 theorem continueAt_scopes : ∀ {k : Cont} {bs k'}, k.continueAt = some (bs, k') → k.scopes = bs ++ k'.scopes
   | .stop, _, _, h => by cases h
   | .seq _ k, _, _, h => continueAt_scopes (k := k) h
-  | .initRest _ _ _ k, _, _, h => continueAt_scopes (k := k) h
+  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => continueAt_scopes (k := k) h
   | .endSwitch k, _, _, h => continueAt_scopes (k := k) h
   | .endBlock bs₀ k, bs, k', h => by
     simp only [Cont.continueAt, Option.map_eq_some_iff] at h

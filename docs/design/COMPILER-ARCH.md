@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8, with its limits) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -146,7 +146,10 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   checks between the passes are fixed too: `progExtra`'s slot alignment
   (positive and dividing 16) is x86-64's frame's, and `compileWith B`
   checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
-  so a backend could not receive a unit it refuses. What `Backend`
+  so a backend could not receive a unit it refuses, and the flat layout
+  bounds the stack's top by the source's address bound
+  (`FlatLayout.WF.top`, `C.Mem.addrBound`), which excludes, for example,
+  an AArch64 stack above `2^47`. What `Backend`
   supplies today is its selection premise, the selection, the emission
   and the artifact below `Cfg`; a second target needs the intake's
   target check, the lowering's target and that check made parameters
@@ -156,9 +159,9 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 
 | Module | Contents |
 |---|---|
-| `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
+| `IR/Types.lean` | `Bits`, `Sty` (integers with width and signedness, pointers, binary32 and binary64 floating values), `Temp t` (typed by index), `SlotId`/`SlotDecl`, `SymRef`, `Sig`, `Label` |
 | `IR/Expr.lean` | `Expr t`: temporaries, constants (bit patterns, representable by construction), integer operators at one type (C's, with their undefined cases), shifts, comparisons, conversions, symbol and slot addresses, null |
-| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `call`; each maps to one rule of the C semantics |
+| `IR/Instr.lean` | `Instr`: `set`, `load`, `store`, `init` (an initialisation, `Mem.Initialise`), `ptrAdd`, `ptrCmp`, `ptrDiff`, `ptrToInt`, `intToPtr`, `ptrTruth`, `copy`, `call`, `farith`, `fconv`, `vload` and `vstore` (a volatile access: each successful one emits its `.vol` event, a failed one steps silently to `.wrong`; `IR/Instr/Sem.lean` `VolInstrStep`, the flat `FAct.vinstr`; the lowering emits none yet, and selection's premise `instExtra` refuses them); each maps to rules of the C semantics (`IR/Instr/Sem.lean`'s table: `copy`, for one, to `Red.memcpy` and `Red.memcpyZero`) |
 | `IR/Lc.lean` | `Lc.Stmt` (`instr`, `seq`, `ite`, `block`, `loop`, `exit n`, `scope`, `ret`), `Func`, `Global`, `FuncDecl`, `Unit` |
 | `IR/Cfg.lean` | `Cfg.Inst` (`op`, `alloc`, `free`), `Edge`, `Term`, `Block` (with parameters), `Func`, `Unit` |
 | `Bridge/Layout.lean` | `FrameLayout`, `FlatLayout` |
@@ -562,7 +565,12 @@ the target of its simulation).
   signature has a baseline rule whose pattern covers it with no side
   condition (`sideFree`: the unconditional fallback), and
   `fixed_coverage` that every fixed signature has a fixed rule. Every
-  signature is lowered (the refused ones are gone since S2b2a of #692).
+  signature is lowered (the refused ones are gone since S2b2a of #692);
+  the selector is total, the volatile accesses' (`vload`, `vstore`)
+  tiles included, but those are placeholders (`load`'s and `store`'s
+  code), outside the checked domain: `Backend.ready` refuses a unit
+  with one before selection runs (`instExtra`, until volatile part
+  (c)'s c-1b).
   The `fltFree_*` lemmas tie the floating operations' table signatures
   and the floating parameter or result types in a call's signature to
   `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
@@ -600,7 +608,8 @@ the target of its simulation).
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
-  holding 64-bit values, the same events and environment rules
+  holding 64-bit values, the same events (within the checked domain,
+  which has no volatile access until c-1b) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
@@ -653,8 +662,13 @@ the target of its simulation).
   milestone 7, `place` on the allocated unit's colours: the heaviest in
   the allocatable callee-saved registers, saved by the prologue and
   restored by each return, the rest in spill slots): the frame
-  (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  (`Frame.ofFunc`, the backend's layout: slots at their offsets, spill
+  slots, the return address at `B - 8`, `B` being the caller's `rsp` at
+  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`;
+  emission builds only unprotected frames today, and milestone 11's P2b1
+  wires protection into it), the stack protector's canary at `[B - 16, B - 8)`, above
+  every slot; `frameOf`, the flat semantics' view of its size and slot
+  offsets, projects the unprotected frame; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
   is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each
@@ -1065,8 +1079,18 @@ first PR and agreed with lane G before its proof starts.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
   operations, calls and returns, proved since #692's S3a; the intake
-  admits them at S3b), new `Instr`s (volatile accesses as their own instruction, so the
-  event correspondence is by construction), aggregates lowered in `lower`
+  admits them at S3b), volatile accesses as their own instructions, so the
+  event correspondence is by construction (`vload` and `vstore`, a
+  volatile lvalue's read and an assignment's store, are in the IR, its
+  semantics and the memory bridge since volatile part (c)'s c-1a;
+  selection, the lowering to them and the target's volatile ranges are
+  later stages; an automatic volatile object's initialisation, whose
+  writes make events, the explicit ones by `C.Step.initVol` (through
+  `Mem.Initialise`) and the implicit zeros by `C.Step.initZeroVol` (writing
+  the bytes directly), neither through `Mem.Store`, so also into a `const`
+  object, which `vstore`'s `Mem.Store` refuses, needs its own path in the
+  lowering; a static one's bytes are installed at
+  startup, with no event), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls
   of variadic functions, with outgoing stack arguments up to 22 in all,
