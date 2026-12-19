@@ -1935,8 +1935,8 @@ reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
 are no symbols or objects of the unit and are not checked. The slice
-rejects every static function without a body, whatever its `definition`
-field says.
+rejects every used static function without a body (one in `C.usedSyms`
+of the checked unit), whatever its `definition` field says.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
