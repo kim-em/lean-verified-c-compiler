@@ -2317,7 +2317,7 @@ if (cd "$sl/dso" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-c
 elif ! grep -q "independent disassembler" "$out/stage.err" || [ -e "$sl/dso/app" ]; then
   fail "separate link: DSO from a linker script, no disassembler: $(head -3 "$out/stage.err")"
 elif (cd "$sl/dso" && "$cc" -fvcc-require-image-check m.o fs.ld -Wl,-rpath,"$sl/dso" -o app 2>"$out/stage.err") && [ ! -s "$out/stage.err" ]; then
-  "$sl/dso/app"; rc=$?
+  (cd "$sl/dso" && ./app); rc=$?
   [ "$rc" = 3 ] && pass "separate link: a shared library with records that a linker script loads is foreign: the link is checked and runs" \
     || fail "separate link: DSO from a linker script: exit $rc, not 3"
 else fail "separate link: DSO from a linker script: $(head -3 "$out/stage.err")"; fi
