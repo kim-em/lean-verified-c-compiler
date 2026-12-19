@@ -4,8 +4,8 @@ Status: **PIE landed (#150, #169, #187); PIC shared libraries designed
 (section 10), its PRs 2 (#304), 3, 4a, 4b (PIC PRs 4a and 4b read and
 check a shared object, section 10) and 6a (the compile side: `-fpic` and
 `-fPIC` objects for executables), 5 (the library statement) and 6b
-(lean-cc's own checked `-shared` link) implemented; a checked consumer
-of a checked library (6c) is next.** PLAN.md, milestone 6, asks for the
+(lean-cc's own checked `-shared` link) and 6c (a checked consumer of a
+checked library) implemented.** PLAN.md, milestone 6, asks for the
 code-model slices "PIE, then PIC shared libraries", each with the link
 model's lowering theorems. This note fixes what changes for a
 position-independent executable (PIE). Shared libraries are section 10. Measurements are from this host: gcc 11.5

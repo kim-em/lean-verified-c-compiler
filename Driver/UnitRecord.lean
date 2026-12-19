@@ -1049,14 +1049,16 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
       out := out ++ notesOfAsm text; continue
     if ← System.FilePath.isDir f then continue
-    let (k, ns, l) ← scanFile f o.shared
-    lto := lto || l
     -- A shared library's records (a checked library's, or one `gcc
     -- -shared` made of recorded objects) stay in it: the library is
     -- foreign, part of this link's environment, its units neither
     -- replayed nor trusted (PIC PR 6c, #722; docs/design/CODE-MODELS.md
-    -- section 10).
-    if k == .shared then continue
+    -- section 10). Told from its ELF header (`ET_DYN`), before its notes
+    -- or section names are read.
+    let hd ← try (do (← IO.FS.Handle.mk f .read).read 64) catch _ => pure ByteArray.empty
+    if isElf hd && elfType hd == some 3 then continue
+    let (_, ns, l) ← scanFile f o.shared
+    lto := lto || l
     out := out ++ ns
   if let some why := unmodelled then
     -- A `-shared` link is always checked, its units compiled here or not.

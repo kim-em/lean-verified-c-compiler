@@ -148,11 +148,9 @@ reads is not refused, and for that the driver does not follow which
 files a linker script makes ld read or write (an input a script brings
 in is still subject to the record checks after the link, *Checking
 separate links*, within their reach: a unit the pre-scan did not see,
-whose note reaches the output, refuses the final link, and a shared
-library with records refuses a checked link, whose private map the
-driver reads; a link the check does not take, a foreign-only one say,
-reads no map, so a recorded shared library a script brings in is not
-seen there). One difference from GCC is deliberate: a link without `-o`
+whose note reaches the output, refuses the final link; a shared
+library a script brings in is foreign whatever records it carries, as
+a named one is, PIC PR 6c). One difference from GCC is deliberate: a link without `-o`
 does not leave the name to ld, so a linker script's `OUTPUT(name)`,
 which GCC's link would follow, does not move the output away from the
 file the driver reads: an unstaged link is given `-o a.out` explicitly
@@ -1636,7 +1634,7 @@ library's records (a checked library's, or those of recorded objects
 that `gcc -shared` linked) stay in it and are not the link's, whether
 the link names the library or a linker script loads it: the library is
 foreign, part of the link's environment (PIC PR 6c, #722; *Shared
-objects*). A link whose inputs carry records is a link
+objects*). A link whose static inputs carry records is a link
 of C units: it gets the check's flags and the check, and is held to the
 check's scope (`linkRefusal o true`: in an executable's link a user's
 `-static` or `-z lazy` gets the note, or the refusal under
@@ -1676,10 +1674,10 @@ several do, or none does and the link has lean-cc units (PR 61's third
 review), or when an object file of the row's name exists too (PR 61's
 fourth review). The map's `LOAD` rows name every file the link loaded,
 a shared library a linker script's `INPUT` named among them, which the
-pre-scan did not see and whose notes are not copied into the image: one
-with records is refused, as a named one is, and a `LOAD` row that names
-no file the driver can find refuses the link (`mapLoads`,
-`sharedWithRecords`; PR 61's fourth review), but for GCC's LTO partition
+pre-scan did not see and whose notes are not copied into the image: such
+a library is foreign whatever records it carries, as a named one is
+(PIC PR 6c), and a `LOAD` row that names no file the driver can find
+refuses the link (`mapLoads`; PR 61's fourth review), but for GCC's LTO partition
 objects (`TMP/ccXXXXXX.ltransN.ltrans.o` in gcc's temporary directory,
 `isLtransTemp`, `gccTempDir`: the first of `TMPDIR`, `TMP`, `TEMP`,
 `/tmp`, `/var/tmp` and `/usr/tmp` that is a directory this process may

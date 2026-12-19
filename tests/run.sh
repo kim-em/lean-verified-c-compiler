@@ -942,7 +942,7 @@ cons_ok() { # NAME OUT ARGS...: a checked executable that exits 11
 if [ -e "$shd/libd1a.so" ]; then
   cons_ok "a checked library by -l" "$shd/cons-l" -L"$shd" -ld1a -Wl,-rpath,"$shd"
   cons_ok "a checked library by path" "$shd/cons-p" "$shd/libd1a.so" -Wl,-rpath,"$shd"
-  printf 'INPUT(%s)\n' "$shd/libd1a.so" > "$shd/d1a.ld"
+  printf 'INPUT("%s")\n' "$shd/libd1a.so" > "$shd/d1a.ld"
   cons_ok "a checked library a linker script loads" "$shd/cons-s" "$shd/d1a.ld" -Wl,-rpath,"$shd"
 else fail "shared: consumer: no checked libd1a.so to link against"; fi
 if [ -e "$shd/libd1c.so" ]; then
@@ -957,6 +957,16 @@ if [ -e "$shd/libd1a.so" ] && shared_ok "against a checked library" "$shd/libuse
     pass "shared: a checked shared object linked against a checked library is checked and runs"
   else fail "shared: against a checked library: the run failed: $(head -3 "$shd/err")"; fi
 fi
+# The library is told from its ELF header before its notes and section
+# names are read: a recorded library with a section name the -shared
+# pre-scan would refuse in an input it reads (a space) is foreign too.
+printf '\t.section\t".build metadata",""\n\t.long 1\n' > "$shd/bm.s"
+printf 'int g(void);\nint useg(void) { return g(); }\n' > "$shd/useg.c"
+if as "$shd/bm.s" -o "$shd/bm.o" && gcc -shared "$shd/d1g.o" "$shd/bm.o" -o "$shd/libbm.so"; then
+  if shared_ok "against a recorded library with a section name with a space" "$shd/libuseg.so" -fPIC -shared "$shd/useg.c" -L"$shd" -lbm -Wl,-rpath,"$shd"; then
+    pass "shared: a recorded library's section names are not read: a checked shared object links against it"
+  fi
+else fail "shared: a library with a section named with a space (test setup)"; fi
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its
 # own, and the image check refuses the link.
@@ -2307,11 +2317,20 @@ mkdir -p "$sl/bord/bdir" "$sl/bord/wl"
 #     PR 61's fourth review, and PIC PR 6c (#722). A shared library with
 #     records that a linker script loads (its notes are not copied into
 #     the image) is foreign, as a named one is: the link is checked from
-#     m.o's record, refused when the check cannot run, and calls foo.
+#     m.o's record, refused when the check cannot run, and calls foo. The
+#     library's source is moved away first: its unit is not replayed.
 mkdir -p "$sl/dso"
 printf 'int foo(void) { return 3; }\n' > "$sl/dso/foo.c"; printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/dso/m.c"
-(cd "$sl/dso" && "$cc" -c foo.c && gcc -shared foo.o -o libfs.so && "$cc" -c m.c && printf 'INPUT(libfs.so)\n' > fs.ld) 2>"$out/stage.err" \
+(cd "$sl/dso" && "$cc" -c foo.c && gcc -shared foo.o -o libfs.so && mv foo.c foo.c.away && "$cc" -c m.c && gcc -c m.c -o gm.o \
+  && printf 'INPUT(libfs.so)\n' > fs.ld) 2>"$out/stage.err" \
   || fail "separate link: the DSO fixture: $(head -3 "$out/stage.err")"
+#     The library's records are not the link's: gcc's main with it has
+#     no unit to check, which -fvcc-require-image-check refuses.
+if (cd "$sl/dso" && "$cc" -fvcc-require-image-check gm.o libfs.so -o gapp 2>"$out/stage.err"); then
+  fail "separate link: a recorded DSO's records must not make a link of gcc's code checked"
+elif grep -q "no lean-cc unit record in its inputs" "$out/stage.err" && [ ! -e "$sl/dso/gapp" ]; then
+  pass "separate link: a recorded DSO's records do not count: gcc's main with it is refused under -fvcc-require-image-check"
+else fail "separate link: gcc's main with a recorded DSO: $(head -3 "$out/stage.err")"; fi
 if (cd "$sl/dso" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check m.o fs.ld -Wl,-rpath,"$sl/dso" -o app 2>"$out/stage.err"); then
   fail "separate link: DSO from a linker script: the check did not run (it passed with no disassembler)"
 elif ! grep -q "independent disassembler" "$out/stage.err" || [ -e "$sl/dso/app" ]; then
