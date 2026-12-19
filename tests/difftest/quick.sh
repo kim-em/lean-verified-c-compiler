@@ -512,8 +512,9 @@ if dt corpus --dir "$lc/ok" --cc gcc --out "$d" $SL > "$d.log" 2>&1 \
   pass "corpus mode: 3 of 4 local files in the slice, the 1 excluded reported, 2 run and agree, 1 compile-only"
 else fail "corpus mode on a local corpus: $(tail -2 "$d.log")"; fi
 # The summary records each selected file's exit statuses (tests/MANIFEST,
-# docs/TESTING.md): the runs of the reference and of the compiler under
-# test, for the cases that ran; none for the compile-only file (#748).
+# docs/TESTING.md): the runs of the reference's program and of the
+# programs built by the compiler under test, for the cases that ran; none
+# for the compile-only file (#748).
 if summary "$d" "sorted([(s['class'], s['statuses']) for s in d['selected']], key=str) == sorted([('agree', {'ref': 0, 'cut': 0, 'cut_delivered': 0})] * 2 + [('compile-only', {})], key=str) and all(type(v) is int for s in d['selected'] for v in s['statuses'].values())"
 then pass "corpus mode: the summary records each selected file's exit statuses"
 else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.get("statuses")) for s in d["selected"]]')"; fi
@@ -545,7 +546,7 @@ done
 # fixture), and a tally-shaped exclusion reason in the log is not read as
 # the tally.
 rm -rf "$out/cp-inc"; mkdir -p "$out/cp-inc"
-{ echo "difftest: corpus: excluded by tests/MANIFEST: x.c: see dir: 9 of 9 in the slice (the coverage report)"; cat "$d.log"; } > "$out/cp-inc.log" \
+{ echo "difftest: corpus: excluded by tests/MANIFEST: x.c: see other: 1 of 1 in the slice (a), dir: 9 of 9 in the slice (b); 9 tested, 0 failing"; cat "$d.log"; } > "$out/cp-inc.log" \
   && py -c 'import json, sys
 d = json.load(open(sys.argv[1])); d["counts"] = {"interp-inconclusive": 1, "reference-rejects": 1, "uninit-dependent": 1}; json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-inc/summary.json" || cp_bad=1
 case $(results=/dev/null corpus_pass dir "$out/cp-inc") in
@@ -586,9 +587,9 @@ d = json.load(open(sys.argv[1] + "/summary.json"))
 [s] = [s for s in d["selected"] if s["class"] == "disagree"]
 [m] = [json.load(open(f))["result"] for f in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
 st = s["statuses"]
-sys.exit(0 if st == m["statuses"] and s["path"] == m["path"] and type(st.get("ref")) is int and st["ref"] == 0
-         and type(st.get("cut")) is int and st["cut"] != 0 else 1)' "$d" 2>/dev/null
-then pass "corpus mode: a failing file's summary entry has the exit statuses its case records (the reference's 0, the faulty compiler's nonzero)"
+sys.exit(0 if st == m["statuses"] and s["path"] == m["path"] and set(st) == {"ref", "cut", "cut_delivered"}
+         and all(type(v) is int for v in st.values()) and st["ref"] == 0 and st["cut"] != 0 and st["cut_delivered"] != 0 else 1)' "$d" 2>/dev/null
+then pass "corpus mode: a failing file's summary entry has the exit statuses its case records (the reference program's 0; nonzero for the programs built from the faulty compiler's object and by its own link)"
 else fail "corpus mode: a failing file's summary entry lacks its case's statuses: $(field "$d" '[s for s in d["selected"] if s["class"] == "disagree"]')"; fi
 d="$out/corpus-expected"
 dt corpus --dir "$lc/bad" --cc gcc --out "$d" $san $SL > "$d.log" 2>&1; rc=$?

@@ -105,7 +105,10 @@ mkdir "$base/reltmp"
 (TMPDIR="$base/with space" make_workspace 2>/dev/null) && bad "make_workspace accepts a TMPDIR with a space" || ok "make_workspace refuses a TMPDIR with whitespace"
 mkdir -p "$base/pubwork/sub" "$base/pubout"; echo log > "$base/pubwork/sub/a.log"; echo secret > "$base/secret"; ln -s "$base/secret" "$base/pubwork/b.log"
 echo '{}' > "$base/pubwork/sub/lean-link-times.jsonl"; echo x > "$base/pubwork/sub/other.jsonl"
-publish_results "$base/pubwork" "$base/pubout" && [ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] && [ -f "$RESULTS/sub/lean-link-times.jsonl" ] && ! [ -e "$RESULTS/sub/other.jsonl" ] \
+mkdir "$base/pubwork/sub2"; ln -s "$base/secret" "$base/pubwork/sub2/lean-link-times.jsonl"
+publish_results "$base/pubwork" "$base/pubout" && [ -f "$RESULTS/sub/a.log" ] && [ ! -L "$RESULTS/sub/a.log" ] && ! [ -e "$RESULTS/b.log" ] \
+  && [ -f "$RESULTS/sub/lean-link-times.jsonl" ] && [ ! -L "$RESULTS/sub/lean-link-times.jsonl" ] && cmp -s "$RESULTS/sub/lean-link-times.jsonl" "$base/pubwork/sub/lean-link-times.jsonl" \
+  && ! [ -e "$RESULTS/sub2/lean-link-times.jsonl" ] && ! [ -L "$RESULTS/sub2/lean-link-times.jsonl" ] && ! [ -e "$RESULTS/sub/other.jsonl" ] \
   && ok "publish_results copies the logs and the time report as plain files, and no link" || bad "publish_results: $(ls -laR "$RESULTS" | head -5 | tr '\n' ' ')"
 # Sixth review: a link to a directory whose name ends in a newline; a
 # workspace parent others could change; a directory put in the place of a
@@ -386,6 +389,8 @@ lc_rc=0; link_checked "$T5" "" demo || lc_rc=$?
 [ "$lc_rc" = 2 ] && ok "link_checked: an empty mark is refused (status 2), not read as 0" || bad "link_checked: an empty mark gives status $lc_rc"
 lc_rc=0; link_checked "$T5" x demo || lc_rc=$?
 [ "$lc_rc" = 2 ] && ok "link_checked: a mark that is not a number is refused (status 2)" || bad "link_checked: the mark x gives status $lc_rc"
+lc_rc=0; link_checked "$T5" 01 demo || lc_rc=$?
+[ "$lc_rc" = 2 ] && ok "link_checked: a mark with a leading zero is refused (status 2), not read as octal" || bad "link_checked: the mark 01 gives status $lc_rc"
 # The mark in the other direction: an unchecked link before it does not
 # fail a checked one after it.
 T3="$D/t3.jsonl"; { tl_line demo 0; tl_line demo 1; } > "$T3"
@@ -408,6 +413,8 @@ link_checked "$T2" 0 demo && ok "link_checked: a compile or -M record with -o de
 link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with -Xlinker -S, beside a checked one, passes" || ok "link_checked: a link is told by its host:link pass, not its options (-Xlinker -S: an unchecked link, beside a checked one, fails)"
 printf '{"args":["a.o","-o","demo","-o","other"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: a link whose last -o is another file counts as one of demo" || ok "link_checked: the last -o is the link's output"
+printf '{"args":["a.o","-o","demo","-Xlinker","-orphan-handling=place"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: an -Xlinker operand that begins with -o is the linker's, not the output (a checked link of demo passes)" || bad "link_checked: -Xlinker -orphan-handling=place taken for -o"
 { tl_line demo 1; printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n'; } > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with a joined -odemo, beside a checked -o demo, passes" || ok "link_checked: a joined -odemo is a link of demo (unchecked, beside a checked -o demo: fails)"
 printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
@@ -420,8 +427,9 @@ link_checked "$T" 2 test-mini && bad "link_checked: a report line that is not JS
 # The three toy builds pass image_checks the mark taken before the build it
 # checks: in run.sh, each image_checks call's MARK is "$tmark", and each
 # part sets tmark=$(times_mark ...) on its build's or rebuild's
-# new_invocations line, after its configure (which links probes into the
-# same report) and before that build.
+# new_invocations line (an active one, not a comment), after its last
+# configure or setup (which links probes into the same report) and before
+# that build.
 if python3 -I - "$here/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
@@ -434,9 +442,13 @@ assert re.search(r'^ +own_link_checked "\$name" "\$times" "\$mark" "\$\(basename
 for part, (inv, build) in want.items():
     b = names[part]
     calls = re.findall(r'^ *image_checks \w+ (?:"[^"]*" ){5}"\$tmark" "[^"]*"$', b, re.M)
-    marks = [m.start() for m in re.finditer(rf'new_invocations "\$d" {inv}[^\n]*; tmark=\$\(times_mark "\$d/lean-link-times\.jsonl"\) \|\| fail "{part.lower()}: [^"\n]+"\n', b)]
+    # An active line (not a comment), after the part's last configure
+    # before the build and before the build.
+    marks = [m.start() for m in re.finditer(rf'^[ \t]*new_invocations "\$d" {inv}[^\n]*; tmark=\$\(times_mark "\$d/lean-link-times\.jsonl"\) \|\| fail "{part.lower()}: [^"\n]+"\n', b, re.M)]
     ic = b.find("image_checks ")
     assert len(calls) == 1 and len(marks) == 1 and b.count(build) == 1 and marks[0] < b.index(build) < ic and b.count("tmark=") == 1, part
+    cfgs = [m.start() for m in re.finditer(r"\.\./src/configure |meson setup |-S src -B ", b) if m.start() < b.index(build)]
+    assert cfgs and max(cfgs) < marks[0], part
 PY
 then ok "run.sh: each toy build's image_checks gets the mark taken before the build it checks (Autoconf's and Meson's rebuild, CMake's build), a failed mark a failure"
 else bad "run.sh: an image_checks call without its build's mark"; fi

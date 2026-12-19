@@ -584,19 +584,28 @@ times_mark() {
 # status separately); it is of
 # PROG when its effective output (the last -o FILE or -oFILE) has the
 # basename PROG (the toy projects' programs have distinct basenames, and
-# their links name the output with -o FILE or -oFILE, never a forwarded
-# linker option). A
+# their links name the output with -o FILE or -oFILE; the operand of
+# -Xlinker, -Xassembler or -Xpreprocessor is that tool's, never an -o). A
 # line that is not a report line (an object with an `args` list of
 # strings and a `passes` list of objects with a string `pass`) fails,
-# with status 3; a MARK that is not a line count (times_mark failed)
-# fails with status 2; a report that is missing or cannot be read
-# with status 4; no link, or an unchecked one, with status 1.
+# with status 3; a MARK that is not a line count in canonical decimal
+# (times_mark failed) fails with status 2; a report that is missing or
+# cannot be read with status 4; no link, or an unchecked one, with
+# status 1.
 link_checked() {
-  case $2 in ''|*[!0-9]*) return 2 ;; esac
+  [[ $2 =~ ^(0|[1-9][0-9]*)$ ]] || return 2
   [ -f "$1" ] && [ -r "$1" ] || return 4
-  tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | python3 -I -c 'import json, os, sys
-prog, links, bad, unchecked = sys.argv[1], 0, False, False
-for line in sys.stdin:
+  python3 -I -c 'import json, os, sys
+prog, links, bad, unchecked = sys.argv[2], 0, False, False
+try:
+    with open(sys.argv[1], "rb") as f:
+        parts = f.read().split(b"\n")
+except OSError:
+    sys.exit(4)
+if parts and parts[-1] == b"":
+    parts.pop()
+lines = [x.decode("utf-8", "replace") for x in parts[int(sys.argv[3]):]]
+for line in lines:
     try:
         r = json.loads(line)
         args, ps = r["args"], r["passes"]
@@ -612,6 +621,9 @@ for line in sys.stdin:
         continue
     out, i = None, 0
     while i < len(args):
+        if args[i] in ("-Xlinker", "-Xassembler", "-Xpreprocessor"):
+            i += 2
+            continue
         if args[i] == "-o" and i + 1 < len(args):
             out, i = args[i + 1], i + 2
             continue
@@ -621,7 +633,7 @@ for line in sys.stdin:
     if out is not None and os.path.basename(out) == prog:
         links += 1
         unchecked = unchecked or "check-image" not in passes
-sys.exit(3 if bad else 0 if links and not unchecked else 1)' "$3"
+sys.exit(3 if bad else 0 if links and not unchecked else 1)' "$1" "$3" "$2"
 }
 
 # published LOG: LOG's name for a reader of the published logs (finish_run
