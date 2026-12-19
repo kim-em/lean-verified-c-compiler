@@ -1529,8 +1529,9 @@ theorem bool_init_idents : True := by
   -- or declared in a block (shadowing a file-scope typedef of `int`), is
   -- refused; so is one declared with `typeof` after `typedef` (here of
   -- `int`: the scan does not look inside `typeof`), a restriction.
-  -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
-  -- `p.typedefs`' `int` and passes.
+  -- Written before `typedef` (`__typeof__(1) typedef I;`) it is refused
+  -- the same way (the specifiers before the keyword count: RC-1b, PR
+  -- #848).
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
   -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
@@ -1539,7 +1540,7 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);") (some [(4, 14)])
   run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
-  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
+  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [(2, 10)])
   -- A typedef name of an enumerated type is refused (a restriction).
   run_tac expectEq (boolInitCols "enum E { X };\ntypedef enum E Et;\nint x = (Et)1;") (some [(3, 10)])
   -- Every identifier of a typedef declaration that may name `_Bool` is
@@ -1700,6 +1701,13 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "extern int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
   run_tac expectEq (boolInitCols "extern int missing; struct { int x; } s = { .x = 0 && &missing, .x = 7 };") (some [(1, 56)])
+  -- A `_Bool` typedef with its specifiers before the `typedef` keyword
+  -- (C17 6.7.1), written, through `__typeof__`, or in a block; one after
+  -- a `;` is not (Claude stand-in for Codex rounds 7 and 8 on PR #795).
+  run_tac expectEq (boolInitCols "_Bool typedef B;\nint a[2];\nstruct S { int m; } s = { (B)(a + 100) };") (some [(3, 28)])
+  run_tac expectEq (boolInitCols "__typeof__((_Bool)0) typedef B;\nint a[2];\nstruct S { int m; } s = { (B)(a + 100) };") (some [(3, 28)])
+  run_tac expectEq (boolInitCols "int a[2];\nint f(void) { _Bool typedef B; static struct { int m; } s = { (B)(a + 100) }; return s.m; }") (some [(2, 64)])
+  run_tac expectEq (boolInitCols "_Bool b; typedef int T;\nstruct { int m; } s = { (T)1 };") (some [])
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),

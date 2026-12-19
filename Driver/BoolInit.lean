@@ -552,15 +552,25 @@ structure TdSt where
   block : Std.HashSet String := {}
   depth : Nat := 0
   cur : Option (List String × Bool × Nat × Bool) := none
+  /-- Outside a `typedef` declaration: whether a `_Bool` or `typeof`
+  keyword or a name of `bool` came since the last `;`, `{` or `}`, so in
+  the specifiers a later `typedef` keyword follows (`_Bool typedef B;`,
+  C17 6.7.1 allows any order). -/
+  pre : Bool := false
 
 /-- The step of `typedefScan` at token `t`. A `typedef` declaration ends
 at a `;` at its own depth 0, so a `;` inside a structure or union it
-declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it. -/
+declares (`typedef _Bool P(struct { int k; } *), B;`) does not end it.
+Its specifiers before the keyword count too (`pre`: `_Bool typedef B;`,
+Claude stand-in for Codex rounds 7 and 8 on PR #795). -/
 def typedefStep (a : TdSt) (t : Token) : TdSt :=
   match a.cur, t.kind with
-  | none, .kw .typedef => { a with cur := some ([], false, 0, a.depth > 0) }
-  | none, .punct .lbrace => { a with depth := a.depth + 1 }
-  | none, .punct .rbrace => { a with depth := a.depth - 1 }
+  | none, .kw .typedef => { a with cur := some ([], a.pre, 0, a.depth > 0), pre := false }
+  | none, .punct .lbrace => { a with depth := a.depth + 1, pre := false }
+  | none, .punct .rbrace => { a with depth := a.depth - 1, pre := false }
+  | none, .punct .semi => { a with pre := false }
+  | none, .kw .bool | none, .kw .typeof | none, .kw .typeofUnqual => { a with pre := true }
+  | none, .ident n => if a.bool.contains n then { a with pre := true } else a
   | none, _ => a
   | some (ns, b, 0, blk), .punct .semi =>
     { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
@@ -575,7 +585,8 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
 
 /-- The `typedef` declarations of the unit, in one pass over its tokens:
 `bool`, every identifier of a `typedef` declaration (to its `;`) with a
-`_Bool` or `typeof` keyword or such a name in it, in source order (more
+`_Bool` or `typeof` keyword or such a name in it, before its `typedef`
+keyword too, in source order (more
 than the names of `_Bool`: `typedef _Bool B, *PB;` gives `PB` too, and
 a structure's member names, which only refuses more); `block`, every
 identifier of a `typedef` declaration at block scope. -/
@@ -608,7 +619,8 @@ the source, as such a unit is a scope hazard: a statement expression,
 the only way to declare one there, makes it one), any identifier of a `typedef`
 declaration at block scope or of one that may name `_Bool`
 (`typedefScan`, from the `typedef` keyword on: member and parameter
-names included, not a specifier written before the keyword), or a
+names included, not a specifier written before the keyword, though
+one there can make it one that may name `_Bool`), or a
 file-scope typedef name of any other type, so that no declaration in any scope can make an
 admitted name an object or a pointer type where it is used. (A label is
 in a name space of its own and is not excluded: a label's address,
