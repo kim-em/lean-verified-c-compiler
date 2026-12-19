@@ -729,7 +729,7 @@ variable {X : Ctx} {m m' : Mem} {o : ArithOp} {kd : ArithKind} {p : Ast.Expr} {f
   {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w z : Int}
   {vs : List Int} {sg : Bool} {wd : Nat} {x : Int}
 
-theorem PE.int_of_val {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hx : pureVal X m e = some x) :
+theorem PE.int_of_pureVal {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hx : pureVal X m e = some x) :
     ∀ v f, k = .val v f → ∃ y, v = .int y := by
   rintro v f rfl
   obtain ⟨y, f', -, -, he⟩ := h.done_val (by simp [RExpr.done]) (by simp [hx])
@@ -749,7 +749,7 @@ theorem OpC.step {L : Linked} {a : Act} {k r₀ x' k' : RExpr}
   | @op kp kg hpe hg =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
     · obtain ⟨x₁, f₁, y₁, f₂, z', rfl, rfl, hz', rfl, rfl⟩ := red_arith_int hk
-        (fun st r h => by subst h; exact hpe.not_pend) (hg.not_pend) (hpe.int_of_val hx) hg.int hr
+        (fun st r h => by subst h; exact hpe.not_pend) (hg.not_pend) (hpe.int_of_pureVal hx) hg.int hr
       obtain ⟨x₂, f₁', hx₂, hf₁, he⟩ := hpe.done_val (by simp [RExpr.done]) (by simp [hx])
       cases he; rw [hx] at hx₂; cases hx₂
       obtain ⟨he, hf₂⟩ := hg.done (fp := f₂) rfl
