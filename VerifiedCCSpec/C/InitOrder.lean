@@ -24,14 +24,15 @@ open LeanCFrontend LeanCFrontend.Ast
 
 /-- A remaining step of an automatic object's initialisation
 (`Cont.initSlots`): a step of the frontend's list, not yet taken (`step`),
-or a store whose value has already been evaluated, out of list order
-(`Step.initHoldV`), and is held, with its full expression's footprint,
+or a store whose value has been evaluated separately from its write
+(`Step.initHoldV`) and is held, with its full expression's footprint,
 until the store's turn (`held`). -/
 inductive InitSlot where
   | step (s : InitStep)
   | held (path : Array SubobjectStep) (e : Ast.Expr) (v : Val) (fp : Footprint)
 
-/-- The steps among the slots whose values are not yet evaluated. -/
+/-- The slots not yet processed (`.step` entries: stores whose values
+are not yet evaluated, and zero and string steps). -/
 def InitSlot.pendingSteps : List InitSlot → List InitStep
   | [] => []
   | .step s :: rest => s :: pendingSteps rest
@@ -43,7 +44,9 @@ store's value is evaluated early (`Step.initEarly`); the restrictions of
 its write (a structure or union inside a volatile object, `volAbove`;
 `initUB`, `initAggV`'s `VolIn`, `initBFUB`) apply when its turn comes
 (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), so an execution that
-ends before then is not lost to them. -/
+ends before then is not lost to them. A bit-field that `bfSubobject`
+does not resolve (a volatile one, or one under a volatile aggregate) has
+no destination here, so its value is not evaluated early. -/
 def InitStoreOK (T : Target) (cs : Array Composite) (ty : QualType) (path : Array SubobjectStep) : Prop :=
   (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨
   ∃ off bf, bfSubobject T cs ty path.toList = some (off, bf)

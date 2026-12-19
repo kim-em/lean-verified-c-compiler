@@ -568,6 +568,23 @@ theorem init_first_held (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   .initEarly (pre := []) (post := [st1]) rfl (.inl ⟨0, intTy, rfl⟩)
     (by rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩; rcases i with _ | _ | i <;> simp [st0, st1, e1, ex] at hi)
 
+/-- **A held write waits for the sibling's whole evaluation** (issue
+#812): while the second value is being evaluated, the first one held, no
+step starts the held value's write, so it comes after the whole second
+evaluation, never between two of its sequence points, which C17 6.7.9p23
+also allows (a fidelity gap, not a loss of definedness:
+docs/C-SEMANTICS.md, *The order of an initialiser's writes*). When #812
+lands, this test is to be inverted. -/
+theorem init_held_write_waits (E : EnvSpec) (b : BlockId) (k k' : Cont) (a a' : Act) (stk stk' : List Frame)
+    (m m' : Mem) (e : Ast.Expr) (v₀ : Val) (fp₀ : Footprint) (l : Option Event) :
+    ¬ Step L2 E log (.expr (.src e) (.initHold b tableTy [.held #[.element 0] (ex (.intConst 0)) v₀ fp₀]
+      #[.element 1] e1 []) k a stk m) l (.expr (.val v₀ fp₀) (.init b 0 intTy) k' a' stk' m') := by
+  intro h
+  generalize hs : State.expr (.val v₀ fp₀) (.init b 0 intTy) k' a' stk' m' = s' at h
+  cases h with
+  | call _ hc _ => subst hs; cases hc
+  | _ => cases hs
+
 /-- **Then the second value, before the first write**: with the first
 value held, the second is evaluated (`Step.initSlotsEarly`), and both
 writes follow in list order (`Step.initSlotsHeld`). -/
@@ -691,7 +708,7 @@ theorem init_slots_done (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
 
 def st9 : InitStep := .store #[.element 9] e1
 
-/-- **Only a value whose store has a rule is evaluated early**
+/-- **Only a value whose store has a destination is evaluated early**
 (`InitStoreOK`): `a[9]` of `int a[4]` names no subobject, so from
 `{0, [9] = 1}`'s steps only the first store's value is evaluated. -/
 theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)

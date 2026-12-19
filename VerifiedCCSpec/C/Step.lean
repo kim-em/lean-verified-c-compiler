@@ -108,9 +108,9 @@ inductive ExprCont where
   -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
   -- order of an initialiser's writes*; issue #688).
   /-- The value `e` of the store at `path` of the automatic object `b` of
-  type `ty`, evaluated before the values of earlier steps (C17
-  6.7.9p23, `Step.initEarly`): once evaluated it is held, between the
-  slots `pre` and `post`, until its store's turn (`Step.initHoldV`). -/
+  type `ty`, evaluated separately from its write (C17 6.7.9p23,
+  `Step.initEarly`): once evaluated it is held, between the slots `pre`
+  and `post`, until its store's turn (`Step.initHoldV`). -/
   | initHold (b : BlockId) (ty : QualType) (pre : List InitSlot) (path : Array SubobjectStep) (e : Ast.Expr)
       (post : List InitSlot)
 
@@ -1623,7 +1623,8 @@ inductive Step : State → Option Event → State → Prop
   evaluated before its write. Taking the first remaining step instead
   (`initStore`) is list order, one of the orders p23 allows; a single
   remaining step has nothing to be reordered with and only that. Only a
-  store with a store rule is evaluated early (`InitStoreOK`), and none
+  store with a destination is evaluated early (`InitStoreOK`; its write's
+  restrictions apply at its turn), and none
   while a store that assigns a GNU range designator's temporary is still
   to be evaluated (`RangeTemp`: the later stores of the range read the
   temporary, so they come after it, as for a compound literal,
@@ -1632,8 +1633,8 @@ inductive Step : State → Option Event → State → Prop
       InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
       Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
         (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk m)
-  /-- `initEarly` once a value is held: the value of any store not yet
-  evaluated, the first remaining slot's included, is evaluated. -/
+  /-- `initEarly` among the remaining slots: the value of any store not
+  yet evaluated, the first remaining slot's included, is evaluated. -/
   | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
       sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
       ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) →

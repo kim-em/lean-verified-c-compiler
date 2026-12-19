@@ -5616,12 +5616,12 @@ mutations were added, one or more per rule.
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
 | `io-early-next` | C/Step | Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
-| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no rule is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
+| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
 | `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temp_no_early` | |
-| `io-early-head` | C/Step | Step.initEarly: the first step's value is never held, so it cannot be evaluated together with another value before its write | C/SemTestsR1 `init_first_held` | |
+| `io-early-head` | C/Step | Step.initEarly: the first step's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_first_held` | |
 | `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early | C/SemTestsR1 `init_slots_early` | |
-| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is never held, so it cannot be evaluated together with another value before its write |
-| `io-store-ok-vol` | C/InitOrder | InitStoreOK: a store into a structure or union inside a volatile object is not evaluated early, though only its write has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | | C/SemTestsR1 `init_slots_head_held` | |
+| `io-slots-early-head` | C/Step | Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated | C/SemTestsR1 `init_slots_head_held` | |
+| `io-store-ok-vol` | C/InitOrder | VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated early, though only a structure or union's write there has no rule | C/SemTestsStructAbi `init_vol_outer_member_early` | |
 | `io-slots-split-drop` | C/Step | Step.initSlotsSplit: the slots after the split zero step are dropped | C/SemTestsMultidim `init_slots_split` | |
 | `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
 | `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |

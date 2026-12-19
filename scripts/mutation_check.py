@@ -1335,22 +1335,22 @@ MUTATIONS += [
                  "s₁ :: rest = pre ++ .store path e :: post → pre.length ≤ 1 →\n")],
          test=(C_TESTS_R1, "init_third_first")),
     dict(id="io-early-head",
-         what="Step.initEarly: the first step's value is never held, so it cannot be evaluated together with "
-              "another value before its write (6.7.9p23)",
+         what="Step.initEarly: the first step's value is not held before a later pending value is evaluated "
+              "(6.7.9p23)",
          file=C_STEP,
          hunks=[("s₁ :: rest = pre ++ .store path e :: post →\n",
                  "s₁ :: rest = pre ++ .store path e :: post → pre ≠ [] →\n")],
          test=(C_TESTS_R1, "init_first_held")),
     dict(id="io-store-ok-vol",
-         what="InitOrder.InitStoreOK: a store into a structure or union inside a volatile object is not "
-              "evaluated early, though only its write has no rule (6.7.9p23)",
+         what="VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated "
+              "early, though only a structure or union's write there has no rule (6.7.9p23)",
          file="VerifiedCCSpec/C/InitOrder.lean",
          hunks=[("  (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨",
                  "  (∃ off sty, subobject T cs (if volAbove cs ty path.toList then default else ty) path.toList =\n"
                  "    some (off, sty)) ∨")],
          test=("VerifiedCC/C/SemTestsStructAbi.lean", "init_vol_outer_member_early")),
     dict(id="io-early-rule",
-         what="Step.initEarly: a value whose store has no rule is evaluated early",
+         what="Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early",
          file=C_STEP,
          hunks=[("      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →\n",
                  "      ¬ RangeTemp (s₀ :: s₁ :: rest) →\n")],
@@ -1368,8 +1368,7 @@ MUTATIONS += [
                  "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre.length ≤ 1 → InitStoreOK")],
          test=(C_TESTS_R1, "init_slots_early")),
     dict(id="io-slots-early-head",
-         what="Step.initSlotsEarly: the first slot's value is never held, so it cannot be evaluated together with "
-              "another value before its write",
+         what="Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated",
          file=C_STEP,
          hunks=[("      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK",
                  "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre ≠ [] → InitStoreOK")],
@@ -13283,7 +13282,8 @@ MUTATIONS += [
     dict(id="m4sv-initstore-volabove",
          what="Step.initStore: a structure store under a volatile outer object has a rule",
          file=C_STEP,
-         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n", "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n")],
+         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)",
+                 "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)")],
          test=(C_TESTS_SABI, "init_vol_outer_member_stuck")),
     dict(id="m4sv-extret-step-unit",
          what="Step.extRet: an external result is read with unit 0's table",
