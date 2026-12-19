@@ -144,10 +144,6 @@ def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError
 the passes of `o`'s level (`Opt.run`, docs/design/OPT.md, section 2). -/
 def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := (Opt.run o (middle lc)).1
 
-/-- With today's empty schedule (`Opt.schedule`), the middle end at
-every level is `middle`. -/
-theorem middleAt_eq (o : Opts) (lc : IR.Lc.Unit) : middleAt o lc = middle lc := rfl
-
 /-- `compileUnit` with the middle end's outcome counts dropped
 (`X64.Obj.strip`): emission's output (`compileBare_ok`), the objects the
 composition reads. -/

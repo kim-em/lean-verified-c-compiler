@@ -743,9 +743,9 @@ the fixtures compile from their `.c` sources.
 as definitions (`TotalStatement`, `RefinesStatement`,
 `NoStuckStatement`, `SafeStatement`), proved from the lanes' lemmas: `Chain`
 (`Main/Compose.lean`) for refinement, no-stuck and safety (for any
-schedule whose passes meet the contract); for totality (proved only for
-a schedule where `middleAt_eq` holds: docs/design/OPT.md, section 2.4,
-issue #770), `total_of_passes` (`Main/Compose.lean`) with the link
+schedule whose passes meet the contract); for totality (proved
+for any schedule whose passes meet the contract and x86-64's
+`Opt.X64Keeps`: docs/design/OPT.md, section 2.4), `total_of_passes` (`Main/Compose.lean`) with the link
 conjunct from `Links.total_of_compiles`, combined in `Main/Total.lean`
 (`Main.total_intake`), and the `WellTyped` instance in
 `Main/Theorems.lean`; the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
@@ -815,9 +815,9 @@ def ArityAgrees (S : C.Linked) (c : Link.Component) : Prop :=
   ∀ d ∈ c.defs, d.func = true → ∀ n, S.declArity d.name = some n → d.arity = some n
 ```
 
-**Theorem 1 (totality).** (Proved only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
-2.4, issue #770.) `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
+**Theorem 1 (totality).** (Proved for any schedule whose passes meet
+the contract and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section
+2.4.) `TotalStatement` (`VerifiedCCSpec/Correctness.lean`),
 in outline, with `units : List (Opts × Ast.Program)` (tagged units) and
 `Main.srcOf T units` the C program of their sources at the C-level
 target `T` (not the `srcOf` of plain programs above):
@@ -901,7 +901,7 @@ and the interface against the units, `IfaceMx`, integration round 3).
 
 **Theorem 2' (no unexpected stuck states).** (Proved, as Theorem 2, for
 any schedule whose passes meet the contract: docs/design/OPT.md,
-sections 2.1 and 2.4, issue #770 for the difference with totality.)
+sections 2.1 and 2.4.)
 Under the premises of
 Theorem 2 and, as sketched, `∀ p ∈ units, Slice.InSlice p` (as stated,
 `NoStuckStatement` takes `Main.Intake` of each unit, which adds `Typed`
@@ -986,11 +986,12 @@ the first a `RefinesBy` up to the ABI event relation (`Abi.EvMatch`,
 initial states, chained by `Sem.Refines.trans` and composed with the
 first. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does; it and Theorem 2 are proved for any schedule
-whose passes meet the contract. Totality's proof (for the units `middle`
-gives, through `Main.middleAt_totality`, so only for a schedule where
-`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section 2.4,
-issue #770) chains `Lower.total`, `Linearise.ok`
-(with `Ssa.ssa_ok`, and `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` for
+whose passes meet the contract. Totality's proof (for the units after
+the passes, `middleAt`, so for any schedule whose passes meet the
+contract and x86-64's `Opt.X64Keeps`: docs/design/OPT.md, section 2.4)
+chains `Lower.total`, `Linearise.ok`
+(with `Ssa.ssa_ok` and `Opt.run_pre`, and `Ssa.ssa_shapeExtra`,
+`Ssa.ssa_progExtra` and `Opt.middleAt_x64` for
 the checks after the middle end), `Select.ok` and `Emit.total` (of the allocated, destructed unit:
 allocation and destruction keep `Mx.Ok`, the names and emission's checks
 against given sections, `Proof/Alloc/Keep.lean`, `Proof/Destruct/Keep.lean`
@@ -1316,8 +1317,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   NoStuckStatement` (with `C.progress_units`) and `compile_safe :
   SafeStatement` with no obligation left as a hypothesis, from
   `Chain.ofPieces`, for any schedule whose passes meet the contract
-  (docs/design/OPT.md, section 2.1; totality's proof, unlike these, uses
-  `middleAt_eq`: section 2.4 there, issue #770). They are
+  (docs/design/OPT.md, section 2.1; totality too, with x86-64's
+  `Opt.X64Keeps`: section 2.4 there). They are
   listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
   their statements stay tracked through `scripts/main-statements.txt`
   (docs/design/HYGIENE.md).
@@ -1483,9 +1484,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `total_of_passes` takes it as `names_ok`.
   - **Totality is proved** (lane T): `Main.compile_total :
     TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
-    hypothesis, standard axioms only, for a schedule where `middleAt_eq`
-    holds (today's empty one; docs/design/OPT.md, section 2.4, issue
-    #770). Its domain is `Intake p ∧
+    hypothesis, standard axioms only, for any schedule whose passes meet
+    the contract and x86-64's `Opt.X64Keeps` (docs/design/OPT.md,
+    section 2.4). Its domain is `Intake p ∧
     Bounds p ∧ Names p`, with `Opts.TagOk` of each unit's options
     (`VerifiedCCSpec/Correctness.lean`, trusted;
     docs/C-SEMANTICS.md, *Implementation limits of totality*). The
