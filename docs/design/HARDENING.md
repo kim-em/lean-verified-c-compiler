@@ -127,9 +127,11 @@ and for the companion's hardening checkers (below).
 
 **What the driver refuses today** (docs/DRIVER.md, *The rule*):
 `-fstack-protector*`, `-fcf-protection` (other than `=none`) and
-`-mshstk`, as "arrives in a later milestone"; `-g` at every level above
-0, as a setting the verified backend does not honour
-(`Build.verifiedUnhonoured`); and, when the driver compiles or checks C
+`-mshstk`, as "arrives in a later milestone"; code generation at an
+effective debug level above 0, as a setting the verified backend does
+not honour (`Build.verifiedUnhonoured`): the `-g` flags themselves are
+parsed, `-fsyntax-only -g1` passes, and so does `-c -gdwarf-4 -g0`,
+whose effective level is 0; and, when the driver compiles or checks C
 (`-fsyntax-only`, `-c`, `-S`, linking), `-ffile-prefix-map=` and
 `-fmacro-prefix-map=` (issue #19: the frontend's preprocessor does not
 apply them), which `-E`, `-M` and `-MM` keep through the host
@@ -201,8 +203,11 @@ STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
   SHSTK off for every register-indirect jump and for indirect calls other
   than its recognised forms; under `Target.stackProtector`, a check that
   every `ret` of the whole program is preceded by the canary check in the
-  epilogue shape it recognises (`Hardening.protectorIssues`). **The
-  checkers have no correctness theorems** (tested only);
+  epilogue shape it recognises (`Hardening.protectorIssues`). The
+  checkers have proved syntactic consequences (acceptance implies the
+  landing pads and named code addresses; the equivalence with the
+  generic landing-pad checker), but **no enforcement or semantic
+  soundness theorems**;
 - `.loc` items (with numbered files in the `Program.files` table, not
   items), and its own `.debug_line` writer (DWARF 3) with a single
   assembler-language compilation unit and no child DIEs
@@ -245,13 +250,19 @@ executables, and compiles under the translation-time macros. The unit tag,
 which is part of the emitted labels and section anchors, is the stem
 and a hash of the source's canonical path (`CUnit.tagOf`), so one source
 copied to two directories compiles to different assembly; the unit note
-also records the source's path, canonical path and working directory and
+also records the source's path, canonical path and working directory
+(the sentinel `/` for an absolute source with no relative operands,
+which is how the driver avoids a directory dependency there) and
 the `-I` and `-include` operands (`UnitRecord`), which the checked link's
 replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
 preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
 is the modification time, in local time, of the file that contains the
 expansion (`timestampOf`; an included header's own time when the header
-expands it), which the frontend's host records.
+expands it), which the frontend's host records. A frozen package's
+preprocessed AST instead carries the date, time and timestamp the
+pinned manifest supplies (`Pinned.Manifest`, which may give a timestamp
+unrelated to any mtime), and compiling it elsewhere does not recompute
+them.
 
 ## 3. Trusted and proved, per item
 
@@ -334,7 +345,14 @@ metadata that premise does not cover.
     and contract for a name the source unit need not declare), with the
     run-time resource premise that the library's own path (which adjusts
     `%rsp` and makes further calls) has the stack it needs, separate from
-    the call-entry headroom the compiled code is proved to give.
+    the call-entry headroom the compiled code is proved to give. The
+    main theorems quantify over links whose foreign components define
+    `foreignSyms`, the source's uses (`Correctness.lean`), which do not
+    include `__stack_chk_fail`; so P1 must add it, for a protected unit,
+    to the definitions a foreign component owes, with its arity, which
+    changes the text of `VerifiedCCSpec/Correctness.lean` (or a
+    definition it names) and so waits for Kim (Q1's option (c) needs no
+    such change).
 
   Proved: the emission relation keeps "the canary slot holds the canary
   word" for every live activation of a protected function, from the
@@ -346,16 +364,19 @@ metadata that premise does not cover.
   boundary keeps across calls out; P1 checks that this covers the slot,
   and extends the boundary if it does not.) And a failure-edge theorem,
   stated with the environment's contract hypotheses, in two parts.
-  Arrival: if the target takes a check's mismatch branch, our code's own
-  steps reach the failure call with the frame released, enough stack
-  for the call's entry and the ABI's alignment. Outcome: the call's only
+  Arrival, from a well-formed activation at the mismatch edge: our
+  code's own steps reach the call of `__stack_chk_fail`, made from
+  inside the intact frame (as GCC does), so the canary slot, the return
+  address and the CFI rows are untouched; the call either enters the
+  library or, when the stack is exhausted, faults in the guard (the
+  finite stack's ordinary outcome). Outcome: the call's only
   permitted responses are those Q1 fixes, and the process ends that way
   under the environment's progress premise (the environment answers the
   call; an environment that idles forever after it, `Open.Step.envIdle`,
   is a non-terminating execution outside this part). And the target
-  takes that branch only in an execution whose source counterpart
-  reaches UB (or an environment contract violation) after the matching
-  prefix. `Beh.Improves` alone
+  takes that branch, in a run from related initial states, only after a
+  matched prefix through the edge in which the source has already
+  reached UB (or an environment contract violation), witnessed there. `Beh.Improves` alone
   does not give this (it also admits an unmatched target behaviour after
   `envBad`, and does not identify which check failed), so the theorem is
   about the specific failure edge. That the UB is a *stack-overwriting*
@@ -407,8 +428,10 @@ metadata that premise does not cover.
   marked binary can run unenforced, and an unmarked one can enable the
   feature.
 - **`_FORTIFY_SOURCE`** (pending Q8, Q9, Q12). Today's `Red.objectSize`
-  answers "unknown" for modes 0 and 1, so the size-based checks see the
-  unknown-size sentinel and pass; the level-2 format checks (the flag of
+  answers "unknown" for modes 0 and 1, so the capacity comparisons see
+  the unknown-size sentinel and pass; arithmetic guards that do not use
+  the size, such as `__fread_chk`'s overflow check of `size * nmemb`,
+  still abort; the level-2 format checks (the flag of
   `__printf_chk` and its family: `%n` in a writable format) do not depend
   on sizes. A known-size rule is a TRUSTED change of the C semantics
   (F0). Activation (Q9) changes which header code is selected, so it is a
@@ -433,10 +456,17 @@ metadata that premise does not cover.
   decision needs an input the shared view does not have: whether the
   format lies in a mapping glibc judges read-only (a `const` object may
   be in read-only storage, C17 6.7.3p6, but the qualifier does not say
-  it is). F2b either gives the contract that input from the loaded
-  image's permissions (`Image.perms` for our objects; an explicit premise
-  for foreign memory), or restricts the admitted formats to those whose
-  classification the driver establishes (string literals in `.rodata`).
+  it is), and glibc's own classification is not the image's permissions:
+  it asks the loader (`_dl_readonly_area`), may fall back to
+  `/proc/self/maps`, and treats a failure to inspect differently from a
+  writable mapping. So F2b does not derive the verdict from
+  `Image.perms`; it restricts the admitted domain: a `%n` through a
+  string-literal format (in our `.rodata`) is admitted under the stated
+  run-time premise that glibc classifies that read-only segment as
+  read-only; any other format containing `%n` at level 2 gets a contract
+  that allows the abort (every outcome glibc's inspection can give), a
+  case less defined than C17 7.21.6.1p8 and so on Q12's list. The
+  writable-format fixture of F3 is in that second domain.
   The exact contracts are glibc's, so the provider is part of the claim:
   a foreign definition of a `__*_chk` name from another library could
   check differently, and the loader model admits any definition of a
@@ -444,7 +474,10 @@ metadata that premise does not cover.
   pinned glibc's `libc.so.6`) an explicit premise of each verdict that
   uses those contracts, checked on the paths that can check it (the
   linked image's needed libraries and the resolved symbol's object) and
-  stated as a run-time premise otherwise.
+  stated as a run-time premise otherwise. The authoritative F3 job runs
+  on the build hosts, whose glibc is the registered one; the hosted
+  Ubuntu CI (glibc 2.39) reports its fortify results as drift
+  observations, not as evidence for the contracts.
 - **Line tables.** Trusted: the object model passes over `.loc` items, as
   it does over CFI (`itemsModel`; the file table `Program.files` is a
   field of the program, not an item, and is not in the model). The line
@@ -510,7 +543,9 @@ Each is about a day's review or less; a PR that would combine
 independent review work is split below, with its end-to-end tests on the
 last slice. **TRUSTED** marks a PR under the rule of section 3 (title
 prefix TRUSTED, label `needs-human-review` where the trusted-base rule
-asks for it). None changes the text of `VerifiedCCSpec/Correctness.lean`.
+asks for it). None changes the text of `VerifiedCCSpec/Correctness.lean`,
+except P1 on Q1's recommended option and possibly F2c (each flagged
+there), which wait for Kim.
 Tests that a mutant must be killed by are named declarations in test
 modules (not bare `#guard`s), so the mutation harness can credit them.
 
@@ -603,24 +638,27 @@ and mixed units (section 2).
   bound from a code-size bound in `Emit.total`'s domain, and adds that
   bound (with its refusal in the failure census) if the domain has none,
   as is the case today for the block jumps' `lea`s (reported to the
-  coordinator as pre-existing). The failure block releases the frame and
-  the return-address slot with `add`s only, to `B` (the entry's `%rsp`
-  plus 8, 16-byte aligned as the ABI requires at a call), and calls
-  `__stack_chk_fail`, which never returns. The call's push writes
-  `[B - 8, B)`, the old return-address slot, which lies above the frame
-  and so above `stackLo` even when the frame ended exactly there; no
-  downward adjustment of `%rsp` is made, so the block is `StackProbed`
-  (tested with the protector and stack-clash protection together). Its
-  CFI: the failure path's own
-  CFA and restore rules after the release, checked in the `unwind` area
-  at the failure call.
+  coordinator as pre-existing). Any such bound that refuses a source the
+  intake admits today changes the admission domain, so it is a TRUSTED
+  change of the intake with `Main.total_intake` re-established, or it is
+  proved never to bind on the existing domain; the same rule applies to
+  C1a and C1b, whichever lands first. The failure block calls
+  `__stack_chk_fail` from inside the intact frame, with `%rsp` where the
+  body keeps it (16-byte aligned for calls), as GCC does: the frame, the
+  canary slot and the return-address slot are not released or written,
+  so the CFI rows of the body apply and a debugger stopped in the helper
+  recovers the protected function's caller (checked in the `unwind`
+  area), `ShstkOk`'s slot rule holds, and no `%rsp` adjustment is made,
+  so the block is `StackProbed` (tested with the protector, stack-clash
+  protection and SHSTK together). At an exact fit the call's push faults
+  in the guard, which is the finite stack's ordinary outcome.
 - **P2b3. The failure-edge theorem.** Needs P2b2. Section 3's three
-  statements, from a well-formed activation at the mismatch edge:
-  arrival (with headroom and alignment), the outcome under the progress
-  premise, and the edge-specific prefix implication (taking the edge
-  implies source UB or an environment contract violation after the
-  matching prefix, its UB class as Q2 rules). Tests in the model: the
-  exact-fit boundary with the smallest admitted protected frame.
+  statements: arrival and the outcome under the progress premise, from a
+  well-formed activation at the mismatch edge; and the edge-specific
+  prefix implication, over a run from related initial states (the
+  matched prefix through the edge, with the source's UB or contract
+  violation already witnessed in it, its UB class as Q2 rules). Tests in
+  the model: the exact-fit boundary (the guard fault at the call).
 - **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
   parsing into the mode, the records and replay (section 6).
   `-fstack-protector-strong` protects every function with an array or an
@@ -721,7 +759,11 @@ and mixed units (section 2).
   objects, the maximum (modes 0 and 1) or the minimum (modes 2 and 3),
   and only when every possible target and offset is bounded: if any
   possible target is not (a conditional operand selecting a local array
-  or an opaque incoming pointer), the unknown answer; a pointer one past
+  or an opaque incoming pointer), the unknown answer; an operand with a
+  side effect also gives the unknown answer, unevaluated, as GCC 11.5
+  gives (with `char a[4], b[8]`, `i ? a : b` gives 8 in mode 0 and
+  `i++ ? a : b` gives `(size_t) -1`, `i` unchanged; tests for both the
+  answer and the lack of evaluation); a pointer one past
   the end of the object the mode selects gives 0 (for
   `struct { char a[4], b[4]; } s`, `s.a + 4` gives 4 in mode 0 and 0 in
   mode 1, as GCC 11.5 gives; a fixture); where the object is not known, the sentinels
@@ -781,6 +823,17 @@ and mixed units (section 2).
   lifted only for wrappers whose exact contract and Q12 ruling are in
   place, the rest still refused, under any macro setting (including a
   forced `-D__OPTIMIZE__`); the wrapper lowered in the caller's context.
+  The main theorems cover only programs with `C.Linked.WF`, whose
+  `noInlineOnly` excludes live inline-only bodies, and the inline
+  resolution model asks a used inline-only body's external definition
+  to be in the C units, which a glibc wrapper's (`fread`'s) is not (C17
+  6.7.4p7). So F2c's first slice is the trusted source-side change:
+  either a source normalization of the admitted wrappers with its
+  semantic bridge, or the change of `C.Linked.WF` and the inline
+  resolution model for an inline-only body whose external definition is
+  foreign, with the main totality and refinement instances
+  re-established; if that changes `Correctness.lean`'s text, it waits
+  for Kim.
   The gate is at the checking call itself, so it also sees the macro
   forms (a forced `__OPTIMIZE__` at level 2 makes `printf` expand
   straight to `__printf_chk`, with no builtin or inline definition to
@@ -795,19 +848,23 @@ and mixed units (section 2).
   Q13 decides. Tests: the effective level and the header environment
   asserted before the corpus runs (`__USE_FORTIFY_LEVEL`,
   `__USE_EXTERN_INLINES` and the other `features.h` results compared with
-  gcc's at the same options, explicit overrides included); for every
-  entry of the matrix (a wrapper, a call form and an effective level), a
-  structural assertion that its check is present (the object calls the
+  gcc's at the same options, explicit overrides included). Each matrix
+  entry (a wrapper, a call form, an effective level and a configuration)
+  has one expected outcome: checked, unfortified or refused. For every
+  checked entry, a structural assertion that its check is present (the object calls the
   checking function, from a fixture that prevents the compile-time
   discharge GCC is allowed, such as `printf("%s\n", s)` becoming `puts`)
   and a semantic one that it is exercised (the entry's actual check: an
   overflow for a size check, a `%n` through a writable format for a
-  format check), stopped with glibc's message, against gcc built with
-  the same options; each independent check of a wrapper witnessed on its
+  format check), stopped with glibc's message, compared with F2a's
+  oracle for that entry's configuration (gcc under the GNU C 4.2.1 macro
+  configuration where the frontend has it, so an expected header
+  difference from stock gcc is not counted as a regression); each independent check of a wrapper witnessed on its
   own, with the checks before it satisfied (`snprintf`'s size check and
-  its `%n` check separately); every matrix row's expected result,
-  including the rows with no check (a suppressed-macro call under the
-  frontend's configuration); defined cases at the size boundaries the source defines,
+  its `%n` check separately); for an unfortified entry (a
+  suppressed-macro call under the frontend's configuration), that it
+  calls the unchecked function and behaves as C17 says; for a refused
+  entry, the refusal; defined cases at the size boundaries the source defines,
   zero lengths and `snprintf(NULL, 0, …)` (n zero allows a null `s`, C17
   7.21.6.5p2), told apart from library precondition violations (C17
   7.1.4p1, 7.24.1p2).
@@ -860,11 +917,13 @@ and mixed units (section 2).
   directory without touching other names (with `as` 2.41, `.file 0` sets
   `.debug_line`'s directory 0 but not the CU's `DW_AT_comp_dir`, and a
   `--debug-prefix-map` rule for the directory also remaps a `.file` name
-  under it), so D1b3 sets `.file 0` and, for `DW_AT_comp_dir`, runs `as`
-  from a directory whose spelling is already the mapped one (or, where
-  that is impossible, refuses the map for `-g` with a stated reason),
-  so no name is mapped twice. Tested with a mapped file name whose
-  spelling starts with the physical working directory. Under `-S`, the `.s` carries the
+  under it), so D1b3 sets `.file 0` and passes `as` the single rule
+  `--debug-prefix-map=<working directory>=<its mapped spelling>`, a
+  recorded spelling that need not exist on the host, and refuses, with a
+  stated reason, only a map under which some mapped file name still
+  starts with the physical working directory (where that rule would map
+  it twice). Tested with a destination absent from the host, in the
+  two-root and the `-S` fixtures, and with the refused case. Under `-S`, the `.s` carries the
   mapped names and directory it can carry; the DWARF version is an
   assembler option, and docs/DRIVER.md names the assembler invocation
   that reproduces `-c`'s object from the `.s`. The debug settings are
@@ -893,7 +952,7 @@ and mixed units (section 2).
   persistent object with a symbol, not a slot, and is left to a later
   `DW_OP_addr` slice; a VLA waits for milestone 9). A debug map from
   each source variable instance (declaration, scope, and the instance a
-  block's re-entry creates, C17 6.2.4p6; shadowing kept apart, 6.2.1p7),
+  block's re-entry creates, C17 6.2.4p6; shadowing kept apart, 6.2.1p4),
   with its width and representation, to its `Lc` slot or temporary,
   carried by `linearise` and SSA renaming, with per-point availability;
   no effect on any semantics. Uninitialised values are unavailable.
@@ -939,7 +998,8 @@ and mixed units (section 2).
   local function's ranges, and a mutated relocation addend rejected.
 - **D2e3. TRUSTED: the object read-back, DWARF 4.** Needs D2e2. The same
   for `.debug_loc`.
-- **D2e4. TRUSTED: the linked read-back.** Needs D2e2. The linked
+- **D2e4. TRUSTED: the linked read-back.** Needs D2e2 and D2e3 (for the
+  linked DWARF 4 lists). The linked
   program's DWARF read back against the linked image and compared with
   the validated entries of each surviving function: the decoded
   variables, types, scopes, expressions, piece sizes and ranges, as well
@@ -969,8 +1029,13 @@ and mixed units (section 2).
 - **D2h. Inline scopes.** Needs D2g and milestone 8's inliner, with the
   same rule for the inliner and for every pass after it: the validator
   runs on the composed output after inlining and the later passes, and
-  `validate_sound` covers it before inline locations are emitted. A
-  fixture with two inline instances of one declaration told apart.
+  `validate_sound` covers it before inline locations are emitted. The
+  inline-instance encoding (`DW_TAG_inlined_subroutine` with its
+  abstract origin and ranges, from the companion, whose producer change
+  and repin come first) and the object and linked read-backs of it
+  (TRUSTED changes of D2e2–D2e4's readers). A fixture with two inline
+  instances of one declaration told apart, read back from the object
+  and the linked program.
 
 ### R: reproducibility
 
@@ -1021,13 +1086,18 @@ and mixed units (section 2).
   written logically under one stated policy: the unit record's fields
   (source, canonical path, directory, `-I` and `-include` operands,
   include-path environment); in the AST record, the positions of both
-  embedded ASTs (the elaborated and the pruned); the `systemFiles`
-  classification is kept by physical file identity, independently of the
-  display paths, and a map under which a mapped user name would collide
-  with a mapped system-header name (possible with a `#line` name, C17
-  6.10.4p4) is refused before the record is written, so intake on replay
-  classifies alike (a test checks the original and mapped forms give the
-  same intake); and the
+  embedded ASTs (the elaborated and the pruned), which are then logical
+  already: the replay of an AST record (`AstRecord.checkSource`
+  compiling the embedded AST) applies no map to them again (the chained
+  map fixture of D1b3 is run through `--check-ast-record` too); the
+  system classification is kept by physical origin, independently of
+  the display paths. The present sidecar records only a set of presumed
+  system file names (`systemFiles`), not a per-declaration origin and
+  system status, so R2b needs that origin data from the frontend's
+  interface (a producer request, section 8, repinned first); until then
+  a map under which a mapped user name would collide with a mapped
+  system name is refused before the record is written. A test checks
+  the original and mapped forms give the same intake; and the
   frozen intake data where it has paths. Program values are not
   rewritten (a `__FILE__` string keeps the name the program observes, as
   the macro maps make it, C17 6.10.8.1). Logical names are checked for
@@ -1058,7 +1128,14 @@ and mixed units (section 2).
   with its replacement; replay reconstructs the physical match sides of
   the latter, in order, so two checkouts with rules `/checkout/a=/src` and
   `/checkout/b=/src` record the same rules and a replay in either
-  checkout maps its own spelling. `__builtin_FILE()` is not implemented
+  checkout maps its own spelling. A `#line` that names a path under a
+  mapped root keeps that literal name in both checkouts, so a rebased
+  rule can match it in one and not the other; such a source is outside
+  the cross-root claim (documented, and tested in compile and replay).
+  The mapped `__FILE__` is a GCC-compatible, flag-conditioned change of
+  the string a program observes, which C17 6.10.8.1 fixes as the
+  presumed name: R3 documents it in docs/C-SEMANTICS.md (trusted) as
+  distinct from the unflagged C17 rule. `__builtin_FILE()` is not implemented
   by the pinned frontend (a call of it is refused); R3 documents that,
   and section 8 lists it as a separate request.
 - **R4. Testing item 8.** Needs milestone 12's SQLite build, D1b3, R2b
@@ -1100,12 +1177,13 @@ and mixed units (section 2).
 | D2d | D2c |
 | D2e1 | D2d, D1b3, the companion's debug sections on the printed path (filed and repinned first) |
 | D2e2 | D2e1 |
-| D2e3, D2e4 | D2e2 |
+| D2e3 | D2e2 |
+| D2e4 | D2e2, D2e3 |
 | D2f | D2e2, D2e3, D2e4 |
 | D2g | D2f, milestone 8's passes |
-| D2h | D2g, milestone 8's inliner |
+| D2h | D2g, milestone 8's inliner, the companion's inline-instance DIEs (filed and repinned first) |
 | R2a | R1 |
-| R2b | R2a |
+| R2b | R2a, the frontend's per-declaration origin (filed and repinned first) |
 | R3 | R2b, the frontend's macro maps (filed and repinned first) |
 | R4 | milestone 12's SQLite build, D1b3, R2b, R3 |
 
@@ -1183,7 +1261,7 @@ close while one fails or while a ruling it depends on is pending:
   P4 too.
 - **CET:** C1c, C2a and C2b merged, every mode's bits checked on the
   assembled objects, for units with and without code.
-- **`_FORTIFY_SOURCE`:** F3 merged; every entry of F2a's matrix (a
+- **`_FORTIFY_SOURCE`:** F3 merged; every checked entry of F2a's matrix (a
   wrapper, a call form and an effective level) with its check shown
   present and exercised as that entry's check is (a size check by an
   overflow, a format check by a writable `%n`), at the levels glibc
@@ -1208,7 +1286,9 @@ close while one fails or while a ruling it depends on is pending:
   within PLAN.md's compile-time ceiling on `sqlite3.c` once milestone
   12's build exists, with the validator's time and peak memory reported
   per pass.
-- **Reproducibility:** R1 to R4 merged, the `repro` area passing in CI,
+- **Reproducibility:** R1 to R4 merged, the `repro` area passing in CI
+  (for a frozen package, the date, time and timestamp are the manifest's
+  inputs, not recomputed),
   with the time inputs of R1 (the epoch, the mtimes of every file that
   expands `__TIMESTAMP__` and the time zone) fixed or normalised on
   every path that claims identical output, across roots and in replay.
@@ -1240,7 +1320,8 @@ scheduled; the repin is that PR's predecessor (section 5,
   `.debug_str_offsets`/`.debug_addr` as needed and the section-offset
   relocations between them (to `.debug_abbrev`, `.debug_line`,
   `.debug_str` and the location lists) and code-label relocations,
-  local functions' included. Needed by D2e1. The direct object writer's
+  local functions' included. Needed by D2e1; and, for D2h, `DW_TAG_inlined_subroutine` with its
+  abstract origin and ranges. The direct object writer's
   parity is the companion's own, tracked separately.
 - **lean-c-frontend, macro maps:** `-fmacro-prefix-map=` (and
   `-ffile-prefix-map=`'s macro part) applied to the expansions of
@@ -1249,13 +1330,19 @@ scheduled; the repin is that PR's predecessor (section 5,
   `#line` names included; `__FILE_NAME__` its basename, then mapped;
   `__BASE_FILE__` the primary input), keeping the presumed location.
   Needed by R3.
+- **lean-c-frontend, declaration origins:** each declaration's physical
+  origin and system-header status in the interface the sidecar records.
+  Needed by R2b.
 - **lean-c-frontend, statement positions:** positions for statements
   without an expression. Needed by D1b4.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
 
-- **Q1 (Kim): what reaching the failure call is.** (a) An external call of
+- **Q1 (Kim): what reaching the failure call is.** Options (a) and (b)
+  change `Correctness.lean`'s `foreignSyms` (or a definition it names)
+  so that a foreign component of a protected link must define
+  `__stack_chk_fail`; (c) does not. (a) An external call of
   `__stack_chk_fail`, whose contract says the environment ends the process
   as `abort` does (abnormal termination), after an attempt to write its
   message whose delivered bytes may be none (standard error closed),
@@ -1315,7 +1402,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   size where the object is known (F0), which changes the results of
   admitted programs from "unknown" to GCC's where GCC folds; (b) keep
   "unknown" everywhere, so `_FORTIFY_SOURCE` compiles but its size-based
-  checks never fire (the level-2 format checks still apply), documented.
+  capacity comparisons never fire (arithmetic guards such as
+  `__fread_chk`'s overflow check and the level-2 format checks still
+  apply), documented.
   Recommendation: (a), since PLAN.md names fortify as working "through
   the object-size builtins".
 - **Q9 (Kim): the predefined macros of an optimisation level.** glibc
