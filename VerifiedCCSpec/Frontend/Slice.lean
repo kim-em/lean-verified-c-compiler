@@ -2523,7 +2523,18 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   (if f.type.variadic && (f.body.isSome || f.definition != .none) then
     reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
    else ok) ++
-  (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice" else ok) ++
+  -- `_Noreturn` (and GNU's `noreturn` attribute and C23's `[[noreturn]]`,
+  -- which the frontend merges into `noreturn`) is in the slice: a return
+  -- from such a function is undefined in the semantics (C17 6.7.4p8,
+  -- `Step.retNoreturnUB`, `Step.extRetNoreturnUB`), and the lowering
+  -- compiles its returns as any function's. Not on `main`, whatever its
+  -- linkage: C17 6.7.4p4 forbids a function specifier in a declaration of
+  -- `main` (a constraint, which the intake diagnoses by refusing; the
+  -- closed semantics gives such a program no start, `Linked.noInlineMain`).
+  (if f.noreturn && (f.name == "main" || f.symbol == "main") then
+    reject "slice.function" f.loc
+      s!"{what} is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"
+   else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.
   (match f.body, f.align with

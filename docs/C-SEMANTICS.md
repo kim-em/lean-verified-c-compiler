@@ -10713,7 +10713,7 @@ target that its unit declares `_Noreturn` too (`ResolveOK.aliasNoreturn`,
 to the target, so their `_Noreturn` would reach every call of the target
 (`Linked.NoreturnFn`), a direct one too. GCC keeps the promise only on
 calls through the alias, so a returning direct call of the target would
-be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` and `slice.function` (tests/intake/reject/noreturn-alias.c; attribute.c and noreturn.c, the generic gates). A `_Noreturn` target
+be spuriously undefined (**model restriction**). Not less defined: with `ResolveOK.aliasNoreturn` such a program is unlinkable, not undefined (`alias_noreturn_refused`), outside decision 72 as the inline-foreign case is; the intake refuses it too, by `slice.attribute` (tests/intake/reject/noreturn-alias.c; attribute.c, the generic gate). A `_Noreturn` target
 with a plain alias is fine: the function is declared `_Noreturn`
 (6.7.4p8), whichever name a call uses.
 
@@ -12085,7 +12085,17 @@ undefined). Model choices are marked *(choice)*.
   allows is undefined after its event (`Step.extRetNoreturnUB`,
   `noreturn_ext_ret_ub`). C11 makes it so for a function declared `_Noreturn` (and C23 for
   one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
-  return"), so the semantics treats the three alike *(choice)*. The
+  return"), so the semantics treats the three alike *(choice)*. Not less
+  defined than C17 (decision 72): the GNU attribute and `[[noreturn]]`
+  are the dialect's spellings of `_Noreturn`, and GCC documents a return
+  from a `noreturn` function as one it need not consider (GCC manual,
+  *Common Function Attributes*, `noreturn`), so a return is not defined
+  in the dialect either. A declaration in another unit is enough: by
+  6.2.2p2 the declarations with external linkage in the units of the
+  link name one function, and 6.7.4p8 constrains "a function declared
+  with a `_Noreturn` function specifier", which that function is. The
+  intake admits all of these, except on `main` (6.7.4p4;
+  docs/design/SLICES.md, *`_Noreturn` functions*). The
   return is undefined even though the semantics could continue: C
   permits this execution any behaviour, which is preferred to running
   on.

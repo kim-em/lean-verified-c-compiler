@@ -3981,6 +3981,19 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
+# the definition, from the loop's run; and with GNU's noreturn attribute,
+# which the frontend records as _Noreturn, the same way.
+f="$root/tests/intake/reject/noreturn-main.c"; e="$out/reject-noreturn-main.c.err"
+if [ -f "$e" ] && grep -F -- "$f:7:" "$e" | has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]"; then
+  pass "intake: noreturn-main.c is refused by the _Noreturn main check, at line 7"
+else fail "intake: noreturn-main.c: expected the _Noreturn main refusal at line 7; got: $(head -3 "$e" 2>/dev/null)"; fi
+printf '__attribute__((noreturn)) int main(void) { for (;;) {} }\n' > "$out/noreturn-main-gnu.c"
+if "$cc" -fsyntax-only "$out/noreturn-main-gnu.c" 2>"$out/s1.err"; then
+  fail "intake: main with GNU's noreturn attribute must be refused"
+elif has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]" < "$out/s1.err"; then
+  pass "intake: main with GNU's noreturn attribute is refused by the _Noreturn main check"
+else fail "intake: noreturn-main-gnu.c: $(head -3 "$out/s1.err")"; fi
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).
