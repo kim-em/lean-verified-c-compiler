@@ -5747,11 +5747,12 @@ the intake and the semantics. Strict C17 rejects it at file scope
   imprecisions*). A GNU range designator whose value the frontend's
   conservative classifier finds free of side effects (a statement
   expression, `({ 7; })`, is not, and over more than one element gets a
-  temporary) replicates that value expression term, with no temporary,
-  into each retained store it makes (one per element for a scalar
-  value, as in the unoverridden `frontend_lit_range_shared`; an override
-  removes some, and a braced value makes several per element). The model evaluates the value once and
-  holds it for all of them (`litHold`; `lit_range_once`), its sharing
+  temporary) replicates each of its retained expression terms, with no
+  temporary, into the stores for the elements (for a scalar value, one
+  store per element not overridden, as in the unoverridden
+  `frontend_lit_range_shared`; a braced value `{i, j}` for a two-member
+  structure gives a store of `i` and one of `j` per element). The model
+  evaluates each such term once and holds its value for all of its stores (`litHold`; `lit_range_once`), its sharing
   rule: a sibling initialiser with a side effect cannot
   fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
   `p[0] == p[1]`). This is the model's rule, not a description of GCC's
@@ -9194,7 +9195,8 @@ extent to `objRanges` under its own name. That does not put it outside
 the footprint (between two `.text` pieces it lies in the `.text` hull,
 say), nor outside the area the source's allocation guard reads,
 `E.area log` (the image's fixed `E.imageArea` with the stack the trace's
-calls in progress hold): the example takes both as conditions (below). That depends on the linked model's symbol table
+calls in progress hold): the example takes both as conditions (below). Its own contribution
+to `objRanges` depends on the linked model's symbol table
 (`L.symbols`): in a shared object or a dynamically linked executable the
 ELF reader can keep a local function or object of nonzero size in an
 allocated section as a localised definition (`Elf.File.localCandidate`,
@@ -13792,9 +13794,20 @@ profile refusal):
   differ in kind:
   - contract violations, which end the guarantee at the violating
     event: restriction 6 (an environment object on the stack), the
-    accesses restriction 15 makes the environment's, and an announced
+    accesses restriction 15 makes the environment's, an announced
     thread start or main-thread exit (restriction 16, on the source
-    side);
+    side), and restriction 8's: in an event of an admissible shape,
+    after a permitted prefix of its operations, an announcement the
+    allocation's guards refuse (in `E.area log`, (b) and (d):
+    `EnvBadOps.allocBad`), or an unannounced return a contract that
+    requires the announcement rejects (`unannounced_envBad`), is
+    `envBad` at its event. An ordinary ABI response with a wrong shape
+    (a malformed `asmRet` can instead be an `AsmViolation`), or one
+    whose earlier operation is impossible (a read reporting a shared
+    byte's wrong value) after a permitted prefix, before any operation
+    has already decided the verdict (an earlier `EnvBadOps.writeBad`
+    makes the response `envBad` whatever follows), is no step at all,
+    and the allocation is never reached;
   - limits of the initial state's representation, with no violating
     event: restriction 7 (a foreign pointer in foreign startup data is
     integer bytes in `Main.ImageStart`; a unit's load of it rebuilds a
@@ -13802,25 +13815,14 @@ profile refusal):
     candidates, `Mem.IntToPtr`, so a null test of the
     loaded `p` can succeed while a later use that needs the lost
     provenance, as `*p`, is undefined in the source), and restriction
-    15's pointer to a
-    private object named only in a template; restriction 8 also has a
-    contract-violation case: in an event of an admissible shape, after a
-    permitted prefix of its operations, an announcement the allocation's
-    guards refuse (in the image's area, (b) and (d): `EnvBadOps.allocBad`)
-    is a bad operation, which ends the guarantee at its event (`envBad`);
-    restriction 8's storage that is never announced, and its (a) and
-    (c), read-only data and the provenance of announced bytes, are
-    limits of the boundary's representation (storage a foreign call
-    allocates after startup and returns unannounced: the pointer is
-    rebuilt from the candidates in the memory at the return; a pointer
-    into `.rodata` first returned long after startup);
-    an ordinary ABI response with a wrong shape (a malformed `asmRet`
-    can instead be an `AsmViolation`), or one whose earlier operation is
-    impossible (a read reporting a shared byte's wrong value) after a
-    permitted prefix, before any operation has already decided the
-    verdict (an earlier `EnvBadOps.writeBad` makes the response
-    `envBad` whatever follows), is no step at all, and the allocation is
-    never reached;
+    15's pointer to a private object named only in a template;
+  - limits of the boundary's representation, with no violating event,
+    for a return that proceeds by `C.Step.extRet`: restriction 8's
+    storage that is never announced (storage a foreign call allocates
+    after startup and returns unannounced: the pointer is rebuilt from
+    the candidates in the memory after the return's operations), and its
+    (a) and (c), read-only data (a pointer into `.rodata` first returned
+    long after startup) and the provenance of announced bytes;
   - operations the target model lacks: restriction 16's thread start
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
@@ -15339,8 +15341,8 @@ refusal.
   store (when an override leaves one store, `int a[2] = {[0 ... 1] = i,
   [1] = 5};`, nothing is shared and `slice.range` does not apply; a
   statement expression in a range over more than one element gets a
-  temporary even with no side effect, and the steps then assign it and
-  read it). A compound literal evaluates it once and holds the value
+  temporary even with no side effect: the first retained store assigns
+  it and any remaining ones read it, none when overrides leave none). A compound literal evaluates it once and holds the value
   for each element (`Red.litHold`), the model's sharing rule (GCC's
   documentation promises only that, when the value is evaluated, its
   side effects are not repeated for each element, and an overridden one's

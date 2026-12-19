@@ -3914,12 +3914,15 @@ relocations against `.text`. These unwind tables are
   mapped read-only bytes and the guard is not one and reaches `failHw`.
   The rule is in
   `docs/TARGET-SEMANTICS.md`, and its checks are in
-  `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. A `ud2`
-  in our code is a fault at the lifting layer (`OutA` gives `.fault
-  .invalidOpcode`) and a trap at the behaviour layer: `Open.Step.trap`
-  takes that outcome to the `.trap` state, the trap of
-  `__builtin_trap()` (`Sem.Beh.trap`), not to `failHw`. Any
-  other fault reaches the failed state `failHw`, an unimplemented
+  `Spike/CodegenProof/Guard.lean` and `Spike/TargetTests.lean`. In the
+  open semantics, a `ud2` in our code is a fault at the lifting layer
+  (`OutA` gives `.fault .invalidOpcode`) and a trap at the behaviour
+  layer: `Open.Step.trap` takes that outcome to the `.trap` state, the
+  trap of `__builtin_trap()` (`Sem.Beh.trap`), not to `failHw`
+  (`ud2_traps`, `ud2_not_failHw` in `Target/OpenTests.lean`). The
+  spike's `X64.Step`, which `spike_no_stuck` below is about, has no
+  trap branch: there the same invalid-opcode fault reaches `failHw` like
+  any other. Any other fault reaches the failed state `failHw`, an unimplemented
   outcome `unsupported` (both stuck, with the reason recorded; a refused
   fetch is not such a fault, since `hwFault` requires `Fetch`, under which
   execute permission grants every fetch at `pc`); a

@@ -960,8 +960,9 @@ recorded allocation (PR 21's sixth review; test
 Its symbol's extent is still in the footprint (`Open.footprint`) when
 the linked symbol table keeps it with a nonzero size, and it is reserved
 against the environment's allocations by the statements' premise that
-`E.imageArea` covers the footprint (the target's `Open.Ops.alloc` alone
-does not refuse it; the source makes such a response `envBad`).
+`E.imageArea` covers the footprint (the target's `Open.Ops.alloc` has no
+footprint check, though its mapping and read-only checks still apply;
+the source makes such a response `envBad`).
 
 **Labels** (`Abi.X64Event`). An instruction of ours that makes no data
 access is silent. One that makes data accesses is labelled `.mem xchg

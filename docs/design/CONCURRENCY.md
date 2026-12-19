@@ -4833,7 +4833,8 @@ statements are stated the same way, over thread-tagged events:
   event in the block is rejected), with `skip` extended only to the
   accesses that the image's checked table of inline atomic instructions
   names for the instruction at `pc`: those of its memory operand, at the
-  recorded span, of the kinds the checked machine instruction makes (the
+  address the instruction computes and the width the table records, of
+  the kinds the checked machine instruction makes (the
   write of a `mov` store, the read of a `mov` load, and both the read and
   the write of a memory `xchg`, including one that implements a
   `seq_cst` store or a flag clear; another admitted inline
@@ -4869,7 +4870,8 @@ statements are stated the same way, over thread-tagged events:
   erased span is the one the source step used is a **simulation
   obligation** of the per-thread proof (7.2), which relates each inline
   atomic instruction to its source atomic step and their spans (5.2),
-  so the matcher checks the PC and span against the table only.
+  so the matcher checks the PC, the span's width and the access kind
+  against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s
   check admits a PC only if it is an instruction the lowering emitted
   for an inline atomic node (never `volatile`, N1), and the statements take the table through

@@ -59,10 +59,11 @@ not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
 the boundary's addresses and a guard of at least a page; the sizes of
 the foreign definitions of the objects our units declare and use,
-`Open.objsFit`, a size comparison only; the placement of the foreign
+`Open.objsFit`, a size comparison only (the matching symbol's existence
+is `declsFit`'s); the placement of the foreign
 definitions of the units' declarations, `Open.declsFit`; and the extents
-of the volatile objects, `Open.volsFit`; each as its definition's
-docstring states); and the environment `E` keeps its
+of the volatile objects, `Open.volsFit`; each as its definition
+states); and the environment `E` keeps its
 allocations out of the loaded image (`E.imageArea` covers
 `Open.footprint`: the stack with the 16 bytes below it, the `.text` hull,
 our pieces and the symbol table's objects; decision 12). Then some initial state `c₀` of the open
@@ -292,14 +293,16 @@ source block the environment owns, the blocks whose bytes `ImageMem`
 constrains) is integer bytes here, of no provenance. A unit's load of
 those unchanged bytes as an object pointer rebuilds a pointer by
 `C.Mem.IntToPtr`'s candidate rule (`C.Mem.Cand`), in the load's pointer
-decode (`C.Mem.Decode`). When the rule finds no candidate (as for `x`
-the component's private static object when no block, under any name,
-covers its address), the pointer has empty provenance, and dereferencing
-it in our units is undefined in the source, and outside the slice-1
-guarantee (docs/TRUST.md; docs/C-SEMANTICS.md, *Restrictions*, 7). When
-a unit declares `x` with a complete type and uses it, `x` has its block
-from startup (`C.InitBlock.objEnv`), shared and exposed
-(`C.InitMem.sharedIff`, `exposedShared`), so it is a candidate for an
+decode (`C.Mem.Decode`). When no block satisfies `C.Mem.Cand` at the
+load (as can happen for `x` the component's private static object), the
+pointer has empty provenance, and reading or writing through it in our
+units is undefined in the source, and outside the slice-1 guarantee
+(docs/TRUST.md; docs/C-SEMANTICS.md, *Restrictions*, 7). When the
+pointed-to object is instead an external one that only the foreign
+component defines and a unit declares and uses (`a` in a foreign
+`int a[2]; int *p = a + 1;`), its startup block (`C.InitMem.blocks`,
+`C.InitBlock.objEnv`) is shared and exposed (`C.ExportReach.sym`,
+`C.InitMem.sharedIff`, `exposedShared`), so it is a candidate for an
 address inside it, under that rule (docs/TRUST.md, *The source's initial
 state*). -/
 def ImageMem (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (s₀ : MachineState) (m : C.Mem) : Prop :=
