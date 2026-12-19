@@ -25,8 +25,8 @@ The C semantics makes a return from a function with the flag undefined
 (`Step.retNoreturnUB`, `Step.extRetNoreturnUB`), so in both cases the
 model would be less defined than GCC. The driver refuses them,
 conservatively, in the preprocessed unit, until the frontend records only
-the effective promise (`/var/tmp/frontend-pin-queue.md`; then this module
-is deleted). `[slice.noreturn-attribute]`.
+the effective promise (lean-c-frontend #379; then this module is
+deleted). `[slice.noreturn-attribute]`.
 
 The scan reads the tokens as `Driver.PlacementAttr` does (after
 `Syntax.liftPragmas`), and cuts them into pieces at every `;`, `{` and
