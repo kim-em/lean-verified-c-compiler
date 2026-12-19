@@ -116,8 +116,8 @@ def putchar : Contract where
 /-- **The top-level caller of a hosted program** (`EnvSpec.topLevel`):
 its first response, with the empty trace, calls a function of the units
 with no arguments; with a trace whose last event is the return of that
-call with an `int` (`retOut`), it ends the process, the event's value
-(`.exit s`) being that 32-bit `int`, the argument to `exit` (C17
+call with an `int` (`retOut`), its only allowed response is the event
+`.exit s` whose value is that 32-bit `int`, the argument to `exit` (C17
 5.1.2.2.3: returning from the initial call of `main` is equivalent to
 calling `exit` with its value; the status the host then observes is
 implementation-defined, 7.22.4.4p5: on Linux its low 8 bits). Neither
@@ -146,7 +146,12 @@ no constructor, no `atexit` handler but the library's own, so `exit`
 ends the process with `main`'s value as its argument), and no signal ends the process
 during startup or `exit` (`SIGPIPE` when `exit` flushes `stdout` to a
 pipe whose reader has closed, at its default action): that too is
-outside the contract. Neither event depends on the shared view: startup
+outside the contract. The `.exit` event is the environment's response,
+not a promise that the process ends: `exit`'s processing may block (its
+flush of `stdout` to a full pipe nobody reads), and the environment may
+not respond at all; the open semantics' waiting state after the return
+is final, so a behaviour may end at the return with no `.exit` (the
+environment stopped). Neither event depends on the shared view: startup
 passes no argument, and `exit` reads no memory of the units. -/
 def hostedTop (log : List Event) (_ : SharedView) : Event → Prop
   | .callIn _ args ops => log = [] ∧ args = [] ∧ NoReads ops
