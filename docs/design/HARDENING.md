@@ -60,7 +60,7 @@ reproducibility"):
 | `-D_FORTIFY_SOURCE` | through the object-size builtins (milestone 4's builtins slice) |
 | `-g` line information | line tables; PLAN.md gives them to milestone 14 ("this milestone takes the part of that work that `-g` needs, line tables") |
 | DWARF variable locations | location lists for parameters and locals, checked by a proved validator against the simulation relation; it covers DWARF expressions, pieces, PC ranges and inline scopes; only the subset the validator covers is claimed |
-| Reproducibility | byte-identical output for identical inputs (same target, toolchain, sysroot, headers, date and time policy, paths and linker options); `-ffile-prefix-map` and `-fdebug-prefix-map` |
+| Reproducibility | byte-identical output for identical inputs (same target, toolchain, sysroot, headers, date and time policy, paths and linker options), on the deterministic link domain: a linker mode that varies its output by design, such as `-Wl,--build-id=uuid` (which the checked shared link allows; two GNU ld 2.41 runs give different IDs), is outside it, a fixed `--build-id=0x…` or a content hash being inside; `-ffile-prefix-map` and `-fdebug-prefix-map` |
 | Testing item 5 | `gdb bt` and `backtrace()` under `-g`; variable values at observation points equal to `-O0`'s; availability tracked as a coverage goal |
 | Testing item 8 | SQLite built twice, in different directories and on different hosts, with debug information, `__FILE__`, date and time macros and archives, outputs compared |
 | Compile time | the whole compiler, with the location validator enabled, within PLAN.md's compile-time target (at most 3× `gcc -O1` on `sqlite3.c`, equivalent stages over repeated runs), with per-pass time and peak memory reported |
@@ -101,7 +101,10 @@ only other writes of `%rsp` in the code `compileObj` emits (whose
 assignment keeps values out of `%rsp`; section 3) are the epilogue's
 `add rsp, k` with `0 < k ≤ 2 ^ 30` (`shrink`, `shrinkCfi`), `call` and
 `ret`. `grow_fault` (`Proof/Emit/SimCallIn.lean`) proves that, on an
-entry to a compiled prologue that is placed and runnable, with the
+entry to a compiled prologue that is placed and runnable, in a
+well-formed executable (`ExeGood`, which lets `step_at` discard a
+zero-size directive sharing the instruction's address and identify the
+instruction that executes), with the
 memory in the modelled shape, `%rsp` inside the modelled stack and the
 guard unmapped and at least 4096 bytes wide, a frame that does not fit
 faults in the guard by a stack access (docs/TRUST.md, *The finite
@@ -277,7 +280,11 @@ checkout paths: the tag is of the namespace, the logical path and the
 manifest's digest, so a manifest differing only in its `date` gives a
 different tag, as the fixture checks; the system-header
 classification, `systemFiles`, is of the search roles, the recorded
-identities and the file digests, and does not change with the date). Not covered: objects of
+identities and the file digests, and with a fixed include record does
+not change with the date, which is the existing fixture's case; a
+source that includes by a date-dependent operand, `#include __DATE__`
+under C17 6.10.2p4 and 6.10.8.1p1, can change its include record and
+so its classification). Not covered: objects of
 ordinary (non-frozen) sources across roots, archives, checked
 executables, and compiles under the translation-time macros. The unit tag,
 which is part of the emitted labels and section anchors, is the stem
@@ -368,7 +375,11 @@ metadata that assumption does not cover.
     requires the guard unmapped in the *current* state, either as a
     premise on it (the memory in the modelled shape, `MemShape`, as
     `grow_fault` has it) or by reachability from a loaded state with the
-    mapping invariant derived. For a state at an instruction of our code
+    mapping invariant derived; and the executable well-formed
+    (`ExeGood`, as `grow_fault` takes it besides `PlacedAt`, `ORunnable`
+    and `MemShape`: those can hold of the placed fragment while a
+    zero-size non-inert directive outside it shares its first
+    instruction's address). For a state at an instruction of our code
     with `stackLo ≤ %rsp ≤ top` and the guard unmapped: if the step succeeds, either the new
     `%rsp` is at least `stackLo`, or it is in the guard
     (`[guardLo, stackLo)`) and the next instruction is ours and its
@@ -593,7 +604,7 @@ metadata that assumption does not cover.
     call would not: POSIX XSH `poll()` specifies `EINVAL` for a count
     above `{OPEN_MAX}`, while the observed Linux x86-64 syscalls use the
     count's low 32 bits (with a valid `pollfd`, a zero timeout and a
-    count of `1 << 61`, both unchecked calls return 0 and both checked
+    count of `1UL << 61`, both unchecked calls return 0 and both checked
     calls abort; with the low 32 bits `0xffffffff`, the unchecked calls
     give `EINVAL`), so these are on Q12's list under their extension
     contracts if the wrappers are admitted, or their count is restricted
@@ -667,7 +678,11 @@ metadata that assumption does not cover.
     or a writable one) is, pending Q12, refused at admission unless the
     design note gives it a contract carrying glibc's classification as a
     stated premise; whatever Q12 rules, no format glibc accepts gets a
-    contract that allows the abort. A `%n` glibc does abort on (a
+    contract that allows the writable-format check's abort (the other
+    checks keep their own aborts, in glibc's order: `__snprintf_chk`'s
+    bound against the object size aborts `snprintf(buf, 8, "%n", &n)`
+    into `char buf[4]` before the format is read, C17 7.21.6.5p2,
+    7.21.6.1p8). A `%n` glibc does abort on (a
     writable format with a valid `%n` destination, defined by C17
     7.21.6.1p8, which has no read-only-format requirement) is a case on
     Q12's list: refused under Q12's other options, or admitted under
@@ -789,8 +804,10 @@ design note before its first PR*.
   its statement about the compiler; adjacency in the model's directives
   bound to adjacency of the placed instructions (`ObjSection.Models`,
   with the placement and runnable hypotheses, `PlacedAt` and
-  `ORunnable`, as in `grow_fault`, to identify the instruction fetched
-  after the step);
+  `ORunnable`, and `ExeGood`, as in `grow_fault`, to identify the
+  instruction fetched after the step; for the linked corollary,
+  `ExeGood` is derived from the link's image as the existing simulation
+  derives it for `grow_fault`'s uses);
   the proof for `compileObj`. Tests: a state at the top of the address
   space outside the domain; a successful in-domain step from
   `%rsp = top = 2 ^ 47` by a nonnegative `add` (the bound's equality); a `call` from `%rsp = stackLo` faulting on
@@ -1009,7 +1026,11 @@ and mixed units (section 2).
   mismatch branch is known to be taken, stopped with glibc's message and
   abort status, run with ordinary stack headroom (the library's own path
   needs more than the call's entry); a corpus with protection on giving
-  the same output as without.
+  the same output as without. The fixtures that exercise the pinned
+  runtime (this one, and F3's wrapper matrix) run on the build hosts'
+  AL2023 glibc 2.34 and binutils 2.41 (the local lane, which is the
+  acceptance evidence); the hosted CI image (glibc 2.39, binutils 2.42)
+  runs them as drift coverage only.
 - **P4. TRUSTED: dynamic allocations under the protector.** Needs P3
   and milestone 9's VLA and `alloca` slice. Functions with a VLA or
   `alloca` join the `-strong` set, with the slot, invariant and
@@ -1126,7 +1147,7 @@ sketched:
 |---|---|---|---|
 | F0 | known object sizes for `__builtin_object_size` and `__builtin_dynamic_object_size`, keeping the operand unevaluated | TRUSTED | nothing (Q8) |
 | F1 | the object-size builtins through the intake (milestone 4's builtins slice) | TRUSTED | F0 |
-| F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines that each check aborts (Q12's list) | not trusted (a document) | nothing |
+| F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines whose outcome each checked route changes (Q12's list): those it aborts, and those it gives another return or writes, such as the `fgets`/`fgetws` routes at `n == 1` | not trusted (a document) | nothing |
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract by the writable-format check, the other checks, such as `__snprintf_chk`'s bound against the object size, which aborts `snprintf(buf, 8, "%n", &n)` into `char buf[4]` before the format is read, deciding the outcome in their actual order, subject to Q12; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
 | F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning; with `__GNUC__` at 12, `sys/cdefs.h` defines `__va_arg_pack`, so `bits/stdio2.h` selects its inline `printf` body, not the macro form of the frontend's usual GCC 4.2.1 advertisement, and the fixture asserts the level gate's refusal independently of the wrapper form a call takes); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
@@ -1363,7 +1384,9 @@ sketched:
   inputs, compiled twice and in parallel, give byte-identical outputs
   (assembly, objects, unit records, archives, checked executables),
   with the translation-time inputs (`SOURCE_DATE_EPOCH`, the mtimes of
-  files that expand `__TIMESTAMP__`, the time zone) fixed, and that
+  files that expand `__TIMESTAMP__`, the time zone) fixed, on the
+  deterministic link domain (section 1: `--build-id=uuid` outside it,
+  reported as such, never claimed identical), and that
   records the differences expected until R2b. It takes over the
   `driver` area's two-directory assembly comparison (tests/run.sh:3252,
   #766) rather than repeating it. Open in the design note: the exact
@@ -1490,6 +1513,15 @@ how its formats encode it:
   new setting is requested from the frontend, and frozen acceptance of
   that setting waits for its repin.
 
+The frozen-image certificate path (`--check-image --ast-record=…
+--certificate=…`) is a third consumer: `sidecarOf` builds an
+`ImageCert.Replay` and `ImageCert.check` reconstructs `Compile.Opts`
+for the `LinkedFrom` handoff on its own, so each PR that adds a
+code-generation field to `Compile.Opts` (P1's mode first) carries the
+replayed value into that reconstruction too, never a default, with a
+frozen-image fixture whose mode is observable in the resulting
+identity.
+
 A record made before a field existed has an older format version and is
 refused by the dispatcher once the writers produce the new one (R2b's
 rule, no default values). Each such PR
@@ -1547,7 +1579,8 @@ close while one fails or while a ruling it depends on is pending:
   CI, with the time inputs of R1 (the epoch, the mtimes of every file
   that expands `__TIMESTAMP__`, and the time zone with the zone data it
   reads) fixed or normalised on
-  every path that claims identical output.
+  every path that claims identical output, and links in the
+  deterministic link domain of section 1 (no `--build-id=uuid`).
 - The mutants of every new trusted definition within the mutation
   harness's scope killed by named tests; trusted driver changes
   (`Driver/`, outside the harness's allowlist, docs/design/MUTATIONS.md)
@@ -1651,10 +1684,11 @@ scheduled; the repin is that PR's predecessor (section 5,
   a handler if one is installed, with the default disposition ends the
   process by `SIGPIPE`, and if ignored (`SIG_IGN`, C17 7.14.1.1p2)
   leaves the write failing with `EPIPE` and the process ending by
-  `SIGABRT`; if `SIGPIPE` is blocked, it stays pending,
-  the write fails with `EPIPE`, and the process ends by `SIGABRT`, as
-  observed with the installed glibc; POSIX `write` and the signal mask
-  give these). Either signal is abnormal termination, so a harness that
+  `SIGABRT`; if `SIGPIPE` is blocked, the write fails with `EPIPE` and
+  the process ends by `SIGABRT`; POSIX `write` gives the failed write
+  and `EPIPE`, while whether a blocked `SIGPIPE` stays pending (with an
+  ignore disposition POSIX leaves it unspecified) is the observation on
+  the pinned Linux host, where it stayed pending). Either signal is abnormal termination, so a harness that
   asserts the exact signal fixes both `SIGPIPE`'s disposition and the
   mask. C17 7.14.1.1p2–3 (a caught signal invokes its
   handler, and what follows if the handler returns) and 7.22.4.1p2 (for
@@ -1790,7 +1824,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   result rather than abort, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
   that list. (a) Admit them as decision-72 exceptions, each with its row
-  in docs/C-SEMANTICS.md and the exact abort condition in its contract; (b) keep fortification
+  in docs/C-SEMANTICS.md and the exact changed outcome in its contract
+  (the abort condition for a case that aborts; the return value and
+  writes for one that does not); (b) keep fortification
   off for the affected functions by not admitting their wrappers (the
   unit is refused when it calls one under `_FORTIFY_SOURCE`); (c) leave
   fortify off. Recommendation: (a), since a user who asks for
