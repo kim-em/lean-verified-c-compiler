@@ -179,9 +179,11 @@ def firstDeclaredAddr (P : Program) : Option (String × SrcPos) :=
   (addrSites P).find? (decl.contains ·.1)
 
 /-- The refusal's text after the position. -/
-def refusalText (s : String) (how : String := "taken in a PIC compile (-fpic or -fPIC)") : String × String :=
+def refusalText (s : String) (how : String := "taken in a PIC compile (-fpic or -fPIC)")
+    (remedy : String := "to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's default where that is PIE) or without -fpic") :
+    String × String :=
   (s!"the address of '{s}', a function with external linkage, {how} is ",
-   " (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's default where that is PIE) or without -fpic")
+   s!" (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; {remedy}")
 
 /-- The refusal, in a PIC compile (`pic`), of the first address of a
 function with external linkage `P` forms (`firstExternalAddr`), if any. -/
@@ -230,6 +232,7 @@ from units compiled as PIEs. -/
 def sharedRefusal (ps : List Program) : Option String :=
   ps.findSome? fun P => (firstExternalAddr P).map fun (f, pos) =>
     let (before, after) := refusalText f "taken by a unit of a shared object"
+      "to link it, give the function internal linkage (static), or call it directly, or link the units into an executable rather than a shared object (the unit's code model does not matter here)"
     subsetRefusal .fnAddrPic (toString pos) before after
 
 /-- The driver's refusals of a function's address by code model: in a PIC

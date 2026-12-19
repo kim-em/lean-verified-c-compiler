@@ -398,4 +398,15 @@ not as `f`, which is exposed; `witness_call` then goes `wrong`. -/
 theorem exposed_whole : Mem.Decode eMem .fnPtr aBytes eMem (.ptr (.addr 0x1000)) :=
   .fnWhole (by decide)
 
+/-- **And only as `.addr`**: no decode of the whole copy recovers `f`'s
+block (nor any other value). -/
+theorem exposed_whole_only {m' : Mem} {v : Val} (h : Mem.Decode eMem .fnPtr aBytes m' v) :
+    v = .ptr (.addr 0x1000) := by
+  have hw : Mem.wholePtr aBytes = some (.addr 0x1000) := by decide
+  cases h with
+  | fnWhole h => rw [hw] at h; cases h; rfl
+  | fnInts h => rw [hw] at h; cases h
+  | fnIndet h => rw [hw] at h; cases h
+  | indet _ h => exact absurd rfl h
+
 end VerifiedCC.C.SemTestsFnPtr

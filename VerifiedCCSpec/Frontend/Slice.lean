@@ -288,8 +288,9 @@ inductive Ty where
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
   (`void` for none) and taking `params`, each, as the result, an integer
-  type or a pointer, at any depth, to an integer type, `void` or a
-  function type of the slice (`Ty.fnSigOk`: no structure or union at any
+  type or a pointer, at any depth through pointers and arrays of fixed
+  lengths (`int (*)[3]`), to an integer type, `void` or a function type of
+  the slice (`Ty.fnSigOk`: no structure or union at any
   depth, fn-ptr F3b-i). The slice has no objects, values or lvalues of a
   function type: `ptr (fn ..)` is a pointer to a function (a null one,
   6.3.2.3p3, one received as a parameter or a result, or one read from an

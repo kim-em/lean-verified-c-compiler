@@ -38,7 +38,9 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
-  with the callee's declaration in the unit (`calleeCompat`); a compound assignment converts by
+  with the callee's declaration in the unit for a named callee, and is
+  the pointee's, of at most `Slice.maxCallArgs` parameters, for a call
+  through a function pointer (`calleeCompat`); a compound assignment converts by
   the conversions C17 6.5.16.2p3 makes (`compoundConv`);
 * `__builtin_memcpy`'s pointers are pointers of the slice converted to
   `void *` and `const void *`, and its size a constant from 0 to 4096
