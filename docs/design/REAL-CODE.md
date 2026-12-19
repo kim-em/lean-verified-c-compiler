@@ -129,7 +129,7 @@ What this measures, and what it does not:
 * The survey's scripts and the fetched sources are not in this
   repository. The tracker rows of section 6 (RC-3 to RC-5) make part of
   this measurement repeatable from `programs.toml`, within what a row
-  can express (section 6, *The tracker rows*). The other numbers, the
+  can express (section 6, *Required test cases*, RC-3 to RC-5). The other numbers, the
   patched ones in particular, remain only this snapshot.
 
 Versions: inih r58, zlib 1.3.1, SQLite 3.55.0 and Lua 5.4.9 (pinned
@@ -399,10 +399,16 @@ defines the reserved names and the library functions that `lean-cc`'s
 semantics and link checks treat as the environment's (`memcpy`,
 `malloc`), and the test programs then link against it rather than
 glibc. Every test executable's link against that musl build, not the
-host's C library, is checked (*Testing* item 6), and the driver refuses
-what a libc build's links use today (`-shared -nostdlib`,
-`-nostartfiles`, startup objects other than the host's, user linker
-scripts; `docs/DRIVER.md`). Whether the tests link a static archive or
+host's C library, is checked (*Testing* item 6). For a shared
+`libc.so` the driver refuses what a libc build's link uses today: its
+checked `-shared` link refuses `-nostdlib`, `-nostartfiles`, startup
+objects other than gcc's default ones and user linker scripts
+(`sharedRefusal`, `Driver/Build.lean`; `docs/DRIVER.md`). Those
+refusals are the `-shared` path's only: an executable's link may use a
+linker script of its own and still pass the image check (the
+`own-dropfnote` case of `tests/link-image.sh`), so what a test
+executable's link against musl needs is a matter for D3's
+arrangement, not a listed refusal. Whether the tests link a static archive or
 a shared `libc.so` is D3's choice; if a shared object is built, its own
 link is checked too. The checking
 builtins are a separate matter: `__builtin___memcpy_chk` is a compiler
@@ -473,8 +479,14 @@ flags (`fetestexcept`, C17 7.6.2.5) is two different cases: compiled
 by `lean-cc` under `FENV_ACCESS` off, it is undefined (7.6.1p2); and a
 foreign test reading flags as compiled code left them observes what
 the hardware premise makes unobservable (the sticky status flags,
-`docs/TRUST.md`), while one reading flags only foreign code raised is
-outside both. A test that sets another rounding
+`docs/TRUST.md`). The premise is about the flags at each transfer from
+compiled to foreign code, whoever raised them: a foreign test that
+raises a flag, calls compiled code (a callback) and tests the flag
+after it returns depends on the flags at that transfer, so it is
+outside the premise too. Only a test whose flag operations all happen
+in foreign code with no compiled code run between them is outside
+`lean-cc`'s theorems altogether, and C17's `FENV_ACCESS` rule (7.6.1p2)
+applies to that foreign code as to any. A test that sets another rounding
 mode and then calls compiled code runs outside the theorems' premise
 that compiled code is entered with the default control bits
 (`docs/PROFILE.md`, *Floating point*). A test whose own code needs
@@ -501,9 +513,12 @@ frontend `92db4912`. The checks refuse real code in many projects:
 `driver.folded-rem` in Redis (9 units) and musl (2);
 `driver.overflow-check` in CPython's bundled Expat (`xmlparse.c`).
 
-`BoolInit` checks the initialisers of objects with static storage whose
-type is an integer type of the AST (`.int`) or an array of one (not an
-enumerated type), or a structure or union, and has three scanners. A `_Bool` object's initialiser refuses every
+`BoolInit` checks the initialisers of the initialised objects of
+`p.globals`, which have static or thread storage duration (so a
+`_Thread_local` object stops at this check before the intake's TLS
+refusal), whose type is an integer type of the AST (`.int`) or an array
+of one (not an enumerated type), or a structure or union or an array of
+them (`Driver/BoolInit.lean`), and has three scanners. A `_Bool` object's initialiser refuses every
 identifier and keyword; another integer object's skips what its token
 patterns take for the operands of `sizeof` and the alignment operators
 (conservatively: in `sizeof (int){E}` it skips the parenthesised type
@@ -555,7 +570,12 @@ no configure.
 ### 4.4 The C library surface
 
 The projects call into glibc and the host's Tcl through foreign calls.
-The image check resolves their symbols and compares the INTEGER and
+The image check validates the executable's reference to each named
+import (its PLT slot and relocation), not which definition the trusted
+dynamic loader then selects (interposition can change that without
+changing the checked image; `docs/design/LINKING.md`), so the premise
+that the definition is compatible with the declaration stays
+(`docs/TRUST.md`). It compares the INTEGER and
 SSE counts of the fixed parameters and the result class derived from
 the compiled units' prototypes (a variadic call's full argument list
 is the ABI relation's) with the foreign metadata where that metadata is present
@@ -630,7 +650,10 @@ Redis and CPython install handlers, and their records say so.
 
 ## 5. The gap list, mapped
 
-Every gap above is one of these. The third column is what exists
+The map covers the survey's unblockers and the work sections 3 and 4
+assign to them; a gap with an unblocker of its own outside the survey's
+top list (`math-builtins`, #536, 4.4) and the measured compile time
+(3.2, RC-16) are named where they are found, not here. The third column is what exists
 today: open PRs (STATUS.md, *Work in flight*), merged semantics-first
 PRs, and the issues `unblockers.toml` names.
 
@@ -772,8 +795,10 @@ and RC-14, with the owned fn-ptr, aggregates and floats work, are the
 first tranche of its intake list; the rest is under *After these*.
 
 **Trust.** A PR that changes `VerifiedCCSpec` is TRUSTED: the intake
-grows in place (`docs/design/SLICES.md`), so widening it or changing
-the semantics changes the theorems' acceptance predicate. That is
+grows in place (`docs/design/SLICES.md`), so widening it changes the
+theorems' acceptance predicate (`Intake ∧ Bounds ∧ Names`), and changing
+the semantics can change the behaviours the refinement theorem compares
+with the acceptance predicate unchanged; either is trusted review. That is
 RC-7 to RC-11 and RC-13 to RC-15, each part of a split PR included.
 RC-1, RC-2 and RC-12 change the driver, which PLAN.md lists in the
 trusted base: RC-1 and RC-2 relax guards that stand in for the
@@ -831,8 +856,10 @@ Required test cases:
 * **RC-3 to RC-5.** Each row's records added to the hosted tracker's
   fetch step (`.github/workflows/tracker.yml`). A row compiles each
   source with the tracker's flags and the row's `defs` and `incs`
-  (`scripts/tracker/programs.toml`), with a generation step run with
-  the host gcc, so option refusals are not in it (4.1); a project
+  (`scripts/tracker/programs.toml`); the collector records option
+  refusals too (Quake's `-fcommon` row), so RC-3 to RC-5 leave the
+  survey flags `lean-cc` refuses (4.1) out of their `lean-cc`
+  invocations; a project
   whose units need different flags is several rows. RC-3's tests: the
   SQLite rows collected alone after fetching both records into a clean
   cache, and a Tcl input modified after the fetch, rejected before
@@ -841,10 +868,12 @@ Required test cases:
   configuration header patch (3.4); musl's leaves out the options
   `lean-cc` refuses and records what it keeps (3.6). The scratch
   patches (SQLite's atomics, musl's `hidden`) are not rows.
-* **RC-6.** One configure per probe, each asserting its own outcome:
-  the cached result, the header's definition and the rejected
-  invocation with its diagnostic id, and for `AC_CHECK_DECLS` the stop
-  and no header. `AC_CHECK_FUNCS` is tested with a present and an
+* **RC-6.** One configure per probe, each asserting its own outcome.
+  A probe whose configure finishes asserts its cached result, the
+  `HAVE_*` macro's presence or absence in the generated header, and the
+  rejected invocation with its diagnostic id; `AC_CHECK_DECLS`, whose
+  configure stops, asserts the fatal outcome, the deciding diagnostic
+  and that no header was generated. `AC_CHECK_FUNCS` is tested with a present and an
   absent function; what `lean-cc` answers for each after RC-7 is RC-7's
   to state. The toy project's existing positive harness is unchanged.
   The nightly checks assert their known stop until F3a lands, and then
