@@ -90,7 +90,12 @@ relies on; #236 cites this section for them.
     the units or a process end provided every callback returns. Time in
     callbacks into the units is not the environment's.
 - **`C.CImplements units E sym spec`**: for an environment `E` and a
-  relation on arguments, result and shared memory before and after; it
+  relation on arguments, result and shared memory before and after (a
+  `CallSpec`: its entry, `CallEntry`, is the trace before the call, the
+  ABI arguments, the `callIn`'s operations and the shared view,
+  `Mem.sharedView`, of the waiting memory before them; `post` also gets
+  the result, the shared view after the matching `retOut` and the
+  invocation's trace); it
   covers the call from the waiting state, parameter binding included,
   and the scalar admission condition: for each successful decoding
   after the event's operations, a successful `BindParams` of the whole

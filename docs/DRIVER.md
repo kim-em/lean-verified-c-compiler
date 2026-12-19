@@ -1314,7 +1314,26 @@ made: the plan shows `/tmp/lean-cc.XXXXXX` in its place; with
 `-fsyntax-only` it shows the check, `lean-cc -cc1 -fsyntax-only FILE`,
 without running the frontend), `@file` response files (quotes and backslashes as GCC; nested; a
 cycle is an error; a missing file is an ordinary argument).
-`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md).
+`--time-report=FILE` appends per-pass timings (docs/BENCHMARKS.md) and,
+under `outcomes`, each compiled unit's middle-end outcome counts: per pass
+its level ran, the functions it changed, left unchanged and refused
+(docs/design/OPT.md, section 2.3, *Reporting*), with the compilation's
+ordinal in the invocation (`compilation`, from 0 in compile order: two
+compilations of one source can share a tag), the unit's source
+(`unit`), the emitted object's tag (`tag`), and whether it was
+recompiled for a checked link's image check (`replay`: a recorded
+source unit, whether or not it matches its object, or a frozen unit's
+AST record given with `-fvcc-frozen-record=` and replayed because the
+image carries a frozen unit, whether or not the link uses it and whether
+or not its replay is accepted: a record refused after its unit compiled,
+because it names other assembly or lacks a code-generation setting, is
+still reported, before the link fails). The top-level `compilations`
+counts the invocation's completed compilations, those with no outcome
+rows included: at today's empty schedule (OPT.md, section 8) `outcomes`
+is `[]` and `compilations` tells a run that compiled nothing from one
+that compiled two units. A compilation's rows share its `compilation`,
+one row per pass its level ran, in pass order; rows are grouped by
+`compilation`, not by `(unit, tag)`.
 
 ## Lean's Lake
 

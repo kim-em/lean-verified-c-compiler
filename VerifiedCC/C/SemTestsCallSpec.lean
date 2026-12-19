@@ -66,7 +66,8 @@ holds either way).
   `after_reads_symAddr`;
 * `SymAddr`, `CallAdmits` and the invariant premise ask about every
   outcome of the operations (a read that reveals a block at either of
-  two addresses): `fu_not_symAddr`, `o5_not_admits`, `o_inv_used`;
+  two addresses): `fu_not_symAddr`, `o5_not_admits`, `o_inv_used` with
+  `o_inv_not_every`;
 * divergence is rejected: `g_diverges` (`int g() { while (1); }` loops
   with no waiting state, so the environment makes progress:
   `CallInTotal.total`);
@@ -972,8 +973,9 @@ theorem h_cimpl_breaks_priv : ¬ CImplementsFrom LH EnvSpec.any (· = hMem2 priv
 /-- A shared byte at 128, holding 0. -/
 def flagBlk : Block := blk0 1 1 (.object true) .unit (some 128) true
 
-/-- An invariant of the user's: block 1's byte is 1. -/
-def FlagOne (m : Mem) : Prop := ∃ blk, m.blocks 1 = some blk ∧ blk.contents 0 = .int 1
+/-- An invariant of the user's: the shared byte at 128 is 1 (the byte
+`flagSpec.pre` asks to be 0 before the operations). -/
+def FlagOne (m : Mem) : Prop := m.sharedView.byte 128 1
 
 theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 
@@ -996,7 +998,8 @@ theorem flag_write_inv {m₁} (h : (hMem2 flagBlk).EnvOps EnvSpec.any.imageArea 
     rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · cases ha; simp [hBlk, blk0] at hlt
     · cases ha
-      exact ⟨Mem.setBytes flagBlk 0 [.int 1], by simp [Mem.update], by simp [Mem.setBytes]⟩
+      exact ⟨1, Mem.setBytes flagBlk 0 [.int 1], 128,
+        ⟨by simp [Mem.update], rfl, rfl, rfl, rfl, by decide, by decide⟩, by simp [Mem.setBytes, Mem.intByte]⟩
 
 theorem flagSet_closed : Mem.EnvClosed flagSet := fun b blk _ hb => by
   by_cases h1 : b = 1
@@ -1022,18 +1025,20 @@ theorem h_keeps_flag : KeepsInv LH EnvSpec.any FlagZero [] (hMem2 flagBlk) [] 64
     (fun _ h => by cases h; exact ⟨flagBlk, by simp [hMem2], rfl⟩)
 
 /-- A specification for the calls whose operations write 1 at 128 and
-whose block 1's byte is 0, asking for 8. (In `hMem2 flagBlk` the write
-is to block 1; in other memories it may be to another block.) -/
+whose shared byte at 128 is 0 before them, asking for 8. (In
+`hMem2 flagBlk` that byte is block 1's; the specification sees it by
+address, `Mem.sharedView`.) -/
 def flagSpec : CallSpec where
-  pre e := e.ops = [.write 128 1] ∧ ∃ blk, e.mem.blocks 1 = some blk ∧ blk.contents 0 = .int 0
+  pre e := e.ops = [.write 128 1] ∧ e.mem.byte 128 0
   post _ r _ _ := r = some (.mk 32 8)
   ends _ _ := False
   trap _ _ := False
 
 /-- **The invariant is assumed after the call's operations**
-(`CImplementsFrom`): every call `flagSpec` is about starts with block
-1's byte 0, so `FlagOne` fails before its operations; from
-`hMem2 flagBlk`, the operations write 1 to it, so `FlagOne` holds after
+(`CImplementsFrom`): every call `flagSpec` is about starts with the
+shared byte at 128 being 0, so `FlagOne` fails before its operations in
+a well-formed memory (`MInv`: no two live shared objects overlap there);
+from `hMem2 flagBlk`, the operations write 1 to it, so `FlagOne` holds after
 them, the call is admitted, and `h`, which returns 7, does not meet
 `flagSpec` there. -/
 theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSpec := by
@@ -1041,7 +1046,8 @@ theorem h_flag_not_eight : ¬ CImplementsFrom LH EnvSpec.any FlagOne hSym flagSp
   obtain ⟨hT, -⟩ := hI [] (hMem2 flagBlk) [] 64 [] [.write 128 1] trivial flagMem_minv (fun _ h => flag_write_inv h)
     (h_symAddr_of fun _ h => Proof.CStep.callInTarget_envOps h flagMem_minv
       (fun b blk hb _ => by rcases hMem2_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [hBlk, flagBlk, blk0])
-      (hMem2_target _)) ⟨_, flag_write, trivial⟩ ⟨rfl, _, rfl, rfl⟩ (h_admits_any _ _ _ _)
+      (hMem2_target _)) ⟨_, flag_write, trivial⟩ ⟨rfl, 1, flagBlk, 128, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩
+      (h_admits_any _ _ _ _)
   have := hT.ret [] (some seven) _ _ [] _
     (h_runs_from [] flagSet_target flag_write ((Proof.CStep.envOps_pres flag_write) flagMem_minv).1
       (expose_done flagSet_closed))
@@ -1987,33 +1993,36 @@ theorem fuc_not_admits : ¬ CallAdmits LP EnvSpec.any fucMem 64 [.mk 32 7] [.rea
 (it holds of a memory with no block 2). -/
 def AtSixtyEight (m : Mem) : Prop := ∀ blk, m.blocks 2 = some blk → blk.addr = some 68
 
-/-- A specification whose precondition checks three of the entry's
-fields: the argument 7, the operations `[.read 128 68]` and the
-environment view of `oMemOf oBlk [] _` (any history with these meets
-it). The address, 64, is fixed by `SymAddr` in `CImplementsFrom`, not
-here. -/
-def oSpec : CallSpec where
-  pre c := c.args = [.mk 32 7] ∧ c.ops = [.read 128 68] ∧ c.mem = (oMemOf oBlk [] fun _ => none).envView
-  post _ _ _ _ := True
-  ends _ _ := True
-  trap _ _ := True
-
-/-- A memory is its environment view with its external definitions. -/
-theorem eq_envView_extDefs (m : Mem) : m = { m.envView with extDefs := m.extDefs } := by cases m; rfl
-
 /-- **The invariant must hold in every outcome of the operations**
-(`CImplementsFrom`): every attempt meeting `oSpec.pre` reads the buffer,
-which may reveal `o` at 324, where `AtSixtyEight` fails, so none meets
-all of `CImplementsFrom`'s premises and the statement holds. Were one outcome satisfying the
-invariant enough (the reveal at 68), the call would be admitted, and
-`p`'s return after the reveal at 324 would break the invariant
-(`KeepsInv.ret`). -/
-theorem o_inv_used : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym oSpec := by
-  intro stk m log fa args ops _ _ hinv _ _ hpre _
-  obtain ⟨rfl, rfl, hm⟩ := hpre
-  have hm' : m = oMemOf oBlk [] m.extDefs := by
-    rw [eq_envView_extDefs m]; simp only at hm; rw [hm]; rfl
-  rw [hm'] at hinv
+(`CImplementsFrom`), not in one. This is an application check, paired
+with the two outcomes of the same operations: from `oMemOf oBlk [] _`,
+the read of the buffer may reveal `o` at 68 (`o_read68`), where
+`AtSixtyEight` holds, or at 324 (`o_read324`), where it fails
+(`o_inv_not_every`). `CImplementsFrom` for `AtSixtyEight` applies to
+this attempt only through the every-outcome premise, which the attempt
+fails; were one outcome enough, this would not elaborate (the premise
+would be an existential, with the outcome at 68 as witness). The
+specification's precondition cannot separate the two outcomes instead
+(its `post` can, by the view after the return): both belong to
+the same attempt and receive the same entry, whose view
+(`Mem.sharedView`, before the operations) does not show `o`. -/
+theorem o_inv_used {spec : CallSpec} {log : List Event}
+    (hI : CImplementsFrom LP EnvSpec.any AtSixtyEight pSym spec) (hmi : MInv (oMemOf oBlk [] fun _ => none))
+    (hs : SymAddr LP EnvSpec.any (oMemOf oBlk [] fun _ => none) [.read 128 68] pSym 64)
+    (hc : ∃ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ ∧
+      ContractOK LP EnvSpec.any log m₁.sharedView [] (.callIn 64 [.mk 32 7] [.read 128 68]))
+    (hpre : spec.pre ⟨log, [.mk 32 7], [.read 128 68], (oMemOf oBlk [] fun _ => none).sharedView⟩)
+    (hadm : CallAdmits LP EnvSpec.any (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68])
+    (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ → AtSixtyEight m₁) :
+    CallInTotal LP EnvSpec.any spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] ∧
+      KeepsInv LP EnvSpec.any AtSixtyEight [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] :=
+  hI [] _ log 64 _ _ trivial hmi hinv hs hc hpre hadm
+
+/-- ... and the entry of `o_inv_used` fails the every-outcome premise:
+the outcome at 324 breaks `AtSixtyEight`. -/
+theorem o_inv_not_every :
+    ¬ ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps EnvSpec.any.imageArea [.read 128 68] m₁ → AtSixtyEight m₁ := by
+  intro hinv
   have h := hinv _ (.read (o_read (o_valid (by decide) (by decide) (.inr (by decide)) (by simp))
       (by simp [Mem.intByte, Mem.norm, Mem.ptrAddr, Mem.update, oBuf, oMemOf, oBlk, blk0]; decide)) .nil)
     { oBlk with addr := some 324, exposed := true, shared := true } rfl
@@ -2057,7 +2066,7 @@ theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log
     (hI : CImplementsFrom LP e68 Inv sym spec) (hmi : MInv (oMemOf oBlk [] fun _ => none))
     (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ → Inv m₁)
     (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
-    (hpre : spec.pre ⟨log, [.mk 32 7], [.read 128 68], (oMemOf oBlk [] fun _ => none).envView⟩)
+    (hpre : spec.pre ⟨log, [.mk 32 7], [.read 128 68], (oMemOf oBlk [] fun _ => none).sharedView⟩)
     (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
     CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] ∧
       KeepsInv LP e68 Inv [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] :=
