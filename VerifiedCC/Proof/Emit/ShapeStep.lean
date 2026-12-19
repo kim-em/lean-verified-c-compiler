@@ -83,11 +83,11 @@ theorem scribble_shape {I : Open.Image} {hp : Open.Heap} {b : Nat} {m m' : DataM
   have hnp : ∀ x, I.base.guardLo ≤ x → x < I.base.top → ¬ Open.Private I hp x :=
     fun x h1 h2 hp => hp.2.2.1 ⟨h1, h2⟩
   refine ⟨fun x h1 h2 => ?_, fun x h1 h2 => ?_, ?_⟩
-  · rw [(hs x).2 (by omega) (hnp x h1 (by omega))]; exact h.1 x h1 h2
-  · by_cases hf : I.base.stackLo ≤ x ∧ x < b
+  · rw [(hs x).2 (fun hf => by have := hf.1; omega) (hnp x h1 (by omega))]; exact h.1 x h1 h2
+  · by_cases hf : Open.FreeStack I hp b x
     · rw [(hs x).1 hf]; exact h.2.1 x h1 h2
     · rw [(hs x).2 hf (hnp x (by omega) h2)]; exact h.2.1 x h1 h2
-  · by_cases hf : I.base.stackLo ≤ 2 ^ 64 - 1 ∧ 2 ^ 64 - 1 < b
+  · by_cases hf : Open.FreeStack I hp b (2 ^ 64 - 1)
     · have := (hs _).1 hf; rw [h.2.2] at this
       exact Option.isNone_iff_eq_none.mp (by simpa using this)
     · rw [(hs _).2 hf (fun hp => by have := hp.1; omega)]; exact h.2.2

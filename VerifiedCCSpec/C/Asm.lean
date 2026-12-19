@@ -63,7 +63,7 @@ against its permissions (`Mem.AsmOps`); the operations of the other
 responses are checked as the environment's (`EnvOps`), which would let
 a block without `"memory"` write shared memory. -/
 def asmRespOK (mem : Bool) : Event → Prop
-  | .callIn _ _ ops _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true
+  | .callIn _ _ ops _ _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true
   | .exit _ ops | .abort ops => ∀ o ∈ ops, o.isIO = true
   | _ => True
 

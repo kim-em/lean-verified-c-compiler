@@ -1005,7 +1005,7 @@ environment, during the call, start a new thread whose first action, for a compi
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
-  routine's address. This is the existing `Event.callIn fa args ops top`,
+  routine's address. This is the existing `Event.callIn fa args ops lo top`,
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `thrd_create`, or handed to a foreign component). **Every callback is invoked through its API's
@@ -3545,8 +3545,8 @@ and after a failing relaxed one it races (5.1.2.4p11, p35).
 during the call (the arguments, the thread's own state and the
 bookkeeping); a contract that depends on the contents of shared memory
 reads them by a modelled access (an `EnvOp` read, race-checked and
-ordered like any other), since `Mem.envView` holds each location's
-modification-order tip, which a peer on TSO may not yet see
+ordered like any other), since the shared view it is given
+(`Mem.sharedView`) projects the current backing bytes of the shared objects wherever they have an integer value (`intByte`), which is not what a peer on TSO may read (its store buffers can hold other values)
 (5.1.2.4p23, p31; 7.1.4p5). The concurrent theorems enforce this by a
 hypothesis on the environment, `PreLocal`, beside `LibatomicOK`: each
 `Contract.pre` gives the same answer on two memories that differ only
@@ -3554,11 +3554,28 @@ in state another thread can change (the bytes of locations it can
 access, and the liveness and bookkeeping of blocks it can free or
 allocate). `AsmContract.pre` needs no such premise: no thread but the
 `asm` frame's own is live during the frame's lifetime (1.4, N7). The three Part B statements
-bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` sees
-`Mem.envView`, which already erases `extDefs` so that a contract cannot
-tell two memories apart by bookkeeping (`docs/C-SEMANTICS.md`, *The
-environment*). PR C3 erases `journal` in `envView` too, with the lemma
-`env_view_ignores_journal`. Otherwise a contract could distinguish two
+bind `PreLocal` with `LibatomicOK`. **The journal is hidden from contracts.** `Contract.pre` and
+`Contract.allowed` see memory as the shared view (`Mem.sharedView`;
+`pre` takes the arguments as `Mem.argView` presents them, `allowed` the
+pending call's ABI arguments and the response event), which has no block identifiers, `extDefs`, `next`,
+`clock` or placement constraints (`docs/C-SEMANTICS.md`, *The shared
+view*). It does show some bookkeeping: the variadic records of shared
+areas (`SharedView.vaSlot`, the promoted type and unit of a slot, and
+`SharedView.vaLive`), so two memories with the same bytes can differ
+there, and a locality proof must account for those records. It must
+also hold the raw argument values fixed and compute each memory's
+`ArgView` separately (`Mem.argView`): a peer that ends an argument's
+allocation changes its projection (`PtrView.blocks`) without changing
+the argument, and a peer's revealing or sharing changes projections
+through unchanged bytes (a shared byte holding a fragment of a pointer
+to an unrevealed static gets a `SharedView.byte` value once a peer
+converts that static's address to an integer, 6.3.2.3p6), as does a
+peer's commitment of a pointer ambiguity (an unresolved pointer
+argument with two candidates projects to one block once a peer's use
+commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
+`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+PR C3 keeps `journal` out of both, with lemmas that each ignores it
+(`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the
 accesses, which would touch every rule. Decision D6. The journal is a
 change to a shared definition (`Mem`), so it has its own small PR, C3,

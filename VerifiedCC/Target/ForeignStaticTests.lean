@@ -187,7 +187,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [] 0, .callIn 0x10 [] [] 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -218,12 +218,12 @@ theorem unannounced_envBad (m : Mem) :
       ∀ s', Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] m) (some (.extRet getRet [])) s' →
         s' = .envWrong := by
   refine ⟨.envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl ?_)⟩⟩, fun s' h => ?_⟩
-  · simp [ContractOK, getFrame, getSpec, announceOps]
+  · simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf]
   · cases h with
-    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps] at hal
+    | extRet hal | extRetNoreturnUB hal => simp [getSpec, announceOps, Mem.histView, histViewOf] at hal
     | envBad => rfl
     | asmBad h => simp [AsmViolation] at h
-    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps] at hc
+    | envPlaceUB _ hc => simp [ContractOK, getFrame, getSpec, announceOps, Mem.histView, histViewOf] at hc
 
 /-! ### The target side -/
 
