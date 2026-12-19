@@ -160,9 +160,9 @@ def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx
 
 /-- An indirect call in a later block passes with an SSE argument, an SSE
 result taken, or an SSE result discarded, as does the INTEGER call; a
-9th SSE argument, an 8-bit SSE one, or a discarded 16-bit SSE result, is
-refused (an indirect call has no declaration check, so this is
-`sseWidthOk`'s). -/
+9th SSE argument is refused by `callArgsOk`'s count, and an 8-bit SSE
+argument or a discarded 16-bit SSE result by its width check
+(`sseWidthOk`; an indirect call has no declaration check). -/
 theorem mx_flt_callInd_checks :
     unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
       unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = true ∧

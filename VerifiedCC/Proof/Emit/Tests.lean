@@ -535,8 +535,9 @@ def asmLines (u : Mx.Unit) : List String :=
 def hasRun (xs ys : List String) : Bool :=
   (List.range (ys.length + 1)).any fun i => (ys.drop i).take xs.length == xs
 
-/-! The emitted moves of `mixUnit` (frame of 216 bytes, so the entry
-`rsp + 8` is `224(%rsp)`): the prologue reads `%xmm0` and `%xmm1` into
+/-! The emitted moves of `mixUnit` (its frame, `Frame.size`, is 224
+bytes with the return address's slot, so the prologue subtracts 216 and
+the entry `rsp + 8` is `224(%rsp)`): the prologue reads `%xmm0` and `%xmm1` into
 the two `double`s' homes and the two stack `int`s from the entry
 eightbytes 0 and 1, `224` and `232`; the call stores the stack `int`s
 at the outgoing eightbytes 0 and 8, moves the `double`s into `%xmm0`
@@ -553,6 +554,34 @@ nothing out of `%xmm0` after it; the return moves the `float` into
   "\tmovq $2, %rax", "\tcall *%r10", "\tmovq %xmm0, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 128(%rsp)"]
   (asmLines mixUnit)
 #guard hasRun ["\txorl %eax, %eax", "\tcall *%r10", "\tmovq 128(%rsp), %rax", "\tmovq %rax, %xmm0"] (asmLines mixUnit)
+
+/-- A call whose `double` argument comes before the sixth INTEGER one
+(five `int`s, a `double`, an `int`), keeping a `double` result. -/
+def mixArgs2 : List Mx.Arg :=
+  (List.range 7).map fun i => ⟨if i = 5 then .b64 else .b32, true, v i, i = 5⟩
+
+def mixUnit2 : Mx.Unit where
+  target := "x86_64-linux"
+  globals := []
+  decls := []
+  funcs := [{ name := { name := "f" },
+              sig := { params := (List.range 7).map (fun i => if i = 5 then .flt .f64 else .cint), ret := some (.flt .f64) },
+              slots := [], params := mixArgs2.map (fun a => (a.w, a.reg)), entry := 0,
+              blocks := [(0, { params := [],
+                               body := [.callInd (v 0) mixArgs2 (some (.b64, true, some (v 11)))],
+                               term := .ret (some (.b64, v 11)) })] }]
+
+/-! Its emitted moves: the prologue stores `%r8` (the fifth `int`), then
+`%xmm0` (the `double`), then `%r9` (the sixth INTEGER parameter, the
+seventh overall); the call loads the fifth `int` into `%r8` and the
+sixth INTEGER argument into `%r9`, the `double` into `%xmm0`, sets `%al`
+to 1, and stores the kept `double` result from `%xmm0` at its full
+width (`movq` then the store, no 32-bit zero-extension). -/
+#guard hasRun ["\tmovq %r8, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 192(%rsp)", "\tmovq %xmm0, %rax",
+  "\tmovq %rax, 184(%rsp)", "\tmovq %r9, %rax", "\tmovl %eax, %eax", "\tmovq %rax, 176(%rsp)"] (asmLines mixUnit2)
+#guard hasRun ["\tmovq 192(%rsp), %r8", "\tmovq 176(%rsp), %r9", "\tmovq 224(%rsp), %r10", "\tmovq 184(%rsp), %rax",
+  "\tmovq %rax, %xmm0", "\tmovq $1, %rax", "\tcall *%r10", "\tmovq %xmm0, %rax", "\tmovq %rax, 136(%rsp)"]
+  (asmLines mixUnit2)
 
 /-- 23 arguments to a call, direct or indirect, or a declaration of
 23 parameters fail emission's checks; 22 pass, as do six. -/

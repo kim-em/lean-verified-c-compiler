@@ -88,26 +88,43 @@ theorem mixed_slots :
   refine ⟨by decide, by decide, by decide, ?_⟩
   rw [inVal_stack (k := 0) (by decide) (by decide)]; exact stackIn_at_top
 
+/-- A call in's stack arguments do not depend on the vector registers. -/
+theorem stackIn_zmms (d : MachineData) (z : RegZmms) (top : Nat) (w : Bits) (j : Nat) :
+    stackIn { d with zmms := z } top w j = stackIn d top w j := rfl
+
 /-- The SSE parameters' payloads come from their own registers: with
 distinct values in `%xmm0` and `%xmm7`, nonzero upper bits on `%xmm0`'s
 low eightbyte, a `float` first parameter reads `%xmm0`'s low 32 bits
 and a `double` eighth reads `%xmm7`. -/
 def xmmEntry : MachineData :=
-  { regs := { rsp := 0x1000 }, dmem := hole,
+  { holeEntry with
     zmms := { zmm0 := (0xAAAAAAAA11223344 : BitVec 64).setWidth 512,
               zmm7 := (0x0102030405060708 : BitVec 64).setWidth 512 } }
 
-def mixedPs : List (Bits × Mx.VReg) := (.b32, ⟨0⟩) :: (List.range 14).map fun i => (.b64, ⟨i + 1⟩)
+def mixedPs : List (Bits × Mx.VReg) :=
+  (.b32, ⟨0⟩) :: (List.range 13).map (fun i => (.b64, ⟨i + 1⟩)) ++ [(.b32, ⟨14⟩)]
 
 theorem mixed_sse_payloads :
     (inArgs mixedPs mixedFl xmmEntry 0x100C)[0]? = some (.sse 32 0x11223344) ∧
       (inArgs mixedPs mixedFl xmmEntry 0x100C)[7]? = some (.sse 64 0x0102030405060708) := by
   constructor <;> decide +kernel
 
-/-- Past the top (`0x100B`), the mixed signature's stack `int` (index
-14) is unread, of class INTEGER, while the SSE payloads stay. -/
+/-- The mixed signature's stack `int` (index 14, 32 bits, stack slot 0)
+is read at the top (`0x100C`, its four value bytes mapped) and unread,
+of class INTEGER, one byte below it (`0x100B`), while the SSE payloads
+stay: the readability bound is `top`'s, not the mapping's. -/
+theorem mixed_at_top :
+    (inArgs mixedPs mixedFl xmmEntry 0x100C)[14]? =
+      some (.mk Bits.b32.n ((Mx.ofBytes [0, 0, 0, 0]).setWidth Bits.b32.n)) := by
+  have h : inVal mixedFl xmmEntry 0x100C 14 .b32 = some (Mx.ofBytes [0, 0, 0, 0]) := by
+    have e : stackIn xmmEntry 0x100C .b32 0 = stackIn holeEntry 0x100C .b32 0 := by
+      unfold xmmEntry; exact stackIn_zmms _ _ _ _ _
+    rw [inVal_stack (k := 0) (by decide) (by decide), e]; exact stackIn_at_top
+  rw [inArgs_getElem?, show mixedPs[14]? = some (.b32, ⟨14⟩) from rfl, show mixedFl[14]? = some false from rfl]
+  simp only [Option.bind_some, Option.map_some, h]; rfl
+
 theorem mixed_past_top :
-    (inArgs mixedPs mixedFl xmmEntry 0x100B)[14]? = some (.unread false 64) ∧
+    (inArgs mixedPs mixedFl xmmEntry 0x100B)[14]? = some (.unread false 32) ∧
       (inArgs mixedPs mixedFl xmmEntry 0x100B)[0]? = some (.sse 32 0x11223344) ∧
       (inArgs mixedPs mixedFl xmmEntry 0x100B)[7]? = some (.sse 64 0x0102030405060708) := by
   refine ⟨?_, ?_, ?_⟩ <;> decide +kernel

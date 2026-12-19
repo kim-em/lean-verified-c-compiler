@@ -1608,9 +1608,9 @@ theorem seq_stackArgsOf {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Ac
           · exact .inl (by omega)
         · exact hslots q hq'
 
-/-- **The stack stores at a body position**: the argument at zero-based
-index `6 + j` in the
-eightbyte at `sp + 8 j`; memory changes only in the outgoing area. -/
+/-- **The stack stores at a body position**: the INTEGER argument at
+zero-based index `6 + j` of `intArgs` (not of the whole argument list)
+in the eightbyte at `sp + 8 j`; memory changes only in the outgoing area. -/
 theorem seq_stackArgs_body {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} (hbody : BodyAt E s a l k stk ctl)
     (hshape : MemShape E.I s.data.dmem) {args : List Mx.Arg} (hargs : ∀ x ∈ args, x.reg ∈ a.fn.vregs)

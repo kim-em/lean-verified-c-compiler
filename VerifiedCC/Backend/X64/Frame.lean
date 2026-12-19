@@ -174,8 +174,11 @@ function of the units, `Mx.Step.callInt`, needs no window, but which of
 them that is lies outside the unit; a call of an internal-linkage symbol
 is of the unit's own function, as `Mx.Step.callExt` asks
 `f.internal = false`), or it has a direct call passing more than six
-arguments, of any function, whose stack arguments go in the area, where
-the callee reads its parameters past the sixth (`prologue`). -/
+arguments, of any function and of any classes (an allocation condition
+counting all arguments, conservative: a call of eight `double`s and an
+`int` passes everything in registers), whose INTEGER arguments past the
+sixth go in the area, where the callee reads its INTEGER parameters
+past the sixth (`prologue`). -/
 def callsOut (f : Mx.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
     | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)

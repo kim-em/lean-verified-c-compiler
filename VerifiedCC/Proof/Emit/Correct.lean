@@ -560,9 +560,11 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned:
-the result (zero-extended, as the code after the call stores it) in
-`rax`, or for an SSE one in `%xmm0`'s low 64 bits (`retVal`), every
-other home holding its value. -/
+the result's low bits, of the result's width, in `rax`, or for an SSE
+one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
+above the width, which the code after the call discards when it
+zero-extends the result into its destination's home), every other home
+holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
