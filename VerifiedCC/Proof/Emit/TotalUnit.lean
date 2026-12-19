@@ -909,14 +909,14 @@ theorem declLinkage_fun (hn : Names p) {s : String} {d : FunctionDecl}
 /-- What a selected call (`MCall`) calls: a function `d` of the unit,
 used by it, by its reference, whose type's signature is the call's or,
 for a variadic type, a prefix of it with the same result. -/
-theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Option Mx.VReg)}
+theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret : Option (Bits × Bool × Option Mx.VReg)}
     (h : MCall p (C.usedSyms p) (.call f rs ret)) :
     ∃ d ∈ p.functions.toList, ∃ dsig sig, f = Lower.refOf d.symbol d.linkage ∧ d.symbol ∈ C.usedSyms p ∧
       Lower.sigOf? Target.x86_64_linux d.type = some dsig ∧ dsig.params <+: sig.params ∧ dsig.ret = sig.ret ∧
       (d.type.variadic = false → dsig = sig) ∧ (d.type.variadic = true → sig.params.length ≤ Slice.maxCallArgs) ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width := by
   obtain ⟨hs, -, hn, -, -⟩ := src_of_lower hq
-  obtain ⟨s, ln, d, fty, args, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, hw, hr⟩ := h
+  obtain ⟨s, ln, d, fty, args, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, hw, hr, -⟩ := h
   obtain ⟨hdm, hds⟩ := find_mem hd
   have hds : d.symbol = s := beq_iff_eq.1 hds
   subst hds
@@ -967,10 +967,11 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
   cases i with
   | call f rs ret =>
     obtain ⟨d, hd, dsig, sig, -, hu, hsig, -, -, hnv, hv, hw, -⟩ := call_facts hq h
-    unfold callArgsOk
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hfl, hrfl⟩ := h
+    simp only [callArgsOk]
     have hl : rs.length = sig.params.length := by
       have := congrArg List.length hw; simpa using this
-    rw [decide_eq_true_eq, hl]
+    rw [hfl, hrfl, Bool.and_true, Bool.and_true, decide_eq_true_eq, hl]
     cases hvd : d.type.variadic with
     | false => rw [← hnv hvd, sig_params_length hsig]; exact bounds_fun hb hd (.inr hu)
     | true => exact hv hvd

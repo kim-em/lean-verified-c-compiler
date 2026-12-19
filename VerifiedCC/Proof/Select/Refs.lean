@@ -340,7 +340,6 @@ theorem tileInstr_in (opt : List Rule) (i : IR.Instr) (hi : InstrIn S G i) (k : 
     rw [hx] at hholes hshape ⊢
     exact hholes.append (code_in p.rule (matchI_binds p.hmatch) hm hshape.1 _)
   · exact CodeIn.nil
-  · exact CodeIn.nil
 
 end
 

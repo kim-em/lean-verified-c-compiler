@@ -76,7 +76,7 @@ def incF : Func :=
 /-- `deep()` calls `inc`; its frame is large. -/
 def deepF : Func :=
   { name := { name := "deep" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
-    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0⟩] none], term := .ret none })] }
+    blocks := [(0, { params := [], body := [.call { name := "inc" } [⟨.b32, true, r 0, false⟩] none], term := .ret none })] }
 
 /-- A read-only global `k` of 8 bytes. -/
 def kG : Lc.Global := { name := { name := "k" }, size := 8, align := 8, readOnly := true, init := some #[] }
@@ -315,8 +315,8 @@ theorem env_write_retaddr_envBad : L.step pendSt (some (.extRet none [.write 0x3
   Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
 
 /-- The state during an external call of `int` result whose result the
-caller discards (`some (.b32, none)`). -/
-def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, none)) [] (.ret none)] mem0 0x3E8 []
+caller discards (`some (.b32, false, none)`). -/
+def pendDisc : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, false, none)) [] (.ret none)] mem0 0x3E8 []
 
 /-- A discarded `int` result still has the call's width: a 32-bit result
 returns without changing the caller's registers ... -/
@@ -329,6 +329,46 @@ theorem extRet_discarded :
 neither a step nor a violation (`resultFits`). -/
 theorem extRet_discarded_shape (s : State) :
     ¬ L.step pendDisc (some (.extRet none [])) s ∧ ¬ L.step pendDisc (some (.extRet (some (.mk 64 7)) [])) s := by
+  constructor <;> intro h <;> cases h with
+  | extRet hf _ _ => cases hf
+  | envBad hw =>
+    obtain ⟨_, _, _, _, _, hstk, hf, _⟩ := hw
+    cases hstk; cases hf
+
+/-- The state during an external call of `double` result whose result
+the caller discards (`some (.b64, true, none)`). -/
+def pendSse : State := .wait [.pending (act0 (regs2 0 0)) (some (.b64, true, none)) [] (.ret none)] mem0 0x3E8 []
+
+/-- An SSE result of the call's width returns ... -/
+theorem extRet_sse :
+    L.step pendSse (some (.extRet (some (.sse 64 7)) []))
+      (.run { act0 (regs2 0 0) with regs := regs2 0 0, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) :=
+  Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- ... and with operations that break the contract, it is a violation
+(`EnvWrong.extRet`) ... -/
+theorem extRet_sse_envBad : L.step pendSse (some (.extRet (some (.sse 64 7)) [.write 0x3F8 0])) .envWrong :=
+  Step.envBad ⟨_, _, _, _, _, rfl, rfl, ⟨mem0, scr, .writeBad (Or.inl (by decide))⟩⟩
+
+/-- `inc`'s registers after a kept `float` result `0x80000000` in `r 1`. -/
+def regsK : Regs := (regs2 0 0).set (r 1) 0x80000000
+
+/-- A kept `float` result (`some (.b32, true, some (r 1))`) ... -/
+def pendSseK : State := .wait [.pending (act0 (regs2 0 0)) (some (.b32, true, some (r 1))) [] (.ret none)] mem0 0x3E8 []
+
+/-- ... puts the result's bits in the low 32 bits of its register, and
+leaves the others' registers alone. -/
+theorem extRet_sse_kept :
+    L.step pendSseK (some (.extRet (some (.sse 32 0x80000000)) []))
+      (.run { act0 (regs2 0 0) with regs := regsK, heap := Bridge.Flat.heapAfter [] [] } [] (.ret none) [] mem0) ∧
+    low .b32 (regsK (r 1)) = 0x80000000 ∧ regsK (r 0) = 0 :=
+  ⟨Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ ⟨_, rfl, fun x h => by cases h; rfl⟩, rfl, rfl⟩
+
+/-- ... while an INTEGER result of the same width is no response at all,
+even with operations that break the contract (`resultFits`). -/
+theorem extRet_sse_shape (s : State) :
+    ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [])) s ∧
+      ¬ L.step pendSse (some (.extRet (some (.mk 64 7)) [.write 0x3F8 0])) s := by
   constructor <;> intro h <;> cases h with
   | extRet hf _ _ => cases hf
   | envBad hw =>
@@ -500,7 +540,7 @@ def deepAct : Act :=
   { unit := 0, fn := deepF, base := 0x400, frame := deepFr, outSP := 0x400, regs := fun _ => 0, heap := [] }
 
 theorem callInt_fault :
-    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0⟩] none] (.ret none) [] mem0) none .fault :=
+    L.step (.run deepAct [.call { name := "inc" } [⟨.b32, true, r 0, false⟩] none] (.ret none) [] mem0) none .fault :=
   Step.callFault (u := 0) (fn := incF) (fr := fr) rfl rfl (by decide) (by decide)
 
 /-- A function with a loop whose back edge swaps its two parameters. -/
@@ -530,12 +570,33 @@ or discarded; through `long (*)(long)` it does not, so `callIndWrong`
 applies (C17 6.5.2.2p9 with 6.2.7p2). A function the units do not
 declare is not constrained. -/
 theorem declFits_cases :
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b32, none)) = true ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] none = false ∧
-    declFits [UH] "h" [⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UH] "h" [⟨.b32, true, r 0⟩] (some (.b64, r 1)) = false ∧
-    declFits [UH] "g" [⟨.b64, true, r 0⟩] none = true := by
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, none)) = true ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] none = false ∧
+    declFits [UH] "h" [⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UH] "g" [⟨.b64, true, r 0, false⟩] none = true := by
+  decide
+
+/-- A unit declaring `double hd(double)`. -/
+def UHD : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, ⟨[.flt .f64], some (.flt .f64)⟩, false⟩],
+    funcs := [] }
+
+/-- Classes are compared as well as widths: against `double hd(double)`
+an SSE argument and result fit, taken or discarded; a 64-bit INTEGER
+argument, or a 64-bit INTEGER result, taken or discarded, does not; and
+against `int h(int)` a 32-bit SSE argument or result does not. -/
+theorem declFits_classes :
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, none)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, none)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, true, none)) = false := by
   decide
 
 /-- A unit declaring `int h(int, ...)` (issue #687). -/
@@ -548,13 +609,28 @@ width; a call missing the fixed argument, with a wrong fixed width or a
 wrong result width does not; and every unit's declaration is checked
 (`UH`, the non-variadic `int h(int)`, refuses the two-argument call). -/
 theorem declFits_variadic :
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV] "h" [] (some (.b32, r 1)) = false ∧
-    declFits [UHV] "h" [⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b64, r 1)) = false ∧
-    declFits [UHV, UHV] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV, UH] "h" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩] (some (.b32, r 1)) = false := by
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV] "h" [] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b64, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
+    declFits [UHV, UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV, UH] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false := by
+  decide
+
+/-- A unit declaring `int hf(float, ...)`. -/
+def UHF : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, ⟨[.flt .f32], some .cint⟩, true⟩],
+    funcs := [] }
+
+/-- Against a variadic declaration the fixed arguments' classes are
+compared too: `hf(x, d)` with a `float` `x` and a trailing `double` fits;
+the same call with `x` an INTEGER of its width does not; the trailing
+argument's class is not constrained. -/
+theorem declFits_variadic_classes :
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, false⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, false⟩] (some (.b32, false, r 1)) = true := by
   decide
 
 /-- A unit declaring `int h2(int, long, ...)`: both fixed widths are
@@ -564,9 +640,9 @@ def UHV2 : Unit :=
     funcs := [] }
 
 theorem declFits_variadic_two :
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b64, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = true ∧
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩, ⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false ∧
-    declFits [UHV2] "h2" [⟨.b32, true, r 0⟩] (some (.b32, r 1)) = false := by
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩, ⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHV2] "h2" [⟨.b32, true, r 0, false⟩] (some (.b32, false, r 1)) = false := by
   decide
 
 /-! ### `trap` (milestone 4, `__builtin_trap()`) -/

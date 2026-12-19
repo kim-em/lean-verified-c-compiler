@@ -184,7 +184,7 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   trap := fun s ctl h a stk m => simAt_match hP H s ctl h a _ _ stk m
-  extRet := emitSim_extRet hP.valid H.slots H.envAgree H.waitFrames
+  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames
   envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames
   envEnd := emitSim_envEnd H.envAgree H.waitFrames
   callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
@@ -342,7 +342,10 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entryBlock := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      params6 := hPL }
+      params6 := hPL
+      pfltLen := fun u un fn hu hf => by
+        have := congrArg List.length (hOk.func hu hf).sig
+        simpa [Mx.Func.pflt] using this.symm }
   guardBig := hGB
   shape := hSh
 
