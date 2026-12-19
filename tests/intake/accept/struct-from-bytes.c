@@ -9,7 +9,9 @@
      type, also through const unsigned char *;
    - the same for a union object, read through its int member;
    - a static initialiser converting through char * (an address
-     constant, C17 6.6p9).
+     constant, C17 6.6p9);
+   - a null pointer converted through char * to a structure pointer,
+     still a null pointer (C17 6.3.2.3p3, p4).
    The addresses are the objects', so suitably aligned; the semantics
    checks the destination's alignment at the value (docs/C-SEMANTICS.md,
    c17-129). */
@@ -29,6 +31,7 @@ int f(struct S *sp) { struct S *q = (struct S *)(char *)sp; return q->x + (q == 
 int g(void) { struct hdr *h = (struct hdr *)bytes; return h->len; }
 int k(const unsigned char *b) { const struct hdr *h = (const struct hdr *)b; return h->kind; }
 int u(unsigned char *b) { union U *q = (union U *)b; return q->i; }
+int n(void) { struct S *q = (struct S *)(char *)(void *)0; return q == 0; }
 
 int main(void) {
   bytes = (unsigned char *)&hd;
@@ -37,6 +40,7 @@ int main(void) {
   putchar('0' + k(bytes));
   putchar('0' + u((unsigned char *)&uu));
   putchar('0' + sp0->x);
+  putchar('0' + n());
   putchar('\n');
   return 0;
 }

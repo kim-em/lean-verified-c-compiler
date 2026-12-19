@@ -276,6 +276,13 @@ check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* 
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
+# A located bounds.size diagnostic is an implementation-limit failure for
+# the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
+# rule (unclassified) says; bounds.params, a refusal, is not one.
+check("collect: a located bounds.size is a failure line, bounds.params a refusal",
+      collect.BUG.search("a.c:3:5: error: the object 'x' is too large [bounds.size]")
+      and collect.BUG.coded("a.c:3:5: error: the object 'x' is too large [bounds.size]")
+      and not collect.BUG.search("a.c:3:5: error: the function 'f' has 40 parameters [bounds.params]"))
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
 # const and restrict are in the intake (#222): a refused type that quotes
@@ -423,8 +430,8 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
-# refusal naming its own cause (alignment, provenance, a volatile
-# string destination) takes no other unblocker.
+# refusal naming its own cause (provenance, a volatile string
+# destination) takes no other unblocker.
 check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
       ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
       == ["aggregates"]

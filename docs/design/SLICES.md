@@ -1199,7 +1199,9 @@ number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
 shipped C intake, floats off, is always 0.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
-  INTEGER or more than eight SSE arguments (`slice.call`, counted per
+  INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
+  argument but a floating scalar as INTEGER, one of a type outside the
+  slice, such as a structure, included; `slice.call`, counted per
   class since floats S2b2b: six INTEGER ones go in registers and the
   rest on the stack, in the 128-byte outgoing argument area, which is
   the target's argument window, ABI-MATCH.md 4, so at most 16 there;
