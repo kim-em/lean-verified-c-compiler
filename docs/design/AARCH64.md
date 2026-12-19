@@ -260,7 +260,7 @@ terms:
 | The trace relation through the ABI | `Sem/Match.lean`, `Sem/MatchSim.lean` | neutral in shape (`EvMatch` is a parameter); its instance is x86-64's |
 | Layout-sensitive intake predicates | `Frontend/Slice.lean`, `Typed.lean`, `Bounds.lean` | fixed: sizes, alignments and subobjects at `x86_64_linux`, and `Slice.targetName` names it (docs/TRUST.md, *Target genericity*). `Names.lean` (symbol spelling) and `Scoped.lean` (lexical binding) do not depend on the target |
 | Compile errors | `Compile/Error.lean` | neutral in content: `Opts` uses `VerifiedAsm.CodeModel` and `C.Profile`; `CompileError.rejected` carries an `Array Frontend.Slice.Rejection`, the reasons the source checks gathered (one unit can give several), and `internal` carries strings |
-| The lifting of Kraken's effect trees | `Target/X64/Lift.lean` | neutral in content: `Out`, `OutA`, `Fault` and `Perms` are generic over Kraken's machine data, and `Fault` already has AArch64's `breakpoint` and `pacFail`. It sits in `Target/X64/` and imports `Kraken.X64` through `Target/X64/Kraken.lean` |
+| The lifting of Kraken's effect trees | `Target/Lift.lean` (`Target/X64/Lift.lean` before R2) | neutral: `Out`, `OutA`, `Fault` and `Perms` are generic over Kraken's machine data, and `Fault` already has AArch64's `breakpoint` and `pacFail`. Since R2 it sits in `Target/` and imports only the target-neutral `Kraken.OmniSemantics` through `Target/Kraken.lean`; before R2 it sat in `Target/X64/` and imported `Kraken.X64` through `Target/X64/Kraken.lean` |
 | The machine, loader assumption, link model, events, ABI relation, open semantics, object interface | `Target/X64/{Machine,Link,Event,Abi,Open,Obj}.lean` | x86-64 |
 | The main statements | `Correctness.lean` | fixed: `RefinesAt T` and `SafeAt T` take the C-level target, but their machine side names the x86-64 instance (`Open.lts`, `Link.Linked`, and `Object`, whose `asm` is a `VerifiedAsm.Program X86Asm.x86_64`); `NoStuckStatement` and the totality statements are x86-64 Linux's only |
 
@@ -1803,7 +1803,7 @@ goldens stay unchanged, apart from moved modules.
   to `VerifiedCCSpec/Target/Lift.lean`, with names unchanged. It imports
   only the target-neutral Kraken modules it uses (effect trees, machine
   states, `Mem`), not `Kraken.X64`. TRUSTED by location, with no change
-  in content.
+  in content (PR #823).
 - **R3. The C-level target flows from the back end.** `Backend` gains
   `cTarget : LeanCFrontend.Target`, with `Backend.x64.cTarget =
   Target.x86_64_linux`. `lower`, `sourceRejections`, `sourceCheck` and
