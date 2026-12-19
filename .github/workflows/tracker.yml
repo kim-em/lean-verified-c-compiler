@@ -235,7 +235,12 @@ jobs:
       - name: Install gcc 11 and clang
         run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends gcc-11 clang
 
+      # The token takes the files pinned on raw.githubusercontent.com
+      # through the API (bench/fetch.sh): raw's unauthenticated rate limit
+      # (HTTP 429) failed this step.
       - name: Fetch the programs (tests/MANIFEST, checksums verified)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih nauty quake glibc-libm linux-lib lean4-compile-bench b-con-crypto wjcryptlib siphash blake2 monocypher tiny-aes tiny-regex heatshrink jsmn branchless-utf8 sha-2
 
       - name: Collect
