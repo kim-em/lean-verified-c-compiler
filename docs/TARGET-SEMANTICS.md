@@ -987,9 +987,11 @@ one C event (`AbiMatch`):
   `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
-  in a stack slot above the return address, which must lie in the
-  geometric stack window below `top` (`ArgsInAt`, which does not consult
-  the live recorded allocations; an argument in a stack slot the
+  in a stack slot above the return address, whose value bytes are
+  readable when they are mapped and lie in the geometric stack window
+  below `top` (`ArgsInAt`, which does not consult the live recorded
+  allocations; an argument that is not readable is `AbiVal.unread`, not
+  a refused event; an argument in a stack slot the
   environment could not pass is `AbiVal.unread`; registers are always
   readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
@@ -1171,7 +1173,9 @@ listed operations in order, then unlisted changes again:
   library allocates is storage the program may write, C17 7.22.3p1, so
   `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
   and records `[a, a + n)`; `free a` ends the first recorded
-  allocation at `a`, removing that record; the later unlisted changes
+  allocation at `a` if there is one, removing that record (with none it
+  changes nothing here; the source counts such a `free` as the
+  environment's violation, `C.EnvBadOps.freeBad`); the later unlisted changes
   classify each of its bytes by the resulting heap, the image and the
   current bound: `Private` (which may change and be unmapped),
   `FreeStack` (which may change but stays mapped or unmapped as it was),

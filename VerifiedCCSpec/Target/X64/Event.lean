@@ -153,9 +153,11 @@ inductive X64Event where
   /-- The environment transferred control to `pc` in our code, with
   machine data `d` (its operations `ops` done). `lo` is the bottom of
   the stack (`X64.Image.stackLo`), and `top` the geometric bound
-  `Open.bound` that the incoming return slot and stack arguments lie
-  below: the end of a pending call out's return slot, or the stack's
-  top. What the environment may change unlisted is another bound's
+  `Open.bound`: the end of a pending call out's return slot, or the
+  stack's top. `Open.Step.callIn` requires the incoming return slot
+  below it; `Abi.ArgsInAt` uses it, with the mapping, to decide which
+  stack arguments' value bytes are readable (an argument past it is
+  `AbiVal.unread`, not a refused event). What the environment may change unlisted is another bound's
   (`Open.envBound`, which adds a pending call out's argument window, and
   `Open.FreeStack`). -/
   | callIn (pc : Nat) (d : MachineData) (lo top : Nat) (ops : List EnvOp)

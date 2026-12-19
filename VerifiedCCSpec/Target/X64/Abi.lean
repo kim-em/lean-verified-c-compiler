@@ -25,10 +25,10 @@ it (`Sem.RefinesBy`, `Sem/Match.lean`):
   (`rsp + 8` a multiple of 16 at the callee's entry) and the direction
   flag is clear (§3.2.1, §3.2.2), with the layout witness `sp` the end
   of the argument window (`outWitness`);
-* a call into our code is `callIn fa vs ops top` at the address `fa`, with
+* a call into our code is `callIn fa vs ops lo top` at the address `fa`, with
   the arguments where the psABI puts them (an argument in a stack slot
   the environment could not pass is `AbiVal.unread`), the same
-  operations and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
+  operations, the stack's low end `lo` the machine event's (`Image.stackLo`) and the stack top `top` the caller's `%rsp` (`inWitness`), or, for a definition the C semantics may call in to
   (`C.CallInTarget`) that the domain does not cover,
   `callInUncovered fa ops`;
 * a return is `extRet v ops` or `retOut v mem` with the result in the
@@ -219,7 +219,7 @@ def Readable (d : MachineData) (top : Nat) (i : ArgInfo) : Prop :=
 
 /-- **The arguments `vs` of a call in are where the psABI puts them**,
 with `d` the machine data at the callee's first instruction and `top`
-the end of the free stack: classified as for `ArgsAt` (an argument the
+the end of the geometric stack window (`Open.bound`): classified as for `ArgsAt` (an argument the
 environment did not pass, `AbiVal.unread`, by its class and width, so
 the list has the layout of its own shapes, which `C.CallInShape` makes
 a covered callee's incoming parameter shapes, `abiTy`), each passed argument is in a

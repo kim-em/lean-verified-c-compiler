@@ -1376,7 +1376,8 @@ assumes of the other code in the process:
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
   `unread` argument exactly to a stack slot that is not readable (a
   slot is readable when every value byte, not counting the slot's
-  padding, is mapped and inside the free stack), the
+  padding, is mapped and inside the geometric stack window below
+  `Open.bound`, which does not consult the live recorded allocations), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
   touches a range of `Ctx.volRanges` (the static volatile ranges
@@ -1444,9 +1445,11 @@ assumes of the other code in the process:
   link address, the guarantee for an unshared static volatile object is
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack, a
-  pending call out's argument window (the stack bytes above its return
-  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+- **Memory.** Unlisted, the environment changes only the free stack and a
+  pending call out's argument window outside the live recorded
+  allocations (`Open.FreeStack`, over the heap before the operations for
+  the first `Scribble` and after them for the second; the window is the
+  stack bytes above its return slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
   never past the top of the stack: the callee owns its stack
   arguments, psABI §3.2.3, and the target, which has no signatures,
   gives every call out the same window; a function of ours that may
@@ -1468,7 +1471,8 @@ assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; freeing one removes the first record at its address, and the
+  bytes; freeing one removes the first record at its address, if there
+  is one, and the
   later unlisted changes classify each of its bytes by the resulting heap,
   the image and the current bound: private (`Open.Private`), free stack
   (`Open.FreeStack`), or neither and so kept (a stack byte above the

@@ -8013,8 +8013,10 @@ environment has control (`State.wait`), it may:
   stack (`extRet v ops`);
 * call any function shared with it (`callIn fa args ops lo top`), by its
   address `fa`, with the stack's low end `lo` and the stack top `top`
-  (the caller's `%rsp`), layout witnesses of the environment's choice that no contract sees,
-  `Event.erase`; docs/TRUST.md, *The layout witness*), as the ABI does: an exported function (external
+  (the caller's `%rsp`). These are layout witnesses of the
+  environment's choice that no contract sees (`Event.erase`;
+  docs/TRUST.md, *The layout witness*). The function called is, as the
+  ABI does: an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call or an `asm` block, from a block only
   if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is

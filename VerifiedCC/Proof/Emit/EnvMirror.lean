@@ -292,7 +292,8 @@ source's over its share of the stack `O` (`Mx.EnvResp`), when outside the
 reserved bytes `Ft` is included in `O.free` (`hF`) and a byte of `O.free`
 outside `Ft` is not private to the target's environment (`hFP`), each
 for every heap (the two `Scribble`s see the heaps before and after the
-operations); the target keeps a reserved byte that lies outside `Ft`
+operations); in the response branch (`Mx.EnvResp`, not the violation
+`Mx.EnvRespBad`), the target keeps a reserved byte that lies outside `Ft`
 for every heap. -/
 theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Heap → Nat → Prop}
     {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat} {M : DataMem}
@@ -331,8 +332,8 @@ theorem envMirror {E : ECtx} (hEA : EnvAgree E) {O : Mx.EnvStack} {Ft : Open.Hea
 below a bound `B` (`Open.EnvMem`; its rules supply `Open.envBound`), the
 source's below the wait state's bound `sp` (`ECtx.O`,
 `Mx.EnvStack.below`), where the stack bytes in `[sp, B)`, a pending call
-out's argument window, are reserved (`hwin`). The target keeps the
-reserved bytes at `B` and above. -/
+out's argument window, are reserved (`hwin`). In the response branch
+(`Mx.EnvResp`), the target keeps the reserved bytes at `B` and above. -/
 theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}
     {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)

@@ -183,8 +183,9 @@ holds the return address and the second is empty.
   against the live recorded allocations), where a callback's return
   slot must lie: our pending frames, if any, lie above it. The event
   carries it so that `ArgsInAt` reads a callback's stack arguments only
-  from the free stack. The stack memory the environment may change
-  (`EnvMem`) ends higher, at `envBound I ctl`, the end of a pending call
+  from the geometric window below it. The stack memory the environment
+  may change (`EnvMem`, outside the live recorded allocations,
+  `Open.FreeStack`) ends higher, at `envBound I ctl`, the end of a pending call
   out's argument window (section 4).
   Only the guards that depend on the callee's signature go, with the entry
   list (`e ∈ I.entries`, `e.sig.fitsRegs`). The signature-independent
@@ -210,7 +211,7 @@ holds the return address and the second is empty.
   arguments it carries (a read that disagrees with memory before any
   violation makes it impossible instead: §4, *Open for PR C*, *Call-ins
   at non-exported entries*), and the emission proof
-  uses the canonical `callIn fa [] ops lo top` (`ArgsInAt []` holds of every
+  uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`ArgsInAt []` holds of every
   machine call). The match is then not unique: another argument list
   whose layout the machine data satisfies matches too. Narrowing it to
   the canonical payload is follow-up #518. The three cases are disjoint:
@@ -528,9 +529,9 @@ Notes:
   `sv.rsp + 8 + argWindow` for every compiled call, whose frame holds the
   window below the top, `envBound_pend`; the bound of `Scribble` in
   `extRet`, `envStep`, and in `callIn`, `exit` and `abort` while a call
-  out is pending). `Open.bound`, the end of the free stack where a call
-  in's return slot may lie and the `bound` its event carries, is
-  unchanged. The window gives the environment more freedom than the
+  out is pending; outside the live recorded allocations, `Open.FreeStack`).
+  `Open.bound`, the geometric limit below which a call in's return slot
+  may lie and the `bound` its event carries, is unchanged. The window gives the environment more freedom than the
   psABI does, which only strengthens the theorem, provided our code keeps
   nothing there across a call. A function that may call out
   (`Frame.callsOut`: an indirect call, or a direct call of an
@@ -699,7 +700,7 @@ Notes:
   entry (the middle of a function), or at a static function's entry
   that the environment has not obtained when the call's eligibility is
   checked (its block unshared in that memory), is the environment's
-  violation, matched by the canonical `callIn fa [] ops lo top` (`CallInTarget`
+  violation, matched by the canonical `callIn fa [] ops stackLo (Abi.inWitness d)` (`CallInTarget`
   fails). `AbiMatch` compares the address and the ordered operation
   lists of the canonical event; eligibility, and whether the
   source has the event, are `C.EnvViolation`'s, which checks the
@@ -733,7 +734,7 @@ Notes:
   by C2 via AbiMatch"). It is excused, but explicit in the violation
   list. The lower languages do the same where no function is, and call
   in at any function of the units. C2 must turn this violation back
-  into a real guarantee. §3's canonical `callIn fa [] ops` does not do
+  into a real guarantee. §3's canonical `callIn fa [] ops stackLo (Abi.inWitness d)` does not do
   that by itself: it is still the environment's violation, which excuses
   the rest of the trace. So C2's design must say how a machine call in at
   a static function's address is matched, for example by the target
@@ -1099,7 +1100,7 @@ This section's items are filed as #489, a decision-72 constraint on PR F.
 - **Restriction: inbound `va_list`s (Q4 a).** A call in to a callable
   definition (`CallInTarget` holds) with a `va_list` parameter is
   `callInUncovered`. If `CallInTarget` fails, it is §3's canonical
-  `callIn fa [] ops lo top` instead, so the three cases stay disjoint (Codex's
+  `callIn fa [] ops stackLo (Abi.inWitness d)` instead, so the three cases stay disjoint (Codex's
   twentieth review of PR #230). The restriction also covers *indirect*
   handoffs, which no signature reveals. The environment can pass `&ap` as
   a `void *` to a covered callback that casts it back. So `va_arg`,

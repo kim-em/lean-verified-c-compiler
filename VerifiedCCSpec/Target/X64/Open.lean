@@ -49,12 +49,13 @@ the volatile accesses (`Abi.AccsMatch`).
 * **Calls in** (`callIn`), *by address*: the environment transfers to any
   address of our code, after its operations, pushing a return address
   `ra` of its choice that `ForeignRet` admits, with the stack pointer
-  aligned within the stack below the free stack's end (`[stackLo,
-  bound)`, the geometric interval; it is not checked against
-  `FreeStack`) and the direction flag clear. The event
+  aligned within the stack below the geometric limit (`[stackLo,
+  bound)`; it is not checked against `FreeStack`) and the direction flag
+  clear. The event
   carries the address, the machine data, the bottom of the stack
   (`stackLo`, which `Abi.AbiMatch` gives the C event's layout witness)
-  and the end of the free stack (`bound`). Which addresses are functions the environment may call, and
+  and the geometric limit `bound` (the end of a pending call out's
+  return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); a call in elsewhere is the environment's violation
   there (`C.EnvViolation`) when the operations it bundles are permitted
@@ -410,17 +411,19 @@ inductive Ops (I : Image) : DataMem → Heap → List EnvOp → DataMem → Heap
 
 /-- Memory after the environment had control, changing the stack below
 `bound` (the steps pass `envBound`: the free stack and a pending call
-out's argument window): its unlisted changes (`Scribble`), its listed operations in order
-(`Ops`), and its unlisted changes again, private to it as the operations
-left its allocations. -/
+out's argument window) outside the live recorded allocations
+(`FreeStack`): its unlisted changes (`Scribble`, over the heap `h`
+before the operations), its listed operations in order (`Ops`), and its
+unlisted changes again (over the heap `h'` the operations left). -/
 def EnvMem (I : Image) (bound : Nat) (m : DataMem) (h : Heap) (ops : List EnvOp) (m' : DataMem) (h' : Heap) :
     Prop :=
   ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'
 
 
-/-- The bound of the free stack while the environment has control: the
-end of the pending call's return slot, or the top of the stack (as
-`X64.bound`). -/
+/-- The geometric limit of a call in's return slot while the environment
+has control: the end of the pending call's return slot, or the top of
+the stack (as `X64.bound`). Unlisted changes use `envBound` and
+`FreeStack`. -/
 def bound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
@@ -438,8 +441,8 @@ call out (docs/design/ABI-MATCH.md §4). -/
 def argWindow : Nat := 128
 
 /-- The end of the stack bytes the environment may change, unlisted,
-while it has control (`Scribble`'s stack interval; private bytes are
-apart): the pending call out's return slot and its
+while it has control (`Scribble`'s stack interval, outside the live
+recorded allocations, `FreeStack`; private bytes are apart): the pending call out's return slot and its
 argument window (`argWindow`), but never beyond the top of the stack (a
 call whose return slot ends near the top, such as the exit processing
 after `main` returns, `exitCtl`, has a shorter window: the bytes at and
