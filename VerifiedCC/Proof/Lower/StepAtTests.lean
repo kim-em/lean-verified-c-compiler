@@ -43,11 +43,11 @@ open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Pro
 example : sourceCheckAt true = sourceCheck := sourceCheckAt_true
 example : lowerAt true = lower := lowerAt_true
 
-/-- Whether a source lowers at the flag (`lowerAt`), and without it
-(`lower`). -/
+/-- Whether a source lowers at the flag (`lowerAt true`, which is `lower`),
+and without it (`lowerAt false`). -/
 def lowersAt (src : String) : Option (Bool × Bool) :=
   match parse src with
-  | .ok p => some ((lowerAt true p).isOk, (lower p).isOk)
+  | .ok p => some ((lower p).isOk, (lowerAt false p).isOk)
   | .error _ => none
 
 /- `double f(void) { return 1.0; }` lowers at the flag, and the intake
@@ -121,9 +121,8 @@ def manySrc : String :=
 #guard rejectsAt manySrc = some #["bounds.params"]
 
 /- The accepted side of the bounds, per class: 22 `int` and eight
-`double` parameters (30 in all) lower at the flag, and at the shipped
-setting (`lower`) are refused only for their type (`slice.type`), not by
-the count. -/
+`double` parameters (30 in all) lower at the flag (`lower`), and without
+it are refused only for their type (`slice.type`), not by the count. -/
 def many22Src : String :=
   "int f(" ++ ", ".intercalate ((List.range 22).map (fun i => s!"int a{i}") ++
     (List.range 8).map fun i => s!"double d{i}") ++ ") { return 0; }"

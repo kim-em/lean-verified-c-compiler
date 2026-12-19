@@ -76,10 +76,12 @@ example {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBod
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry dblUnit_typedAt hd hu hf hb []
 
-/-- The same unit has no `Typed` (`Typed.check` is `checkAt false`). -/
-example : ¬ Typed dblUnit := fun h => by
-  have := congrArg Prod.fst typed_check_pin
-  simp only at this; rw [show Typed.check dblUnit = true from h] at this; cases this
+/-- The same unit is `Typed` (`Typed.check` is `checkAt true`), and not
+typed off the floats slice. -/
+example : Typed dblUnit ∧ ¬ TypedAt false dblUnit := by
+  have h := typed_check_pin
+  simp only [Prod.mk.injEq] at h
+  exact ⟨h.2, fun h' => by unfold TypedAt at h'; rw [h.1] at h'; cases h'⟩
 
 /-! ### A redex step of a state typed only at `true` -/
 
