@@ -2594,22 +2594,27 @@ theorem fnptr_sig :
 `maxCallArgs` parameters: one with more is `slice.call`. -/
 theorem fnptr_callee_checked :
     (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
+        (Array.replicate 22 i0)).rejections,
       idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
-        (Array.replicate 23 i0)).rejections) = ([], ["slice.call"]) := by
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
 /-- Which bound binds a call through a function pointer: `Bounds`, at
-six parameters (`Bounds.maxParams`, every call's function type), refuses
-a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
+six parameters (`Bounds.maxParams`: `Bounds.checkNode` checks every
+call node's function type), refuses a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
 #743) admits; the slice's bound (`slice.call`) is reached only past 22,
 where `Bounds` refuses too. So `Bounds` binds every program, and the
 slice's bound moves none. -/
 theorem fnptr_call_bounds :
     (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
         (Array.replicate 7 i0)).rejections,
-      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 7 intQ))),
-      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 6 intQ))),
-      idsOf (VerifiedCC.Frontend.Bounds.tooMany (at_ "t.c") "a call" (fnTy (List.replicate 23 intQ)))) =
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 6 intQ))) (Array.replicate 6 i0) (fnTy (List.replicate 6 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
     ([], ["bounds.params"], [], ["bounds.params"]) := by
   decide +kernel
 -- fn-ptr F3b-i: `&f` (also in a static initialiser, and of a member),
@@ -2639,3 +2644,31 @@ theorem fnptr_member_ok :
     (fnPtrMemberOk (fnPtrQ (fnTy [intQ])), fnPtrMemberOk (fnPtrQ (.mk intQ [intQ] true true)), fnPtrMemberOk intQ) =
       (true, false, true) := by
   decide +kernel
+
+/-- Whether some message of `check` contains `pat`, or `none` if
+elaboration failed. -/
+private def anyMsg? (src pat : String) : Option Bool :=
+  (elab? src).map fun p => (check p).toList.any fun r => (r.message.splitOn pat).length > 1
+
+-- The function-pointer member messages name a function type outside the
+-- slice only when there is one (`CType.fnTyOut`): a volatile pointer to a
+-- function of the slice is refused for its volatile qualifier alone; a
+-- structure with a const member and a member of a function type outside
+-- the slice names both blockers (`Slice.compWhy`).
+#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some false
+#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
+  "a second blocker" == some false
+#guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some false
+#guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some true
+#guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"
+  "a pointer to a function type outside the slice, a second blocker" == some true
+#guard anyMsg? "struct T; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some true
+-- A conversion between two function pointer types one of which is outside
+-- the slice is defined by C17 (6.3.2.3p8): its message says so, not "no
+-- C17 conversion".
+#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }"
+  "between two pointers to function types, one of them a function type outside the slice" == some true
+#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false

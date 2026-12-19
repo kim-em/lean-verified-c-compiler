@@ -1,8 +1,9 @@
 /* In the slice since fn-ptr F3b-i (original work, Apache-2.0): pointers
    to functions as parameters and results (C17 6.7.6.3), also nested in a
-   function type (`sel`, `hof`), as structure members, static and local,
-   and arrays of them (6.7.2.1), `&f` and `&*fp` (6.5.3.2p3, the same
-   pointer as the decay's, 6.5.9p6), and conversions between two pointer
+   function type (`sel`, called through a pointer too, and `hof`), as
+   structure and union members, static and local, and arrays of them
+   (6.7.2.1), `&f` and `&*fp` (6.5.3.2p3, the same pointer as the decay's,
+   6.5.9p6; `&*z` of a null `z` is `z`), and conversions between two pointer
    to function types and back (6.3.2.3p8: the result compares equal to
    the original pointer, and a call through it at the function's own type
    is defined). */
@@ -24,6 +25,8 @@ static int hof(int (*g)(int (*)(int), int), int x) { return g(dbl, x); }
 struct ops { int (*f)(int); unop g; int (*tab[2])(int); int n; };
 static struct ops o = { inc, &dbl, { neg, inc }, 3 };
 struct ops2 { struct ops in; unop h; };
+union cb { unop f; long n; };
+static int (*(*selp)(int, int (*)(int), int (*)(int)))(int) = sel;
 
 static void put(int v) {
   char b[12];
@@ -40,6 +43,8 @@ int main(void) {
   unop p;
   int (*q)(int);
   long (*lq)(long);
+  unop z = 0;
+  union cb u = { dbl };
   put(apply(inc, 1) + apply(&dbl, 3));
   put(pick(1)(5) + pick(0)(5) + pick2(1)(2) + pick2(0)(2));
   put(twice(inc, 0) + twice(&*dbl, 1));
@@ -57,5 +62,9 @@ int main(void) {
   put(q(1));
   put((&inc == inc) + (o.g == dbl) + (p != (unop)linc) + (&*q == inc));
   put(apply(pick(0), 100));
+  put(selp(1, inc, dbl)(7) + selp(0, inc, dbl)(7) + (&*z == 0) + (&*z == z));
+  put(u.f(4));
+  u.f = &neg;
+  put(u.f(4) + apply(u.f, 1));
   return 0;
 }

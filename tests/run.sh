@@ -759,18 +759,61 @@ for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
     pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-shref "the address of an external function in a -shared compile" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-init.c"
+# The standalone assembly path applies the same refusal (CUnit.compileC).
+rm -f "$shd/fa.s"
+if ! "$cc" --emit-c-unit="$shd/fa-init.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+   && has -F -- "$shd/fa-init.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --emit-c-unit -fPIC refuses the address of an external function"
+else fail "shared: --emit-c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
+for n in init assign static cross amp ret arg; do
+  shref "the address of an external function in a -shared compile: fa-$n.c" "[driver.fn-addr-pic]" -fpic -shared "$shd/fa-$n.c"
+done
 for n in call local local-amp; do
   rm -f "$shd/fa.o"
   if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
     pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address, by decay and by '&')"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
-# The default PIE build takes an external function's address (#187).
-rm -f "$shd/fa-pie"
-if scc "$shd/fa-init.c" -o "$shd/fa-pie" 2>"$shd/err" && "$shd/fa-pie"; then
-  pass "shared: a default-PIE build takes the address of an external function, linked and run"
-else fail "shared: default-PIE fa-init.c: $(head -3 "$shd/err")"; fi
+# A PIE build takes an external function's address (#187): explicitly
+# (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
+# fake gcc of the code-model tests above); each link is a checked PIE.
+for t in explicit:-fPIE:-pie default:: ; do
+  n=${t%%:*}; r=${t#*:}; c1=${r%%:*}; c2=${r#*:}; rm -f "$shd/fa-pie" "$shd/time.jsonl"
+  if fp -pie scc $c1 $c2 -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-pie" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+     && LC_ALL=C readelf -h "$shd/fa-pie" 2>&1 | grep -q "Type: *DYN" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null \
+     && "$shd/fa-pie"; then
+    pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
+  else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
+done
+# The address of a shared library's function (CODE-MODELS section 2): in
+# a function body, ld refuses its PC-relative reference in a PIE, and a
+# -no-pie link takes it through a canonical PLT entry, checked; as an
+# address word in our data, the check refuses the link, PIE or not:
+# with no direct call, the model's link has no definition of it, and
+# with one, the loader writes our word.
+printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
+rm -f "$shd/fa-dso"
+if ! scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+   && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
+  pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
+else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ "$("$shd/fa-dso")" = X ]; then
+  pass "shared: a -no-pie build takes a shared library's function's address in a body, checked, linked and run"
+else fail "shared: -no-pie fa-dso.c: $(head -3 "$shd/err")"; fi
+for t in "data:declared foreign function putchar is not a function defined outside our units" \
+         "mixed:the dynamic loader writes"; do
+  n=${t%%:*}; want=${t#*:}
+  for m in "-fPIE -pie" "-fno-pie -no-pie"; do
+    rm -f "$shd/fa-dso"
+    if ! scc $m "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+       && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err"; then
+      pass "shared: the check refuses a shared library's function's address in our data ($m): fa-dso-$n.c"
+    else fail "shared: $m fa-dso-$n.c: $(head -3 "$shd/err")"; fi
+  done
+done
 # And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
 rm -f "$shd/fa-apply-pie"
 if scc "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" && "$shd/fa-apply-pie"; then

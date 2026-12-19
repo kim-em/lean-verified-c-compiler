@@ -182,7 +182,7 @@ theorem global_pos {cs : Array Composite} {g : GlobalVar} (h1 : (checkGlobal g).
     cases hco : QualType.compObject? g.type with
     | none =>
       rw [hco] at hobj
-      cases hf : Slice.CType.fnPtrHeld g.type.ty <;> simp [hf, reject_ne] at hobj
+      cases hf : Slice.CType.fnTyOut g.type.ty <;> simp [hf, reject_ne] at hobj
     | some cn =>
       obtain ⟨c, n⟩ := cn
       unfold compGlobal at h2

@@ -632,6 +632,14 @@ def run(d):
       and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    # And +fnptr: `int (*p)() = g;` passes the allowance, and the intake
+    # refuses the unprototyped pointer type (slice.type).
+    t("reducer: a +fnptr case under the lexical check is unreducible, and under the real check reducible",
+      difftest.membership(wfile("fnunproto.c", "static int g(int a, int b) { return a + b; }\n"
+                                "int main(void) { int (*p)() = g; return p(1, 2) - 3; }\n"), cfgf)[0] == "in"
+      and cfgf.lexical_unreducible() is not None
+      and difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
+                          slice_argv=["lean-cc"]).lexical_unreducible() is None)
     def reduce_status(case):
         e = io.StringIO()
         with contextlib.redirect_stderr(e):

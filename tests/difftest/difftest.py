@@ -149,8 +149,11 @@ class Config:
         a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
-        `sizeof LIT` call in an array bound, a declaration jumped over)."""
-        for f in ("voidptr", "strinit"):
+        `sizeof LIT` call in an array bound, a declaration jumped over).
+        So is a +fnptr case: the fnptr allowance admits an unprototyped
+        pointer type, `int (*p)() = g;`, which C17 allows (6.7.6.3p15)
+        and the intake refuses (`Slice.Ty.fn` is prototyped)."""
+        for f in ("voidptr", "strinit", "fnptr"):
             if self.slice_argv is None and f in self.features:
                 return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
         return None

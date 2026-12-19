@@ -1252,8 +1252,9 @@ slice types (`Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), none of them holding a pointer to
 a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's),
-with at most `Slice.maxCallArgs` parameters for a call through one.
-Admitted:
+A call through one passes at most `Slice.maxCallArgs` (22) arguments,
+and `Bounds` caps every call's type at six parameters
+(`Bounds.maxParams`), which binds. Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1277,8 +1278,10 @@ Admitted:
   conversion between two function pointer types (6.3.2.3p8,
   `Slice.ptrToPtrConv`; a call through the result at a type incompatible
   with the function's is undefined, 6.5.2.2p9, as `C.CallStep` has it);
-  and `&f` and `&*fp`, at a pointer to the designator's own type (6.5.3.2p3,
-  the value its decay has; `Slice.checkNode`, `Typed.node'`).
+  and `&f` and `&*fp`, the value the designator's decay has (6.5.3.2p3):
+  `Slice.checkNode` and `Typed.node'` check its slice type (`Slice.Ty`,
+  which forgets the qualifiers of pointees) against the decay's, and the
+  frontend's typing (`WellTyped`) its C type.
 
 Refused: a function type with a pointer to a structure or union among
 its parameters or result, at any depth, and a member holding a pointer
@@ -1288,10 +1291,15 @@ converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
 For good, a conversion between a function pointer and an object pointer
 or `void *` (`slice.conv`: no C17 conversion, 6.3.2.3p8), and so a
 `__builtin_memcpy` operand converted from one (`Slice.checkMemcpyPtr`).
-A comparison of a function pointer with `(void *)0`, and `(F)(void *)0`,
-wait for the frontend (it types them as a conversion between pointers,
-`pointerToPointer`, not as a null pointer constant, lean-c-frontend#327;
-`slice.conv`). Refused for good or until
+The null pointer constant `(void *)0` compared with a function pointer,
+in either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
+`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) waits
+for the frontend, which converts it by `pointerToPointer` between `void
+*` and the function pointer type rather than as a null pointer constant
+(`nullToPointer`; lean-c-frontend#327, `slice.conv`;
+tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
+fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
+admitted. Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
@@ -1304,13 +1312,15 @@ docs/COMPLETENESS.md, CODE-MODELS.md §10).
 `qIsFnPtr` are the function-pointer predicates. The semantics is
 unchanged: a call through a pointer finds the function's block
 (`CallStep`), and one through a pointer the environment supplies to a
-function the units neither declare nor were given has no block and is
+function the units neither refer to nor were given has no block and is
 undefined, `c17-151` in docs/C-SEMANTICS.md (not yet kept out,
-`SemTestsFnPtr.anon_call_ub`).
+`SemTestsFnPtr.anon_call_wrong`). A function pointer rebuilt from a
+partly overwritten representation whose function was never exposed has
+empty provenance too, `c17-152` (not yet kept out, fn-ptr F5, #754).
 
 Tests: `tests/intake/accept/funptr.c` (an rpn-like table, globals, `==`,
 `!=`, `?:`, a local array, `(*fp)(6)`), `indirectcall.c`, `fnptr-sig.c`
-(F3b-i: parameters, results, members, variadic arguments, conversions,
+(F3b-i: parameters, results, structure and union members, conversions,
 `&f`, `&*fp`), `fnptr-env.c` (a callback passed to and from the
 environment, also as a variadic argument), `tests/intake/accept-libc/qsort.c`, the reject fixtures
 `tests/intake/reject/fnptr-*.c`, the IntakeTests theorems

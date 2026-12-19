@@ -276,10 +276,27 @@ refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
 locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
 address of the same function could compare unequal to it (C17 6.5.9p6).
 A direct call `inc(0)` and a `static` function's address are accepted,
-and so is every PIE (the default) or non-PIC compile. It is a driver
+and so is every PIE (the default) or non-PIC compile. `--emit-c-unit`
+and the reconstruction of `--check-image --c-unit` apply the same
+refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
 unit under every code model. The fix is the GOT slice (`pic`), which
 reaches exports through the GOT.
+
+**Failing at the link or the image check: the address of a shared
+library's function** (fn-ptr F3a; docs/design/CODE-MODELS.md §2). The
+compile cannot tell a shared library's function from one another unit
+of the executable defines, so it accepts `int (*p)(int) = putchar;`.
+In a function body, the PC-relative reference cannot be linked into a
+PIE: `ld` refuses it ("relocation R_X86_64_PC32 against symbol ... can
+not be used when making a PIE object"), and lean-cc passes that error
+on; a `-no-pie` link takes it through a canonical PLT entry, checked. As
+an address word in our data (`static int (*p)(int) = putchar;`), the
+image check refuses the link, PIE or not: the model's link has no
+definition of the function when no unit also calls it directly
+(`LinkError.undefinedRef`), and the loader writes our word when one
+does. The fix is the GOT slice (`pic`), which reaches such functions
+through the GOT (tests/run.sh, the `fa-dso` tests).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
@@ -551,19 +568,32 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
-**Newly refused: a function pointer as a `__builtin_memcpy` operand**
-(fn-ptr F3a, #752). Before F3a the slice had no function pointer at
-all; F3a admits them, but not `__builtin_memcpy(b, fp, 8)`, a function
-pointer converted to `void *` or `const void *` as an operand
-(`Slice.checkMemcpyPtr`, `slice.conv`): that conversion is no C17
+**Refused until lean-c-frontend#327: `(void *)0` against a function pointer**
+(fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 == p` (so `p == NULL`
+with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`, the
+message naming lean-c-frontend#327): the frontend converts the null pointer constant,
+or in the second the function pointer, by `pointerToPointer` between
+`void *` and the function pointer type, where C17 6.3.2.3p3 makes it a
+null pointer constant's conversion (`nullToPointer`). `F q = (void *)0;`
+and comparisons with `0` are admitted. Lifted by the frontend's fix and
+its pin bump (tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
+fnptr-null-cast.c).
+
+**Still refused, with an explicit guard: a function pointer as a
+`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a it was
+refused with every other use of a function pointer type (`slice.type`);
+F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
+function pointer converted to `void *` or `const void *` as an operand
+(`Slice.checkMemcpyPtr`, `slice.conv`). That conversion is no C17
 conversion (6.3.2.3p8), so it stays refused, as every conversion
 between a function pointer and an object pointer is (`fnptr-memcpy.c`;
 a copy of a function pointer object's bytes through `unsigned char`
 storage is another matter, docs/C-SEMANTICS.md, `c17-151`). `Typed`
 refuses it too (the operand's conversion needs an object pointer), so
 the intake refuses it first. F3a also refused a function pointer as a
-variadic argument (`printf("%p", f)`, `Slice.checkVaArgs`); fn-ptr F3b-i
-admits that, with function-pointer parameters and results.
+variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
+`Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
+parameters and results.
 
 **Refused while fn-ptr F3b-ii is open: function types mentioning a
 structure or union** (fn-ptr F3b-i). A function-pointer type whose

@@ -573,6 +573,21 @@ check("classify: a structure kept out by a function-pointer member outside the s
       gen.classify("slice.member", "a member of a structure or union with a member holding a pointer to a function type"
                    " outside the slice (a variadic or unprototyped one, or one taking or returning a pointer to a structure"
                    " or union, which is fn-ptr F3b-ii's) is outside the slice", rules) == "fn-ptr")
+check("classify: fn-ptr's refusals (F3b-ii, F5, a second blocker, the frontend's null pointer constant) are fn-ptr",
+      ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
+          "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
+          "the slice until fn-ptr F5") == ["fn-ptr"]
+      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type', "
+              "between a pointer to a function and 'void *' (as the frontend converts a null pointer constant "
+              "'(void *)0' compared with a function pointer or cast to one, until lean-c-frontend#327), is outside the slice") == ["fn-ptr"]
+      and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
+              "slice; it also has a member holding a pointer to a function type outside the slice, a second blocker (a variadic or "
+              "unprototyped one is varargs-calls' and functions', one taking or returning a pointer to a structure or union "
+              "fn-ptr F3b-ii's)")
+      == ["aggregates", "fn-ptr"]
+      and ca_("slice.type", "pointer arithmetic on a pointer to a structure or union with a member holding a pointer "
+              "to a function type outside the slice (a variadic or unprototyped one, or one taking or returning a pointer to a "
+              "structure or union, which is fn-ptr F3b-ii's) is outside the slice") == ["fn-ptr"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
@@ -4430,7 +4445,7 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
-         (os.path.join("Driver", "Main.lean"), "fnAddrPic"): 1}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),

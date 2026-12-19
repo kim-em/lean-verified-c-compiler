@@ -140,7 +140,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
     cases hco : Slice.QualType.compObject? v.type with
     | none =>
       rw [hco] at hobj
-      cases hf : Slice.CType.fnPtrHeld v.type.ty <;> simp [hf, reject_ne] at hobj
+      cases hf : Slice.CType.fnTyOut v.type.ty <;> simp [hf, reject_ne] at hobj
     | some cn =>
       obtain ⟨c, n⟩ := cn
       unfold Slice.checkCompObj at h2

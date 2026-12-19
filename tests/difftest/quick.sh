@@ -651,8 +651,15 @@ sys.exit(0 if a > 0 else 1)' "$d/summary.json")
   then pass "$cut vs gcc -O0, char arrays initialised from string literals (+strinit,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
   else fail "$cut vs gcc -O0 (+strinit,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-fnptr"
-  if dtc run --seeds "$SEEDS" --features +fnptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1
-  then pass "$cut vs gcc -O0, function pointers, parameters included (+fnptr,+loops,+switch): $nseeds seeds, zero disagreements"
+  # Zero disagreements, and some seeds agreeing, as for +strinit.
+  if dtc run --seeds "$SEEDS" --features +fnptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1 \
+     && agr=$(py -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+a = d["counts"].get("agree", 0)
+n = d["inconclusive"]
+print(f"{a} agree, {n} inconclusive")
+sys.exit(0 if a > 0 else 1)' "$d/summary.json")
+  then pass "$cut vs gcc -O0, function pointers, parameters included (+fnptr,+loops,+switch): $nseeds seeds, zero disagreements ($agr)"
   else fail "$cut vs gcc -O0 (+fnptr,+loops,+switch): $(grep -E '^(FAIL|difftest: [0-9])' "$d.log" | head -5) (cases in $d/cases)"; fi
   d="$out/cut-voidptr"
   if dtc run --seeds "$SEEDS" --features +voidptr,+loops,+switch --cc "$cut" --out "$d" --reduce --reduce-max 1 $SL > "$d.log" 2>&1

@@ -146,9 +146,9 @@ whether a frontend warning or an error at a `#line` name that starts
 `lean-cc: `, is not one. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
 frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
-rejected by the same rule, with a `[slice.` diagnostic, and so must the
-self-tests' function-pointer program (`slice` exits 1 for rejections and
-2 for checker errors). Any other failure of the checker (a
+rejected by the same rule, with a `[slice.` diagnostic (`slice` exits 1
+for rejections and 2 for checker errors; the self-tests' function-pointer
+programs are accepted since fn-ptr F3b-i). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
 failure without a diagnostic) is `slice-check-error`, a failure of the
 run: a broken checker can never silently remove programs or corpus files

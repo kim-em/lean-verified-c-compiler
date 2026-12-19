@@ -2,23 +2,30 @@
    to functions across the boundary with a foreign component
    (accept-env/fnptr-env.c, compiled by gcc). A pointer to a function of
    the unit passed as a parameter and as a variadic argument (6.5.2.2p7:
-   no promotion changes it), and the foreign function calling it back; a
-   pointer received back as a result and called; and the address of a
-   foreign function the unit declares, passed out and called through. */
+   no promotion changes it; also past the sixth argument, on the stack),
+   and the foreign function calling it back; a pointer received back as a
+   result and called; the address of a foreign function the unit
+   declares, passed out and called through; and a function of the unit
+   taking a pointer to a function, called back by the foreign side with
+   one (an incoming parameter). */
 int putchar(int c);
 
 int fapply(int (*f)(int), int x);
 int fsumv(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
 int fdec(int x);
+int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
 
 static int inc(int x) { return x + 1; }
 static int sq(int x) { return x * x; }
+static int uapply(int (*f)(int), int x) { return f(x) + 100; }
 
 int main(void) {
   int (*k)(int) = fkeep(sq);
   int r = fapply(inc, 1) + fapply(fdec, 10) + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(&fdec)(3);
   r += fkeep(inc) == inc;
+  r += fsumv(4, inc, 1, sq, 2, inc, 3, sq, 4) - 26;
+  r += fvia(uapply, sq, 3) - 109;
   putchar('0' + r / 10);
   putchar('0' + r % 10);
   putchar('\n');

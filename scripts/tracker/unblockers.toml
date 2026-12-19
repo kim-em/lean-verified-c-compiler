@@ -428,8 +428,36 @@ code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "with a member holding a pointer to a function type outside the slice"
 unblocker = "fn-ptr"
 
-# A call through a pointer to a function with more than six parameters:
-# the parameter bound (Bounds, which also refuses the call's type).
+# A structure or union outside the slice for another reason that also
+# has a member holding a pointer to a function type outside the slice
+# (Slice.compWhy): fn-ptr is a second blocker, after the first match's.
+[[rule]]
+code = ["slice.type", "slice.member"]
+match = "a pointer to a function type outside the slice, a second blocker"
+unblocker = "fn-ptr"
+also = true
+
+# The null pointer constant '(void *)0' compared with a function pointer
+# or cast to one, which the frontend converts by pointerToPointer until
+# lean-c-frontend#327 (its pin bump is fn-ptr's), ahead of void-ptr's
+# rules.
+[[rule]]
+code = "slice.conv"
+match = "until lean-c-frontend#327"
+unblocker = "fn-ptr"
+
+# The conversions between integers and pointers to functions name fn-ptr
+# F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
+# pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "until fn-ptr F5"
+unblocker = "fn-ptr"
+
+# A call through a pointer to a function with more than 22 parameters
+# (Slice.maxCallArgs; the message starts at 23): the parameter bound.
+# Bounds, which caps every call's type at six parameters, refuses it too,
+# and every call from seven on (bounds.params).
 [[rule]]
 code = "slice.call"
 match = "a call through a pointer to a function with"

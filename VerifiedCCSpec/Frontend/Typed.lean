@@ -53,7 +53,7 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`); a call
-  is to a named function;
+  is to a named function or through a pointer to a function (fn-ptr F3a);
 * an expression used for its value has a value (a slice type, not
   `void`), including the operand of a null pointer constant; a `void`
   expression has no value: a `void` `?:` has `void` operands, a `void`
@@ -105,7 +105,9 @@ def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
 /-- `e` has a slice pointer type to an object (to a slice type, or to a
 structure or union), not to a function: pointer arithmetic, relational
-comparisons and conversions are of object pointers only (fn-ptr F3a). -/
+comparisons and the conversions to object pointers and integers are of
+object pointers only (fn-ptr F3a; a conversion between two function
+pointers is `isFnPtrE`'s arm, fn-ptr F3b-i). -/
 def isPtr (e : Expr) : Bool :=
   match tyOf e with
   | some (.ptr (.fn _ _)) => false
@@ -273,7 +275,9 @@ def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
-  -- at most `Slice.maxCallArgs` parameters (all in registers).
+  -- at most `Slice.maxCallArgs` (22) parameters, the slice's bound on a
+  -- call's arguments; `Bounds` caps every call's type at six parameters
+  -- (`Bounds.maxParams`), and binds.
   | fn => (fnPtrTo fty).isSome && QualType.slice? fn.ty == fnPtrTo fty &&
       decide (fty.params.length ≤ Slice.maxCallArgs)
 

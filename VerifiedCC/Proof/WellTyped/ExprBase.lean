@@ -125,7 +125,7 @@ theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
   unfold Slice.checkObjTy at h
   unfold ObjTy
   cases ho : Slice.QualType.object? q <;> cases hc : Slice.QualType.compObject? q <;>
-    cases hf : Slice.CType.fnPtrHeld q.ty <;> simp_all [reject_ne]
+    cases hf : Slice.CType.fnTyOut q.ty <;> simp_all [reject_ne]
 
 /-- A slice type of an integer type is that integer type. -/
 theorem slice_int {q : QualType} {k : IntKind} {P : Program} (h : (Slice.QualType.slice? q).isSome = true)
