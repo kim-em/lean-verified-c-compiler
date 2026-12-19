@@ -3853,8 +3853,10 @@ theorem timing_appends : True := by
 (docs/design/OPT.md, section 2.3, *Reporting*): four compilations
 recorded. Two, the first and the fourth, are of one source under one
 tag, alike in origin and with a pass of one name, so that only the
-compilation ordinal tells them apart; between them a replay of another
-source and tag, whose rows must carry its own, and a compilation with no
+compilation ordinal tells them apart; between them a compilation of the
+same parsed program with a test pass and another tag, labelled a replay
+of another source (`"g.c"`, `true`) for the reporting test (the driver's
+actual replay path is not exercised), whose rows must carry its own, and a compilation with no
 counts, which writes no row but still takes its ordinal (the fourth's
 rows have ordinal 3); with different nonempty counts and a fallback
 among them. The first's counts are attached by hand (`Backend.report`,

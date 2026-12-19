@@ -126,9 +126,11 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
   with boundary steps labelled by a target event type of its own,
   `Abi.X64Event` (calls in and out and returns, each carrying the
-  machine data, every register and the data memory; a call out also
-  carries the stack's top, which bounds its stack arguments, and a call
-  in carries the stack's lower and upper bounds; the environment's operations, `exit`, `abort`; and
+  machine data, every register, the direction flag and the data memory;
+  a call out also carries the stack's top, which bounds its stack
+  arguments, and a call in carries the stack's bottom and the geometric
+  upper bound `Open.bound`, the end of a pending call out's return slot
+  or the stack's top; the environment's operations, `exit`, `abort`; and
   one `mem` event for each instruction that makes data accesses, none
   for one with an empty access list), which the statements relate to
   `C.Event` blocks through the ABI relation (`Abi.EvMatch`, `RefinesBy`)
@@ -773,7 +775,9 @@ recorded units (an archive of lean-cc's units of which it took no
 member), or whose kept units have no code or data. In each such executable link
 the driver notes on standard error that the check was not run, or
 refuses the link under `-fvcc-require-image-check`; a `-shared` link
-refuses each of these cases, and static and lazy links, outright
+refuses each of these cases, and static and lazy links, outright (any
+`-z lazy`, even one a later `-z now` overrides, which an executable's
+link treats as eager, `Driver.sharedRefusal`)
 (docs/DRIVER.md, *Shared objects*) (the note is a temporary deviation from PLAN.md,
 *Testing* item 6, recorded in `docs/TRUST.md`, *The linked-image check
 in the driver*, which lists the cases). The placeholder backend
@@ -986,12 +990,15 @@ the startup's call in at `main` is the silent `Open.CStep.boot`; the
 return of that initial invocation, to an empty pending stack, is the
 event `X64Event.mainExit n`, `Open.CStep.mainRet`, with the status from
 `%eax`, after which the environment has control with exit processing
-pending, while a return from a later call of `main`, a callback, is an
-ordinary `retOut`; on the source side the initial return becomes a call
+pending, while the return of a later environment call in to `main`, a
+callback, is an ordinary `retOut` (a call of `main` from our own code
+returns inside the units); on the source side the initial return becomes a call
 of `exit`, `.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, when
 `exit`'s contract precondition holds after the return (it reads the
-caller's C edition, the erased history, the argument view and the
-shared-memory view, not only the status; C17 5.1.2.2.3p1), and is
+caller's C edition, the history as `Event.eraseLog (m.histView log)`,
+which drops the earlier returns' masked bytes, and with no mask for this
+return, the argument view and the shared-memory view, not only the
+status; C17 5.1.2.2.3p1), and is
 undefined otherwise, `mainRetUB`, with no event to match; the ABI relation
 matches the call with `mainExit`, leaving `sp` free; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are

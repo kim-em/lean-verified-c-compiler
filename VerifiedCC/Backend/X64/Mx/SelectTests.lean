@@ -48,7 +48,7 @@ function.
   the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
   baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
   is empty (`rfl`) there and `Rules.opt` at every other level (proved);
-* `all_select_ok` (a `#guard`): a function using every instruction but
+* the `#guard (select allU).check`: a function using every instruction but
   `init`, `copy` and the floating ones (`farith`, `fconv`), and every
   integer and pointer expression former (no floating one), selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and

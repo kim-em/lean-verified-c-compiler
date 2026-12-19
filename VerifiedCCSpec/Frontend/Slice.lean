@@ -4022,9 +4022,15 @@ it. A file can become a system file in several ways: it is found through
 the system search path (the frontend's own, which it puts on the
 `-isystem` path, the host's, and those of `C_INCLUDE_PATH`); it is a
 quoted header found beside a system includer, whose status it inherits;
-it uses `#pragma GCC system_header`; or it has an explicit GNU marker
-with flag 3 (a header beginning `# 1 "h.h" 3`, `headerIntake` in
-tests/lean/DriverTests.lean). The conditions are in
+it uses `#pragma GCC system_header`, whose flag 3 then takes effect for
+the file at the next marker that enters or returns to it or names
+another presumed file (the return from a nested include actually
+entered, or a change of presumed file name), not before; or it has an
+explicit GNU marker with flag 3 that itself enters or returns to a file
+or names another presumed file (a header beginning `# 1 "h.h" 3`, whose
+presumed name `h.h` differs from the resolved path, `headerIntake` in
+tests/lean/DriverTests.lean; a marker with neither flag 1 nor flag 2
+that keeps the presumed name changes only its tokens' flag). The conditions are in
 docs/LVCC-COMPILE.md (*The record*, the `intakeInputs` row). A frozen
 unit's system files are not these. They are classified from its pinned
 record's manifest (its search order and `system` flags), the recorded

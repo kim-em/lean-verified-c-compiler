@@ -2028,8 +2028,9 @@ the whole check) and `progExtra` through `ssa` and the level's passes
 (for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
 stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
 and `Mx.Ok`, `NamesOk'`, `unitChecks` through
-`Alloc.unit` and `Destruct.unit`. The level's passes also add no
-reference (`Opt.run_refs`), which carries the reference facts of
+`Alloc.unit` and `Destruct.unit`. The compiler's schedule's passes
+(`Opt.schedule`, through `compileWith`) also add no reference
+(`Opt.run_refs`), which carries the reference facts of
 emission's name and call checks on the selected unit, stated over the
 references the lowering gave; and they preserve `Pre`
 (`Opt.run_pre`), which supplies the call and return typing. Together
@@ -2044,7 +2045,11 @@ option, first for selection's optional rules (`Select.correct_units`
 over each unit's `rulesFor`), and since the pass framework (PR 1b) also
 for the middle end: the level's passes (`Opt.passesAt`) run before
 `checkLinearised`, which checks their output (`middleAt`), and each
-branch is proved. The main
+branch of the schedule is proved. `compileWithPasses` also takes any
+pass list, which tests use to supply unchecked passes (a pass adding a
+reference to slot 999 is refused by `Backend.ready`, `noShape` in
+tests/lean/DriverTests.lean); the general preservation results hold
+only for passes that meet their obligations. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline
