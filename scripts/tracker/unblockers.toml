@@ -578,7 +578,7 @@ code = "slice.pun"
 unblocker = "provenance"
 
 # A conversion the intake refuses for a reason it names (provenance, a
-# larger pointee, a stricter alignment), whatever its operand types: these
+# stricter alignment), whatever its operand types: these
 # come first, as a separate diagnostic from the conversion's own.
 [[rule]]
 code = "slice.conv"

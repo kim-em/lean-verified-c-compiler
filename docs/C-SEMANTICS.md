@@ -964,13 +964,22 @@ intake also admits the direct spelling, a conversion from a pointer
 other than `void *` to a pointer to an integer or pointer type of a
 stricter alignment (`unsigned char buf[8]; (int *)buf`), which
 `Slice.checkBackCast`'s scalar size check refused (ledger 159 A:a, the
-coordinator's ruling: no new class of behaviour, the `void *` spelling
-already being admitted). What it loses is this entry's case: a value
-into an unrevealed block whose alignment is below the destination's has
-no step in any placement, at the conversion itself
-(SemTestsR1 `direct_narrow_unrevealed_ub`), where C17 defines the
-placements that align the block; an aligned value converts and a
-misaligned one is undefined, as in C17.
+coordinator's ruling: no new class of behaviour). What it loses is this
+entry's case: a value that some placement the memory permits misaligns
+(an unrevealed `unsigned char buf[8]` whose recorded alignment is 1,
+`(int *)buf`) has no step at the conversion itself (SemTestsR1
+`direct_narrow_unrevealed_ub`), where C17 defines the placements that
+align it; a value aligned in every permitted placement converts (a
+lower recorded alignment does not decide it: `Main.pin` or a comparison
+can force the alignment, `SemTestsPlacement.forced_aligned`), and one
+misaligned in every placement is undefined, as in C17. The class was
+already admitted through a checked conversion from a source of equal
+alignment (`int *p = v; (unsigned *)p`, `v` the buffer's `void *`).
+Through `void *` alone (`(int *)(void *)buf`, unchecked, `c17-4`) the
+model is more defined: there the loss comes only at a later operation
+that needs the destination's alignment, an `int` load, say, and not at
+a null comparison or a one-byte `__builtin_memcpy`, so replacing that
+spelling by the direct one can lose executions the theorem covered.
 For a memory with no bounded placement (issue #309), see `Mem.Aligned`
 and `Mem.Placement`, and compare `SemTestsPlacement.forced_aligned` (a
 bounded memory) with `unbounded_misaligned` (no bounded placement;
@@ -12074,7 +12083,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
 | [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`; tests/intake/reject/struct-uninit-padding.c, struct-union-uninit.c, `comp_init`); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
-| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` from a pointer other than `void *` to a scalar of a stricter alignment, which has no step in any placement where the block's alignment is below `T`'s) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
+| [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` from a pointer to an object type of the slice other than `void` to a pointer to an integer or pointer type `T` of a stricter alignment, which has no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
 | [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9), whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the full obligation in section 9, *Deferred to PR 4*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
@@ -12950,8 +12959,10 @@ the first entry, from the environment, never had a refusal.
   conversion and is then held in a variable or returned by a call shows
   neither where it is used. An
   access written inline through the conversion is refused (`slice.pun`:
-  `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`; a direct `(int *)&g`
-  of a union is `slice.conv`); a `__builtin_memcpy` operand that shows
+  `*(int **)(void *)&u`, `*(int *)(void *)&g = 1`, and the direct
+  `*(int *)&g` of a union; the conversion `(int *)&g` alone, which
+  `slice.conv` refused until #755 PR 2, is in, C17 6.7.2.1p16 making it
+  point to the member); a `__builtin_memcpy` operand that shows
   it, which `slice.ptr-bytes` refused, is admitted since #440 PR 3
   where the other intake checks pass (`(int **)(unsigned char *)&p`,
   `slice.conv` by `Slice.checkBackCast`'s scalar size check until #755
@@ -14432,10 +14443,12 @@ refusal.
   integer or pointer type of a stricter alignment (`(int *)(unsigned
   char *)p`) since #755 PR 2, as it admits `(int *)(void *)(unsigned char
   *)p`; until then `Slice.checkBackCast`'s scalar size check (#221,
-  decision 72) refused it whatever the value. An aligned value converts,
-  a misaligned one is undefined, as in C17, and a value into an
-  unrevealed block of an alignment below the destination's has no step
-  in any placement (`c17-129`, less defined; SemTestsR1
+  decision 72) refused it whatever the value. A value aligned in every
+  placement the memory permits converts, one misaligned in every
+  placement is undefined, as in C17, and one that some permitted
+  placement misaligns and another aligns has no step (`c17-129`, less
+  defined; a placement can fix the alignment without revealing the
+  address, `SemTestsPlacement.forced_aligned`; SemTestsR1
   `direct_narrow_unrevealed_ub`; the accepted forms are
   tests/lean/VoidPtrTests `voidptr_outside`'s). A structure or union
   destination is judged by `Slice.checkCompCast`, which compares only the pointee types'

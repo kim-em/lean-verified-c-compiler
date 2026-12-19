@@ -2,8 +2,8 @@
  * Copyright (c) 2026 Lean FRO, LLC.
  * Released under the Apache License 2.0; see LICENSE and NOTICE.
  *
- * scripts/tracker/classics/records.c: a checksum of fixed-size records
- * stored in an array of words, each record read through a byte pointer
+ * scripts/tracker/classics/records.c: a checksum of an array of
+ * fixed-size records, each record read through a byte pointer
  * converted back to a pointer to the record (software tracker,
  * docs/TRACKER.md).
  *

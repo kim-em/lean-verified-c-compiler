@@ -757,14 +757,19 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   *)ip`) is in since #755 PR 2 (#221's round 17 refused it,
   `Slice.checkBackCast`; a structure or union destination is
   `Slice.checkCompCast`'s, below): `Conv.ptrToPtr` checks the
-  destination's alignment at the value, so an aligned value converts
-  and a misaligned one is undefined, as in C17 (6.3.2.3p7); a value
-  into a block the model has not placed, of an alignment below the
-  destination's (`(int *)buf` of an `unsigned char buf[8]`), has no step
-  in any placement, where C17 defines the placements that align it:
-  less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking, issue
-  #433), the loss the `void *` spelling (`(int *)(void *)cp`, more
-  defined for a misaligned value, `c17-4`) already had at the access. A cast of a pointer to its
+  destination's alignment in every placement the memory permits, so a
+  value aligned in all of them converts and one misaligned in all of
+  them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
+  placement misaligns (`(int *)buf` of an unrevealed `unsigned char
+  buf[8]`, recorded alignment 1, unless a placement or a comparison has
+  fixed its alignment) has no step, where C17 defines the placements
+  that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
+  (blocking, issue #433), a class already admitted through a checked
+  conversion from an equal-alignment source. Through `void *`
+  (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
+  later operation that needs the alignment (an `int` load), not at a
+  null comparison or a one-byte copy, so the direct spelling is less
+  defined than that one. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).

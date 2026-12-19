@@ -420,19 +420,27 @@ theorem voidptr_outside : True := by
   -- A function pointee has no object alignment: no alignment refusal (the
   -- conversion stays refused: `slice.type`, and a `slice.conv` of another check).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
-  -- A conversion to a pointer type of a stricter alignment from a pointer
-  -- other than `void *` is in (since #755 PR 2; #221's round 17 refused
-  -- it, `Slice.checkBackCast`): the semantics checks the destination's
-  -- alignment at the value, aligned converting and misaligned undefined,
-  -- as in C17 (6.3.2.3p7); an unrevealed block below the destination's
-  -- alignment has no step in any placement, less defined than C17
-  -- (C-SEMANTICS `c17-129`, the loss the `void *` spelling below already
-  -- had at the access; SemTestsR1 `direct_narrow_unrevealed_ub`).
+  -- A conversion to a pointer to an integer or pointer type of a stricter
+  -- alignment from a pointer other than `void *` is in (since #755 PR 2;
+  -- #221's round 17 refused it, `Slice.checkBackCast`; a structure or
+  -- union destination is `checkCompCast`'s, above): the semantics checks
+  -- the destination's alignment in every permitted placement, as C17
+  -- 6.3.2.3p7 does at the value; a value some permitted placement
+  -- misaligns has no step, less defined than C17 where another aligns it
+  -- (C-SEMANTICS `c17-129`, a class already admitted through an
+  -- equal-alignment checked source; the `void *` spelling below loses
+  -- it only at a later operation needing the alignment; SemTestsR1
+  -- `direct_narrow_unrevealed_ub`).
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") []
   run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") []
   run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") []
   run_tac expectEq (rejections "int **f(char *p) { return (int **)p; }") []
   run_tac expectEq (rejections "unsigned f(const unsigned char *b) { return *(const unsigned *)b; }") []
+  -- The tracker's `bounds` demo (scripts/tracker/classics/records.c): a
+  -- byte pointer back to a structure of a stricter alignment, refused by
+  -- `checkCompCast` alone; through `const void *` it is in.
+  run_tac expectEq (reasons "struct rec { unsigned key; unsigned val; }; unsigned f(const unsigned char *b) { const struct rec *r = (const struct rec *)b; return r->key; }") ["slice.conv/align"]
+  run_tac expectEq (rejections "struct rec { unsigned key; unsigned val; }; unsigned f(const unsigned char *b) { const struct rec *r = (const struct rec *)(const void *)b; return r->key; }") []
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(void *)(unsigned char *)p; }") []
   run_tac expectEq (rejections "int *f(unsigned *p) { return (int *)p; }") []
   run_tac expectEq (rejections "char *f(int *p) { return (char *)p; }") []

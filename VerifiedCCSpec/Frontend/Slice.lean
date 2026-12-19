@@ -1316,14 +1316,18 @@ A conversion to a pointer to an integer or pointer type of a stricter
 alignment, from a pointer to an object type other than `void`
 (`(unsigned *)b` for an `unsigned char *b`), is not refused here (since
 #755 PR 2; #221's round 17 refused it): `C.Conv.ptrToPtr` checks the
-destination's alignment at the value. A value aligned for the
-destination converts, as in C17 (6.3.2.3p7); a misaligned one is
-undefined, as in C17. A value into a block whose address the model has
-not revealed and whose alignment is below the destination's has no step
-in any placement, where C17 defines the conversion in the placements
-that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-(blocking; issue #433), the loss the `(T *)(void *)q` spelling already
-had at the access. -/
+destination's alignment in every placement the memory permits
+(`Mem.Aligned`). A value aligned in all of them converts and one
+misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
+that some permitted placement misaligns has no step, though C17 defines
+the conversion in the placements that align it (an unrevealed `unsigned
+char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
+C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #433), a class the
+intake already admitted through a checked conversion from a source of
+equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
+*`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
+`fromVoidPtr`) the loss comes only at a later operation that needs the
+destination's alignment, such as an `int` load. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>

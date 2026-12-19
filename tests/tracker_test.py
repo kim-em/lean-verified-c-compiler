@@ -339,7 +339,7 @@ check("classify: long double, __int128 and enumerated types, their objects and c
       and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
                        "other than __int128)", rules) == "aggregates")
 # Codex #642 round 1: nested and qualified unsupported types; a
-# conversion's own named reason (alignment, size, provenance) before its
+# conversion's own named reason (alignment, provenance) before its
 # operand types; an explicitly aligned array; a volatile string
 # initialiser; the frontend's unsupported.long-double; an identifier
 # containing 'variadic' is not the reason (the messages are lean-cc's,
@@ -426,7 +426,7 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
-# refusal naming its own cause (alignment, size, provenance, a volatile
+# refusal naming its own cause (alignment, provenance, a volatile
 # string destination) takes no other unblocker.
 check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
       ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
