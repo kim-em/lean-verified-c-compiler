@@ -192,14 +192,15 @@ def global_defs(obj):
     table, read in the C locale. kind is FUNC, OBJECT, ... ; the size is
     kept for data objects only (a function's byte size, and any symbol's
     section, are the compiler's choice). An object with no symbol table
-    and no section named .symtab has no symbols at all (as GNU as writes
+    (SYMTAB or DYNSYM) and no section named .symtab has no symbols at all (as GNU as writes
     a unit that only declares, say): it defines nothing. Or (None, why),
     why with readelf's status and diagnostic, if readelf fails: a nonzero
     status, or an error or a warning it reports while still exiting 0
     (GNU readelf does, for a symbol table that extends past the end of
     the file, or a local symbol past the table's sh_info); or if the
     table is damaged in a way readelf passes over silently: a section
-    named .symtab that is not a symbol table, a table whose size is not a
+    named .symtab that is not a symbol table, a symbol table other than
+    one .symtab (a relocatable object has no .dynsym), a table whose size is not a
     whole number of 24-byte entries, or one with no entries (not even the
     null entry every one has); a symbol whose name readelf could not read
     (`<corrupt>`, for a name past the string table), a defined external
@@ -214,13 +215,13 @@ def global_defs(obj):
             + harness.decode(err, 600)
     text = out.decode(errors="replace")
     secs = [m.groups() for m in map(SECTION_ROW.match, text.splitlines()) if m]
-    tabs = [x for x in secs if x[1] == "SYMTAB"]
+    tabs = [x for x in secs if x[1] in ("SYMTAB", "DYNSYM")]
     named = [x for x in secs if x[0] == ".symtab"]
     if not tabs:
         if named:
             return None, f"readelf found no .symtab symbol table (a .symtab section of type {named[0][1]})"
         return {}, None
-    if len(tabs) != 1 or tabs[0][0] != ".symtab":
+    if len(tabs) != 1 or tabs[0][0] != ".symtab" or tabs[0][1] != "SYMTAB":
         return None, "readelf found other symbol tables than one .symtab: " + ", ".join(x[0] for x in tabs)
     size, es = int(tabs[0][2], 16), int(tabs[0][3], 16)
     if es != 24 or size % es:
@@ -231,7 +232,10 @@ def global_defs(obj):
     if tab.group(1) == "0":
         return None, f"readelf found an empty symbol table, which has no null entry: {tab.group(0)}"
     defs = {}
-    for ln in text.splitlines():
+    # (The rows of .symtab's listing only, up to the next heading.)
+    for ln in text[tab.start():].split("\n")[1:]:
+        if ln.startswith(("Symbol table ", "There are ", "Section ")):
+            break
         f = ln.split()
         if not (len(f) >= 7 and f[0].endswith(":") and f[0][:-1].isdigit()):
             continue
@@ -264,15 +268,20 @@ def global_defs(obj):
 # name alone on its line); lean-cc's report of a failed host tool; and
 # the preprocessor failures' codes, ending a diagnostic, located or the
 # frontend's unlocated one (`lean-cfront: error: `), never an #error's or
-# #warning's text. A driver's name has no colon, and a location's file
-# name holds no ": ", so that the text of a located diagnostic is never
+# #warning's text. A driver's name has no colon, and a location is a
+# line's first (LOC), so that the text of a located diagnostic is never
 # taken for a location or a driver's. (Matched by crash_line, line by
 # line, on the text without its terminal styling and its source
 # excerpts, and never on a located source diagnostic, SOURCE_DIAG, unless
 # it ends in one of the frontend's failure codes.)
+# (The names bash prints, as tests/build-systems/lib.sh's make_signal.)
 SIGNAL_NAMES = (r"(Segmentation fault|Bus error|Killed|Aborted|Illegal instruction|Terminated"
-                r"|Floating point exception|Trace/breakpoint trap|Hangup|Alarm clock|User defined signal [12])")
-LOC = r"(?:[^:\n]|:(?! ))*?:\d+(?::\d+)?: "
+                r"|Floating point exception|Trace/breakpoint trap|Hangup|Alarm clock|User defined signal [12]|Quit"
+                r"|CPU time limit exceeded|File size limit exceeded|Profiling timer expired|Virtual timer expired"
+                r"|Bad system call)")
+# A location: a file name, whatever it holds (colons too: a presumed
+# name, C17 6.10.4), then the line's first `:LINE: ` or `:LINE:COL: `.
+LOC = r"(?:(?!:\d+(?::\d+)?: ).)*?:\d+(?::\d+)?: "
 CRASH_LINE = re.compile(
     r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |uncaught exception: |INTERNAL PANIC: |PANIC: "
     r"|Error: index out of bounds$|Error: invalid `String\.Pos` at `String\.get!`$)"
@@ -281,7 +290,7 @@ CRASH_LINE = re.compile(
     r"|frontend command failed)"
     r"|^[^\s:]+: fatal error: ld terminated with signal \d+"
     r"|^PLEASE submit a bug report"
-    r"|^[^:\n]+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
+    r"|^(?:(?!: line \d+:).)+: line \d+:[ \t]+(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?([ \t].*)?$"
     r"|^(\d+[ \t]+)?" + SIGNAL_NAMES + r"[ \t]*(\(core dumped\))?[ \t]*$"
     r"|^lean-cc: '[^']+' failed with exit status \d+$"
     r"|^lean-cc: (\S.*?: )?(the frontend's preprocessor probe failed: |the host gcc failed to answer )"
@@ -291,7 +300,7 @@ CRASH_LINE = re.compile(
 # The first location of a line (a file name, whatever it holds, then
 # `:LINE: ` or `:LINE:COL: `, the first such on the line), and a located
 # source diagnostic: its severity right after it.
-FIRST_LOC = r"(?:(?!:\d+(?::\d+)?: ).)*?:\d+(?::\d+)?: "
+FIRST_LOC = LOC
 SOURCE_DIAG = re.compile(r"^" + FIRST_LOC + r"(error|fatal error|warning|note): ")
 # Terminal styling (SGR and erase-line sequences, as gcc's and clang's
 # -fdiagnostics-color print them), and a source excerpt's lines, which
@@ -321,6 +330,7 @@ def tool_lines(text):
     return out
 
 
+LEAN_PANIC = re.compile(r"^((INTERNAL )?PANIC at (\S+ )?\S+:\d+:\d+: |INTERNAL PANIC: )")
 FRONTEND_CODE = re.compile(r": (error|fatal error): (?!#error |#warning ).*\[(cpp\.[a-z.-]+|internal\.[a-z0-9.-]+)\]$")
 
 
@@ -331,10 +341,11 @@ def crash_line(text):
     `#line 1 "PANIC: x.c"` may name one so) taken for one unless it ends
     in one of the frontend's failure codes."""
     for l in tool_lines(text):
-        if SOURCE_DIAG.match(l) and not FRONTEND_CODE.search(l):
+        # (Lean's own panic first: its message may read like a diagnostic.)
+        if SOURCE_DIAG.match(l) and not LEAN_PANIC.match(l) and not FRONTEND_CODE.search(l):
             continue
         if CRASH_LINE.match(l):
-            return l[:600]
+            return l[:4000]
     return None
 
 
@@ -379,8 +390,34 @@ def compile_refusal(st, text, src):
     lines = [l for l in text.split("\n") if l.strip()]
     if lines and harness.DRIVER_REFUSED.match(lines[-1]):
         lines = lines[:-1]
-    return (st == 1 and bool(lines) and all(harness.NONFATAL.match(l) for l in lines[:-1])
+    return (st == 1 and bool(lines) and nonfatal_only(lines[:-1])
             and (bool(harness.subset_reason(lines[-1], src)) or hidden_lib_refusal(lines[-1], src)))
+
+
+UNLOCATED_NONFATAL = re.compile(r"^lean-cfront: (warning|note): ")
+ID_END = re.compile(r" \[[a-z0-9.-]+\]$")
+
+
+def nonfatal_only(lines):
+    """Are LINES the frontend's warnings and notes only: located ones
+    (harness.NONFATAL), or unlocated ones (`lean-cfront: warning: `,
+    LeanCFrontend's Diagnostic.render), whose message may run over several
+    lines (the external preprocessor's unrecognised output, kept whole as
+    a `[cpp.output]` warning) up to the line that ends in its `[ID]`; a
+    diagnostic's unlocated notes follow it as `note: ` lines?"""
+    i = 0
+    while i < len(lines):
+        if harness.NONFATAL.match(lines[i]) or (i > 0 and lines[i].startswith("note: ")):
+            i += 1
+        elif UNLOCATED_NONFATAL.match(lines[i]):
+            while not ID_END.search(lines[i]):
+                i += 1
+                if i == len(lines):
+                    return False
+            i += 1
+        else:
+            return False
+    return True
 
 
 def cut_refused(st, err, src):
@@ -398,10 +435,9 @@ def cut_refused(st, err, src):
             and (any(CUT_DIAG.match(l) for l in tool_lines(text)) or compile_refusal(st, text, src)))
 
 
-def object_problem(obj, want):
-    """Why obj is not a usable x86-64 relocatable object defining the
-    external symbols WANT (global_defs of the reference's object, read
-    once by the caller, never None), or None."""
+def header_problem(obj):
+    """Why obj is not, by its ELF header, an x86-64 relocatable object, or
+    None: the output's own defect, whatever the reference's object."""
     try:
         with open(obj, "rb") as f:
             h = f.read(20)
@@ -411,6 +447,16 @@ def object_problem(obj, want):
         return "the output is not a 64-bit little-endian ELF file"
     if int.from_bytes(h[16:18], "little") != 1 or int.from_bytes(h[18:20], "little") != 62:
         return "the output is not an x86-64 relocatable object"
+    return None
+
+
+def object_problem(obj, want):
+    """Why obj is not a usable x86-64 relocatable object defining the
+    external symbols WANT (global_defs of the reference's object, read
+    once by the caller, never None), or None."""
+    bad = header_problem(obj)
+    if bad:
+        return bad
     got, why = global_defs(obj)
     if got is None:
         return "cannot read the output's symbols: " + why
@@ -589,6 +635,11 @@ def classify(src, cfg, work, want=None, oracle=None):
                         "cut_compile": {"status": cut_st, "stderr": harness.decode(cut_err)}, **res}
             return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}",
                     "ref_symbols": why, **seen, **res}
+        # (An output that is not, by its own header, a relocatable object
+        # is the compiler's failure, whatever the reference's object.)
+        bad = None if cc else header_problem(cut_o)
+        if bad:
+            return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, "ref_symbols": why, **res}
         return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
                 "definitions cannot be compared: " + why, "ref_symbols": why, **res}
     has_main = None

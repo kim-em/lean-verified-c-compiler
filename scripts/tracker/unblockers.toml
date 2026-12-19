@@ -86,7 +86,7 @@ title = "Floating types (float, double) through the compiler"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
-prs = [800]
+prs = []
 issues = [692]
 
 # --- The rest of milestone 4 ------------------------------------------------
@@ -115,7 +115,7 @@ title = "Structures, unions and arrays as values, and their initialisers"
 order = 21
 plan = "milestones"
 milestone = "4 (structs and unions)"
-prs = [709, 718, 771, 778, 785]
+prs = [709, 771, 778, 785]
 issues = []
 
 [[unblocker]]

@@ -593,16 +593,18 @@ through the same steps as a generated program, with these differences:
   failure of the compiler under test, a crash or a timeout on either
   path, or a miss of the suite's oracle still fails.
   Without such a compiler the guard is off, with a notice;
-- a file whose object does not define `main` (checked with `nm`, not from
-  the linker's messages) is `compile-only`: it passes if the compiler
+- a file whose reference object does not define `main` (checked with
+  `nm`, not from the linker's messages) is `compile-only`: it passes if the compiler
   under test's output is an x86-64 ELF relocatable object that defines
   the same external symbols as the reference's, with the same kinds
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
   differ), else `cut-compile-fail`. If nm or readelf cannot read the
-  reference's object (a nonzero status, an error or a warning readelf
+  reference's object (readelf's checks, the same for both objects: a
+  nonzero status, an error or a warning readelf
   reports while exiting 0, a section named `.symtab` that is not a
-  symbol table, a table that is not a whole number of entries or has
+  symbol table, a symbol table other than one `.symtab` (a `.dynsym`,
+  which a relocatable object has none of), a table that is not a whole number of entries or has
   none, or a symbol it prints as `<corrupt>`, without a name or in a bad
   section, which readelf passes over silently; an object with no symbol
   table at all, as GNU as writes for a unit that only declares, defines
@@ -615,7 +617,10 @@ through the same steps as a generated program, with these differences:
   `meta.json` give the reason redacted, up to its first `: `, and
   `summary.json` the class; the reference tool's diagnostic, in either
   case, is in the raw result (`--raw-out`, its `ref_symbols`), with the line that shows the compiler under test's crash, if one does (`cut_crash`: it may come after the record's excerpt of the compiler's output, which is read whole, in the C locale).
-  The same checks apply to the compiler under test's object. The
+  The compiler under test's object gets an ELF header check and the same
+  readelf checks (nm only probes the reference's for `main`); an output
+  that fails the header check is `cut-compile-fail` even when the
+  reference's symbols cannot be read. The
   reference's object comes from the pinned host gcc and binutils, so a
   reference object damaged on purpose is outside the harness's threat
   model; the compiler under test's objects are not trusted so.
@@ -726,8 +731,8 @@ hold:
 - every sanitizer build runs without a report and with a permitted
   observation.
 
-(The last two hold only of files that are run: a `compile-only` file,
-and a crash of the compiler under test found while the reference's
+(The last two hold only of files that are run: a failure found on the
+`compile-only` path, and a crash of the compiler under test found while the reference's
 symbols cannot be read, are decided before the reference runs or a
 sanitizer build is made, so their reductions have no run-time evidence.)
 
@@ -742,8 +747,13 @@ case under the real check, rerun `run` with its seeds and `--slice on`,
 and reduce the case that gives. A corpus case's directory has no
 `prog.c` (corpus files are not copied, *Corpora*), so `reduce` cannot
 start from it as written: rerun `corpus` with its `--dir`, `--frontend`
-or `--c-testsuite` and options and `--slice on`, then copy the file its
-`meta.json` names to `CASE/prog.c` locally and reduce that. Otherwise
+or `--c-testsuite` and options and `--slice on`, then, for a
+self-contained file (one with no quoted `#include` of a file beside it,
+which C17 6.10.2p3 leaves to be searched for there), copy the file its
+`meta.json` names to `CASE/prog.c` locally and reduce that. A file
+that includes its neighbours cannot be reduced so: the slice check, and
+every candidate the reducers write elsewhere, would lose them; inline
+them into the copy by hand first. Otherwise
 check the reduced file with `lean-cc -fsyntax-only` before taking it as
 a defect. The other checks, where they run, are
 evidence against undefined behaviour, not a proof of its absence: a

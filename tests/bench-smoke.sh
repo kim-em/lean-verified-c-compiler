@@ -418,19 +418,30 @@ mv "$t/demo.away" "$t/cache/demo"
 # the record's files, nor downloaded anything (the tree and the archive
 # are corrupted first, so it must download the archive again, through a
 # stand-in curl that serves the good one); once the lock is released, the
-# same fetch goes on, downloads it, succeeds and repairs the tree. (Each
-# process's group is killed at the end; its leader is waited for without
-# being reaped until then, so that the group's id cannot be reused.)
+# same fetch goes on, downloads it, succeeds and repairs the tree, and a
+# second fetch waits for it until the repaired tree is published (a
+# stand-in mv pauses there). A waiter is known by its flock's PID (a
+# stand-in flock records it, then runs the real one), not by the lock
+# file's device, which /proc/locks may give otherwise (on Btrfs, say).
+# (Each process's group is killed at the end; its leader is waited for
+# without being reaped until then, so that the group's id cannot be
+# reused.)
 cp "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz"
 rm -f "$t/nonet.log"
 rm -f "$t/curl-go"
-PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" NONET_WAIT="$t/curl-go" python3 -I -c '
+rm -f "$t/flock.pids"
+rm -f "$t/mv-at"
+rm -f "$t/mv-go"
+mkdir -p "$t/lockwrap"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$$" >> "$FLOCK_PIDS"\nexec %q "$@"\n' "$(command -v flock)" > "$t/lockwrap/flock"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = -T ]; then : > "$MV_AT"; while [ ! -e "$MV_GO" ]; do sleep 0.05; done; fi\nexec %q "$@"\n' "$(command -v mv)" > "$t/lockwrap/mv"
+chmod +x "$t/lockwrap/flock" "$t/lockwrap/mv"
+PATH="$t/lockwrap:$t/nonet:$PATH" FLOCK_PIDS="$t/flock.pids" MV_AT="$t/mv-at" MV_GO="$t/mv-go" \
+NONET_LOG="$t/nonet.log" NONET_SERVE="$t/good.tar.gz" NONET_WAIT="$t/curl-go" python3 -I -c '
 import fcntl, os, signal, subprocess, sys, time
-lock, a_c, log, curl_log, arch, good, curl_go = sys.argv[1:8]
+lock, a_c, log, curl_log, arch, good, curl_go, pids, mv_at, mv_go = sys.argv[1:11]
 fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
 fcntl.flock(fd, fcntl.LOCK_EX)
-st = os.fstat(fd)
-dev_ino = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
 procs = []
 
 def start(argv, **kw):
@@ -464,12 +475,20 @@ try:
         f.write(b"x")
     p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
-    def waiting():
-        # A blocked request is listed with "->" before its type.
+    def waiting(k):
+        """Is the Kth flock run (from 0) blocked on a lock? (A blocked
+        request is listed with "->" before its type, then its PID.)"""
+        try:
+            with open(pids) as f:
+                ps = f.read().split()
+        except FileNotFoundError:
+            return False
+        if len(ps) <= k:
+            return False
         with open("/proc/locks") as f:
-            return any("->" in l and "FLOCK" in l and l.split()[-3] == dev_ino for l in f)
+            return any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[5] == ps[k] for l in f)
     deadline = time.monotonic() + 60
-    while not waiting():
+    while not waiting(0):
         if (rc := ended(p)) is not None:
             sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
         if time.monotonic() > deadline:
@@ -490,13 +509,22 @@ try:
         time.sleep(0.05)
     p2 = start(["bench/fetch.sh", "demo"], stdout=open(log + ".2", "w"), stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 60
-    while not waiting():
+    while not waiting(1):
         if (rc := ended(p2)) is not None:
             sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
         if time.monotonic() > deadline:
             sys.exit("a second fetch was not seen waiting for the first one'"'"'s lock within 60 s")
         time.sleep(0.05)
     open(curl_go, "w").close()
+    # At the publication of the repaired tree, the second still waits.
+    deadline = time.monotonic() + 120
+    while not os.path.exists(mv_at):
+        if (rc := ended(p)) is not None or time.monotonic() > deadline:
+            sys.exit(f"the fetch did not reach the publication of the tree (exit {rc})")
+        time.sleep(0.05)
+    if ended(p2) is not None or not waiting(1):
+        sys.exit("a second fetch did not wait while the first published the repaired tree")
+    open(mv_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
         sys.exit(f"the fetch failed (exit {rc}) after the lock was released")
     if (rc := wait_unreaped(p2, 120)) != 0:
@@ -516,7 +544,8 @@ finally:
         except ProcessLookupError:
             pass
         q.wait()
-' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" 2> "$t/lock.err" \
+' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" \
+  "$t/flock.pids" "$t/mv-at" "$t/mv-go" 2> "$t/lock.err" \
   && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
 cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1

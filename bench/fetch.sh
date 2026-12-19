@@ -71,7 +71,9 @@
 # file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
 # so fetches sharing a cache do not replace one record's files at once.
 # The cache must be on a local file system (the lock is taken through a
-# read-only descriptor, which NFS's emulation of flock refuses).
+# read-only descriptor, which NFS's emulation of flock refuses) that has
+# hard links (a lock file is published by ln, so that two fetches never
+# make two; exFAT, say, has none).
 
 set -euo pipefail
 
