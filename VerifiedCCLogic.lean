@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCLogic.Exec
 import VerifiedCCLogic.Cells
 import VerifiedCCLogic.Pure
+import VerifiedCCLogic.Arrays
 import VerifiedCCLogic.ExprStep
 import VerifiedCCLogic.Stmt
 import VerifiedCCLogic.Assign
@@ -33,6 +34,7 @@ only.
 * `exec_compound`: compound assignment `x op= e` to an integer variable
   (as above) of a pure value, with integer conversions and arithmetic,
   signed overflow undefined (the rule's side condition).
+* `Arrays`: the read of an element of a named array, `a[k]`.
 * `Rules`: the statement rules `c_exec` applies.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.

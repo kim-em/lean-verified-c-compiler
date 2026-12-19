@@ -354,6 +354,14 @@ theorem exec_initNone {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n 
       rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; rw [hn] at hn'; cases hn'
       exact h _ (.inr ⟨_, hblk, hal, hsz, rfl⟩)
 
+/-- **A declaration with no initialiser**, as a postcondition: every
+execution goes on from the object's bytes kept or reset (`exec_initNone`). -/
+theorem exec_initNone_post {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat} (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hn : objSize L.target (L.comps a.unit) lv.type.ty = some n) :
+    Exec L E log (fun st => ∃ m', ResetOf m b n m' ∧ st = .stmt .null k a stk m') (.stmt (.init x #[]) k a stk m) :=
+  exec_initNone hb hlv hcomp hn fun m' hr => .done ⟨m', hr, rfl⟩
+
 /-! ### Postconditions that are not vacuous -/
 
 /-- Two `Exec` judgments from one state: every execution reaches the
