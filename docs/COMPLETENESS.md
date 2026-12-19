@@ -201,14 +201,21 @@ These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 * driver I/O and the frontend's own errors (`Driver/`);
 * assembler rejection, which the asm library's checker (row 5) does not
-  rule out entirely: GNU `as` refuses a same-section `call` whose
-  resolved 32-bit displacement overflows, which passes the checker
-  (docs/TRUST.md gives `label + k`; the compiler's calls name a bare
-  label, `Frame.relTo`, so its case is a same-section call target more
-  than `2 ^ 31` bytes away; a call to a symbol outside the section
-  leaves a relocation for the linker). The driver then fails with no
-  object; the totality statement is about the compiler's object, not
-  the driver's;
+  rule out entirely: GNU `as` refuses a 32-bit displacement that it
+  resolves itself when the signed value, the target minus the end of
+  the instruction, is outside `-2 ^ 31` to `2 ^ 31 - 1`, and such a
+  program passes the checker (docs/TRUST.md gives `call label + k`).
+  The compiler's displacements name a bare label relative to the end
+  of the instruction: its direct calls (`Frame.relTo`) and its
+  RIP-relative `lea` of a block or trampoline address before an
+  indirect jump (`Frame.leaLabel`), so its case is a distant label
+  that the assembler resolves locally, possible in a function with no
+  calls. A displacement that `as` leaves to the linker as a relocation
+  (a call to a symbol outside the section, or to a global symbol in
+  the same section, which GNU `as` relocates with `R_X86_64_PLT32`)
+  fails, if at all, at the link instead (below). The driver then fails
+  with no object; the totality statement is about the compiler's
+  object, not the driver's;
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
   configuration (`Main.LinkedFrom`);
