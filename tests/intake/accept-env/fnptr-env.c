@@ -23,4 +23,5 @@ int fsumv(int n, ...) {
 }
 int (*fkeep(int (*f)(int)))(int) { return f; }
 int fdec(int x) { return x - 1; }
+int (*fgetdec(void))(int) { return fdec; }
 int fpick(int (*(*pick)(int))(int), int k, int x) { int r = pick(k)(x); fenv_seen = r; return r; }

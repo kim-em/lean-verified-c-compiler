@@ -986,14 +986,18 @@ if [ -x "$shd/fa-pie" ] && ! scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-i
   pass "shared: --check-image --c-unit -fPIC refuses the address of an external function"
 else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
 # The address of a shared library's function (CODE-MODELS section 2): in
-# a function body, ld refuses its PC-relative reference in a PIE, and a
-# -no-pie link takes it through a canonical PLT entry, checked; as an
-# address word in our data, what the link makes of the function
-# decides: given no address in the image (the word alone), the model's
-# link has no definition of it; given a PLT entry by a direct call, the
-# loader writes our word, a dynamic relocation the check refuses (both
-# models); given a canonical PLT entry at -no-pie by a body taking its
-# address too, the word is resolved at link time and the check accepts.
+# a function body, ld refuses its PC-relative reference in a PIE; as an
+# address word in our data, what the link makes of the function decides:
+# given no address in the image (the word alone), the model's link has no
+# definition of it; given a PLT entry by a direct call, the loader writes
+# our word, a dynamic relocation the check refuses. A non-PIE build is
+# refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
+# would resolve to a PLT entry, which is the function's address only if
+# the link makes it canonical, so the library's own GOT can give it
+# another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
+# refuses the address of a function the unit only declares; a -fPIE unit
+# linked -no-pie is refused at the link, for a function no unit of the
+# link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -1003,20 +1007,34 @@ if ! scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$sh
    && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
   pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
 else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
-if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" \
-   && dso_out=$("$shd/fa-dso") && [ "$dso_out" = X ]; then
-  pass "shared: a -no-pie build takes a shared library's function's address in a body, checked, linked and run"
-else fail "shared: -no-pie fa-dso.c: $(head -3 "$shd/err")"; fi
 for t in "data:declared foreign function putchar is not a function defined outside our units" \
          "mixed:the dynamic loader writes"; do
   n=${t%%:*}; want=${t#*:}
-  for m in "-fPIE -pie" "-fno-pie -no-pie"; do
-    rm -f "$shd/fa-dso"
-    if ! scc $m "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
-       && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
-       && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
-      pass "shared: the check refuses a shared library's function's address in our data ($m): fa-dso-$n.c"
-    else fail "shared: $m fa-dso-$n.c: $(head -3 "$shd/err")"; fi
+  rm -f "$shd/fa-dso"
+  if ! scc -fPIE -pie "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
+     && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
+    pass "shared: the check refuses a shared library's function's address in our data (-fPIE -pie): fa-dso-$n.c"
+  else fail "shared: -fPIE -pie fa-dso-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The provider of fn-ptr F3a's sixth review: a GCC library whose grab()
+# stores the address of its own inc. A non-PIE consumer comparing it with
+# its own address of inc got unequal pointers, checked; GCC's own
+# consumer, through the GOT, gets equal ones.
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
+printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
+if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
+   && gcc -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
+  pass "shared: fa-grab's control: GCC's non-PIE consumer gets equal addresses of the library's function"
+else fail "shared: fa-grab's control (gcc -no-pie)"; fi
+for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
+  n=${t%%:*}; l=${t#*:}
+  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no unit of the link defines, taken by a unit linked into a non-PIE executable"; do
+    fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
+    if ! scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+       && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+      pass "shared: a non-PIE build ($fl) refuses a shared library's function's address: $n.c"
+    else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
   done
 done
 # And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
@@ -1025,14 +1043,26 @@ if fp -pie scc "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
    && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | grep -q "Type: *DYN" && "$shd/fa-apply-pie"; then
   pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, linked and run"
 else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
-# With a body's PC-relative reference too, a -no-pie link gives the
-# function a canonical PLT entry and resolves our word to it at link
-# time: checked, and the two addresses compare equal (C17 6.5.9p6).
-rm -f "$shd/fa-dso"
-if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-dso-canon.c" -o "$shd/fa-dso" 2>"$shd/err" \
-   && dso_out=$("$shd/fa-dso") && [ "$dso_out" = X ]; then
-  pass "shared: a -no-pie build with a canonical PLT entry takes a shared library's function's address in data and a body, checked, equal"
-else fail "shared: -no-pie fa-dso-canon.c: $(head -3 "$shd/err")"; fi
+# --check-image refuses it too, of a -fPIE unit gcc linked -no-pie (its
+# records replayed, or the unit given), and -fsyntax-only -fno-pie.
+rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+if scc -fPIE -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+   && gcc -no-pie "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+   && ! scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ! scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ! scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: --check-image of a -no-pie image and -fsyntax-only -fno-pie refuse a shared library's function's address"
+else fail "shared: --check-image or -fsyntax-only of fa-grab.c: $(head -3 "$shd/err")"; fi
+# Not refused: a non-PIE build's address of a function its unit defines
+# (fa-init.c), and of one another unit of the link defines, the taking
+# unit compiled as a PIE (fa-cross.c with fa-def.c).
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
+else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the

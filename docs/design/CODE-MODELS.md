@@ -122,7 +122,7 @@ through a pointer to a foreign function is stuck,
 docs/TARGET-SEMANTICS.md, *Known gaps*). The PIE slice adds **no GOT
 access to our code**. Since fn-ptr F3a the intake has function pointer
 values (since F3b-i also as parameters, results and members), so units
-take such addresses, and three cases arise:
+take such addresses, and four cases arise:
 
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
@@ -130,14 +130,31 @@ take such addresses, and three cases arise:
   function body (`int (*p)(int) = putchar;`) is refused at link time by
   `ld`, under `-pie`, with the error above, which the driver passes on as
   the link's failure: the compile cannot tell a shared library's
-  function from one another unit of the executable defines. `-no-pie`
-  links it, through a canonical PLT entry, and the check accepts it
-  (tests/run.sh, the shared-library block's `fa-dso` tests);
-* modelling it as GCC does, through a GOT slot holding an address
-  outside the image, belongs with the GOT slice that follows the first
-  PIC slice (section 10). There, every preemptible symbol needs the GOT: `LinkModel.got`, a resolver for
-  `@GOTPCREL`, `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls
-  intercepted at addresses outside the image.
+  function from one another unit of the executable defines;
+* a non-PIE build is refused by the driver (`Driver.FnAddr`,
+  `[driver.fn-addr-nopie]`). A `-no-pie` link resolves our PC-relative
+  reference to a PLT stub of the executable's, and a PLT stub is not the
+  function's canonical address unless `ld` made it so (a nonzero
+  `st_value` for the function in the executable's `.dynsym`). Measured
+  (fn-ptr F3a's sixth review): with GCC 11.5 and GNU ld 2.41, a GCC
+  library's `grab()` storing the address of its own `inc` gave the
+  library's body address, through its GOT, while our `-fno-pie` unit's
+  `lea inc(%rip)` gave the stub, with `st_value` 0, so the two compared
+  unequal (C17 6.5.9p6), and the check, which compares only our bytes,
+  accepted the image. So a `-fno-pie` compile refuses the address of a
+  function with external linkage the unit only declares, in a body or an
+  address word alike, and a dynamically linked `ET_EXEC` is refused by
+  the delivery link's check and by `--check-image` when one of its C
+  units takes the address of a function no C unit of the link defines
+  (a `-fPIE` unit linked `-no-pie`). The address of a function a unit of
+  the link defines is unaffected: the executable's definition is
+  canonical;
+* modelling it as GCC does, through a GOT slot holding the function's
+  own address, lifts both (#859), and belongs with the GOT slice that
+  follows the first PIC slice (section 10). There, every preemptible
+  symbol needs the GOT: `LinkModel.got`, a resolver for `@GOTPCREL`,
+  `ld`'s `GOTPCRELX`-to-`lea` relaxation, and calls intercepted at
+  addresses outside the image.
 
 An address word in our data naming a shared library's function
 (`long (*f)(long) = labs;`, with `<stdlib.h>`) is different from a
@@ -147,18 +164,18 @@ the function. The check refuses it, as it refuses every symbolic
 relocation of our pieces, because the address it resolves to lies
 outside the image. That refusal is the checker's, not the linker's,
 and it waits for the PIC slice with the GOT. Measured since fn-ptr F3a,
-in a PIE and with `-no-pie` alike, it is what the link makes of the
-function that decides. When the link gives it no address in the image,
-the model's link has no definition of it usable by the model, and fails
+in a PIE, it is what the link makes of the function that decides. When
+the link gives it no address in the image, the model's link has no
+definition of it usable by the model, and fails
 (`LinkError.undefinedRef`; `fa-dso-data.c`, the word alone). When the
 loader writes the word, a dynamic relocation (as when a direct call
 gave the function a PLT entry, `fa-dso-mixed.c`), the check refuses
-that relocation. When a `-no-pie` link gives the function a canonical
-PLT entry and resolves the word to it at link time, with no dynamic
-relocation (a body also taking its address PC-relatively,
-`fa-dso-canon.c`), the check accepts it, and the two addresses compare
-equal (tests/run.sh). So it is the link's outcome that decides, not
-the unit's form.
+that relocation. A non-PIE build of either, and of a word with a body
+also taking the address (`fa-dso-canon.c`), is refused by the driver,
+as above: a `-no-pie` link can resolve the word to a PLT stub at link
+time, with no dynamic relocation, and the check would accept it, but
+the stub is not canonical unless `ld` made it so (tests/run.sh, the
+`fa-dso` and `fa-grab` tests, handed to #859).
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
@@ -1202,10 +1219,11 @@ names another, and that PR may refine, merge or replace them.
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
   permits fault on the machine, and that is the environment's contract
-  violation too. Today, at the top level, `Open.bound` is
-  the fixed stack top, `Open.Scribble` allows unlisted changes below
-  it, and `Open.EnvMem` runs it again after the listed operations. The
-  draft therefore keeps `Scribble` off every live announced range.
+  violation too. Before PR C1, at the top level, `Open.bound` was
+  the fixed stack top, `Open.Scribble` allowed unlisted changes below
+  it, and `Open.EnvMem` ran it again after the listed operations. The
+  draft therefore keeps `Scribble` off every live announced range, as
+  PR C1 does (`Open.FreeStack`, below).
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
@@ -1231,15 +1249,17 @@ names another, and that PR may refine, merge or replace them.
   projection hides. A layout change can still move a revealed object:
   if an export calls `host(&local)`, `local`'s address is in
   `Mem.envView`, and a contract may tell two such addresses apart, as
-  it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
+  it may for any compiler-chosen address the source reveals. A call in's witness is the low end of
+  the stack it runs on (`stackLo`, PR C1) and its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
   at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
-  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  geometric limit for a callback's return slot still ends at the pending call out's saved `rsp + 8`, the end of that call's return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
-  outgoing return slot stays free stack: the host callee may pop it and
+  outgoing return slot stays in the geometric window (free stack unless
+  a live recorded allocation covers it): the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
@@ -1261,7 +1281,9 @@ names another, and that PR may refine, merge or replace them.
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
   Since #645's PR B the events carry the witness: a call out's is
-  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `lo` and
+  `top` (`lo`, the stack's bottom, since PR C1: the caller-side premises
+  need it to tell a stack buffer from a heap one at a lower address).
   `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
   argument window's end cut at the top as `Open.envBound` is, and
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
@@ -1271,6 +1293,14 @@ names another, and that PR may refine, merge or replace them.
   source step or memory-ownership check reads the witness yet: the
   environment's area that depends on the state, the footprint, the
   caller-side premises and the simulation over them are PR C.
+  Besides the `lo` field above, PR C1's only change on the machine
+  side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
+  outside the live recorded allocations (`Open.FreeStack`), so an
+  announced stack buffer keeps its bytes but for listed writes, as the
+  draft above asks. The footprint still reserves the whole stack, so no
+  announcement can meet it yet; PR C2 permits announcements in the
+  caller-owned ranges, under the state-dependent check (a suspended
+  frame of ours stays the units' and cannot be announced).
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from

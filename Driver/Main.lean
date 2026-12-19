@@ -150,7 +150,7 @@ def compileToAsm (ref : IO.Ref Timing) (units : IO.Ref (Array Compiled)) (o : Op
     let p := ik.unit
     -- In a PIC compile, the address of a function with external linkage
     -- is refused (`Driver.FnAddr`, docs/design/CODE-MODELS.md §10).
-    if let some e := FnAddr.picRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then die e
+    if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then die e
     -- The profile with the edition of the dialect the unit was elaborated
     -- under (`Options.cProfile`), whatever `settings` says of it.
     let profile := { settings.profile with std := o.cProfile.std }
@@ -709,7 +709,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
       match ← timed ref s!"frontend+slice:{i.path}" (frontendSlice fo i.path (macroMaps := macroPrefixMaps o.codegen.prefixMaps)) with
       | .ok p =>
         -- The PIC refusal, as at the compile (`Driver.FnAddr`).
-        if let some e := FnAddr.picRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) p then
+        if let some e := FnAddr.addrRefusal (CUnit.codeModelOf o.pieLevel o.picLevel == .pic) (CUnit.codeModelOf o.pieLevel o.picLevel == .nonPic) p then
           IO.eprintln e; failed := failed + 1
       | .error e => IO.eprintln e; failed := failed + 1
     if failed > 0 then die s!"lean-cc: {failed} of {cs.size} C inputs rejected"
@@ -1073,6 +1073,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           for u in us do
             unless CUnit.codeModelOf u.pie u.pic == .pic do
               die s!"lean-cc: {out}: -shared: the unit '{u.path}' was not compiled as PIC (-fpic or -fPIC); a shared object's units must all be"
+        -- In a dynamically linked non-PIE executable, the units'
+        -- addresses of a function none of them defines
+        -- (`FnAddr.linkNoPieRefusal`): those compiled as PIEs, which their
+        -- compile did not refuse.
+        if !o.shared && CheckImage.dynamicNonPie (← IO.FS.readBinFile path) then
+          if let some e := FnAddr.linkNoPieRefusal (us.map (·.prog)) then die e
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).

@@ -6399,7 +6399,7 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   covers). The modelled writes are an `EnvOp.write` to a shared object
   (`Mem.EnvOps`) in its responses during an external call, or in the
   operations of the event that ends its turn at the top level (a call
-  in, `callIn fa args ops top`, `exit` or `abort`); and, during an `asm`
+  in, `callIn fa args ops lo top`, `exit` or `abort`); and, during an `asm`
   block, a write in the block's own `asmStep` or `asmRet` to memory the
   block may write (`Mem.AsmOps`: its memory output operands, shared or
   not, and with `asmMemory` the writable shared objects), since the block's callbacks,
@@ -8048,10 +8048,14 @@ environment has control (`State.wait`), it may:
 
 * return from the pending external call at the head of the waiting
   stack (`extRet v ops`);
-* call any function shared with it (`callIn fa args ops top`), by its
-  address `fa`, with the stack top `top` (the caller's `%rsp`, a layout
-  witness of the environment's choice that no contract sees,
-  `Event.erase`; docs/TRUST.md, *The layout witness*), as the ABI does: an exported function (external
+* call any function shared with it (`callIn fa args ops lo top`), by its
+  address `fa`, with the stack's low end `lo` and the stack top `top`
+  (the caller's `%rsp`). These are layout witnesses of the
+  environment's choice that no contract sees (`Event.erase`;
+  docs/TRUST.md, *The layout witness*). The ABI relation matches the
+  machine call by address (`Abi.AbiMatch`); which functions the
+  environment may call is the source's check (`CallInTarget`, a call in
+  elsewhere being the environment's violation): an exported function (external
   linkage), or one whose address has escaped, at the top level or as a
   callback during an external call or an `asm` block, from a block only
   if `asmMemory` holds (`asmRespOK`, *Inline assembly*). The target is
@@ -8104,7 +8108,8 @@ have no step is `EnvViolation`'s and `AsmViolation`'s.
 The semantics' state includes the trace so far (`openLTS` is over
 `State × List Event`, `CState.run s log`; `Step L E log`): it is the
 environment's state across calls and blocks, which the rules give the
-contracts with the layout witnesses erased (`Event.eraseLog`;
+contracts projected (`Mem.histView`, *The projected history*) and with
+the layout witnesses erased (`Event.eraseLog`;
 `Contract.pre` and `allowed`, `AsmContract.pre`, `allowed`
 and `trap`, `EnvSpec.topLevel`; the `diverge` clauses also take it, as
 obligations no rule checks), so a completed call (an
@@ -8252,7 +8257,7 @@ match no event (a call out with `%al` above 8 matches no `extCall`,
   C17's: a variadic definition is no call target). Every argument list
   fits there, so a machine call in there whose operations are admissible
   (a violation, `Mem.EnvBadOps`, or permitted, `Mem.EnvOps`) is matched
-  by a violation, by `callIn fa [] ops (Abi.inWitness d)` for one (the matching event is
+  by a violation, by `callIn fa [] ops stackLo (Abi.inWitness d)` for one (`stackLo` the machine's) (the matching event is
   not unique there; follow-up #518). One whose operations include a read
   that disagrees with memory before any violation has no matching event:
   such a response is impossible, whatever its arguments, and no violation
@@ -8772,6 +8777,52 @@ typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
 slot records; and AbiMatch's proof that it preserves the view at the
 target. Function specifications (`CallSpec`, `CallEntry`) see the view
 too (#239, *Function specifications*).
+
+**The projected history** (#699, per-return snapshot masks). Each
+return to the environment (`Event.retOut`) carries a snapshot of memory,
+which the source constrains only at the bytes of live shared objects
+(`Mem.SnapOK`: at a private address a source return admits any byte or
+none) and the boundary relation equates with the target's data memory.
+So the trace itself holds, at private addresses, bytes that the source
+leaves open. No check sees them. At each return, `Step.retOut` records
+the addresses it shares (`Mem.sharedMask`, appended to `Mem.retMasks`
+by `Mem.recordRet`). The event in the trace keeps the full snapshot;
+the copy recorded in the innermost pending frame's history
+(`recordEv`) is restricted to the mask (`Snapshot.restrict`). Every
+check that receives the history receives it projected (`Mem.histView`:
+each past `retOut`'s snapshot restricted to its own return's mask, a
+masked address reading as `none`), with its layout witnesses erased
+(`Event.eraseLog`): `Contract.pre` (`CallStep.external`,
+`Step.callPreUB`, `ExtPreOK`) and `allowed` (`ContractOK`); the `asm`
+contracts' `pre`, `allowed` and `trap` (`Step.asmS`, `Step.asmS0` and
+their `UB` rules, `ContractOK`, `Step.asmTrap`); `EnvSpec.topLevel`
+(`ContractOK`'s empty stack); the
+precondition of the `exit` call that returning from `main` is
+(`CStep.mainRet`, `CStep.mainRetUB`); and the function specifications
+(`CallEntry.log`, and the invocation's trace that `post`, `ends` and
+`trap` receive, `invView`; #789). A contract or specification therefore
+cannot read a past snapshot's byte at an address its return did not
+share. It loses nothing a real one relies on: an environment never sees
+private memory, and the source fixed no such byte. A shared byte may
+still carry a fact about private storage (a fragment of a pointer to a
+private object with a revealed address has one byte of its address,
+`Mem.intByte`), and a shared byte with no integer value (padding, an
+indeterminate byte) is as unconstrained as before. The masks are
+source-only bookkeeping: no operation of the units or of the
+environment reads `retMasks`, `Lc` and `Cfg` record them as C does, and
+the backend has none. The startup memory has none (`InitMem.retMasks`),
+and the masks stay one per `retOut` of the trace in every reachable
+state (`RetAligned`, `retAligned_reachable`, `cRetAligned_reachable`):
+`CStep.mainRet`, which makes `main`'s final return a call of `exit`,
+continues from the memory before that return's mask is recorded, so the
+mask is dropped with the event the call replaces; `CStep.mainRetUB`,
+where the call's precondition fails, steps silently to `.wrong`. Tests:
+`SemTestsSnap` (`histView_restricts`, `private_past_byte_unseen`,
+`shared_past_byte_seen`, `histView_no_mask`, `histView_two_masks`, `initMem_no_mask`),
+`SemTestsAsm.asm_pre_past_private_unseen`, `SemTestsEnvMem.toplevel_projected`
+(with `Lc` and `Cfg` counterparts), and `SemTestsCallSpecCb`'s `pqSpec`
+and `invView_erased`, which see the callback's call in with the witness
+erased.
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -10293,7 +10344,7 @@ meets.
   cancellation of p3 does not apply. GCC folds it to the null address,
   and so does the semantics: `Red.deref` and function decay of a null
   function pointer do not go wrong, so `p` starts null (**extension**,
-  GCC's behaviour; a call through it is still undefined; *More defined than C17 (6.5.3.2p4)*: since fn-ptr F3a the intake also admits the evaluated `*p` of a null function pointer object, `F p = 0; F q = *p;`, which starts `q` null, `SemTestsFnPtr.null_deref`, `null_deref_decay`)
+  GCC's behaviour; a call through it is still undefined; since fn-ptr F3a the intake also admits the evaluated `*p` of a function pointer object, `F p = 0; F q = *p;`, which starts `q` null, `SemTestsFnPtr.null_deref`, `null_deref_decay`; `Red.deref` designates whatever address `p` holds, so the decay gives `p` back for any non-null address too, even one where no function is, as from the bytes of `1UL`. <a id="c17-158"></a>*More defined than C17 (6.5.3.2p4): forbids* eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows)
   (`ResolveOK.nullTyped`, `nullInitOK`;
   `null_typed_refused`, `weak_fun_decay_typed_ok`, `weak_conv_typed_ok`,
   `frontend_weak_null`). The startup memory comes from the flattened
@@ -11302,13 +11353,12 @@ are about the open semantics `openLTS` in an environment `E`.
   (its descriptor or its bytes), but the views and the trace can still
   carry facts about private storage, which a specification may use: a
   shared pointer fragment to a private pointee with a revealed address
-  has a value, one byte of the pointer's numeric representation; each
-  `retOut`'s snapshot, the matching return's included, is in the trace,
-  constrained by the source only at the bytes of live shared objects
-  (`Mem.SnapOK`: at a private address a source return admits any byte
-  or none) and equated by the boundary relation with the target's whole
-  data memory (until #699); and an access to a private `volatile`
-  object is an event with its value. Facts that need the raw memory (an
+  has a value, one byte of the pointer's numeric representation; and an
+  access to a private `volatile` object is an event with its value. A
+  `retOut` snapshot in the trace a specification sees is projected
+  (`Mem.histView`, *The projected history*): it has no byte at an
+  address its return did not share, though a shared byte in it may be a
+  pointer fragment as above. Facts that need the raw memory (an
   unobserved private `static`'s contents) are
   `CImplementsFrom`'s invariant, over the raw memory. The
   specification's predicates are over the source projection: carrying
@@ -12002,6 +12052,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Thread-local storage](#c17-70) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
 | [Inline assembly](#c17-71) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
 | [String literals](#c17-72) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
+| [Linkage attributes and inline definitions](#c17-158) | 6.5.3.2p4 | eliminating a path, or treating it as unreachable, solely because it evaluates the indirection `*p` of a function pointer that is null or does not point to a function, when only the designator's decay follows |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
@@ -12400,7 +12451,7 @@ justified*):
    environment's memory operations and observable I/O, as normal
    responses, an event only as the operations of an event it makes
    while it has control: whenever it has control, a call in
-   (`callIn fa args ops top`), `exit` or `abort` (with a C `asm` block at
+   (`callIn fa args ops lo top`), `exit` or `abort` (with a C `asm` block at
    the head of the waiting stack, with input and output only, and a
    call in only from a block with `asmMemory`, `asmRespOK`); with an external call at the head of the
    waiting stack also `envStep` and `extRet`; in the source, with a C
@@ -12874,7 +12925,11 @@ exposed at the address. On this target `q` holds `p`'s representation,
 and C17 defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9; the
 integer-to-`void *` mapping is implementation-defined, 6.3.2.3p5, and
 GCC gives `f`'s address). Storing `v` through a held `void **pp =
-(void **)&r` and copying `r` whole into `q` does the same. Unlike c17-152 it goes
+(void **)&r` and copying `r` whole into `q` does the same in the model,
+but that variant is not a C17 witness: `*pp = v` stores to `r`, an `F`,
+through an lvalue of type `void *`, which 6.5p7 does not allow, and the
+model accepts it only because its effective-type rule is more permissive
+than C17's. The two-`memcpy` form above is the witness. Unlike c17-152 it goes
 through the whole decode, not `fnInts`, so #754's exposure rule fixes it
 only when widened to `fnWhole`: a whole copy of a non-null pointer with
 empty or object provenance recovers the function exposed at its
@@ -13479,7 +13534,7 @@ profile refusal):
   [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)):
   `F p = f, q = 0; unsigned long bits; __builtin_memcpy(&bits, &p, 8);
   void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
-  (or a store through a held `void **` and a whole copy) gives `q` the empty provenance
+  gives `q` the empty provenance
   `(void *)bits` has (`Mem.IntToPtr` has object candidates only), kept
   by the whole decode (`Mem.Decode.fnWhole`), so the call goes `wrong`
   though `f` is exposed, where C17 defines it (6.2.6.1p4, 6.5.2.2p9).

@@ -731,7 +731,8 @@ which changes which unsequenced accesses are undefined.
   the top-level `restrict` of their parameters). A pointer to `volatile
   void` is not (the qualifiers slice refuses `volatile`).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
-  pointer types of the slice, implicit (assignment, initialisation,
+  object or `void` pointer types of the slice (a conversion to or from a
+  pointer to a function is refused, *Function pointers* below), implicit (assignment, initialisation,
   argument passing, return, the result type of `?:` (C17 6.5.15p6), and
   the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
@@ -1267,10 +1268,10 @@ result is `void` or a slice type and whose parameters are unqualified
 slice types (`Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), none of them holding a pointer to
-a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's),
+a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's).
 A call through one passes at most `Slice.maxCallArgs` (22) arguments,
-and `Bounds` caps every call's type at six parameters
-(`Bounds.maxParams`), which binds. Admitted:
+and `Bounds` caps every call's type at the same 22 INTEGER parameters
+(`Bounds.maxParams`, stack arguments since #776). Admitted:
 
 * a function designator decaying to its address, as a value (C17
   6.3.2.1p4): `int (*f)(int) = inc;`, `g = inc;`, `ops[i] = add;`, and a
@@ -1338,13 +1339,17 @@ its operation's reason: arithmetic on, and a conversion from or to,
 such a pointer also report their own (`Slice.refusedOpWhy`); `&f` is
 in the slice since fn-ptr F3b-i, so a refused `&f` is refused for its
 type alone.
-The decay of `*p` for a null `p` (`F q = *p;`) is admitted and gives the
-null pointer, *more defined than C17* (6.5.3.2p4: GCC's folding, as for
-a weak function's `*f`, docs/C-SEMANTICS.md; `SemTestsFnPtr.null_deref`,
-`null_deref_decay`).
+The decay of `*p` (`F q = *p;`) is admitted and gives `p` back, for a
+null `p` (the null pointer) and for one holding any other address where
+no function is, *more defined than C17* (6.5.3.2p4: GCC's folding, as
+for a weak function's `*f`; it forbids eliminating such a path for the
+invalid indirection alone, docs/C-SEMANTICS.md, c17-158;
+`SemTestsFnPtr.null_deref`, `null_deref_decay`).
 Through lean-cc, a PIC compile refuses the address of a function with
 external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/COMPLETENESS.md, CODE-MODELS.md §10).
+docs/COMPLETENESS.md, CODE-MODELS.md §10), and a non-PIE build the
+address of a function no unit defines (`[driver.fn-addr-nopie]`,
+CODE-MODELS.md §2, #859).
 
 `Typed`'s `isPtr` and `qIsPtr` are object pointers only; `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is

@@ -607,12 +607,14 @@ check("classify: a conversion between a function pointer and an object pointer (
       and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (no C17 "
               "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
               "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
-check("classify: the implicit conversion of a function pointer compared with (void *)0 is fn-ptr",
-      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
-          "to void', an implicit conversion of a pointer to a function to 'void *', which the frontend gives when a "
-          "function pointer is compared with a 'void *' operand: against the null pointer constant '(void *)0' "
-          "(C17 6.3.2.3p3, 6.5.9p2) outside the slice until lean-c-frontend#327, against any other a constraint violation "
-          "(6.5.9p2)") == ["fn-ptr"])
+# The messages below are lean-cc's own, captured from small C examples
+# (fn-ptr F3a's sixth review): `(void *)0 == p`; `F a[2][2];` and
+# `F (*pa)[2];`; `int (* volatile p)() = 0;`; a call through `int (*q)()`;
+# and `volatile F p` called.
+check("classify: a comparison of (void *)0 with a function pointer is fn-ptr",
+      ca_("slice.conv", "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which "
+          "the frontend gives as the function pointer converted to 'void *' rather than as the constant's "
+          "conversion (C17 6.3.2.3p3, 6.5.9p2), is outside the slice until lean-c-frontend#327") == ["fn-ptr"])
 check("classify (round 5): a by-value nested unprototyped member is functions at the object, the access and "
       "the arithmetic; a conversion to or from an unprototyped pointer type is functions alone, a variadic one "
       "fn-ptr; 'v == f' for a 'void *' v is gnu-ext, '(void *)0 == f' fn-ptr; a pointer to an array of function "
@@ -5319,7 +5321,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The 12 refusals: where each code is used, and how often.
+# The 14 refusals: where each code is used, and how often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
          (os.path.join("Driver", "Frontend.lean"), "foldedRem"): 1,
@@ -5328,14 +5330,16 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
-         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1}
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 2}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
       not codeless_ and code_names_ == {"overflow": "overflow", "overflowCheck": "overflow-check",
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
-                                        "hiddenSysdef": "hidden-sysdef", "fnAddrPic": "fn-addr-pic"}
+                                        "hiddenSysdef": "hidden-sysdef", "fnAddrPic": "fn-addr-pic",
+                                        "fnAddrNoPie": "fn-addr-nopie"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5345,7 +5349,8 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 # catch-all) and holds whatever its message (no `match`).
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
-             "driver.hidden-sysdef": "pic", "driver.fn-addr-pic": "pic"}
+             "driver.hidden-sysdef": "pic", "driver.fn-addr-pic": "pic",
+             "driver.fn-addr-nopie": "pic"}
 
 
 def dcode_rule_ok_(c_):

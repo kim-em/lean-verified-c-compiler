@@ -747,7 +747,7 @@ the environment with `dn`, a final state. -/
 def CallTrace (I : Open.Image) : Prop :=
   ∃ evs₁ dc dr evs₂ dn t, (∀ e ∈ evs₁ ++ evs₂, Quiet (some e)) ∧
     Star (Open.lts I) (Open.init ccState)
-      (.callIn 0x401000 d0 0x110a0 [] :: (evs₁ ++ .callOut 0x401030 dc 0x110a0 :: .extRet dr [] :: (evs₂ ++ [.retOut dn])))
+      (.callIn 0x401000 d0 I.base.stackLo 0x110a0 [] :: (evs₁ ++ .callOut 0x401030 dc 0x110a0 :: .extRet dr [] :: (evs₂ ++ [.retOut dn])))
       t ∧ (Open.lts I).final t
 
 /-- **A call/return trace of the compiled code from the loaded state**
@@ -758,7 +758,7 @@ a call out at the foreign function's address; `g` returns, and `f`
 releases its frame and returns to the environment's return address, a
 final state. -/
 theorem cc_call_return' : CallTrace TI := by
-  have h0 : Open.Step TI (Open.init ccState) (some (.callIn 0x401000 d0 0x110a0 [])) (.run s0 ctl0 []) :=
+  have h0 : Open.Step TI (Open.init ccState) (some (.callIn 0x401000 d0 TI.base.stackLo 0x110a0 [])) (.run s0 ctl0 []) :=
     Open.Step.callIn (pc := Int64.ofNat 0x401000) (d' := d0) (ra := 0)
       (by unfold Open.OurCode Open.InRanges; decide +kernel)
       (hnil _ _) (by decide) (by decide) (by decide) ra0_foreign_cc ccMem_slot rfl rfl

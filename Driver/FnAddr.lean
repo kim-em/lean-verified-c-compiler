@@ -4,9 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Program
 import Driver.Refusal
+import Std.Data.HashSet
 
 /-!
-# The address of a function with external linkage in a PIC compile
+# The address of a function with external linkage in a PIC or non-PIE build
 
 A `-shared` link binds the library's own references to its exported
 functions locally (`-Bsymbolic-functions`, docs/design/CODE-MODELS.md
@@ -16,20 +17,35 @@ two addresses of one function compare unequal, an outcome C17 6.5.9p6
 excludes. A `-fpic`/`-fPIC` compile cannot know what a later `-shared`
 link exports, so in a PIC compile the driver refuses forming the address
 of any function with external linkage, defined in the unit or only
-declared there (`refusal`). That covers explicit `&f` (in the slice
+declared there (`picRefusal`). That covers explicit `&f` (in the slice
 since fn-ptr F3b-i) and the implicit
 conversion of a function designator to a pointer (C17 6.3.2.1p4: `= f`,
 `return f;`, an argument `apply(f)`, a static initialiser naming `f`). A
 direct call `f()` does not form the address. The address of a `static`
 function, which no link exports, is unaffected, and so is every PIE or
-non-PIC compile.
+non-PIC compile (but see the non-PIE refusal below).
 
 The refusal depends on the code model, so it is not a rejection of the
 compiler Theorem 1 covers (its totality gives `Accepted` the program for
 every `Opts`): lean-cc's driver makes it before that compiler runs, and
 docs/COMPLETENESS.md lists it as a driver refusal.
 
-Four entry points apply it (`picRefusal`): the driver's compile
+**In a non-PIE build** the address of a function a shared library
+defines is the canonical PLT entry the link makes for it, and that is its
+address in the library too only when the link makes it canonical: a
+library that binds its references locally, or a library function a
+`-no-pie` link resolves our reference to without one, gives the library
+another address (fn-ptr F3a's sixth review: a GCC library's `grab()`
+storing `inc`'s address, compared with our `-fno-pie` unit's, unequal).
+The model has no GOT to take the library's own address through (section
+2 of docs/design/CODE-MODELS.md), so the driver refuses the address of a
+function with external linkage that the unit only declares, in a non-PIE
+compile (`noPieRefusal`): body references and address words alike. A
+unit compiled as a PIE and linked with `-no-pie` is refused at the link,
+by the delivery link's check and `--check-image`, for an address of a
+function no unit of the link defines (`linkNoPieRefusal`).
+
+Four entry points apply the compile's refusals (`addrRefusal`): the driver's compile
 (`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`)
 and the reconstruction of `--check-image --c-unit`
 (`CUnit.compileCSrc`). The replay of a recorded unit
@@ -117,16 +133,21 @@ def stmtListAddrs : List Stmt → List (String × SrcPos)
   | st :: ss => stmtAddrs st ++ stmtListAddrs ss
 end
 
-/-- Whether `s` names a function of `P` with external linkage. -/
-def externalFn (P : Program) (s : String) : Bool :=
-  match P.functions.toList.find? (·.symbol == s) with
-  | some f => f.linkage == .external
-  | none => false
+/-- The symbols of the functions `P` defines (gives a body). -/
+def definedFns (P : Program) : Std.HashSet String :=
+  P.functions.foldl (init := {}) fun acc f => if f.body.isSome then acc.insert f.symbol else acc
 
-/-- The first place `P` forms the address of a function with external
-linkage, with the function's symbol: in a function body (not as a direct
-callee), or as an address item of an object definition's initialiser. -/
-def firstExternalAddr (P : Program) : Option (String × SrcPos) :=
+/-- The symbols of `P`'s functions with external linkage: all of them, or
+(`declaredOnly`) those `P` only declares, defining none of that symbol. -/
+def externalFns (P : Program) (declaredOnly : Bool := false) : Std.HashSet String :=
+  let defined := definedFns P
+  P.functions.foldl (init := {}) fun acc f =>
+    if f.linkage == .external && (!declaredOnly || !defined.contains f.symbol) then acc.insert f.symbol else acc
+
+/-- Every place `P` forms the address of a global, with the global's
+symbol: in a function body (not as a direct callee), or as an address item
+of an object definition's initialiser. -/
+def addrSites (P : Program) : List (String × SrcPos) :=
   let inBodies := P.functions.toList.flatMap fun f => match f.body with
     | some b => stmtAddrs b.body
     | none => []
@@ -136,7 +157,19 @@ def firstExternalAddr (P : Program) : Option (String × SrcPos) :=
       | .addr s _ => some (s, g.loc)
       | _ => none
     | none => []
-  (inBodies ++ inData).find? (externalFn P ·.1)
+  inBodies ++ inData
+
+/-- The first place `P` forms the address of a function with external
+linkage (`addrSites`), with the function's symbol. -/
+def firstExternalAddr (P : Program) : Option (String × SrcPos) :=
+  let ext := externalFns P
+  (addrSites P).find? (ext.contains ·.1)
+
+/-- The first place `P` forms the address of a function it only declares
+(`externalFns`, `addrSites`), with the function's symbol. -/
+def firstDeclaredAddr (P : Program) : Option (String × SrcPos) :=
+  let decl := externalFns P (declaredOnly := true)
+  (addrSites P).find? (decl.contains ·.1)
 
 /-- The refusal's text after the position. -/
 def refusalText (s : String) : String × String :=
@@ -150,5 +183,39 @@ def picRefusal (pic : Bool) (P : Program) : Option String :=
     let (before, after) := refusalText f
     subsetRefusal .fnAddrPic (toString pos) before after
   else none
+
+/-- The non-PIE refusal's text, around the position, of the address of
+`s`, taken `how`. -/
+def noPieText (s how : String) : String × String :=
+  (s!"the address of '{s}', a function with external linkage {how}, is ",
+   " (a non-PIE link resolves our PC-relative reference or address word to a PLT entry of the executable's, which is the function's address only if the link makes it the canonical one; a shared library that binds its own references locally, or whose function the link does not give a canonical entry, takes it at another address, and the two compare unequal, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md section 2). Direct calls are not affected, nor is the address of a function a unit of the program defines; to compile it, call it directly, or define it in a unit, or compile and link as a PIE (-fPIE -pie, or the host compiler's default where that is PIE)")
+
+/-- The refusal, in a non-PIE compile (`nonPie`), of the first address of
+a function `P` only declares (`firstDeclaredAddr`), if any: the compile
+cannot tell whether a shared library defines it. -/
+def noPieRefusal (nonPie : Bool) (P : Program) : Option String :=
+  if nonPie then (firstDeclaredAddr P).map fun (f, pos) =>
+    let (before, after) := noPieText f "this unit only declares, taken in a non-PIE compile (-fno-pie, or the host compiler's default where that is not PIE)"
+    subsetRefusal .fnAddrNoPie (toString pos) before after
+  else none
+
+/-- The refusal, for the C units `ps` linked into a dynamically linked
+non-PIE executable, of the first address one of them takes of a function
+it only declares and no unit of `ps` defines, if any. It covers the units
+a non-PIE compile did not refuse (`noPieRefusal`): those compiled as PIEs
+(`-fPIE`) and linked with `-no-pie`. -/
+def linkNoPieRefusal (ps : List Program) : Option String :=
+  let defined : Std.HashSet String := ps.foldl (fun acc P => (definedFns P).fold (·.insert ·) acc) {}
+  ps.findSome? fun P =>
+    let decl := externalFns P (declaredOnly := true)
+    ((addrSites P).find? fun (s, _) => decl.contains s && !defined.contains s).map
+    fun (f, pos) =>
+      let (before, after) := noPieText f "no unit of the link defines, taken by a unit linked into a non-PIE executable (-no-pie)"
+      subsetRefusal .fnAddrNoPie (toString pos) before after
+
+/-- The driver's refusals of a function's address by code model: in a PIC
+compile (`picRefusal`), and in a non-PIE one (`noPieRefusal`). -/
+def addrRefusal (pic nonPie : Bool) (P : Program) : Option String :=
+  (picRefusal pic P).orElse fun _ => noPieRefusal nonPie P
 
 end Driver.FnAddr

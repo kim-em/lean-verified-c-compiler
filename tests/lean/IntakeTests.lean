@@ -2828,7 +2828,7 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "struct S { int (*(*p)[2])(int); int n; }; int h(struct S *s) { return (s + 1) == s; }"
   "or pointers to functions in an array of arrays or under a pointer to an array" == some true
 #guard anyMsg? "struct S { int (*p[2])(int, ...); int n; }; int h(struct S *s) { return s->n; }"
-  "'array of pointer to a function type', which holds a pointer to a function type: it points to a variadic" == some true
+  "'array of pointer to a function type', which holds a pointer to a function type: the pointer it holds points to a variadic" == some true
 #guard anyMsg? "int (*p)(int (*)()); int h(void) { return 0; }" "points to a function type without a prototype" == some true
 #guard anyMsg? "int (*p)(int (*)(float)); int h(void) { return 0; }" "has type 'float'" == some true
 -- Every parameter outside the slice is named, in either order.

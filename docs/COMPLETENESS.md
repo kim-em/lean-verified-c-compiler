@@ -301,7 +301,7 @@ refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
 locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
 address of the same function could compare unequal to it (C17 6.5.9p6).
 A direct call `inc(0)` and a `static` function's address are accepted,
-and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one. `--emit-c-unit`
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one, but for the non-PIE refusal below. `--emit-c-unit`
 and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
@@ -311,28 +311,45 @@ identity: under D1 (CODE-MODELS §10) a locally bound call and a
 preemptible GOT lookup could select different definitions, which
 6.5.9p6's function identity forbids.
 
+**Refused: the address of a declared function in a non-PIE build**
+(fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
+resolves our PC-relative reference or address word to a PLT stub of the
+executable's, and a PLT stub is not the function's canonical address
+unless `ld` made it so: a shared library's own GOT can give it another,
+and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
+`grab()` storing its `inc`'s address). So under `-fno-pie` (or a
+non-PIE host default), a unit that forms the address of a function with
+external linkage it only declares is refused, in a body or an address
+word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
+linked `-no-pie` is refused at the link, by the delivery link's check
+and by `--check-image` of a dynamically linked `ET_EXEC`, for the
+address of a function no C unit of the link defines. The address of a
+function a unit of the link defines, and a direct call, are accepted.
+The compile cannot tell a declared function another unit defines from a
+shared library's, so a `-fno-pie` unit taking the address of a function
+another unit defines is refused too; compiled `-fPIE`, it links
+`-no-pie` and is checked. The fix takes the address through the GOT, as
+GCC does (`movq inc@GOTPCREL(%rip)`), which needs the GOT slice (`pic`).
+
 **Failing at the link or the image check: the address of a shared
-library's function** (fn-ptr F3a; docs/design/CODE-MODELS.md §2). The
-compile cannot tell a shared library's function from one another unit
-of the executable defines, so it accepts `int (*p)(int) = putchar;`.
-In a function body, the PC-relative reference cannot be linked into a
-PIE: `ld` refuses it ("relocation R_X86_64_PC32 against symbol ... can
-not be used when making a PIE object"), and lean-cc passes that error
-on; a `-no-pie` link takes it through a canonical PLT entry, checked. As
-an address word in our data (`static int (*p)(int) = putchar;`), what
-happens depends on what the link makes of the function. When the link
-gives it no address in the image, the model's link has no definition
-of it (`LinkError.undefinedRef`): the word alone, PIE or not. When the
-loader writes the word (a dynamic relocation, as when a direct call gave
-the function a PLT entry), the check refuses that. When a `-no-pie`
-link gives it a canonical PLT entry and resolves the word to it at link
-time (a body also taking its address PC-relatively), the check accepts
-the link, and both addresses are the canonical entry, so they compare
-equal (C17 6.5.9p6). A body's reference needs the GOT slice (`pic`),
-which reaches such functions through the GOT; an address word in our
-data, `static F p = putchar;`, needs the loader to write an image word
-as well, a decision on initialiser relocations that CODE-MODELS §10
-leaves separate (tests/run.sh, the `fa-dso` tests).
+library's function in a PIE** (fn-ptr F3a; docs/design/CODE-MODELS.md
+§2). The compile cannot tell a shared library's function from one
+another unit of the executable defines, so it accepts `int (*p)(int) =
+putchar;` in a PIE compile. In a function body, the PC-relative
+reference cannot be linked into a PIE: `ld` refuses it ("relocation
+R_X86_64_PC32 against symbol ... can not be used when making a PIE
+object"), and lean-cc passes that error on. As an address word in our
+data (`static int (*p)(int) = putchar;`), what happens depends on what
+the link makes of the function. When the link gives it no address in
+the image, the model's link has no definition of it
+(`LinkError.undefinedRef`): the word alone. When the loader writes the
+word (a dynamic relocation, as when a direct call gave the function a
+PLT entry), the check refuses that. A body's reference needs the GOT
+slice (`pic`), which reaches such functions through the GOT; an address
+word in our data, `static F p = putchar;`, needs the loader to write an
+image word as well, a decision on initialiser relocations that
+CODE-MODELS §10 leaves separate (tests/run.sh, the `fa-dso` tests).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU

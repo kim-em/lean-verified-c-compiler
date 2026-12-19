@@ -4,8 +4,10 @@
    the unit passed as a parameter and as a variadic argument (6.5.2.2p7:
    no promotion changes it; also past the sixth argument, on the stack),
    and the foreign function calling it back; a pointer received back as a
-   result and called; the address of a foreign function the unit
-   declares, passed out and called through; and a function of the unit
+   result and called; the address of a foreign function, received from
+   the foreign side (the unit taking it itself is refused in a non-PIE
+   compile, [driver.fn-addr-nopie], fn-ptr F3a), passed out and called
+   through; and a function of the unit
    taking a pointer to a function, called back by the foreign side with
    one (an incoming parameter), and one returning a pointer to a
    function, called back by the foreign side, which calls the result. */
@@ -14,7 +16,7 @@ int putchar(int c);
 int fapply(int (*f)(int), int x);
 int fsumv(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
-int fdec(int x);
+int (*fgetdec(void))(int);
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x);
 int fpick(int (*(*pick)(int))(int), int k, int x);
 
@@ -25,7 +27,8 @@ static int (*upick(int k))(int) { return k ? sq : inc; }
 
 int main(void) {
   int (*k)(int) = fkeep(sq);
-  int r = fapply(inc, 1) + fapply(fdec, 10) + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(&fdec)(3);
+  int (*d)(int) = fgetdec();
+  int r = fapply(inc, 1) + fapply(d, 10) + fsumv(2, inc, 3, sq, 4) + k(5) + fkeep(d)(3);
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, inc, 3, sq, 4) - 26;
   r += fvia(uapply, sq, 3) - 109;

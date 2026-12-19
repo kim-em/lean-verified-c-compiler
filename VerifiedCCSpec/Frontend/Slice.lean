@@ -50,8 +50,10 @@ docs/design/SLICES.md).
   declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
-  structure or union parameters or results, no enums, floating types or
-  function pointers, no complex or atomic types, no variable length
+  structure or union parameters or results, no enums or floating types,
+  no function pointers but those of `Ty.fn` (fn-ptr F3a: prototyped,
+  non-variadic, with integer and pointer signatures, not as parameters,
+  results or members until F3b), no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -126,7 +128,8 @@ docs/design/SLICES.md).
   function type of the slice (fn-ptr F3a, `checkCallee`); and direct calls of a named function
   (the callee is the decayed designator of a function the unit declares),
   a variadic one included, whose trailing arguments are of the slice's
-  scalar types after the default argument promotions (C17 6.5.2.2p7;
+  scalar types after the default argument promotions, function pointers
+  included since fn-ptr F3b-i (C17 6.5.2.2p7;
   `defaultArgPromotion` between integer types is in `checkConv`);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
@@ -552,10 +555,16 @@ def fnSigWhy : Nat → FunType → String
 its signature gives (`fnSigWhy`); an array of or a pointer to such a
 type is said to hold one. -/
 def fnPtrTyMsg (what : String) (q : QualType) : String :=
+  -- A pointer to a function itself, or a type holding one (an array of
+  -- them, a pointer to one).
+  let direct := CType.isFnPtr q.ty
+  let kind := if direct then "a pointer to a function type" else "which holds a pointer to a function type"
+  let it := if direct then "it" else "the pointer it holds"
   let why := match CType.heldFun? q.ty with
-    | some f => fnSigWhy 64 f
+    | some f =>
+      let w := fnSigWhy 64 f
+      if w.startsWith "it points" then it ++ w.drop 2 else w
     | none => "outside the slice"
-  let kind := if CType.isFnPtr q.ty then "a pointer to a function type" else "which holds a pointer to a function type"
   s!"{what} has type '{QualType.show q}', {kind}: {why}"
 
 /-- For the messages of a type outside the slice that holds a pointer to
@@ -1909,8 +1918,8 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
   -- A call through a pointer to a function (fn-ptr F3a, C17 6.5.2.2p1):
   -- `fp(x)`, `ops[i](a, b)`, `(*fp)(x)`. Its type is the pointee's, which
   -- is prototyped and not variadic (`Ty.fn`), with at most `maxCallArgs`
-  -- (22) parameters; `Bounds` caps every call's type at six
-  -- (`Bounds.maxParams`), so it binds, and this message starts at 23.
+  -- (22) parameters; `Bounds` caps every call's type at the same 22
+  -- INTEGER parameters (`Bounds.maxParams`), and refuses 23 too.
   | _ =>
     match QualType.slice? fn.ty with
     | some (.ptr (.fn _ _)) => checkFunType loc "the called function" fty floats ++

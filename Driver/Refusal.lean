@@ -40,6 +40,10 @@ inductive RefusalCode where
   /-- The address of a function with external linkage in a PIC compile
   (`Driver.FnAddr`; docs/design/CODE-MODELS.md §10). -/
   | fnAddrPic
+  /-- The address of a function the unit only declares, with external
+  linkage, in a non-PIE compile (`Driver.FnAddr`; docs/design/CODE-MODELS.md
+  §2). -/
+  | fnAddrNoPie
   deriving DecidableEq, Repr
 
 /-- The code's name, printed after `driver.` (`[driver.NAME]`). -/
@@ -52,6 +56,7 @@ def RefusalCode.name : RefusalCode → String
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
   | .fnAddrPic => "fn-addr-pic"
+  | .fnAddrNoPie => "fn-addr-nopie"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER
 [driver.CODE]`, for the file or position `loc`. -/
