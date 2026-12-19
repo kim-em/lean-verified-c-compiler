@@ -1809,11 +1809,17 @@ frontend, report it to `lean-c-frontend` as an issue.
       when it has the pending call's result shape, `RetShape`, in both
       the `EnvOps` and the `EnvBadOps` arm, with a malformed-return
       control beside the malformed-call fixture; independently of the
-      contract, an `extRet` or `envStep` with successful operations and
-      no pending external call at the head of the stack is `envBad`, and
-      so is an `extRet` of the right shape whose result does not decode
-      (`OfAbiRet`: a `_Bool` of 2), as `EnvViolation` has them and the
-      rewrite in C, `Lc` and `Cfg` keeps them; a forbidden
+      contract, an `envStep`, or an `extRet` that passes `RetShape`
+      (which comes first, with or without a pending call: an
+      `.unread` result has no step even with nothing pending), with
+      successful operations and no pending external call at the head of
+      the stack is `envBad`, and in C so is an `extRet` of the right
+      shape whose result does not decode (`C.OfAbiRet`: a `_Bool` of 2),
+      as `EnvViolation` has them; the rewrite keeps each semantics' own
+      decoder, so `Lc` and `Cfg`, which lower `_Bool` to an unsigned
+      byte, decode that event as an ordinary return, and the fixture
+      expects C's violation beside the two IR returns, with a
+      no-pending `.unread` control beside `.extRet none []`; a forbidden
       response whose read cannot place what it exposes has no `EnvOps`
       outcome and, being forbidden, no `envPlaceUB`, so unless its list
       is `EnvBadOps` it has no step; the fixture covers the permitted
@@ -2235,7 +2241,12 @@ frontend, report it to `lean-c-frontend` as an issue.
         a hidden definition the linker made local in a dynamically linked
         executable (the bundled `lld` makes every one `LOCAL HIDDEN`, GNU
         ld one a PLT32 call refers to in a PIE), at the model's address,
-        so Lake's eager link with `leanc`'s flags passes
+        when its ELF name is unambiguous: beside a foreign file-scope
+        `static` of the same name the link is refused
+        (`hiddenLocalUnwitnessed`, `tests/visibility/run.sh`'s
+        `picinner.c` and `fstatic.c` case), which a Lake executable
+        pulling an ordinary foreign archive member with a colliding
+        static name would meet; otherwise Lake's eager link with `leanc`'s flags passes
         `--check-image`. Hidden is about dynamic export, not
         same-image reachability: a foreign object linked into the same
         executable or shared object can still call a hidden definition,
@@ -2519,7 +2530,16 @@ frontend, report it to `lean-c-frontend` as an issue.
         alignment-increasing conversion to a structure pointer whatever
         the value (issue #361). Admitting that cast for a suitably
         aligned value (C17 6.3.2.3p7, 6.7.2.1p15) is a prerequisite of
-        the unmodified-header fixtures, small ones included;
+        the unmodified-header fixtures, small ones included, and so is
+        admitting the scalar-pointee conversions `Slice.checkBackCast`
+        refuses whatever the value (a one-byte pointee to an eight-byte
+        one): the retained `lean_alloc_ctor_memory` under the pinned
+        mimalloc profile converts `(size_t *)(((char *)r) + sz1)`, and
+        EmitC's `UInt16`, `UInt32` and `UInt64` constructor-field
+        getters and setters cast and dereference inline, which also
+        reaches `Slice.checkCondArms` (C17 6.3.2.3p7, and 6.5.6p8,
+        6.5p6–7 for the offset and access); the fixture exercises the
+        unchanged allocation helper;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
