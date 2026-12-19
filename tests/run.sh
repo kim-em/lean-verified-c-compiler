@@ -695,6 +695,144 @@ if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
     pass "shared: a foreign constructor of the dlopen root calls a checked export of its dependency, after the dependency's relocation; a later call sees the update"
   else fail "shared: initialiser fixture: got '${r:-}', not '1'"; fi
 fi
+# The caller's objects on the same stack (CODE-MODELS section 10, #645):
+# run tests of the four fixtures there, a gcc host whose automatic
+# buffers reach a checked library's exports by pointer. (a) A caller's
+# buffer passed to an export, which reads and rewrites it. (b) One
+# caller buffer passed to two exports in turn; the second sees the
+# first's writes alone. (c) outer calls the host's host_cb with its own
+# local loc; host_cb updates loc[0], passes its own local buffer to the
+# export inner, and returns; outer then reads loc and a scalar it kept.
+# (d) after calls host_announce, which passes its local buffer to put
+# and returns; after then calls deep, whose recursion runs over that
+# buffer's addresses: host_note sees each frame's array, and the host
+# checks that one overlaps the old buffer and one lies below it. The
+# fixtures show machine behaviour only: their coverage by the theorem
+# is #645's PR C.
+cat > "$shd/stk.c" <<'EOF'
+int host_cb(int *q, int x);
+int host_announce(int n);
+void host_note(int *p);
+int fill(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 2 + i; }
+  return s;
+}
+void put(int *p, int n, int v) { for (int i = 0; i < n; i++) p[i] = v + i; }
+int scale(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 3; }
+  return s;
+}
+int inner(int *p, int n, int v) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = v + i; }
+  return s;
+}
+int outer(int x) {
+  int loc[2];
+  int k = x * 7;
+  loc[0] = x;
+  loc[1] = x + 1;
+  int r = host_cb(loc, x);
+  return r + loc[0] * 100 + loc[1] * 10 + k;
+}
+int deep(int d) {
+  int a[64];
+  for (int i = 0; i < 64; i++) a[i] = d * 64 + i;
+  host_note(a);
+  int s = 0;
+  if (d > 0) s = deep(d - 1);
+  for (int i = 0; i < 64; i++) s = s + a[i];
+  return s;
+}
+int after(int n) {
+  int r = host_announce(n);
+  return r * 1000 + deep(7);
+}
+EOF
+cat > "$shd/stkhost.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+int fill(int *, int); void put(int *, int, int); int scale(int *, int);
+int inner(int *, int, int); int outer(int); int after(int);
+static int seen[2];
+int host_cb(int *q, int x) {
+  int hb[3] = { 4, 5, 6 };
+  seen[0] = q[0]; seen[1] = q[1];
+  q[0] = q[0] + 1;
+  int s = inner(hb, 3, q[0]);
+  printf("inner %d %d %d %d\n", s, hb[0], hb[1], hb[2]);
+  return s + x;
+}
+static uintptr_t ann_lo, ann_hi;
+static int below, over;
+int host_announce(int n) {
+  int hb[8];
+  for (int i = 0; i < 8; i++) hb[i] = -1;
+  put(hb, 8, n);
+  ann_lo = (uintptr_t)hb; ann_hi = (uintptr_t)(hb + 8);
+  printf("put %d %d %d\n", hb[0], hb[1], hb[7]);
+  return hb[0] + hb[7];
+}
+/* deep's array at p: whether one lies wholly below host_announce's
+   buffer, and whether one overlaps it. */
+void host_note(int *p) {
+  uintptr_t lo = (uintptr_t)p, hi = (uintptr_t)(p + 64);
+  if (hi <= ann_lo) below = 1;
+  if (lo < ann_hi && ann_lo < hi) over = 1;
+}
+int main(int argc, char **argv) {
+  if (argc != 2) return 2;
+  int r;
+  switch (argv[1][0]) {
+  case 'a': {
+    int a[4] = { 1, 2, 3, 4 };
+    r = fill(a, 4);
+    printf("%d %d %d %d %d\n", r, a[0], a[1], a[2], a[3]);
+    return 0; }
+  case 'b': {
+    int b[4] = { 9, 9, 9, 9 };
+    put(b, 4, 100);
+    printf("%d %d %d %d\n", b[0], b[1], b[2], b[3]);
+    r = scale(b, 4);
+    printf("%d %d %d %d %d\n", r, b[0], b[1], b[2], b[3]);
+    return 0; }
+  case 'c':
+    r = outer(5);
+    printf("%d %d %d\n", r, seen[0], seen[1]);
+    return 0;
+  case 'd':
+    r = after(20);
+    printf("%d %d %d\n", r, below, over);
+    return 0;
+  }
+  return 2;
+}
+EOF
+if shared_ok "stack-buffer fixtures" "$shd/libstk.so" -fPIC -shared "$shd/stk.c"; then
+  rm -f "$shd/stkhost"
+  if gcc "$shd/stkhost.c" "$shd/libstk.so" -Wl,-rpath,"$shd" -o "$shd/stkhost" 2>"$shd/err"; then
+    # stkrun FIXTURE WANT WHAT: the host's output for FIXTURE is WANT.
+    stkrun() {
+      local r=
+      if r=$("$shd/stkhost" "$1" 2>&1) && [ "$r" = "$2" ]; then pass "shared: stack buffers ($1): $3"
+      else fail "shared: stack buffers ($1): got '$r', not '$2'"; fi
+    }
+    # fill returns 1+2+3+4 and leaves a[i] = 2 a[i] + i.
+    stkrun a "10 2 5 8 11" "a caller's buffer passed to an export: the export reads the caller's bytes, and the caller sees its writes"
+    # put writes 100..103; scale returns their sum and triples them.
+    stkrun b $'100 101 102 103\n406 300 303 306 309' "one caller buffer passed to two exports in turn: the second sees the first's writes"
+    # host_cb sees loc = {5, 6} and makes loc[0] 6; inner returns 4+5+6
+    # and writes 6, 7, 8; host_cb returns 15 + 5; outer adds 600, 60 and
+    # its kept k = 35.
+    stkrun c $'inner 15 6 7 8\n715 5 6' "a reentrant callback: the export's local reaches the host, whose local buffer reaches a second export; the first export's frame and the host's update survive"
+    # put writes 20..27 and host_announce returns 20 + 27; deep(7) sums
+    # 64 d + i over d = 0..7 and i = 0..63 (130816); its arrays reach
+    # below the buffer host_announce passed, and one overlaps it.
+    stkrun d $'put 20 21 27\n177816 1 1' "a callback whose host function passes a local buffer and returns: the resumed export's deeper calls run over those addresses"
+  else fail "shared: stack-buffer fixtures: link the host: $(head -3 "$shd/err")"; fi
+fi
 # Refusals: each names its cause and leaves no output.
 gcc -fPIC -c -x c - -o "$shd/foreign.o" <<<'int z(void) { return 3; }'
 printf 'extern int x;\n' > "$shd/decl.c"
