@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
+import VerifiedCC.Proof.CStep.Mem
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -208,7 +209,10 @@ call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
     (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
-  exact ⟨_, _, .extRet announce_allowed hops (.val (hofs _ _)) .here⟩
+  have hA : ∀ x, getSpec.area [.extCall "get" [] 0] x → getSpec.imageArea x :=
+    fun _ h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls, ActiveCall.next] at hc
+  exact ⟨_, _, .extRet announce_allowed (Proof.CStep.envOps_mono hA hops) (.val (hofs _ _)) .here
+    (by simp [RetBreach, activeCalls, ActiveCall.next])⟩
 
 /-- **Under `getSpec`, the unannounced return is the environment's
 violation**: the step exists, and every step on that response goes to

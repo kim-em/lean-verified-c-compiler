@@ -140,7 +140,7 @@ theorem unlisted_not_envBad :
       (some (.extRet (some (.mk 32 1)) [])) s' → s' ≠ .envWrong := by
   have hof : OfAbiRet L2 (L2.comps 0) (L2.enums 0) Mem.empty (.int .int) (some (.mk 32 1)) Mem.empty (.int 1) :=
     .val (OfAbi.int (n := 4) (v := 1) (by decide) rfl rfl)
-  refine ⟨⟨_, .extRet (by trivial) .nil hof .here⟩, fun s' h => ?_⟩
+  refine ⟨⟨_, .extRet (by trivial) .nil hof .here (by simp [RetBreach, activeCalls, ActiveCall.next])⟩, fun s' h => ?_⟩
   cases h with
   | extRet => nofun
   | extRetNoreturnUB _ _ _ hd => exact absurd hd (by decide +kernel)
@@ -149,10 +149,11 @@ theorem unlisted_not_envBad :
     rcases hv with ⟨-, hb | ⟨m₁, hm, hv⟩⟩
     · cases hb
     · cases hm
-      rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩
+      rcases hv with hn | hn | ⟨f, args, hist, rt, e, c, k, a, stk', hs, hn⟩ | hr
       · exact absurd rfl (hn _ _ _ _ _ _ _ _ _)
       · exact absurd trivial hn
       · cases hs; exact absurd ⟨_, _, hof⟩ hn
+      · simp [RetBreach, activeCalls, ActiveCall.next] at hr
   | asmBad hv => simp [AsmViolation] at hv
 
 end VerifiedCC.Target.ForeignPrivateTests

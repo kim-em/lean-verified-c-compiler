@@ -1559,7 +1559,7 @@ theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs 
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
         [.asm addMemInfo ins [.callIn 64 [] [] 0 0] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    (by decide) .nil .nil rfl .nil
+    (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-- **A block may trap** (`asm volatile ("ud2")`): the process ends
 abnormally, as at `__builtin_trap()`, when the contract allows it
@@ -1908,8 +1908,8 @@ theorem asm_noblock_impossible_read (log : List Event) :
     ¬ AsmViolation L .any log [] mem (.asmStep [.read 48 5]) ∧
     ¬ AsmViolation L .any log [] mem (.asmRet [] [.read 48 5] none) ∧
     AsmViolation L .any log [] mem (.asmStep []) ∧ AsmViolation L .any log [] mem (.asmRet [] [] none) := by
-  have h : ¬ (Mem.EnvBadOps EnvSpec.any.imageArea mem [.read 48 5] ∨
-      ∃ m₁, Mem.EnvOps EnvSpec.any.imageArea mem [.read 48 5] m₁) := by
+  have h : ¬ (Mem.EnvBadOps (EnvSpec.any.area log) mem [.read 48 5] ∨
+      ∃ m₁, Mem.EnvOps (EnvSpec.any.area log) mem [.read 48 5] m₁) := by
     rintro (hbad | ⟨m₁, hops⟩)
     · cases hbad with
       | readBad hn => exact hn 2 _ 48 ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩

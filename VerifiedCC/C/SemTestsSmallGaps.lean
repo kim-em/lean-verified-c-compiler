@@ -994,10 +994,10 @@ def stopFrame : Frame := .pending "stop" [] [] intTy (.hole []) .discard .stop a
 /-- A return from the external `stop`, which its contract allows, is
 undefined (C11 6.7.4p8), after its event; it is not under `L2`, whose
 units do not declare `stop`. -/
-theorem noreturn_ext_ret_ub (m : Mem) :
+theorem noreturn_ext_ret_ub (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet (some (.mk 32 0)) [])) .wrong ∧
       ¬ ∃ d ∈ L2.funDecls ⟨none, "stop"⟩, d.2.noreturn = true :=
-  ⟨.extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel),
+  ⟨.extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
     by decide +kernel⟩
 
 /-- A response that is no return of an `int` (no result) is not one

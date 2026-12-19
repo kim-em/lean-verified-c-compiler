@@ -830,6 +830,18 @@ theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem
   | output _ ih => exact .output ih
   | input _ ih => exact .input ih
 
+/-- Operations with no allocation are permitted over any area. -/
+theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A ops m') (hn : ∀ a n, EnvOp.alloc a n ∉ ops) : m.EnvOps A' ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr (ih fun a n h => hn a n (by simp [h]))
+  | write hs hw _ ih => exact .write hs hw (ih fun a n h => hn a n (by simp [h]))
+  | alloc _ _ _ _ _ _ _ => exact absurd List.mem_cons_self (hn _ _)
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr (ih fun a n h => hn a n (by simp [h]))
+  | output _ ih => exact .output (ih fun a n h => hn a n (by simp [h]))
+  | input _ ih => exact .input (ih fun a n h => hn a n (by simp [h]))
+
 
 /-- Operations that break the contract over an area break it over a
 larger one. -/

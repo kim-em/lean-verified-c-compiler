@@ -551,7 +551,7 @@ theorem memC₁_eq : memC₁ = memC 0 := by
   · simp [h]
 
 /-- The decrement's operations: writing 0 over the count of 1. -/
-theorem dec_write_ops : (memC 1).EnvOps decE.imageArea [.write 0x3000 0] memC₁ :=
+theorem dec_write_ops {A : Nat → Prop} : (memC 1).EnvOps A [.write 0x3000 0] memC₁ :=
   .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
 
 /-- **The decrement**: from a count of 1 the environment writes 0, and
@@ -706,7 +706,7 @@ theorem memGf_shBlock {b : BlockId} {B : ShBlock} (h : memGf.shBlock? b = some B
     · exact absurd rfl h1
 
 /-- The operations that free the object. -/
-theorem toplevel_free_ops : memG.EnvOps objE.imageArea [.free 0x3000] memGf := .free rfl rfl rfl rfl .nil
+theorem toplevel_free_ops {A : Nat → Prop} : memG.EnvOps A [.free 0x3000] memGf := .free rfl rfl rfl rfl .nil
 
 /-- After them, no object is in the view, so a call in with the pointer
 that was the object's is refused. -/

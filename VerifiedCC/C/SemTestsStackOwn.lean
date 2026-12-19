@@ -66,8 +66,7 @@ theorem callIn_meets_below : (bufMem 0x7f00).EnvMeets 0x7000 0x8000 :=
 theorem callIn_meets_envBad :
     EnvViolation L0 .any [] [] (bufMem 0x7f00) (.callIn 64 [] [] 0x7000 0x8000) := by
   refine .inr ⟨_, .nil, .inl ?_, .inr (.inr (.inr callIn_meets_below))⟩
-  rintro ⟨u, d, body, h, -⟩
-  obtain ⟨b, blk, f, hb, -, -, -, hk, -⟩ := h
+  rintro ⟨u, d, body, b, blk, f, hb, -, -, -, hk, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at hk
   · simp [bufMem, h0] at hb
@@ -84,8 +83,8 @@ theorem callIn_above_ok : ¬ (bufMem 0x8000).EnvMeets 0x7000 0x8000 := by
 theorem callIn_dead_ok : ¬ (Mem.free (bufMem 0x7f00) 0 (bufBlk 0x7f00)).EnvMeets 0x7000 0x8000 := by
   rintro ⟨b, blk, a, hb, hal, -⟩
   by_cases h0 : b = 0
-  · subst h0; simp [Mem.free, bufMem] at hb; subst hb; simp at hal
-  · simp [Mem.free, bufMem, h0] at hb
+  · subst h0; simp only [Mem.free, Mem.update, if_pos] at hb; cases hb; simp at hal
+  · simp [Mem.free, Mem.update, bufMem, h0] at hb
 
 /-! ### (b) A return leaving an announcement below the call out's witness -/
 

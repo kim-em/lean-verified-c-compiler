@@ -45,12 +45,12 @@ def lcStrFrame (x : Nat) : Frame := .pending "strlen" [a64 x] [] (some ⟨.int .
 /-- **`Lc` takes a return of the wrong length**, which C's contract
 refuses on the view of the same memory (where it allows the length in
 memory). -/
-theorem lc_strlen_unchecked :
+theorem lc_strlen_unchecked (hbr : ¬ C.RetBreach log memS) :
     (∃ s', Step [] strlenE log (.wait [lcStrFrame a 0x1000] memS) (some (.extRet (some (a64 3)) [])) s' ∧
       s' ≠ .envWrong) ∧
     ¬ C.ContractOK C.SemTests.L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 3)) []) ∧
     C.ContractOK C.SemTests.L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
-  ⟨⟨_, .extRet .nil (.val .int), fun h => by cases h⟩, strlen_three_refused log, strlen_allowed log⟩
+  ⟨⟨_, .extRet .nil (.val .int) hbr, fun h => by cases h⟩, strlen_three_refused log, strlen_allowed log⟩
 
 /-! ### A decrement that frees at zero -/
 
@@ -60,7 +60,7 @@ def lcDecFrame (hist : List Event) : Frame := .pending "dec" [a64 0x3000] hist n
 /-- **`Lc` takes the decrement, then a return that keeps the object**,
 which C's contract refuses on the view of the memory after the
 decrement (where it allows the return that frees it). -/
-theorem lc_dec_unchecked :
+theorem lc_dec_unchecked (hbr : ¬ C.RetBreach log memC₁) :
     Step [] decE log (.wait [lcDecFrame a []] (memC 1)) (some (.envStep [.write 0x3000 0]))
       (.wait [lcDecFrame a [.envStep [.write 0x3000 0]]] memC₁) ∧
     Step [] decE log (.wait [lcDecFrame a [.envStep [.write 0x3000 0]]] memC₁) (some (.extRet none []))
@@ -68,7 +68,7 @@ theorem lc_dec_unchecked :
     ¬ C.ContractOK C.SemTests.L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) ∧
     C.ContractOK C.SemTests.L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]]
       (.extRet none [.free 0x3000]) :=
-  ⟨.envStep dec_write_ops, .extRet .nil .void, dec_keep_refused log, dec_free_at_zero log⟩
+  ⟨.envStep dec_write_ops, .extRet .nil .void hbr, dec_keep_refused log, dec_free_at_zero log⟩
 
 /-! ### A top-level contract that requires an object behind a pointer -/
 

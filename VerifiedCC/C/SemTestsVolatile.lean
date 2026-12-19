@@ -1175,7 +1175,8 @@ theorem knr_float_callIn_linked (log : List Event) :
         (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
-  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb, hm⟩
+  refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb
+    (Mem.not_envMeets_zero _ _), hm⟩
   show OfAbiList LK.target (LK.comps 0) (LK.enums 0) mK [.float .double] _ _ _
   exact .cons (.f64 rfl) .nil
 

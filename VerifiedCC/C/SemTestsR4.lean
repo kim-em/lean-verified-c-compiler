@@ -500,12 +500,12 @@ call's trace (no `Beh.envBad []`: the environment's silent steps keep the
 call pending, `pending_silent_star`), so no target continuation is
 excused there, and the environment that returns at once, as the contract
 asks, continues the source execution. -/
-theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) :
+theorem forbidden_idle_immediate_return (k : Cont) (m : Mem) (log : List Event) (hbr : ¬ RetBreach log m) :
     ¬ Sem.Behaves (openLTS L2 putcharMustSpec) (.wait [putcharFrame k] m, log) (.envBad []) ∧
     ∃ s', Step L2 putcharMustSpec log (.wait [putcharFrame k] m) (some (.extRet (some (.mk 32 65)) [.output 1 65])) s' ∧
       s' ≠ .envWrong := by
   refine ⟨fun h => ?_, ⟨_, .extRet (by simp [putcharMustSpec]) (.output .nil) (.val (.int (k := .int) (n := 4)
-    (by decide) rfl rfl)) .here, fun h => by cases h⟩⟩
+    (by decide) rfl rfl)) .here hbr, fun h => by cases h⟩⟩
   cases h with
   | envBad hst hb =>
     have := pending_silent_star (stk := []) (m := m) ⟨_, _, _, _, _, _, _, _, rfl⟩ hst rfl rfl
@@ -691,11 +691,11 @@ theorem env_alloc_over_unrevealed_any : ∃ m', Mem.EnvOps EnvSpec.any.imageArea
 violation** when the image's area covers it (`EnvSpec.imageArea`,
 `Mem.EnvBadOps.allocBad`): it is not permitted, and it is `envBad`. -/
 theorem env_alloc_over_unrevealed_bad :
-    (¬ ∃ m', Mem.EnvOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] m') ∧
-      Mem.EnvBadOps areaSpec.imageArea unrevUnitObj [.alloc 16 8] := by
-  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (by decide)⟩))⟩
+    (¬ ∃ m', Mem.EnvOps (areaSpec.area log) unrevUnitObj [.alloc 16 8] m') ∧
+      Mem.EnvBadOps (areaSpec.area log) unrevUnitObj [.alloc 16 8] := by
+  refine ⟨fun ⟨m', h⟩ => ?_, .allocBad (.inr (.inl ⟨0, by decide, .inl (.inl (by decide))⟩))⟩
   cases h with
-  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (by decide))
+  | alloc _ hnA _ _ _ _ => exact hnA 0 (by decide) (.inl (.inl (by decide)))
 
 /-- **An allocation over the stack is a contract violation** when the
 image's area covers the stack, although the semantics knows no stack
@@ -729,7 +729,7 @@ an allocation over the units' unrevealed object is a contract violation
 theorem env_alloc_area_violation :
     EnvViolation L2 areaSpec log [.pending "f" [] [] intTy (.hole []) .discard .stop actA] unrevUnitObj
       (.extRet (some (.mk 32 0)) [.alloc 16 8]) :=
-  ⟨rfl, .inl env_alloc_over_unrevealed_bad.2⟩
+  ⟨rfl, .inl (env_alloc_over_unrevealed_bad log).2⟩
 
 /-! ### The environment does not see the definitions calls bound (lane A7)
 

@@ -618,7 +618,7 @@ theorem env_ret_bad_bool_not_ub (log : List Event) (c : ExprCont) (k : Cont) (a 
     cases hs
     cases hd with
     | val h => exact ofAbi_not_bool2 h rfl rfl
-  | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, hops⟩
+  | extRetNoreturnUB _ hops => exact mFr_no_envOps v ⟨_, Proof.CStep.envOps_noAlloc hops (by simp)⟩
 
 /-- **`Step.envPlaceUB`'s witness for a return**: `g` returns the
 `_Bool` 1 with `env_read_place_ub`'s read. -/
@@ -630,7 +630,7 @@ theorem env_ret_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) 
       (fun p i hm _ => by
         simp only [fragSh, List.mem_singleton] at hm; cases hm; exact ⟨oneBlk, rfl, by decide⟩)
       (mFr_may_read v) fun ⟨m₁, he⟩ => mFr_no_expose _ ⟨m₁, by simpa [fragSh] using he⟩)
-    (mFr_no_envOps v)
+    (fun ⟨m₁, h⟩ => mFr_no_envOps v ⟨m₁, Proof.CStep.envOps_noAlloc h (by simp)⟩)
 
 /-! ### A read whose closure has no address left (`EnvPlaceFail.readClosure`)
 
@@ -959,7 +959,7 @@ def mInt : Mem :=
 theorem env_read_no_place_ub (log : List Event) (c : ExprCont) (k : Cont) (a : Act) :
     ¬ Step SemTests.L2 {} log (.wait [gFrame c k a] mInt) (some (.envStep [.read 1 7])) .wrong := by
   intro h
-  have hok : ∃ m₁, mInt.EnvOps ({} : EnvSpec).imageArea [.read 1 7] m₁ :=
+  have hok : ∃ m₁, mInt.EnvOps (({} : EnvSpec).area log) [.read 1 7] m₁ :=
     ⟨_, .read ⟨0, intSh, 1, mInt, ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, .other (fun _ _ h => by cases h) .nil,
       .inl rfl, .done fun b blk _ hb => by
         rcases b with _ | b

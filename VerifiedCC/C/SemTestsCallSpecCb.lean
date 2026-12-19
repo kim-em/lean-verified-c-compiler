@@ -108,7 +108,8 @@ theorem k_no_bind {a vs a' m₃ bs} : ¬ BindParams LK a kMem kBody.params.toLis
 theorem k_entry_step : (openLTS LK EnvSpec.any).step (.wait [] kMem, []) (some (.callIn 64 [.mk 32 7] [] 0 0))
     (.wrong, [.callIn 64 [.mk 32 7] [] 0 0]) :=
   ⟨Step.callInUB trivial ⟨0, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide +kernel) .nil
-    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h), rfl⟩
+    (.cons (OfAbi.int (k := .int) (n := 4) (v := 7) (by decide) rfl rfl) .nil) (fun ⟨_, _, _, h⟩ => k_no_bind h)
+    (Mem.not_envMeets_zero _ _), rfl⟩
 
 theorem k_entry_ub : Star (openLTS LK EnvSpec.any) (.wait [] kMem, []) [.callIn 64 [.mk 32 7] [] 0 0]
     (.wrong, [.callIn 64 [.mk 32 7] [] 0 0]) := by
@@ -695,7 +696,7 @@ theorem pq_to_block {lg} :
     Star SPQ (.wait [] pqMem, lg) [.callIn 64 [] pqOps 0 0, aEv] (.wait [pFr []] pqMem, lg ++ [.callIn 64 [] pqOps 0 0, aEv]) := by
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some (.callIn 64 [] pqOps 0 0)) (.stmt pBody.body K0 pAct [] pqMem) :=
     fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) (.output .nil) .nil
-      rfl .nil
+      rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.stmt pBody.body K0 pAct [] pqMem) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem) := fun _ => Step.block .nil
   have h3 : ∀ lg, Step LPQ cbE lg (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem) none
@@ -709,7 +710,7 @@ theorem pq_to_ret :
     Star SPQ (.wait [] pqMem, pqLog) pqRun (.wait [] pqMem, pqLog ++ pqRun) := by
   have h5 : ∀ lg, Step LPQ cbE lg (.wait [pFr []] pqMem) (some cEv) (.stmt qBody.body K0 qAct [pFr [cEv]] pqMem) :=
     fun _ => Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
   have h6 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [pFr [cEv]] pqMem) (some (.retOut (some eight) snP))
       (.wait [pFr [cEv, .retOut (some eight) snP]] pqMem) :=
     fun _ => Step.retOut (by simp [pFr]) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
@@ -730,7 +731,7 @@ theorem pq_runs :
     Star SPQ (.wait [] pqMem, pqLog) (pqRun ++ [cEv, .retOut (some eight) snP])
       (.wait [] pqMem, pqLog ++ pqRun ++ [cEv, .retOut (some eight) snP]) := by
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some cEv) (.stmt qBody.body K0 qAct [] pqMem) :=
-    fun _ => Step.callIn (bs := []) trivial ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil
+    fun _ => Step.callIn (bs := []) trivial ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.ret (.int 8) K0 qAct [] pqMem) (some (.retOut (some eight) snP)) (.wait [] pqMem) :=
     fun _ => Step.retOut (by simp) (.val (.int rfl)) (expose_ints_done (by simp) pqMem_closed) snP_ok
   simpa using Star.trans pq_to_ret (Star.step (spq_step (h1 _)) (Star.trans retN_star (Star.step (spq_step (h2 _)) (.refl _))))
@@ -1005,7 +1006,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 /-- The memory after the environment writes 1 at 96. -/
 def dSet : Mem := pqMem.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
-theorem d_write : pqMem.EnvOps cbE.imageArea [.write 96 1] dSet :=
+theorem d_write {A : Nat → Prop} : pqMem.EnvOps A [.write 96 1] dSet :=
   .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
@@ -1034,7 +1035,7 @@ theorem pq_later_breaks :
   have h1 : ∀ lg, Step LPQ cbE lg (.wait [] pqMem) (some (.callIn 64 [] [.write 96 1] 0 0))
       (.stmt pBody.body K0 pAct [] dSet) :=
     fun _ => Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) d_write .nil
-      rfl .nil
+      rfl .nil (Mem.not_envMeets_zero _ _)
   have h2 : ∀ lg, Step LPQ cbE lg (.stmt pBody.body K0 pAct [] dSet) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) := fun _ => Step.block .nil
   have h3 : ∀ lg, Step LPQ cbE lg (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] dSet) none
@@ -1061,7 +1062,7 @@ theorem pqN_runs :
       (.ret (.int 8) K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [] 0 0, aEv, cEv]) := by
   have h1 : (openLTS LPQN cbE).step (.wait [] pqMem, []) (some (.callIn 64 [] [] 0 0))
       (.stmt pBody.body K0 pAct [] pqMem, [.callIn 64 [] [] 0 0]) :=
-    ⟨Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil, rfl⟩
+    ⟨Step.callIn (bs := []) trivial ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have h2 : (openLTS LPQN cbE).step (.stmt pBody.body K0 pAct [] pqMem, [.callIn 64 [] [] 0 0]) none
       (.stmt .null (.seq pStmts (.endBlock [] K0)) pAct [] pqMem, [.callIn 64 [] [] 0 0]) :=
     ⟨Step.block .nil, rfl⟩
@@ -1073,7 +1074,7 @@ theorem pqN_runs :
   have h5 : (openLTS LPQN cbE).step (.wait [pFr []] pqMem, [.callIn 64 [] [] 0 0, aEv]) (some cEv)
       (.stmt qBody.body K0 (Act.start 0 qFN qBody) [pFr [cEv]] pqMem, [.callIn 64 [] [] 0 0, aEv, cEv]) :=
     ⟨Step.callIn (bs := []) ⟨.inl ⟨rfl, rfl⟩, rfl, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil, rfl⟩
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   have := Star.step h1 (Star.step h2 (Star.step h3 (Star.step h4 (Star.step h5 retN_star))))
   simpa using this
 
@@ -1267,7 +1268,7 @@ pending. -/
 theorem ep_safe : ∀ t c₀ l c, Star SEP (.wait [gPend] epMem, []) t c₀ → SEP.step c₀ l c →
     (∃ t', t ++ l.toList = .callIn 64 [] epOps 0 0 :: t' ∧ InCall t') → SEP.ub c →
     ∃ stk m ev ops, c₀.1 = .wait stk m ∧ l = some ev ∧ envRespOps ev = some ops ∧
-      m.EnvPlaceFail EnvSpec.any.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps EnvSpec.any.imageArea ops m₁ := by
+      m.EnvPlaceFail (EnvSpec.any.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (EnvSpec.any.area c₀.2) ops m₁ := by
   rintro t c₀ l c h hst ⟨t', ht, -⟩ -
   cases t with
   | nil =>
@@ -1407,7 +1408,7 @@ theorem w_loops_rejected : ¬ CallInTotal LW wE anySpec [] (fnMem "w") [] 64 [] 
   have hs : (openLTS LW wE).step (.wait [] (fnMem "w"), []) (some hCall)
       (.stmt wBody.body (.endBlock [] .stop) wAct [] (fnMem "w"), [hCall]) :=
     ⟨Step.callIn (bs := []) trivial ⟨0, _, "w", rfl, rfl, rfl, by first | rfl | trivial, rfl, rfl, rfl⟩
-      (by decide) .nil .nil rfl .nil, rfl⟩
+      (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
   refine hT.total _ (Star.single hs) wLoop (inCall_of_lbl _ fun k r sn => ?_) (fun i D hD => ?_)
   · simp only [wLoop, wL]; split <;> simp
   · cases D with
@@ -1473,7 +1474,7 @@ def cbLoop : InfExec (openLTS LPQ EnvSpec.any) (cbS 0 0, [.callIn 64 [] [] 0 0, 
       have h2 : (n + 1) / 5 = n / 5 := by omega
       simp only [cbS, cbL, h, h1, h2]
       exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨1, _, "q", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil
+        (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
     · have h1 : (n + 1) % 5 = 2 := by omega
       have h2 : (n + 1) / 5 = n / 5 := by omega
       simp only [cbS, cbL, h, h1, h2]
@@ -1558,7 +1559,7 @@ def gCb : InfExec (openLTS LPG EnvSpec.any) (.wait [pFr []] pgMem, [.callIn 64 [
       show Step LPG EnvSpec.any [.callIn 64 [] [] 0 0, aEv] (.wait [pFr []] pgMem) (some cEv)
         (.stmt gBody.body (.endBlock [] .stop) gAct (recordEv [pFr []] cEv) pgMem)
       exact Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨1, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil
+        (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _)
     | n + 1 =>
       refine ⟨?_, by simp⟩
       have h4 : (n + 1) % 4 = (n % 4 + 1) % 4 := by omega
@@ -1605,7 +1606,7 @@ def pCb : InfExec (openLTS LPG EnvSpec.any) (.wait [pFr []] pgMem, [.callIn 64 [
     match n with
     | 0 =>
       exact ⟨Step.callIn (bs := []) ⟨trivial, asmMemory_nop, by simp⟩ ⟨0, _, "p", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        (by decide) .nil .nil rfl .nil, rfl⟩
+        (by decide) .nil .nil rfl .nil (Mem.not_envMeets_zero _ _), rfl⟩
     | 1 => exact ⟨Step.block .nil, rfl⟩
     | 2 => exact ⟨Step.nullSeq, rfl⟩
     | 3 =>
