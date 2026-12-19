@@ -1603,62 +1603,64 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
                    f"runs on the {esc(HOST_NOTE)}; benchmark-protocol numbers, where they exist, are "
-                   + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
-    if compiles:
-        head2 = '<th class="num">gcc</th><th class="num">clang</th>'
-        head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
-                 "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
-                 " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+                   + ("in the runtime columns (for the programs of this table) and " if perf else "")
+                   + "on the program pages.</p>")
+    # Each table keeps its headings when it has no rows (a collection with
+    # --only), with a row saying so.
+    head2 = '<th class="num">gcc</th><th class="num">clang</th>'
+    head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
+             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
+             " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+    if host:
+        head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
+        head2 += '<th class="num">gcc</th><th class="num">clang</th>'
+    if perf:
+        head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">runtime</a> vs</th>'
+        head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
+    out.append('<div class="sticky-table"><table class="striped">')
+    out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>"
+               "<tbody>")
+    ncols = 6 + (2 if host else 0) + (len(INDEX_PAIRS) if perf else 0) + 1
+    if not compiles:
+        out.append(f'<tr><td colspan={ncols}>None yet.</td></tr>')
+    for p in (compiles[0] if compiles else []):
+        name = p["name"]
+        lc = ctime(p, "lean-cc", "-O1")
+        cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
+                 theorem_cell(theorem_of(thms, p), results, repo),
+                 f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
+                 f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
+        # A runtime ratio links to its program page's account of what
+        # was measured (host_measured_html, bench_measured_html).
         if host:
-            head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
-            head2 += '<th class="num">gcc</th><th class="num">clang</th>'
+            hl = htime(p, "lean-cc", "-O1")
+            for base in ("gcc", "clang"):
+                r = ratio(hl, htime(p, base, "-O1"))
+                cells.append(f'<td class="num">{ratio_link(r, name, HOST_ID)}</td>')
         if perf:
-            head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">runtime</a> vs</th>'
-            head2 += "".join(f'<th class="num">{esc(b[0])}</th>' for b, _ in INDEX_PAIRS)
-        out.append('<div class="sticky-table"><table class="striped">')
-        out.append(f"<thead><tr>{head1}<th rowspan=2 class=\"spacer-col\"></th></tr><tr>{head2}</tr></thead>"
-                   "<tbody>")
-        for p in compiles[0]:
-            name = p["name"]
-            lc = ctime(p, "lean-cc", "-O1")
-            cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
-                     theorem_cell(theorem_of(thms, p), results, repo),
-                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
-                     f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
-            # A runtime ratio links to its program page's account of what
-            # was measured (host_measured_html, bench_measured_html).
-            if host:
-                hl = htime(p, "lean-cc", "-O1")
-                for base in ("gcc", "clang"):
-                    r = ratio(hl, htime(p, base, "-O1"))
-                    cells.append(f'<td class="num">{ratio_link(r, name, HOST_ID)}</td>')
-            if perf:
-                w = bench_workload(p)
-                for base, timed in INDEX_PAIRS:
-                    r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                    cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
-            cells.append('<td class="spacer-col"></td>')
-            out.append("<tr>" + "".join(cells) + "</tr>")
-        out.append("</tbody></table></div>")
-    else:
-        out.append("<p>None yet.</p>")
+            w = bench_workload(p)
+            for base, timed in INDEX_PAIRS:
+                r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
+                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
+        cells.append('<td class="spacer-col"></td>')
+        out.append("<tr>" + "".join(cells) + "</tr>")
+    out.append("</tbody></table></div>")
     out.append(f'<h2 id="{REFUSED_ID}">Refused</h2>')
-    if rest:
-        out.append('<div class="sticky-table"><table class="striped">')
-        out.append("<thead><tr><th>Program</th><th>Kind</th><th>lean-cc</th><th>Blocked by</th>"
-                   '<th class="spacer-col"></th></tr></thead>')
-        for label, group in rest:
-            out.append(f'<tbody><tr class="kind-row"><th colspan=5>{esc(label)}</th></tr>')
-            for p in group:
-                rs = per_prog.get(p["name"], {})
-                tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
-                                for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
-                out.append("<tr>" + name_cell(p) + kind_cell(p) + status_cell(program_status(p))
-                           + f'<td class="tags">{tags}</td><td class="spacer-col"></td></tr>')
-            out.append("</tbody>")
-        out.append("</table></div>")
-    else:
-        out.append("<p>None.</p>")
+    out.append('<div class="sticky-table"><table class="striped">')
+    out.append("<thead><tr><th>Program</th><th>Kind</th><th>lean-cc</th><th>Blocked by</th>"
+               '<th class="spacer-col"></th></tr></thead>')
+    if not rest:
+        out.append("<tbody><tr><td colspan=5>None.</td></tr></tbody>")
+    for label, group in rest:
+        out.append(f'<tbody><tr class="kind-row"><th colspan=5>{esc(label)}</th></tr>')
+        for p in group:
+            rs = per_prog.get(p["name"], {})
+            tags = " ".join(f'<a class="tag" href="#u-{esc(u)}" title="{esc(ubs[u]["title"])}">{esc(u)}</a>'
+                            for u in sorted(rs, key=lambda u: ub_order(ubs, u)))
+            out.append("<tr>" + name_cell(p) + kind_cell(p) + status_cell(program_status(p))
+                       + f'<td class="tags">{tags}</td><td class="spacer-col"></td></tr>')
+        out.append("</tbody>")
+    out.append("</table></div>")
     # Shown whenever a page links to it: a runtime column, or a program
     # page's account of its host runs.
     if host or bench or any(p.get("bench") or isinstance(p.get("build"), dict) and p["build"].get("run")

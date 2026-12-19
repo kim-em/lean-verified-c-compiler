@@ -2188,19 +2188,24 @@ try:
           and "href" not in cell2_ and "Line 3 is &lt;x&gt;" in cell2_ and gen.theorem_cell(None, {}, "") == "<td>—</td>"
           and "not at the published revision" in cell2_ and "not at the published revision" not in cell_
           and 'href="https://github.com/o/r/blob/abc1234/F.lean#L6-L7"><code>M</code>' in pagep_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"><code>S</code>' in pagep_
           and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_)
     # theorems.toml's summary is required, one line, and bounded: a row
     # without one, or with a multi-line, padded or too long one, is refused
     # by the shared loader (theoremrows.py) and so by generate.py.
     import theoremrows
-    with open(gen.THEOREMS, encoding="utf-8") as f:
-        ttext_ = f.read()
-    sum_line_ = re.compile(r'(?m)^summary = .*\n')
-    def trows_(text_):
+    # The fixtures are the committed rows, parsed, changed and written
+    # back as tests/run.sh's theorems area writes them (json.dumps of each
+    # value, not escaping non-ASCII), so a reformatted table changes nothing.
+    trows0_ = tomlsubset.load(gen.THEOREMS)["theorem"]
+    def ttoml_(rows_):
+        return "\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in r_.items()) for r_ in rows_)
+    def trows_(rows_):
         d_ = tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work)
         p_ = os.path.join(d_, "theorems.toml")
         with open(p_, "w", encoding="utf-8") as f:
-            f.write(text_)
+            f.write(ttoml_(rows_))
         try:
             theoremrows.load(p_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
             tr_ = None
@@ -2212,17 +2217,25 @@ try:
         except gen.DataError as e:
             tg_ = str(e)
         return tr_, tg_
-    no_sum_ = trows_(sum_line_.sub("", ttext_, count=1))
-    bad_sums_ = [trows_(sum_line_.sub(lambda _m, v=v: f"summary = {v}\n", ttext_, count=1))
-                 for v in ('"line one\\nline two"', '" padded"', '""', json.dumps("x" * 121), "3")]
-    check("theorems.toml: a row with no summary, or a summary of two lines, padded, empty, over 120 characters or"
-          " not a string, is refused (theoremrows and generate.py); the committed rows each have one",
-          trows_(ttext_) == (None, None)
+    def with_sum_(v_):
+        return [dict(trows0_[0], summary=v_)] + trows0_[1:]
+    no_sum_ = trows_([{k: v for k, v in trows0_[0].items() if k != "summary"}] + trows0_[1:])
+    bad_sums_ = [trows_(with_sum_(v_)) for v_ in ("line one\nline two", " padded", "padded ", "a\tb", "", "x" * 121, 3)]
+    good_sums_ = [trows_(with_sum_(v_)) for v_ in ("x" * 120, "\U0001d45b moves", "Line 38 is 39088169")]
+    with open(os.path.join(ROOT, "tests", "run.sh"), encoding="utf-8") as f:
+        runsh_ = f.read()
+    check("theorems.toml: a row with no summary, or a summary of two lines, padded at either end, with a tab, empty,"
+          " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
+          " supplementary-plane character, written as tests/run.sh writes them, are accepted",
+          trows_(trows0_) == (None, None)
           and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
-          and all(r_["summary"] for r_ in theoremrows.load(gen.THEOREMS, os.path.join(ROOT, "scripts", "tracker",
-                                                                                         "programs.toml"))))
+          and all(r_ == (None, None) for r_ in good_sums_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+    check("theorems.toml: the summaries are Kim's (ledger 167)",
+          {r_["program"]: r_["summary"] for r_ in trows0_}
+          == {"fib": "Line 38 is 39088169", "hanoi": "27 discs take 134217727 moves"})
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")
@@ -2379,11 +2392,34 @@ try:
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
           and "runtime" not in rtab2_.group(1) and "compile time" not in rtab2_.group(1))
+    cmrow2_ = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', idx2)
+    check("generate: a compiling program with no theorem shows a dash in the Theorem column",
+          cmrow2_ is not None and re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0))[3] == "—")
+    # A collection of compiling programs only, or of refused ones only:
+    # each table keeps its headings, with a row saying it has none.
+    def only_idx_(names_, tag_):
+        r_ = dict(results, programs=[p_ for p_ in results["programs"] if p_["name"] in names_])
+        rp_ = os.path.join(work, f"only-{tag_}.json")
+        with open(rp_, "w") as f:
+            json.dump(r_, f)
+        od_ = os.path.join(work, f"site-only-{tag_}")
+        gen.main(["--results", rp_, "--out", od_, "--bench"] + benchfiles)
+        return open(os.path.join(od_, "index.html"), encoding="utf-8").read()
+    only_fib_, only_evil_ = only_idx_({"fib"}, "fib"), only_idx_({"evil"}, "evil")
+    def tab_(idx_, id_):
+        m_ = re.search(rf'(?s)<h2 id="{id_}">[^<]*</h2>.*?<table[^>]*>(.*?)</table>', idx_)
+        return m_.group(1) if m_ else ""
+    check("generate: an empty Compiles or Refused table keeps its headings, with a row saying it has no programs",
+          "<th>Blocked by</th>" in tab_(only_fib_, "refused") and "<td colspan=5>None.</td>" in tab_(only_fib_, "refused")
+          and "Theorem</th>" in tab_(only_evil_, "compiles") and "None yet.</td>" in tab_(only_evil_, "compiles")
+          and not table_problems(only_fib_) and not table_problems(only_evil_)
+          and 'href="p/fib.html"' in tab_(only_fib_, "compiles") and 'href="p/evil.html"' in tab_(only_evil_, "refused"))
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
-    # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages. The fourth text
+    # headless Chromium when it had four numeric columns: they left 227
+    # px at 1280 px; this check counts columns, it measures no width);
+    # every level is on the program pages. The fourth text
     # column is the Theorem column (#698); Blocked by is the Refused
     # table's.
     thead2 = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
@@ -6042,19 +6078,28 @@ dre_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dr
                           capture_output=True)
 with open(dre_, "rb") as f:
     dre_text_ = f.read()
-check("programs.toml: nauty-dreadnaut is the release's dreadnaut (its twelve units, no defines), linked and run on"
+# The script's commands, its graphs (each in parentheses) and comments
+# taken out: in each mode the torus is saved and the relabelled and the
+# twisted torus compared with it, each x's statistics sent to /dev/null.
+dre_cmds_ = [l_ for l_ in re.sub(r"\([^)]*\)", "", dre_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+def DRE_MODE_(m_):
+    return [f'"{m_}, the torus:\\n"', "> /dev/null x ->", "o z @",
+            f'"{m_}, the torus, relabelled:\\n"', "> /dev/null x ->", "o z #",
+            f'"{m_}, the twisted torus:\\n"', "> /dev/null x ->", "o z #"]
+check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven units its link command names, no defines), linked and run on"
       " the committed script, which its generator writes, testing sparse isomorphism in sparse mode (As) and with"
       " Traces (At)",
       prow_["nauty-dreadnaut"]["record"] == "nauty" and prow_["nauty-dreadnaut"]["root"] == prow_["nauty-geng"]["root"]
       and prow_["nauty-dreadnaut"]["srcs"] == ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c",
-                                               "schreier.c", "naurng.c", "gtnauty.c", "nautinv.c", "gtools.c",
+                                               "schreier.c", "naurng.c", "nautinv.c", "gtools.c",
                                                "naututil.c", "traces.c"]
       and prow_["nauty-dreadnaut"]["defs"] == [] and prow_["nauty-dreadnaut"]["link"] is True
       and prow_["nauty-dreadnaut"]["run"] is True and "args" not in prow_["nauty-dreadnaut"]
       and prow_["nauty-dreadnaut"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
       and dre_gen_.returncode == 0 and dre_gen_.stdout == dre_text_
       and re.search(rb"(?m)^As ", dre_text_) and re.search(rb"(?m)^At ", dre_text_)
-      and dre_text_.count(b"> /dev/null x ->") == 6 and dre_text_.count(b"\nx") == 0
+      and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
+      + DRE_MODE_("Traces") + ["q"]
       and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",

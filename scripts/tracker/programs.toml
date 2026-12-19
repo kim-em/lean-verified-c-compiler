@@ -205,12 +205,13 @@ title = "nauty 2.9.3 dreadnaut (sparse graph isomorphism: sparse nauty and Trace
 kind = "software"
 record = "nauty"
 root = "nauty/unpacked/nauty2_9_3"
-# The units of the release's dreadnaut (makefile.basic and makefile.in:
-# dreadnaut.c with traces, naututil, nautinv, gtools, gtnauty and the
-# nauty objects nauty, nautil, nausparse, naugraph, schreier and naurng),
-# each built there with no defines (CFLAGS alone), as here.
+# The units the release's makefile.basic and makefile.in link dreadnaut
+# from (its link command: dreadnaut.c with naututil, nautinv, gtools,
+# traces and the nauty objects nauty, nautil, nausparse, naugraph,
+# schreier and naurng; gtnauty is only a prerequisite, not linked), each
+# built there with no defines (CFLAGS alone), as here.
 srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
-        "gtnauty.c", "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
+        "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
 incs = ["."]
 defs = []
 link = true

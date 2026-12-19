@@ -15,8 +15,9 @@
 #               definition in `namespace`: the C theorem's, then the machine-code
 #               corollary's
 #   summary     the fact the statements state, in words, as the page's
-#               Theorem column shows it (required; one line of at most 120
-#               printable characters), linked to the C statement; Kim
+#               Theorem column shows it (required; 1 to 120 printable
+#               characters, so one line, with no leading or trailing
+#               whitespace), linked to the C statement; Kim
 #               approves each (ledger 167)
 #   proofs      the theorems in `namespace` that prove them, one per
 #               statement, in order; omitted until they are proved (the page

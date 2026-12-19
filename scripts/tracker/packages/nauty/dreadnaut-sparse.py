@@ -45,9 +45,10 @@ def edges(lab, twist):
 
 
 def sparse6(n, es):
-    """The sparse6 string of the graph on n vertices (63 <= n < 2^18) with
-    the edges es, as formats.txt describes it."""
-    assert 63 <= n < 2 ** 18
+    """The sparse6 string of the graph on n vertices (63 <= n <= 258047,
+    the four-byte size form) with the edges es, as formats.txt describes
+    it."""
+    assert 63 <= n <= 258047
     out = ":~" + "".join(chr(((n >> s) & 63) + 63) for s in (12, 6, 0))
     k = (n - 1).bit_length()
     bits = []
