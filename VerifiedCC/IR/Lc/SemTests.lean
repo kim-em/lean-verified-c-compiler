@@ -1034,9 +1034,11 @@ def unitDeclH : Lc.Unit :=
 
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
-step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). Signatures are compared literally, marks
-included (`Sig`): one that differs only in a mark that means nothing is
-another signature here too. -/
+step (it is undefined, `callUB`), as in C for a call through an
+incompatible type (C17 6.2.7p2, 6.5.2.2p9). Signatures are compared
+literally, marks included (`Sig`), so one that differs only in a mark
+that means nothing is another signature too: that case is the IR's own
+rule, with no C counterpart, as no lowered call has such a mark. -/
 theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
     (hs : sig ≠ { params := [], ret := none }) :

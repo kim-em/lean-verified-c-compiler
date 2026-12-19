@@ -580,7 +580,7 @@ theorem declFits_cases :
 
 /-- A unit declaring `double hd(double)`. -/
 def UHD : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, ⟨[.flt .f64], some (.flt .f64)⟩, false⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, { params := [.flt .f64], ret := some (.flt .f64) }, false⟩],
     funcs := [] }
 
 /-- Classes are compared as well as widths: against `double hd(double)`
@@ -620,7 +620,7 @@ theorem declFits_variadic :
 
 /-- A unit declaring `int hf(float, ...)`. -/
 def UHF : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, ⟨[.flt .f32], some .cint⟩, true⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, { params := [.flt .f32], ret := some .cint }, true⟩],
     funcs := [] }
 
 /-- Against a variadic declaration the fixed arguments' classes are

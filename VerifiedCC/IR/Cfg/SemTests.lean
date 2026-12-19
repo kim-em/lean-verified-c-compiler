@@ -269,10 +269,12 @@ theorem call_external_event :
 
 /-- **An external call agrees with the declarations** (`Lc.ExtSigOK`,
 lane E6): `unitG` declares `void h(void)`, so a call of `h` with any other
-signature is no step (it is undefined, `callUB`), as in C (C17 6.2.7p2,
-6.5.2.2p9). Signatures are compared literally, marks
-included (`Sig`): one that differs only in a mark that means nothing is
-another signature here too. -/
+signature is no step (it is undefined, `callUB`), as in C for a call
+through an incompatible type (C17 6.2.7p2, 6.5.2.2p9). Signatures are
+compared literally, marks included (`Sig`), so one that differs only in
+a mark that means nothing is another signature too: that case is the
+IR's own rule, with no C counterpart, as no lowered call has such a
+mark. -/
 theorem ext_sig_mismatch (log : List Event) (a : Act) (dst : Option ATemp) (f : Callee) (sig : Sig)
     (args : List AExpr) (body : List Inst) (term : Term) (stk : List Frame) (m : Mem)
     (abis : List VerifiedCC.C.AbiVal) (s' : State) (hs : sig ≠ voidSig) :
