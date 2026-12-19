@@ -26,7 +26,8 @@ caller's objects on the same stack*):
 
 And one that is not: an announcement of the caller's own frame, above
 the call's `top`, which meets neither the call's range nor the stack the
-call holds (`callIn_above_ok`, `area_above`), nor a return's
+call holds (`callIn_above_ok`, `area_above`; and one below its low end,
+`callIn_below_lo_ok`), nor a return's
 (`ret_breach_above_witness`). `scripts/mutation_check.py` checks that
 they reject their mutations.
 -/
@@ -79,6 +80,14 @@ theorem callIn_above_ok : ¬ (bufMem 0x8000).EnvMeets 0x7000 0x8000 := by
   rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
   by_cases h0 : b = 0
   · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- A buffer ending at the call's low end, `[0x6ff0, 0x7000)`, does not
+meet it either. -/
+theorem callIn_below_lo_ok : ¬ (bufMem 0x6ff0).EnvMeets 0x7000 0x8000 := by
+  rintro ⟨b, blk, a, hb, -, -, ha, -, h⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha h; omega
   · simp [bufMem, h0] at hb
 
 /-- A buffer that died does not meet the stack either. -/
