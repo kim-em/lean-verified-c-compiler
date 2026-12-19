@@ -101,6 +101,20 @@ theorem res_varGlobal (hS : Setting Γ X) {s : String} {ty : QualType} {c : Valu
   | varFunction hC hcat hf hfs hq hcomp =>
     exact Res.lv hcat (by simpa [Typed.lvalue] using declLinkage_of_fun (hS.prog ▸ hf) hfs) ho
 
+theorem res_stringLit (hS : Setting Γ X) {s : String} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.stringLit s) ty c loc)) (hs : SOk X (.mk (.stringLit s) ty c loc)) :
+    Res X (.mk (.stringLit s) ty c loc) := by
+  have ho := ObjTy.of_mk hs.check trivial
+  cases hw with
+  | stringLit hC hcat hsd hsym _ =>
+    rw [hS.prog] at hsd
+    obtain ⟨i, hi⟩ := List.getElem?_of_mem hsd
+    have hk := Slice.strOk_of_stringsOk hS.strs hi
+    simp only [Slice.strOk, Bool.and_eq_true, hsym] at hk
+    refine Res.lv hcat ?_ ho
+    simp only [Typed.lvalue, hk.1.1.1.1, Bool.true_and]
+    exact List.any_eq_true.2 ⟨_, hsd, by simp [hsym]⟩ |> (Array.any_toList ▸ ·)
+
 theorem constOk_of {ty : QualType} {k : IntKind} {v : Int} (hk : Slice.QualType.slice? ty = some (.int k))
     (h : Representable Target.x86_64_linux k v) : (Typed.qIsIntTy ty && Typed.constOk ty v) = true := by
   simp only [Typed.qIsIntTy, Typed.constOk, hk, Bool.true_and, decide_eq_true_eq]
@@ -1695,6 +1709,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
     ExprWT Γ (.mk n ty c loc) → DRes X (.mk n ty c loc)
   | .var (.local _), _, _, _, hw => .of rfl (res_varLocal hS hw)
   | .var (.global _), _, _, _, hw => .of rfl (res_varGlobal hS hw)
+  | .stringLit _, _, _, _, hw => .of rfl (res_stringLit hS hw)
   | .intConst _, _, _, _, hw => .of rfl (res_intConst hS hw)
   | .sizeofType .., _, _, _, hw => .of rfl (res_sizeofType hS hw)
   | .alignofType .., _, _, _, hw => .of rfl (res_alignofType hS hw)
@@ -1723,7 +1738,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .builtin _ ⟨args⟩ _ _, _, _, _, hw =>
     ⟨fun hs => res_builtin hS hw hs (res_list hS args),
       fun hs hc => res_builtinD hS hw hs hc (res_list hS args) (res_inners hS args)⟩
-  | .floatConst _, _, _, _, _ | .complexConst .., _, _, _, _ | .stringLit _, _, _, _, _
+  | .floatConst _, _, _, _, _ | .complexConst .., _, _, _, _
   | .vlaSizeof .., _, _, _, _ | .ptrDiff .., _, _, _, _ | .vmPtrAdd .., _, _, _, _
   | .vmPtrDiff .., _, _, _, _ | .bitField .., _, _, _, _ | .complexPart .., _, _, _, _
   | .intPtrAddAssign .., _, _, _, _ | .vaArg _, _, _, _, _ | .compoundLit .., _, _, _, _

@@ -265,10 +265,10 @@ variadic functions are in the slice, with at most six integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), string literals as
-expressions in the intake (the semantics has their rules: *String
-literals*; for the intake's admission see `Slice.intake`, `Slice.prune`
-and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), a string
+literal's address in a static initialiser in the intake (`names.symbol`;
+literals as expressions in function bodies are in the intake: *String
+literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -9052,9 +9052,11 @@ decision 49:d) count the blocks of the static objects
 address in the link: for a literal the label its unit's object gives
 it, `tag..str.N` (`Main.imageLabel`, `Open.localLabel`), revealed or not
 (`Main.pins`, which the initial memory records, `Main.pin`). The
-intake does not accept a unit with retained literal objects yet (see
-`InSlice.strings` and `strs_nil_of_lower`): the compiler's emission of
-the literals at those labels belongs to the PR that lets them in.
+compiler emits each retained literal at that label (`Lower.strGlobal`,
+in `.rodata`), and its proofs relate the literal's startup block
+(`C.StrBlock`) to the emitted object: its size, alignment and placement
+(`Main.StartBuild.litBlock`, `Main.startBlock_lit`) and its loaded
+bytes (`Main.dataImage_lit`).
 Nothing in the statements asks two literals to be at different
 addresses: the distinct storage below is the memory model's
 (`Mem.Consistent`), so letting identical read-only literals share
@@ -9210,9 +9212,24 @@ startup memory holds them like any other static initialiser.
   = U"ab"`). A member of a static structure has startup bytes in the
   semantics (see `C.initBytes`); the intake refuses its type, an intake
   restriction (see `Slice.checkCompObj`).
-* For the units the intake refuses see `Slice.prune` and
-  `InSlice.strings` (`slice.string`), and for the uses `Slice.checkExpr` and
-  `Slice.ExprNode.forbidden?`: the compiler emits no literal objects yet. An array
+* A literal as an expression in a function body is in the intake: the
+  compiler gives each of a unit's `StringData` entries that survive
+  `Slice.prune` a read-only object of the unit (`Lower.strGlobal`, of
+  its code units), emitted in `.rodata` at the label `tag..str.N`
+  (`Main.imageLabel`, ledger decision 49:d), and lowers `stringLit` to
+  its address. `InSlice.strings` (`slice.string`, `Slice.stringsOk`)
+  refuses a unit whose literal objects are not as the compiler emits
+  them: a literal whose symbol a declaration of the unit has, or an
+  earlier literal of the unit, an empty one, one of `2 ^ 32` code
+  units or more, one whose element type is not 1, 2 or 4 bytes wide or
+  whose code units do not fit it, or one not named `.str.N` with `N`
+  decimal (`Slice.litName`); the frontend gives none of these, except
+  that when a declaration's assembler name is a literal's
+  (`extern int x __asm__(".str.0");`) it renames the literal
+  (`.str.0.1`), which `Slice.litName` refuses. A
+  literal's address in a static initialiser (`static char *p = "hi";`)
+  stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
+  identifier), until the compiler emits such relocations. An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,
@@ -9223,8 +9240,8 @@ startup memory holds them like any other static initialiser.
   (`slice.init`), and for the rule `C.Step.initString`. A static one is
   a typed `StaticInit.string` of code units: see `Slice.checkStaticInit`
   and `Slice.checkGlobal`; its startup bytes are the frontend's
-  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` refuses the
-  `Program.strings` entries that survive `prune`. The automatic
+  flattened `GlobalInit.flat`, as for every static initialiser. `slice.string` checks the
+  `Program.strings` entries that survive `prune` (`Slice.stringsOk`). The automatic
   initialisation of the rows of an array of arrays from literals stays
   refused (`Slice.rowsOnPath`, also through a structure member); the definition
   of a file-scope static structure with such a member is accepted, each row a typed
@@ -9237,9 +9254,9 @@ startup memory holds them like any other static initialiser.
   frontend records but folds away (`sizeof "abc"`); for such units'
   verdicts see `Slice.prune` and `Slice.intake` (`unused_helper_string_pruned` in tests/lean/IntakeTests for
   the header definitions; the `intake?` guard on `sizeof "abc"` there
-  for the folded operand). The compiler's proofs therefore see units with no
-  retained literal objects (`Linked.strs = []`, `Proof.Lower.strs_nil_of_lower`); the
-  semantics, which is larger than the intake, has the rules above.
+  for the folded operand). The literals that survive are compiled (see
+  above); the semantics, which is larger than the intake, has the rules
+  above.
 * `__func__` (6.4.2.2) is a `StringData` like any other literal, of the
   frontend's making; the semantics treats it the same.
 

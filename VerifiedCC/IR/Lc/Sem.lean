@@ -62,8 +62,12 @@ unit's). -/
 def symOfRef (u : Nat) (g : SymRef) : Sym := if g.internal then ⟨some u, g.name⟩ else ⟨none, g.name⟩
 
 /-- Every symbol of the linked units, once each, in order of first
-declaration (`C.Linked.syms`). -/
-def syms (us : List Unit) : List Sym := dedup (us.zipIdx.flatMap fun (U, u) => U.syms.map (symOfRef u))
+declaration (`C.Linked.syms`), then the units' string literals (`strs`,
+each of its unit), so that block `i` of the startup memory is static
+object `i` (`C.Linked.statics`). -/
+def syms (us : List Unit) : List Sym :=
+  dedup (us.zipIdx.flatMap (fun (U, u) => U.syms.map (symOfRef u)) ++
+    us.zipIdx.flatMap fun (U, u) => U.strs.map fun s => ⟨some u, s⟩)
 
 /-- The block of the symbol that reference `g` of unit `u` denotes
 (`C.Linked.resolve`). -/
