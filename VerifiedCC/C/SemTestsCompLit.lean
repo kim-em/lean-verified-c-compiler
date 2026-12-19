@@ -330,7 +330,9 @@ theorem lit_any_order (a b : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨.inr rfl, rfl⟩
   | litZeroBF _ _ hs => simp [stA] at hs
 
-/-- Both picks, for `a = 1`: the first store's value or the second's. -/
+/-- Both picks, for `a = 1`: the first store's value or the second's,
+when `b` has no implicit conversion (`convAtWrite b = false`; else only
+the first, `lit_conv_waits`). -/
 theorem lit_both_picks (a b : Ast.Expr) (hb : convAtWrite b = false) :
     Red (XL int2Ty) (.op (litN #[stA a, stB b]) int2Ty [.val .void [], op1 int2Ty, op1 int2Ty]) litMem
       (.op (litN #[stA a, stB b]) int2Ty [.seqd (litN ⟨[stA a]⟩) int2Ty [] (.src a), op1 int2Ty, op1 int2Ty]) litMem ∧

@@ -833,18 +833,23 @@ theorem init_conv_waits_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (s
     · unfold stc at h; cases h; exact nomatch hc rfl
   | _ => cases hs
 
+/-- `int *`, and the array `int *a[2]`. -/
+def intPtrTy : QualType := .mk (.pointer intTy) {} none
+def ptrTableTy : QualType := .mk (.array intPtrTy (.fixed 2)) {} none
+
 /-- An explicit conversion, `(int *)n`, written as a cast. -/
-def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intTy .rvalue default
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intPtrTy .rvalue default
 
 /-- **An explicit cast is the value's own** (6.5.4, not the
-initialisation's conversion): a later value that is a cast is still
-evaluated early, behind an earlier pending write (`convAtWrite` is false
-for a conversion from a cast). -/
+initialisation's conversion): in `int *a[2] = {0, (int *)n}` (the first value's
+conversion left out) the second
+value, a cast, is still evaluated early, behind the first pending write
+(`convAtWrite` is false for a conversion from a cast). -/
 theorem init_cast_early (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : List Frame) (m : Mem)
     (x : Ast.Expr) :
-    Step L2 E log (.stmt .null (.initRest b tableTy [st0, .store #[.element 1] (castE x)] k) a stk m) none
-      (.expr (.src (castE x)) (.initHold b tableTy [.step st0] #[.element 1] (castE x) []) k a stk m) :=
-  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨4, intTy, rfl⟩)
+    Step L2 E log (.stmt .null (.initRest b ptrTableTy [st0, .store #[.element 1] (castE x)] k) a stk m) none
+      (.expr (.src (castE x)) (.initHold b ptrTableTy [.step st0] #[.element 1] (castE x) []) k a stk m) :=
+  .initEarly (pre := [st0]) (post := []) rfl (.inl ⟨8, intPtrTy, rfl⟩)
     (by
       rintro ⟨i, p, t, ty₁, cat₁, loc₁, rhs, ty, cat, loc, hi, -⟩
       rcases i with _ | _ | i <;> simp [st0, castE, ex] at hi) (by simp [convAtWrite, castE])
