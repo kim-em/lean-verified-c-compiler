@@ -3372,7 +3372,9 @@ subprocess unless the frontend takes them. What stays trusted is that an object 
 executable's link; under `-shared` such an object's input sections,
 other than GCC's CRT objects', are refused, docs/DRIVER.md, *Shared
 objects*), as
-before. A shared library with a record is refused. A final link for
+before. A shared library is foreign whatever records it carries, a
+checked library included (PIC PR 6c, #722): its records are neither
+replayed nor trusted. A final link for
 which the build plan compiles no C in the invocation and whose inputs
 carry no record is not checked: the driver notes it
 (`Driver.uncheckedFinalNote`), and `-fvcc-require-image-check` refuses

@@ -1092,9 +1092,13 @@ entries). `-nolibc` drops gcc's own C library arguments and keeps its
 libgcc ones (`-lgcc`, `-lgcc_s`), and `-nodefaultlibs` drops all of
 gcc's default libraries; an explicit `-lc` still links the C library. Under `-###` the plan shown is the checked shared link;
 for an invocation that compiles no C it is conditional on the inputs'
-records, which `-###` does not read. A link against such a library (the consumer side) is PIC PR
-6c's; until then a link whose inputs include a shared library with
-records is refused, as below. `-fvisibility=hidden` and `hidden`
+records, which `-###` does not read. A link against such a library (the
+consumer side, PIC PR 6c, #722), an executable's or another shared
+object's, treats it as foreign, as it treats any shared library: part of
+the consumer's environment, its records neither replayed nor trusted
+(*Checking separate links*). The consumer's guarantee does not rest on
+the library's, and the library's comes from the check of its own
+`-shared` link, which has the link map. `-fvisibility=hidden` and `hidden`
 attributes are taken as for an executable (#245), but a hidden
 definition the link localises is refused by the image check for a
 shared object (`hiddenLocalized`, #245's second part).
@@ -1627,9 +1631,12 @@ member that is no ELF file for the target (a 32-bit object in an
 archive named on the command line) carries no records, as ld skips it,
 and a thin archive's member whose file is gone is no error unless the
 link includes it, which its map then shows (`memberNotes`; PR 61's fifth
-review). Only a static input can carry records into a link. A shared library with a record is
-refused: a link against one of lean-cc's checked shared objects (the
-consumer side, PIC PR 6c) is not yet in the profile. A link whose inputs carry records is a link
+review). Only a static input can carry records into a link. A shared
+library's records (a checked library's, or those of recorded objects
+that `gcc -shared` linked) stay in it and are not the link's, whether
+the link names the library or a linker script loads it: the library is
+foreign, part of the link's environment (PIC PR 6c, #722; *Shared
+objects*). A link whose inputs carry records is a link
 of C units: it gets the check's flags and the check, and is held to the
 check's scope (`linkRefusal o true`: in an executable's link a user's
 `-static` or `-z lazy` gets the note, or the refusal under
@@ -2025,9 +2032,11 @@ compiles in another directory with a relative `-I`, then a link that is
 checked, refused when the check cannot run, and runs. Also: an `-l`
 archive, a `-r` object and `lean-cc -S` assembly linked alone; a gcc
 object and a lean-cc object whose note was removed (both foreign);
+a shared library that `gcc -shared` made of a recorded object, named
+and loaded by a linker script (foreign, PIC PR 6c);
 `--check-image=FILE` from records. Negative cases: a source changed after
 `-c`, a unit brought in by a linker script, both alone and with foreign
-code, a shared library with a record, one source compiled twice, and
+code, one source compiled twice, and
 `-fvcc-require-image-check` with no records. PR 61's first review adds:
 an unused recorded archive under `-fvcc-require-image-check`; a linker
 script discarding one unit's note; a map on standard output, and the
