@@ -199,7 +199,7 @@ theorem notPending_rel {stk' stk : List Frame} (h : StkRel stk' stk) :
     | internal _ => simp
     | pending _ => exact ⟨fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim, fun h => (h _ _ _ _ _ _ _ _ _ rfl).elim⟩
 
-theorem pendingRt_rel {stk' stk : List Frame} (h : StkRel stk' stk) (P : Option Sty → Prop) :
+theorem pendingRt_rel {stk' stk : List Frame} (h : StkRel stk' stk) (P : Option AbiTy → Prop) :
     (∃ f args hist rt dst body term a stk'', stk' = .pending f args hist rt dst body term a :: stk'' ∧ P rt) ↔
       (∃ f args hist rt dst body term a stk'', stk = .pending f args hist rt dst body term a :: stk'' ∧ P rt) := by
   cases h with

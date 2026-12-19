@@ -185,7 +185,7 @@ theorem declFits_select {name : String} {sig : Sig} {rs : List Mx.Arg} {vs : Lis
     unfold Lc.DeclSigOK at hsig
     have hret : d.sig.ret = sig.ret := by
       split at hsig
-      · exact hsig.2
+      · exact hsig.2.1
       · rw [hsig]
     refine ⟨?_, ?_⟩
     · split at hsig

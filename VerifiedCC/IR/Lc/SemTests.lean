@@ -24,7 +24,8 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_ptrAdd_member_one_past`, `lc_ptrAdd_member_commits`, `lc_ptrAdd_member_beyond`,
   `lc_ptrAdd_member_zero_size`, `lc_ptrAdd_member_committed_lo`,
   `lc_ptrAdd_member_at_size` (`InstrStep.ptrAdd`),
-  `lc_store_load` (`InstrStep.store`, `InstrStep.load`),
+  `lc_store_load` (`InstrStep.store`, `InstrStep.load`), `lc_load_fnPtr` (`LoadAt`: a marked
+  load reads C's chunk of a pointer to a function),
   `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
@@ -733,7 +734,7 @@ def memArr' : Mem := memArr.update 0 (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .
 (`Mem.Store`), and `t2 = *t1` then reads `7` back (`Mem.Load`). -/
 theorem lc_store_load :
     InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memArr ρ₁ memArr' ∧
-    ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 false) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
+    ∃ v, InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memArr' (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) memArr' ∧ v = .int 7 := by
   refine ⟨.store (q := .blk 0 4) (v := .int 7) (by decide) (by decide)
     (.mk (blk := arr) (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (memArr_aligned 4 (by decide)))
       (by simp [memArr]) rfl rfl), ?_⟩
@@ -830,9 +831,9 @@ theorem lc_exit_frees : kNest.exitOut 0 = some ([2], .scope [1] (.loop .skip (.s
 theorem lc_scopes_order : kNest.scopes = [2, 1, 0] := rfl
 
 def fnInt : Func :=
-  { name := ⟨"f", false⟩, sig := ⟨[], some .cint⟩, slots := [], params := [], body := .skip }
+  { name := ⟨"f", false⟩, sig := { params := [], ret := some .cint }, slots := [], params := [], body := .skip }
 
-def fnVoid : Func := { fnInt with sig := ⟨[], none⟩ }
+def fnVoid : Func := { fnInt with sig := { params := [], ret := none } }
 
 /-- Falling off the end of a function returns no value (`.void`), also
 from a non-`void` one (C11 6.9.1p12, the C semantics' `nullStop`); the
@@ -875,7 +876,7 @@ theorem lc_ok_exit_depth : Stmt.check none 0 (.loop (.exit 0)) = true ∧
 def slot0 : SlotDecl := ⟨0, 4, 4, true, [], false⟩
 
 def fnScope (params : List (SlotId × Sty)) : Func :=
-  { name := ⟨"g", false⟩, sig := ⟨params.map (·.2), none⟩, slots := [slot0], params,
+  { name := ⟨"g", false⟩, sig := { params := params.map (·.2), ret := none }, slots := [slot0], params,
     body := .scope [0] (.ret none) }
 
 /-- A slot is bound once: not by both the parameters and a scope. -/
@@ -884,8 +885,8 @@ theorem lc_ok_slot_once : (fnScope []).check = true ∧ (fnScope [(0, .cint)]).c
 /-- A call must agree with its signature, a return with the result
 type. -/
 theorem lc_ok_accepts :
-    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.cint], none⟩ [⟨.cint, ci 1⟩])) = true ∧
-    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) ⟨[.ptr], none⟩ [⟨.cint, ci 1⟩])) = false ∧
+    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) { params := [.cint], ret := none } [⟨.cint, ci 1⟩])) = true ∧
+    Stmt.check none 0 (.instr (.call none (.direct ⟨"h", false⟩) { params := [.ptr], ret := none } [⟨.cint, ci 1⟩])) = false ∧
     Stmt.check (some .cint) 0 (.ret none) = false := by decide
 
 /-! ### The environment's silent step -/
@@ -1005,7 +1006,7 @@ theorem lc_idle_forbidden_envBad (m : Mem) (a : Act) :
   fun h => by cases h
 
 /-- A function `f` with no parameters that returns. -/
-def fnF : Func := { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], body := .ret none }
+def fnF : Func := { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := [], params := [], body := .ret none }
 
 def unitF : Lc.Unit := { target := "x86_64-linux", syms := [⟨"f", false⟩], globals := [], decls := [], funcs := [fnF] }
 
@@ -1029,14 +1030,18 @@ theorem lc_callIn_by_address :
 
 /-- A unit declaring `void h(void)`. -/
 def unitDeclH : Lc.Unit :=
-  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, ⟨[], none⟩, false⟩], funcs := [] }
+  { target := "x86_64-linux", syms := [⟨"h", false⟩], globals := [], decls := [⟨⟨"h", false⟩, { params := [], ret := none }, false⟩], funcs := [] }
 
 /-- **An external call agrees with the declarations** (`ExtSigOK`, lane
 E6): a call of `h` with another signature than its declaration's is no
-step (it is undefined, `callUB`), as in C (C17 6.2.7p2, 6.5.2.2p9). -/
+step (it is undefined, `callUB`), as in C for a call through an
+incompatible type (C17 6.2.7p2, 6.5.2.2p9). Signatures are compared
+literally, marks included (`Sig`), so one that differs only in a mark
+that means nothing is another signature too: that case is the IR's own
+rule, with no C counterpart, as no lowered call has such a mark. -/
 theorem lc_ext_sig_mismatch (log : List Event) (a : Act) (k : Cont) (stk : List Frame) (m : Mem)
     (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr) (abis : List AbiVal) (s' : State)
-    (hs : sig ≠ ⟨[], none⟩) :
+    (hs : sig ≠ { params := [], ret := none }) :
     ¬ CallStep [unitDeclH] log a k stk m (.call dst f sig args) (some (.extCall "h" abis)) s' := by
   intro h
   cases h with
@@ -1050,5 +1055,13 @@ theorem lc_trap {us : List Lc.Unit} {E : EnvSpec} {lg : List Event} {k : Cont} {
     (Lc.lts us E).step (.stmt .trap k a stk m, lg) none (.trapped, lg) ∧ (Lc.lts us E).trap (.trapped, lg) ∧
       ¬ (Lc.lts us E).final (.trapped, lg) :=
   ⟨⟨.trap, by simp⟩, trivial, fun h => h⟩
+
+/-- A marked load (`LoadKind.fnPtr`) at the IR type `ptr` reads C's chunk
+of a pointer to a function (`Chunk.fnPtr`), so it decodes as C does,
+the fallbacks included (`Mem.Decode.fnInts`: the function exposed at the
+address the bytes spell if there is one, else the bare address;
+`Mem.Decode.fnIndet`); an unmarked one reads the chunk of its IR type. -/
+theorem lc_load_fnPtr (m : Mem) : LoadAt .fnPtr m (Cfg.chunkOf .ptr) = Mem.Load m .fnPtr ∧
+    LoadAt .plain m (Cfg.chunkOf .ptr) = Mem.Load m .ptr := ⟨rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

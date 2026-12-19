@@ -563,7 +563,7 @@ theorem U_ok : U.check = true := by
 
 /-- A unit declaring `int h(int)`. -/
 def UH : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩, false⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, false⟩], funcs := [] }
 
 /-- Through a pointer of `h`'s type the call fits, with the result taken
 or discarded; through `long (*)(long)` it does not, so `callIndWrong`
@@ -580,7 +580,7 @@ theorem declFits_cases :
 
 /-- A unit declaring `double hd(double)`. -/
 def UHD : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, ⟨[.flt .f64], some (.flt .f64)⟩, false⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hd" }, { params := [.flt .f64], ret := some (.flt .f64) }, false⟩],
     funcs := [] }
 
 /-- Classes are compared as well as widths: against `double hd(double)`
@@ -601,7 +601,7 @@ theorem declFits_classes :
 
 /-- A unit declaring `int h(int, ...)` (issue #687). -/
 def UHV : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, ⟨[.cint], some .cint⟩, true⟩], funcs := [] }
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h" }, { params := [.cint], ret := some .cint }, true⟩], funcs := [] }
 
 /-- Against a variadic declaration a call fits when its arguments start
 with the declared parameters' widths and its result has the result's
@@ -620,7 +620,7 @@ theorem declFits_variadic :
 
 /-- A unit declaring `int hf(float, ...)`. -/
 def UHF : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, ⟨[.flt .f32], some .cint⟩, true⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, { params := [.flt .f32], ret := some .cint }, true⟩],
     funcs := [] }
 
 /-- Against a variadic declaration the fixed arguments' classes are
@@ -636,7 +636,7 @@ theorem declFits_variadic_classes :
 /-- A unit declaring `int h2(int, long, ...)`: both fixed widths are
 checked, the second too. -/
 def UHV2 : Unit :=
-  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, ⟨[.cint, .int .b64 true], some .cint⟩, true⟩],
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "h2" }, { params := [.cint, .int .b64 true], ret := some .cint }, true⟩],
     funcs := [] }
 
 theorem declFits_variadic_two :
