@@ -93,19 +93,22 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
   cases hs with
   | callIn hok ht _ hops hof _ hbind =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, rfl, hnr⟩ := hok
+    obtain ⟨hl, rfl, hnr⟩ := hok
+    obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_params] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
     exact .inr (.inl ⟨rfl, _, _, _, _, rfl, hnr, hops, rfl⟩)
   | callInVol hok ht _ _ hof hvol =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, rfl, -⟩ := hok
+    obtain ⟨hl, rfl, -⟩ := hok
+    obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_vol] at hvol; cases hvol
   | callInUB hok ht _ _ hof hno =>
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at hok
-    obtain ⟨rfl, rfl, -⟩ := hok
+    obtain ⟨hl, rfl, -⟩ := hok
+    obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := callIn_main ht hof
     rw [mainBody_params] at hno
     exact absurd ⟨_, _, _, .nil⟩ hno
@@ -113,7 +116,7 @@ theorem step_top {log : List Event} {m : Mem} {l : Option Event} {s : State}
     simp only [ContractOK, env, Libc.hostedTop, Event.erase, Event.eraseLog] at hok
     obtain ⟨pre, sn, hl⟩ := hok.1
     obtain ⟨pre', hl'⟩ := eraseLog_eq_snoc_retOut hl
-    exact .inr (.inr ⟨_, _, rfl, ⟨pre', sn, hl'⟩, rfl⟩)
+    exact .inr (.inr ⟨_, _, rfl, VerifiedCC.Proof.CStep.histViewOf_snoc_retOut hl', rfl⟩)
   | abort hok => simp [ContractOK, env, Libc.hostedTop, Event.erase] at hok
   | envBad => exact .inl ⟨_, rfl, rfl⟩
   | asmBad => exact .inl ⟨_, rfl, rfl⟩
@@ -185,7 +188,7 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {top : Nat} {evs : List Event} {
         rw [show scalarSize (linked o).target (.int .int) = some 4 from rfl] at hsz
         cases hsz
         obtain rfl := exposeClosure_ints (by simp) hok'.envClosed hxc'
-        simpa [recordEv] using reach_returned (fa := fa) (ops := ops) (top := top) (sn := sn') (m := m.freeAll k.scopes) hw
+        simpa [recordEv] using reach_returned (fa := fa) (ops := ops) (top := top) (sn := sn') (m := (m.freeAll k.scopes).recordRet) hw
   | retOutUB _ _ _ hno => exact absurd ⟨_, _, hta⟩ hno
   | retOutShareUB _ _ _ hno => exact absurd ⟨_, _, _, hta, hxc⟩ hno
   | retNoreturnUB h => exact absurd h (mainDecl_noreturn o)
