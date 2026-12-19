@@ -128,11 +128,16 @@ def putchar : Contract where
 /-- **The top-level caller of a hosted program** (`EnvSpec.topLevel`):
 its first response, with the empty trace, calls a function of the units
 with no arguments; with a trace whose last event is the return of that
-call with an `int` (`retOut`), its only allowed response is the event
-`.exit s` whose value is that 32-bit `int`, the argument to `exit` (C17
+call with a 32-bit ABI value (`retOut` of `.mk 32 s`: its width and
+bits, not its C type or signedness, which the contract does not check),
+its only allowed response is the event `.exit s` with those bits. For a
+program whose only function with no parameters the environment can
+call is `int main(void)` (below), they are `main`'s `int` value, the argument to `exit` (C17
 5.1.2.2.3: returning from the initial call of `main` is equivalent to
 calling `exit` with its value; the status the host then observes is
-implementation-defined, 7.22.4.4p5: on Linux its low 8 bits). Neither
+implementation-defined, 7.22.4.4p5: on Linux its low 8 bits); the
+contract would equally accept the bits of another 32-bit result, such as
+an exported `unsigned f(void)`'s, which is no startup of `main`. Neither
 response lists a read of memory the operations model (`NoReads`, a
 premise, below). No other response is allowed: no second call in, no
 `abort`, no `exit` before the call returns, and no other value.
