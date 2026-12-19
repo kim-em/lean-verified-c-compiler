@@ -651,7 +651,7 @@ theorem string_unit_decl :
 
 -- On source, a declaration whose assembler name is a literal's makes the
 -- frontend rename the literal (`.str.0.1`), which `litName` refuses.
-#guard (ids? "extern int x __asm__(\".str.0\"); int f(void) { return \"hi\"[0]; }").map
+#guard (ids? "int x __asm__(\".str.0\"); int f(void) { return \"hi\"[0]; }").map
   (·.contains "slice.string") == some true
 -- A literal reads nothing (`ExprNode.readsNothing`): a designated or a
 -- GNU range initialiser of literals is in the slice.
