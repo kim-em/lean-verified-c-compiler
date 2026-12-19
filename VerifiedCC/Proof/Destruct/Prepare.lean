@@ -48,7 +48,7 @@ theorem unitChecks_prepare {m : Mx.Unit} {secs : List ObjSection} (h : unitCheck
 
 /-- **Allocation and destruction refine**, on `Mx.Ok` units. -/
 theorem prepare_correct {P : List Mx.Unit} (hP : ∀ m ∈ P, m.Ok) (FL : Bridge.FlatLayout) (f₀ : Bridge.Flat.FMem) :
-    Refines (Mx.lts (P.map prepare) FL) (Mx.init FL f₀) (Mx.lts P FL) (Mx.init FL f₀) := by
+    Refines (Mx.lts (P.map prepare) FL (.below FL)) (Mx.init FL f₀) (Mx.lts P FL (.below FL)) (Mx.init FL f₀) := by
   rw [map_prepare]
   refine (correct _ FL (fun m hm => ?_) f₀).trans (Alloc.correct P FL f₀)
   obtain ⟨m, hm', rfl⟩ := List.mem_map.mp hm
