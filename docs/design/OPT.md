@@ -1693,8 +1693,8 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    witness plan and the cap calculator; 1b-ii-c (issue #770) totality
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
    order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
-   1b-ii-a (#793) and 1b-ii-b (#802) have landed; 1b-ii-c (#770) and 1c
-   have not. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   1b-ii-a (#793), 1b-ii-b (#802) and 1b-ii-c (#858, issue #770) have
+   landed; 1c has not. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated
