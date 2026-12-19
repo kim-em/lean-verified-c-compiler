@@ -6027,6 +6027,53 @@ change admits.
 | `agg-a-union-shallow` | Frontend/Slice | checkCompInit: only the object's own entry asked to be no union | tests/lean/StructsTests `comp_init` | not measured |
 | `agg-a-reglike-unchecked` | Frontend/Slice | checkCompInit: a `register`-like structure needs no initialiser | tests/lean/StructsTests `comp_init` | not measured |
 
+## Aggregates PR B: structure assignment
+
+The intake admits a structure assignment `l = r` where its value is
+discarded (`Slice.checkExpr`, `Slice.isAggAssign`), of the shape
+`Slice.aggAssignShape` (both designators and the conversion of one
+entry, neither volatile; `Slice.checkNode`), of a structure
+`Slice.copyOk` admits (`compOk`, no padding byte, union, bit-field or
+volatile part at any depth, `copyTyOk`, and 1 to `maxCopySize` bytes;
+`Slice.checkAggAssign`, from `compNode`), and `Typed.node'` types it
+(`Typed.aggAssignOk`). Each mutant was run once (`scripts/mutation_check.py
+-j 4`, without the artifact cache). Not mutated: `copyOk`'s `0 < n`
+(an empty structure is outside `compOk`) and `copyTyOk`'s
+`layoutSize`-is-some conjunct (every type the other conjuncts admit has
+a size), which no table `compOk` admits can tell apart.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `agg-b-value-used` | Frontend/Slice | checkExpr: a structure assignment's value used | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-value-used-flt` | Frontend/Slice | checkExpr (floats slice): a structure assignment's value used | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-is-agg` | Frontend/Slice | isAggAssign: no structure assignment recognised | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-rhs-shape` | Frontend/Slice | checkNode: a right operand that is no lvalue conversion admitted, unchecked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-shape-unchecked` | Frontend/Slice | checkNode: `aggAssignShape` not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-shape-entry` | Frontend/Slice | aggAssignShape: the four types need not be of one entry | tests/lean/StructsTests `agg_assign_shape` | not measured |
+| `agg-b-shape-vol-l` | Frontend/Slice | aggAssignShape: a volatile left designator | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-shape-vol-r` | Frontend/Slice | aggAssignShape: a volatile right designator | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-union` | Frontend/Slice | copyTyOk: a union copied | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-complete` | Frontend/Slice | copyTyOk: an incomplete structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-fam` | Frontend/Slice | copyTyOk: a flexible array member's structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-bitfield` | Frontend/Slice | copyTyOk: a bit-field's structure copied | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-vol-member` | Frontend/Slice | copyTyOk: a volatile member's structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-member-rec` | Frontend/Slice | copyTyOk: a member's type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-cover` | Frontend/Slice | copyTyOk: a byte at or past a member's offset is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-cover-low` | Frontend/Slice | copyTyOk: a byte before a member's end is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (floating; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-compok` | Frontend/Slice | copyOk: `compOk` not asked (a packed structure copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-copy-max` | Frontend/Slice | copyOk: no bound of `maxCopySize` | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-check-assign` | Frontend/Slice | checkAggAssign: every structure assigned | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-comp-hooked` | Frontend/Slice | compNode: `checkAggAssign` not called | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-typed-node` | Frontend/Typed | node': `aggAssignOk` dropped | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-typed-lvalue` | Frontend/Typed | aggAssignOk: the right designator not typed | tests/lean/StructsTests `typed_agg_assign` | not measured |
+| `agg-b-typed-shape` | Frontend/Typed | aggAssignOk: `aggAssignShape` not asked | tests/lean/StructsTests `typed_agg_assign` | not measured |
+| `agg-b-typed-copyok` | Frontend/Typed | aggAssignOk: `copyOk` not asked | tests/lean/StructsTests `typed_agg_assign` | not measured |
+| `agg-b-typed-conv` | Frontend/Typed | aggAssignOk: a right operand that is no lvalue conversion typed as a designator | tests/lean/StructsTests `typed_agg_assign` | not measured |
+
 ## #440 PR 3b: conversions between pointers and integers
 
 The intake predicates `Slice.ptrToIntConv` and `Slice.intToPtrConv`,
