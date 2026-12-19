@@ -3946,13 +3946,16 @@ for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  # `expect: ID (header)`: the refusal is in a header the fixture
+  # includes (a used helper the intake keeps and checks), not in the file.
+  at="$f:"; grep -q "expect: $id (header)" "$f" && at=": error: "
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
   e="$out/reject-${n##*/}.err"; rm -f -- "$e"
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif grep -F -- "[$id]" "$e" | has -F -- "$f:" \
+  elif grep -F -- "[$id]" "$e" | has -F -- "$at" \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
 done
@@ -4048,13 +4051,13 @@ elif grep -qF "lean-cc: $out/lav-bool.c:2:" "$out/s1.err" && grep -qF "could con
   pass "intake: a label's address as a _Bool's static initialiser is refused by the driver's _Bool check first"
 else fail "intake: lav-bool.c: $(head -3 "$out/s1.err")"; fi
 # A refused comparison names its operand type (Slice.lean, checkExpr), so
-# a floating one is told from an __int128 or complex one: the whole
+# a long double one is told from an __int128 or complex one: the whole
 # located diagnostic, with the code at the end of the line.
-for t in "double:compare-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
+for t in "long double:compare-long-double" "__int128:compare-int128" "double _Complex:compare-complex"; do
   ty=${t%%:*}; f="$root/tests/intake/reject/${t#*:}.c"; e="$out/reject-${t#*:}.c.err"
   [ -f "$e" ] || { fail "intake: a comparison of $ty: the reject loop did not refuse ${t#*:}.c"; continue; }
   # Through ENVIRON, not awk -v, which would read escapes in the path.
-  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer and pointer comparisons [slice.expr]" awk '
+  if PRE="$f:" MSG=": error: a comparison of '$ty' values outside the supported integer, floating and pointer comparisons [slice.expr]" awk '
        BEGIN { pre = ENVIRON["PRE"]; msg = ENVIRON["MSG"] }
        index($0, pre) == 1 && substr($0, length($0) - length(msg) + 1) == msg \
          && substr($0, length(pre) + 1, length($0) - length(pre) - length(msg)) ~ /^[0-9]+:[0-9]+$/ { ok = 1 }
@@ -4851,11 +4854,11 @@ if grep -F "[names.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names.s
    && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "intake: -fsyntax-only and -S agree on a Names rejection"
 else fail "intake: Names rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
 # Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/float.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
+if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/long-double.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
 else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -1 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
-if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
+if "$cc" -c "$s1/reject/long-double.c" -o "$out/long-double.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/long-double.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
 # A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
 # from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
@@ -4868,7 +4871,7 @@ else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc:
 rm -f "$out/many23.s"
 "$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
   || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
-"$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
+"$cc" --emit-c-unit="$s1/reject/long-double.c" -o "$out/long-double.s" 2>"$out/s1.err" && fail "--emit-c-unit: long-double.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),
 # which --emit-c-unit prints too: the -S assembly is --emit-c-unit's text
@@ -4984,7 +4987,7 @@ mkdir -p "$out/inc"
 printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\ndouble y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
 "$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -D, -U and -I reach the frontend" || fail "intake: -D/-U/-I"
 "$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "intake: without -I the header must not be found" || pass "intake: the header needs the -I path"
-"$cc" -fsyntax-only -D T=double -I "$out/inc" "$out/d.c" 2>/dev/null && fail "intake: -D T=double must be rejected" || pass "intake: a -D that leaves the slice is rejected"
+"$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>/dev/null && fail "intake: -D T=long double must be rejected" || pass "intake: a -D that leaves the slice is rejected"
 printf '#define T int\n' > "$out/inc.h"
 "$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -include reaches the frontend" || fail "intake: -include"
 # Options and inputs the frontend path does not take are refused, not dropped.
@@ -5034,12 +5037,12 @@ done
 # With a dependency file, the frontend still checks the C source: a
 # rejected program is reported as such, and no dependency file is
 # published.
-mkdir -p "$out/mdc"; cp "$s1/reject/float.c" "$out/mdc/"
-if (cd "$out/mdc" && "$cc" -c -MD float.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/float.d" ] && [ ! -e "$out/mdc/float.o" ] \
+mkdir -p "$out/mdc"; cp "$s1/reject/long-double.c" "$out/mdc/"
+if (cd "$out/mdc" && "$cc" -c -MD long-double.c 2>"$out/s1.err"); then fail "intake: -c -MD on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/mdc/long-double.d" ] && [ ! -e "$out/mdc/long-double.o" ] \
   && pass "intake: -c -MD reports the slice rejection, publishes nothing" || fail "intake: -c -MD: $(head -3 "$out/s1.err")"; fi
-if (cd "$out/mdc" && "$cc" -c -save-temps float.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
-else grep -q "\[slice.type\]" "$out/s1.err" && [ -s "$out/mdc/float.i" ] \
+if (cd "$out/mdc" && "$cc" -c -save-temps long-double.c 2>"$out/s1.err"); then fail "intake: -c -save-temps on a rejected program must fail"
+else grep -q "\[slice.type\]" "$out/s1.err" && [ -s "$out/mdc/long-double.i" ] \
   && pass "intake: -c -save-temps keeps the .i and reports the slice rejection" || fail "intake: -c -save-temps: $(head -3 "$out/s1.err")"; fi
 cp "$s1/accept/control.c" "$out/mdc/"
 if (cd "$out/mdc" && "$cc" -c -MD control.c 2>"$out/s1.err") && [ -s "$out/mdc/control.o" ] && grep -q "^control.o: control.c" "$out/mdc/control.d"; then
@@ -5070,9 +5073,9 @@ done
   || { grep -q "'-U __has_builtin' is not supported" "$out/s1.err" && pass "intake: separate -U __has_builtin refused" \
        || fail "intake: separate -U message: $(head -3 "$out/s1.err")"; }
 # Same round: an unused helper of <math.h> is removed (accept/mathh.c), but
-# a used one is kept and checked: fpclassify's double helper is reported.
+# a used one is kept and checked: fpclassify's helper's body pragma is reported.
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
-  || { grep -q "'__lean_cfront_fpclassify' has type 'double'" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
+  || { grep -qF "a #pragma in a function body ('STDC FENV_ROUND FE_DYNAMIC') is outside the slice [slice.pragma]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 fi # intake
 
