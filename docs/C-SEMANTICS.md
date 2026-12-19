@@ -8726,9 +8726,9 @@ The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
-slot records; AbiMatch's proof that it preserves the view at the target;
-and the move of function specifications (`CallSpec`) to the view, which
-is #239.
+slot records; and AbiMatch's proof that it preserves the view at the
+target. Function specifications (`CallSpec`, `CallEntry`) see the view
+too (#239, *Function specifications*).
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -11253,12 +11253,15 @@ are about the open semantics `openLTS` in an environment `E`.
   external precondition (`Contract.pre`) receives the arguments as unit
   values with their provenance (`Mem.argView`) and the view after the
   call shares their blocks, while a specification receives the ABI
-  arguments of the `callIn`. Neither memory view shows a private block;
-  facts about private storage (a private `static` the function reads)
-  are `CImplementsFrom`'s invariant, over the raw memory. The trace can
-  still show private storage: each `retOut`'s snapshot, the matching
-  return's included, covers the target's whole data memory until #699,
-  and an access to a private `volatile` object is an event. The
+  arguments of the `callIn`. Neither memory view has a private block
+  (its descriptor or its bytes), but the views and the trace can still
+  carry facts about private storage, which a specification may use: a
+  shared pointer fragment's value shows its private pointee's revealed
+  address; each `retOut`'s snapshot, the matching return's included,
+  covers the target's whole data memory until #699; and an access to a
+  private `volatile` object is an event with its value. Facts that need
+  the raw memory (a private `static`'s contents) are
+  `CImplementsFrom`'s invariant, over the raw memory. The
   specification's predicates are over the source projection: carrying
   one to an image needs a proved correspondence for what it observes
   (a byte the source masks may hold any value in the image;

@@ -1036,12 +1036,15 @@ are written to be read.
     (`Contract.pre`) also receives it, but taken after the call shares
     its arguments' blocks, with the arguments presented with their
     provenance (`Mem.argView`), where a specification has the ABI
-    arguments of the `callIn`. Facts about private storage are the
-    invariant `Inv`'s, over the raw memory. That privacy is of the
-    direct memory views only: the trace still shows private storage,
-    since each `retOut`'s snapshot (the matching return's included)
-    relates to the target's whole data memory (#699) and an access to a
-    private `volatile` object is an event. A specification is a
+    arguments of the `callIn`. The views have no private block
+    descriptor or byte, but they and the trace can still carry facts
+    about private storage, which a specification may use: a shared
+    pointer fragment's value shows its private pointee's revealed
+    address, each `retOut`'s snapshot (the matching return's included)
+    relates to the target's whole data memory (#699), and an access to
+    a private `volatile` object is an event with its value. Facts that
+    need the raw memory (a private `static`'s contents) are the
+    invariant `Inv`'s. A specification is a
     predicate over the source projection: carrying it to an image needs
     a proved correspondence for what it observes (a byte the source
     masks may hold any value in the image;
@@ -1087,8 +1090,8 @@ are written to be read.
     `Proof.CallSpec.keepsInv_envClosed`, `good_star`,
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
     invariants of the user's (the contents of a private `static` the
-    function reads, which the precondition cannot describe, since it
-    sees only the shared view);
+    function reads, which the precondition cannot read from memory,
+    since its view has no private bytes);
   - the call's response is permitted by the environment's contract at
     some outcome of its operations (`ContractOK` on the shared view of
     that outcome, the same check the `callIn` steps make on the outcome

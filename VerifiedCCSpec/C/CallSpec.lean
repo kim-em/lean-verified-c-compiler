@@ -74,13 +74,17 @@ and shared memory (#239). These are predicates over the source
 projection: carrying one to an image needs a proved correspondence for
 the observations it uses (a byte the source masks may hold any value in
 the image), which is the image side's (docs/design/IMAGE-CHECK.md,
-section 4). The direct memory views show no private block; the trace
-can still show private storage: each `retOut`'s snapshot, the matching
-return's included, relates to the target's whole data memory (#699),
-and an access to a private `volatile` object is an event. Facts about
-private storage (a private `static` the function reads or keeps) are
-not the specification's: they are `CImplementsFrom`'s invariant `Inv`,
-over the raw memory.
+section 4). The direct memory views have no private block (no
+descriptor and none of its bytes), but they and the trace can still
+carry facts about private storage, which a specification may use: a
+shared byte that is a fragment of a pointer to a private object with a
+revealed address has a value, so it shows that object's address; each
+`retOut`'s snapshot, the matching return's included, relates to the
+target's whole data memory (#699); and an access to a private
+`volatile` object is an event with its value. Facts that need the raw
+memory (the contents of a private `static` the function reads or
+keeps, which no view or event shows) are `CImplementsFrom`'s invariant
+`Inv`, over the raw memory.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
@@ -176,7 +180,7 @@ def State.IsWait : State → Prop
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations, as the contracts see it
 (`mem`: the shared view, `Mem.sharedView`, of the waiting memory, #237:
-no private block, no block identifiers). The memory after the operations is not part of
+no private block descriptor or byte, no block identifiers). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
 memory, `extDefs` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
@@ -460,8 +464,8 @@ return (`Step.retOut`) may have no `ExposeClosure`, and is then the
 units' own resource fallback (`Step.retOutShareUB`), which `safe` does
 not excuse. `CImplementsFrom`
 is for invariants of the user's (the contents of a private `static`
-the function reads, which the precondition cannot describe: it sees
-only the shared view). -/
+the function reads, which the precondition cannot read from memory: its
+view has no private bytes, module documentation). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=
   CImplementsFrom L E Mem.EnvClosed sym spec
 

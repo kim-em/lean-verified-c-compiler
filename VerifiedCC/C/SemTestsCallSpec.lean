@@ -2001,8 +2001,9 @@ the read of the buffer may reveal `o` at 68 (`o_read68`), where
 (`o_inv_not_every`). `CImplementsFrom` for `AtSixtyEight` applies to
 this attempt only through the every-outcome premise, which the attempt
 fails; were one outcome enough, this would not elaborate (the premise
-would be an existential, with the outcome at 68 as witness). A
-specification cannot separate the two outcomes instead: both belong to
+would be an existential, with the outcome at 68 as witness). The
+specification's precondition cannot separate the two outcomes instead
+(its `post` can, by the view after the return): both belong to
 the same attempt and receive the same entry, whose view
 (`Mem.sharedView`, before the operations) does not show `o`. -/
 theorem o_inv_used {spec : CallSpec} {log : List Event}
