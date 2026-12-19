@@ -31,15 +31,18 @@ as given, its canonical path, the working directory of the compile, the
 frontend options (`-std=`, `-w` and the preprocessor arguments the
 frontend takes, `Driver.frontendOptions`), the code model (the PIE and
 PIC levels), the optimisation level, whether the compile was under
-`-fvisibility=hidden`, the include-path variables (`CPATH`,
+`-fvisibility=hidden`, whether it was under `-fstack-clash-protection`
+(which the replay re-checks the dynamic-allocation gate under,
+`CUnit.dynAllocGate`), the include-path variables (`CPATH`,
 `C_INCLUDE_PATH`), the unit tag its anchors carry, and a hash of its
 printed assembly (`fnv1a64`). The descriptor's wire order is
 `Record.encode`'s, not `Record`'s: the format word, the source path,
 canonical path, directory, tag, hash, the `-std=` value (`c17`, say, or
 empty when none is given), `w` (or empty without `-w`), the code-model
 word (`codeModelWord`: `0`, `1`, `2`, `pic1` or `pic2`), the
-optimisation level (`O0`, `O1`, …) and the visibility (`hidden`, or
-empty for the default), then `CPATH` and `C_INCLUDE_PATH`, then the count
+optimisation level (`O0`, `O1`, …), the visibility (`hidden`, or
+empty for the default) and the stack-clash setting (`stack-clash` under
+`-fstack-clash-protection`, or empty), then `CPATH` and `C_INCLUDE_PATH`, then the count
 of the preprocessor arguments (a decimal) and the arguments, each field
 NUL-terminated. The hash is a mandatory
 check that the record is not stale, not a cryptographic one: a unit
@@ -66,7 +69,7 @@ def owner : String := "VCC"
 def noteType : Nat := 1
 
 /-- The first field of a record: its format. -/
-def version : String := "vcc-unit-5"
+def version : String := "vcc-unit-6"
 
 /-- How a unit was compiled (the `--c-unit` data of the unit). -/
 structure Record where
@@ -104,6 +107,12 @@ structure Record where
   which the replay compiles under again: it changes the unit's symbol
   table (`Compile.Opts.hiddenDefault`). -/
   hidden : Bool := false
+  /-- The compile was under `-fstack-clash-protection`
+  (`Codegen.stackClashProtection`, the last of `-f[no-]stack-clash-protection`),
+  which the replay compiles under again (`CUnit.replayDriverOptions`), so
+  that it re-checks the dynamic-allocation gate (`CUnit.dynAllocGate`)
+  from the recorded setting. -/
+  stackClash : Bool := false
   /-- The preprocessor arguments (`Options.cppArgs`), in order. -/
   cppArgs : List String
   /-- The values of `CPATH` and `C_INCLUDE_PATH` at the compile (empty
@@ -138,18 +147,23 @@ def codeModelOfWord : String → Option (Nat × Nat)
   | "pic1" => some (0, 1) | "pic2" => some (0, 2)
   | _ => none
 
+/-- The stack-clash field of a descriptor under `-fstack-clash-protection`
+(empty without it), in both formats (`Record.encode`, `FrozenNote.encode`). -/
+def stackClashWord : String := "stack-clash"
+
 /-- The record's descriptor: its fields, each followed by a NUL byte (no
 field contains one: they are paths and command-line words). -/
 def Record.encode (r : Record) : String :=
   String.join (([version, r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
-    codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "", r.cpath, r.cIncludePath,
+    codeModelWord r.pie r.pic, optLevelName r.level, if r.hidden then "hidden" else "",
+    if r.stackClash then stackClashWord else "", r.cpath, r.cIncludePath,
     toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))
 
 /-- The first field of the record of a frozen unit (`lean-cc
 --compile-frozen`, docs/LVCC-COMPILE.md, *Frozen units*), compiled from an
 AST without its source: `-2` since the record names the optimisation
-level. -/
-def frozenVersion : String := "vcc-unit-frozen-2"
+level, `-3` since it names the stack-clash setting. -/
+def frozenVersion : String := "vcc-unit-frozen-3"
 
 /-- Why a frozen unit's record is not a source unit's (`decode`'s
 refusal of one): a source unit is replayed from its source
@@ -161,7 +175,9 @@ def frozenRefusal : String :=
 
 /-- The record of a frozen unit (`frozenVersion`): the unit tag, the hash
 of the printed assembly (as `Record`'s), the PIE level, the optimisation
-level it was compiled at, and what the tag
+level it was compiled at, whether it was compiled under
+`-fstack-clash-protection` (`Frozen.Settings.stackClashProtection`, under
+which its replays re-check the dynamic-allocation gate), and what the tag
 is derived from (`Frozen.tagOf`: the namespace, the logical root and the
 path in it). -/
 structure FrozenNote where
@@ -169,6 +185,7 @@ structure FrozenNote where
   hash : String
   pie : Nat
   level : OptLevel := .O0
+  stackClash : Bool := false
   ns : String
   root : String
   path : String
@@ -178,28 +195,37 @@ structure FrozenNote where
 (none contains one: `Frozen.compile` refuses a namespace, root or path
 with one). -/
 def FrozenNote.encode (r : FrozenNote) : String :=
-  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, optLevelName r.level, r.ns, r.root, r.path].map (· ++ "\x00"))
+  String.join ([frozenVersion, r.tag, r.hash, toString r.pie, optLevelName r.level,
+    if r.stackClash then stackClashWord else "", r.ns, r.root, r.path].map (· ++ "\x00"))
 
 /-- A frozen unit's descriptor read back (`FrozenNote.encode`), or why it
-is not one: a structural parse (its format word, eight terminated fields,
-a PIE level of 0, 1 or 2, an optimisation level's spelling, and a
+is not one: a structural parse (its format word, nine terminated fields,
+a PIE level of 0, 1 or 2, an optimisation level's spelling, a
+stack-clash field that is `stackClashWord` or empty, and a
 nonempty tag, namespace, root and path),
 not a validation of its values. The hash and
 the fields the tag is derived from are validated by the replay, which
 compares the whole descriptor with the one its compilation gives
 (`AstRecord.checkFrozen`). -/
 def decodeFrozen (s : String) : Except String FrozenNote := do
+  -- The format word first, whatever the layout after it, so that an
+  -- older lean-cc's frozen note (`vcc-unit-frozen-2`, which has no
+  -- stack-clash field) is named as one, not as a malformed current one.
+  if let v :: _ := s.splitOn "\x00" then
+    if v != frozenVersion && v.startsWith "vcc-unit-frozen-" && s.endsWith "\x00" then
+      throw s!"a frozen unit record of format '{v}', not this lean-cc's '{frozenVersion}' (rebuild the frozen objects an older lean-cc compiled)"
   match s.splitOn "\x00" with
-  | [v, tag, hash, pie, level, ns, root, path, ""] =>
+  | [v, tag, hash, pie, level, scp, ns, root, path, ""] =>
     unless v == frozenVersion do throw s!"a unit record of format '{v}', not a frozen unit's '{frozenVersion}'"
     let some pie := (if pie == "0" || pie == "1" || pie == "2" then pie.toNat? else none)
       | throw "a frozen unit record whose PIE level is not 0, 1 or 2"
     let some level := optLevelOfName? level
       | throw "a frozen unit record whose optimisation level is not one this lean-cc knows"
+    if scp != "" && scp != stackClashWord then throw "a frozen unit record with an unknown stack-clash field"
     if tag.isEmpty || ns.isEmpty || root.isEmpty || path.isEmpty then
       throw "a frozen unit record with an empty tag, namespace, root or path"
-    pure { tag, hash, pie, level, ns, root, path }
-  | _ => throw "a frozen unit record without exactly its eight NUL-terminated fields"
+    pure { tag, hash, pie, level, stackClash := scp == stackClashWord, ns, root, path }
+  | _ => throw "a frozen unit record without exactly its nine NUL-terminated fields"
 
 /-- A descriptor read back (`Record.encode`), or why it is not one. -/
 def decode (s : String) : Except String Record := do
@@ -216,11 +242,12 @@ def decode (s : String) : Except String Record := do
     if v != version then
       throw s!"a unit record of format '{v}', not this lean-cc's '{version}' (rebuild the objects and archives an older lean-cc compiled)"
   match fs with
-  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: cpath :: cIncludePath :: n :: args =>
+  | _ :: path :: canonical :: cwd :: tag :: hash :: std :: w :: pie :: level :: vis :: scp :: cpath :: cIncludePath :: n :: args =>
     let some k := n.toNat? | throw "a unit record whose argument count is not a number"
     if k != args.length then throw "a unit record whose argument count does not match"
     if w != "" && w != "w" then throw "a unit record with an unknown -w field"
     if vis != "" && vis != "hidden" then throw "a unit record with an unknown visibility field"
+    if scp != "" && scp != stackClashWord then throw "a unit record with an unknown stack-clash field"
     let some (pie, pic) := codeModelOfWord pie
       | throw "a unit record whose code model is not 0, 1, 2, pic1 or pic2"
     let some level := optLevelOfName? level
@@ -233,7 +260,7 @@ def decode (s : String) : Except String Record := do
     -- name the compile's.
     unless cwd.startsWith "/" do throw "a unit record whose working directory is not absolute"
     pure { path, canonical, cwd, tag, hash, std, noWarnings := w == "w", pie, pic, level, hidden := vis == "hidden",
-           cppArgs := args, cpath, cIncludePath }
+           stackClash := scp == stackClashWord, cppArgs := args, cpath, cIncludePath }
   | _ => throw "a unit record with too few fields"
 
 

@@ -262,6 +262,41 @@ theorem tag_sanitized : True := by
     (compiledAs f "static int k(void) { return 1; }\nint g(void) { return k(); }").isSome) [true, true]
   trivial
 
+/-! The dynamic-allocation gate (`CUnit.dynAllocGate`, milestone 9's 7a):
+on hand-built units, since the driver profile, the intake and the
+frontend keep every dynamic allocation out of an ordinary compile today
+(the frozen case that reaches it, #880, is FrozenTests' `sharedVlaSrc`). -/
+
+def gateSize : LeanCFrontend.Ast.Expr := .mk (.intConst 12) (.mk (.int .ulong) {} none) .rvalue default
+def gateUnit (bs : Array LeanCFrontend.Ast.BuiltinDecl) (s : LeanCFrontend.Ast.Stmt) : LeanCFrontend.Ast.Program :=
+  { target := "x86_64-linux", composites := #[], enums := #[], globals := #[], strings := #[], builtins := bs,
+    functions := #[{ (default : LeanCFrontend.Ast.FunctionDecl) with
+                     body := some { params := #[], locals := #[], body := s } }] }
+/-- `{ int a[n]; }`, the allocation of a variable length array's block. -/
+def gateVla : LeanCFrontend.Ast.Program := gateUnit #[] (.block #[] #[.vlaAlloc "a" gateSize 16])
+/-- `__builtin_alloca(12);` in a unit elaborated with its embedder declaration. -/
+def gateAlloca : LeanCFrontend.Ast.Program :=
+  gateUnit #[VerifiedCC.C.allocaDecl]
+    (.expr (.mk (.builtin .embedder #[gateSize] VerifiedCC.C.allocaName false) (.mk (.pointer (.mk .void {} none)) {} none) .rvalue default))
+/-- `return 12;`, with `__builtin_alloca` declared but not called. -/
+def gateStatic : LeanCFrontend.Ast.Program := gateUnit #[VerifiedCC.C.allocaDecl] (.ret (some gateSize))
+
+/-- Under `-fstack-clash-protection` the gate refuses a variable length
+array and an `alloca` call, with the flag named. -/
+theorem dynAllocGate_refuses : True := by
+  run_tac expectEq ((CUnit.dynAllocRefusal "v.c" true gateVla).map (·.startsWith "lean-cc: v.c: a dynamic allocation")) (some true)
+  run_tac expectEq ((CUnit.dynAllocRefusal "a.c" true gateAlloca).map (·.startsWith "lean-cc: a.c: a dynamic allocation")) (some true)
+  run_tac expectEq ((CUnit.dynAllocRefusal "a.c" true gateAlloca).map fun e => (e.splitOn "under -fstack-clash-protection").length == 2) (some true)
+  run_tac expectEq ([gateVla, gateAlloca].map fun p => (CUnit.dynAllocGate "x.c" true p).toOption.isNone) [true, true]
+  trivial
+
+/-- Without the flag it lets both through, and with it a static unit. -/
+theorem dynAllocGate_accepts : True := by
+  run_tac expectEq ([gateVla, gateAlloca].map fun p => (CUnit.dynAllocRefusal "x.c" false p).isNone) [true, true]
+  run_tac expectEq ([gateVla, gateAlloca].map fun p => (CUnit.dynAllocGate "x.c" false p).toOption.isSome) [true, true]
+  run_tac expectEq ([true, false].map fun sc => (CUnit.dynAllocGate "s.c" sc gateStatic).toOption.isSome) [true, true]
+  trivial
+
 /-- The tags of one invocation are distinct: a file given a second time
 gets its tag with `_2`, a third time `_3`; files of one stem in different
 directories already differ (`tagOf_distinct`). -/
@@ -2733,6 +2768,13 @@ def sampleRecord : UnitRecord.Record :=
   { path := "src/a.c", canonical := "/w/src/a.c", cwd := "/w", tag := "a_0123", hash := "00ff00ff00ff00ff",
     std := "c99", noWarnings := true, pie := 1, level := .O1, cppArgs := ["-I", "inc", "-DX=1 2", ""] }
 
+/-- The replay's setting is the record's (`replayDriverOptions`): a
+record under the flag refuses the unit, one without lets it through. -/
+theorem dynAllocGate_replay : True := by
+  run_tac expectEq ([true, false].map fun sc => (CUnit.dynAllocRefusal "v.c"
+    (CUnit.replayDriverOptions { sampleRecord with stackClash := sc }).codegen.stackClashProtection gateVla).isSome) [true, false]
+  trivial
+
 def linkRefWith (args : List String) (records : Bool) : Option Bool :=
   (ok args).map fun o => (linkRefusal o records).isSome
 
@@ -2773,27 +2815,40 @@ theorem unit_records : True := by
   run_tac expectEq ((UnitRecord.decode { sampleRecord with hidden := true }.encode).toOption.map (·.hidden)) (some true)
   run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (·.hidden)) (some false)
   run_tac expectEq ((UnitRecord.decode ({ sampleRecord with hidden := true }.encode.replace "\x00hidden\x00" "\x00protected\x00")).toOption.isNone) true
+  -- The stack-clash setting (milestone 9, 7a): read back, its absence
+  -- too, no other word, and replayed (`replayDriverOptions`).
+  run_tac expectEq ((UnitRecord.decode { sampleRecord with stackClash := true }.encode).toOption.map (·.stackClash)) (some true)
+  run_tac expectEq ((UnitRecord.decode sampleRecord.encode).toOption.map (·.stackClash)) (some false)
+  run_tac expectEq ((UnitRecord.decode ({ sampleRecord with stackClash := true }.encode.replace "\x00stack-clash\x00" "\x00stack-clash-protection\x00")).toOption.isNone) true
+  run_tac expectEq ((CUnit.replayDriverOptions { sampleRecord with stackClash := true }).codegen.stackClashProtection,
+    (CUnit.replayDriverOptions sampleRecord).codegen.stackClashProtection) (true, false)
+  -- The previous format, `vcc-unit-5`, which has no stack-clash field, is
+  -- refused by name: no unit is replayed without the gate's setting.
+  run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
+      String.join ((["vcc-unit-5", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
+        UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, "", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
+    "a unit record of format 'vcc-unit-5', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
   -- A record of an older format is named as one, however short (#187's
   -- second review).
   run_tac (expectEq (match UnitRecord.decode "vcc-unit-2\x00a.c\x00" with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-2', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
   -- An earlier format, `vcc-unit-3`, which has no level or visibility, is
   -- refused by name, not replayed at a guessed level.
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-3", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         toString r.pie, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
   -- Both layouts that were `vcc-unit-4` (main's #469, the visibility and
   -- no level; this PR's before the merge, the level and no visibility),
   -- complete, are refused by name too: neither has a field guessed.
   run_tac (expectEq (match UnitRecord.decode (let r := { sampleRecord with hidden := true }
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, "hidden", r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac (expectEq (match UnitRecord.decode (let r := sampleRecord
       String.join ((["vcc-unit-4", r.path, r.canonical, r.cwd, r.tag, r.hash, r.std, if r.noWarnings then "w" else "",
         UnitRecord.codeModelWord r.pie r.pic, optLevelName r.level, r.cpath, r.cIncludePath, toString r.cppArgs.length] ++ r.cppArgs).map (· ++ "\x00"))) with | .error e => e | .ok _ => "")
-    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-5' (rebuild the objects and archives an older lean-cc compiled)")
+    "a unit record of format 'vcc-unit-4', not this lean-cc's 'vcc-unit-6' (rebuild the objects and archives an older lean-cc compiled)")
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [] }).toOption.map (·.macros == frontendMacros ++ pieMacros 1 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 0)) (some true)
   run_tac expectEq ((CUnit.replayOptions { sampleRecord with cppArgs := [], pie := 0, pic := 2 }).toOption.map (·.macros == frontendMacros ++ pieMacros 0 2)) (some true)

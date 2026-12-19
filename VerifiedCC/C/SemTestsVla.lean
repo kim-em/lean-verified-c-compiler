@@ -2192,4 +2192,92 @@ theorem vm_rmw_call_waits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here))
       (.pendFire rfl rfl)⟩
 
+/-! ### Dynamic allocations: `hasDynAlloc`, the predicate of the stack-clash gate
+
+`hasDynAlloc` (`C/Vla.lean`) finds a `vlaAlloc` and a recognised
+`__builtin_alloca` call (`IsAlloca`) at any depth of any function of
+the unit, and nothing in a unit without one. -/
+
+/-- A function whose body is `s`. -/
+def dynFn (s : Stmt) : FunctionDecl := { (default : FunctionDecl) with body := some { params := #[], locals := #[], body := s } }
+
+/-- A unit with the embedder builtins `bs`, the functions `fs` and the
+other identifiers' functions `shared`. -/
+def dynUnit (bs : Array BuiltinDecl) (fs : Array FunctionDecl) (shared : Array FunctionDecl := #[]) : Program :=
+  { unitU with builtins := bs, functions := fs, sharedFunctions := shared }
+
+/-- `__builtin_alloca(12)`. -/
+def allocaCallE : Ast.Expr := .mk (.builtin .embedder #[sizeE] allocaName false) voidPtrTy .rvalue default
+
+/-- A synthetic `vlaAlloc` of `sizeE` bytes (as for `int a[n]`) in a
+statement expression, `({ int a[n]; })`. -/
+def vlaStmtExprE : Ast.Expr := .mk (.stmtExpr #[] #[.vlaAlloc "a" sizeE 4] none) (.mk .void {} none) .rvalue default
+
+/-- A unit with `__builtin_alloca` declared, but no dynamic allocation,
+has none; the static unit of these tests (`unitV`) neither. -/
+theorem dyn_static_unit :
+    hasDynAlloc (unitV #[allocaDecl]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.while idxE (.block #[] #[.expr idxE, .ret (some idxE)]))]) = false := by
+  decide
+
+/-- A `vlaAlloc` nested in a loop's block, after another statement. -/
+theorem dyn_vla_nested :
+    hasDynAlloc (dynUnit #[] #[dynFn (.while idxE (.block #[] #[.expr idxE, .vlaAlloc "a" sizeE 4]))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in a statement expression, in a `return`'s value. -/
+theorem dyn_vla_stmtExpr :
+    hasDynAlloc (dynUnit #[] #[dynFn (.ret (some (.mk (.comma idxE vlaStmtExprE) intTy .rvalue default)))]) = true := by
+  decide
+
+/-- A `vlaAlloc` in the second function of the unit, and in an inline
+definition (`inlineOnly`, C17 6.7.4p7) of `sharedFunctions`. -/
+theorem dyn_vla_other_function :
+    hasDynAlloc (dynUnit #[] #[dynFn .null, dynFn (.label "l" (.vlaAlloc "a" sizeE 4))]) = true ∧
+      hasDynAlloc (dynUnit #[] #[dynFn .null]
+        #[{ dynFn (.vlaAlloc "a" sizeE 4) with definition := .inlineOnly, isInline := true }]) = true := by
+  decide
+
+/-- A `__builtin_alloca` call in a declaration's initialiser, nested in a
+comma, and in a bound expression, in a conditional's operand. -/
+theorem dyn_alloca_nested :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.block #[] #[.init "p" #[.store #[] (.mk (.comma idxE allocaCallE) voidPtrTy .rvalue default)]])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.vlaBound "n"
+        (.mk (.cond idxE sizeE (.mk (.comma allocaCallE sizeE) ulongTy .rvalue default)) ulongTy .rvalue default))]) = true := by
+  decide
+
+/-- A `__builtin_alloca` node is the allocation only in a unit whose
+first embedder declaration of the name is `allocaDecl` (`IsAlloca`, the
+frontend's first-match lookup): not with no declaration (the frontend
+gives no such node then), not with another signature (`allocaInt`, an
+embedder registering the name with an `int` parameter), not when that
+one comes first, and so when `allocaDecl` comes first. A name-only
+comparison fails these. -/
+theorem dyn_alloca_needs_decl :
+    hasDynAlloc (dynUnit #[] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaInt, allocaDecl] #[dynFn (.expr allocaCallE)]) = false ∧
+      hasDynAlloc (dynUnit #[allocaDecl, allocaInt] #[dynFn (.expr allocaCallE)]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr allocaCallE)]) = true := by
+  decide
+
+/-- Each of the other places an allocation can be is a route of its own:
+a compound literal's initialiser, a statement expression's result, an
+`asm` output and an `asm` input, a bound in a type name
+(`vlaBoundExpr`), and a nested static initialiser of `globals` and of
+`sharedGlobals`. -/
+theorem dyn_alloca_other_routes :
+    hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.compoundLit "cl" #[.store #[] allocaCallE]) voidPtrTy .lvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.stmtExpr #[] #[] (some allocaCallE)) voidPtrTy .rvalue default))]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[allocaCallE] #[])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.asm default #[] #[idxE, allocaCallE])]) = true ∧
+      hasDynAlloc (dynUnit #[allocaDecl] #[dynFn (.expr (.mk (.vlaBoundExpr "n" allocaCallE idxE) intTy .rvalue default))]) = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar allocaCallE]], flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        sharedGlobals := #[{ (default : GlobalVar) with init := some { typed := .union 0 (.scalar allocaCallE), flat := #[] } }] } = true ∧
+      hasDynAlloc { dynUnit #[allocaDecl] #[] with
+        globals := #[{ (default : GlobalVar) with init := some { typed := .struct #[.zero, .array #[.scalar idxE]], flat := #[] } }] } = false := by
+  decide
+
 end VerifiedCC.C.SemTestsVla
