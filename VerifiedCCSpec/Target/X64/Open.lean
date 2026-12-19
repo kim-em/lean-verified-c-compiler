@@ -166,7 +166,8 @@ structure Iface where
   (the environment's objects, `C.InitBlock.objEnv`), by label, with the size
   and the alignment their declarations give them (`LinkLoaded.objsFit`,
   `LinkLoaded.declsFit`). An object declared only without a size
-  (`extern int a[];` and no complete declaration) is not here: it is in
+  (an array of unknown length that no declaration with a size
+  completes) is not here: it is in
   `objAligns` alone, whose extent neither check establishes. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects that have no size (an array of
