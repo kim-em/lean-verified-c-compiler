@@ -4845,6 +4845,14 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("  d72Expr cs e ++ fullChecks cs addr e ++ checkAggPlaced e", "  d72Expr cs e ++ fullChecks cs addr e")],
          test=(STRUCTS_TESTS, "agg_assign_placed")),
+    dict(id="agg-b-place-assign-arm",
+         what="Slice.ExprNode.aggPlaced: every assignment is in place (its .assign arm weakened to true)",
+         file=SLICE,
+         hunks=[("""  | .assign a b =>
+    if ExprNode.isAggAssign (.assign a b) then
+      !Expr.anyNode (fun n => !ExprNode.noEffect n) a && !Expr.anyNode (fun n => !ExprNode.noEffect n) b
+    else !ExprNode.anyKid ExprNode.isAggAssign (.assign a b)""", "  | .assign _ _ => true")],
+         test=(STRUCTS_TESTS, "agg_assign_placed")),
     dict(id="agg-b-place-nested",
          what="Slice.ExprNode.aggPlaced: a structure assignment inside a larger expression is in place",
          file=SLICE,

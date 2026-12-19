@@ -6073,6 +6073,7 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-zero-len` | Frontend/Slice | copyTyOk: an array of no element copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-size-inner` | Frontend/Slice | copyTyOk: no size bound before the bytes | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-place-hooked` | Frontend/Slice | d72Full: `checkAggPlaced` not called | tests/lean/StructsTests `agg_assign_placed` | not measured |
+| `agg-b-place-assign-arm` | Frontend/Slice | aggPlaced: the `.assign` arm weakened to `true` | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-place-nested` | Frontend/Slice | aggPlaced: a structure assignment inside a larger expression in place | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-place-scalar` | Frontend/Slice | aggPlaced: one inside a scalar assignment in place | tests/lean/StructsTests `agg_assign_placed` | not measured |
 | `agg-b-place-operands` | Frontend/Slice | aggPlaced: operands with side effects | tests/lean/StructsTests `agg_assign_placed` | not measured |
