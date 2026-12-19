@@ -96,7 +96,7 @@ integer type, found through the typed initialiser, the integer object's
 scan; its pointer members are not scanned, as a pointer object's
 initialiser is not. What the scans keep out is undefined in C17 (the
 fold gives it a value: more defined than C17, docs/C-SEMANTICS.md,
-c17-87 and c17-149), so they are fidelity refusals.
+c17-87 and c17-155), so they are fidelity refusals.
 -/
 
 namespace Driver.BoolInit

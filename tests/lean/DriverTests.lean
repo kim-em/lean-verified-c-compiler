@@ -1576,7 +1576,7 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "enum { A = 4 }; struct { int x; } s[3] = { [0 ... 2] = { A } };") (some [])
   run_tac expectEq (boolInitCols "struct { int x; } s[3] = { [0 ... 2] = { (int)((char *)0 + 1) } };") (some [(1, 55)])
   -- A pointer member is not scanned (issue #807: undefined, folded to the
-  -- null pointer; docs/C-SEMANTICS.md, c17-149).
+  -- null pointer; docs/C-SEMANTICS.md, c17-155).
   run_tac expectEq (boolInitCols "extern int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   trivial
 
