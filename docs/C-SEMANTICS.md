@@ -1062,8 +1062,12 @@ modification (`const_local_init_ok`).
   does, except that it takes no account of the sequencing a call inside
   an operand gives (6.5.2.2p10): `((x = 1), a + 1) - ((peek() && x), a)`
   is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*, tests/intake/reject/call-order.c). Its less defined cases come from the operands' values and
-  accesses, and are existing entries that other operators already
-  reach:
+  accesses. They are sorted below by kind, each kind an existing entry
+  that other operators already reach (restrictions 7, 8 and 13, the TS
+  6010 provenance reading, `c17-143` and #514, and union `Touch.Same`
+  with #455), with representative instances for each. The instances
+  illustrate the entries and are not a list of every route by which a
+  subtraction reaches one:
   - *provenance lost or replaced*. A pointer from foreign startup data
     or foreign storage no announcement describes (restrictions 7 and 8,
     the *Restrictions on the environment* entry of *Not yet kept out*),
@@ -1121,7 +1125,8 @@ modification (`const_local_init_ok`).
     such a host makes it defined (restriction 13, whose guarantee
     excludes those hosts).
 
-  No new entry is needed: each case is one of those entries.
+  No new entry is needed: each kind is one of those entries, and a
+  further instance of one belongs to that entry.
   Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
   one past the end, a scalar as one element, an array member, a
   `const` pointee, initialisers), tests/intake/reject/ptrdiff-void.c,
