@@ -1382,7 +1382,7 @@ format has no rule). -/
   admitted, which the intake does not do (it refuses `fabs` at every type,
   `slice.expr`). A change that admits `fabsl` revisits this premise. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
-      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op (.ofBits a) (.ofBits r) →
       ty.ty = .float .double →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/

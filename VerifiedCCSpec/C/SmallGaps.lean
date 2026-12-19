@@ -55,8 +55,8 @@ representable, otherwise rounded to nearest, ties to even (F.3, as
 of `float`'s range to an infinity; 6.3.1.4p2 alone would make it
 undefined), as GCC's `__floatuntisf` gives. -/
 def wideIntToFlt : FFmt → Int → Val
-  | .f32, v => .f32 (X86Float.Spec.ofInt X86Float.F32.fmt .nearestEven v).1
-  | .f64, v => .f64 (X86Float.Spec.ofInt X86Float.F64.fmt .nearestEven v).1
+  | .f32, v => .f32 (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F32.fmt .nearestEven v).1
+  | .f64, v => .f64 (IEEEFloat.Spec.ofInt X86Float.x86Policy X86Float.F64.fmt .nearestEven v).1
 
 /-! ### C23 `nullptr_t` -/
 

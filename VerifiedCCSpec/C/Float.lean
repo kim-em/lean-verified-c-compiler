@@ -137,9 +137,9 @@ replacing the undefined behaviour of 6.5p5 and 6.5.5p5 for floating
 operands, docs/C-SEMANTICS.md). The relation is never empty for operands
 of the format: the x86 result is permitted (`X86Float.C.Double.x86_permitted`). -/
 inductive FltArith : FFmt → ArithOp → Val → Val → Val → Prop
-  | f32 {o op a b r} : fltBinOp o = some op → X86Float.C.Single.BinPermitted op a b r →
+  | f32 {o op a b r} : fltBinOp o = some op → X86Float.C.Single.BinPermitted op (.ofBits a) (.ofBits b) (.ofBits r) →
       FltArith .f32 o (.f32 a) (.f32 b) (.f32 r)
-  | f64 {o op a b r} : fltBinOp o = some op → X86Float.C.Double.BinPermitted op a b r →
+  | f64 {o op a b r} : fltBinOp o = some op → X86Float.C.Double.BinPermitted op (.ofBits a) (.ofBits b) (.ofBits r) →
       FltArith .f64 o (.f64 a) (.f64 b) (.f64 r)
 
 /-- Unary minus on a floating value (C11 6.5.3.3p3): the sign bit
@@ -147,8 +147,8 @@ flipped, NaNs included (IEEE 754-2019 §5.5.1 `negate`; the C view permits
 exactly this result, `IEEEFloat.C.UnOp.permitted_neg_iff`). Never `0 - x`,
 which is `+0` at `x = +0`. -/
 def fltNeg : FFmt → Val → Option Val
-  | .f32, .f32 a => some (.f32 (X86Float.C.Single.neg a))
-  | .f64, .f64 a => some (.f64 (X86Float.C.Double.neg a))
+  | .f32, .f32 a => some (.f32 (X86Float.C.Single.neg (.ofBits a)).toBits)
+  | .f64, .f64 a => some (.f64 (X86Float.C.Double.neg (.ofBits a)).toBits)
   | _, _ => none
 
 /-! ### Comparisons and truth values -/
@@ -158,26 +158,26 @@ def fltNeg : FFmt → Val → Option Val
 a NaN is true, and `-0.0 == +0.0`. -/
 def fltCmp : FFmt → CmpOp → Val → Val → Option Bool
   | .f32, o, .f32 a, .f32 b => some <| match o with
-    | .eq => X86Float.C.Single.eq a b
-    | .ne => X86Float.C.Single.ne a b
-    | .lt => X86Float.C.Single.lt a b
-    | .gt => X86Float.C.Single.gt a b
-    | .le => X86Float.C.Single.le a b
-    | .ge => X86Float.C.Single.ge a b
+    | .eq => X86Float.C.Single.eq (.ofBits a) (.ofBits b)
+    | .ne => X86Float.C.Single.ne (.ofBits a) (.ofBits b)
+    | .lt => X86Float.C.Single.lt (.ofBits a) (.ofBits b)
+    | .gt => X86Float.C.Single.gt (.ofBits a) (.ofBits b)
+    | .le => X86Float.C.Single.le (.ofBits a) (.ofBits b)
+    | .ge => X86Float.C.Single.ge (.ofBits a) (.ofBits b)
   | .f64, o, .f64 a, .f64 b => some <| match o with
-    | .eq => X86Float.C.Double.eq a b
-    | .ne => X86Float.C.Double.ne a b
-    | .lt => X86Float.C.Double.lt a b
-    | .gt => X86Float.C.Double.gt a b
-    | .le => X86Float.C.Double.le a b
-    | .ge => X86Float.C.Double.ge a b
+    | .eq => X86Float.C.Double.eq (.ofBits a) (.ofBits b)
+    | .ne => X86Float.C.Double.ne (.ofBits a) (.ofBits b)
+    | .lt => X86Float.C.Double.lt (.ofBits a) (.ofBits b)
+    | .gt => X86Float.C.Double.gt (.ofBits a) (.ofBits b)
+    | .le => X86Float.C.Double.le (.ofBits a) (.ofBits b)
+    | .ge => X86Float.C.Double.ge (.ofBits a) (.ofBits b)
   | _, _, _, _ => none
 
 /-- The truth value of a floating value (C11 6.3.1.2, 6.8.4.1p2: whether
 it compares unequal to 0): a NaN is true, `-0.0` is false. -/
 def fltTruth : Val → Option Bool
-  | .f32 a => some (X86Float.C.Single.ne a 0)
-  | .f64 a => some (X86Float.C.Double.ne a 0)
+  | .f32 a => some (X86Float.C.Single.ne (.ofBits a) (.ofBits 0))
+  | .f64 a => some (X86Float.C.Double.ne (.ofBits a) (.ofBits 0))
   | _ => none
 
 /-! ### Conversions (C11 6.3.1.4, 6.3.1.5) -/
@@ -188,10 +188,10 @@ to even (F.3; the implementation-defined choice of 6.3.1.4p2,
 docs/PROFILE.md). Every integer of at most 64 bits is in range, so the
 conversion is always defined. -/
 def intToFlt (T : Target) (k : IntKind) : FFmt → Int → Val
-  | .f32, v => .f32 (if T.isSigned k then X86Float.C.Single.ofInt64 (BitVec.ofInt 64 v)
-      else X86Float.C.Single.ofUInt64 (BitVec.ofInt 64 v))
-  | .f64, v => .f64 (if T.isSigned k then X86Float.C.Double.ofInt64 (BitVec.ofInt 64 v)
-      else X86Float.C.Double.ofUInt64 (BitVec.ofInt 64 v))
+  | .f32, v => .f32 (if T.isSigned k then (X86Float.C.Single.ofInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits
+      else (X86Float.C.Single.ofUInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits)
+  | .f64, v => .f64 (if T.isSigned k then (X86Float.C.Double.ofInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits
+      else (X86Float.C.Double.ofUInt64 (.ofBitVec (BitVec.ofInt 64 v))).toBits)
 
 /-- A floating value converted to the integer type `k` (C11 6.3.1.4p1):
 the value truncated toward zero, if that is in the type's range; `none`
@@ -216,8 +216,8 @@ signalling NaN anything (F.2.1). -/
 inductive FltConv : FFmt → FFmt → Val → Val → Prop
   | f32f32 {a r} : IEEEFloat.C.ConvertPermitted IEEEFloat.Format.binary32 IEEEFloat.Format.binary32 a r →
       FltConv .f32 .f32 (.f32 a) (.f32 r)
-  | f32f64 {a r} : X86Float.C.Single.ToDoublePermitted a r → FltConv .f32 .f64 (.f32 a) (.f64 r)
-  | f64f32 {a r} : X86Float.C.Double.ToFloatPermitted a r → FltConv .f64 .f32 (.f64 a) (.f32 r)
+  | f32f64 {a r} : X86Float.C.Single.ToDoublePermitted (.ofBits a) (.ofBits r) → FltConv .f32 .f64 (.f32 a) (.f64 r)
+  | f64f32 {a r} : X86Float.C.Double.ToFloatPermitted (.ofBits a) (.ofBits r) → FltConv .f64 .f32 (.f64 a) (.f32 r)
   | f64f64 {a r} : IEEEFloat.C.ConvertPermitted IEEEFloat.Format.binary64 IEEEFloat.Format.binary64 a r →
       FltConv .f64 .f64 (.f64 a) (.f64 r)
 
