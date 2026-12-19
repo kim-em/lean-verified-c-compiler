@@ -719,11 +719,16 @@ whether floats are in the accepted language. They are: `float` and
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
-`Slice.checkVaArgs`). Outside it even so: `long double`, arrays of and
-pointers to floating types, qualified floating types, the floating
-builtins (`fabs`, `sqrt`), floating trailing arguments of a variadic
-call, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and any
-pragma in a function body (`slice.pragma`). The two pins
+`Slice.checkVaArgs`). Outside it even so: `long double`, arrays of
+floating types as objects and floating element accesses, pointers to
+floating types, qualified floating types, the floating builtins
+(`fabs`, `sqrt`), floating trailing arguments of a variadic call, a
+file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and any pragma in
+a function body (`slice.pragma`). Inside it: a structure's floating
+array member as storage, defined and initialised (`struct S { double
+a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would need a pointer to a
+floating type), and a file-scope `#pragma STDC FENV_ROUND` with
+`FE_TONEAREST` or `FE_DYNAMIC`, both leaving the default rounding. The two pins
 are not redundant: `Slice.check` alone would admit floating objects that
 no typing fact sees, such as an unused `float g = 1.0f;` (`Typed` checks
 a global's size, not its type, and `Lower.unit` copies its flattened

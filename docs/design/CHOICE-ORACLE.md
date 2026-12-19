@@ -919,8 +919,9 @@ a defined C99 behaviour.
   `_Bool` read (whose 0-or-1 check `Decode.bool` then applies to the
   resolved byte; `SemTestsLostFrag.bool_dead`), a wider integer load
   (`wide_dead`) and a floating one (`Decode.flt`, `Decode.cplx`;
-  `float_dead`; the compiler's default intake refuses floating objects and loads
-  today, `slice.type`) (part C2 of the fix; part C1, #532, is the
+  `float_dead`; floating objects and loads are in the compiler's default
+  intake since #692 S3b, reachable from source through a
+  structure's floating member; `double_dead`) (part C2 of the fix; part C1, #532, is the
   stored indeterminate bytes above; C2 addresses the byte criterion of
   docs/C-SEMANTICS.md's `c17-143`, #514, a detached copy's byte lost
   when its pointee dies, and

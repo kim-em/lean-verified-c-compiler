@@ -1224,8 +1224,10 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
 
 /-! ### Function types: the judgement's compatibility and `C.funCompat` -/
 
-/-- The types a signature of the slice has, and their pointees: `void`,
-the slice types, and structures and unions. -/
+/-- The type family of the compatibility lemmas: `void`, the slice
+types, structures and unions, and every floating type, `long double`
+included (wider than a slice signature's types; `ParTy` is the
+parameters' admission condition). -/
 def SigTy (t : CType) : Prop :=
   t = .void ∨ (Slice.CType.slice? t).isSome = true ∨ (∃ c, t = .composite c) ∨ ∃ k, t = .float k
 

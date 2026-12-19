@@ -3843,8 +3843,8 @@ call any shared definition, and a call in to an uncovered one is the
 environment's violation (`C.Event.callInUncovered`), whatever the
 compiled code does, so the compiler keeps such a definition out. The
 rest of the slice already rejects most of what `DefCovered` excludes
-(structures, unions, enumerated, floating and atomic parameters and
-results, K&R and variadic definitions); this rejects the rest, a
+(structures, unions, enumerated, `long double` and atomic parameters
+and results, K&R and variadic definitions); this rejects the rest, a
 `va_list` parameter (`C.isVaListParam`). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with

@@ -13,8 +13,9 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
 
 - the intake's decision and the lowering at `true` are `sourceCheck`
   and `lower` (`sourceCheckAt_true`, `lowerAt_true`);
-- `double f(void) { return 1.0; }` is refused by `lower` and accepted by
-  `lowerAt true` (the intake's decision at the flag, `sourceCheckAt`);
+- `double f(void) { return 1.0; }` is accepted by `lower`, which is
+  `lowerAt true` since #692's S3b, and refused by `lowerAt false` (the
+  intake's decision at the flag, `sourceCheckAt`);
 - `lowerAt true` keeps the intake's decision: a unit that `Lower.unit`
   lowers at the flag, with a floating comparison after
   `#pragma STDC FENV_ACCESS OFF`, is refused (`slice.fenv`, the
@@ -50,9 +51,9 @@ def lowersAt (src : String) : Option (Bool × Bool) :=
   | .ok p => some ((lower p).isOk, (lowerAt false p).isOk)
   | .error _ => none
 
-/- `double f(void) { return 1.0; }` lowers at the flag, and the intake
-refuses it without the flag (`Typed.check` refuses a floating result);
-an `int` function lowers at both. -/
+/- `double f(void) { return 1.0; }` lowers by `lower` (at the flag), and
+the intake refuses it without the flag (`Typed.checkAt false` refuses a
+floating result); an `int` function lowers at both. -/
 #guard lowersAt "double f(void) { return 1.0; }" = some (true, false)
 #guard lowersAt "int f(void) { double d = 1; return !d; }" = some (true, false)
 #guard lowersAt "int f(int x) { return x + 1; }" = some (true, true)

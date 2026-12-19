@@ -4025,17 +4025,19 @@ for f in "$root"/tests/intake/reject/*.c; do
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
   why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
   # `expect: ID (header)`: the refusal is in a header the fixture
-  # includes (a used helper the intake keeps and checks), not in the file.
-  at="$f:"; grep -q "expect: $id (header)" "$f" && at=": error: "
+  # includes (a used helper the intake keeps and checks), not in the file:
+  # its diagnostic is located at a line and column of a `.h` file.
+  at="^$f:"; grep -q "expect: $id (header)" "$f" && at='\.h:[0-9]+:[0-9]+: error: '
+
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
   e="$out/reject-${n##*/}.err"; rm -f -- "$e"
   # Its status too, for the position check of string-init-volatile.c.
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
-  elif grep -F -- "[$id]" "$e" | has -F -- "$at" \
+  elif grep -F -- "[$id]" "$e" | has -E -- "$at" \
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
-  else fail "intake: rejects $n: expected [$id] at a position in the file, got: $(head -3 "$e")"; fi
+  else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
@@ -4049,9 +4051,8 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit's types give (variadic-double.c's float parameter, the conversions
-# of its argument), and a definition's message is not a call's. From the
-# loop's run.
+# unit gives, and a definition's message is not a call's. From the loop's
+# run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
          "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
@@ -4931,9 +4932,12 @@ else fail "intake: run-time remainders not compiled cleanly: $(head -3 "$out/s1.
 if grep -F "[names.symbol]" "$out/n1s.err" > "$out/n1s.ids" && grep -F "[names.symbol]" "$out/n1c.err" > "$out/n1c.ids" \
    && cmp -s "$out/n1s.ids" "$out/n1c.ids" && [ ! -e "$out/n1.s" ]; then pass "intake: -fsyntax-only and -S agree on a Names rejection"
 else fail "intake: Names rejection: syntax-only $(head -2 "$out/n1s.err") / -S $(head -2 "$out/n1c.err")"; fi
-# Every input is checked, and the run fails if one is rejected.
-if "$cc" -fsyntax-only "$s1/accept/control.c" "$s1/reject/long-double.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
-else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -1 "$out/s1.err")"; fi
+# Every input is checked, and the run fails if one is rejected: a
+# rejection first and last, around an accepted input, each reported.
+if "$cc" -fsyntax-only "$s1/reject/names1.c" "$s1/accept/control.c" "$s1/reject/long-double.c" 2>"$out/s1.err"; then fail "intake: mixed inputs must fail"
+else grep -q "2 of 3 C inputs rejected" "$out/s1.err" && grep -q "names1\.c:[0-9]*:[0-9]*: .*\[names\.symbol\]" "$out/s1.err" \
+  && grep -q "long-double\.c:[0-9]*:[0-9]*: .*\[slice\.type\]" "$out/s1.err" \
+  && pass "intake: every input is checked" || fail "intake: mixed inputs: $(tail -3 "$out/s1.err")"; fi
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/long-double.c" -o "$out/long-double.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/long-double.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
@@ -5062,10 +5066,13 @@ printf 'int one(void); int two(void); int four(void);\nint main(void) { return o
 # Preprocessor options reach the frontend: -D, -U, -I, -include.
 # The header lives in its own directory, found only through -I.
 mkdir -p "$out/inc"
-printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\ndouble y;\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
+printf '#include "t.h"\nT f(T x) { return x; }\n#ifdef BAD\n#error BAD is defined\n#endif\n' > "$out/d.c"; printf '/* empty */\n' > "$out/inc/t.h"
 "$cc" -fsyntax-only -DT=int -DBAD -UBAD -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -D, -U and -I reach the frontend" || fail "intake: -D/-U/-I"
 "$cc" -fsyntax-only -DT=int "$out/d.c" 2>/dev/null && fail "intake: without -I the header must not be found" || pass "intake: the header needs the -I path"
-"$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>/dev/null && fail "intake: -D T=long double must be rejected" || pass "intake: a -D that leaves the slice is rejected"
+"$cc" -fsyntax-only -D 'T=unsigned long' -I "$out/inc" "$out/d.c" 2>/dev/null && pass "intake: a multi-token -D reaches the frontend whole" || fail "intake: -D 'T=unsigned long'"
+"$cc" -fsyntax-only -D 'T=long double' -I "$out/inc" "$out/d.c" 2>"$out/s1.err" && fail "intake: -D T=long double must be rejected" \
+  || { grep -qE "d\.c:2:[0-9]+: error: the result of 'f' has type 'long double', .*\[slice\.type\]" "$out/s1.err" && pass "intake: a -D that leaves the slice is rejected" \
+       || fail "intake: -D 'T=long double': $(head -3 "$out/s1.err")"; }
 printf '#define T int\n' > "$out/inc.h"
 "$cc" -fsyntax-only -include "$out/inc.h" -I"$out/inc" "$out/d.c" 2>/dev/null && pass "intake: -include reaches the frontend" || fail "intake: -include"
 # Options and inputs the frontend path does not take are refused, not dropped.
@@ -5153,7 +5160,7 @@ done
 # Same round: an unused helper of <math.h> is removed (accept/mathh.c), but
 # a used one is kept and checked: fpclassify's helper's body pragma is reported.
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
-  || { grep -qF "a #pragma in a function body ('STDC FENV_ROUND FE_DYNAMIC') is outside the slice [slice.pragma]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
+  || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
 fi # intake
 

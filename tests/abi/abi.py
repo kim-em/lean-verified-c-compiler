@@ -456,12 +456,16 @@ def cmd_s3(a):
     test (--cc, split as a command line, with the harness's non-PIE code
     model), linked by gcc with callee.c (gcc -O0), and run. caller.c calls
     g22 (22 INTEGER arguments, sixteen on the stack, and a double in
-    %xmm0; check 1) and the variadic v (a named double and 22 INTEGER
-    trailing arguments, read with va_arg; check 2), and defines h22, of
-    g22's type, which callee.c's c22 calls (check 3). Exit 0 if every
-    check passes; 1 if the program ran and reported a mismatch (its
-    status, 1 to 3, names the check); 2 if a part does not build or link,
-    or the program did not run to completion."""
+    %xmm0; check 1) and the variadic v through al.S's v_al (a named
+    double and 22 INTEGER trailing arguments, read with va_arg; check 2),
+    defines h22, of g22's type, which callee.c's c22 calls (check 3),
+    calls its own static s22, of g22's type (check 4), calls g68 (six
+    INTEGER and eight SSE arguments; check 5), and defines h68, of g68's
+    type, which callee.c's c68 calls (check 6); check 7 is v's call's %al
+    (from 1 to 8, psABI 3.5.7). Exit 0 if every check passes; 1 if the
+    program ran and reported a mismatch (its status, 1 to 7, names the
+    check); 2 if a part does not build or link, or the program did not
+    run to completion."""
     cc = harness.cut_argv(a.cc)
     try:
         scratch = tempfile.mkdtemp(prefix="abi-s3-", dir=os.environ.get("TMPDIR"))
@@ -470,7 +474,8 @@ def cmd_s3(a):
         return 2
     try:
         objs = []
-        for argv, src in [(["gcc", "-O0"], os.path.join(S3, "callee.c")), (cc, os.path.join(S3, "caller.c"))]:
+        for argv, src in [(["gcc", "-O0"], os.path.join(S3, "callee.c")), (["gcc"], os.path.join(S3, "al.S")),
+                          (cc, os.path.join(S3, "caller.c"))]:
             o = os.path.join(scratch, os.path.basename(src) + ".o")
             st, _, err = harness.run(argv + harness.CODE_MODEL_CC + ["-c", src, "-o", o], timeout=300)
             if st != 0 or not os.path.exists(o):
@@ -489,9 +494,15 @@ def cmd_s3(a):
             return 0
         what = {1: "g22's value (22 INTEGER arguments and a double, called)",
                 2: "v's value (a named double and 22 INTEGER trailing arguments)",
-                3: "h22's value (22 INTEGER arguments and a double, defined, called from GCC code)"}
+                3: "h22's value (22 INTEGER arguments and a double, defined, called from GCC code)",
+                4: "s22's value (22 INTEGER arguments and a double, a same-unit static function)",
+                5: "g68's value (six INTEGER and eight SSE arguments, called)",
+                6: "h68's value (six INTEGER and eight SSE arguments, defined, called from GCC code)"}
         if st in what:
             print(f"FAIL s3: check {st} of caller.c: {what[st]} differs from its fold")
+            return 1
+        if st == 7:
+            print("FAIL s3: check 7 of caller.c: v's call's %al is not from 1 to 8 (psABI 3.5.7)")
             return 1
         print(f"abi: s3: the test did not run to completion (status {st})", file=sys.stderr)
         return 2

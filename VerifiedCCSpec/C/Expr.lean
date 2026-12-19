@@ -3462,7 +3462,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   (`Red.convEnumFlt`) whose conversion on the compatible integer type is
   of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
   has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
-  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1, 4p2). Other kinds and
+  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1; a NaN has no
+  integral part that can be represented). Other kinds and
   types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
   floating type is `toBool`'s), are outside the slice: stuck. The kinds
   are `Red.convEnumFlt`'s. -/

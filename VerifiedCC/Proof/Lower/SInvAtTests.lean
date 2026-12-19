@@ -13,9 +13,11 @@ import VerifiedCC.Proof.Progress.Main
 
 Regressions for `Progress.UnitsAt`, `Progress.SInvAt` and the ABI facts
 with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
-(`dblUnit`), whose unit has `TypedAt true` but not `Typed`:
+(`dblUnit`), whose unit has `TypedAt true` (`Typed`, since #692's S3b)
+but not `TypedAt false`:
 
-- the unit has `Progress.UnitsAt true` and not `Progress.Units`;
+- the unit has `Progress.UnitsAt true` and not `Progress.UnitsAt false`
+  (`Progress.Units`);
 - it does not get stuck (`C.progress` at `true`);
 - every C step from a waiting state with `SInvAt true` keeps it
   (`SInvAt.step`), a call in to `f` among them;

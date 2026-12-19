@@ -249,12 +249,13 @@ private def intake? (src : String) : Option (List String × List String) :=
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
 #guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some false
 
-/-- A header with a helper outside the slice (a `double` parameter), one
-calling it, and a static object outside the slice. -/
+/-- A header with a helper outside the slice (a `long double` local, under
+an integer signature, so a caller's rejection can come only from the
+helper's body), one calling it, and a static object outside the slice. -/
 private def sysHdr : String :=
   "# 1 \"/usr/include/h.h\" 1 3\n" ++
-  "static inline int h_cls(long double x) { return x != x; }\n" ++
-  "static inline int h_wrap(long double x) { return h_cls(x); }\n" ++
+  "static inline int h_cls(int x) { long double y = x; return y != y; }\n" ++
+  "static inline int h_wrap(int x) { return h_cls(x); }\n" ++
   "static long double h_obj;\n" ++
   "# 2 \"t.c\" 2\n"
 
@@ -356,8 +357,8 @@ private def sharedCallSrc : String :=
   "inline int k2(void) { return hh(); }\n# 2 \"t.c\" 2\nint f(void) { return k(); }\n"
 
 /-- The kept inline body's other dependencies: a header function returning
-`double` that only it calls, and a header object of type `double` that
-only it reads, are kept and refused (`slice.type`, newly refused: main
+`long double` that only it calls, and a header object of type `long
+double` that only it reads, are kept and refused (`slice.type`, newly refused: main
 discarded the body; #368). -/
 private def sharedDblFnSrc : String :=
   "int k(void) __asm__(\"kk\");\nint k(void) { return 0; }\n" ++
@@ -398,12 +399,14 @@ theorem prune_shared_names : True := by
       throwError m!"the unused function's other name: got {repr (sharedNames? sharedUnusedFnSrc)}"
   trivial
 -- Used, directly or through another helper: kept and checked.
-#guard (intake? (sysHdr ++ "int f(long double d) { return h_cls(d); }\n")).map (fun r =>
+-- The callers' own code is in the slice, so the `slice.type` refusals are
+-- the helper's body's.
+#guard (intake? (sysHdr ++ "int f(int d) { return h_cls(d); }\n")).map (fun r =>
   r.1.contains "slice.type" && r.2.contains "h_cls" && !r.2.contains "h_wrap") == some true
 #guard (intake? (sysHdr ++ "int f(void) { return h_wrap(0); }\n")).map (fun r =>
-  !r.1.isEmpty && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
+  r.1.contains "slice.type" && r.2.contains "h_cls" && r.2.contains "h_wrap") == some true
 -- The same helper in the user's file is checked even when unused.
-#guard (intake? "static inline int h_cls(long double x) { return x != x; }\nint f(void) { return 0; }\n").map
+#guard (intake? "static inline int h_cls(int x) { long double y = x; return y != y; }\nint f(void) { return 0; }\n").map
   (·.1.contains "slice.type") == some true
 -- A header function with external linkage is not removed.
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nint e(long double x) { return 0; }\n# 2 \"t.c\" 2\n" ++
@@ -1263,7 +1266,7 @@ theorem fun_align_rejected :
     idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0 (some 64)])) = ["slice.align"] := by
   decide +kernel
 
-/-- An internal helper outside the slice (a `double` parameter) in a
+/-- An internal helper outside the slice (a `long double` parameter) in a
 system header. -/
 private def helper : FunctionDecl := mkFn "h" "/usr/include/m.h" .internal [ldQ] #[] ret0
 private def sysM (f : String) : Bool := f == "/usr/include/m.h"
@@ -1324,6 +1327,8 @@ private def usedObj : GlobalVar :=
 
 theorem used_attr_object_kept :
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).1.globals.size = 1 ∧
+    (idsOf (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with globals := #[usedObj] }).2).contains
+      "slice.type" = true ∧
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
       globals := #[{ usedObj with attrs := { sectionName := some ".init_array" } }] }).1.globals.size = 1 ∧
     (intake sysM { unit #[mkFn "f" "t.c" .external [] #[] ret0] with
@@ -1766,10 +1771,14 @@ private def withGen : ExprNode → Bool → ExprNode
 -- unit's code.
 #guard ids? "int f(void) {\n#pragma GCC diagnostic push\n  return 0; }" == some ["slice.pragma"]
 #guard ids? "#pragma GCC diagnostic push\nint f(void) { return 0; }" == some []
--- `#pragma STDC FENV_ACCESS ON`: a floating operation in its scope; the
--- pragma alone, over integer code, is accepted without floats and, with
--- them (`check`), refused at file scope (`fenvPragmas`).
-#guard has "slice.fenv" "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }"
+-- `#pragma STDC FENV_ACCESS ON`: a floating operation in its scope, refused
+-- by itself (without floats, where the pragma adds no refusal) and with the
+-- pragma's file-scope refusal (`check`); the pragma alone, over integer
+-- code, is accepted without floats and, with them, refused at file scope
+-- (`fenvPragmas`).
+#guard (idsAt? false "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }").map
+  (·.contains "slice.fenv") == some true
+#guard ids? "#pragma STDC FENV_ACCESS ON\nint f(double x) { return x > 1.0; }" == some ["slice.fenv", "slice.fenv"]
 #guard idsAt? false "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some []
 #guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
@@ -2275,8 +2284,10 @@ private def idsPerm? (src : String) : Option (List String) :=
 the floats slice (`checkAt true`, since #692's S3b); `checkAt false` is
 the integer slice. `checkAt true` admits floating scalars: `float` and `double` objects, parameters and results, their
 arithmetic, comparisons, conversions, truth values, compound assignments
-and increments. Arrays of them, pointers to them, qualified ones and the
-floating builtins stay outside it even with the flag. -/
+and increments. Arrays of them as objects, element accesses of them,
+pointers to them, qualified ones and the floating builtins stay outside
+it even with the flag; a structure's floating array member is admitted
+as storage. -/
 
 /-- Refused by `checkAt false`, accepted by `checkAt true` (`check`). -/
 private def floatsOnly (src : String) : Bool :=
@@ -2308,6 +2319,15 @@ private def floatsOnly (src : String) : Bool :=
 -- Outside the floats slice too: an array of `double`, a pointer to one,
 -- a qualified one, `__builtin_fabs`, compound assignment to a `_Bool`.
 #guard idsAt? true "double a[2]; int f(void) { return 0; }" == some ["slice.type"]
+-- A structure's floating array member, as storage: defined and
+-- initialised; its element access needs a pointer to `double`.
+#guard ids? "struct S { double a[2]; }; struct S s = {{1.0, 2.0}}; int f(void) { return sizeof s.a; }" == some []
+#guard (ids? "struct S { double a[2]; }; struct S s; double f(void) { return s.a[0]; }").map
+  (·.contains "slice.type") == some true
+-- A file-scope `STDC FENV_ROUND` with the default or dynamic direction:
+-- admitted, the rounding left the default.
+#guard ids? "#pragma STDC FENV_ROUND FE_DYNAMIC\ndouble f(double x) { return x + 1.0; }" == some []
+#guard ids? "#pragma STDC FENV_ROUND FE_TONEAREST\ndouble f(double x) { return x + 1.0; }" == some []
 #guard idsAt? true "int f(double *p) { return 0; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]

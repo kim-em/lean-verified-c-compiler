@@ -271,8 +271,10 @@ the target of its simulation).
   either value of the lowering's flag `fl`:
   `Slice.InSliceAt fl p → Frontend.Bounds p → Frontend.Names p →
   Frontend.TypedAt fl p → Progress.Scoped p → ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`.
-  At `false` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
-  (definitionally); `true` is the floats slice's (docs/design/FLOATS.md).
+  At `true` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
+  (`Proof.Lower.lowerAt_true`; the pins `Slice.check := checkAt true`
+  and `Typed.check := checkAt true` since #692's S3b): the floats slice
+  (docs/design/FLOATS.md). `false` is the integer slice.
   `Frontend.Typed` is a decidable predicate on the AST (see its
   definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
   Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,
@@ -316,9 +318,9 @@ the target of its simulation).
   passes the first six INTEGER arguments in the integer argument
   registers and the rest in eightbytes on the stack, where `AbiMatch`'s
   `ArgsAt` and `ArgsInAt` place them; the emitter places SSE ones in
-  `%xmm0`-`%xmm7`, but the shipped intake admits no floating type until
-  floats S3 switches floats on, so a definition such as
-  `int f(double x)` is refused there; a direct call of a variadic function is bounded to 22 INTEGER arguments,
+  `%xmm0`-`%xmm7`, and since #692's S3b the shipped intake admits
+  `float` and `double`, so a definition such as `int f(double x)` is
+  accepted, with `x` in `%xmm0`; a direct call of a variadic function is bounded to 22 INTEGER arguments,
   the seventh on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
   prologue loads its stack parameters at their widths), size limits on the globals it checks, and

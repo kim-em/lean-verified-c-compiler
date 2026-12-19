@@ -17,7 +17,8 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
 - `return 1.0;` of a `double` function is typed at `true`
   (`TypedCAt … .ret`), not at `false`;
 - entering `double f(void) { return 1.0; }`, whose unit has
-  `TypedAt true` but not `Typed` (`LowerTests.typed_check_pin`), gives
+  `TypedAt true` (`Typed`, since #692's S3b) but not `TypedAt false`
+  (`LowerTests.typed_check_pin`), gives
   its body the typing at `true` (`tinv_entry`);
 - a state of the full expression `-1.0` has `TInvAt true` but not
   `TInv`, and its unfolding (`Red.unfold`) keeps `TInvAt true`
