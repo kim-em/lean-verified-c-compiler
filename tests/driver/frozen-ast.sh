@@ -269,16 +269,52 @@ if grep -q '"dialect":"c99"' d99/m.json && fixture d99 f99 && frozen d99 f99 pkg
   pass "compile: a C99 manifest's record has profile std c99, and replays"
 else fail "compile: C99 manifest: std '$(member d99.o.vcc.json config.profile.std 2>/dev/null)' ($(cat f99.fx.log c8.log k5.log 2>/dev/null | tail -2))"; fi
 
-# The settings: the PIE level, the last given, and the optimisation and
-# section flags as provenance (the object unchanged at one PIE level).
+# The settings: the PIE level, the last given, and the section flags as
+# provenance (the object unchanged at one PIE level and one optimisation
+# level, -O0 given or not).
 frozen a fa pkg s0.o -fno-pie > s0.log 2>&1 && frozen a fa pkg s1.o -fPIE -fno-pie -fpie > s1.log 2>&1 \
-  && frozen a fa pkg s2.o -fpie -fPIE -O2 -ffunction-sections -fdata-sections > s2.log 2>&1 \
+  && frozen a fa pkg s2.o -fpie -fPIE -O2 -O0 -ffunction-sections -fdata-sections > s2.log 2>&1 \
   && [ "$(member s0.o.vcc.json config.codegen.pie)" = 0 ] && [ "$(member s1.o.vcc.json config.codegen.pie)" = 1 ] \
-  && [ "$(member s2.o.vcc.json config.codegen.pie)" = 2 ] && [ "$(member s2.o.vcc.json config.codegen.optLevel)" = O2 ] \
+  && [ "$(member s2.o.vcc.json config.codegen.pie)" = 2 ] && [ "$(member s2.o.vcc.json config.codegen.optLevel)" = O0 ] \
   && [ "$(member s2.o.vcc.json config.codegen.functionSections)" = True ] && [ "$(member s2.o.vcc.json config.codegen.dataSections)" = True ] \
   && LC_ALL=C nm a.o | has ' D counter' && cmp -s s2.o a.o && "$cc" --check-ast-record=s0.o.vcc.json s0.o > s3.log 2>&1 && "$cc" --check-ast-record=s1.o.vcc.json s1.o >> s3.log 2>&1 \
-  && pass "settings: PIE levels 0, 1 and 2 (the last flag given), -O and the section flags recorded, the object (with an initialized global) unchanged" \
+  && pass "settings: PIE levels 0, 1 and 2 (the last flag given), -O0 and the section flags recorded, the object (with an initialized global) unchanged" \
   || fail "settings: $(cat s0.log s1.log s2.log s3.log | tail -2)"
+
+# The optimisation level is the one the unit is compiled at, as with -c
+# (version 4): an -O1 frozen compile of a unit whose code depends on the
+# level (p[i]'s indexed lea) records O1, prints other assembly than at
+# -O0, and its check replays it at O1, to the same assembly; its record
+# with the level edited to O0 is refused by the replayed assembly, and
+# its object's note names O1 (so a record of the -O0 object edited to O1
+# is refused by the note's level).
+mkpkg ol; printf 'long at(long *p, long i) { return p[i]; }\n' >> ol/src/m.c
+if fixture ol fol && frozen ol fol pkg ol1.o -fPIE -O1 > ol.log 2>&1 && frozen ol fol pkg ol0.o -fPIE > ol0.log 2>&1 \
+   && [ "$(member ol1.o.vcc.json config.codegen.optLevel)" = O1 ] && [ "$(member ol0.o.vcc.json config.codegen.optLevel)" = O0 ] \
+   && [ "$(member ol1.o.vcc.json object.asmSha256)" != "$(member ol0.o.vcc.json object.asmSha256)" ] \
+   && [ "$(member ol1.o.vcc.json format)" = vcc-ast-record ] && [ "$(member ol1.o.vcc.json version)" = 4 ] \
+   && LC_ALL=C objdump -d ol1.o | has 'lea .*,8),' && ! LC_ALL=C objdump -d ol0.o | has ',8),' \
+   && "$cc" --check-ast-record=ol1.o.vcc.json ol1.o > olk.log 2>&1 && has "matches" < olk.log; then
+  pass "settings: an -O1 frozen unit is compiled at O1 (the scaled-index lea, which -O0 does not emit), recorded as O1 in a version-4 record, and its check replays it to the same assembly"
+else fail "settings: -O1 frozen compile: $(cat fol.fx.log ol.log ol0.log olk.log 2>/dev/null | tail -2)"; fi
+py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]=sys.argv[2]; json.dump(r,open(sys.argv[3],"w"))' ol1.o.vcc.json O0 ol1e.json
+"$cc" --check-ast-record=ol1e.json ol1.o > ol1e.log 2>&1 && fail "check: an -O1 frozen record edited to O0 accepted" \
+  || { has "compiles to other assembly" < ol1e.log && pass "check: an -O1 frozen record edited to O0 is refused by the replayed assembly" \
+       || fail "check: -O1 frozen record at O0: $(tail -1 ol1e.log)"; }
+# Two nonzero levels that give one assembly for this unit: an -O1
+# object's record edited to O2 is refused by the note's exact level.
+py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O2"; json.dump(r,open(sys.argv[2],"w"))' ol1.o.vcc.json ol1o2.json
+frozen ol fol pkg ol2.o -fPIE -O2 > ol2.log 2>&1 && [ "$(member ol2.o.vcc.json object.asmSha256)" = "$(member ol1.o.vcc.json object.asmSha256)" ] \
+  && { "$cc" --check-ast-record=ol1o2.json ol1.o > ol1o2.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < ol1o2.log \
+  && pass "check: an -O1 frozen record edited to O2 (the same assembly) is refused by the object's note" \
+  || fail "check: frozen O1 note edited to O2: $(cat ol2.log ol1o2.log 2>/dev/null | tail -2)"
+# A level that changes nothing in a unit's code (fixture a's): the note.
+frozen a fa pkg on1.o -fPIE -O1 > on.log 2>&1 && frozen a fa pkg on0.o -fPIE > on0.log 2>&1 \
+  && [ "$(member on1.o.vcc.json object.asmSha256)" = "$(member on0.o.vcc.json object.asmSha256)" ] \
+  && py 'import json,sys; r=json.load(open(sys.argv[1])); r["config"]["codegen"]["optLevel"]="O1"; json.dump(r,open(sys.argv[2],"w"))' on0.o.vcc.json on0e.json \
+  && { "$cc" --check-ast-record=on0e.json on0.o > on0e.log 2>&1; [ $? -ne 0 ]; } && has "optimisation level, namespace" < on0e.log \
+  && pass "check: a frozen record whose level is edited, for a unit the level does not change, is refused by the object's note (which names the level)" \
+  || fail "check: frozen note level: $(cat on.log on0.log on0e.log 2>/dev/null | tail -2)"
 
 # Refusals of the compile.
 frozen a fa pkg r1.o > r1.log 2>&1 && fail "refuse: no PIE level accepted" \
@@ -574,7 +610,8 @@ done
 for o in "-O0 O0" "-O O1" "-O1 O1" "-O3 O3" "-Os Os" "-Og Og" "-O2,-O0 O0" "-O0,-O2 O2"; do
   set -- $o; fs=${1//,/ }
   frozen a fa pkg fl.o -fPIE $fs > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.optLevel)" = $2 ] \
-    && pass "settings: $fs recorded as $2" || fail "settings: $fs: $(tail -1 fl.log)"
+    && "$cc" --check-ast-record=fl.o.vcc.json fl.o >> fl.log 2>&1 \
+    && pass "settings: $fs recorded as $2, and the object's note names it (the record checks)" || fail "settings: $fs: $(tail -1 fl.log)"
 done
 for p in -fno-PIE -fno-pic -fno-PIC; do
   frozen a fa pkg fl.o -fPIE $p > fl.log 2>&1 && [ "$(member fl.o.vcc.json config.codegen.pie)" = 0 ] \
@@ -719,7 +756,7 @@ gate() { tamper "$1" "$2"; "$cc" --check-ast-record="$2" a.o > "$2.log" 2>&1 && 
   || { [ -s "$2" ] && has "$3" < "$2.log" && pass "check: $4 is refused" || fail "check: $4: $(tail -1 "$2.log")"; }; }
 gate 'r["intakeInputs"]["manifest"]=r["intakeInputs"]["manifest"].replace(",",", ",1)' g1.json "manifest is not in its canonical form" "a manifest not in its canonical text"
 gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace(",",", ",1)' g2.json "pinned record is not in its canonical form" "a pinned record not in its canonical text"
-gate 'r["frozen"]["noteFormat"]="vcc-unit-frozen-2"' g3.json "frozen member names another" "another frozen.noteFormat"
+gate 'r["frozen"]["noteFormat"]="vcc-unit-frozen-1"' g3.json "frozen member names another" "another frozen.noteFormat"
 gate 'r["frozen"]["manifest"]="0"*64' g4.json "frozen member names another" "another frozen.manifest"
 gate 'r["frozen"]["main"]="src/x.c"' g5.json "frozen member names another" "another frozen.main"
 gate 'r["config"]["codegen"]["visibility"]="hidden"' g6.json "visibility is not the default" "a frozen record with visibility hidden"
@@ -739,12 +776,18 @@ gate 'r["intakeInputs"]["record"]=r["intakeInputs"]["record"].replace("\"main\":
 # The informational settings come after the assembly and the note: with
 # one missing, another assembly digest, or another PIE level, is what is
 # reported.
-gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g13.json "compiles to other assembly" "a missing optLevel with another assembly digest (the assembly's diagnostic)"
-gate 'del r["config"]["codegen"]["optLevel"]; r["config"]["codegen"]["pie"]=1' g14.json "names another tag, assembly, PIE level" "a missing optLevel with another PIE level (the note's diagnostic)"
-# ... and each, alone, by the settings' own diagnostic.
+gate 'del r["config"]["codegen"]["dataSections"]; r["object"]["asmSha256"]="0"*64' g13.json "compiles to other assembly" "a missing dataSections with another assembly digest (the assembly's diagnostic)"
+gate 'del r["config"]["codegen"]["dataSections"]; r["config"]["codegen"]["pie"]=1' g14.json "names another tag, assembly, PIE level" "a missing dataSections with another PIE level (the note's diagnostic)"
+# The optimisation level is no informational setting: the unit is
+# recompiled at it, so a missing or unknown one is refused before the
+# compile, by its own diagnostic.
+gate 'del r["config"]["codegen"]["optLevel"]' g25s.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel"
+gate 'r["config"]["codegen"]["optLevel"]="O4"' g26s.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4"
+gate 'r["config"]["codegen"]["optLevel"]=1' g26n.json "'config.codegen.optLevel' is not a string" "a frozen record with a numeric optLevel"
+gate 'del r["config"]["codegen"]["optLevel"]; r["object"]["asmSha256"]="0"*64' g25.json "has no member 'config.codegen.optLevel'" "a frozen record with no optLevel (and another assembly digest)"
+gate 'r["config"]["codegen"]["optLevel"]="O4"; r["object"]["asmSha256"]="0"*64' g26.json "optimisation level is not one this lean-cc compiles at" "a frozen record with optLevel O4 (and another assembly digest)"
+# ... and each informational one, alone, by the settings' own diagnostic.
 gs="code-generation settings are not all present"
-gate 'del r["config"]["codegen"]["optLevel"]' g25.json "$gs" "a frozen record with no optLevel"
-gate 'r["config"]["codegen"]["optLevel"]="O4"' g26.json "$gs" "a frozen record with optLevel O4"
 gate 'del r["config"]["codegen"]["dataSections"]' g27.json "$gs" "a frozen record with no dataSections"
 gate 'r["config"]["codegen"]["dataSections"]="yes"' g28.json "$gs" "a frozen record with a dataSections that is not a Boolean"
 gate 'r["config"]["codegen"]["functionSections"]="yes"' g29.json "$gs" "a frozen record with a functionSections that is not a Boolean"
@@ -808,7 +851,7 @@ LC_ALL=C objcopy --remove-section .note.vcc.unit a.o n0.o && notecase n0.o n0.js
 cat note.bin note.bin > note2.bin && LC_ALL=C objcopy --update-section .note.vcc.unit=note2.bin a.o n2.o \
   && notecase n2.o n2.json "carries 2 lean-cc unit records" "an object with two copies of its note" \
   || fail "check: cannot make an object with two notes"
-for f in 1:tag 2:hash 4:namespace 5:root 6:path; do
+for f in 1:tag 2:hash 4:level 5:namespace 6:root 7:path; do
   i=${f%%:*}; name=${f#*:}
   py 'import sys,struct
 b=open("note.bin","rb").read(); nsz,dsz,ty=struct.unpack("<III",b[:12]); off=12+((nsz+3)//4)*4

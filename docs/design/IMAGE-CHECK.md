@@ -483,10 +483,15 @@ checker first, as the driver does after elaboration, and checks the
 pruned unit again, since `compileProgram` alone accepts ASTs that
 describe no valid C program.
 
-**Accepted configurations.** `compileProgram` takes the tag, the
-semantic profile and the PIE level, whose code model
-(`CUnit.codeModelOf`) is the third field of `Compile.Opts` (see
-`Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
+**Accepted configurations.** `compileProgram path tag prof cm hidden lvl p`
+takes the tag, the semantic profile, the code model `cm`, the third
+field of `Compile.Opts`, which the driver derives from the recorded PIE
+and PIC levels together (`CUnit.codeModelOf pie pic`: `pie` at a PIE
+level above 0, else `pic` at a PIC level above 0, else `nonPic`; so
+`pie = 0, pic = 2` is `.pic`, with its local aliases), and (since #424,
+after the reviewed baseline) the optimisation level `lvl`, its fifth
+field `optLevel` (the fourth, `hiddenDefault`, is `hidden`, `false` for a
+frozen compile and its replay) (see `Driver.CUnit.compileProgram`, `Compile.Opts`), `-fvisibility=` has no
 effect on `srcOf` yet, and the driver accepts the split-section flags
 only as layout no-ops (`docs/DRIVER.md`, *Code-generation settings*,
 #466). So the frozen API and its replay accept, of these settings,
@@ -507,8 +512,10 @@ compiled at PIC level 0), which neither issue changes.
 **The unit record.** One format serves both producers. This note
 describes the reviewed baseline, version 1. PRs 5–6 use the shared
 schema version and every `Compile.Opts` field at their implementation
-revision; #424 may move both producers to version 2 and make the
-optimisation level an option (`docs/design/OPT.md`). The format is the
+revision (#473's version 2 adds the profile's edition; #469's version 3 makes
+the visibility a theorem input; #424's version 4
+makes the optimisation level an option and part of the identity,
+`docs/design/OPT.md`, section 6 below). The format is the
 `vcc-ast-record` sidecar (version 1) that #290's interim `lean-cc -c
 -fvcc-ast-record=` CLI emits (`producer.input` `"c-source"`,
 `docs/LVCC-COMPILE.md`, `Driver/AstRecord.lean`), and this API
@@ -574,8 +581,12 @@ never by re-elaborating source: it recomputes the post-intake unit as
 `intake ast inputs`, checks it is the unit the record embeds, and
 compiles it with `compileProgram` under the recorded configuration.
 Each visible note is bound to its replay: the selected sidecar's
-replay must give the note's tag and assembly hash, as today's record
-replay checks (`Driver.AstRecord.checkWith`, `CUnit.compileRecorded`).
+replay must give exactly the note (its whole descriptor: tag, assembly
+hash, PIE level, optimisation level, namespace, root and path): the
+replay against its own object is `Driver.AstRecord.checkFrozen`'s note
+comparison, and the binding in an image is `CheckImage.sidecarOf`'s
+replay looked up by the image note's whole descriptor (a source unit's
+replay, `CUnit.compileRecorded`, compares the assembly hash instead).
 So a stale sidecar is refused when the note's tag or hash shows it,
 and a rebuilt unit's new code is not then modelled as foreign. A
 rebuild that changes the AST but not the assembly (an unused
@@ -611,7 +622,8 @@ certified records. A unit's part of it is `Driver.AstRecord.identity`
 canonical encoding and its `Compile.Opts`) and what it leaves out as
 provenance. The check checks it in two steps: the ordered programs
 and profiles against the certificate the consumer supplies, and then
-the full list, rebuilt with the records' tags and code models, as the
+the full list, rebuilt with the records' tags, code models and
+optimisation levels, as the
 exact input of placement and `toImage`. The C proof is about the post-intake programs and the
 source-model settings (what `verified_extern`'s reader extracts from
 `LeanCImplements`), not the package-derived tags, so one C proof can
@@ -619,8 +631,9 @@ serve builds with different namespaces: the checker forms the tagged
 list from the proof's programs and the records' `Compile.Opts` and
 checks that each record's semantic profile is the proof's source-model
 setting. So the certificate supplies the ordered programs and their
-profiles, from the C proof. The records supply each unit's tag and
-code model, which the checker adopts after checking that they are the
+profiles, from the C proof. The records supply each unit's tag,
+code model and optimisation level (an `-O1` unit is not an `-O0` one:
+they select different code for a scaled index), which the checker adopts after checking that they are the
 accepted configuration (section 5). The checker returns the whole list,
 and `toImage` is instantiated with exactly that list. Provenance is not
 a direct field of the identity, but the namespace and the PIE level
@@ -637,7 +650,10 @@ tag-dependent code or data placement in the image, though its note
 takes part in the inventory and in the one-tag-per-unit check. The
 checker supplies evidence for the link premise only; instantiating
 `toImage` with the tagged list (with PR 4's lemma that `srcOf` does not
-depend on the tags) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
+depend on the options the checker adopts from the records: stated as
+invariance of `srcOf` under equality of the ordered ASTs and profiles,
+which is all it reads, so it covers the tags, the code models and, since
+#424, the optimisation levels at once) is the consumer's step, exercised in PR 7. This repository exports the identity encoding
 (`Driver.AstRecord.identity`, `sameIdentity`) and, from PR 6, the
 ordered-list comparison (`Driver.ImageCert.check`), the cross-repo interface with
 `verified_extern` (its milestone 8). The check requires the replayed
@@ -734,10 +750,13 @@ compiler, not the `LinkedFrom` that `toImage` takes.
 
 **Theorem options and driver settings.** The identity compares
 `Compile.Opts` (see that structure and `Driver.AstRecord.identity`),
-which is what the theorem takes and what `compileProgram` uses. The
-other recorded driver settings (at the reviewed baseline, the optimisation level among them,
-which does not change what `compileProgram` does today, and the PIE
-level beyond its code model) are provenance: replay checks that they
+which is what the theorem takes and what `compileProgram` uses. Since
+#424 the optimisation level is a field of `Compile.Opts`, and so part
+of the identity (AST record version 4, `Driver.AstRecord.identity`); at
+the reviewed baseline (version 1) it was provenance, as it did not
+change what `compileProgram` did then. The other recorded driver
+settings (the raw PIE and PIC levels beyond the code model they select:
+`-fpic` and `-fPIC` give one code model, `pic`) are provenance: replay checks that they
 are the accepted configuration (section 5) and match the record, not
 part of the identity.
 
@@ -853,10 +872,10 @@ the soundness boundary or the trusted base, and are not paraphrased:
 each line links the round and names its finding numbers.
 
 **Design items.**
-- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
+- PR 5 (answered by PR 5, docs/LVCC-COMPILE.md, *The record* and *Frozen units*): the intake inputs are kind `"pinned-record"`, the manifest's and the pinned record's canonical texts; the record has one version for both producers (version 1 when PR 5 was planned, as section 5 describes; version 2 since #473 added the profile's edition, `config.profile.std`, which PR 5 implements; version 3 since #469 made the visibility a theorem input; version 4 since #424, whose identity names the optimisation level, which both producers now write); the shared fields are all but `producer.input`, `intakeInputs`, `config.unitTag`'s namespace, root and path, and `source`, which a frozen record replaces by `frozen`.
 - Moved from PR 5 to PR 6 (answered by PR 6's second part, tests/driver/image-ast.sh, the driver's checked link): section 5's link test of two same-path frozen units (accepted with distinct manifest digests, refused with identical package names and manifests). A checked link of frozen objects needs the driver to replay frozen unit notes, which is PR 6's (a partial link, `-r`, replays none, and PR 5 already passes a frozen note through one); PR 5 tests the tags' distinctness and equality at the record level, and the replay paths (a checked link, and `--check-image` replaying the image's notes) refuse a frozen note by name without its AST record.
 - PR 6 (answered by PR 6's first part, docs/LVCC-COMPILE.md, *Checking an image of frozen units*): the certificate format the consumer's reader supplies, `vcc-image-certificate` version 1: the ordered programs in their canonical text and their profiles, with no C target (the program names its target; the handoff fixes the C one). The moved link test above is PR 6's second part, the driver's checked link of frozen objects (`-fvcc-frozen-record=`, docs/DRIVER.md, *Frozen units*).
-- PR 4: the proof that `srcOf` does not depend on unit tags, or the checked instantiation that replaces it.
+- PR 4: the proof that `srcOf` depends only on the ordered ASTs and profiles (so not on the tags, code models, visibilities or optimisation levels the checker adopts from the records), or the checked instantiation that replaces it.
 - PR 7: the fixture's environment and contract. PR 7 is split (ack 130): its first part is the checker-to-`LinkedFrom` handoff (`Main/Handoff.lean`); the fixture itself, which instantiates `toImage`, is its second part, after PRs 1–4 (#36, #239, #240), and states its startup premise per profile: a freestanding profile's machine startup from `checkStartCall`'s evidence (the C startup condition, `C.StartupOK`, established separately), a hosted one's as docs/TRUST.md's trusted premise.
 
 **Interim classification and intake (PR 5, PR 8).**

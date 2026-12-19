@@ -57,7 +57,7 @@ def stut (opt : List Rules.Rule) (k : Nat) : List Cfg.Inst → Cfg.Term → List
 
 section
 
-variable (gs : List Cfg.Unit) (opt : List Rules.Rule) (FL : FlatLayout)
+variable (gs : List Cfg.Unit) (O : Nat → List Rules.Rule) (opt : List Rules.Rule) (FL : FlatLayout)
 
 inductive R : Nat → Mx.State → Cfg.FState → Prop
   | wrong {i : Nat} {t : Mx.State} : R i t .wrong
@@ -66,17 +66,17 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
   | halted : R 0 .halted .halted
   | trapped : R 0 .trapped .trapped
   | wait {stk : List Mx.Frame} {fstk : List Cfg.FFrame} {m : Mx.FMem} {sp : Nat} {h h' : Flat.Heap} :
-      StkRel gs opt FL stk fstk → StkInv FL stk → Cfg.NotInternal fstk → Nested (Mx.envTop stk sp) stk →
+      StkRel gs FL stk fstk → StkInv FL stk → Cfg.NotInternal fstk → Nested (Mx.envTop stk sp) stk →
       sp ≤ FL.top → Mapped FL m → h = h' → R 0 (.wait stk m sp h) (.wait fstk m sp h')
-  | run {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
+  | run {opt : List Rules.Rule} {k : Nat} {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
       {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term} {fstk : List Cfg.FFrame} {done rest : List Mx.Instr}
       {ρ : Regs} {m' : Mx.FMem} :
       Bnd gs opt FL k a code term stk m fa body fterm fstk → code = done ++ rest → done <+: stut opt k body fterm →
-      execs (gs.map (selectWith opt)) FL (rsv a stk) a m done = .ok (ρ, m') →
+      execs (selUnits O gs) FL (rsv a stk) a m done = .ok (ρ, m') →
       R rest.length (.run { a with regs := ρ } rest term stk m') (.run fa body fterm fstk m)
-  | entry {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : Mx.FMem} {ρ' : Regs}
+  | entry {opt : List Rules.Rule} {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Frame} {m : Mx.FMem} {ρ' : Regs}
       {m' : Mx.FMem} {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame} :
-      execs (gs.map (selectWith opt)) FL (rsv a stk) a m rest = .ok (ρ', m') →
+      execs (selUnits O gs) FL (rsv a stk) a m rest = .ok (ρ', m') →
       a.fn = selFunc opt fa.fn → fa.fn.block fa.fn.entry = some blk → blk.params = [] →
       (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1 →
       Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
@@ -86,34 +86,34 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
 
 /-- `R` up to flat states that agree on the live temporaries: the
 relation of the simulation. -/
-def RS (i : Nat) (t : Mx.State) (s : Cfg.FState) : Prop := ∃ s', SEq s' s ∧ R gs opt FL i t s'
+def RS (i : Nat) (t : Mx.State) (s : Cfg.FState) : Prop := ∃ s', SEq s' s ∧ R gs O FL i t s'
 
 /-- What the step proof needs of a boundary. -/
 def ItemOK (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop :=
   SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
   ∃ ρs ms C, code = stut opt k body fterm ++ C ∧
-    execs (gs.map (selectWith opt)) FL (rsv a stk) a m (stut opt k body fterm) = .ok (ρs, ms) ∧
-    (∃ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρs } C term stk ms) l t') ∧
-    ∀ l t', Step (gs.map (selectWith opt)) FL (.run { a with regs := ρs } C term stk ms) l t' →
-      ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ RS gs opt FL i t' s'
+    execs (selUnits O gs) FL (rsv a stk) a m (stut opt k body fterm) = .ok (ρs, ms) ∧
+    (∃ l t', Step (selUnits O gs) FL (.run { a with regs := ρs } C term stk ms) l t') ∧
+    ∀ l t', Step (selUnits O gs) FL (.run { a with regs := ρs } C term stk ms) l t' →
+      ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ RS gs O FL i t' s'
 
 end
 
 theorem Plus.single' {σ ε : Type} {L : LTS σ ε} {a b : σ} {l : Option ε} (h : L.step a l b) : Plus L a l.toList b := by
   simpa using Plus.step h (Star.refl b)
 
-theorem R.rs {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {i : Nat} {t : Mx.State}
-    {s : Cfg.FState} (h : R gs opt FL i t s) : RS gs opt FL i t s := ⟨s, .refl s, h⟩
+theorem R.rs {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {FL : FlatLayout} {i : Nat} {t : Mx.State}
+    {s : Cfg.FState} (h : R gs O FL i t s) : RS gs O FL i t s := ⟨s, .refl s, h⟩
 
 theorem silentBad_wrong {gs : List Cfg.Unit} {FL : FlatLayout} {s : Cfg.FState}
     (h : (Cfg.flatLTS gs FL).step s none .wrong) : SilentBad (Cfg.flatLTS gs FL) s :=
   ⟨.wrong, by simpa using Star.single h, .inl trivial⟩
 
-theorem R.bnd {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {a : Act} {code : List Mx.Instr} {term : Mx.Term}
+theorem R.bnd {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {opt : List Rules.Rule} {FL : FlatLayout} {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (h : Bnd gs opt FL k a code term stk m fa body fterm fstk) :
-    R gs opt FL code.length (.run a code term stk m) (.run fa body fterm fstk m) :=
+    R gs O FL code.length (.run a code term stk m) (.run fa body fterm fstk m) :=
   R.run (done := []) (rest := code) (ρ := a.regs) h rfl (List.nil_prefix) rfl
 
 theorem execs_append_inv {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} :
@@ -197,13 +197,12 @@ theorem Bnd.tail {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} 
   { h with code := by rw [h.code]; simp [selRest, selBody_cons, hx],
            term := by rw [h.term]; simp [selEnd, selBody_cons, hx], body := h.body.tail }
 
-theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) (hf : instrFltFree i = true) : Rules.Legal i := by
-  refine ⟨hf, ?_⟩
-  cases i <;> simp_all [scaleOkB, Rules.ScaleLegal]
+theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) : Rules.Legal i := by
+  cases i <;> simp_all [scaleOkB, Rules.Legal, Rules.ScaleLegal]
 
 section Item
 
-variable {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout}
+variable {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {opt : List Rules.Rule} {FL : FlatLayout}
 
 theorem fn_facts (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {u : Nat} {fn : Cfg.Func} (h : (u, fn) ∈ funcsOf gs) :
     Cfg.FuncOk fn ∧ FuncExtra fn := by
@@ -214,8 +213,8 @@ theorem itemOK_lift {a : Act} {code : List Mx.Instr} {term : Mx.Term} {stk : Lis
     {fa : Cfg.FAct} {x : Cfg.Inst} {b : List Cfg.Inst} {fterm : Cfg.Term} {fstk : List Cfg.FFrame}
     {k : Nat} (hstut : stut opt k (x :: b) fterm = stut opt k b fterm)
     (hstep : (Cfg.flatLTS gs FL).step (.run fa (x :: b) fterm fstk m) none (.run fa b fterm fstk m))
-    (h : ItemOK gs opt FL k a code term stk m fa b fterm fstk) :
-    ItemOK gs opt FL k a code term stk m fa (x :: b) fterm fstk := by
+    (h : ItemOK gs O opt FL k a code term stk m fa b fterm fstk) :
+    ItemOK gs O opt FL k a code term stk m fa (x :: b) fterm fstk := by
   rcases h with ⟨s', hs, hbad⟩ | ⟨ρs, ms, C, hc, he, hp, hm⟩
   · exact .inl ⟨s', by simpa using Star.step hstep hs, hbad⟩
   · refine .inr ⟨ρs, ms, C, hstut ▸ hc, hstut ▸ he, hp, fun l t' hs => ?_⟩
@@ -227,7 +226,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt FL k a code term stk m fa (.op i :: b) fterm fstk)
     (hi : ∀ dst f sig args, i ≠ .call dst f sig args) :
-    ItemOK gs opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
+    ItemOK gs O opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
   cases hfi : fa.instr FL (Cfg.runReserved fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hfi))
   | some r =>
@@ -237,10 +236,10 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
-  have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (gs.map (selectWith opt)) FL a.heap x) m i = some (temps, m') := by
-    rw [rsv_eq hB.act hB.srel, writable_select, hB.act.heap]; exact hfi
+  have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
+    rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   have hff := (fn_facts hgs hB.act.mem).2.inst_fltFree hlb hib
-  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1 hff) hfi' k
+  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
   have hne := selInstr_ne_nil opt i hff k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he

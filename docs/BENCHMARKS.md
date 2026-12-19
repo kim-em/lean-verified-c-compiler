@@ -445,8 +445,12 @@ compiled).
 The workloads above, apart from the classics, are outside the slices `lean-cc` compiles today, so
 milestone 7 (docs/design/SSA.md, section 9) tracks its passes on the test corpus
 instead: `scripts/codegen-baseline.sh [--reps N] [--seeds N] [--timeout SECS] [--cc PATH]
-[--corpus DIR] [--out FILE]` (build the compiler first with `lake build
-lean-cc`; the script measures whatever binary is there) compiles every C
+[--corpus DIR] [--level L] [--out FILE]` (build the compiler first with `lake build
+lean-cc`; the script measures whatever binary is there; `--level`, from
+milestone 8's PR 1a, is the level every compile is given, `O0` by
+default, named in the `TOTAL` row's status column as the level
+requested: a `--cc` wrapper must compile at the level it is given,
+adding or overriding no `-O` option, which the script does not check) compiles every C
 source under `tests/` (except `tests/out`, `tests/intake/reject` and the
 build-system fixtures `tests/build-systems`, whose `config.h` the build
 systems generate) and the difftest generator's programs at seeds 1 to 50
@@ -608,6 +612,7 @@ one directory on the shared development host:
 | Dominance-order colouring (SSA.md 10, PR 7b; its `lean-cc` at `931cc717`) | `474f5313` | 4 091 951 → 4 090 549 (−1 402, −0.03 %; of the 178 files with code, 87 smaller, 1 larger (+4 bytes), 90 unchanged, and 7 with no `.text` in either run; `tests/` 167 278 → 167 194, generated 3 924 673 → 3 923 355) | 6.11 s → 6.27 s (+2.7 %, within the host's noise; load average about 85) | none (185 ok, 25 rejected in both) |
 | `construct_ssa`, proofs only (SSA.md 10, PR 7c; its `lean-cc` at `f84e469f`) | `2e8c5696` | 4 091 951 → 4 091 951 (unchanged: every file's `.text` identical; measured on a base before PR 7b, and since the change is proofs only, PR 7b's figures above carry over) | 6.23 s → 6.05 s (−2.8 %, within the host's noise; load average about 60) | none (185 ok, 25 rejected in both) |
 | The first optional rules (SSA.md 10, PR 6c; its `lean-cc` at `add90634`) | `786efb64` | 4 090 549 → 3 926 842 (−163 707, −4.00 %; of the 178 files with code, 124 smaller, none larger, 54 unchanged, and 7 with no `.text` in either run; `tests/` 167 194 → 162 606, generated 3 923 355 → 3 764 236) | 6.04 s → 6.28 s (+3.9 %; load average about 85, so not separable from the host's noise; the 90 optional rules are tried at each node eligible for optional matching: straight-line instructions and tiled expressions other than temporaries, `?c` constants and direct addresses, not call or terminator roots; SSA.md 6.3, *As implemented (PR 6c)*) | none (185 ok, 25 rejected in both) |
+| `Rules.opt` off at `-O0` (OPT.md F3, milestone 8 PR 1a; its `lean-cc` at `dce4b4aa9`; `--level O0`) | `8a10ad341` (the merge base of `dce4b4aa9`) | 3 926 842 → 4 090 549 (+163 707, +4.17 %; of the 178 files with code, 124 larger, none smaller, 54 unchanged, and 7 with no `.text` in either run; `tests/` 162 606 → 167 194, generated 3 764 236 → 3 923 355: the first optional rules' row, reversed) | 6.18 s → 6.07 s (−1.9 %, within the host's noise; load average about 45 to 70); whole invocations' `wall_ns` 63.19 s → 64.59 s (+2.2 %; by set, `tests/` 25.19 s → 26.00 s, +3.2 %, generated 38.01 s → 38.59 s, +1.5 %); peak RSS (`/usr/bin/time %M`), each of the 185 files compiled once by each: the maximum 103.0 → 101.3 MB over `tests/` and 105.3 → 105.3 MB over the generated programs, per file within −3.4 % to +6.2 % | none (185 ok, 25 rejected in both) |
 
 Destruction's saving is the 64-bit self-moves the coalescing leaves,
 which it drops; `Linearise` produces no block parameters yet, so no
