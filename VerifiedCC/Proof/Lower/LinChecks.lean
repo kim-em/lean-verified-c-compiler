@@ -29,9 +29,11 @@ the passes produce:
 * **Lowering** (`Lower.lowS_every`, from `lowR_every` and the other
   relations of `Code.lean`/`CodeStmt.lean`): the code the lowering of a
   `Typed` function produces names only declared slots (`SlotsLt`: slot
-  numbers below the number of the function's objects) and has no
-  `ptrDiff` (`Typed` has no pointer subtraction), so every `ptrDiff`
-  scale condition holds (`Select.scaleOkB`).
+  numbers below the number of the function's objects), and every
+  `ptrDiff` it emits has the element size of a `Typed` subtraction,
+  positive (`Typed.node'`'s `0 < sz`) and below `2 ^ 63`
+  (`Slice.ptrDiffScaleOk`), so its scale
+  condition holds (`Select.scaleOkB`).
 
 Owner: lane T (totality).
 -/
@@ -425,6 +427,9 @@ theorem every_seqList' {l : List St} (h : CodeOk N l) : (seqList l).Every (IOk N
 @[simp] theorem iOk_ptrCmp (x : Temp .cint) (o : Cmp) (p q : Expr .ptr) :
     IOk N (.ptrCmp x o p q) ↔ SlotsLt N p ∧ SlotsLt N q := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
+@[simp] theorem iOk_ptrDiff (x : Temp .offset) (p q : Expr .ptr) (sc : Nat) :
+    IOk N (.ptrDiff x p q sc) ↔ (0 < sc ∧ sc < 2 ^ 63) ∧ SlotsLt N p ∧ SlotsLt N q := by
+  simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, Bool.and_eq_true, and_assoc, and_comm, and_left_comm, or_imp, forall_and]
 @[simp] theorem iOk_ptrToInt {w s} (x : Temp (.int w s)) (p : Expr .ptr) : IOk N (.ptrToInt x p) ↔ SlotsLt N p := by
   simp [IOk, scaleOkB, instrSlots, SlotsLt, instrFltFree, and_comm]
 @[simp] theorem iOk_intToPtr {w s} (x : Temp .ptr) (e : Expr (.int w s)) : IOk N (.intToPtr x e) ↔ SlotsLt N e := by
@@ -610,7 +615,10 @@ theorem lowR_ok : ∀ {e n code r n'}, LowR X e n code r n' → Typed.expr Y e =
     have h2 := lowR_ok hi (by simp_all [Typed.expr, Typed.node'])
     have := ptrAddR_ok (N := N) hx (by simp_all) (by simp_all)
     simp_all
-  | _, _, _, _, _, .ptrDiff _ _ _, ht => by simp [Typed.expr, Typed.node'] at ht
+  | _, _, _, _, _, .ptrDiff ha hb _, ht => by
+    have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
+    have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
+    simp_all [Typed.expr, Typed.node', Slice.ptrDiffScaleOk]
   | _, _, _, _, _, .logAnd ha hc hb hs, ht => by
     have h1 := lowR_ok ha (by simp_all [Typed.expr, Typed.node'])
     have h2 := lowR_ok hb (by simp_all [Typed.expr, Typed.node'])
@@ -885,7 +893,7 @@ open Frontend.Slice (Ty)
 variable {p : Ast.Program} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
 
 /-- The predicate every lowered function body has, as `every_blocks` takes
-it: declared slots, no `ptrDiff`, calls of their signature, returns of
+it: declared slots, `ptrDiff` scales in range, calls of their signature, returns of
 the result type. -/
 def BodyI (N : Nat) (i : IR.Instr) : Prop := IOk N i ∧ i.sigOk = true
 def BodyC (N : Nat) {w : Bits} {s : Bool} (c : Expr (.int w s)) : Prop := COk N c ∧ True
