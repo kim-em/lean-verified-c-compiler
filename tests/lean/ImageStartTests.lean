@@ -23,9 +23,11 @@ loaded state. Such a block (one filling the address space, say) made the
 safety premise unsatisfiable for programs the image runs safely.
 
 `foreign_bytes_checked` (PR 21's third review): with a declared foreign
-object `y` loaded with a nonzero byte, the startup memory whose block of
-`y` holds the loaded bytes matches the image, and one with that byte
-changed does not (the clause `blk.contents i = .int w` of `ImageMem`).
+object `y` loaded with a nonzero byte, the memory whose block of `y`
+holds the loaded bytes meets `ImageMem`, and one with that byte changed
+does not (the clause `blk.contents i = .int w` of `ImageMem`). That
+memory, `mY`, is an `ImageMem` fixture, not a startup memory (it has no
+block for `main`); `foreign_start_witness` is the full startup witness.
 
 `foreign_start_witness` (PR 21's fourth review): the same unit with a
 full `ImageStart` witness, `y` shared, exposed and revealed at its linked
@@ -258,11 +260,14 @@ theorem pins_AB : (Main.pins .x86_64_linux unitsAB abL).map (fun c => (c.p, c.q,
     [(.blk 0 0, .addr 0x405000, true), (.blk 1 0, .addr 0x405004, true), (.blk 2 0, .addr 0x401000, true)] := by
   decide +kernel
 
-/-- Two unrevealed `int` blocks (`a` and `b`) and `main`'s. -/
+/-- An unrevealed `int` block, the one `mAB` gives `a` and `b`. -/
 def blkI : Block :=
   { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
     born := 0, died := none, volatile := [] }
 
+/-- Two unrevealed `int` blocks, `a`'s and `b`'s (both `blkI`). `mAB`
+has these two only, no block for `main`: it is a placement fixture, not
+a startup memory. -/
 def mAB : Mem := { blocks := fun b => if b < 2 then some blkI else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Without the image's placement, `b` may be right after `a` or apart. -/
@@ -327,10 +332,12 @@ theorem pinned_image_placement (m : Mem) : ¬ Mem.PlaceWith (Main.pin .x86_64_li
   rw [l4, l1] at e
   omega
 
-/-- **Every initial state of the statements has the image's placement**:
-the memory of an `ImageStart` state records the pins (`Main.pin`), so
-`&a + 1 == &b` is the image's outcome, `true`, from every initial state
-(`pinned_image_placement`). -/
+/-- **The initial states with the environment in control have the
+image's placement**: the memory of an `ImageStart` state `.wait [] m`
+records the pins (`Main.pin`), so no placement of `m` makes `&a + 1 ==
+&b` false, the outcome the image does not have (`pinned_image_placement`;
+a `.wrong` start has no memory). This rules out the other outcome; it
+does not by itself show that a placement giving `true` exists. -/
 theorem image_start_pinned (s₀ : MachineState) (c : State × List Event)
     (h : Main.ImageStart .x86_64_linux unitsAB abL s₀ c) (m : Mem) (hc : c.1 = .wait [] m) :
     ¬ Mem.PlaceWith m (.blk 0 4) (.blk 1 0) false := by
@@ -389,8 +396,10 @@ theorem pins_Str : (Main.pins .x86_64_linux unitsStr strL).map (fun c => (c.p, c
     [(.blk 0 0, .addr 0x401000, true), (.blk 1 0, .addr 0x402010, true)] := by
   decide +kernel
 
-/-- A startup memory matching the image has the literal's block: it has
-two blocks, `main`'s and the literal's. -/
+/-- A memory matching the image reserves two block identifiers, for
+`main` and the literal (`m.next = 2`, `ImageMem`'s first clause). That
+those blocks exist is `C.InitMem`'s (`blocks`, `strs`), not this
+theorem's. -/
 theorem str_image_next (s₀ : MachineState) (m : Mem) (h : Main.ImageMem .x86_64_linux unitsStr strL s₀ m) :
     m.next = 2 := by
   rw [h.1, statics_Str]; rfl
@@ -428,7 +437,9 @@ theorem syms_Y : (Main.srcOf .x86_64_linux unitsY).syms = [⟨none, "y"⟩, ⟨n
 
 theorem statics_Y : (Main.srcOf .x86_64_linux unitsY).statics = [⟨none, "y"⟩, ⟨none, "main"⟩] := by decide
 
-/-- The environment's block of `y`, holding `b0` at offset 0 and zeros. -/
+/-- The environment's block of `y`, holding `b0` at offset 0 and zeros.
+`mY` below, with this block only, is an `ImageMem` fixture, not a startup
+memory. -/
 def bY (b0 : BitVec 8) : Block :=
   { size := 4, align := 4, contents := fun i => if i = 0 then .int b0 else .int 0, alive := true, addr := none,
     exposed := false, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env }
