@@ -11427,13 +11427,13 @@ MUTATIONS += [
          hunks=[("      (¬ ∃ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →",
                  "      (∀ b o, BFAt (X.L.comps X.act.unit) m₁ c i p bf b o) →")],
          test=(BF_TESTS, "bf_null_designator_ub")),
-    # Floats PR 3b-1: the intake of the language the compiler accepts is
-    # pinned off the floats slice (Slice.check := checkAt false).
+    # Floats PR 3b-1, flipped by #692's S3b: the intake of the language the
+    # compiler accepts is pinned to the floats slice (Slice.check := checkAt true).
     dict(id="fl3b-slice-pin",
-         what="Slice.check: the intake admits the floats slice (checkAt true), so a double local is accepted",
+         what="Slice.check: the intake drops the floats slice (checkAt false), so a double local is refused",
          file=SLICE,
-         hunks=[("def check (p : Program) : Array Rejection := checkAt false p",
-                 "def check (p : Program) : Array Rejection := checkAt true p")],
+         hunks=[("def check (p : Program) : Array Rejection := checkAt true p",
+                 "def check (p : Program) : Array Rejection := checkAt false p")],
          test=(INTAKE_TESTS, "float_unit_rejected")),
     # Codex round 1 on PR #200.
     dict(id="fl3b-fenv-pragma",
@@ -11462,9 +11462,9 @@ MUTATIONS += [
                  "def pragmaSep (c : Char) : Bool := c.isWhitespace || c == '('")],
          test=(INTAKE_TESTS, "fenv_pragma_words")),
     dict(id="fl3b-typed-pin",
-         what="Typed.check: the typing facts admit the floats slice (checkAt true), so a double result is accepted",
+         what="Typed.check: the typing facts drop the floats slice (checkAt false), so a double result is refused",
          file=TYPED,
-         hunks=[("def check (p : Program) : Bool := checkAt false p", "def check (p : Program) : Bool := checkAt true p")],
+         hunks=[("def check (p : Program) : Bool := checkAt true p", "def check (p : Program) : Bool := checkAt false p")],
          test=(LOWER_TESTS, "typed_check_pin")),
     dict(id="fl3b-fltnode-comma",
          what="Typed.fltNode: a floating comma is taken for node', which refuses it",

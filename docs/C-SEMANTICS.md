@@ -302,8 +302,11 @@ this implementation, not of C:
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
-floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), variadic definitions in the intake (the
+floating point beyond the floats slice in the intake (since #692's S3b
+the intake admits unqualified `float` and `double` scalars; `long
+double`, arrays of and pointers to floating types, qualified ones, the
+floating builtins and floating variadic trailing arguments stay refused,
+docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
 variadic functions are in the slice, with at most 22 integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
@@ -790,8 +793,8 @@ pointer is 0 (on the pinned little-endian target it is the top byte of
 representation, and `return flag;` after `local` dies reads `undef`
 (`SemTestsLostFrag.bool_dead`). A floating load is the same, `mixed`
 (`Decode.flt` needs every byte's integer value; `float_dead`), though
-the compiler's default intake refuses floating objects and loads today
-(`slice.type`). A later copy of such a byte carries the
+the compiler's intake admits floating objects and loads of `float` and
+`double` since #692's S3b. A later copy of such a byte carries the
 fragment on: with `unsigned char first, again;` outliving `local`,
 `__builtin_memcpy(&first, q, 1)` while `local` lives and
 `__builtin_memcpy(&again, &first, 1)` after it dies, the read of `again`
@@ -3084,7 +3087,7 @@ undefined:
   NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an operation
   with a signalling-NaN operand may give any result (F.2.1, the library's
   reading; `snan_any`). Where there is no NaN or signalling operand the
-  result is the correctly rounded one (`permitted_det`). <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. `%` has no
+  result is the correctly rounded one (`permitted_det`). <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-155"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an operation with a signalling-NaN operand as unreachable: its result is unconstrained, any bit pattern, but the execution goes on. `%` has no
   floating form (6.5.5p2: a constraint), so it is no node of the slice
   (`slice_no_fmod`).
 * **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs
@@ -3102,8 +3105,8 @@ undefined:
   the conversions are *Small constructs*' (`int128_toFlt_not_low64`).
 * **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
   toward zero if that is in the type's range, otherwise undefined, and
-  for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
-  of finite values only). Ordinary C, not Annex F's unspecified value
+  for a NaN or an infinity (6.3.1.4p1: neither has an integral part
+  that can be represented in the integer type). Ordinary C, not Annex F's unspecified value
   (F.4; docs/PROFILE.md, *Out-of-range float→integer conversion*). The
   range is the type's: `(unsigned)-0.9` is 0 (the footnote's range of
   portable values, `(-1, UINT_MAX + 1)`), `(int)2147483648.0` and
@@ -3141,8 +3144,10 @@ undefined:
   environment's violation (`CallInShape`, `callIn_dbl_readable`). A `double` function that reached its
   closing `}` returns any SSE bits (`ToAbiRet.missingFlt`).
 
-Restrictions (later PRs of the slice): the intake refuses floating point
-(no program of the theorems' domain has a floating value yet); `long
+Restrictions (later PRs of the slice): the intake admits `float` and
+`double` parameters, results and arguments since #692's S3b, at most 8
+of class SSE per call, all in `%xmm0`-`%xmm7`, but no floating trailing
+argument of a variadic call (`Slice.checkVaArgs`); `long
 double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
 (PLAN.md), whatever its format: on the default target it is of class
 X87 (an argument passed in memory and a result returned in `%st(0)`,
@@ -3893,9 +3898,9 @@ refusal, not a claim about C):
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
 refused by the intake (`slice.fenv`), and the profile's dialect has the
-default environment (*Floating point*). The intake refuses floating
-types altogether for now, so no program of the theorems' domain reaches
-these rules yet.
+default environment (*Floating point*). Since #692's S3b the intake
+admits `float` and `double` scalars, so programs of the theorems' domain
+reach these rules.
 
 ## Enumerated types and the floating types (`EnumFloat.lean`, `Red.convEnumFlt`, `RedUB.enumFlt`)
 

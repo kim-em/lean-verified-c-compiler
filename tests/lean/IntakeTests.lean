@@ -2271,9 +2271,9 @@ private def idsPerm? (src : String) : Option (List String) :=
 
 /-! ### The floats slice behind its flag (floats PR 3b-1)
 
-`check` is the intake of the language the compiler accepts, pinned off
-the floats slice (`checkAt false`); `checkAt true` admits floating
-scalars: `float` and `double` objects, parameters and results, their
+`check` is the intake of the language the compiler accepts, pinned to
+the floats slice (`checkAt true`, since #692's S3b); `checkAt false` is
+the integer slice. `checkAt true` admits floating scalars: `float` and `double` objects, parameters and results, their
 arithmetic, comparisons, conversions, truth values, compound assignments
 and increments. Arrays of them, pointers to them, qualified ones and the
 floating builtins stay outside it even with the flag. -/
@@ -2494,7 +2494,7 @@ the language the compiler accepts. -/
 theorem float_unit_rejected :
     (idsOf (checkAt false (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0])),
-      idsOf (checkAt true (unit #[mkFn "f" "t.c" .external []
+      idsOf (check (unit #[mkFn "f" "t.c" .external []
         #[{ name := "d", type := dblQ, align := 8, loc := at_ "t.c" }] ret0]))) = (["slice.type"], []) := by
   decide +kernel
 
