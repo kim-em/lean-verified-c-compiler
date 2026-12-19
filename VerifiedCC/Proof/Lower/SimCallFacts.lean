@@ -242,16 +242,8 @@ theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array 
 
 /-- A slice type crosses the ABI boundary at its lowered type. -/
 theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) := by
-  refine ⟨styOf?_slice h, fun q' hq f hf => ?_, noAbiTy_of_styOf (styOf?_slice h)⟩
-  have := slice_ctype h
-  rw [hq] at this
-  rcases ptr_slice this with ⟨c, qs', w', rfl, -⟩ | ⟨qs', w', rfl, -⟩ | ⟨σ, hσ, -⟩
-  · simp [QualType.ty] at hf
-  · simp [QualType.ty] at hf
-  have := slice_ctype hσ
-  rw [hf] at this
-  simp [Slice.CType.slice?] at this
+    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
+  ⟨styOf?_slice h, noAbiTy_of_styOf (styOf?_slice h)⟩
 
 /-- The call's C result type lowers to its signature's, at the flag `fl`
 (a floating one at `true`). -/
@@ -308,12 +300,6 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
     · exact absurd (void_of_isVoidTy hr) hv
   | some t =>
     rw [ht] at hret
-    refine .inr ⟨t, hret, ht, fun q hq f hf => ?_, noAbiTy_of_styOfAt ht⟩
-    rcases hr with hr | hr | hr
-    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
-      exact (abiTyR_slice hτ).2.1 q hq f hf
-    · obtain ⟨fk, hfk⟩ := Option.isSome_iff_exists.1 hr
-      rw [(Progress.flt?_inv hfk).1] at hq; cases hq
-    · exact hv (void_of_isVoidTy hr)
+    exact .inr ⟨t, hret, ht, noAbiTy_of_styOfAt ht⟩
 
 end VerifiedCC.Proof.Lower

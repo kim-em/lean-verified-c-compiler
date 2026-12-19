@@ -486,6 +486,41 @@ theorem variadic_declSigOK :
       VerifiedCC.IR.Lc.DeclSigOK (vaDecl false) { params := [.cint], ret := some .cint } := by
   unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
 
+/-- `Lc.DeclSigOK` compares a variadic declaration's marks of pointers to
+functions too (`Sig.fnParams`, `Sig.fnRet`): `FP pick(FP, ...)` agrees
+with a call that has its marks and trailing arguments, not with one of
+`int *pick(int *, ...)` (C17 6.7.6.3p15), at either the result or the
+named parameter. Only the named parameters' marks are compared, so a
+call that omits a trailing argument's (unmarked) agrees too, and so does
+one passing a pointer to a function through `...` (C17 6.5.2.2p7). -/
+theorem variadic_declSigOK_marks :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true,
+        sig := { params := [.ptr], ret := some .ptr, fnParams := [true], fnRet := true } }
+    VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := true } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true, false], fnRet := false } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [false, false], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, true], fnRet := true } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
+/-- The marks compare literally at the declaration's parameters: a
+declaration that omits them (`fnParams := []`, every parameter unmarked)
+agrees with a call that omits them, and with no call that marks its
+named parameter, nor with one that writes its `false` out. -/
+theorem variadic_declSigOK_omitted :
+    let d : VerifiedCC.IR.Lc.FuncDecl :=
+      { name := { name := "pick" }, variadic := true, sig := { params := [.ptr], ret := some .ptr } }
+    VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr, .cint], ret := some .ptr } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [true] } ∧
+      ¬ VerifiedCC.IR.Lc.DeclSigOK d { params := [.ptr], ret := some .ptr, fnParams := [false] } := by
+  intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
+
 /-! `Emit.symName` (5fc22a0): a symbol of internal linkage has a name only
 if its unit defines the label `tag.name`; an internal object the unit
 declares and does not define (synthetic IR: in C, an unused `static int

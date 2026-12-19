@@ -366,9 +366,9 @@ theorem VRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') :
   | _, _, .nil => .nil
   | _, _, .cons hv hs => .cons (hv.ext h) (VRel.ext h hs)
 
-theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} {a : AbiVal}
+theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} {fn : Bool} {a : AbiVal}
     {x : BitVec t.width} (h : ofAbi t a = some x) :
-    ∃ m₂ v, Cfg.OfAbi m t a m₂ v ∧ TRel ta m₂ t v x ∧ m₂.blocks = m.blocks ∧ MemInv ta m₂ f := by
+    ∃ m₂ v, Cfg.OfAbi m ⟨t, fn⟩ a m₂ v ∧ TRel ta m₂ t v x ∧ m₂.blocks = m.blocks ∧ MemInv ta m₂ f := by
   cases t with
   | int bw s =>
     cases a with
@@ -395,11 +395,16 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
       · rename_i hw
         subst hw
         cases h
-        obtain ⟨p, hp⟩ := hI.intToPtr_exists v
-        have ht := (MemExt.ofBlocks (ta := ta) (m' := m.bumpAmb) rfl).ptrTgt (hI.intToPtr_tgt hp)
-        refine ⟨m.bumpAmb, _, .ptr hp, ?_, rfl, hI.bumpAmb⟩
-        have := trel_ptr ht
-        simpa using this
+        cases fn
+        · obtain ⟨p, hp⟩ := hI.intToPtr_exists v
+          have ht := (MemExt.ofBlocks (ta := ta) (m' := m.bumpAmb) rfl).ptrTgt (hI.intToPtr_tgt hp)
+          refine ⟨m.bumpAmb, _, .ptr hp, ?_, rfl, hI.bumpAmb⟩
+          have := trel_ptr ht
+          simpa using this
+        · obtain ⟨p, hp⟩ := hI.intToFunPtr_exists v
+          refine ⟨m, _, .fnPtr hp, ?_, rfl, hI⟩
+          have := trel_ptr (hI.intToFunPtr_tgt hp)
+          simpa using this
       · cases h
   | flt fm =>
     cases a with
@@ -418,14 +423,15 @@ theorem ofAbi_sim {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {t : Sty} 
       · cases h
 
 theorem ofAbiList_sim {ta : TA} {f : FMem} :
-    ∀ {m : Mem}, MemInv ta m f → ∀ {ts : List Sty} {as : List AbiVal} {vs : List FVal}, ofAbiList ts as = some vs →
-      ∃ m₂ svs, Cfg.OfAbiList m ts as m₂ svs ∧ m₂.blocks = m.blocks ∧ MemInv ta m₂ f ∧ vs.map (·.1) = ts ∧
+    ∀ {m : Mem}, MemInv ta m f → ∀ {ts : List AbiTy} {as : List AbiVal} {vs : List FVal},
+      ofAbiList (ts.map (·.ty)) as = some vs →
+      ∃ m₂ svs, Cfg.OfAbiList m ts as m₂ svs ∧ m₂.blocks = m.blocks ∧ MemInv ta m₂ f ∧ vs.map (·.1) = ts.map (·.ty) ∧
         VRel ta m₂ svs vs
   | m, hI, [], [], vs, h => by
     simp [ofAbiList] at h; subst h
     exact ⟨m, [], .nil, rfl, hI, rfl, .nil⟩
-  | m, hI, t :: ts, a :: as, vs, h => by
-    simp only [ofAbiList, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  | m, hI, ⟨t, fn⟩ :: ts, a :: as, vs, h => by
+    simp only [List.map_cons, ofAbiList, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨x, hx, xs, hxs, rfl⟩ := h
     obtain ⟨m₁, v, h₁, hv, hb₁, hI₁⟩ := ofAbi_sim hI hx
     obtain ⟨m₂, svs, h₂, hb₂, hI₂, hmap, hall⟩ := ofAbiList_sim hI₁ hxs
@@ -434,20 +440,20 @@ theorem ofAbiList_sim {ta : TA} {f : FMem} :
   | _, _, [], _ :: _, _, h => by simp [ofAbiList] at h
   | _, _, _ :: _, [], _, h => by simp [ofAbiList] at h
 
-theorem ofAbi_some {m m₂ : Mem} {t : Sty} {a : AbiVal} {v : Val} (h : Cfg.OfAbi m t a m₂ v) :
-    (ofAbi t a).isSome := by
+theorem ofAbi_some {m m₂ : Mem} {t : AbiTy} {a : AbiVal} {v : Val} (h : Cfg.OfAbi m t a m₂ v) :
+    (ofAbi t.ty a).isSome := by
   cases h <;> simp [ofAbi]
 
-theorem ofAbiList_some : ∀ {m m₂ : Mem} {ts : List Sty} {as : List AbiVal} {vs : List Val},
-    Cfg.OfAbiList m ts as m₂ vs → (ofAbiList ts as).isSome
+theorem ofAbiList_some : ∀ {m m₂ : Mem} {ts : List AbiTy} {as : List AbiVal} {vs : List Val},
+    Cfg.OfAbiList m ts as m₂ vs → (ofAbiList (ts.map (·.ty)) as).isSome
   | _, _, _, _, _, .nil => rfl
   | _, _, _, _, _, .cons h hs => by
     obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (ofAbi_some h)
     obtain ⟨xs, hxs⟩ := Option.isSome_iff_exists.1 (ofAbiList_some hs)
     simp [ofAbiList, hx, hxs]
 
-theorem ofAbiRet_some {m m₂ : Mem} {t : Option Sty} {a : Option AbiVal} {v : Val} (h : Cfg.OfAbiRet m t a m₂ v) :
-    (ofAbiRet t a).isSome := by
+theorem ofAbiRet_some {m m₂ : Mem} {t : Option AbiTy} {a : Option AbiVal} {v : Val} (h : Cfg.OfAbiRet m t a m₂ v) :
+    (ofAbiRet (t.map (·.ty)) a).isSome := by
   cases h with
   | void => rfl
   | val h =>
@@ -902,9 +908,9 @@ theorem callInShape_of (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m : 
   · exact callInShape_found hwf hn hI hfun hf hfit
 
 /-- The source's shape rule for a return, at a pending call. -/
-theorem retShape_pending {f : String} {args : List AbiVal} {hist : List Event} {rt : Option Sty}
+theorem retShape_pending {f : String} {args : List AbiVal} {hist : List Event} {rt : Option AbiTy}
     {dst : Option ATemp} {body : List Inst} {term : Term} {a : Cfg.Act} {stk : List Cfg.Frame}
-    {r : Option AbiVal} (h : RetFits rt r) : RetShape (.pending f args hist rt dst body term a :: stk) r := by
+    {r : Option AbiVal} (h : RetFits (rt.map (·.ty)) r) : RetShape (.pending f args hist rt dst body term a :: stk) r := by
   match r, h with
   | none, h => exact h
   | some (.mk ..), h | some (.sse ..), h | some (.agg ..), h => exact h
@@ -1078,9 +1084,9 @@ theorem idle_case {ta : TA} {fa : FAct} {dst : Option ATemp} {ret : Option Sty}
   obtain ⟨-, -, hsr, -⟩ := hI.rel
   cases hsr with
   | pending ha hs =>
-    rename_i args hist a stk'
-    have hs' : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m) none
-        (.wait (.pending fname args hist ret dst rest term a :: stk') m) := .envIdle
+    rename_i args hist ret' a stk'
+    have hs' : Step instrSem gs E log (.wait (.pending fname args hist ret' dst rest term a :: stk') m) none
+        (.wait (.pending fname args hist ret' dst rest term a :: stk') m) := .envIdle
     exact .inr ⟨_, .inr (.inr ⟨ta, { hI with reach := reach_step hI.reach hs' }⟩), plus1 hs'⟩
 
 /-- A flat contract violation is a source one. -/
@@ -1121,7 +1127,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
         · obtain ⟨u', fn', hct⟩ := hex
           obtain ⟨rfl, rfl⟩ := callInTarget_find hwf hn hmi' hfn' hct hf
           refine .inr (.inr ⟨u', fn', hct, fun ⟨m₂, vs, h⟩ => ?_⟩)
-          have := ofAbiList_some h; rw [hargs] at this; cases this
+          have := ofAbiList_some h; rw [Cfg.Func.abiParams_ty, hargs] at this; cases this
         · exact .inr (.inl hex)
   | exit s ops => exact .inl (bad _ hw)
   | abort ops => exact .inl (bad _ hw)
@@ -1166,15 +1172,17 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   · exact absurd ⟨hsh, .inl hb⟩ hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
-  rename_i args hist a stk'
-  have key : ∃ m₂ v, Cfg.OfAbiRet m₁ ret r m₂ v ∧ m₂.blocks = m₁.blocks ∧ MemInv ta₁ m₂ f' ∧
+  rename_i args hist ret' a stk'
+  have key : ∃ m₂ v, Cfg.OfAbiRet m₁ ret' r m₂ v ∧ m₂.blocks = m₁.blocks ∧ MemInv ta₁ m₂ f' ∧
       TempsRel ta₁ m₂ (a.setDst dst v).temps temps := by
-    cases ret <;> cases r <;> simp only [ofAbiRet, reduceCtorEq, Option.some.injEq, Option.map_eq_some_iff] at hres
+    cases ret' <;> cases r <;>
+      simp only [ofAbiRet, Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq, Option.map_eq_some_iff] at hres
     · subst hres
       cases dst with
       | none => cases hset; exact ⟨m₁, .void, .void, rfl, hI₁, ha₁.temps⟩
       | some x => simp [setDst] at hset
     · rename_i t av
+      obtain ⟨t, fn⟩ := t
       obtain ⟨x, hx, rfl⟩ := hres
       obtain ⟨m₂, v, hOf, hTR, hb₂, hI₂⟩ := ofAbi_sim hI₁ hx
       refine ⟨m₂, v, .val hOf, hb₂, hI₂, ?_⟩
@@ -1188,7 +1196,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
           exact (ha₁.temps.ext (MemExt.ofBlocks hb₂)).set y hTR
         · cases hset
   obtain ⟨m₂, v, hOf, hb₂, hI₂, hTR⟩ := key
-  have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
+  have hs : Step instrSem gs E log (.wait (.pending fname args hist ret' dst rest term a :: stk') m)
       (some (.extRet r ops)) (.run rest term (a.setDst dst v) stk' m₂) := .extRet hops hOf
   have he₂ : MemExt ta₁ ta₁ m₁ m₂ := MemExt.ofBlocks hb₂
   have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
@@ -1204,7 +1212,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     rcases h with h | h
     · exact .inl (.inr h)
     · exact .inr h
-  · have hl : liveOf (.run rest term (a.setDst dst v) stk' m₂) = stkLive (.pending fname args hist ret dst rest term a :: stk') := by
+  · have hl : liveOf (.run rest term (a.setDst dst v) stk' m₂) = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
       cases dst <;> simp [liveOf, stkLive, frameAct, Cfg.Act.setDst]
     show StackOwn FL ta₁ m₂ _
     rw [hl]; exact stackOwn_blocks hb₂ hown₁
@@ -1230,7 +1238,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
-  obtain ⟨m₂, vs, hoal⟩ : ∃ m₂ vs, Cfg.OfAbiList m₁ (fn.params.map (·.2)) args m₂ vs :=
+  obtain ⟨m₂, vs, hoal⟩ : ∃ m₂ vs, Cfg.OfAbiList m₁ fn.abiParams args m₂ vs :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr ⟨u, fn, hct, h⟩)⟩)
   obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
   by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params vs σ m₃ bs
@@ -1277,7 +1285,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI₁ hfn₁ hct hfind
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
-  obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim hI₁ hargs
+  obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim (ts := fn.abiParams) hI₁ (by rw [Cfg.Func.abiParams_ty]; exact hargs)
   by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn (fun _ => none) m₂ fn.params svs σ m₃ bs
   case neg =>
     refine .inr ⟨_, .inl ?_, plus1 (.callInUB hc hct hops hoal hB)⟩
@@ -1434,9 +1442,9 @@ theorem envStep_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotE
   · exact absurd (.inl hb) hv
   cases hsr₁ with
   | pending ha₁ hs₁ =>
-  rename_i args hist a stk'
-  have hs : Step instrSem gs E log (.wait (.pending fname args hist ret dst rest term a :: stk') m)
-      (some (.envStep ops)) (.wait (.pending fname args (hist ++ [.envStep ops]) ret dst rest term a :: stk') m₁) :=
+  rename_i args hist ret' a stk'
+  have hs : Step instrSem gs E log (.wait (.pending fname args hist ret' dst rest term a :: stk') m)
+      (some (.envStep ops)) (.wait (.pending fname args (hist ++ [.envStep ops]) ret' dst rest term a :: stk') m₁) :=
     .envStep hops
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   exact
