@@ -45,8 +45,8 @@ and totality owes it.
 | 2a | `Compile/Lower.lean`, `lower` | `.rejected` for `Names` (symbols are ASCII identifiers, not `_GLOBAL_OFFSET_TABLE_` or `__vcc_…`, or a block-scope static's `name.N` with `Names.nameOk name` and `name` not `str`; distinct) | documented rejection | the premise `Names p` (`Frontend/Names.lean`; docs/C-SEMANTICS.md, *Implementation limits of totality*) |
 | 3 | `Compile/Lower.lean`, `lower` (`Compile.sourceCheck`) | `.internal "lower"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise `Intake` (which has both; `WellTyped` with `InSlice` implies them, as row 6) |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | emission's totality (`Emit.total'`, from `NamesOk'` of the selected unit and the tag, COMPILER-ARCH.md section 8; `Main.total_intake`) |
-| 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a problem | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts of `NamesOk'` (`emitResidual`) |
-| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a symbol is defined twice (`nodupB` on the emitted definitions' names) | proved unreachable | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a problem | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (`hn`) |
+| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions (`e.defs`), checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
 | 8 | `Compile/Pipeline.lean`, `checkLinearised`, after SSA construction | `.internal "pipeline"` when the middle end's output (`ssa (linearise lc)`) is not `ShapeExtra` (lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`); `Main.compile_total` |
@@ -200,12 +200,15 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
 These are not branches of `compileUnit` (PLAN.md, *Totality*):
 
 * driver I/O and the frontend's own errors (`Driver/`);
-* assembler rejection: the asm library's checker (row 5) rules out most
-  of it, but not all: GNU `as` refuses a `call` to `label + k` whose
-  resolved 32-bit displacement overflows, which passes the checker, and
-  the driver then fails with no object (docs/TRUST.md, the printer and
-  assembler assumption; the totality statement is about the compiler's
-  object, not the driver's);
+* assembler rejection, which the asm library's checker (row 5) does not
+  rule out entirely: GNU `as` refuses a same-section `call` whose
+  resolved 32-bit displacement overflows, which passes the checker
+  (docs/TRUST.md gives `label + k`; the compiler's calls name a bare
+  label, `Frame.relTo`, so its case is a same-section call target more
+  than `2 ^ 31` bytes away; a call to a symbol outside the section
+  leaves a relocation for the linker). The driver then fails with no
+  object; the totality statement is about the compiler's object, not
+  the driver's;
 * unresolved foreign symbols, multiple definitions, duplicate labels,
   layout errors: `Link.link`'s `LinkError`s, a premise on the link
   configuration (`Main.LinkedFrom`);

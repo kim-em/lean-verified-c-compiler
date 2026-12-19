@@ -137,8 +137,14 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   `x86_64-linux`) and the slice's sizes are that target's, `lower`
   lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
   the target enters through the frontend's data layout
-  (`LeanCFrontend.Target`) and the flat layout's stack convention. A
-  second target needs those made parameters too.
+  (`LeanCFrontend.Target`) and the flat layout's stack convention. The
+  checks between the passes are fixed too: `compileWith B` runs the
+  x86-64 selector's `ShapeExtra.check` and `progExtra`'s 16-byte slot
+  alignment before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
+  so a backend could not receive a unit those refuse. What `Backend`
+  supplies today is the selection, the emission and the artifact below
+  `Cfg`; a second target needs the intake's target check, the lowering's
+  target and those checks made parameters too.
 
 ## 2. Intermediate languages (skeleton in this commit)
 
