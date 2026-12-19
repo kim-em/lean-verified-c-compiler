@@ -75,13 +75,13 @@ promise that the process then ended: `Libc.hostedTop`). The
 environment's operations at the call in and at the end, and the
 snapshot of the return, are any it makes. -/
 def Run (out : String) (tr : List Event) : Prop :=
-  ∃ fa ops top evs sn ops', Writes out.toList evs ∧
-    tr = .callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
+  ∃ fa ops lo top evs sn ops', Writes out.toList evs ∧
+    tr = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
 
 /-- **The run up to `main`'s return**: as `Run`, without the `.exit`
 response. -/
 def Returned (out : String) (tr : List Event) : Prop :=
-  ∃ fa ops top evs sn, Writes out.toList evs ∧ tr = .callIn fa [] ops top :: evs ++ [.retOut (some (.mk 32 0)) sn]
+  ∃ fa ops lo top evs sn, Writes out.toList evs ∧ tr = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn]
 
 /-- A prefix of the run. -/
 def RunPrefix (out : String) (tr : List Event) : Prop := ∃ full, Run out full ∧ tr <+: full
