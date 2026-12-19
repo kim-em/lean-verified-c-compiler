@@ -1260,7 +1260,13 @@ frontend, report it to `lean-c-frontend` as an issue.
 14. **C function specifications and Lean-toolchain interop.** Not ordered
     after 13: its slices start as their prerequisites land. Everything here
     is generic C; the downstream repositories (*Components*) supply what
-    is specific to Lean's runtime.
+    is specific to Lean's runtime. Where this milestone cites a landed
+    definition by name (in `VerifiedCCSpec/C/CallSpec.lean`,
+    `VerifiedCCSpec/C/Step.lean`, `VerifiedCC/Target/ImageCheck.lean`,
+    `VerifiedCCSpec/Target/X64/Link.lean` and the intake's
+    `VerifiedCCSpec/Frontend/Slice.lean`), the definition is
+    authoritative: the plan states only what a slice adds or changes,
+    not how the landed code classifies each case.
     - **First exit: the C-level part** (#239's `C.CallInTotal` and
       `C.CImplements`, #241's `VerifiedCCLogic` and `c_exec`; requested
       in #261; `C.CallInTotal`, `C.CImplementsFrom`, `C.CImplements` and
@@ -1793,52 +1799,22 @@ frontend, report it to `lean-c-frontend` as an issue.
       so `CImplementsFrom`'s permission premise is per outcome too: its
       guarantee covers the executions through each outcome the contract
       permits, while `Inv` and `CallAdmits` stay obligations of every
-      outcome (`CImplementsFrom` changes with #237 to match). An event
-      of the wrong shape (a 64-bit value where the target expects an
-      `int`) has no step in an outcome where the target expects that
-      shape, whatever the contract says; the shape is judged per
-      outcome, in the memory before the operations for an `EnvBadOps`
-      list and in each outcome for a successful one, and an outcome with
-      no target at that address accepts any argument list, so the same
-      event can have an `envBad` step through another outcome (a read
-      that reveals the `int`-parameter function at 64 or at 320); the
-      fixture covers that case beside one with a fixed target. Otherwise a
-      `callIn` the contract forbids is the environment's violation
-      (`envBad`) through a successful operation outcome (likewise a
-      forbidden `extRet`, `envStep`, `exit` or `abort`, an `extRet` only
-      when it has the pending call's result shape, `RetShape`, in both
-      the `EnvOps` and the `EnvBadOps` arm, with a malformed-return
-      control beside the malformed-call fixture; independently of the
-      contract, an `envStep`, or an `extRet` that passes `RetShape`
-      (which comes first, with or without a pending call: an
-      `.unread` result has no step even with nothing pending), with
-      successful operations and no pending external call at the head of
-      the stack is `envBad`, and in C so is an `extRet` of the right
-      shape whose result does not decode (`C.OfAbiRet`: a `_Bool` of 2),
-      as `EnvViolation` has them; the rewrite keeps each semantics' own
-      decoder, so `Lc` and `Cfg`, which lower `_Bool` to an unsigned
-      byte, decode that event as an ordinary return, and the fixture
-      expects C's violation beside the two IR returns, with a
-      no-pending `.unread` control beside `.extRet none []`; a forbidden
-      response whose read cannot place what it exposes has no `EnvOps`
-      outcome and, being forbidden, no `envPlaceUB`, so unless its list
-      is `EnvBadOps` it has no step; the fixture covers the permitted
-      and forbidden versions of such a read, from `ep_nested`), as is an operation list with a classified violation
-      (`Mem.EnvBadOps`, freeing the callee's block, say), a call in
-      whose shape fits but whose arguments do not decode (`.unread` for
-      a covered pointer parameter, no `OfAbiList`), one to an
-      address with no eligible target once its operations succeed, and
-      one whose eligible target is outside the ABI relation's domain
-      (not `DefCovered`), whose event is `callInUncovered` (no
-      arguments, so no shape or contract check), the target judged after
-      successful operations or before an `EnvBadOps` list;
-      binding failure after decoding is the units' UB
-      (`callInUB`), which `CallAdmits` rules out; a permitted
-      read that cannot place what it exposes takes the placement
-      fallback (`envPlaceUB`) only when `EnvRespOK` holds in the memory
-      before the operations (target eligibility, coverage, shape and
-      decoding there); and a read that disagrees with memory before any
-      violation has no step. The fixture also covers a malformed event.
+      outcome (`CImplementsFrom` changes with #237 to match). Which
+      responses are the environment's violation (`envBad`), which have
+      no step, and when the placement fallback applies are as main's
+      `EnvViolation`, `Step.envBad`, `Step.envPlaceUB` and `EnvRespOK`
+      define them (`VerifiedCCSpec/C/Step.lean`, authoritative, with
+      `Lc`'s and `Cfg`'s counterparts, each keeping its own decoder);
+      #237 changes only what their contract check sees (the shared view,
+      per outcome, as above). Binding failure after decoding is the
+      units' UB (`callInUB`), which `CallAdmits` rules out. The fixtures
+      cover a malformed event; a malformed call whose target varies by
+      outcome (a read that reveals the `int`-parameter function at 64 or
+      at 320) beside one with a fixed target; a malformed return, and,
+      with nothing pending, `.unread` beside `.extRet none []`; a `_Bool`
+      result of 2 (C's violation beside the two IR returns); and the
+      permitted and forbidden versions of a read that cannot place what
+      it exposes (from `ep_nested`).
       A top-level guard of this kind checks the shared address range,
       not decoded provenance: decoding resolves an address only to an
       exposed object (`Mem.Cand`), and an entry memory meeting `MInv`
@@ -1903,15 +1879,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       per-byte fragment tag (carried by AbiMatch as ghost data, like the
       definedness mask) that `pre` can test, until a provenance- and definedness-preserving copy
       operation exists (a follow-up). The compiled `memcpy` builtin
-      covers only the uses its intake accepts (`Slice.memcpySize?` and
-      the size forms the slice reads: an integer literal, possibly
-      converted or cast to `size_t`, or a `sizeof`, from 0 to 4096, not
-      a constant expression such as `1 + 1`; and the result discarded;
-      since #643 a pointer's representation may be copied through
-      another type, a character buffer included); other copies spelled
-      `memcpy` (a run-time length, a used result) are ordinary external
-      calls, which main already compiles, while an explicit
-      `__builtin_memcpy` outside the slice is refused
+      covers only the uses its intake accepts (`Slice.memcpySize?`,
+      authoritative); other copies spelled `memcpy` are ordinary
+      external calls, which main already compiles
       (`tests/intake/accept-libc/memcpy.c`), but no contract for them
       preserves provenance and definedness, which waits for that
       follow-up.
@@ -2148,20 +2118,18 @@ frontend, report it to `lean-c-frontend` as an issue.
           actual `lld` invocation, or puts `--no-gc-sections` last. The
           exit test checks that an unreferenced compiled section
           survives, and that `-ffunction-sections` and `-fdata-sections`
-          really split sections (per-symbol emission, a section and anchor
-          per emitted function or object, is a prerequisite: the emitter
-          produces only `.text`, `.rodata`, `.data` and `.bss` today,
-          while the image check already places pieces by anchor and
-          extent and classifies sections by their flags), so accepting the flags as
+          really split sections (per-symbol emission is a prerequisite;
+          placement and section classification are as main's
+          `ImageCheck` and `RawSection.kind` define them), so accepting the flags as
           no-ops cannot pass it. A model of partial-unit discards, with
           its refinement proof, is later work.
 
         `lld`'s default layout puts read-only sections (`.rodata`,
-        `.eh_frame`) before `.text`; the link model already lets `.text`
-        and `.rodata` pieces come in any order, interleaved too
-        (`SecKind.rank`, #490), so this needs a further generalisation
-        only for an order the Lake fixture produces that main still
-        refuses.
+        `.eh_frame`) before `.text`; which piece orders the link model
+        accepts is as main's `Link.lean` defines them (`SecKind.rank`,
+        #490, and the segment checks), so this needs a further
+        generalisation only for an order the Lake fixture produces that
+        main still refuses.
 
         Source unit records, like frozen-AST ones, record the effective
         code-generation settings, which replay uses. Records in the
@@ -2241,12 +2209,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         a hidden definition the linker made local in a dynamically linked
         executable (the bundled `lld` makes every one `LOCAL HIDDEN`, GNU
         ld one a PLT32 call refers to in a PIE), at the model's address,
-        when its ELF name is unambiguous: beside a foreign file-scope
-        `static` of the same name the link is refused
-        (`hiddenLocalUnwitnessed`, `tests/visibility/run.sh`'s
-        `picinner.c` and `fstatic.c` case), which a Lake executable
-        pulling an ordinary foreign archive member with a colliding
-        static name would meet; otherwise Lake's eager link with `leanc`'s flags passes
+        under `ImageCheck.lean`'s conditions (authoritative; it refuses an
+        ambiguous local name, `hiddenLocalUnwitnessed`, which a foreign
+        archive member with a colliding `static` would meet), so Lake's eager link with `leanc`'s flags passes
         `--check-image`. Hidden is about dynamic export, not
         same-image reachability: a foreign object linked into the same
         executable or shared object can still call a hidden definition,
@@ -2436,23 +2401,13 @@ frontend, report it to `lean-c-frontend` as an issue.
       So the foreign signature comes from a checked source and enters on
       the source side: the checked prototype completes the declaration
       the unit already has, which gives the call's C and IR call types,
-      and the name stays in `Iface.extNames`. The production checker
-      still derives arity metadata from the units' prototypes until PR
-      C3 removes that requirement: `CUnit.foreignOf`
-      (`ImageCheck.protosOf`) gives `ForeignFn.arity` for each external
-      function that no checked unit defines and that some checked unit
-      both uses and declares with a nonvariadic prototype, the use and
-      the prototype in the same unit, keyed by name for the whole link
-      (a runtime helper referenced only by other runtime objects gets
-      none and needs none), and `arityProblems` compares the metadata
-      supplied. These are two separate requirements: one qualifying
-      unit supplies the link's metadata, so a link can succeed through
-      another unit's prototype, while each call needs its own completed
-      call type for lowering, so the test checks the completion at each
-      call node, not link success (without any qualifying unit, and
-      without the standalone checker's explicit `--foreign=NAME:N`, a
-      foreign function that a checked component mentions and that wins
-      resolution has no arity and `Link.link` reports `noArity`); no new
+      and the name stays in `Iface.extNames`. Until PR C3 the production
+      checker also needs arity metadata, derived as `CUnit.foreignOf`
+      and checked as `arityProblems` and `Link.link`'s `noArity` define
+      (authoritative), so the completed declaration must feed that
+      derivation too. Link metadata and call types are separate: a link
+      can succeed through another unit's prototype, so the test checks
+      the completed call type at each call node, not link success; no new
       full-signature input is needed. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
       contracts belong downstream (*Components*), so the emitted-C
@@ -2504,14 +2459,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         `Driver/CheckImage.c` defines `Driver_CheckImage_checkPath`
         with nine pointer parameters (three on the stack), and the
         regression uses that generated signature. Foreign calls above six
-        arguments also meet the link-time arity gates, two separate
-        sites: `Linked.wfErrors`' `LinkError.arity` for a foreign
-        function whose arity metadata exceeds six (a complete
-        twelve-argument prototype of `lean_apply_11`), and `Link.link`'s
-        `noArity` for a mentioned foreign function that wins resolution
-        with no arity metadata, at any arity; and the legacy
-        `X64.Boundary.arity` premise of the open path. PR C3 removes both
-        gates and #552 the premise (`docs/design/ABI-MATCH.md`), a further prerequisite
+        arguments also meet the link-time arity gates (`Linked.wfErrors`'
+        `LinkError.arity` and `Link.link`'s `noArity`, as `Link.lean`
+        defines them) and the legacy `X64.Boundary.arity` premise of the
+        open path; PR C3 removes the gates and #552 the premise
+        (`docs/design/ABI-MATCH.md`), a further prerequisite
         of the checked bootstrap: the generated `Driver/VisAttr.c` calls
         the runtime's `lean_apply_11` with twelve arguments, exercised
         beside the compiled-to-compiled witness;
@@ -2532,14 +2484,11 @@ frontend, report it to `lean-c-frontend` as an issue.
         aligned value (C17 6.3.2.3p7, 6.7.2.1p15) is a prerequisite of
         the unmodified-header fixtures, small ones included, and so is
         admitting the scalar-pointee conversions `Slice.checkBackCast`
-        refuses whatever the value (a one-byte pointee to an eight-byte
-        one): the retained `lean_alloc_ctor_memory` under the pinned
-        mimalloc profile converts `(size_t *)(((char *)r) + sz1)`, and
+        refuses (authoritative), which the retained
+        `lean_alloc_ctor_memory` under the pinned mimalloc profile and
         EmitC's `UInt16`, `UInt32` and `UInt64` constructor-field
-        getters and setters cast and dereference inline, which also
-        reaches `Slice.checkCondArms` (C17 6.3.2.3p7, and 6.5.6p8,
-        6.5p6–7 for the offset and access); the fixture exercises the
-        unchanged allocation helper;
+        accessors reach; the fixture exercises the unchanged allocation
+        helper;
       - AbiMatch (decision 50:b): more than six arguments, stack
         arguments, and callbacks through environment function pointers
         are its cases; outbound calls through an address the environment
@@ -2668,12 +2617,9 @@ frontend, report it to `lean-c-frontend` as an issue.
         includes the unmodified header for its atomic types
         (`[profile.atomics]`, below). The semantics already makes a return
         from such a function undefined (`Step.extRetNoreturnUB` for an
-        environment one, for a return the contract permits with valid
-        operations and decoding; a return the contract forbids is
-        `envBad` only if it has the result shape, `RetShape`, so for a
-        `void` function `extRet none`, and one carrying a value has no
-        step, as in *Memory-aware contracts*; the slice's fixture keeps
-        that malformed-return control); this slice accepts noreturn declarations and
+        environment one; which returns reach it and which are `envBad`
+        or have no step are as `Step.lean` defines, and the slice's
+        fixture keeps a malformed-return control); this slice accepts noreturn declarations and
         calls through every IR with their proofs, tested against the
         unmodified pinned `lean.h`;
       - the EmitC fixtures' header search profile, pinned, with the
