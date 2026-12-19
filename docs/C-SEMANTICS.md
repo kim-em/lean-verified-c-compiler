@@ -12184,7 +12184,7 @@ justified*):
    source the theorems compare with (the rebuilt pointer has none of
    `x`'s provenance: it is empty, or an exposed left neighbour's one
    past its end), and the guarantee ends at that dereference (a use that needs no provenance,
-   such as `p != 0`, stays defined). A unit's read of such a pointer is an
+   such as `p != 0`, stays defined). A unit's read of such an object pointer is an
    integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
    which takes provenance only from the blocks live and exposed at the
    load, so the foreign pointers in foreign data that the guarantee may
@@ -12200,16 +12200,18 @@ justified*):
    though C17 defines it through the original pointer, 6.5.6p8), so
    that a later use
    needing the original provenance can fail, undefined in the source,
-   where the guarantee ends (a use that the reconstructed pointer
-   still supports stays defined: `q != 0` always, and `q - q` where the
-   reconstruction found a neighbour). A pointer into a
+   where the guarantee ends (a use that the rebuilt pointer supports
+   at the time of the use stays defined: `q != 0` with empty
+   provenance, and `q != 0` or `q - q` with a neighbour's provenance
+   while that neighbour is live). A pointer into a
    foreign object that the linked units declare and one of them uses
    is covered, when the compiler admits the declaration (a complete
    type: `compileObj` refuses a used global of no size, `Lower.global`,
    and the source block then has the declared size, `startSize_of`),
    the loaded symbol's extent covers the access, and the image passes
    the loader's checks (`--check-image` refuses some images, such as
-   the GCC PIE `relro_tab` case of tests/link-image.sh):
+   tests/link-image.sh's GCC PIE whose unit reads the foreign
+   `relro_tab`):
    such an object is one of the linked symbols (`C.unitSyms` keeps a
    declaration only where its unit uses it, `C.usedSyms`, and
    `C.Linked.syms` collects every unit's), with a live, exposed block
@@ -12219,14 +12221,16 @@ justified*):
    using both, `*p + a[0]` in a unit reads 7 in the source the
    theorems compare with, as in the image, while the load of `p` still
    sees its startup integer bytes and `a` its initial bytes (the
-   environment may write both before; a unit's copy or assignment of
-   `p` stores the rebuilt pointer whole, `Mem.Decode.ptrWhole`, which
-   keeps that reconstruction, so a later announcement does not change
-   it) (at an address that is both the start of such an object and the
+   environment may write both before; a typed assignment or
+   initialisation from `p` stores the rebuilt pointer whole,
+   `Mem.Decode.ptrWhole`, which keeps that reconstruction, while a
+   byte copy, `__builtin_memcpy`, keeps the integer bytes, which a
+   later load decodes afresh, after a later announcement too) (at an address that is both the start of such an object and the
    end of an exposed neighbour, or both one past its end and the start
    of an exposed neighbour, as for `p = a + 2` with an exposed `b` just
    after `a`, the conversion gives restriction 3's ambiguity, which
-   keeps both, so `p[-1]` can pick `a`; with no neighbour there,
+   keeps both, so `p[-1]` can pick `a`, and which a precondition
+   asking for exactly one block can reject; with no neighbour there,
    `a + 2` is rebuilt as one past `a`; when no linked unit
    uses `a`, it has no block, and `*p` alone is then undefined, as for
    `x`). Also
@@ -12252,11 +12256,13 @@ justified*):
    unit declares (a GCC unit's global `int count;`, or one only foreign
    code names) is in the loaded image's footprint too, over the symbol's
    modelled extent (`Open.footprint` reserves the extent of every object
-   symbol of `L.symbols`, PR 21's sixth review: the model drops a
-   foreign component's local definitions, so a foreign `static int x`
-   reserves nothing, and the modelled size is the ELF `st_size` except
-   that `__dso_handle`'s 0 becomes 8, `dsoHandleSize`, so another
-   symbol of size 0 reserves no byte), so a foreign function returning
+   symbol of `L.symbols`, PR 21's sixth review: an executable's model
+   drops a foreign component's local definitions, so a foreign `static
+   int x` reserves nothing there, while a shared object's model can
+   keep an eligible one, which then reserves its extent; the modelled
+   size is the ELF `st_size`, except that a `__dso_handle` of size 0
+   becomes 8 where those 8 bytes fit in an allocated, non-TLS section,
+   `dsoHandleSize`, and a symbol of modelled size 0 reserves no byte), so a foreign function returning
    `&count` cannot announce it either where the announcement's span
    meets a reserved range: under the theorems' premise that the
    environment's area covers the footprint (`E.imageArea`, a premise of
@@ -12273,23 +12279,25 @@ justified*):
    the original's provenance is lost, and the result's uses are those
    of the rebuilt pointer: `*get_end()` can read the right neighbour's
    first element, and `get_end()[-1]` fails though C17 defines it
-   through the original pointer (6.5.6p8) (PR 21's seventh review; the
-   checked image runs normally, and the source is undefined at a
-   dereference that no candidate supports). A unit that declares the
+   through the original pointer (6.5.6p8) (PR 21's seventh review; for
+   `&count` the checked image runs normally, and the source is
+   undefined at a dereference that no candidate supports). A unit that declares the
    object (`extern int count;`) makes it one of the environment's
    objects with a block from startup (`Open.Iface.objs`,
    `C.InitBlock.objEnv`), which avoids the restriction. With such
    storage the pointer has none of the storage's provenance in the
    source (empty, or an exposed neighbour's, as in (d)), so a later
    use that needs that provenance can fail, undefined in the source,
-   where the guarantee ends (a dereference; a test against null stays
-   defined), and where the contract requires the announcement,
+   where the guarantee ends (a dereference; a test against null stays defined with empty provenance, or while the neighbour that gave the provenance is live), and where the contract requires the announcement,
    a return without it is a violation (`envBad`) when it has the call's ABI shape (`C.RetShape`)
   and its operations have an outcome (`C.Mem.EnvOps`), and bad operations (`C.Mem.EnvBadOps`) make a
   return of that shape a violation anyway (`C.EnvViolation`); operations with neither outcome are no
   violation: a read that disagrees with memory before any bad operation makes the return
-  impossible, while an allocation that cannot be placed in a contract-allowed response steps
-  to `wrong` (`C.Step.envPlaceUB`, `env_ret_place_ub`). TODO: a read-only
+  impossible, while a read whose exposure or sharing closure cannot be placed, in a response
+  the contract allows and that is otherwise admissible (`C.EnvRespOK`), steps to `wrong`
+  (`C.Step.envPlaceUB`, `env_ret_place_ub`); an allocation that cannot be placed (at
+  address 0, over a live block, or over `E.imageArea`) is a bad operation
+  (`EnvBadOps.allocBad`). TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct
