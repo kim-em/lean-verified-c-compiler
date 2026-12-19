@@ -257,8 +257,10 @@ which is part of the emitted labels and section anchors, is the stem
 and a hash of the source's canonical path (`CUnit.tagOf`), so one source
 copied to two directories compiles to different assembly; the unit note
 also records the source's path, canonical path and working directory
-(the sentinel `/` for an absolute source with no relative operands,
-which is how the driver avoids a directory dependency there) and
+(the sentinel `/` for an absolute source with no relative operands
+and no relative entry in `CPATH` or `C_INCLUDE_PATH`, which is how the
+driver avoids a directory dependency there; a relative environment
+include path records the actual working directory, `recordOf`) and
 the `-I` and `-include` operands (`UnitRecord`), which the checked link's
 replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
 preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
@@ -267,8 +269,10 @@ expansion (`timestampOf`; an included header's own time when the header
 expands it), which the frontend's host records. A frozen package's
 preprocessed AST instead carries the date, time and timestamp the
 pinned manifest supplies (`Pinned.Manifest`, which may give a timestamp
-unrelated to any mtime), and compiling it elsewhere does not recompute
-them.
+unrelated to any mtime) for its file-backed package inputs (the
+bundled frontend headers and an inline primary source get the unknown
+timestamp), and compiling it elsewhere does not recompute the values
+already expanded in the AST.
 
 ## 3. Trusted and proved, per item
 
@@ -369,9 +373,13 @@ metadata that assumption does not cover.
     `%rsp` and makes further calls) has the stack it needs, separate from
     the call-entry headroom the compiled code is proved to give. The
     main theorems quantify over links whose foreign components define
-    `foreignSyms`, the source's uses (`Correctness.lean`), which do not
-    include `__stack_chk_fail`; so P1 must add it, for a protected unit,
-    to the definitions a foreign component owes, with its arity, which
+    `foreignSyms`, the source's uses (`Correctness.lean`), which include
+    `__stack_chk_fail` only when the source itself declares and calls it
+    (a reserved name, C17 7.1.3, left to the implementation); so P1
+    must add it, for a protected unit, to the definitions a foreign
+    component owes when it is absent, and reconcile its arity, ABI and
+    provider requirements with a source import of it when present (a
+    source declaration of another type refused under protection), which
     changes the text of `VerifiedCCSpec/Correctness.lean` (or a
     definition it names) and so waits for Kim (Q1's option (c) needs no
     such change).
@@ -616,7 +624,8 @@ design note before its first PR*.
   `ORunnable`, as in `grow_fault`, to identify the instruction fetched
   after the step);
   the proof for `compileObj`. Tests: a state at the top of the address
-  space outside the domain; a `call` from `%rsp = stackLo` faulting on
+  space outside the domain; a successful in-domain step from
+  `%rsp = top = 2 ^ 47` by a nonnegative `add` (the bound's equality); a `call` from `%rsp = stackLo` faulting on
   its push; a fitting frame ending exactly at `stackLo`. docs/TRUST.md
   (*The finite stack*) and docs/DRIVER.md: the exception's text becomes
   the guarantee, with its domain (the static frames of today's slice).
@@ -714,8 +723,9 @@ and mixed units (section 2).
   the model: the exact-fit boundary (the guard fault at the call).
 - **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
   parsing into the mode, the records and replay (section 6).
-  `-fstack-protector-strong` protects every function with an array or an
-  address-taken object, a superset of GCC's `-strong`;
+  `-fstack-protector-strong` protects every function with an array (or
+  an object containing one at any depth of members) or an address-taken
+  object, a superset of GCC's `-strong` on the frontend's source domain;
   `-fstack-protector-all` protects every function; `-fstack-protector`
   protects the `-strong` set (pending Q3); `-fstack-protector-explicit`
   stays refused; `-fno-stack-protector` turns protection off, the last of
@@ -776,7 +786,18 @@ and mixed units (section 2).
   and the companion's independent CET bits (section 8). The property
   note has exactly the mode's bits, IBT only under `branch`, for a unit
   with code and a unit without alike. The driver reads the assembled
-  object's note back and refuses the object if its bits are not those.
+  object's note back and refuses the object if its bits are not those;
+  that establishes the per-unit invariant on the paths where the driver
+  assembles (`-c`, the same-invocation link). An object assembled
+  separately from `-S` output, or merged by a partial link (which can
+  carry the unit records forward while the linker's merge drops a bit),
+  is not covered by that read-back, so the checked link and standalone
+  `--check-image` check the note themselves: each input object's note
+  against its replayed setting, and the final image's note against the
+  merge of its inputs; what standalone `--check-image` can establish
+  from a final file alone (its note, not the per-unit bits a partial
+  link merged away) is stated as such. Tested on the separately
+  assembled path and on a partial-link merge.
   Driver: `-fcf-protection=branch` accepted, `-fcf-protection=none`
   turning it off, the last winning; `__CET__` predefined as GCC does
   (bit 0 for branch); recorded and replayed (section 6). Tests: the note
@@ -787,7 +808,8 @@ and mixed units (section 2).
   unmarked relocatable control that removes it and an unmarked shared
   library, tested separately, that does not; `ld -z cet-report=warning`
   reporting no missing IBT for our objects (IBT warnings told from SHSTK
-  ones); a source fixture that reads `__CET__`.
+  ones), with the unmarked control's missing-IBT warning asserted under
+  the same invocation; a source fixture that reads `__CET__`.
 - **C2a. TRUSTED: `ShstkOk`.** Needs C1c and the companion's SHSTK shapes
   (section 8), which it needs whichever branch shape it uses (with
   direct block branches, register calls still need acceptance).
@@ -856,14 +878,18 @@ sketched:
   range there, so the instructions are not attributed to the preceding
   location. On the pinned path a line-0 row cannot do this (the
   companion's checker refuses line 0, and `as` 2.41 drops a `.loc` with
-  line 0), so the row is given a reserved, representable placeholder
-  file entry (documented in docs/DRIVER.md), needing no producer
-  change. The rule applies to the final, mapped spelling (D1b3): a map
+  line 0), so the rejected row is replaced by a reserved, representable
+  placeholder file and line (documented in docs/DRIVER.md), needing no
+  producer change, while the file's valid rows keep their own entry
+  (after `#line 2147483647 "a.c"`, the first row, line 2147483647, is
+  valid and kept; the next, 2147483648, is out of range and takes the
+  placeholder). The rule applies to the final, mapped spelling (D1b3): a map
   can make a representable name empty or end it in `/`, and such a
   result takes the placeholder too. The fixture checks the decoded
   address ranges. `Emit.total`
   updated for rows and a nontrivial table. Tests: an unrepresentable
-  presumed name, the largest valid `#line` operand (2147483647), and a
+  presumed name, the largest valid `#line` operand (2147483647) followed
+  by two emitting statements (both decoded ranges asserted), and a
   sequence with no instructions.
 - **D1b3. TRUSTED: `-g` in the driver, records and replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
@@ -881,9 +907,11 @@ sketched:
   `-gdwarf-N` (which also turns debug information on where GCC's does)
   and `-gdwarf`; the versions accepted are those the host `as` writes on
   the printed path, each output checked with `readelf`; the modifiers
-  the driver accepts today as no-ops (`-gz=…`, `-grecord-gcc-switches`)
-  refused at a debug level above 0, where they would have an effect
-  (carried out instead only by a later PR); `-g3` refused
+  the driver accepts today as no-ops (`-gz`, `-gz=none`, `-gz=zlib`,
+  `-grecord-gcc-switches`; other `-gz=` spellings are refused already)
+  refused at a debug level above 0 as a stated policy, `-gz=none`
+  included though it asks for what D1b3 produces (carried out instead
+  only by a later PR); `-g3` refused
   (GCC's macro information, not emitted). Prefix maps have one owner:
   the compiler maps every name it writes and never passes the user's
   list to `as`. Neither assembler route alone gives the compilation
@@ -931,7 +959,11 @@ sketched:
   sets a breakpoint by line and `bt` names file and line through
   compiled frames, with and without `-O`; a `backtrace()` fixture through
   compiled frames; the `unwind` area with `-g`; the level and version
-  combinations; the complete debug sections of one source compiled under
+  combinations; an absolute source compiled under `-g` from directory A
+  with absolute include paths, then linked and checked (separate link
+  and standalone `--check-image`) from directory B, where the
+  preprocessing record's sentinel is `/` but the debug compilation
+  directory is A; the complete debug sections of one source compiled under
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
@@ -969,7 +1001,9 @@ sketched:
   `tests/run.sh`: the same inputs compiled twice, and in parallel, give
   byte-identical assembly, objects, unit records, archives (`ar` in
   deterministic mode) and checked executables; working-directory
-  independence for one absolute source. The translation-time macros
+  independence for one absolute source, with `CPATH` and
+  `C_INCLUDE_PATH` cleared or absolute (a relative entry records the
+  directory, section 2). The translation-time macros
   (C17 6.10.8.1 gives their formats; that `SOURCE_DATE_EPOCH` gives
   their value, in UTC, is GCC's policy, which the frontend follows): a
   unit that prints its `__DATE__` and `__TIME__`, compiled under a fixed
@@ -984,7 +1018,10 @@ sketched:
   an included header that expands the macro, giving the header and the
   primary source different mtimes and a fixed non-UTC zone, with
   `SOURCE_DATE_EPOCH` also set, asserting the header's mtime in local
-  time, and compares; the
+  time, and compares; stale-record controls hold the object fixed and
+  change the epoch, then independently the expanding header's mtime,
+  and expect the existing stale-record verdict where the expansion
+  reaches the emitted bytes; the
   identical-inputs rule in docs/DRIVER.md lists them. Without
   `SOURCE_DATE_EPOCH`, `__DATE__` and `__TIME__` are the wall clock and
   no output that uses them is claimed reproducible. Expected differences
@@ -1065,7 +1102,7 @@ exception).
 | `-g`, `-g1`, `-g2`, `-ggdb`, `-gdwarf`, `-g0` | parsed; C code generation refused when the effective level is above 0 (so `-g0` last, or `-fsyntax-only`, succeeds) | D1b3: levels and versions as independent settings |
 | `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` parsed, as above (it raises the level where GCC's does); other `N` refused | D1b3: the versions the host `as` writes on the printed path |
 | `-g3` | parsed, as above | C code generation refused (no macro information) |
-| `-gz=…`, `-grecord-gcc-switches` | accepted, no effect | D1b3: refused at a debug level above 0 |
+| `-gz`, `-gz=none`, `-gz=zlib`, `-grecord-gcc-switches` | accepted, no effect (other `-gz=` spellings refused) | D1b3: refused at a debug level above 0, as a policy |
 | `-fdebug-prefix-map=` | accepted, maps nothing | D1b3: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation |
@@ -1217,7 +1254,8 @@ scheduled; the repin is that PR's predecessor (section 5,
 - **Q1 (Kim): what reaching the failure call is.** Options (a) and (b)
   change `Correctness.lean`'s `foreignSyms` (or a definition it names)
   so that a foreign component of a protected link must define
-  `__stack_chk_fail`; (c) does not. (a) An external call of
+  `__stack_chk_fail` when the source does not already import it (and
+  reconcile the two when it does, section 3); (c) does not. (a) An external call of
   `__stack_chk_fail`, whose contract says the environment ends the process
   as `abort` does (abnormal termination), after an attempt to write its
   message whose delivered bytes may be none (standard error closed),
@@ -1250,10 +1288,16 @@ scheduled; the repin is that PR's predecessor (section 5,
   class. (a) State the theorem as above and document the informal
   reading "stack-overwriting"; (b) add a UB classification and prove the
   stronger statement. Recommendation: (a).
-- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set, a
-  superset of GCC's (which, at its default `ssp-buffer-size` of 8,
-  protects functions with character arrays of at least 8 bytes or
-  `alloca`, counting only stack allocations), with GCC's `__SSP__=1`;
+- **Q3: plain `-fstack-protector`.** (a) Protect the `-strong` set
+  (every function with an array, or an object containing one at any
+  depth of members, or an address-taken object), a superset of GCC's
+  selection on the frontend's source domain. GCC 11.5's selection, at
+  its default `ssp-buffer-size` of 8, protects functions with character
+  arrays of at least 8 bytes or `alloca`, counting stack allocations,
+  with a recursive rule over aggregate members that also selects, at
+  `-O0`, a volatile automatic `struct { int x; char a[]; }` (a flexible
+  array member, C17 6.7.2.1p18), and honours a `stack_protect`
+  attribute, which the frontend does not have. With GCC's `__SSP__=1`;
   (b) implement GCC's selection; (c) refuse. Recommendation: (a).
 - **Q4 (Kim): the level of the CET guarantee.** (a) The structural
   predicates (`IbtOk`, `ShstkOk`, the latter over covered entries and
@@ -1342,7 +1386,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   fortify off. Recommendation: (a), since a user who asks for
   `_FORTIFY_SOURCE` asks for glibc's checks, with each case listed.
 - **Q13 (Kim): `_FORTIFY_SOURCE=3`.** Once glibc's outer fortification
-  gate is open (`__OPTIMIZE__` above 0; at `-O0` level 3 gives level 0),
+  gate is open (`__OPTIMIZE__` defined; with the default predefined
+  macros, `-O0` gives level 0, while `-O0 -D__OPTIMIZE__=1` opens the
+  gate, as section 2 describes),
   level 3 needs its version check to see GCC 12 or later (or Clang 9);
   on the pinned frontend's route that means advertising GCC 12, which
   changes the header constructs the frontend receives, and its dynamic object sizes need run-time size information
