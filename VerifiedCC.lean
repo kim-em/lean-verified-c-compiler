@@ -152,6 +152,8 @@ import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests
+import VerifiedCC.Proof.Emit.FrameGolden
+import VerifiedCC.Proof.Emit.FrameGoldenTests
 import VerifiedCC.Proof.Emit.CallInTests
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Total
