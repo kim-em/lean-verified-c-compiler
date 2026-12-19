@@ -1429,7 +1429,9 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
   run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
-  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(3, 27)])
+  -- A name spelt inside a `_Generic` is refused anywhere in an integer
+  -- initialiser, `sizeof` operands included (issue #837, a restriction).
+  run_tac expectEq (boolInitCols "int g[2];\nunsigned long n = sizeof _Generic(0, int: g) + sizeof _Generic(0, int: g)[1];\nint q = _Generic(0, int: (_Bool)g);") (some [(2, 43), (3, 33)])
   trivial
 
 /-- PR #53, review 3: block-scope statics without an initialiser (the
@@ -1538,6 +1540,27 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "int x;\nunsigned long a[1] = { (unsigned long)&x };") (some [(2, 40)])
   run_tac expectEq (boolInitCols "unsigned char n = (unsigned char)(void *)256;") (some [(1, 41)])
   run_tac expectEq (boolInitCols "int x;\nlong t = (long)(int *)sizeof x;") (some [(2, 22)])
+  -- Codex round 4 on PR #795 (Astra). The constants of an enumeration
+  -- whose constants have the enumerated type are refused.
+  run_tac expectEq (boolInitCols "enum { LOW = 0, HIGH = 1u << 31 };\nint x = LOW - 1 < 0;") (some [(2, 9)])
+  -- A name spelt inside a generic selection or `__builtin_constant_p`
+  -- anywhere in the unit is refused (issue #837), `sizeof` operands
+  -- included, and a tag too.
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  (void)_Generic(0, int: 0, default: sizeof(enum { N = 2 }));\n  static int x = N;\n  return x;\n}") (some [(4, 18)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  static int x = _Generic(0, int: N, enum { N = 2 }: 3);\n  return x;\n}") (some [(3, 35)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  (void)__builtin_constant_p(sizeof(enum { N = 3 }));\n  static unsigned long x = sizeof(int[N]);\n  return x;\n}") (some [(4, 39)])
+  run_tac expectEq (boolInitCols "struct S { int m; };\nint f(void) {\n  (void)_Generic(0, int: 0, default: sizeof(struct S { int pad; int m; }));\n  static unsigned long x = __builtin_offsetof(struct S, m);\n  return x;\n}") (some [(4, 54)])
+  -- Unary `&&`, a label's address, is refused; binary `&&` is not.
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  static int x = _Generic(0, int: 7, default: !&&L);\n  return x;\n}") (some [(3, 50)])
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static int x = 0 && &&L;\n  return x;\n}") (some [(4, 23)])
+  run_tac expectEq (boolInitCols "enum { A = 1 };\nint x = A && 2;") (some [])
+  -- An automatic object of a function definition is excluded (not only a
+  -- block-scope static, which is in `p.globals` too).
+  run_tac expectEq (boolInitCols "enum { A };\nint f(void) { int A = 0; static int x = 0 && &A; return x + A; }") (some [(2, 47)])
+  -- A statement expression (a brace after `(`).
+  run_tac expectEq (boolInitCols "enum { OFF };\nint f(void) { static int x = OFF && ({ 1; }); return x; }") (some [(2, 38)])
+  -- (A pragma the parser lifts out does not hide a pointer declarator:
+  -- tests/run.sh's `ri-pragma`, through the driver's lexing.)
   -- A `_Bool` object's initialiser still allows no identifier.
   run_tac expectEq (boolInitCols "enum { E = 1 };\n_Bool b = E;") (some [(2, 11)])
   trivial

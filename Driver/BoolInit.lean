@@ -31,11 +31,15 @@ kim-em/lean-c-frontend#68, below).
 
 Until the frontend keeps every such operand, the driver checks the initialiser
 of every object with static or thread storage duration holding integers
-(an integer type or an array of one) against an allowlist of its tokens (`intInitBad`), from
+(an integer type, `_Bool` included, or an array of one: the frontend's
+`.int`; an object of an enumerated type is left to the slice, which
+refuses its type) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
 `;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
-in one pass over the unit's tokens (PR #53, review 3). An object declared
-without an initialiser (zero-initialised, C17 6.7.9p10) passes. The
+in one pass over the unit's tokens (PR #53, review 3), with the pragmas
+the parser lifts out taken out first. A definition with no explicit
+initialiser (zero-initialised, C17 6.7.9p10, a tentative definition
+included, 6.9.2p2) passes, as does a declaration that defines nothing. The
 allowlists:
 
 * an object holding `_Bool`s: only integer and character constants,
@@ -66,13 +70,28 @@ definition in an operand it does not evaluate (`0 && &missing`,
 `_Generic(&missing, ...)`, 6.9p5) and an `offsetof` index past its
 array's bound. With no object or function named and no pointer formed
 (no pointer declarator, string literal but as a whole element, compound
-literal, `nullptr` or `->`), none of these has an operand: an
-enumeration constant's value is an integer constant expression, which
-forms no pointer either. A name an enumeration constant or integer typedef name
-shares with an object, function, parameter, automatic object, block-
-scope typedef name or file-scope typedef name of another type is
-refused everywhere, so no declaration in any scope can make an admitted
-name an object or a pointer type where it is used (`intNames`).
+literal, `nullptr`, `->` or unary `&&`), none of these has an operand.
+An enumeration constant's own definition is not scanned: its value is
+an integer constant expression, but one whose fold erased the same
+operations (`enum { E = _Generic(&missing, default: 7) }`) passes on
+through `E`, undefined in C17 and folded to a value (a fidelity gap,
+issue #807). A name an enumeration constant or integer typedef name
+shares with an object, function, parameter or automatic object of a
+function definition, block-scope typedef name or file-scope typedef
+name of another type is refused everywhere, so no declaration in any
+scope that outlives its own declarator can make an admitted name an
+object or a pointer type where it is used (`intNames`); a prototype's
+parameter names (prototype scope, 6.2.1p4) are not excluded, as they
+end with the prototype, and one inside an initialiser can only be
+inside a type name, which the pointer rules refuse outside the operand
+of `sizeof`, or inside a generic selection, below. Two frontend
+defects narrow it further: the constants of an enumeration whose
+constants have the enumerated type (a value outside `int`, GNU), which
+the pinned frontend types so even when GCC gives `int`, are refused;
+and so is every name spelt inside a `_Generic(...)` or
+`__builtin_constant_p(...)` anywhere in the unit, and an initialiser
+naming one anywhere, `sizeof` operands included (`genNames`, issue
+#837).
 
 lean-c-frontend's fix of kim-em/lean-c-frontend#68 (`ad84c0b`, in the
 pinned `92db4912`) keeps the conversion of a `_Bool` object's own
@@ -219,6 +238,12 @@ def afterStarDecl : TokKind → Bool
   | .punct .rparen | .punct .star | .punct .lbracket | .punct .comma => true
   | _ => false
 
+/-- The previous token ends an operand, so a `&&` after it is binary. -/
+def valueEnd : Option TokKind → Bool
+  | some (.ident _) | some (.int _) | some (.char _) | some (.float _) | some (.str _)
+  | some (.punct .rparen) | some (.punct .rbracket) | some (.punct .inc) | some (.punct .dec) => true
+  | _ => false
+
 /-- The previous token is `struct`, `union` or `enum`: an identifier
 after it is a tag. -/
 def tagKw : Option TokKind → Bool
@@ -234,12 +259,17 @@ only a tag spelt as such a name: a restriction); an identifier that is not a tag
 named; a label, `&&L`, is left to the frontend and the slice,
 `intNames`); a `*` of a pointer declarator (followed by `)`, `*`, `[`, `,`
 or a qualifier or attribute keyword); a string literal anywhere but as
-a whole element (after the start, `{`, `,`, `=` or another string, and
+a whole element, which is a token rule, not the absence of a pointer
+value: a string element is an array, and a harmless exception is below
+(after the start, `{`, `,`, `=` or another string, and
 before `,`, `}`, another string or the end; any `,` counts, so a string
 may also be an operand of a comma operator, as in the unevaluated arm
 of `0 ? 2, "ab", 3 : 4`, where no pointer arithmetic is folded); a brace after `(` or `)`
-(a compound literal or a statement expression); `nullptr`; and `->`.
-So no pointer is formed outside an unevaluated operand. -/
+(a compound literal or a statement expression); `nullptr`; `->`; and
+unary `&&`. So no pointer value is formed outside an unevaluated
+operand, but for the string operand of a comma operator noted above and
+a pointer type named as a generic association's type (`int *: 0`, where
+`*` is followed by `:`), which forms no value. -/
 def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
   let k := t.kind
   let next : ScanSt := { s with sd := 0, m := 0, pk := some k, str := k matches .str _ }
@@ -258,6 +288,11 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
       else if tagKw s.pk || c.ok.contains n then .inr next
       else .inl t.pos
     | .kw .bool | .kw .typeof | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
+    -- Unary `&&`, a label's address (GNU): the fold can drop the label
+    -- reference (Codex round 4 on PR #795). `&&` after no operand of its
+    -- own (at the start, after an operator or a skipped `sizeof`
+    -- operand) is taken as unary, refusing more.
+    | .punct .ampamp => if valueEnd s.pk then .inr next else .inl t.pos
     | .str _ => if strBefore then .inr next else .inl t.pos
     | .punct .lbrace =>
       if s.pk == some (.punct .lparen) || s.pk == some (.punct .rparen) then .inl t.pos else .inr next
@@ -423,21 +458,32 @@ typedef names that may name `_Bool`; `ok`, the enumeration constants of
 enumeration constant or such a typedef name: as an object or function
 (with static storage or linkage: `globals`, `functions` and their shared
 names), a parameter or automatic object of a function definition
-(`locals`, by their names as written), any identifier of a `typedef`
+(`params` and `locals`, by their names as written; a prototype's
+parameters are not, their scope ending with the prototype), any identifier of a `typedef`
 declaration at block scope or of one that may name `_Bool`
-(`typedefScan`: member and parameter names included), or a file-scope typedef name
+(`typedefScan`, from the `typedef` keyword on: member and parameter
+names included, not a specifier written before the keyword), a name
+spelt inside a generic selection or `__builtin_constant_p` (`gen`,
+`genNames`), a constant of an enumeration whose constants have the
+enumerated type, or a file-scope typedef name
 of any other type, so that no declaration in any scope can make an
 admitted name an object or a pointer type where it is used. (A label is
-in a name space of its own and is not excluded: the frontend requires
-it defined, and a label's address as a value is the slice's
-`slice.label-address`.) -/
-def intNames (p : Program) (td : TdSt) : IntNames :=
+in a name space of its own and is not excluded: a label's address,
+unary `&&`, is refused by `ordStep`.) -/
+def intNames (p : Program) (td : TdSt) (gen : Std.HashSet String := {}) : IntNames :=
   let other : Std.HashSet String := Id.run do
     -- A typedef name of another type, or one that may name `_Bool`, at
     -- file scope (Claude stand-in for Codex round 2 on PR #795: an
     -- enumerator of the same name in a block made a pointer typedef's
     -- name admitted at file scope).
-    let mut o := td.block.union td.bool
+    let mut o := (td.block.union td.bool).union gen
+    -- The constants of an enumeration whose constants have the
+    -- enumerated type (a value outside `int`, a GNU extension): the
+    -- pinned frontend types them so even when they fit `int`, where GCC
+    -- gives `int` (Codex round 4 on PR #795: `LOW - 1 < 0`).
+    for e in p.enums do
+      if e.constantsHaveEnumType then
+        for (n, _) in e.enumerators do o := o.insert n
     for (n, t) in p.typedefs do
       if !intNotBool t then o := o.insert n
     for g in p.globals do o := o.insert g.name
@@ -457,6 +503,36 @@ def intNames (p : Program) (td : TdSt) : IntNames :=
       if intNotBool t && !other.contains n then s := s.insert n
     return s
   { bt := td.bool, ok }
+
+/-- Every identifier spelt inside a generic selection (`_Generic(...)`)
+or a `__builtin_constant_p(...)` anywhere in `toks`. The pinned frontend
+types their unselected and unevaluated operands and then rolls back the
+declarations they make, and elaborates a generic selection's
+association types before its selected expression, so a name or tag
+used after or inside one can be bound to the wrong declaration
+(issue #837; Codex round 4 on PR #795). An integer object's initialiser
+naming one, anywhere (the operands of `sizeof` included), is refused
+until the frontend's fix is pinned. One pass. -/
+def genNames (toks : Array Token) : Std.HashSet String := Id.run do
+  let mut out : Std.HashSet String := {}
+  -- `d` the parenthesis depth inside the outermost region (0 outside);
+  -- `arm` set after a trigger, until its `(`.
+  let mut d := 0
+  let mut arm := false
+  for t in toks do
+    match t.kind with
+    | .kw .generic => if d == 0 then arm := true
+    | .ident n =>
+      if d > 0 then out := out.insert n
+      else if n == "__builtin_constant_p" then arm := true
+    | .punct .lparen =>
+      if d > 0 then d := d + 1
+      else if arm then
+        d := 1
+        arm := false
+    | .punct .rparen => if d > 0 then d := d - 1
+    | _ => if d == 0 then arm := false
+  return out
 
 /-- The first token of a structure or union object's initialiser that
 may convert to `_Bool`: a `_Bool` or `typeof` keyword, or a typedef name
@@ -492,7 +568,8 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
       (m.insertIfNew t.pos i, i + 1)).1
   let td := typedefScan toks
   let bt := td.bool
-  let c := intNames p td
+  let gen := genNames toks
+  let c := intNames p td gen
   p.globals.toList.filterMap fun g =>
     if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
@@ -505,12 +582,18 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
           if cHasComp g.type.ty then compInitBad bt it
-          else if qHasBool g.type then boolInitBad it else intInitBad c it
+          else if qHasBool g.type then boolInitBad it else
+          match it.find? (fun t => match t.kind with | .ident n => gen.contains n | _ => false) with
+          | some t => some t.pos
+          | none => intInitBad c it
     else none
 
 /-- `boolInitPtrs` of the tokens of the preprocessed `text` of `file` (as
 the frontend lexes it), elaborated as `p`. -/
 def boolInitPtrsIn (d : Dialect) (file text : String) (p : Program) : List SrcPos :=
-  boolInitPtrs (Syntax.lex d file text).1 p
+  -- With the pragmas the parser lifts out taken out first (as
+  -- `Driver.PlacementAttr` does), so that the adjacency rules see the
+  -- tokens the parser does (Codex round 4 on PR #795: `*_Pragma("x"))`).
+  boolInitPtrs (Syntax.liftPragmas (Syntax.lex d file text).1).1 p
 
 end Driver.BoolInit

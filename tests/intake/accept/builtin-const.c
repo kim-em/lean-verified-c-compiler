@@ -3,7 +3,8 @@
    folds to a constant as GCC does, in an enumeration constant and in a
    case label. (lean-cc's own scan admits only enumeration constants,
    typedef names of integer types other than _Bool or an enumerated type,
-   tags and offsetof members as identifiers in the
+   tags and offsetof members (outside a sizeof or alignof operand, which it skips;
+   a _Generic controlling expression is scanned) as identifiers in the
    static initialiser of an integer object, so a builtin there is refused
    before the slice check.) */
 enum { M = __builtin_bswap32(1u) };
