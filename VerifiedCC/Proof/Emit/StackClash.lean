@@ -12,16 +12,22 @@ import VerifiedCC.Compile.Pipeline
 
 `StackProbed` (`VerifiedCC/Target/StackProbed.lean`) says that
 the only instructions of a code section that may write `%rsp` are a
-`sub rsp, k` with `k ≤ guardMin` followed by a probe of `[rsp]`, an
-`add rsp` of a nonnegative immediate, `call` and `ret`. Emission writes
+`GrowStep` (`sub rsp, k`, `0 ≤ k ≤ guardMin`) immediately followed by a
+`Probe` (`cmp [rsp], imm`), and the `RspSafe` forms: `add rsp` of a
+nonnegative immediate, a direct `call` or one through a register (not
+through memory, not `notrack`), and `ret`, all at the 64-bit sizes and
+without a `lock` prefix. Emission writes
 `%rsp` only in the prologue's `grow` (`growStep`: `sub rsp, k` then
 `cmp byte [rsp], 0`), the epilogue's `shrink` and the `call`s and `ret`s;
 every other instruction it emits writes only the scratch registers, the
 argument registers and the homes the assignment gives, which are the
-callee-saved `allocatable` registers (never `%rsp`). This file proves it
-of every function (`emitFunc_probed`), then of the code section of
-every unit `emit` produces (`emit_stackProbed`) and of every object
-`compileObj` produces (`compileObj_stackProbed`).
+callee-saved `allocatable` registers when the assignment is `place`'s.
+The theorems for `emitFunc` (`emitFunc_probed`) and `emit`
+(`emit_stackProbed`) therefore assume an assignment whose registers are
+never `%rsp` (`RegsOk`): `emit` with a value homed in `%rsp` succeeds and
+emits a `mov rsp, …`. `compileObj` uses `place`, which satisfies it, so
+every code section of every object `compileObj` produces is
+`StackProbed` (`compileObj_stackProbed`), with no premise.
 -/
 
 namespace VerifiedCC.Proof.Emit.StackClash

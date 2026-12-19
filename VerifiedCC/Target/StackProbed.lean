@@ -10,9 +10,10 @@ import VerifiedCCSpec.Target.X64.Open
 
 PLAN.md, *Hardening options*: under `-fstack-clash-protection` "the
 probes provably never skip the guard page the stack premise assumes".
-The stack premise is `Open.Boundary.guard`: the guard below the stack,
-`[guardLo, stackLo)`, is unmapped and at least `Open.guardMin` (4096)
-bytes wide (docs/TRUST.md, *The finite stack*).
+The stack premise has two parts (docs/TRUST.md, *The finite stack*):
+`Open.Boundary.guard` says the guard below the stack, `[guardLo,
+stackLo)`, is at least `Open.guardMin` (4096) bytes wide, and
+`X64.Loaded.guard` says it is unmapped in the loaded image.
 
 `StackProbed ds` is a syntactic criterion over the directives `ds` of a
 code section (docs/design/HARDENING.md, section 3): the only
@@ -22,7 +23,9 @@ instructions in it that may write `%rsp` are
   immediate `k` with `0 ≤ k ≤ guardMin`), immediately followed, as the
   next directive (so with no label or other directive between), by the
   probe `cmp [rsp], imm`, whose only access is a read at `%rsp`;
-* `add rsp, k` with an immediate `k ≥ 0`, which only releases stack;
+* `add rsp, k` with an immediate `k ≥ 0`, which only releases stack
+  while `%rsp + k` stays below the loaded stack's top (`≤ 2^47`), so
+  does not wrap;
 * a direct `call` or a `call` through a register, and `ret`, at the
   64-bit sizes.
 
@@ -31,11 +34,14 @@ sizes" are the address size and, for `sub`, `add`, `call` and `ret`, the
 operation size; the probe may have any operand width (emission's reads a
 byte).
 
-It is not trusted: the guarantee itself is a statement over the target
-semantics (S1b, `StackFrontier`), which this criterion is proved to imply
-there, together with the agreement of the register classifier
-`Instr.regWrites` with Kraken's semantics. Here it is proved of every
-code section emission produces (`Proof/Emit/StackClash.lean`).
+It is not trusted: the guarantee itself will be a statement over the
+target semantics (`StackFrontier`, docs/design/HARDENING.md). S1b1 will
+prove that the register classifier `Instr.regWrites` agrees with
+Kraken's semantics, and S1b2 that this criterion implies the guarantee.
+`Proof/Emit/StackClash.lean` proves it of every code section `emit`
+produces from a placement that keeps values out of `%rsp`
+(`emit_stackProbed`), and so of every code section of every object
+`compileObj` produces (`compileObj_stackProbed`, through `place`).
 
 `Instr.regWrites` lists every constructor of Kraken's `Operation` and
 `AvxOperation`, so that a new Kraken operation must be classified here.
@@ -68,15 +74,15 @@ def Operation.regWrites {w : Width} : Operation w → List Reg64
   | .tzcnt r _ | .lzcnt r _ | .bsf r _ | .bsr r _ | .popcnt r _
   | .rorx r _ _ | .shlx r _ _ | .shrx r _ _ | .sarx r _ _ => [(Reg.reg64 r)]
   | .cbw => [.rax]
-  | .cwd => [.rax, .rdx]
-  | .movs _ => [.rsi, .rdi, .rcx]
-  | .stos _ => [.rdi, .rcx]
+  | .cwd => [.rdx]
+  | .movs rep => if rep then [.rsi, .rdi, .rcx] else [.rsi, .rdi]
+  | .stos rep => if rep then [.rdi, .rcx] else [.rdi]
   | .add d _ | .adc d _ | .sub d _ | .sbb d _ | .and d _ | .or d _ | .xor d _
   | .inc d | .dec d | .neg d | .not d
   | .shl d _ | .shr d _ | .sar d _ | .rol d _ | .ror d _ | .rcl d _ | .rcr d _
   | .shld d _ _ | .shrd d _ _ | .bts d _ | .btr d _ | .btc d _ => RegOrMem.regDst d
   | .cmp _ _ | .test _ _ | .bt _ _ => []
-  | .mul _ | .imul1 _ | .div _ | .idiv _ => [.rax, .rdx]
+  | .mul _ | .imul1 _ | .div _ | .idiv _ => if w = .W8 then [.rax] else [.rax, .rdx]
   | .mulx hi lo _ => [(Reg.reg64 hi), (Reg.reg64 lo)]
   | .imul d s _ => match d with | some d => RegOrMem.regDst d | none => RegOrMem.regDst s
   | .xchg d s | .xadd d s => (Reg.reg64 s) :: RegOrMem.regDst d
@@ -130,21 +136,24 @@ def GrowStep : Instr → Prop
 
 /-- A probe: `cmp [rsp], imm` at the 64-bit address size, of any operand
 width, without a `lock` prefix. Its only memory access is a read at
-`%rsp` itself, it writes no general-purpose register, and it cannot
-fault before that access, so when the step before it left `%rsp` in the
-guard it faults on the guard (S1b). The exact form is required: an
-instruction with a second memory operand, or another kind, could fault
-elsewhere first. -/
+`%rsp` itself, it writes no general-purpose register, and once fetched
+from the placed, runnable image it cannot fault before that access, so
+when the step before it left `%rsp` in the guard it faults on the guard
+(S1b2). This exact form is the one the criterion selects (it is the one
+emission uses); other instructions, such as a load of `[rsp]`, would
+also do, but are not admitted. -/
 def Probe : Instr → Prop
   | .regular .W64 _ (.cmp (.mem a) (.imm _)) false => a = rspTop
   | _ => False
 
 /-- An instruction that writes `%rsp` without growing the stack past an
-access: `add rsp, k` with an immediate `k ≥ 0` at the 64-bit sizes, and
+access: `add rsp, k` with an immediate `k ≥ 0` at the 64-bit sizes (which
+releases stack while `%rsp + k` stays below the loaded stack's top, so
+does not wrap), and
 a direct `call` or a `call` through a register, and `ret`, at the 64-bit
 sizes, none with a `lock` or `notrack` prefix. Such a `call` makes no
 memory access before it pushes its return address at `%rsp - 8`, so that
-push is the access that faults on the guard if it reaches it (S1b); a
+push is the access that faults on the guard if it reaches it (S1b2); a
 `call` through memory could fault on its operand first and is excluded. -/
 def RspSafe : Instr → Prop
   | .regular .W64 .W64 (.add (.reg (.low .rsp .W64)) (.imm (.int64 k))) false => 0 ≤ k.toInt
