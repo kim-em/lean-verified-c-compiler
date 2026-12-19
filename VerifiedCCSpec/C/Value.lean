@@ -670,7 +670,8 @@ inductive Conv (T : Target) (P : Program) (m : Mem) : ConvKind → CType → CTy
   | intToPtr {src dst q v p} : dst = .pointer q → (∀ f, q.ty ≠ .function f) → m.IntToPtr (BitVec.ofInt 64 v) p →
       Conv T P m .intToPointer src dst (.int v) m.bumpAmb (.ptr p)
   /-- Integer to pointer to a function type (C11 6.3.2.3p5,
-  implementation-defined): the function exposed at that address
+  implementation-defined): the function exposed at that address, or,
+  with none there, that address with empty provenance
   (`Mem.IntToFunPtr`). -/
   | intToFunPtr {src dst q f v p} : dst = .pointer q → q.ty = .function f →
       m.IntToFunPtr (BitVec.ofInt 64 v) p → Conv T P m .intToPointer src dst (.int v) m (.ptr p)
@@ -1096,8 +1097,10 @@ a `_Bool` must be 0 or 1 (otherwise the environment broke the ABI); a
 pointer to an object type gets its provenance as by an integer-to-pointer
 conversion: the environment passes addresses, and only exposed objects
 are found (`Mem.IntToPtr`); a pointer to a function type designates the
-function exposed at that address (`Mem.IntToFunPtr`), so a function
-pointer passed to the environment and given back is the same pointer.
+function exposed at that address, or, with none there, is that address
+with empty provenance, the null pointer among them (`Mem.IntToFunPtr`),
+so a function pointer passed to the environment and given back is the
+same pointer.
 A bit-field width type (`IntKind.bits`) is no parameter or result type,
 so none is read from the ABI. A `float` or `double` is read from an SSE
 value of its width, any bit pattern, unchanged, a signalling NaN
@@ -1115,7 +1118,9 @@ inductive OfAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   | f64 {k} {b : BitVec 64} : abiFmt T k = some .f64 → OfAbi T cs es m (.float k) (.sse 64 b) m (.f64 b)
   /-- A structure or union of the unit's table `cs`: as many bytes as its
   size, each an integer byte (a pointer member read later gets its
-  provenance as from an integer, `Mem.Decode.ptrInts`, as `ptr` has it).
+  provenance as from an integer: `Mem.Decode.ptrInts` for a pointer to
+  an object type, as `ptr` has it, and `Mem.Decode.fnInts` for one to a
+  function type, as `funPtr` has it).
   The bytes of a `_Bool` member are not checked: a structure holding a
   `_Bool` member's non-value representation (written through a character
   type) is no trap representation (6.2.6.1p6), and reading the member is

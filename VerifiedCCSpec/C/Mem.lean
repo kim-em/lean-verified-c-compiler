@@ -815,10 +815,13 @@ inductive Decode (m : Mem) : Chunk → List AByte → Mem → Val → Prop
   /-- A function pointer copied whole keeps its provenance. -/
   | fnWhole {bs p} : wholePtr bs = some p → Decode m .fnPtr bs m (.ptr p)
   /-- Other bytes read as a pointer to a function type (integer bytes the
-  environment wrote, say): the function exposed at the address they
-  spell, as for an integer-to-pointer conversion to a function pointer
-  type (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store
-  a callback the units then call. -/
+  environment wrote, say), each of a determinate integer value: the
+  function exposed at the address they spell, or, with none there, that
+  address with empty provenance (the null pointer among them), as for an
+  integer-to-pointer conversion to a function pointer type
+  (`IntToFunPtr`, C11 6.3.2.3p5), so that the environment can store a
+  callback the units then call. With an indeterminate byte, `fnIndet`
+  gives `mixed`. -/
   | fnInts {bs m' ints p} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = some ints →
       IntToFunPtr m' (BitVec.ofNat 64 (natOfBytes ints)) p → Decode m .fnPtr bs m' (.ptr p)
   | fnIndet {bs m'} : wholePtr bs = none → RevealFrags m bs m' → intBytes m' bs = none →

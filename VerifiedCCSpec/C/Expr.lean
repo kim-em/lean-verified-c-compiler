@@ -560,8 +560,9 @@ pointer (`.ptr`, `.fnPtr`) are held only when they are a pointer copied
 whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
 read as a pointer are an integer's (`Mem.Decode.ptrInts`,
 `Mem.Decode.fnInts`), whose conversion depends on the memory when it is
-made (the objects exposed and alive, the placement it reveals, the
-ambiguity identifier it takes), or indeterminate: none, conservatively,
+made (the objects, or for a function pointer the functions, exposed and
+alive, the placement it reveals, and for an object pointer the ambiguity
+identifier it takes; `fnInts` takes none), or indeterminate: none, conservatively,
 so that read is made when the compound steps. -/
 def heldBytes (c : Chunk) (raw : List AByte) : Option (List AByte) :=
   match c with

@@ -353,7 +353,9 @@ Generalisations of the spike, each needed by C:
   never a candidate of an integer-to-pointer conversion to an object
   pointer type; a conversion to a function pointer type, or a function
   pointer from the environment, finds the function exposed at exactly
-  that address (`Mem.IntToFunPtr`).
+  that address, or, with none there, gives that address with empty
+  provenance, the null pointer among them (`Mem.IntToFunPtr`: `one`,
+  `none`).
 * **Owners** (`Owner`). A block belongs to the units, to the environment
   (an external object or function, static storage), or to the environment
   as an object it allocated (`envHeap`), which only the environment may
@@ -694,9 +696,12 @@ pointer, get the provenance of an integer-to-pointer conversion of the
 integer they spell, and the load itself exposes nothing. A pointer to a
 function type is accessed with its own chunk (`Chunk.fnPtr`, `chunkOf`):
 its whole-pointer copies keep provenance as well (`Decode.fnWhole`), and
-other bytes designate the function exposed at the address they spell, as
-an integer-to-pointer conversion to a function pointer type does
-(`Decode.fnInts`, `Mem.IntToFunPtr`), so a callback whose address the
+other bytes, each of a determinate integer value, designate the
+function exposed at the address they spell, or, with none there, that
+address with empty provenance (the null pointer among them), as an
+integer-to-pointer conversion to a function pointer type does
+(`Decode.fnInts`, `Mem.IntToFunPtr`); with an indeterminate byte among
+them the value is `mixed` (`Decode.fnIndet`). So a callback whose address the
 environment wrote into shared memory as integer bytes can be called
 (`env_callback_bytes`; PR 10's fourth review).
 
@@ -2353,7 +2358,9 @@ checked: a structure holding a non-value representation of a member
 (written through a character type) is no trap representation
 (6.2.6.1p6), and reading the member is what is undefined
 (`Mem.Decode`). The bytes are integer bytes, so a pointer member read
-later gets its provenance as from an integer (`Mem.Decode.ptrInts`):
+later gets its provenance as from an integer (`Mem.Decode.ptrInts` for a
+pointer to an object type, `Mem.Decode.fnInts` for one to a function
+type):
 unlike a scalar pointer result (`OfAbi.ptr`), it is tied to no object
 when it crosses, so after its object's lifetime ends it is not
 indeterminate here (6.2.4p2), a known imprecision (more defined than
@@ -2488,7 +2495,9 @@ destination's padding through a character type is defined. Indeterminate member 
   `const` members). <a id="c17-24"></a>*More defined than C17 (6.7.3p6): forbids* assuming that a `const` member keeps its value across a whole store into it through a cast.
 * A pointer member of a structure received from the environment gets
   its provenance when it is read (`Mem.Decode.ptrInts` on the integer
-  bytes, TS 6010's integer-to-pointer rule), not on receipt as a scalar
+  bytes, TS 6010's integer-to-pointer rule; a function pointer member,
+  `Mem.Decode.fnInts`, the function exposed at the address if there is
+  one), not on receipt as a scalar
   pointer does (`OfAbi.ptr`): read after its object has died, it is an
   address with no provenance, or that of an object then at that address,
   where C17 6.2.4p2 makes it indeterminate (and its use undefined). Each
@@ -4101,8 +4110,9 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   (`heldBytes`, `Mem.wholePtr`), which decode to it whatever the memory.
   Other bytes read as a pointer are an integer's (`Mem.Decode.ptrInts`,
   `Mem.Decode.fnInts`), whose conversion depends on the memory when it
-  is made: the objects exposed and alive, the placement it reveals, and
-  the ambiguity identifier it takes (`Mem.ambNext`), none of which the
+  is made: the objects (for a function pointer, the functions) exposed
+  and alive, the placement it reveals, and, for an object pointer, the
+  ambiguity identifier it takes (`Mem.ambNext`; `fnInts` takes none), none of which the
   early read keeps, as it leaves the memory as it is. So such a read, or
   an indeterminate one, is not made early, conservatively, but when the
   compound steps (`compound_read_ptr_ints_refused`).
@@ -8177,7 +8187,8 @@ upper register bits. Values from the environment are read with the
 parameter's type (`OfAbi`); a pointer to an object type gets the
 provenance of an integer-to-pointer conversion (only exposed objects are
 found); a pointer to a function type designates the function exposed at
-exactly that address (`Mem.IntToFunPtr`), so a function pointer passed to
+exactly that address, or, with none there, is that address with empty
+provenance, the null pointer among them (`Mem.IntToFunPtr`), so a function pointer passed to
 the environment and given back is the same pointer and can be called
 (`abi_fun_ptr_roundtrip`); an enumerated one is read as its compatible
 integer type (*Enumerated types at the boundary*); a `_Bool` other than
