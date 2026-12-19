@@ -123,13 +123,17 @@ that address if there is one, else the bare address, such as the null
 pointer), not as a pointer to an object or to `void` (`C.OfAbi.ptr`,
 `Mem.IntToPtr`); see `AbiTy`.
 
-Signatures are compared literally (`Lc.ExtSigOK`, the internal calls'
-checks; for a variadic declaration, its parameters and their marks as a
-prefix of the call's, `Lc.DeclSigOK`), so two signatures that differ only in marks that mean nothing
-(a `false` past the end of `fnParams`, a mark on a type other than
-`ptr`, `fnRet` with no pointer result) are different signatures, and a
-call between them is undefined in the IR. The IR is stricter there than
-C, never laxer. Lowering emits one canonical form (`Lower.sigOf?`): a
+Signatures are compared literally. An internal call and a call of a
+non-variadic declaration need the whole signature equal (the internal
+calls' checks, `Lc.DeclSigOK`). A call of a variadic declaration needs
+the declaration's parameters a prefix of the call's, equal results and
+result marks, and the declaration's `fnParams` equal to the call's taken
+at the declaration's parameter count (`Lc.DeclSigOK`); the marks of the
+trailing arguments are not compared. So where they are compared, two
+signatures that differ only in marks that mean nothing (a `false`
+written out where the other omits it, a mark on a type other than
+`ptr`, `fnRet` with no pointer result) differ, and the call is undefined
+in the IR. The IR is stricter there than C, never laxer. Lowering emits one canonical form (`Lower.sigOf?`): a
 mark for every parameter, `true` exactly at the pointers to functions,
 and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
@@ -138,7 +142,8 @@ admitted program less defined: the intake takes only prototyped function
 types (`Slice.checkFunType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
 call, the simulation for an internal one), so a call C17 accepts as
-compatible passes it, never stepping to `wrong`. A C17-compatible pair
+compatible passes it: the signature check is never why such a call
+steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against
 `int pick(int (*)(void))`, is an intake refusal. -/
 structure Sig where
@@ -152,7 +157,9 @@ structure Sig where
 chunk (`Mem.Load`); `char`, a read through a character type
 (`Mem.LoadV`, which may pick an indeterminate byte), which the IR type
 alone does not tell apart from a `_Bool`'s; `fnPtr`, a read of a pointer
-to a function type, at C's function-pointer chunk (`Chunk.fnPtr`: a
+to a function type, at `fnChunk` of its chunk, which is C's
+function-pointer chunk for the IR type `ptr` and its own chunk for any
+other type (`Chunk.fnPtr`: a
 whole pointer's bytes read as that pointer, `Mem.Decode.fnWhole`; other
 bytes, once their fragments are revealed, that spell an integer
 designate the function exposed at that address if there is one, else
@@ -168,9 +175,11 @@ inductive LoadKind where
 /-- An IR type at the ABI boundary, where a value comes from the
 environment (a parameter of a call in, the result of an external call):
 the type, and whether it is a pointer to a function type (`fn`, a
-property of the type, so a null pointer to a function is marked too:
-read by `Mem.IntToFunPtr`, as C's `OfAbi.funPtr`; otherwise by
-`Mem.IntToPtr`, as `OfAbi.ptr`). The mark means nothing for a type other than `ptr`. -/
+property of the type, so a null pointer to a function is marked too). At
+`ty = ptr` a marked value is read by `Mem.IntToFunPtr`, as C's
+`OfAbi.funPtr`, whatever the address, and an unmarked one by
+`Mem.IntToPtr`, as `OfAbi.ptr`; integers and floating values are read as
+their type says, the mark ignored. The mark means nothing for a type other than `ptr`. -/
 structure AbiTy where
   ty : Sty
   fn : Bool := false

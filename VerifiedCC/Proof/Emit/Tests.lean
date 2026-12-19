@@ -491,7 +491,8 @@ functions too (`Sig.fnParams`, `Sig.fnRet`): `FP pick(FP, ...)` agrees
 with a call that has its marks and trailing arguments, not with one of
 `int *pick(int *, ...)` (C17 6.7.6.3p15), at either the result or the
 named parameter. Only the named parameters' marks are compared, so a
-call that omits a trailing argument's (unmarked) agrees too. -/
+call that omits a trailing argument's (unmarked) agrees too, and so does
+one passing a pointer to a function through `...` (C17 6.5.2.2p7). -/
 theorem variadic_declSigOK_marks :
     let d : VerifiedCC.IR.Lc.FuncDecl :=
       { name := { name := "pick" }, variadic := true,
@@ -503,7 +504,9 @@ theorem variadic_declSigOK_marks :
       ¬ VerifiedCC.IR.Lc.DeclSigOK d
         { params := [.ptr, .cint], ret := some .ptr, fnParams := [false, false], fnRet := true } ∧
       VerifiedCC.IR.Lc.DeclSigOK d
-        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true], fnRet := true } := by
+        { params := [.ptr, .cint], ret := some .ptr, fnParams := [true], fnRet := true } ∧
+      VerifiedCC.IR.Lc.DeclSigOK d
+        { params := [.ptr, .ptr], ret := some .ptr, fnParams := [true, true], fnRet := true } := by
   intro d; unfold VerifiedCC.IR.Lc.DeclSigOK; decide +kernel
 
 /-- The marks compare literally at the declaration's parameters: a

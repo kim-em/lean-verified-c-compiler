@@ -302,8 +302,9 @@ def DeclSigOK (d : FuncDecl) (sig : Sig) : Prop :=
 environment's function `sym` with signature `sig` agrees with every
 declaration of `sym` with external linkage in the units (`decls`, one
 list per unit; `DeclSigOK`: it has the declaration's signature, or, for
-a variadic declaration, its result and its parameters and their marks as
-a prefix). In C an external call is checked against the
+a variadic declaration, its result and result mark, its parameters as a
+prefix, and its parameters' marks equal to the call's at those
+parameters). In C an external call is checked against the
 environment's definition type `t` (`C.ExtCallOK`): every declaration is
 compatible with `t` (C17 6.2.7p2), and so is the call's type (6.5.2.2p9);
 slice 1's function types are prototyped, and compatible prototyped types

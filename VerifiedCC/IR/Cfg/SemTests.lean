@@ -367,10 +367,11 @@ theorem fnPtr_ofAbi (m : Mem) (a : BitVec 64) (p : C.Ptr) (h : m.IntToFunPtr a p
     fun _ _ h => by cases h with | ptr h => exact ⟨_, rfl, h⟩⟩
 
 /-- A marked pointer takes only a 64-bit INTEGER value, as
-`C.OfAbi.funPtr`: not a 32-bit one, an SSE one or an aggregate's bytes. -/
+`C.OfAbi.funPtr`: not a 32-bit one, an SSE one, an aggregate's bytes or
+an argument never read (`unread`, though of the right shape). -/
 theorem fnPtr_ofAbi_shape (m m' : Mem) (v : Val) (a : BitVec 32) (b : BitVec 64) (bs : List (BitVec 8)) :
     ¬ OfAbi m ⟨.ptr, true⟩ (.mk 32 a) m' v ∧ ¬ OfAbi m ⟨.ptr, true⟩ (.sse 64 b) m' v ∧
-      ¬ OfAbi m ⟨.ptr, true⟩ (.agg bs) m' v :=
-  ⟨fun h => (by cases h), fun h => (by cases h), fun h => (by cases h)⟩
+      ¬ OfAbi m ⟨.ptr, true⟩ (.agg bs) m' v ∧ ¬ OfAbi m ⟨.ptr, true⟩ (.unread false 64) m' v :=
+  ⟨fun h => (by cases h), fun h => (by cases h), fun h => (by cases h), fun h => (by cases h)⟩
 
 end VerifiedCC.IR.Cfg.SemTests
