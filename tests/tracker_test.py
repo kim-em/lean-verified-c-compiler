@@ -408,7 +408,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to
-      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      # memcpy (Blowfish; the historical diagnostic, before #778 admitted
+      # fixed-length rows: the printed type names no length, so the same
+      # text now comes from a refused row type, of unknown length, say),
+      # and a flexible array member's decay (heatshrink).
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
               "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
               "included)") == ["aggregates"]
@@ -435,9 +438,9 @@ check("classify_all: names with '$' are not types; a refusal naming its cause st
       and ca_("slice.type", ty_.format("int").replace("'x'", "'v$float'")) == ["aggregates"]
       and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
       and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
-      and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
-              "pointer other than 'void *', to a pointee the intake's alignment check takes as stricter is outside the "
-              "slice") == ["bounds"]
+      and ca_("slice.conv", "a conversion from 'pointer to char' to 'pointer to array of int', from a pointer other "
+              "than 'void *', to a pointee the intake's alignment check takes as stricter, is outside the slice (see "
+              "Slice.checkBackCast; convert through 'void *' where the address is aligned for it)") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
       and raises(lambda: gen.load_unblockers(alone_bad_))

@@ -72,6 +72,8 @@ theorem object_multidim : True := by
   run_tac expectEq (Slice.QualType.object? mat) (some (.int .int, 6))
   run_tac expectEq (Slice.QualType.object? cube) (some (.int .int, 24))
   run_tac expectEq (Slice.QualType.object? row3) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? (arrQ row3 1)) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 1) 2)) (some (.int .int, 2))
   run_tac expectEq (Slice.QualType.object? intQ) (some (.int .int, 1))
   run_tac expectEq (Slice.QualType.object? (arrQ (arrQ (ptrQ intQ) 2) 5)) (some (.ptr (.int .int), 10))
   run_tac expectEq (Slice.QualType.object? smat) none
@@ -88,6 +90,7 @@ not a pointer to an array of unknown length, of length 0, of structures
 or of volatile elements, and an array is still no value's type. -/
 theorem ptr_to_array_types : True := by
   run_tac expectEq (Slice.QualType.slice? (ptrQ row3)) (some (.ptr (.arr (.int .int) 3)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 1))) (some (.ptr (.arr (.int .int) 1)))
   run_tac expectEq (Slice.QualType.slice? (ptrQ mat)) (some (.ptr (.arr (.arr (.int .int) 3) 2)))
   run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { const := true }) 3))) (some (.ptr (.arr (.int .int) 3)))
   run_tac expectEq (Slice.QualType.slice? (ptrQ (.mk (.array intQ .incomplete) {} none))) none

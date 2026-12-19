@@ -1301,7 +1301,8 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 Decision 72: one case admitted here is less defined than C17,
 c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
-length that foreign code pointed at an empty flexible array member asks
+length pointing at an empty flexible array member, its address supplied
+by foreign code (converted by either unit), asks
 the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
 the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
 others are more defined: row bounds are the whole object's (c17-17,

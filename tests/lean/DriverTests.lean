@@ -2153,6 +2153,15 @@ theorem link_check_multidim : True := by
     -- Refused: an incomplete array of rows, declared and used (`C.DeclTypeOK`).
     expectEq (wfLinks? [← linkUnit "md-inc-rows"]) (some (false, false))
     expectEq (wfLinks? ["int m[2][3] = {{1}};", ← linkUnit "md-inc-rows"]) (some (false, false))
+    -- Row pointers in signatures (aggregates PR C): a parameter and a
+    -- result `int (*)[2][3]` declared alike in the other unit link; with
+    -- the inner lengths swapped, `int (*)[3][2]`, of the same size, the
+    -- types are incompatible (C17 6.2.7p2, 6.7.6.2p6, 6.7.6.3p15).
+    let rowDef := "int (*f(int (*p)[2][3]))[2][3] { return p + 1; }"
+    expectEq (wfLinks? [rowDef, "int (*f(int (*p)[2][3]))[2][3]; int a[2][2][3]; int g(void) { return f(a)[0][1][2]; }"])
+      (some (true, true))
+    expectEq (wfLinks? [rowDef, "int (*f(int (*p)[3][2]))[3][2]; int a[2][3][2]; int g(void) { return f(a)[0][1][1]; }"])
+      (some (false, false))
   trivial
 
 /-- A unit with `t` structures (an `int` member each) and `k` defined

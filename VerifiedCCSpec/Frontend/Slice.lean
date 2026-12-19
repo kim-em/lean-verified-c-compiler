@@ -435,8 +435,8 @@ array's qualifiers on its element type). The result is the scalar
 element type and the number of scalar elements, in all dimensions (`1`
 for a scalar; `(int, 6)` for `int [2][3]`, whose layout is that of
 `int [6]`: C17 6.2.5p20, the elements of each dimension contiguous).
-The type an array decays to is `QualType.elem?`'s of its element
-(`checkConv`). -/
+An array decays to a pointer to the type `QualType.elem?` gives of its
+element (`checkConv`: `int [2][3]` to `.ptr (.arr (.int .int) 3)`). -/
 def QualType.object? : QualType → Option (Ty × Nat)
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.object? e).map (fun (t, m) => (t, n * m)) else none

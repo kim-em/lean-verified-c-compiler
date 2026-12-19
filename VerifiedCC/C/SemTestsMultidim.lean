@@ -293,7 +293,10 @@ empty member behaves as one element, and only an access to it, or a
 pointer past it, is undefined), but `decayExtent` asks the row's 4 bytes,
 which the block does not have there, so the source is undefined: less
 defined than C17 (docs/C-SEMANTICS.md, c17-153, the fix tracked in its
-issue). When the fix lands, this test is to be inverted. -/
+issue). A redex-only test: it starts from the decay with the pointer
+already in hand, after the foreign handoff (the result's decoding,
+`OfAbi.ptr`, is the ABI's for any pointer, and is not what c17-153 is
+about). When the fix lands, this test is to be inverted. -/
 theorem flex_row_decay_stuck (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op flexRowDecay ptrTy [.loc (.blk 0 8) []]) flexObj r' m' := by
   intro h
@@ -320,6 +323,24 @@ theorem decay_commits_nothing {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {p 
   | arrayDecay => exact ⟨rfl, rfl⟩
   | defer hs => cases hs
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
+/-- Two live object blocks, `a` (block 0, 8 bytes) and `b` (block 1, a
+24-byte `int [2][3]`), and the pointer `.amb 0 1 5` both one past `a` and
+the start of `b`, with no recorded choice (as `OfAbi.ptr` gives a foreign
+`int (*row(void))[3]`'s result `&b` where `a` ends at `b`). -/
+def twoObj : Mem :=
+  { blocks := fun b => if b = 0 then some (blk0 8 8 (.object true) .unit none false)
+      else if b = 1 then some (blk0 24 16 (.object true) .unit none false) else none,
+    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- **The decay of a row through an unresolved ambiguous pointer steps,
+and keeps the ambiguity (c17-108)**: the row `*p` is the upper candidate's
+(`Mem.Resolve.amb`: 12 bytes of `b` at its start, aligned for `int`), the
+result is the same ambiguous pointer, and the memory is unchanged, no
+choice recorded (C17 6.3.2.1p3). -/
+theorem amb_row_decay :
+    Red ctxA (decayR (.amb 0 1 5)) twoObj (.val (.ptr (.amb 0 1 5)) []) twoObj :=
+  .arrayDecay rfl (.amb rfl rfl rfl (by decide) (aligned_of _ 1 _ 0 4 rfl (by decide) (by decide)))
 
 /-- **`&a[2]` is defined, one past the last row** (C17 6.5.3.2p3: `&*E`
 evaluates neither operator, and `a + 2` is the one-past pointer of
