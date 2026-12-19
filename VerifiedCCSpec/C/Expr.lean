@@ -1656,7 +1656,8 @@ format has no rule). -/
   more than one element whose value has side effects, `++i` or
   `next()`, becomes a temporary's assignment and reads of it, for which
   `litStart` and `litStartAgg` have no rule when a retained store assigns
-  the temporary, `RangeTemp`; a range of one element, `[0 ... 0] = ++i`,
+  the temporary, `RangeTemp`: the first retained store assigns it and
+  any remaining ones read it, none when an override leaves one; a range of one element, `[0 ... 0] = ++i`,
   gets no temporary. The frontend's side-effect classifier is
   conservative: a statement expression, `({ 7; })`, gets a temporary
   too.) GCC's documentation promises only that, when the range's value is

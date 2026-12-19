@@ -568,9 +568,10 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
 (`ImageCheck.protosOf`), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
-C3 `--foreign=get:1` against the units' `int get(void);`, which a unit
-calls (a prototype no unit uses contributes nothing), is still
-refused. -/
+C3, in a check given the C units' prototypes (`--c-unit`; a mixed
+`--check-image` with a registry `--unit` passes none), `--foreign=get:1`
+against the units' `int get(void);`, which a unit calls (a prototype no
+unit uses contributes nothing), is still refused. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 

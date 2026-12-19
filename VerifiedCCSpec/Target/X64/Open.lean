@@ -127,13 +127,14 @@ environment may (`Scribble`):
   GCC unit's `count`, which its `next()`
   increments: an unlisted change, PR 21's sixth review). `Private` is
   a condition on target ranges only; that no C object of the source
-  semantics occupies such a byte is a separate correspondence, which
-  `Main.ImageMem` and the loader checks do not establish in every case:
-  for an object every declaration of which lacks a size, the source's
-  block has a size the environment chooses, which can cover bytes past
-  the symbol's recorded extent that are private here. `compileObj`
-  refuses units that use such an object (`Main.pin_consistent`), and
-  with that restriction the C semantics never sees a private byte. The ranges reserved against the environment's allocations
+  semantics occupies such a byte is a separate correspondence, a fact of
+  the related source and target states the proofs use, not of this
+  predicate. For the startup blocks, `Main.ImageMem` and the loader
+  checks do not establish it in every case: for an object every
+  declaration of which lacks a size, the source's block has a size the
+  environment chooses, which can cover bytes past the symbol's recorded
+  extent that are private here; `compileObj` refuses units that use
+  such an object (`Main.pin_consistent`). The ranges reserved against the environment's allocations
   (`footprint`) are wider: the extent of every object symbol the linked
   symbol table keeps (none for a symbol of size 0).
 
@@ -903,17 +904,14 @@ operation (`C.Mem.EnvBadOps.allocBad`, the source contract's `imageArea`
 check), and the guarantee ends at that return (`envBad`). A response
 without an announcement can itself violate a contract that requires the
 announcement, and is then `envBad` at the return
-(`ForeignStaticTests.unannounced_envBad`). One the contract permits
-rebuilds the returned pointer from the
-candidates (`C.OfAbi.ptr`; `C.Mem.Cand`: live exposed object blocks
-whose range, one past the end included, contains the address), and can
-recover a different block: the one-past pointer of an exposed block
-ending at the global's address, say. When there is no candidate (no
-block for the global under any name, such as a declared and used alias,
-none still live from an earlier permitted announcement, and none ending
-there, nor any other whose range, one past the end included, takes in
-the address, `Mem.Cand` in full), it loses the original's provenance, and the guarantee ends where a later use
-needs it (PR 21's seventh review;
+(`ForeignStaticTests.unannounced_envBad`), and a return can be
+`envBad` for other reasons (its operations' verdict, `EnvBadOps`, or a
+held range it breaches, `RetBreach`). A return that takes `C.Step.extRet`
+decodes the returned pointer in the memory after its operations, by the
+candidate rule (`C.OfAbi.ptr`, `C.Mem.Cand`), which can give a block
+other than the global's; when it finds none, the pointer loses the
+original's provenance, and the guarantee ends where a later use needs
+it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
   (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨

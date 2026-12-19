@@ -4839,8 +4839,10 @@ statements are stated the same way, over thread-tagged events:
   `seq_cst` store or a flag clear; another admitted inline
   read-modify-write instruction by its lowering, its retry obligation
   kept separately) (the checked atomic exception,
-  below; the per-thread proof obligation still ties each erased access
-  to the source step's atomic operation); every other machine event
+  below; the per-thread proof obligation still ties each erased
+  committing access to the source step's atomic operation, while the
+  separately stated retry obligation, 7.1, covers samples and failed
+  attempts with no source step); every other machine event
   matches as in `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
