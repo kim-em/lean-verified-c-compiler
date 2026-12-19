@@ -49,35 +49,35 @@ variable (log : List Event)
 /-- **A call in whose target is already there before the operations
 still enters its callee**, under `MInv` and when no block at the address
 has owner `.envHeap` (`callInTarget_envOps`). -/
-theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs}
+theorem callIn_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁ stk (.callIn f args ops top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = false) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f args ops top))
-      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃) :=
+    Step L E log (.wait stk m) (some (.callIn f args ops lo top))
+      (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
   .callIn hc (callInTarget_envOps hops hw hown ht) hcov hops hv hvol hb
 
 /-- **The same for `Step.callInVol`.** -/
-theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs}
+theorem callInVol_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁ stk (.callIn f args ops top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = true) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f args ops top))
-      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃) :=
+    Step L E log (.wait stk m) (some (.callIn f args ops lo top))
+      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
   .callInVol hc (callInTarget_envOps hops hw hown ht) hcov hops hv hvol hb
 
 /-- **The same for `Step.callInUB`**: the step to `.wrong` is kept. -/
-theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops top u d body m₁ m₂ vs}
+theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs}
     (hw : MInv m) (hown : ∀ b blk, m.blocks b = some blk → blk.addr = some f → blk.owner ≠ .envHeap)
-    (hc : ContractOK L E log m₁ stk (.callIn f args ops top)) (ht : CallInTarget L m f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong :=
+    Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong :=
   .callInUB hc (callInTarget_envOps hops hw hown ht) hcov hops hv hno
 
 /-! ### Only after the operations -/
@@ -88,14 +88,14 @@ callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
 (`after_ops_premises`); the binding premise involves neither, and is met
 as in `SemTestsAtomics.callInVol_atomic_param`. -/
-theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs}
+theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
-    (hc : ContractOK L E log m₁ stk (.callIn f args ops top)) (ht : CallInTarget L m₁ f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hvol : hasVolParam body = true) (hb : BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f args ops top))
-      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃) :=
+    Step L E log (.wait stk m) (some (.callIn f args ops lo top))
+      (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃) :=
   .callInVol hc ht hcov hops hv hvol hb
 
 /-- **`Step.callInUB` with a target only after the operations**: such a
@@ -104,13 +104,13 @@ premises on the target and the operations hold together
 (`after_ops_premises`); the failure to bind, `hno`, involves neither and
 is a premise here, as in `Step.callInUB`. No test yet gives a concrete
 one; #350 tracks it. -/
-theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops top u d body m₁ m₂ vs}
+theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
-    (hc : ContractOK L E log m₁ stk (.callIn f args ops top)) (ht : CallInTarget L m₁ f u d body)
+    (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hops : m.EnvOps E.imageArea ops m₁)
     (hv : OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
     (hno : ¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) :
-    Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong :=
+    Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong :=
   .callInUB hc ht hcov hops hv hno
 
 /-! ### The program: `static void f(void) {}` -/
@@ -189,9 +189,9 @@ the buffer's first byte, enters `f`** (`Step.callIn`, issue #487): the
 target is judged after the read. Judged before it, there is none
 (`no_target_m₀`). -/
 theorem callIn_after_reads :
-    Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [.read 128 64] 0))
+    Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [.read 128 64] 0 0))
       (.stmt fBody.body (.endBlock [] .stop) (Act.start 0 fDecl fBody)
-        (recordEv [] (.callIn 64 [] [.read 128 64] 0)) m₂) :=
+        (recordEv [] (.callIn 64 [] [.read 128 64] 0 0)) m₂) :=
   .callIn trivial target_m₂ rfl (.read read_shares .nil) .nil rfl .nil
 
 /-! ### Whichever closure the environment's read takes -/
@@ -299,7 +299,7 @@ theorem read_target {m' : Mem} (h : Mem.ReadOK m₀ 128 64 m') :
 leaves, `f` is the target and its arguments, none, are read. Judged
 before the read, there is no target, and the call in would be one. -/
 theorem callIn_after_reads_ok :
-    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [] [.read 128 64] 0) := by
+    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [] [.read 128 64] 0 0) := by
   rintro (⟨-, hb⟩ | ⟨m', hops, -, hc | hno | ⟨u, d, body, ht, hno⟩⟩)
   · cases hb with
     | readBad h => exact h 1 bufBlk 128 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
@@ -316,9 +316,9 @@ theorem callIn_after_reads_ok :
 no step takes it**: the shape rule is judged after the read, where the
 target is `f`, of no parameters. -/
 theorem callIn_after_reads_arity (x : BitVec 32) :
-    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64] 0) ∧
-      ∀ s, ¬ Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [.mk 32 x] [.read 128 64] 0)) s := by
-  have hnv : ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64] 0) := by
+    ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64] 0 0) ∧
+      ∀ s, ¬ Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [.mk 32 x] [.read 128 64] 0 0)) s := by
+  have hnv : ¬ EnvViolation LF EnvSpec.any log [] m₀ (.callIn 64 [.mk 32 x] [.read 128 64] 0 0) := by
     rintro (⟨-, hb⟩ | ⟨m', hops, hsh, -⟩)
     · cases hb with
       | readBad h => exact h 1 bufBlk 128 ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩
@@ -346,7 +346,7 @@ theorem callIn_after_reads_arity (x : BitVec 32) :
 /-- **Without the read, the call in is the environment's violation**: no
 function may be called at 64 (`no_target_m₀`). -/
 theorem callIn_no_read_envWrong :
-    Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [] 0)) .envWrong :=
+    Step LF EnvSpec.any log (.wait [] m₀) (some (.callIn 64 [] [] 0 0)) .envWrong :=
   .envBad (.inr ⟨m₀, .nil, .inl no_target_m₀, .inr (.inl no_target_m₀)⟩)
 
 /-! ### The uncovered variant -/
@@ -404,7 +404,7 @@ the address, and `f`'s block has owner `.unit`, so the free is
 For the premises under which a target survives permitted operations, see
 `callInTarget_envOps`. -/
 theorem free_callee_envWrong (s : State) :
-    Step LF EnvSpec.any log (.wait [] m₂) (some (.callIn 64 [] [.free 64] 0)) s ↔ s = .envWrong := by
+    Step LF EnvSpec.any log (.wait [] m₂) (some (.callIn 64 [] [.free 64] 0 0)) s ↔ s = .envWrong := by
   have hnf : ∀ b blk, m₂.blocks b = some blk → blk.owner ≠ .envHeap := by
     intro b blk hb
     by_cases h0 : b = 0

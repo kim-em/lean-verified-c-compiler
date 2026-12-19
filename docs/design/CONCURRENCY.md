@@ -1005,7 +1005,7 @@ environment, during the call, start a new thread whose first action, for a compi
   fresh: the environment chooses it, as it chooses addresses, and it
   appears in the trace;
 - on the new thread, the environment then calls in at the start
-  routine's address. This is the existing `Event.callIn fa args ops top`,
+  routine's address. This is the existing `Event.callIn fa args ops lo top`,
   now tagged with thread `t`. `CallInTarget` is unchanged: the start
   routine is a function whose address has escaped (it was passed to
   `thrd_create`, or handed to a foreign component). **Every callback is invoked through its API's

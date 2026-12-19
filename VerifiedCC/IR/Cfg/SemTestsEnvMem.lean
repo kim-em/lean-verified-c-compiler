@@ -86,15 +86,15 @@ theorem shape_g {m : C.Mem} (h : m.blocks 0 = some gBlk) (x : Nat) : CallInShape
   .inr ⟨0, fnG, target_g h, rfl⟩
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem cfg_toplevel_obj_ok : ContractOK objE log memG [] (.callIn 64 [a64 0x3000] [] 0) :=
+theorem cfg_toplevel_obj_ok : ContractOK objE log memG [] (.callIn 64 [a64 0x3000] [] 0 0) :=
   toplevel_obj_ok log
 
 /-- **A call in with a pointer to nothing is the environment's
 violation**, and nothing else. -/
 theorem cfg_toplevel_dangling_envBad :
-    Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) .envWrong ∧
-      ∀ s', Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) s' → s' = .envWrong := by
-  have hc : ¬ ContractOK objE log memG [] (.callIn 64 [a64 0x5000] [] 0) := toplevel_dangling_refused log
+    Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) .envWrong ∧
+      ∀ s', Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) s' → s' = .envWrong := by
+  have hc : ¬ ContractOK objE log memG [] (.callIn 64 [a64 0x5000] [] 0 0) := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
   | callIn h _ hops => cases hops; exact absurd h hc
@@ -104,7 +104,7 @@ theorem cfg_toplevel_dangling_envBad :
 /-- **A call in whose operations free the object first is the
 environment's violation**: the check sees the memory after them. -/
 theorem cfg_toplevel_freed_envBad :
-    Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
+    Step R [unitG] objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
 /-! ### The projected, erased history (#699, #751) -/
@@ -112,7 +112,7 @@ theorem cfg_toplevel_freed_envBad :
 /-- **`Cfg`'s top-level check sees the history as C's does**: projected
 (the past private byte masked, the shared one kept) and with the layout
 witnesses erased (`C.SemTestsEnvMem.projE`). -/
-theorem cfg_toplevel_projected : ContractOK projE logPQ memPQ [] (.callIn 64 [] [] 7) := by
+theorem cfg_toplevel_projected : ContractOK projE logPQ memPQ [] (.callIn 64 [] [] 2 7) := by
   simp [ContractOK, projE, logPQ, memPQ, C.Mem.histView, C.histViewOf, Event.eraseLog, C.Snapshot.restrict]
   exact ⟨_, _, ⟨rfl, rfl⟩, by simp [C.Snapshot.restrict, snapPQ]⟩
 

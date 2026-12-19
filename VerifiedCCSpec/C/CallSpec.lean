@@ -339,7 +339,8 @@ def EnvPlaceStep (E : EnvSpec) (c₀ : State × List Event) (l : Option Event) :
     m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁
 
 /-- **Total correctness of one call in**, at `fa` with `args` and `ops`
-and the stack top `top` (the entry's layout witness, `Event.callIn`),
+and the layout witness `lo` and `top` (the stack's low end and the
+call's stack top, `Event.callIn`),
 from the waiting configuration `(.wait stk m, log)`, for the
 specification `spec` (module documentation). The trace `t` in each field
 is the invocation's: the events after the entry `callIn`. It is meant
@@ -348,7 +349,7 @@ internal frame on top, the callee could return into it (`retInternal`)
 with no `retOut`, and that frame's later `retOut` would be taken for the
 invocation's. -/
 structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List Frame) (m : Mem) (log : List Event)
-    (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (top : Nat) : Prop where
+    (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat) : Prop where
   /-- No step of an execution of the call reaches undefined behaviour,
   the entry (`callInUB`) included, with no progress premise: also not
   one that stops inside a callback that never returns, or while the
@@ -356,28 +357,28 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
   call's: its trace after the entry, `t'`, is inside the call. -/
   safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →
-    (∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
+    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
   /-- No execution of the call reaches a stuck state. -/
-  noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c → InCall t →
+  noStuck : ∀ t c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c → InCall t →
     ¬ (openLTS L E).Stuck c
   /-- A return of the call meets `post`, with the shared view
   (`Mem.sharedView`) of the entry's waiting memory and of the memory of
   the waiting state the return reaches. -/
-  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t ++ [.retOut r sn]) c →
+  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
     spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ r m'.sharedView
-      (invView m'.retMasks log (.callIn fa args ops top) (t ++ [.retOut r sn]))
+      (invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))
   /-- A process end during the call meets `ends`: the step `l` from `c₀`
   to it is the last, so the trace's projection takes the masks of `c₀`'s
   memory (a terminated state has none). -/
-  halt : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c₀ → (openLTS L E).step c₀ l c →
+  halt : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .halted →
-    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops top) (t ++ l.toList))
+    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- A trap during the call meets `trap`, as `halt` with the masks of the
   state before it. -/
-  trap : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t) c₀ → (openLTS L E).step c₀ l c →
+  trap : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .trapped →
-    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops top) (t ++ l.toList))
+    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
@@ -392,7 +393,7 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   rules it out. A callback that
   never returns because the units compute for ever is the units'
   divergence, which this rules out. -/
-  total : ∀ c₁, Star (openLTS L E) (.wait stk m, log) [.callIn fa args ops top] c₁ → ∀ x : InfExec (openLTS L E) c₁,
+  total : ∀ c₁, Star (openLTS L E) (.wait stk m, log) [.callIn fa args ops lo top] c₁ → ∀ x : InfExec (openLTS L E) c₁,
     (∀ k, InCall (x.traceUpTo k)) → ¬ x.Progress (·.1.depth) (·.1.IsWait)
 
 /-- An event that passes control to the environment with a callback
@@ -423,15 +424,15 @@ operations satisfies `Inv`; that premise is assumed there, not proved
 here, and a callback that fails any of them is not covered. Like `CallInTotal`, it is meant for a
 `CallerStack` stack. -/
 structure KeepsInv (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (stk : List Frame) (m : Mem) (log : List Event)
-    (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (top : Nat) : Prop where
-  yield : ∀ t ev c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t ++ [ev]) c → InCall t →
+    (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat) : Prop where
+  yield : ∀ t ev c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [ev]) c → InCall t →
     Yields ev → c.1 = .wait stk' m' → Inv m'
-  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t ++ [.retOut r sn]) c →
+  ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' → Inv m'
 
 /-- **The units implement `spec` for `sym` in `E`, relative to the
-invariant `Inv`**: every call in to `sym`, whatever its stack top (the
-layout witness `top` of its `callIn`, which no contract sees and the
+invariant `Inv`**: every call in to `sym`, whatever its layout witness
+(`lo` and `top` of its `callIn`, which no contract sees and the
 `CallEntry` does not carry; `CallEntry.log` is the trace before the
 entry projected, `Mem.histView`, with its witnesses erased,
 `Event.eraseLog`, and so is the invocation's trace that `post`, `ends`
@@ -468,11 +469,11 @@ stuck; a conflict only in the callee's freed locals does not block it; every `MI
 It holds of every state reachable from startup in a program whose units
 meet `UnitsAt` (`SInvAt.star`), not of arbitrary memories. -/
 def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) (spec : CallSpec) : Prop :=
-  ∀ stk m log fa args ops top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
+  ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
-    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops top)) →
+    (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
     spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
-    CallInTotal L E spec stk m log fa args ops top ∧ KeepsInv L E Inv stk m log fa args ops top
+    CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 
 /-- **The baseline invariant**: every block the environment can reach
 (`Mem.Reachable` with no roots: an exposed block, or one a pointer in a

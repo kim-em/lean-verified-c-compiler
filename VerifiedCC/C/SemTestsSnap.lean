@@ -671,7 +671,7 @@ theorem closed_callback_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v 
     CStep L E (.run (.ret v k a (.pending f args hist rt e c k' a' :: stk) m) log) (some (.retOut r sn))
       (.run s' (log ++ [.retOut r sn])) := by
   obtain ⟨m', rfl, -⟩ := callback_snapshot_in_hist L E log h
-  exact .step h (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
+  exact .step h (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
     (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h) (fun _ _ _ _ h' => by cases h')
 
 /-- **The closed semantics forwards every callback's return**, with its
@@ -683,7 +683,7 @@ theorem closed_callback_retOut_any (L : Linked) (E : EnvSpec) (log : List Event)
     CStep L E (.run (.ret v k a (fr :: stk) m) log) (some (.retOut r sn)) (.run s' (log ++ [.retOut r sn])) := by
   cases h with
   | retOut hn hT hE hsn =>
-    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ h => by cases h)
+    exact .step (.retOut hn hT hE hsn) (fun h' => by cases h') (fun _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ _ _ _ _ _ _ _ h => by cases h)
       (fun _ _ _ _ h' => by cases fr <;> simp [recordEv] at h')
 
@@ -714,12 +714,12 @@ def snapPriv : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then so
 /-- A memory whose one recorded return shared only 96. -/
 def mMask : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
 
-def logPriv : List Event := [.callIn 64 [] [] 0, .retOut none snapPriv]
+def logPriv : List Event := [.callIn 64 [] [] 0 0, .retOut none snapPriv]
 
 /-- **Each return's snapshot is restricted to its mask**: the call in is
 kept, the return's snapshot keeps 96 and drops 32. -/
 theorem histView_restricts :
-    mMask.histView logPriv = [.callIn 64 [] [] 0, .retOut none (fun a => if a = 96 then some 0 else none)] := by
+    mMask.histView logPriv = [.callIn 64 [] [] 0 0, .retOut none (fun a => if a = 96 then some 0 else none)] := by
   simp only [Mem.histView, mMask, logPriv, histViewOf]
   congr 3
   funext a
@@ -733,17 +733,17 @@ def peekE (a : Nat) (byte : BitVec 8) : EnvSpec :=
 /-- **A past private byte is unseen**: the contract that waits for the
 5 at 32 refuses the call in, though the trace's snapshot holds it. -/
 theorem private_past_byte_unseen (L : Linked) :
-    ¬ ContractOK L (peekE 32 5) logPriv mMask [] (.callIn 64 [] [] 0) := by
+    ¬ ContractOK L (peekE 32 5) logPriv mMask [] (.callIn 64 [] [] 0 0) := by
   simp [ContractOK, peekE, histView_restricts]
 
 /-- ... and a shared one is seen: the contract that waits for the 0 at
 96 allows it. -/
-theorem shared_past_byte_seen (L : Linked) : ContractOK L (peekE 96 0) logPriv mMask [] (.callIn 64 [] [] 0) := by
+theorem shared_past_byte_seen (L : Linked) : ContractOK L (peekE 96 0) logPriv mMask [] (.callIn 64 [] [] 0 0) := by
   simp only [ContractOK, peekE, histView_restricts]
   exact ⟨none, fun a => if a = 96 then some 0 else none, by simp, rfl⟩
 
 /-- A return with no recorded mask is seen with no bytes. -/
-theorem histView_no_mask : Mem.empty.histView logPriv = [.callIn 64 [] [] 0, .retOut none (fun _ => none)] := by
+theorem histView_no_mask : Mem.empty.histView logPriv = [.callIn 64 [] [] 0 0, .retOut none (fun _ => none)] := by
   simp [Mem.histView, Mem.empty, logPriv, histViewOf]
 
 /-- **No startup memory has a mask** (`InitMem.retMasks`). -/

@@ -641,7 +641,7 @@ def ObjAt (V : SharedView) (a n : Nat) : Prop :=
 /-- The top-level caller calls in only with a pointer to aligned storage
 for an `int` in a live shared object. -/
 def objE : EnvSpec :=
-  { topLevel := fun _ V ev => ∀ fa args ops top, ev = .callIn fa args ops top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
+  { topLevel := fun _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
 theorem callIn_g {m : Mem} (h : m.blocks 0 = some gBlk) : CallInTarget LG m 64 0 gDecl gBody :=
   ⟨0, _, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -660,15 +660,15 @@ theorem memG_obj {a n : Nat} (h : ObjAt memG.sharedView a n) : 0x3000 ≤ a ∧ 
     omega
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem toplevel_obj_ok : ContractOK LG objE log memG [] (.callIn 64 [a64 0x3000] [] 0) := by
-  intro fa args ops top h
+theorem toplevel_obj_ok : ContractOK LG objE log memG [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro fa args ops lo top h
   cases h
   exact ⟨0x3000#64, rfl, ⟨0x3000, 4, .object true .envHeap⟩, ⟨1, rfl⟩, ⟨true, .envHeap, rfl⟩, by decide, by decide, by decide⟩
 
 /-- **A call in with a pointer to nothing is refused** ... -/
-theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG [] (.callIn 64 [a64 0x5000] [] 0) := by
+theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG [] (.callIn 64 [a64 0x5000] [] 0 0) := by
   intro h
-  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ rfl
+  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ _ rfl
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   have := memG_obj hobj
@@ -678,8 +678,8 @@ theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG [] (.callIn 6
 is the only one on that event: `g` is not entered, so its body cannot be
 blamed. -/
 theorem toplevel_dangling_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) .envWrong ∧
-      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) s' → s' = .envWrong := by
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) .envWrong ∧
+      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) s' → s' = .envWrong := by
   have hc := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -711,9 +711,9 @@ theorem toplevel_free_ops : memG.EnvOps objE.imageArea [.free 0x3000] memGf := .
 /-- After them, no object is in the view, so a call in with the pointer
 that was the object's is refused. -/
 theorem toplevel_freed_refused :
-    ¬ ContractOK LG objE log memGf [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0) := by
+    ¬ ContractOK LG objE log memGf [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0) := by
   intro h
-  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ rfl
+  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ _ rfl
   rw [memGf_shBlock hb] at hk
   cases hk
 
@@ -722,7 +722,7 @@ in whose operations free the object first passes a pointer to nothing,
 so it is the environment's violation, though the object was there
 before the operations (`toplevel_obj_ok`). -/
 theorem toplevel_freed_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
 
 /-! ### The projected history (#699) and the erased witnesses (#751, #789)
@@ -739,18 +739,18 @@ def snapPQ : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then some
 /-- A memory whose one recorded return shared only 96. -/
 def memPQ : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
 
-/-- A call in with the stack top 9, then its return. -/
-def logPQ : List Event := [.callIn 80 [] [] 9, .retOut none snapPQ]
+/-- A call in with the low end 3 and the stack top 9, then its return. -/
+def logPQ : List Event := [.callIn 80 [] [] 3 9, .retOut none snapPQ]
 
 /-- A top-level caller that calls in at 64 only with the witnesses erased,
 the past private byte masked and the past shared byte kept. -/
 def projE : EnvSpec :=
-  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 ∧ Event.callIn 80 [] [] 0 ∈ log ∧
+  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
       (∀ r s, Event.retOut r s ∈ log → s 32 = none) ∧ ∃ r s, Event.retOut r s ∈ log ∧ s 96 = some 0 }
 
 /-- **The contract sees the projected, erased history**: the call in with
-the stack top 7 is allowed. -/
-theorem toplevel_projected (L : Linked) : ContractOK L projE logPQ memPQ [] (.callIn 64 [] [] 7) := by
+the low end 2 and the stack top 7 is allowed. -/
+theorem toplevel_projected (L : Linked) : ContractOK L projE logPQ memPQ [] (.callIn 64 [] [] 2 7) := by
   simp [ContractOK, projE, logPQ, memPQ, Mem.histView, histViewOf, Event.eraseLog, Snapshot.restrict]
   exact ⟨_, _, ⟨rfl, rfl⟩, by simp [Snapshot.restrict, snapPQ]⟩
 

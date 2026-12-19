@@ -574,7 +574,7 @@ theorem memM_placed : memM.AllPlaced := by
 
 /-- A trace whose past return's snapshot holds 0 at the shared address 96
 and 5 at the private address 32. -/
-def logPriv : List Event := [.callIn 64 [] [] 0, .retOut none fun a => if a = 96 then some 0 else if a = 32 then some 5 else none]
+def logPriv : List Event := [.callIn 64 [] [] 0 0, .retOut none fun a => if a = 96 then some 0 else if a = 32 then some 5 else none]
 
 /-- A block whose precondition asks for a past return that showed 5 at 32. -/
 def peekSpec : EnvSpec := { asm := fun _ => { pre := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s 32 = some 5 } }
@@ -772,10 +772,10 @@ into the units is a violation, even with no operations (the function
 called may access any shared memory), and it is no step but that one:
 no callback starts. -/
 theorem asm_nomem_callIn_bad (log : List Event) (k : Cont) (a : Act) (f : Nat) (hs : CallInShape L mem f []) :
-    Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0)) .envWrong ∧
-    ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0)) s' →
+    Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0 0)) .envWrong ∧
+    ∀ s', Step L EnvSpec.any log (.wait [.asm addInfo [] [] [] [] k a] mem) (some (.callIn f [] [] 0 0)) s' →
       s' = .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addInfo [] [] [] [] k a] (.callIn f [] [] 0) := fun h =>
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addInfo [] [] [] [] k a] (.callIn f [] [] 0 0) := fun h =>
     absurd h.2.1 (by simp [asmMemory, addInfo, mkInfo])
   refine ⟨.envBad (.inr ⟨mem, .nil, hs, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -792,10 +792,10 @@ and does not start; the block makes the write in an `asmStep` first.
 The shape rule is judged after the write (issue #487). -/
 theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
     (hs : ∀ m₁, mem.EnvOps EnvSpec.any.imageArea [.write 48 1] m₁ → CallInShape L m₁ f []) :
-    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0) ∧
-    Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1] 0))
+    ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) ∧
+    Step L EnvSpec.any log (.wait [.asm addMemInfo [] [] [] [] k a] mem) (some (.callIn f [] [.write 48 1] 0 0))
       .envWrong := by
-  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0) :=
+  have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
   exact ⟨hc, .envBad (.inr ⟨_, .write sharedG rfl .nil, hs _ (.write sharedG rfl .nil), .inl hc⟩)⟩
 
@@ -815,7 +815,7 @@ theorem asm_exit_abort_io_only (log : List Event) (k : Cont) (a : Act) :
 /-- **With `"memory"`, a callback with input and output only is
 allowed**. -/
 theorem asm_memory_callIn_ok (log : List Event) (k : Cont) (a : Act) (f : Nat) :
-    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65] 0) :=
+    ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.output 1 65] 0 0) :=
   ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], by simp [EnvOp.isIO]⟩
 
 /-- **A basic `asm` may access shared memory** (GCC manual, *Basic Asm*):
@@ -833,7 +833,7 @@ theorem asm_basic_empty_no_memory (log : List Event) (k : Cont) (a : Act) (f : N
     Mem.AsmBadOps (fun _ => False) (asmMemory { template := "", basic := true, volatile := true }) [] mem
       [.write 48 1] ∧
     ¬ ContractOK L EnvSpec.any log mem [.asm { template := "", basic := true, volatile := true } [] [] [] [] k a]
-      (.callIn f [] [] 0) :=
+      (.callIn f [] [] 0 0) :=
   ⟨(show asmMemory { template := "", basic := true, volatile := true } = false by simp [asmMemory]) ▸
       asm_nomem_write_shared_bad,
     fun h => absurd h.2.1 (by simp [asmMemory, asmRespOK])⟩
@@ -1558,9 +1558,9 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
 
 /-- **A callback from a block runs above it**: its event goes to the
 block's history, and the block stays pending under the callee. -/
-theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk m f args ops top s'}
-    (h : Step L E log (.wait (.asm addMemInfo ins [] rs ds k a :: stk) m) (some (.callIn f args ops top)) s') :
-    (∃ body k' a' m', s' = .stmt body k' a' (.asm addMemInfo ins [.callIn f args ops top] rs ds k a :: stk) m') ∨
+theorem asm_callback_frames {E : EnvSpec} {log : List Event} {ins rs ds k a stk m f args ops lo top s'}
+    (h : Step L E log (.wait (.asm addMemInfo ins [] rs ds k a :: stk) m) (some (.callIn f args ops lo top)) s') :
+    (∃ body k' a' m', s' = .stmt body k' a' (.asm addMemInfo ins [.callIn f args ops lo top] rs ds k a :: stk) m') ∨
       s' = .wrong ∨ s' = .envWrong := by
   cases h with
   | envPlaceUB => exact .inr (.inl rfl)
@@ -1586,9 +1586,9 @@ calls the function at 64 starts unit 0's `f` (`Step.callIn`) above the
 block, which records the call in its history. -/
 theorem asm_callback_linked (log : List Event) (ins : List (Option AbiVal)) (rs : List AsmRegion)
     (ds : List (Ptr × QualType)) (k : Cont) (a : Act) :
-    Step SemTestsR4.LS .any log (.wait [.asm addMemInfo ins [] rs ds k a] SemTestsR4.mS) (some (.callIn 64 [] [] 0))
+    Step SemTestsR4.LS .any log (.wait [.asm addMemInfo ins [] rs ds k a] SemTestsR4.mS) (some (.callIn 64 [] [] 0 0))
       (.stmt SemTestsR1.mainRet0.body (.endBlock [] .stop) (Act.start 0 SemTestsR4.sF SemTestsR1.mainRet0)
-        [.asm addMemInfo ins [.callIn 64 [] [] 0] rs ds k a] SemTestsR4.mS) :=
+        [.asm addMemInfo ins [.callIn 64 [] [] 0 0] rs ds k a] SemTestsR4.mS) :=
   .callIn ⟨trivial, by simp [asmMemory, addMemInfo, mkInfo], nofun⟩ ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     (by decide) .nil .nil rfl .nil
 
