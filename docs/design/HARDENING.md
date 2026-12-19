@@ -273,9 +273,11 @@ objects and records; `tests/driver/frozen-ast.sh` compiles a frozen
 package twice and in a second checkout, compares the ASTs, records and
 objects, and checks one checkout's record against the other's object
 (frozen units already have a logical identity, independent of
-checkout paths: their tag and classification are of logical names and
-the manifest's digest, so a manifest differing only in its `date`
-gives a different tag, as the fixture checks). Not covered: objects of
+checkout paths: the tag is of the namespace, the logical path and the
+manifest's digest, so a manifest differing only in its `date` gives a
+different tag, as the fixture checks; the system-header
+classification, `systemFiles`, is of the search roles, the recorded
+identities and the file digests, and does not change with the date). Not covered: objects of
 ordinary (non-frozen) sources across roots, archives, checked
 executables, and compiles under the translation-time macros. The unit tag,
 which is part of the emitted labels and section anchors, is the stem
@@ -586,15 +588,23 @@ metadata that assumption does not cover.
     each such wrapper or checker: the wide wrappers below, which divide
     by `sizeof(wchar_t)` on the checked arm; `__poll_chk` and
     `__ppoll_chk`, which receive the byte sentinel from `bits/poll2.h`
-    and divide it by eight in the library, so an `nfds_t` above that
-    bound aborts where the unchecked functions would fail with `EINVAL`
-    (POSIX XSH `poll()` for a count above `{OPEN_MAX}`, and Linux's
-    `RLIMIT_NOFILE` limit for both), a specified error outcome replaced
-    by an abort, so these too are on Q12's list if the wrappers are
-    admitted, or their count is restricted in the admitted extension
-    domain; and `fgetws` and `fgetws_unlocked`, whose wrappers
-    divide it but whose `int` count cannot exceed the result on this
-    target, so no exception arises, C17 7.29.3.2p2), and a requested
+    and divide it by eight in the library, comparing the full 64-bit
+    `nfds_t`, so a count above that bound aborts where the unchecked
+    call would not: POSIX XSH `poll()` specifies `EINVAL` for a count
+    above `{OPEN_MAX}`, while the observed Linux x86-64 syscalls use the
+    count's low 32 bits (with a valid `pollfd`, a zero timeout and a
+    count of `1 << 61`, both unchecked calls return 0 and both checked
+    calls abort; with the low 32 bits `0xffffffff`, the unchecked calls
+    give `EINVAL`), so these are on Q12's list under their extension
+    contracts if the wrappers are admitted, or their count is restricted
+    in the admitted extension domain; and `fgetws`, `fgetws_unlocked`,
+    `fgets` and `fgets_unlocked`, whose checked entry points the divided
+    sentinel's capacity comparison never fails for an `int` count, but
+    whose checked route changes a defined result (with a nonempty
+    stream and `n == 1`, `fgetws` returns the destination and stores a
+    null, while `__fgetws_chk` returns `NULL` and leaves it unchanged,
+    C17 7.29.3.2p2–3 and 7.21.7.2p2–3), so F2a and Q12 account for
+    changed returns and writes as well as aborts), and a requested
     bound above the derived one aborts: at level 2 `swprintf` and `vswprintf`
     (C17 7.29.2.3, 7.29.2.7), and `mbsrtowcs`, `mbstowcs` and POSIX's
     `mbsnrtowcs`, whose checked arm the pinned frontend's
@@ -1027,13 +1037,16 @@ and mixed units (section 2).
   Q4, Q10). `IbtOk` (section 3) and `emit_ibtOk` over the model. On the
   recommended Q10 option, emission puts `endbr64` at every function
   entry and at every label a `lea` of our code names for a tracked
-  transfer (every block label, since every jump between blocks is
-  indirect, and every trampoline; with the protector, every failure
+  transfer (every block label a `lea` names, which with every jump
+  between blocks indirect is every reachable block's, and every
+  trampoline; C1a pads every emitted block label, an unreferenced one
+  such as `orphan:` in `int f(int x) { return x; orphan: return x + 1; }`
+  included, which `IbtOk` does not require; with the protector, every failure
   block, once P2b2 has added them). `Emit.correct` over the extra
   no-operation instructions; the larger code needs the code-size bound
   of P2b2, which whichever of C1a and P2b2 lands first adds. Tests: a
-  mutant without one block label's `endbr64` refused by `IbtOk`'s named
-  test; data labels and foreign references outside the predicate. The
+  mutant without the `endbr64` of a block label that a `lea` names (an
+  actual tracked destination) refused by `IbtOk`'s named test; data labels and foreign references outside the predicate. The
   combined fixture (a unit with both the protector and IBT, whose
   failure blocks are padded) lands with whichever of C1a and P2b2 lands
   second.
@@ -1279,10 +1292,14 @@ sketched:
   regenerated assembly only, and the DWARF version is an assembler
   option outside the assembly (`-S -gdwarf-4` output assembled with
   `--gdwarf-3` gets DWARF 3 line tables from GNU `as` 2.41, its note
-  still saying 4), so D1b3 also reads back the version of each C
-  unit's `.debug_line` and `.debug_info` at the checked link and at
-  `--check-image` and refuses one that differs from the recorded
-  version. The checked link reads the versions in its relocatable C
+  still saying 4), so D1b3 also reads back each C unit's debug
+  sections at the checked link and at `--check-image`: their presence
+  against the effective level and whether the unit emits code (a
+  `-S -gdwarf-5 -g0` unit's output reassembled with `as --gdwarf-5`
+  gets version-5 `.debug_line` and `.debug_info` with no line directive
+  in it, which a version comparison alone would pass), and, where the
+  sections are expected, their version against the recorded one,
+  refusing a mismatch of either. The checked link reads the versions in its relocatable C
   inputs, so a link that strips debug sections (`-Wl,--strip-debug`,
   which the driver allows on checked links and under which GNU ld 2.41
   removes `.debug_line` and `.debug_info`) is still checked there and
@@ -1631,13 +1648,15 @@ scheduled; the repin is that PR's predecessor (section 5,
   default disposition, and the diagnostic write delivers no caught
   signal (with standard error a pipe whose reader has closed, the
   installed glibc's write raises `SIGPIPE`: if it is delivered, it runs
-  a handler if one is installed, and with the default disposition ends
-  the process by `SIGPIPE`; if `SIGPIPE` is blocked, it stays pending,
+  a handler if one is installed, with the default disposition ends the
+  process by `SIGPIPE`, and if ignored (`SIG_IGN`, C17 7.14.1.1p2)
+  leaves the write failing with `EPIPE` and the process ending by
+  `SIGABRT`; if `SIGPIPE` is blocked, it stays pending,
   the write fails with `EPIPE`, and the process ends by `SIGABRT`, as
   observed with the installed glibc; POSIX `write` and the signal mask
-  give both). Either signal is abnormal termination, so a harness checks
-  for one of the two by the signal mask in force, not by disposition
-  alone. C17 7.14.1.1p2–3 (a caught signal invokes its
+  give these). Either signal is abnormal termination, so a harness that
+  asserts the exact signal fixes both `SIGPIPE`'s disposition and the
+  mask. C17 7.14.1.1p2–3 (a caught signal invokes its
   handler, and what follows if the handler returns) and 7.22.4.1p2 (for
   the `SIGABRT` handler that does not return): a caught signal runs
   a handler, which may call into compiled code before returning, or not
@@ -1715,8 +1734,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   capacity comparisons do not fire (except in the wrappers that convert
   the sentinel into an element bound, F2a's inventory giving the
   complete list, `poll`, `ppoll` and `fgetws` included;
-  those that matter for defined calls are `swprintf`, `vswprintf`,
-  `mbsrtowcs`, `mbstowcs` and `mbsnrtowcs`; the level-2 format checks still
+  those that change an otherwise-defined outcome are `swprintf`,
+  `vswprintf`, `mbsrtowcs`, `mbstowcs`, `mbsnrtowcs`, `poll` and `ppoll`
+  (under their extension contracts), and the changed returns of the
+  `fgets` and `fgetws` routes; the level-2 format checks still
   apply; under GCC an unknown size routes `fread`'s wrapper to the
   unchecked function, losing its arithmetic guard, but under the
   pinned frontend's `__builtin_constant_p` elaboration the wrapper
@@ -1762,8 +1783,11 @@ scheduled; the repin is that PR's predecessor (section 5,
   `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
   `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, XSH `mbsnrtowcs`, under its POSIX contract)
   with a request above the bound their checked arm derives the same
-  way, `poll` and `ppoll` with a count whose specified outcome is
-  `EINVAL`, and `%n`
+  way, `poll` and `ppoll` with a count above the checker's bound (POSIX
+  specifies `EINVAL` above `{OPEN_MAX}`; the observed Linux syscalls use
+  the low 32 bits of the count), the checked `fgets` and `fgetws`
+  routes, whose changed return and writes at `n == 1` replace a defined
+  result rather than abort, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
   that list. (a) Admit them as decision-72 exceptions, each with its row
   in docs/C-SEMANTICS.md and the exact abort condition in its contract; (b) keep fortification
