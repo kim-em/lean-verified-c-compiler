@@ -26,6 +26,7 @@ Run with python3 -I. Usage:
 import argparse
 import datetime
 import errno
+import hashlib
 import importlib.util
 import json
 import os
@@ -616,6 +617,14 @@ def parse_diagnostics(text, lean=False, lines=None):
     return diags, other
 
 
+def file_sha256(path):
+    """The SHA-256 of the file at `path`, or None if it is no file."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
 def display_path(path, roots):
     """PATH as shown on the page: relative to the first of ROOTS
     ([(prefix, label)]) that contains it; system headers as they are;
@@ -1057,8 +1066,10 @@ class Program:
         return cmd + ["-c", "-x", "c", src, "-o", obj]
 
 
-def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
-    """Compile (and link) PROG with CC at LEVEL in BDIR."""
+def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), around=lambda: None):
+    """Compile (and link) PROG with CC at LEVEL in BDIR, calling AROUND
+    immediately before and after each compiler invocation (each compile
+    attempt and the link)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
     for k, src in enumerate(prog.srcs):
@@ -1088,7 +1099,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
             return join_refusals(ls, src), opt
 
         for _ in range(max(1, reps)):
+            around()
             rc, sec, _, err = run_timed(cmd, bdir)
+            around()
             best = sec if best is None else min(best, sec)
             if lean and failure_in(split(err)[0]):
                 failed = True
@@ -1150,7 +1163,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=()):
     exe = None
     if ok and prog.link:
         exe = os.path.join(bdir, prog.name)
+        around()
         rc, sec, _, err = run_timed([cc, *cc_flags, level, STD] + objs + ["-o", exe] + prog.libs, bdir)
+        around()
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
         written = rc == 0 and os.path.isfile(exe)
@@ -1499,6 +1514,11 @@ def _collect(argv):
                          licence=rec.get("licence"),
                          units=[display_path(s, prog.roots) for s in prog.srcs],
                          results={}, diagnostics=[], other_errors=[])
+            # What the build was made from, beyond the names: the defines and
+            # each source's SHA-256 (the page attaches a sample theorem only to
+            # a build of the source and defines its program module records).
+            entry["defs"] = [redact_arg(d, prog.roots) for d in prog.defs]  # no host path published
+            entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
@@ -1535,8 +1555,17 @@ def _collect(argv):
                     bdir = os.path.join(tmp, prog.name, cname, lv.lstrip("-"))
                     os.makedirs(bdir)
                     keep = cname == "lean-cc" and lv == DIAG_LEVEL
+                    def around(prog=prog, entry=entry):
+                        # Each compiler invocation is bracketed by digests:
+                        # a source that differs, before or after any of
+                        # them, from its first digest has none recorded (an
+                        # edit made and reverted inside a single compiler
+                        # run is not seen).
+                        entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
+                                                for s, h in zip(prog.srcs, entry["unit_sha256"])]
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
-                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()))
+                                                   lean=cname == "lean-cc", cc_flags=c.get("flags", ()),
+                                                   around=around)
                     if keep:
                         entry["diagnostics"] = dedupe(diags)
                         entry["diagnostics_total"] = sum(x["repeats"] for x in entry["diagnostics"])
