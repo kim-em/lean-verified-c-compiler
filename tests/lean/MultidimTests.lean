@@ -12,14 +12,13 @@ import LeanCFrontend.Frontend
 (arrays of arrays of the slice's scalar types, to any depth, flattened to
 their scalar elements), the pointee types `Slice.QualType.elem?` admits
 (`Slice.Ty.arr`), the decay of an array of arrays to a pointer to its row
-(`Slice.checkConv`), the alignment `Slice.checkBackCast` compares
-(`Slice.Ty.align`), and what stays outside (arrays of arrays of
+(`Slice.checkConv`), conversions to pointers to arrays, and what stays outside (arrays of arrays of
 structures, pointers to arrays of unknown length or of structures,
 automatic initialisers of an array of arrays, `Slice.rowsOnPath`). The
-four type-level theorems (`object_multidim`, `ptr_to_array_types`,
-`decay_row`, `backcast_array_align`) are the named tests of mutations of
-`scripts/mutation_check.py` (docs/design/MUTATIONS.md); the two
-program-level ones (`multidim_programs`, `multidim_outside`) are
+three type-level theorems (`object_multidim`, `ptr_to_array_types`,
+`decay_row`) are the named tests of mutations of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md); the rest
+(`backcast_array`, `multidim_programs`, `multidim_outside`) are
 regressions. This module imports no proof, so that a
 mutant the proofs would also reject is still killed by its named test. -/
 
@@ -118,17 +117,17 @@ theorem decay_row : True := by
   run_tac expectEq (decayOk intQ (ptrQ intQ)) false
   trivial
 
-/-- **The alignment of a pointer to an array** (`Slice.Ty.align`, as
-`Slice.checkBackCast` compares it): an array's is its element's, so
+/-- **Conversions to pointers to arrays**: `Slice.checkBackCast` refuses
+none (since #843 it has no size check for any pointee), so
 `(unsigned char (*)[4][4])p` from an `unsigned char *` (tiny-AES-c's
-`(state_t *)buf`) is in, and `(int (*)[3])p` from a `char *` is not. -/
-theorem backcast_array_align : True := by
-  run_tac expectEq (Slice.Ty.align (.arr (.arr (.int .uchar) 4) 4)) 1
-  run_tac expectEq (Slice.Ty.align (.arr (.int .int) 3)) 4
+`(state_t *)buf`) and `(int (*)[3])p` from a `char *` are both in; the
+semantics' `C.Conv.ptrToPtr` checks the element's alignment
+(`C.ptrAlign`, c17-129). -/
+theorem backcast_array : True := by
   run_tac expectEq (rejections "typedef unsigned char state_t[4][4];
     unsigned char g(state_t *s) { return (*s)[1][2]; }
     unsigned char f(unsigned char *buf) { return g((state_t *)buf); }") []
-  run_tac expectEq (rejections "int f(char *p) { int (*r)[3] = (int (*)[3])p; return r[0][1]; }") ["slice.conv"]
+  run_tac expectEq (rejections "int f(char *p) { int (*r)[3] = (int (*)[3])p; return r[0][1]; }") []
   run_tac expectEq (rejections "int f(void *p) { int (*r)[3] = p; return r[0][1]; }") []
   trivial
 

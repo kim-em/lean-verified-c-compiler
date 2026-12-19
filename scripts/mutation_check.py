@@ -14360,20 +14360,21 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("""  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-off",
-         what="Slice.checkBackCast: a conversion to a stricter alignment is accepted, so (int *)(unsigned char *)p is in",
+    dict(id="vp-align-restored",
+         what="Slice.checkBackCast: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""      if t != .void && t.align < d.align then""", """      if false then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-void",
-         what="Slice.checkBackCast: a conversion from void * to a stricter alignment is refused, so (int *)(void *)q is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.align < d.align then""", """      if t.align < d.align then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-equal",
-         what="Slice.checkBackCast: a conversion to an equal alignment is refused, so (int *)p for an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.align < d.align then""", """      if t != .void && t.align <= d.align then""")],
+         hunks=[("""until subobject provenance"
+    else ok
+  | _, _ => ok""", """until subobject provenance"
+    else ok
+  | .pointerToPointer, _ =>
+    match QualType.slice? e.ty, QualType.slice? dst with
+    | some (.ptr t), some (.ptr d) =>
+      if t != .void && t.size < d.size then
+        reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
+      else ok
+    | _, _ => ok
+  | _, _ => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so *(int *)p is refused",
@@ -21272,11 +21273,6 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("if QualType.elem? e == some e' then ok else", "if true then ok else")],
          test=(MULTIDIM_TESTS, "decay_row")),
-    dict(id="mdc-align-size",
-         what="Slice.Ty.align: an array's alignment is its element alignment times its length, at each level, so (state_t *)buf, a pointer to unsigned char [4][4] from unsigned char *, is refused",
-         file=SLICE,
-         hunks=[("  | .arr t _ => t.align\n", "  | .arr t n => n * t.align\n")],
-         test=(MULTIDIM_TESTS, "backcast_array_align")),
     dict(id="mdc-ptr-target",
          what="Slice.CType.slice?: a pointer's target is a slice type only, not an array (int (*)[3] is refused, as before PR C)",
          file=SLICE,

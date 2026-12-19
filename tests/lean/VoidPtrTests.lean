@@ -177,8 +177,9 @@ theorem voidptr_conversions : True := by
   -- pointer types of the slice; an implicit one between incompatible
   -- pointer types (C17 6.5.16.1p1: only to or from `void *`, otherwise
   -- compatible pointees) is refused by the frontend before the slice check,
-  -- and a cast such as `(int **)p` of a `void **p` is in (`(long *)` of an
-  -- `int *` is refused by the separate alignment rule, `voidptr_outside`).
+  -- and a cast such as `(int **)p` of a `void **p` is in, as is the cast
+  -- `(long *)` of an `int *` (since #755 PR 2, `voidptr_outside`), where
+  -- the implicit conversion is the frontend's error.
   run_tac expectEq (frontendErrors "long *f(int *p) { return p; }") ["conv.incompatible-pointer"]
   run_tac expectEq (frontendErrors "int **f(void **p) { return p; }") ["conv.incompatible-pointer"]
   run_tac expectEq (frontendErrors "void f(long *q, int *p) { q = p; }") ["conv.incompatible-pointer"]
@@ -420,19 +421,32 @@ theorem voidptr_outside : True := by
   -- A function pointee has no object alignment: no alignment refusal (the
   -- conversion stays refused: `slice.type`, and a `slice.conv` of another check).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
-  -- A conversion to a pointer type of a stricter alignment from a pointer
-  -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
-  -- the semantics checks the destination's alignment at the value, which
-  -- the intake cannot show: for an aligned `int *`, whose round trip
-  -- through `unsigned char *` C17 6.3.2.3p7 defines, the refusal is
-  -- conservative (#361); for a misaligned one the conversion back is
-  -- undefined in C17 as in the model (C-SEMANTICS `c17-4`). The comparison is of
-  -- `Ty.align`, a scalar's size (see `Slice.checkBackCast`; conservative: a
-  -- structure counts as 1, so `(int *)sp` is refused). Through `void *` it is in.
-  run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "int **f(char *p) { return (int **)p; }") ["slice.conv"]
+  -- `Slice.checkBackCast` no longer refuses the conversions its removed
+  -- size check refused (since #755 PR 2): between pointer types of the
+  -- slice, the source's pointee not `void`, the destination's an integer
+  -- or pointer type of a larger `Ty.size`, a structure source counting 1
+  -- (so `(int *)p` of a `struct s { int a; } *p`, of equal alignment, was
+  -- refused too); the examples below pass the rest of the intake too,
+  -- which still applies (`slice.union-addr`, `slice.pun`); a structure or
+  -- union destination is judged by `checkBackCast`'s recognised forms and
+  -- by `checkCompCast`, above. The semantics checks
+  -- the destination's alignment in every permitted placement, as C17
+  -- 6.3.2.3p7 does at the value; a value some permitted placement
+  -- misaligns has no step, less defined than C17 where another aligns it
+  -- (C-SEMANTICS `c17-129`, a class already admitted through an
+  -- equal-alignment checked source; the `void *` spelling below loses
+  -- it only at a later operation needing the alignment; SemTestsR1
+  -- `direct_narrow_unrevealed_ub`).
+  run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") []
+  run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") []
+  run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") []
+  run_tac expectEq (rejections "int **f(char *p) { return (int **)p; }") []
+  run_tac expectEq (rejections "unsigned f(const unsigned char *b) { return *(const unsigned *)b; }") []
+  -- The tracker's `bounds` demo (scripts/tracker/classics/records.c): a
+  -- byte pointer back to a structure of a stricter alignment, refused by
+  -- `checkCompCast` alone; through `const void *` it is in.
+  run_tac expectEq (reasons "struct rec { unsigned key; unsigned val; }; unsigned f(const unsigned char *b) { const struct rec *r = (const struct rec *)b; return r->key; }") ["slice.conv/align"]
+  run_tac expectEq (rejections "struct rec { unsigned key; unsigned val; }; unsigned f(const unsigned char *b) { const struct rec *r = (const struct rec *)(const void *)b; return r->key; }") []
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(void *)(unsigned char *)p; }") []
   run_tac expectEq (rejections "int *f(unsigned *p) { return (int *)p; }") []
   run_tac expectEq (rejections "char *f(int *p) { return (char *)p; }") []

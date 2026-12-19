@@ -751,25 +751,32 @@ which changes which unsequenced accesses are undefined.
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
-there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
-`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
-  `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
-  pointer other than `void *` to a pointer type of a stricter alignment
-  (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
-  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
-  approximated by `Ty.align` (a scalar's size, an array's element's,
-recursively), in which a structure or union counts as 1,
-  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
-  checks the destination's alignment at a known address, which the
-  intake cannot show, so the check refuses whatever the value: for an
-  aligned `int *`, whose round trip through `unsigned char *` C17
-  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
-  not aligned for `int` (a foreign caller's), the conversion back is
-  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
-  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
-  it is in, where for a misaligned value the model is more defined
-  (`c17-4`). A cast of a pointer to its
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, and
+so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+  `(int *)v` and `(unsigned char *)&x` are in. A conversion between
+  two pointer types of the slice whose source pointee is not `void` and
+  whose destination pointee is an integer or pointer type of a larger
+  `Ty.size` (`(int *)cp` for a `char *cp`, `(long *)ip`, and `(int *)`
+  of a `struct S { long x; } *`, a structure source counting 1) is no
+  longer refused by `Slice.checkBackCast` since #755 PR 2 (#221's round
+  17 refused it by that size comparison); the other intake checks still
+  apply (`(int *)g.bytes` of a union's byte array member stays
+  `slice.union-addr`), and a structure or union destination is judged by
+  both `Slice.checkBackCast`'s recognised forms and `Slice.checkCompCast`
+  (below): `Conv.ptrToPtr` checks the
+  destination's alignment in every placement the memory permits, so a
+  value aligned in all of them converts and one misaligned in all of
+  them is undefined, as in C17 (6.3.2.3p7); a value that some permitted
+  placement misaligns (`(int *)buf` of an unrevealed `unsigned char
+  buf[8]`, recorded alignment 1, unless a placement or a comparison has
+  fixed its alignment) has no step, where C17 defines the placements
+  that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
+  (blocking, issue #433), a class already admitted through a checked
+  conversion from an equal-alignment source. Through `void *`
+  (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
+  later operation that needs the alignment (an `int` load), not at a
+  null comparison or a one-byte copy, so the direct spelling is less
+  defined than that one. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
@@ -1284,13 +1291,13 @@ arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 * The decay (`Slice.checkConv`, `.arrayDecay`) asks the destination's
   target to be `elem?` of the array's element: `int [2][3]` decays to
   `int (*)[3]` only.
-* `Slice.checkBackCast` compares alignments (`Slice.Ty.align`): an
-  array's is its element's (System V AMD64 ABI 3.1.2), so `(state_t
-  *)buf` from an `unsigned char *` is in and `(int (*)[3])cp` from a
-  `char *` is not (convert through `void *` where the address is known
-  to be aligned for the element: the conversion from `void *` is not
-  checked, and an access through a misaligned pointer is still
-  undefined, 6.5.3.2p4).
+* A conversion to a pointer to an array (`(state_t *)buf` from an
+  `unsigned char *`, `(int (*)[3])cp` from a `char *`) is not refused by
+  `Slice.checkBackCast` (since #755 PR 2 it refuses no stricter scalar
+  alignment either): `C.Conv.ptrToPtr` checks the element's alignment
+  (`C.ptrAlign`, `rowAlign`) in every placement the memory permits, and
+  a value some placement misaligns is `c17-129`'s case, as for a scalar
+  destination.
 * The lowering is unchanged: it was type-generic. The frontend's
   `ptrAdd` and `ptrDiff` scales are a row's size, a decay is the row's
   address, and an object's slot or block is `C.objSize` bytes. The
@@ -1327,8 +1334,8 @@ objects as to any other (c17-147: a plain read of an uninitialised
 `unsigned a[2][2]` element gives `mixed`).
 
 Tests: tests/lean/MultidimTests.lean (`object_multidim`,
-`ptr_to_array_types`, `decay_row` and `backcast_array_align`, with their
-mutations, and the program-level `multidim_programs` and
+`ptr_to_array_types` and `decay_row`, with their mutations, and the
+regressions `backcast_array`, `multidim_programs` and
 `multidim_outside`), VerifiedCC/C/SemTestsMultidim.lean
 (`frontend_row_stride`, `flex_row_decay_stuck`) and
 `tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
