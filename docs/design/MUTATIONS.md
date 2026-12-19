@@ -6048,10 +6048,10 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-value-used-flt` | Frontend/Slice | checkExpr (floats slice): a structure assignment's value used | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-is-agg` | Frontend/Slice | isAggAssign: no structure assignment recognised | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-rhs-shape` | Frontend/Slice | checkNode: a right operand that is no lvalue conversion admitted, unchecked | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-shape-unchecked` | Frontend/Slice | checkNode: `aggAssignShape` not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-shape-unchecked` | Frontend/Slice | checkNode: `aggAssignShape` not checked | tests/lean/StructsTests `agg_assign_shape` | not measured |
 | `agg-b-shape-entry` | Frontend/Slice | aggAssignShape: the four types need not be of one entry | tests/lean/StructsTests `agg_assign_shape` | not measured |
-| `agg-b-shape-vol-l` | Frontend/Slice | aggAssignShape: a volatile left designator | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-shape-vol-r` | Frontend/Slice | aggAssignShape: a volatile right designator | tests/lean/StructsTests `agg_assign_source` | not measured |
+| `agg-b-shape-vol-l` | Frontend/Slice | aggAssignShape: a volatile left designator | tests/lean/StructsTests `agg_assign_shape` | not measured |
+| `agg-b-shape-vol-r` | Frontend/Slice | aggAssignShape: a volatile right designator | tests/lean/StructsTests `agg_assign_shape` | not measured |
 | `agg-b-copy-union` | Frontend/Slice | copyTyOk: a union copied | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-complete` | Frontend/Slice | copyTyOk: an incomplete structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fam` | Frontend/Slice | copyTyOk: a flexible array member's structure copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
@@ -6072,7 +6072,7 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-typed-lvalue` | Frontend/Typed | aggAssignOk: the right designator not typed | tests/lean/StructsTests `typed_agg_assign` | not measured |
 | `agg-b-typed-shape` | Frontend/Typed | aggAssignOk: `aggAssignShape` not asked | tests/lean/StructsTests `typed_agg_assign` | not measured |
 | `agg-b-typed-copyok` | Frontend/Typed | aggAssignOk: `copyOk` not asked | tests/lean/StructsTests `typed_agg_assign` | not measured |
-| `agg-b-typed-conv` | Frontend/Typed | aggAssignOk: a right operand that is no lvalue conversion typed as a designator | tests/lean/StructsTests `typed_agg_assign` | not measured |
+| `agg-b-typed-conv` | Frontend/Typed | aggAssignOk: any conversion of a designator typed, not only the lvalue conversion | tests/lean/StructsTests `typed_agg_assign` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
