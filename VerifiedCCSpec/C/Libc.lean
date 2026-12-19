@@ -74,9 +74,10 @@ write, and says nothing of the stream.
 every `int` argument is valid, with `stdout` open and of byte or no
 orientation, as at program startup (7.21.3p7, 7.21.2p4), and its buffer
 the library's own storage, not memory the program shares with the
-environment (as `setvbuf` with a buffer the startup announced would
-make it, 7.21.5.6p2: the call's writes to it would be operations on that
-memory, which the contract does not allow). And the call returns: a
+environment (as a buffer the startup announced would be, were the
+library to use it after `setvbuf` supplied it, which 7.21.5.6p2 allows
+but does not require: the call's writes to it would be operations on
+that memory, which the contract does not allow). And the call returns: a
 signal that ends the process during the call (`SIGPIPE`, at its default
 action, writing to a pipe whose reader has closed; 7.14) is outside the
 contract, and the guarantee ends there. A program that closes `stdout`
@@ -139,7 +140,9 @@ premise, below). No other response is allowed: no second call in, no
 *A single-entry, no-argument startup.* The contract does not name the
 function called: it is any function the environment can call, one the
 units export or whose address escaped (otherwise the call in is the
-environment's violation, `EnvViolation`). It is the startup of
+environment's violation, `EnvViolation`, when its operations are
+admissible, `Mem.EnvBadOps` or `Mem.EnvOps`; one with a read that
+disagrees with memory has no step). It is the startup of
 `main` (5.1.2.2.1) for a program whose only such function with no
 parameters is `int main(void)` (a sample theorem shows this of its
 program: `TrackerTheorems.Fib.callIn_main`); `int main(int, char **)`,
