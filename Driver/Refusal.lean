@@ -26,7 +26,9 @@ inductive RefusalCode where
   folds in a constant expression, or one in an operand that is never evaluated
   (C17 6.5.3.4p2). -/
   | foldedRem
-  /-- A static initialiser that could convert a pointer to `_Bool`. -/
+  /-- A static initialiser that could form a pointer, convert a pointer to
+  `_Bool` or name an identifier `Driver.BoolInit` does not admit (in a
+  unit with a scope hazard, any identifier). -/
   | boolInit
   /-- A visibility attribute `Driver.VisAttr` does not admit. -/
   | visibility
