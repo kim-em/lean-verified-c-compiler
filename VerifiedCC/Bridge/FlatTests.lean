@@ -215,7 +215,7 @@ theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => 
 /-- The environment calls `f`, which stores 42 into its slot (at frame
 base `0x20000`, slot offset 12), loads it back and returns it. -/
 theorem slot_roundtrip : ∃ m, Star (flatLTS [unit1] FL1) (flatInit FL1 m1)
-    [.callIn 0x1000 [] [], .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [] [] 0, .retOut (some (.mk 32 42)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl (envResp_nil _ _ _ _)
     rfl ⟨by decide, by decide, by decide⟩ rfl (by decide) rfl rfl) ?_
@@ -257,7 +257,7 @@ def FLK : FlatLayout where
 binds it to its parameter slot, loads it back and returns it: the same
 SSE bits come out (`ofAbi`, `bindParams`, the load, `FVal.abi`). -/
 theorem flt_param_roundtrip : ∃ m, Star (flatLTS [unitK] FLK) (flatInit FLK m1)
-    [.callIn 0x1000 [.sse 32 sNaN32] [], .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
+    [.callIn 0x1000 [.sse 32 sNaN32] [] 0, .retOut (some (.sse 32 sNaN32)) m] (.wait [] m 0x20000 []) := by
   apply Exists.intro
   refine Star.event (.callIn (sp' := 0x20000) notInternal_nil rfl
     ⟨m1, m1, scribble_refl _ _ _, .nil, scribble_refl _ _ _⟩
@@ -303,7 +303,7 @@ and an SSE result that the caller keeps in its temporary and returns:
 the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
 `ofAbiRet`, `setDst`). -/
 theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
-    [.callIn 0x1000 [] [], .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001],
+    [.callIn 0x1000 [] [] 0, .extCall "e2" [.mk 64 5, .sse 64 0x7FF4000000000001] 0,
       .extRet (some (.sse 64 0x7FF8000000000042)) [], .retOut (some (.sse 64 0x7FF8000000000042)) m]
     (.wait [] m 0x20000 []) := by
   apply Exists.intro
@@ -370,7 +370,7 @@ theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
 
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
-theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [])) .fault :=
+theorem callIn_low_faults : (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [] 0)) .fault :=
   .callInFault (sp' := 0x10010) notInternal_nil rfl (envResp_nil _ _ _ _) rfl
     ⟨by decide, by decide, by decide⟩ rfl (by decide)
 
@@ -412,7 +412,7 @@ theorem output_read_reserved_bad :
 
 /-- An allocation by the environment over the stack is a violation. -/
 theorem env_alloc_stack_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0x18000 16])) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1000 [] [.alloc 0x18000 16] 0)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m1, scribble_refl _ _ _, .allocBad ⟨0, by decide, Or.inl (by decide)⟩⟩⟩)
@@ -425,11 +425,11 @@ permitted operations; with operations that are neither permitted nor
 rejected (a read of `0xFFF0`, just below the stack and so not private,
 which holds 0, seeing 1) the response is impossible: no violation. -/
 theorem callIn_unknown_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [])) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [] 0)) .envWrong :=
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m2, envResp_nil _ _ _ _, rfl⟩)⟩
 
 theorem callIn_unknown_impossible :
-    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1])) .envWrong := by
+    ¬ (flatLTS [unit1] FL1).step (flatInit FL1 m2) (some (.callIn 0x3000 [] [.read 0xFFF0 1] 0)) .envWrong := by
   intro h
   cases h with
   | envWrong hw =>
@@ -493,7 +493,7 @@ theorem envStep_needs_pending (s : FState) : ¬ (flatLTS [unit1] FL1).step (flat
 /-- The environment calls by address: at the address of the external `e`,
 which no unit defines, the call in is a contract violation. -/
 theorem callIn_decl_addr_bad :
-    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [])) .envWrong :=
+    (flatLTS [unit1] FL1).step (flatInit FL1 m1) (some (.callIn 0x1030 [] [] 0)) .envWrong :=
   .envWrong ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inr (Or.inl ⟨m1, envResp_nil _ _ _ _, rfl⟩)⟩
 
 /-- `h`'s activation at frame base `0x20000`. -/
@@ -510,7 +510,7 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
 `h`'s stack pointer. -/
 theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm [] m1)
-    (some (.extCall "e" [.mk 32 7]))
+    (some (.extCall "e" [.mk 32 7] 0))
     (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16) []) :=
   .call (.external (s := ⟨none, "e"⟩) (vs := [⟨.cint, 7⟩]) rfl rfl rfl (by intro ds hds d hd _; simp [unit1] at hds; subst hds; simp at hd; subst hd; rfl) rfl)
 
@@ -543,14 +543,14 @@ theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
 
 /-- The environment writing `k` breaks its contract. -/
 theorem env_write_readonly_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1])) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.write 0x9000 1] 0)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .writeBad (Or.inr (Or.inl (by decide)))⟩⟩)
 
 /-- The environment reading unmapped memory breaks its contract. -/
 theorem env_read_unmapped_bad :
-    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0])) .envWrong :=
+    (flatLTS [unit2] FL2).step (flatInit FL2 m3) (some (.callIn 0x1000 [] [.read 0x100 0] 0)) .envWrong :=
   .envWrong (by
     simp only [EnvWrong, EnvRespBad]
     exact ⟨notInternal_nil, (by first | exact .inl rfl | exact .inr ⟨_, _, rfl, rfl⟩), Or.inl ⟨m3, scribble_refl _ _ _, .readBad (Or.inr (by decide))⟩⟩)
