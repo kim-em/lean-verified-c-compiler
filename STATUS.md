@@ -150,14 +150,14 @@ All open.
 - **#698**: tracker sample theorems. fib (#714) and hanoi (#769) are
   merged.
 - **#829, #837, #844**: frontend miscompiles. Fixes are in progress on the
-  lean-c-frontend side (#342, #344) and land here with the pin bump after
+  lean-c-frontend side (#342, #344, #347, #350–#352) and land here with the pin bump after
   #749.
 - **#748**: pre-existing test-harness defects; #761 fixes them.
-- **#719**: `Red.memcpy` picks `.undef` bytes at the copy (c17-149), now
-  also covering structure assignment (#771).
+- **#719**: `Red.memcpy` picks `.undef` bytes at the copy (c17-149).
+- **#514**: pointer-fragment copies (c17-143, c17-144); #771 adds
+  structure assignment as a further route to both.
 
 ## Waiting for Kim
 
 - #784 (PLAN.md stale passages, ledger 162).
-- #757's Q1–Q5 (milestone 13 plan).
-- This STATUS PR.
+- #757's Q1–Q5 (milestone 13 plan, ledger 163).
