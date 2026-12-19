@@ -11,8 +11,8 @@ import VerifiedCC.Proof.Emit.SimCall
 `emit` succeeds only on units that pass `unitChecks`
 (`emit_unitChecks`). From a link of emitted units:
 
-* **at most six parameters** (`paramsLe_of`, `EntryIface.params6`) and
-  `maxArgs` arguments of a call (`callArgs_of`, `callIndArgs_of`);
+* **at most `maxArgs` arguments of a call** (`callArgs_of`,
+  `callIndArgs_of`);
 * **no call of an undefined internal function** (`noUndefInternal_of`,
   `CallPlaced.noUndefInternal`);
 * **every directive of the linked program is placeable**
@@ -36,7 +36,7 @@ variable {al : Mx.Func → Assignment}
 /-! ## The checks, unfolded -/
 
 theorem unitChecks_funcs {un : Mx.Unit} {ss : List ObjSection} (h : unitChecks un ss = true) :
-    ∀ f ∈ un.funcs, f.params.length ≤ argRegs.length ∧
+    ∀ f ∈ un.funcs, f.params.length ≤ maxArgs ∧
       ∀ lb ∈ f.blocks, (∀ i ∈ lb.2.body, callResolved un i = true) ∧ retWidthOk f lb.2.term = true := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   exact fun f hf => ⟨(h.1.1.1.1.1.1 f hf).1, fun lb hlb => ⟨((h.1.1.1.1.1.1 f hf).2 lb hlb).1, ((h.1.1.1.1.1.1 f hf).2 lb hlb).2⟩⟩
@@ -78,13 +78,6 @@ theorem unitChecks_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
   exact emit_unitChecks heo
 
 /-! ## Parameters, returns, internal calls -/
-
-/-- **At most six parameters** (`EmitGaps.paramsLe`). -/
-theorem paramsLe_of {os : List Opts} {ms : List Mx.Unit} {objs : List Obj}
-    (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs) (hl : os.length = ms.length) :
-    ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), ms[u]? = some un → f ∈ un.funcs →
-      f.params.length ≤ Backend.X64.argRegs.length :=
-  fun _ _ f hu hf => (unitChecks_funcs (unitChecks_of he hl hu) f hf).1
 
 theorem mx_funcsOf_mem {P : List Mx.Unit} {u : Nat} {un : Mx.Unit} {fn : Mx.Func} (hu : P[u]? = some un)
     (hf : fn ∈ un.funcs) : (u, fn) ∈ Mx.funcsOf P := by
