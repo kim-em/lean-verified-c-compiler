@@ -27,7 +27,10 @@ only for a schedule where `middleAt_eq` holds (today's, empty; issue
 #770, docs/design/OPT.md, section 2.4). Theorem 2' does not depend on
 totality's `middleAt_totality`.
 
-This file, as every file of the chain, makes the schedule irreducible,
+This file, as every file of the composition and the header files it
+reads (docs/design/OPT.md, section 2.1, lists them; not
+`Proof/Opt/Pass.lean`, whose `schedule_correct` reads the schedule's
+passes by design), makes the schedule irreducible,
 so no proof here closes a goal by unfolding it implicitly. (A named
 rewrite such as `middleAt_eq`, or an explicit `unfold`, still would;
 only totality uses `middleAt_eq`, through `middleAt_totality`.)

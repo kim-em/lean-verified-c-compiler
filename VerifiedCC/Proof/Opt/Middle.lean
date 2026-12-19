@@ -34,8 +34,9 @@ namespace VerifiedCC.Compile.Linearise
 
 open VerifiedCC.IR
 
-/-- The blocks of a linearised `Lc.Ok` unit have no parameters
-(`Linearise.every_blocks`). -/
+/-- The blocks of a linearised `Lc.Ok` unit have distinct parameters
+(SSA construction's premise): they have none (`Linearise.every_blocks`
+gives the empty list, from which this follows). -/
 theorem noParams {q : Lc.Unit} (hok : Lc.Ok q) :
     ∀ f ∈ (linearise q).funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := by
   intro f hf lb hlb

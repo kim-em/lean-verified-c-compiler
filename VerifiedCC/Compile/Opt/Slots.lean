@@ -10,9 +10,11 @@ import VerifiedCC.IR.Cfg.Sem
 
 docs/design/OPT.md, section 2.2. A **slot discipline** for a function
 annotates each label with a set of slot identifiers (`A l`, a list read
-as a set; nothing requires them to be declared slots of the function:
-that operands name declared slots is `Cfg.Ok`'s check). It is checked to
-be:
+as a set; nothing requires them to be declared slots of the function.
+`Cfg.Ok` checks that the parameter slots and the operands of `alloc` and
+`free` are declared; a slot an expression names (`Expr.slot`) is checked
+by neither, and for x86-64 by `ShapeExtra`'s slot references,
+`ShapeExtra.slotRefs`). It is checked to be:
 
 * **seeded by the parameters**: the entry's set includes every
   parameter slot, which `BindParams` makes live before the first block

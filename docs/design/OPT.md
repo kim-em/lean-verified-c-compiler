@@ -429,8 +429,11 @@ the units after the passes. `Pre` of each pass input is `pre_middle`
 (from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
 passes through the headers), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
-`FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. Every file
-of the chain, `Main/Theorems.lean` included, sets
+`FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. The
+composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
+`Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
+and the header files they read (`Proof/Opt/Post.lean`,
+`Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
 unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
@@ -690,8 +693,13 @@ reachable input state to inherit freshness from.
 So the framework replaces the reachability route by a static one, proved
 once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
 annotation of each label with a set of slot identifiers that includes
-every slot with a live instance there (an over-approximation; that
-operands name declared slots is `Cfg.Ok`'s check, not the discipline's). It is checked
+every slot with a live instance there (an over-approximation). The
+identifiers need not be declared slots: `Cfg.Ok` checks that the
+parameter slots and the operands of `alloc` and `free` are declared, and
+neither it nor the discipline checks a slot an expression names
+(`Expr.slot`); for x86-64 that is `ShapeExtra`'s slot references
+(`ShapeExtra.slotRefs`), so a pass proof that needs it of `Pre`'s units
+must establish it separately. It is checked
 to be:
 
 * **seeded by the parameters**: the entry's set includes every parameter

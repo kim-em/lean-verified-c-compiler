@@ -631,7 +631,8 @@ what the code does.
   (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait []
   m₀, [])`, for units with `Cfg.Ok` (`hok`) and distinct block
   parameters (`hnd`); the composition applies it to `lcs.map
-  linearise`, whose blocks have no parameters (`Compile.Linearise.noParams`).
+  linearise`, whose blocks have no parameters (`Linearise.every_blocks`), so distinct
+ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
   The middle end is `Compile.middle lc = ssa (linearise lc)`, and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
@@ -1949,7 +1950,7 @@ before milestone 8's PR 1a, `ms = gs'.map select`),
 `place`:
 
 ```
-Open.lts (L.toImage st)     ⊑  Mx.lts ms₂ FL          Emit.correct  (any valid assignment, place: PR 3)
+Open.lts (Open.image L st F) ⊑  Mx.lts ms₂ FL         Emit.correct  (any valid assignment, place: PR 3)
 Mx.lts ms₂ FL               ⊑  Mx.lts ms₁ FL          Destruct.correct                  (PR 4)
 Mx.lts ms₁ FL               ⊑  Mx.lts ms FL           Alloc.correct                     (PR 2)
 Mx.lts ms FL                ⊑  Cfg.flatLTS gs' FL     Select.correct_units (PR 6; PR 1a)
@@ -1959,8 +1960,9 @@ Cfg.lts gs E                ⊑  Lc.lts lcs E           Linearise.correct
 Lc.lts lcs E                ⊑  C.openLTS …            Lower.correct
 ```
 
-each a `Refines`, chained by `Sem.Refines.trans` in `Main/Compose.lean`,
-as today. Every new link is between two instances of one existing
+the first (emission) a `RefinesBy` up to the ABI event relation
+(`Abi.EvMatch`), the others each a `Refines`, chained by
+`Sem.Refines.trans` in `Main/Compose.lean`, as today. Every new link is between two instances of one existing
 semantics, from initial states of the same shape (`(.wait [] m₀, [])`,
 `Mx.init FL f₀`), so the links need no new semantics and no trusted
 definition.

@@ -42,7 +42,8 @@ emission gives the linked image (each `Mx.lts` with today's share of the
 stack for the environment, `Mx.EnvStack.below FL`):
 
 ```
-Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E)
+Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E: a RefinesBy up to
+                                                 the ABI event relation, Abi.EvMatch)
 Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
 Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
@@ -62,7 +63,8 @@ makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
 `postFunc_name`, `heads_middles`, `Proof/Opt/Post.lean`).
 
 The source's initial state is `C.openInit`'s: `(.wait [] m₀, [])` (the
-empty trace) for the startup memory `m₀` of `Bridge.init` if its static
+empty trace) for the startup memory `m₀` of piece 1 (`StartMemPiece`,
+pinned and related by `Bridge.init` in `bridgeInit_of_pieces`) if its static
 initialisers are defined (`C.StartupOK`), and undefined behaviour from
 startup otherwise, which permits every behaviour (`refinesBy_of_ub`).
 
@@ -316,7 +318,8 @@ theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.U
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
-options, zipped with the allocated selected outputs of the middle end,
+options, zipped with the allocated selected units after the passes
+(`middles`),
 each selected with the rules of its options (`rulesOf`). -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
@@ -330,7 +333,7 @@ theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Uni
   simp only [Function.comp_def]
   exact he
 
-/-- **The functions' symbols of the middle end's units are distinct**
+/-- **The functions' symbols of the units after the passes are distinct**
 (`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:
 `Proof.Lower.funcSymsUnique`). -/
 theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs objs}
@@ -340,7 +343,7 @@ theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs obj
   exact funcSymsUnique_middles (Proof.Lower.funcSymsUnique h hwf)
 
 /-- **`layout_wf`**: the layout emission gives the linked image is well
-formed for the middle end's units, under `Proof.Emit.LayoutGaps`
+formed for the units after the passes (`middles`), under `Proof.Emit.LayoutGaps`
 (`Proof.Emit.layout_wf_of_gaps`). -/
 theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}

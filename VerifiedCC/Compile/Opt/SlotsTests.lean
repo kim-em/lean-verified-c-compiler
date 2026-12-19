@@ -101,24 +101,47 @@ def allocCount (g : Cfg.Unit) : Nat :=
   g.funcs.foldl (fun n f => f.blocks.foldl (fun n lb =>
     n + (lb.2.body.filter fun | .alloc (_ :: _) => true | _ => false).length) n) 0
 
+/-- Some block of `g` ends with a slot allocated, and the inferred set
+of each of its successors includes every slot it ends with. -/
+def allocReachesTarget (g : Cfg.Unit) : Bool :=
+  g.funcs.any fun f => f.blocks.any fun p =>
+    let D := bodyAfter [] p.2.body
+    !D.isEmpty && !p.2.term.edges.isEmpty && p.2.term.edges.all fun e => D.all (· ∈ infer f e.target)
+
 -- An unreachable `goto` into a scope: its target block is reached only
--- from an unreachable predecessor, which the inference visits first.
+-- from an unreachable predecessor, which allocates the slot; the
+-- inference visits the predecessor first, so the target's set has it.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
-  g.funcs.length == 1 && SlotDisc.check g
+  g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g
+-- The seeding rule directly: the target (block 2) comes before its
+-- unreachable predecessor (block 5) in the block list. Seeded in that
+-- order, block 2 would take the empty set and the edge would fail.
+#guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], .ret none⟩), (2, ⟨[], [], .ret none⟩),
+  (5, ⟨[], [.alloc [1]], jmp 2⟩)]))
 /-- Some `alloc` of `is` names slot `s`. -/
 def allocsSlot (s : SlotId) (is : List Inst) : Bool := is.any fun | .alloc ss => ss.contains s | _ => false
 
 /-- The slots `is` stores to directly (`store` to a slot's address). -/
 def storeSlots (is : List Inst) : List SlotId := is.filterMap fun | .op (.store (.slot s) _ _) => some s | _ => none
 
+/-- The stores of `is` to a slot (`store` to its address) each find it
+in the set, which the instructions before them update in order (`alloc`
+adds, `free` removes), from `D`. -/
+def liveAtStores (D : List SlotId) : List Inst → Bool
+  | [] => true
+  | .op (.store (.slot s) _ _) :: is => D.contains s && liveAtStores D is
+  | i :: is => liveAtStores (slotsAfter D i) is
+
 /-- **Each store to a slot follows an allocation of it on every path into
-its block**: the block allocates the slot itself, or it has
-predecessors and each of them allocates it. -/
+its block, in order**: the block's instructions, in order, find the slot
+allocated at the store, from the set of the slots every predecessor
+(processed in order from the empty set) ends with allocated, if the
+block has predecessors, else from the empty set. -/
 def storesAllocated (g : Cfg.Unit) : Bool :=
-  g.funcs.all fun f => f.blocks.all fun lb => (storeSlots lb.2.body).all fun s =>
-    allocsSlot s lb.2.body ||
-      (let ps := f.blocks.filter fun p => p.2.term.edges.any (·.target == lb.1)
-       !ps.isEmpty && ps.all fun p => allocsSlot s p.2.body)
+  g.funcs.all fun f => f.blocks.all fun lb =>
+    let ps := f.blocks.filter fun p => p.2.term.edges.any (·.target == lb.1)
+    let D := (storeSlots lb.2.body).filter fun s => !ps.isEmpty && ps.all fun p => s ∈ bodyAfter [] p.2.body
+    liveAtStores D lb.2.body
 
 /-- Some block of `g` stores to a slot (so `storesAllocated` is not
 vacuous). -/
@@ -135,8 +158,9 @@ def hasStore (g : Cfg.Unit) : Bool := g.funcs.any fun f => f.blocks.any fun lb =
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
   g.funcs.length == 1 && allocCount g == 1 && hasStore g && storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
--- top level: two paths (`case 1` and `default`) enter it.
-#guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: return 0; } return 1; }\n"
+-- top level: two paths (`case 1` and `default`) enter it, and each stores
+-- to the slot.
+#guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: y = 8; return y; } return 1; }\n"
   g.funcs.length == 1 && allocCount g == 2 && hasStore g && storesAllocated g && SlotDisc.check g
 -- In a nested compound statement: one path (`case 1`'s dispatch; `case 0`
 -- returns before the compound).
@@ -144,9 +168,17 @@ def hasStore (g : Cfg.Unit) : Bool := g.funcs.any fun f => f.blocks.any fun lb =
     "default: return 0; } return 1; }\n")
   g.funcs.length == 1 && allocCount g == 1 && hasStore g && storesAllocated g && SlotDisc.check g
 -- `storesAllocated` rejects a store whose block is reached from a block
--- that does not allocate the slot (the allocation misplaced).
+-- that does not allocate the slot (the allocation misplaced), a store
+-- before the allocation in its block, and a predecessor that allocates
+-- and frees the slot before the edge; it accepts the allocation on the
+-- edge's source and in the block before the store.
+def st1 : Inst := .op (.store (.slot 1) (Expr.const (w := .b32) (s := true) 7) 4)
 #guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (2, ⟨[], [.alloc [1]], .ret none⟩),
-  (1, ⟨[], [.op (.store (.slot 1) (Expr.const (w := .b32) (s := true) 7) 4)], .ret none⟩)]))
+  (1, ⟨[], [st1], .ret none⟩)]))
+#guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [st1, .alloc [1]], .ret none⟩)]))
+#guard !storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1], .free [1]], jmp 1⟩), (1, ⟨[], [st1], .ret none⟩)]))
+#guard storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [st1], .ret none⟩)]))
+#guard storesAllocated (unitOf (fn [] [(0, ⟨[], [.alloc [1], st1], .ret none⟩)]))
 
 /-! ### SSA's synthetic entry -/
 
@@ -155,8 +187,10 @@ adds a fresh entry block (`Ssa.pre`). -/
 def loopFn : Cfg.Func :=
   fn [(0, .cint)] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨0, []⟩ ⟨1, []⟩⟩), (1, ⟨[], [], .ret none⟩)]
 
-#guard Ssa.ok loopFn && (Ssa.func loopFn).entry != 0 && (Ssa.func loopFn).blocks.length == 3 &&
-  SlotDisc.check (unitOf loopFn) && SlotDisc.check (ssa (unitOf loopFn))
+#guard let g := Ssa.func loopFn
+  Ssa.ok loopFn && !(loopFn.blocks.map (·.1)).contains g.entry && g.blocks.length == 3 &&
+    ((g.blocks.lookup g.entry).map fun b => b.term.edges.map (·.target)) == some [loopFn.entry] &&
+    SlotDisc.check (unitOf loopFn) && SlotDisc.check (ssa (unitOf loopFn))
 
 /-! ### Annotations checked directly -/
 

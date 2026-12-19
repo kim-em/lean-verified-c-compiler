@@ -202,8 +202,10 @@ theorem tailOk_freeOf {A : Label → List SlotId} {D : List SlotId} {is : List C
     rw [hD] at h; simpa using h
   · simpa [tailOk] using h
 
-/-- An `exit`: it frees the scopes it leaves (`acc` those already left),
-then jumps to its target, or returns if it has none. -/
+/-- An `exit`: to a target, it frees the scopes it leaves (`acc` those
+already left) and jumps there; with no target (an exit past the
+outermost frame, which a checked exit never is), it is a bare return,
+freeing nothing. -/
 theorem exitTail_disc {P : List SlotId} {A : Label → List SlotId} :
     ∀ (env : List Ctl) (n : Nat) (acc D : List SlotId), EnvDisc P A env →
       (∀ x ∈ D, x ∈ acc ∨ x ∈ scopeSlots env ++ P) → tailOk A D (exitTail env n acc).1 (exitTail env n acc).2 = true

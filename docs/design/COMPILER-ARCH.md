@@ -718,8 +718,10 @@ the fixtures compile from their `.c` sources.
 **As stated (lane G).** The statements are in `VerifiedCCSpec/Correctness.lean`
 as definitions (`TotalStatement`, `RefinesStatement`,
 `NoStuckStatement`, `SafeStatement`), proved from the lanes' lemmas: `Chain`
-(`Main/Compose.lean`) for refinement, no-stuck and safety; for
-totality, `total_of_passes` (`Main/Compose.lean`) with the link
+(`Main/Compose.lean`) for refinement, no-stuck and safety (for any
+schedule whose passes meet the contract); for totality (proved only for
+a schedule where `middleAt_eq` holds: docs/design/OPT.md, section 2.4,
+issue #770), `total_of_passes` (`Main/Compose.lean`) with the link
 conjunct from `Links.total_of_compiles`, combined in `Main/Total.lean`
 (`Main.total_intake`), and the `WellTyped` instance in
 `Main/Theorems.lean`; the proved theorems are in `Main/Theorems.lean` (`scripts/main-proved.txt`). They differ from the sketch below in these points:
@@ -946,8 +948,10 @@ Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct 
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
 ```
 
-each a `Refines` from the related initial states, chained by
-`Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
+the first a `RefinesBy` up to the ABI event relation (`Abi.EvMatch`,
+`Proof/Emit/Correct.lean`), the others each a `Refines` from the related
+initial states, chained by `Sem.Refines.trans` and composed with the
+first. Theorem 2' adds `C.progress` to the source end, as
 `spike_no_stuck` does; it and Theorem 2 are proved for any schedule
 whose passes meet the contract. Totality's proof (for the units `middle`
 gives, through `Main.middleAt_totality`, so only for a schedule where
