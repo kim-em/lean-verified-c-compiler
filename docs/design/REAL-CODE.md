@@ -148,7 +148,7 @@ compiled with Lake's
 
 | # | Project | Units `lean-cc` compiles | Most common unblockers (units) | Beyond the unblockers |
 |---|---|---|---|---|
-| 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit)¹ | none |
+| 0 | inih r58 (`ini.c`) | 0/1 | fn-ptr and aggregates (the one unit)¹ | the tests' non-PIC compile and `-no-pie` link (3.0) |
 | 1 | zlib 1.3.1, the library and `make test`'s `example.c` and `minigzip.c` | 3/17 | aggregates 10, fn-ptr 8, void-ptr 7, bounds 6, enums-abi 5 | `testshared`'s `-fPIC` build |
 | 2 | SQLite 3.55.0: `sqlite3.c`, `shell.c`, `speedtest1.c` | 0/3 | see 3.2 | the `driver` checks, atomics, compile time |
 | 2a | SQLite's testfixture: `sqlite3.c` again and 89 test and extension units | 12/90 | fn-ptr 77, bounds 46, aggregates 37, floats 35, provenance 20 | `-g` (every unit), Tcl |
@@ -263,8 +263,11 @@ one unit, and its first stages hide its intake:
    gets 10,539 diagnostics. The tracker's rules may put one diagnostic
    in more than one unblocker (an aggregate one with a volatile type,
    say), so the counts below add to more than that: aggregates 6,327 (structures with a member
-   outside the slice, 3,907, a message that covers incomplete, packed,
-   flexible, over-aligned, `const` and `volatile` members among others;
+   outside the slice, 3,907 diagnostics with one shared message, which
+   the checker gives both for an aggregate outside the slice (a packed
+   or over-aligned structure, whatever its members) and for a member
+   outside it (incomplete, flexible, over-aligned, `const`, `volatile`
+   and others), so the count does not say which;
    array decays, 689; uninitialised structures, 324; bit-field
    expressions, 556), fn-ptr 2,334 (members, parameters, null function
    pointers, indirect calls), floats 623, bounds 412 (definitions and
@@ -274,7 +277,8 @@ one unit, and its first stages hide its intake:
    own `printf`), void-ptr 89 (57 identity pointer casts, 32 other
    pointer conversions), jumps 78 (all `slice.goto-back`: a conservative guard that refuses a
    backward `goto` when a block enclosing both the jump and its label
-   declares an object without an initialiser, whether or not the jump
+   declares an automatic object without an initialiser (a block-scope
+   `static` is lifted and does not count), whether or not the jump
    crosses it, `docs/C-SEMANTICS.md`), provenance 67 (36 conversions of computed pointers, 31
    type-changing conversions used for an access), unsupported 13
    (`unsigned __int128` in `sqlite3Multiply128` and `sqlite3Multiply160`),
@@ -352,8 +356,9 @@ observable activity (a foreign helper thread with no observable effect
 leaves the run inside the thread premise; `docs/design/CONCURRENCY.md`,
 6.1). Milestone 10's concurrent entry,
 which a theorem covering the threads needs, refuses every unit
-reference to a `pthread_*` name (the 2026-12-17 pthread ruling; lifting
-it is #371). `--disable-threaded-resolver` removes the calls and leaves
+reference to a `pthread_*` name (the 2026-12-17 pthread ruling); #371
+lifts the POSIX part only, and GNU `_np` names stay refused
+(`docs/COMPLETENESS.md`). `--disable-threaded-resolver` removes the calls and leaves
 curl without threads, so not *the multithreaded application*. curl's test suite
 (`tests/runtests.pl`) needs perl, python for some servers, and curl's
 own test servers and helpers, which are C programs (`tests/server`, for
@@ -437,8 +442,10 @@ at `#error "no available pyatomic implementation for this
 platform/compiler"`: CPython 3.15 requires C11 atomics or GCC's atomic
 builtins and has no fallback. Atomics (milestone 9) therefore gate
 CPython entirely; its threads are created with direct `pthread_*`
-calls, which the concurrent entry admits only after #371 (milestone 10
-covers the C11 calls). The other 15
+calls, which the concurrent entry admits only after #371, for the
+POSIX names (milestone 10 covers the admitted subset of the C11 calls:
+`mtx_timedlock`, `cnd_timedwait`, `thrd_sleep`, `thrd_detach` and
+`tss_delete` among others are refused, `docs/design/CONCURRENCY.md`). The other 15
 `frontend` units: 12 initialise with incompatible pointer types
 (`conv.incompatible-pointer`, a constraint violation gcc 11 accepts
 with a warning, as the limited-API modules do), two SIMD units
@@ -530,7 +537,8 @@ frontend `92db4912`. The checks refuse real code in many projects:
 `p.globals`, which have static or thread storage duration (so a
 `_Thread_local` object whose initialiser the scanner refuses stops
 here, before the intake's TLS refusal; one it passes reaches that
-refusal), whose type is an integer type of the AST (`.int`) or an array
+refusal if the other pre-intake checks, such as the visibility check,
+pass too), whose type is an integer type of the AST (`.int`) or an array
 of one (not an enumerated type), or a structure or union or an array of
 them (`Driver/BoolInit.lean`), and has three scanners. A `_Bool` object's initialiser refuses every
 identifier and keyword; another integer object's skips what its token
@@ -631,8 +639,10 @@ needs as well (3.8), a prerequisite of its own. The builtin forms (`__builtin_fl
 unblocker, `math-builtins`.
 
 Threads and signals are not milestone 10's alone. Milestone 10's
-concurrent entry covers units that use the C11 thread calls and refuses
-a unit referencing any `pthread_*` name (#371 lifts that); the
+concurrent entry covers units that use the admitted subset of the C11
+thread calls (CONCURRENCY.md's refusals include `cnd_timedwait` and
+`thrd_sleep`) and refuses a unit referencing any `pthread_*` name (#371
+lifts that for the POSIX names; GNU `_np` names stay refused); the
 sequential entry keeps compiling such calls as foreign calls, with no
 theorem once a second thread runs (except a thread the units cannot
 observe, which the environment may start unannounced,
@@ -743,8 +753,10 @@ the table's last two rows are the option-only lanes (`-g`,
   calls, and no theorem covers an execution once a thread the units can
   observe has started. (2) Coverage of the threads by the
   concurrent entry, whose intake refuses direct `pthread_*` calls: #371
-  removes that gate for Redis, curl's threaded resolver and CPython,
-  and whole-project coverage also needs every unit to pass the
+  removes that gate for Redis, curl's threaded resolver and CPython if
+  the names they reference are all POSIX ones (the survey's import
+  counts do not establish that; a GNU `_np` name stays refused), and
+  whole-project coverage also needs every unit to pass the
   concurrent profile's other refusals (its stream-operation gate, for
   one, `docs/design/CONCURRENCY.md`). (3) The concurrent image guarantee,
   which PLAN.md gives its own follow-up after milestone 10. Each
@@ -817,8 +829,10 @@ grows in place (`docs/design/SLICES.md`), so widening it changes what
 the theorems' premises admit (each theorem's own, in
 `VerifiedCCSpec/Correctness.lean`: `TotalIntakeStatement`'s `Intake ∧
 Bounds ∧ Names`, `TotalWTStatement`'s `WellTyped ∧ InSlice ∧ Bounds ∧
-Names`, `NoStuckStatement`'s `Intake`, while refinement covers every
-successful compilation), and changing the semantics can change the
+Names`, `NoStuckStatement`'s `Intake`; refinement, `RefinesAt`, has no separate
+intake premise and applies to successful compilations whose linked
+program meets its premises: linked-source well-formedness, the loaded
+image and the environment's footprint), and changing the semantics can change the
 behaviours the refinement theorem compares with no premise changed;
 either is trusted review. That is
 RC-7 to RC-11 and RC-13 to RC-15, each part of a split PR included.
@@ -834,8 +848,11 @@ among them that reaches `VerifiedCCSpec` is TRUSTED too. RC-3 to RC-6
 
 **Decision 72.** `docs/C-SEMANTICS.md` lists, as *Less defined than
 C17* rows and *Known imprecisions*, cases the model gets wrong that a
-current refusal keeps out, each naming that refusal. A PR that lifts or
-narrows a refusal finds every row that names it and, for each, corrects
+current refusal keeps out, each naming that refusal; the table is a
+selected index and the prose entries in place are the authoritative
+list (the flexible-array compatibility entry, for one, names the varargs
+refusals). A PR that lifts or narrows a refusal finds every row and
+every in-place entry that names it and, for each, corrects
 the model or keeps a targeted refusal, with a test of the defined case
 it admits and of the case it still refuses. Rows this survey's PRs are
 known to meet are listed with them; the PR's own search is the
@@ -856,7 +873,7 @@ authority.
 | RC-11 | Enums: objects of enumerated types and their conversions, then their passing (two PRs), with the frontend's recorded compatible type (C17 6.7.2.2p4) | none | a day each |
 | RC-12 | Visibility: `visibility("internal")`, after checking what the x86-64 psABI and GCC make of it | none | less than a day |
 | RC-13 | Varargs: automatic `va_list` objects and definitions with `va_start`, integer and pointer `va_arg`, `va_end` and `va_copy`; then `va_list` parameters; floating `va_arg` after floats S3 | floats S3 for the last part | a day each |
-| RC-14 | Volatile through the intake (semantics in #162), by access kind | none | a day each |
+| RC-14 | Volatile through the intake (semantics: `docs/C-SEMANTICS.md`, *Volatile accesses* and its access-kind subsections, read-modify-write included), by access kind | none | a day each |
 | RC-15 | Atomics A1 (milestone 9): relaxed `__atomic_load_n` and `__atomic_store_n` of naturally aligned integers and pointers under the sequential semantics, with feature detection that advertises only what is admitted | a lean-c-frontend profile option and repin | a day here, after the frontend |
 | RC-16 | Compile time: profile where `sqlite3.c`'s 6.5 minutes go, with `lean-cc --time-report=FILE` (one `frontend+slice` bucket, `Driver/Main.lean`) and a sampling profiler for the breakdown inside it, under `systemd-run --user --scope -p MemoryMax=32G -p MemorySwapMax=0`, on the patched scratch copy until the unit compiles; a report, no optimisation | none | less than a day |
 
@@ -948,9 +965,9 @@ Required test cases:
   are refused at their own checks.
 
 After these, `sqlite3.c`, `shell.c` and `speedtest1.c` are expected to
-stop at what this list leaves: the aggregate members outside the
-slice that no PR here addresses (packed, over-aligned and incomplete
-members among the 3,907), d72-unions (D4), provenance and the alignment
+stop at what this list leaves: the part of the 3,907 aggregate
+diagnostics (aggregates or members outside the slice; 3.2) that no PR
+here addresses, d72-unions (D4), provenance and the alignment
 conversions (#361), jumps (#72), the identity pointer casts and other
 void-ptr conversions, `slice.call-order` (#786), the abi-domain cases
 the PRs above leave, `shell.c`'s gnu-ext (104), and `__int128` unless
