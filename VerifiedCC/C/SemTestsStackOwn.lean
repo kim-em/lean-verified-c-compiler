@@ -1,0 +1,153 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCSpec.C.Step
+
+/-!
+# Regression tests of the C semantics: the stack the units' calls hold (#645 PR C2)
+
+The stack ranges of the calls in progress are read off the trace's
+layout witnesses (`activeCalls`), and three caller behaviours are the
+environment's violation (docs/design/CODE-MODELS.md, section 10, *The
+caller's objects on the same stack*):
+
+* (a) a call in while a live announcement meets the stack below its
+  `top` (`Mem.EnvMeets`): `callIn_meets_below` (and the step:
+  `callIn_meets_envBad`);
+* (b) a return from a call out that leaves an announcement in the stack
+  below the call out's witness (`RetBreach`): `ret_breach_below`,
+  `ret_breach_nested`;
+* (c) an announcement over the frames of a call in progress, between its
+  pending call out's witness and its `top` (`EnvSpec.area`):
+  `area_frames`, `alloc_frames_envBad`, `area_frames_nested`.
+
+And one that is not: an announcement of the caller's own frame, above
+the call's `top`, which meets neither the call's range nor the stack the
+call holds (`callIn_above_ok`, `area_above`), nor a return's
+(`ret_breach_above_witness`). `scripts/mutation_check.py` checks that
+they reject their mutations.
+-/
+
+namespace VerifiedCC.C.SemTestsStackOwn
+
+open VerifiedCC.C
+
+/-- A link with no units. -/
+def L0 : Linked := { target := .x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [] }
+
+/-- An announced 16-byte buffer at `a`. -/
+def bufBlk (a : Nat) : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+
+/-- A memory holding only the announced buffer at `a` (block 0). -/
+def bufMem (a : Nat) : Mem :=
+  { blocks := fun b => if b = 0 then some (bufBlk a) else none,
+    next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The trace of one call in, its stack `[0x7000, 0x8000)`. -/
+def inLog : List Event := [.callIn 64 [] [] 0x7000 0x8000]
+
+/-- ... and its call out, whose argument window ends at `0x7c00`. -/
+def outLog : List Event := inLog ++ [.extCall "g" [] 0x7c00]
+
+/-- ... and a callback from that call out, its top at `0x7a00`, and its
+own call out, whose window ends at `0x7800`. -/
+def nestLog : List Event := outLog ++ [.callIn 64 [] [] 0x7000 0x7a00, .extCall "g" [] 0x7800]
+
+/-! ### (a) A call in with a live announcement below its top -/
+
+/-- A buffer at `0x7f00` lies in a call's stack `[0x7000, 0x8000)`. -/
+theorem callIn_meets_below : (bufMem 0x7f00).EnvMeets 0x7000 0x8000 :=
+  ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩
+
+/-- So the call in is the environment's violation. -/
+theorem callIn_meets_envBad :
+    EnvViolation L0 .any [] [] (bufMem 0x7f00) (.callIn 64 [] [] 0x7000 0x8000) := by
+  refine .inr ⟨_, .nil, .inl ?_, .inr (.inr (.inr callIn_meets_below))⟩
+  rintro ⟨u, d, body, h, -⟩
+  obtain ⟨b, blk, f, hb, -, -, -, hk, -⟩ := h
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at hk
+  · simp [bufMem, h0] at hb
+
+/-- The caller's own buffer at `0x8000`, above the call's top, does not
+meet it. -/
+theorem callIn_above_ok : ¬ (bufMem 0x8000).EnvMeets 0x7000 0x8000 := by
+  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- A buffer that died does not meet the stack either. -/
+theorem callIn_dead_ok : ¬ (Mem.free (bufMem 0x7f00) 0 (bufBlk 0x7f00)).EnvMeets 0x7000 0x8000 := by
+  rintro ⟨b, blk, a, hb, hal, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [Mem.free, bufMem] at hb; subst hb; simp at hal
+  · simp [Mem.free, bufMem, h0] at hb
+
+/-! ### (b) A return leaving an announcement below the call out's witness -/
+
+/-- The calls in progress after the call out: one, waiting with the
+witness `0x7c00`. -/
+theorem active_out : activeCalls outLog = [⟨0x7000, 0x8000, some 0x7c00⟩] := rfl
+
+/-- A buffer at `0x7b00`, below the witness, breaks the return. -/
+theorem ret_breach_below : RetBreach outLog (bufMem 0x7b00) := by
+  show (bufMem 0x7b00).EnvMeets 0x7000 0x7c00
+  exact ⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩
+
+/-- One at `0x7c00`, in the window's end and above, does not. -/
+theorem ret_breach_above_witness : ¬ RetBreach outLog (bufMem 0x7c00) := by
+  show ¬ (bufMem 0x7c00).EnvMeets 0x7000 0x7c00
+  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- In the callback's call out, the innermost call is the callback: the
+return judges the stack below its witness `0x7800`, so the host's buffer
+at `0x7b00`, above the callback's top, is no breach there. -/
+theorem ret_breach_nested : RetBreach nestLog (bufMem 0x7700) ∧ ¬ RetBreach nestLog (bufMem 0x7b00) := by
+  refine ⟨⟨0, _, _, rfl, rfl, rfl, rfl, by decide, by decide⟩, ?_⟩
+  show ¬ (bufMem 0x7b00).EnvMeets 0x7000 0x7800
+  rintro ⟨b, blk, a, hb, -, -, ha, h, -⟩
+  by_cases h0 : b = 0
+  · subst h0; simp [bufMem] at hb; subst hb; simp [bufBlk] at ha; omega
+  · simp [bufMem, h0] at hb
+
+/-- After the call returns, nothing is in progress: no return can break. -/
+theorem active_returned : activeCalls (outLog ++ [.extRet none [], .retOut none fun _ => none]) = [] := rfl
+
+/-! ### (c) An announcement over the frames of a call in progress -/
+
+/-- During the call out, the call holds `[0x7c00, 0x8000)`. -/
+theorem area_frames : EnvSpec.any.area outLog 0x7d00 :=
+  .inr ⟨_, List.mem_singleton.2 rfl, by decide, by decide⟩
+
+/-- So an announcement there, during the call out, is the environment's
+violation. -/
+theorem alloc_frames_envBad :
+    EnvViolation L0 .any outLog [] (bufMem 0x100) (.envStep [.alloc 0x7d00 16]) :=
+  .inl (.allocBad (.inr (.inl ⟨0, by decide, area_frames⟩)))
+
+/-- With the callback in progress, the outer call still holds its frames,
+and the callback holds its own above its witness. -/
+theorem area_frames_nested : EnvSpec.any.area nestLog 0x7d00 ∧ EnvSpec.any.area nestLog 0x7900 := by
+  refine ⟨.inr ⟨⟨0x7000, 0x8000, some 0x7c00⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next], by decide,
+    by decide⟩, .inr ⟨⟨0x7000, 0x7a00, some 0x7800⟩, by simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next],
+    by decide, by decide⟩⟩
+
+/-- The host's stack between the callback's top and the outer call's
+witness, and the caller's frame above the call, are not held. -/
+theorem area_above : ¬ EnvSpec.any.area nestLog 0x7b00 ∧ ¬ EnvSpec.any.area outLog 0x8000 := by
+  refine ⟨?_, ?_⟩ <;> rintro (h | ⟨c, hc, hh⟩)
+  · exact h
+  · simp [nestLog, outLog, inLog, activeCalls, ActiveCall.next] at hc
+    rcases hc with rfl | rfl <;> simp [ActiveCall.Holds] at hh
+  · exact h
+  · simp [outLog, inLog, activeCalls, ActiveCall.next] at hc
+    subst hc; simp [ActiveCall.Holds] at hh
+
+end VerifiedCC.C.SemTestsStackOwn

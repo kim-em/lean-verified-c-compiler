@@ -261,11 +261,11 @@ theorem envViolation_rel {E : C.EnvSpec} {log : List C.Event} {stk' stk : List F
   | extRet r ops =>
     simp only [EnvViolation]
     refine and_congr (retShape_rel h r) (or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl ?_))
-    exact or_congr (notPending_rel h) (or_congr (not_congr (contractOK_rel h _)) (pendingRt_rel h _))
+    exact or_congr (notPending_rel h) (or_congr (not_congr (contractOK_rel h _)) (or_congr (pendingRt_rel h _) Iff.rfl))
   | callIn f args ops =>
     simp only [EnvViolation, callInShape_rel gs, contractOK_rel h, callInTarget_ex gs]
     refine or_congr Iff.rfl (exists_congr fun m₁ => and_congr Iff.rfl (and_congr Iff.rfl (or_congr Iff.rfl
-      (or_congr Iff.rfl ?_))))
+      (or_congr Iff.rfl (or_congr ?_ Iff.rfl)))))
     constructor
     · rintro ⟨u, fn', h2, h3⟩
       obtain ⟨fn, h4, rfl⟩ := (callInTarget_ssa gs).mp h2

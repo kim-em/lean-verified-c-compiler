@@ -831,4 +831,30 @@ theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem
   | input _ ih => exact .input ih
 
 
+/-- Operations that break the contract over an area break it over a
+larger one. -/
+theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem} {ops : List EnvOp}
+    (h : m.EnvBadOps A ops) : m.EnvBadOps A' ops := by
+  induction h with
+  | readBad h => exact .readBad h
+  | read hr _ ih => exact .read hr ih
+  | writeBad h => exact .writeBad h
+  | write hs hw _ ih => exact .write hs hw ih
+  | allocBad h =>
+    rcases h with h | ⟨i, hi, h⟩ | h
+    · exact .allocBad (.inl h)
+    · exact .allocBad (.inr (.inl ⟨i, hi, hA _ h⟩))
+    · exact .allocBad (.inr (.inr h))
+  | @alloc _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA' : ∀ i, i < n → ¬ A' (a + i)
+    · exact .alloc hn hA' hb hv hk ih
+    · refine .allocBad (.inr (.inl ?_))
+      exact Classical.byContradiction fun hne => hA' fun i hi h' => hne ⟨i, hi, h'⟩
+  | freeBad h => exact .freeBad h
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
+
 end VerifiedCC.Proof.CStep
