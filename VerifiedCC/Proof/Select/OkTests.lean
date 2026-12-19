@@ -6,20 +6,21 @@ import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 
 /-!
-# Regression tests of selection's float-free check
+# Regression tests of selection's checks on floating code
 
-`FuncExtra.check` refuses a function with a floating operation, or a
-floating type where the ABI would pass it (`funcFltFree`), which the
-pipeline does not take yet. Lowered C never has
-one (`lin_fltFree`), so these hand-built CFGs are the only test of the
-refusal. Each refused function differs from an accepted one only in its
-floating part:
+Since #692's S3a, `FuncExtra.check` has no floating-point condition:
+selection's simulation carries floating operations and floating values
+where the ABI passes them (`Select.correct`). Lowered C at the flag off
+has none yet (S3b admits them), so these hand-built CFGs are the tests
+that `ShapeExtra` takes them. Each accepted floating function differs
+from an integer one only in its floating part:
 
-* `call_sse_refused`: a call whose result is of class SSE (a `double`);
-* `ret_nested_flt_refused`: an `int` return whose value contains a
+* `call_sse_accepted`: a call whose result is of class SSE (a `double`);
+* `ret_nested_flt_accepted`: an `int` return whose value contains a
   floating operation nested inside an integer one;
-* `flt_load_store_accepted`: a `double` copied by a load and a store,
-  which select at its width, as an integer of that width, passes;
+* `flt_load_store_accepted`: a `double` copied by a load and a store;
+* `flt_edge_accepted`: a `double` block parameter and edge argument, in
+  a function with a `double` parameter and result;
 * `mx_flt_sig_accepted`: at the `Mx` boundary, `Mx.Func.check` accepts a
   function with a `double` parameter, a `double` result, or both (`Mx`
   records their class, `Mx.Func.pflt` and `Mx.Func.rflt`); emission
@@ -58,16 +59,16 @@ def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
 def callG (t : Sty) (sig : Sig) : Cfg.Inst := .op (.call (some ⟨t, ⟨0⟩⟩) (.direct ⟨"g", false⟩) sig [])
 
-theorem call_sse_refused :
+theorem call_sse_accepted :
     FuncExtra.check (fn1 [callG .cint intSig] ret0) = true ∧
-    FuncExtra.check (fn1 [callG (.flt .f64) dblSig] ret0) = false := by decide
+    FuncExtra.check (fn1 [callG (.flt .f64) dblSig] ret0) = true := by decide
 
-/-- `return 0 + !!1.0;` refused, `return 0 + !!1;` accepted. -/
-theorem ret_nested_flt_refused :
+/-- `return 0 + !!1.0;` and `return 0 + !!1;` are both accepted. -/
+theorem ret_nested_flt_accepted :
     FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
       (.lnot (.lnot (.const (s := true) (w := .b32) 1)))⟩))) = true ∧
     FuncExtra.check (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
-      (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩))) = false := by decide
+      (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩))) = true := by decide
 
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
@@ -77,6 +78,19 @@ theorem flt_load_store_accepted :
 /-- `long`, the INTEGER-class type of the tests, and `double`. -/
 abbrev L : Sty := .int .b64 true
 abbrev D : Sty := .flt .f64
+
+/-- `t f(t x) { return x; }` through a second block whose parameter of
+type `t` the entry block's edge passes `x` (in slot 0) to. -/
+def edgeFn (t : Sty) : Cfg.Func :=
+  { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
+    slots := [{ id := 0, size := 8, align := 8, volatile := [] }], params := [(0, t)], entry := 0,
+    blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) 8 .plain)],
+                     term := .jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩ }),
+               (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
+
+/-- A `double` parameter, block parameter, edge argument and result pass,
+as their `long` counterparts do. -/
+theorem flt_edge_accepted : FuncExtra.check (edgeFn L) = true ∧ FuncExtra.check (edgeFn D) = true := by decide
 
 /-- `r f(p x) { return x; }` in `Mx`. -/
 def mxId (p r : Sty) : Mx.Func :=

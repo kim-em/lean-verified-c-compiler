@@ -558,11 +558,11 @@ the target of its simulation).
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692).
   The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating types a node records to `funcFltFree`, the
-  executable check the pipeline runs before selection
-  (`checkLinearised`, through `ShapeExtra.check` and
-  `FuncExtra.check`; `FuncExtra.fltFree` is its proof field), which S3
-  of #692 lifts.
+  and the floating types a call records to `exprFltFree` and
+  `instrFltFree`, the lowering's invariant at the flag off
+  (`Proof.Lower.IOk`) until #692's S3b. The check before selection
+  (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
+  S3a.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule
   (`Backend/X64/Rules.lean`): a pattern, its straight-line `Mx` code and
   its proofs (`RuleSound` against `Mx.exec`, the scratch discipline, the
@@ -586,9 +586,9 @@ the target of its simulation).
   Calls and returns at a floating type are fixed signatures: a floating
   argument or result is recorded as SSE (`Mx.Arg.flt`, the call's
   result class), and a return's class is the function's result type's.
-  The pipeline refuses all of them before selection
-  (`FuncExtra.fltFree`). Until S2b2b of #692, emission refuses them
-  too: a call with a floating argument or result (`callArgsOk`), and a
+  Until S3a of #692 the pipeline refused all of them before selection
+  (`FuncExtra.fltFree`); `Select.correct` covers them since. Until S2b2b,
+  emission refused them too: a call with a floating argument or result (`callArgsOk`), and a
   function whose own signature has a floating parameter or result
   (`unitChecks`' signature check). S2b2b passes floating arguments in
   `%xmm0`-`%xmm7` and a floating result in `%xmm0`.
@@ -627,8 +627,8 @@ the target of its simulation).
   `Cfg.Ok`, the per-unit premise of `Select.correct`; totality reaches `Shape`
   from both (`Shape.of_ok`, below). See `ShapeExtra` and `FuncExtra`
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
-  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms`, `params`,
-  and `fltFree`, see `funcFltFree`). The selected entry block zeroes the
+  `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms` and
+  `params`). The selected entry block zeroes the
   registers of the temporaries live at the entry (the flat semantics
   starts every temporary at zero, `Mx` registers hold anything) before
   storing the arguments; the relation covers only the function's
@@ -1057,8 +1057,8 @@ first PR and agreed with lane G before its proof starts.
   theorems are stated per back end, and the chain above `Cfg` is shared.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
-  operations, calls and returns, and the pipeline's
-  check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
+  operations, calls and returns, proved since #692's S3a; the intake
+  admits them at S3b), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
   with the shared classifier, and variadic definitions (incoming stack
   parameters are in the slice since #755, `Bounds.maxParams` 22; calls

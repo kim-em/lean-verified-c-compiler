@@ -21,11 +21,10 @@ selector.
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `fltFree_expr`, `fltFree_instr`, `fltFree_term`: the pipeline's
-  floating-point check refuses exactly the floating operations' table
-  signatures and a floating type in a call's signature, an edge's
-  argument types or a returned value (a floating `load`, `store` or
-  `set` passes);
+* `fltFree_expr`, `fltFree_instr`: the lowering's floating-point
+  invariant at the flag off refuses exactly the floating operations'
+  table signatures and a floating type in a call's signature (a
+  floating `load`, `store` or `set` passes);
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -106,14 +105,11 @@ theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true :=
 With the floating operations' table signatures (`OpSig.isFltOp`, which
 the table lowers to the floating `Mx` instructions, or for a constant to
 an immediate), the floating types a node records are exactly what the
-pipeline's floating-point check refuses by a node's own constructor and
-recorded types: `exprFltFree`, `instrFltFree` and `termFltFree` hold
-exactly when no node has a floating operation's signature
-(`OpSig.fltFree`) and no floating type occurs in a call's signature, an
-edge's argument types or a returned value (`fltFree_expr`,
-`fltFree_instr`, `fltFree_term`). `funcFltFree` adds the function's signature (its
-parameter and result types), its parameters' types and its blocks'
-parameter types. -/
+lowering's floating-point invariant at the flag off refuses by a node's
+own constructor and recorded types: `exprFltFree` and `instrFltFree`
+hold exactly when no node has a floating operation's signature
+(`OpSig.fltFree`) and no floating type occurs in a call's signature
+(`fltFree_expr`, `fltFree_instr`). -/
 
 /-- A floating operation's table signature. -/
 def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
@@ -148,14 +144,6 @@ def instrSigs (i : IR.Instr) : List OpSig :=
     | .call _ (.direct _) _ args => argsSigs args
     | .call _ (.indirect p) _ args => exprSigs p ++ argsSigs args
 
-/-- The signatures of a terminator and of every node of its operands. -/
-def termSigs (t : Cfg.Term) : List OpSig :=
-  sigOf t :: match t with
-    | .jump e => argsSigs e.args
-    | .branch c t f => exprSigs c ++ argsSigs t.args ++ argsSigs f.args
-    | .ret (some e) => exprSigs e.2
-    | .ret none | .trap => []
-
 theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
   induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]
 
@@ -177,36 +165,6 @@ theorem fltFree_instr (i : IR.Instr) :
       simp only [Bool.and_assoc, Bool.and_comm]
   | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append,
       fltFree_expr]
-
-theorem fltFree_args_typed (es : List AExpr) :
-    es.all aexprFltFree = ((argsSigs es).all (·.fltFree) && es.all (!·.1.isFlt)) := by
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    obtain ⟨t, e⟩ := e
-    simp only [List.all_cons, aexprFltFree, argsSigs, List.all_append, ih, fltFree_expr]
-    cases (exprSigs e).all (·.fltFree) <;> cases t.isFlt <;> simp
-
-theorem fltFree_term (t : Cfg.Term) :
-    termFltFree t = ((termSigs t).all (·.fltFree) &&
-      match t with
-        | .jump e => e.args.all (!·.1.isFlt)
-        | .branch _ t f => t.args.all (!·.1.isFlt) && f.args.all (!·.1.isFlt)
-        | .ret v => v.all (!·.1.isFlt)
-        | _ => true) := by
-  cases t with
-  | ret v =>
-    rcases v with _ | ⟨t, e⟩
-    · rfl
-    · simp [termFltFree, termSigs, sigOf, aexprFltFree, fltFree_expr, Bool.and_comm]
-  | jump e => simp [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_args_typed]
-  | branch c t f =>
-    simp only [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_fixed, fltFree_args_typed, fltFree_expr,
-      List.all_cons, List.all_append, Bool.true_and]
-    cases (exprSigs c).all (·.fltFree) <;> cases (argsSigs t.args).all (·.fltFree) <;>
-      cases (argsSigs f.args).all (·.fltFree) <;> cases t.args.all (!·.1.isFlt) <;>
-      cases f.args.all (!·.1.isFlt) <;> simp
-  | trap => rfl
 
 /-! ### Loads and stores at a symbol or a slot -/
 

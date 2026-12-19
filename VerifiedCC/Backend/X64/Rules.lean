@@ -226,19 +226,18 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
 
-/-! ### No floating point (the floats slice)
+/-! ### No floating point at the flag off (the floats slice)
 
 Selection lowers the floating operations (the table's floating rules,
-`Rules/Baseline.lean`), correctly, and emission takes their `Mx`
-instructions; the selection simulation does not carry the floating rules
-yet, and emission does not take the ABI of floating values at calls and
-returns (docs/design/FLOATS.md, section 16, step 6). Until then, the pipeline
-keeps floating point out of the functions it selects (`funcFltFree`): no
-floating type in their signatures, parameters, block parameters, call
-signatures, edge arguments or returned values, and no floating operation
-in their code. (A temporary of a floating type that only moves between
-memory and temporaries selects at its width; the types that cross a call
-or a return are the ones the ABI passes in other registers.) -/
+`Rules/Baseline.lean`), and its simulation carries them, with floating
+values in signatures, parameters, block parameters, call arguments and
+results and returned values (`Proof/Select`; docs/design/FLOATS.md,
+section 16, S3a). The intake does not admit floating point yet (#692,
+S3b): the lowering at the flag off has no floating operation
+(`exprFltFree`, `instrFltFree`) and no floating type in a call's
+signature (`sigFltFree`), which the lowering's invariants
+(`Proof.Lower.IOk`) and emission's totality (`Proof/Emit/TotalUnit.lean`)
+use. -/
 
 /-- No floating operation. -/
 def exprFltFree : {t : Sty} → Expr t → Bool
@@ -247,8 +246,6 @@ def exprFltFree : {t : Sty} → Expr t → Bool
   | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
   | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
   | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
-
-def aexprFltFree (e : AExpr) : Bool := !e.1.isFlt && exprFltFree e.2
 
 def calleeFltFree : Callee → Bool
   | .direct _ => true
@@ -268,25 +265,6 @@ def instrFltFree : IR.Instr → Bool
   | .intToPtr _ e => exprFltFree e
   | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
   | .farith .. | .fconv .. => false
-
-def instFltFree : Cfg.Inst → Bool
-  | .op i => instrFltFree i
-  | .alloc _ | .free _ => true
-
-def edgeFltFree (e : Cfg.Edge) : Bool := e.args.all aexprFltFree
-
-def termFltFree : Cfg.Term → Bool
-  | .jump e => edgeFltFree e
-  | .branch c t f => exprFltFree c && edgeFltFree t && edgeFltFree f
-  | .ret v => v.all aexprFltFree
-  | .trap => true
-
-/-- A function with no floating operation, and no floating type in its
-signature, parameters, block parameters, call signatures, edge arguments
-or returned values (a floating load or store is allowed). -/
-def funcFltFree (f : Cfg.Func) : Bool :=
-  sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
-    f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term
 
 end Select
 
@@ -1012,7 +990,7 @@ def Sty.ints : List Sty := [.int .b8 false, .int .b8 true, .int .b16 false, .int
   .int .b32 false, .int .b32 true, .int .b64 false, .int .b64 true, .ptr]
 
 /-- Every scalar type. A floating temporary moves between memory and
-temporaries at its width as an integer would (`funcFltFree` allows it), so
+temporaries at its width as an integer would, so
 `temp`, `set`, `load`, `store` and `init` have table signatures at the
 floating types too. -/
 def Sty.all : List Sty := Sty.ints ++ [.flt .f32, .flt .f64]
