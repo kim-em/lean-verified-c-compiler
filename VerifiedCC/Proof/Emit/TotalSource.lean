@@ -5,13 +5,17 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Ssa.Preserve
+import VerifiedCC.Proof.Opt.Pass
 
 /-!
 # Emission's premises, from the source
 
-This file proves, of the selected unit `m = selectWith opt (middle q)`
-(any optional rules `opt`) of a lowered unit `q`, the facts behind
-`NamesOk'` and emission's checks `unitChecks`. `Emit.total'` takes
+This file proves, of the selected unit `m = selectWith opt g` (any
+optional rules `opt`) of a unit `g` whose blocks are `BlockGood` (for
+the intake, the middle end's output of a lowered unit `q` after the
+passes of any level, `middleAt o q`: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`), the facts
+behind `NamesOk'` and emission's checks `unitChecks` that read the
+bodies. `Emit.total'` takes
 those premises of the *prepared* unit `prepare m` (preparation, which
 destroys SSA block parameters, can change the code and so the sections
 `unitChecks` reads), and `Main/Total.lean` supplies them by the
@@ -19,9 +23,13 @@ transport lemmas `Proof.Destruct.prepare_ok`,
 `Proof.Destruct.namesOk'_prepare` and `Proof.Destruct.unitChecks_prepare`
 from the facts on `m`. This file proves the instruction-level parts from the lowering's facts
 (`EmitFacts.lean`, `LinChecks.lean`): SSA construction keeps them
-(`BlockGood.rw`), and selection keeps the symbols of the `Cfg` code
+(`BlockGood.rw`), selection keeps the symbols of the `Cfg` code
 (`selInstr_syms`) and its calls' callees, widths and argument counts
-(`selInstr_call`).
+(`selInstr_good`), and `BlockGood` is a fact of each reference of a
+unit (`KeyGood`, over `Opt.Refs`) with `Opt.ProgCommon`'s call and
+return typing (`blocksGood_of_refs`, `refs_middle`), which the passes
+keep (`Opt.run_refs`, `Opt.run_pre`; docs/design/OPT.md, section 2.1,
+*Emission's facts*).
 
 Owner: lane T (totality).
 -/
@@ -182,8 +190,38 @@ section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {q : Lc.Unit}
 
-/-- What every instruction of a lowered body satisfies. -/
-def BI (p : Ast.Program) (i : IR.Instr) : Prop := IGood p (C.usedSyms p) i ∧ i.sigOk = true
+/-- What a direct call's reference (its callee and signature) satisfies
+in a lowered unit: as `CallGood`, without the destination, which is no
+reference (selection takes the result's width from the signature,
+`selDst`, so a pass may drop a dead result's destination): a direct call
+of a function `d` the unit declares, through a prototyped function type
+`fty` compatible with `d`'s type, at the signature of
+`Slice.callType fty args` (for a variadic `fty`, its parameters followed
+by the trailing arguments' types), with `Typed.callArity`. -/
+def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
+  ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+    P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
+    fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+    Frontend.Typed.callArity fty args = true
+
+/-- A call is direct, of a callee and signature `CallKey` takes. -/
+def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
+  | .call _ (.direct f) sig _ => CallKey P S f sig
+  | .call _ (.indirect _) _ _ => False
+  | _ => True
+
+theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} (h : CallGood P S i) : CallK P S i := by
+  cases i with
+  | call dst f sig args =>
+    obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8⟩ := h
+    exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8⟩
+  | _ => trivial
+
+/-- What every instruction of a lowered body satisfies: its symbols are
+the unit's (`ISyms`), a call is a `CallK`, and it agrees with its
+signature. -/
+def BI (p : Ast.Program) (i : IR.Instr) : Prop :=
+  (ISyms (SymGood p (C.usedSyms p)) i ∧ CallK p (C.usedSyms p) i) ∧ i.sigOk = true
 /-- What every condition satisfies. -/
 def BC (p : Ast.Program) {w : Bits} {s : Bool} (c : IR.Expr (.int w s)) : Prop := CGood p (C.usedSyms p) c
 /-- What every returned value satisfies. -/
@@ -211,7 +249,8 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
     rfl rfl hl rfl rfl htf.1.1.1.2 (stmtRefs_used hf hb)
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
-  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)).mono (fun _ h => h) (fun _ h => h.1) (fun _ h => h)
+  exact (h1.and _ (Lc.Stmt.Every.of_check _ h2)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)
+    (fun _ h => h.1) (fun _ h => h)
 
 /-- The blocks of the linearisation of a lowered function. -/
 theorem lin_good (hq : lower p = .ok q) (hok : Lc.Ok q) {fn : Lc.Func} (h : fn ∈ q.funcs) :
@@ -271,13 +310,10 @@ theorem isyms_renI (u d : ATemp → Nat) (i : IR.Instr) : ISyms G (renI u d i) �
     cases f <;> simp [renI, renCallee, ISyms, esyms_renE, renA]
   | _ => simp only [renI, ISyms, esyms_renE]
 
-theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) {i : IR.Instr}
-    (h : CallGood P S i) : CallGood P S (renI u d i) := by
+theorem callK_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) {i : IR.Instr}
+    (h : CallK P S i) : CallK P S (renI u d i) := by
   cases i with
-  | call dst f sig args =>
-    obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
-    refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
-    rw [← h7]; cases dst <;> rfl
+  | call dst f sig args => cases f <;> exact h
   | _ => trivial
 
 theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
@@ -285,7 +321,7 @@ theorem instEvery_rwInst (N : Nat) (σ : Env) (n : Nat) {i : Cfg.Inst} (h : Line
   cases i with
   | op i =>
     obtain ⟨⟨hs, hc⟩, hk⟩ := h
-    exact ⟨⟨(isyms_renI _ _ i).2 hs, callGood_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
+    exact ⟨⟨(isyms_renI _ _ i).2 hs, callK_renI _ _ hc⟩, by rw [Proof.Ssa.sigOk_renI]; exact hk⟩
   | alloc _ | free _ => trivial
 
 theorem argsGood_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) {e : Cfg.Edge}
@@ -336,6 +372,177 @@ theorem middle_good {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q)
 
 end
 
+/-! ### Emission's facts over the references
+
+docs/design/OPT.md, section 2.1, *Emission's facts*. What `BlockGood`
+asks of a unit's blocks is a fact of each of its references (`KeyGood`,
+over `Opt.Refs`) together with `Opt.ProgCommon`'s call and return
+typing: `blocksGood_of_refs`. The middle end's output has it of every
+reference (`refs_middle`), and a pass adds no reference
+(`Opt.Pass.Correct.refs`, `Opt.run_refs`) and keeps `ProgCommon`
+(`Opt.run_pre`), so the units after the passes have `BlockGood` too
+(`Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`). -/
+
+section
+open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
+open Proof.Opt (RefKey exprRefs instrRefs instRefs edgeRefs termRefs funcRefs Refs ProgCommon)
+variable {p : Ast.Program}
+
+/-- **What emission's totality takes of one reference** of the code of a
+unit lowered from `p`: a symbol named is one of the unit's by its
+linkage, used by its definitions, or a string literal's object
+(`SymGood`); a call is direct, with a callee and signature as `CallKey`
+asks; a slot named, nothing. -/
+def KeyGood (p : Ast.Program) : RefKey → Prop
+  | .sym r => SymGood p (C.usedSyms p) r
+  | .call (some f) sig => CallKey p (C.usedSyms p) f sig
+  | .call none _ => False
+  | .slot _ _ => True
+
+theorem esyms_iff_refs (fn : SymRef) : ∀ {t : Sty} (e : Expr t),
+    ESyms (SymGood p (C.usedSyms p)) e ↔ ∀ k ∈ exprRefs fn e, KeyGood p k := by
+  intro t e
+  induction e with
+  | bin _ a b iha ihb | shift _ a b iha ihb | cmp _ a b iha ihb | fcmp _ a b iha ihb =>
+    simp only [ESyms, exprRefs, List.mem_append, or_imp, forall_and, iha, ihb]
+  | un _ a ih | lnot a ih | conv a ih | fneg a ih | ftruth a ih | itof a ih | ftoi a ih =>
+    simp only [ESyms, exprRefs, ih]
+  | sym g => simp [ESyms, exprRefs, KeyGood]
+  | slot => simp [ESyms, exprRefs, KeyGood]
+  | temp | const | null | fconst => simp [ESyms, exprRefs]
+
+theorem args_iff_refs (fn : SymRef) (args : List AExpr) :
+    (∀ a ∈ args, ESyms (SymGood p (C.usedSyms p)) a.2) ↔ ∀ k ∈ args.flatMap (fun a => exprRefs fn a.2), KeyGood p k := by
+  simp only [List.mem_flatMap, esyms_iff_refs fn]
+  exact ⟨fun h k ⟨a, ha, hk⟩ => h a ha k hk, fun h a ha k hk => h k ⟨a, ha, hk⟩⟩
+
+/-- An instruction of the middle end's output: its references. -/
+theorem refs_of_bi (fn : SymRef) {i : IR.Instr} (h : BI p i) : ∀ k ∈ instrRefs fn i, KeyGood p k := by
+  obtain ⟨⟨hs, hc⟩, -⟩ := h
+  cases i with
+  | call dst f sig args =>
+    cases f with
+    | indirect _ => exact hc.elim
+    | direct g =>
+      have ha := (args_iff_refs fn args).1 hs.2
+      intro k hk
+      simp only [instrRefs, List.mem_cons] at hk
+      rcases hk with rfl | hk
+      · exact hc
+      · exact ha k hk
+  | _ =>
+    simp only [ISyms] at hs
+    simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn]
+    first | exact hs | exact ⟨hs.1, hs.2⟩
+
+/-- An instruction whose references are good and that agrees with its
+signature (`Bridge.CallTyped`): `BI`. -/
+theorem bi_of_refs (fn : SymRef) {i : IR.Instr} (hr : ∀ k ∈ instrRefs fn i, KeyGood p k)
+    (hc : Bridge.CallTyped (.op i)) : BI p i := by
+  cases i with
+  | call dst f sig args =>
+    obtain ⟨hargs, hdst⟩ := hc
+    cases f with
+    | indirect q => exact (hr (.call none sig) (by simp [instrRefs])).elim
+    | direct g =>
+      have hk : CallKey p (C.usedSyms p) g sig := hr (.call (some g) sig) (by simp [instrRefs])
+      obtain ⟨s, ln, -, -, -, rfl, hl, hu, -⟩ := hk
+      have ha := (args_iff_refs fn args).2 fun k hk => hr k (by simp only [instrRefs]; exact List.mem_cons_of_mem _ hk)
+      refine ⟨⟨⟨.inl ⟨s, ln, rfl, hl, hu⟩, ha⟩, hr (.call (some _) sig) (by simp [instrRefs])⟩, ?_⟩
+      simp only [IR.Instr.sigOk, hargs, beq_self_eq_true, Bool.true_and]
+      cases dst with
+      | none => rfl
+      | some x => simp [← hdst x rfl]
+  | _ =>
+    simp only [instrRefs, List.mem_append, or_imp, forall_and, ← esyms_iff_refs fn] at hr
+    refine ⟨⟨?_, trivial⟩, rfl⟩
+    simp only [ISyms]
+    first | exact hr | exact ⟨hr.1, hr.2⟩
+
+theorem refs_of_inst (fn : SymRef) {i : Cfg.Inst} (h : Linearise.InstEvery (BI p) i) :
+    ∀ k ∈ instRefs fn i, KeyGood p k := by
+  cases i with
+  | op i => exact refs_of_bi fn h
+  | alloc ss | free ss =>
+    intro k hk
+    simp only [instRefs, List.mem_map] at hk
+    obtain ⟨s, -, rfl⟩ := hk
+    trivial
+
+theorem inst_of_refs (fn : SymRef) {i : Cfg.Inst} (hr : ∀ k ∈ instRefs fn i, KeyGood p k)
+    (hc : Bridge.CallTyped i) : Linearise.InstEvery (BI p) i := by
+  cases i with
+  | op i => exact bi_of_refs fn hr hc
+  | alloc _ | free _ => trivial
+
+theorem refs_of_term (fn : SymRef) {ret : Option Sty} {t : Cfg.Term} (h : TermGood p ret t) :
+    ∀ k ∈ termRefs fn t, KeyGood p k := by
+  cases t with
+  | jump e => exact (args_iff_refs fn e.args).1 h
+  | branch c t f =>
+    obtain ⟨hc, ht, hf⟩ := h
+    simp only [termRefs, edgeRefs, List.mem_append, or_imp, forall_and]
+    exact ⟨⟨(esyms_iff_refs fn c).1 hc, (args_iff_refs fn _).1 ht⟩, (args_iff_refs fn _).1 hf⟩
+  | ret v =>
+    cases v with
+    | none => intro k hk; exact nomatch hk
+    | some v => exact (esyms_iff_refs fn v.2).1 (h.1 v rfl)
+  | trap => intro k hk; exact nomatch hk
+
+theorem term_of_refs {fn : Cfg.Func} {t : Cfg.Term} (hr : ∀ k ∈ termRefs fn.name t, KeyGood p k)
+    (ht : Bridge.RetTyped fn t) : TermGood p fn.sig.ret t := by
+  cases t with
+  | jump e => exact (args_iff_refs fn.name e.args).2 hr
+  | branch c t f =>
+    simp only [termRefs, edgeRefs, List.mem_append, or_imp, forall_and] at hr
+    exact ⟨(esyms_iff_refs fn.name c).2 hr.1.1, (args_iff_refs fn.name _).2 hr.1.2, (args_iff_refs fn.name _).2 hr.2⟩
+  | ret v =>
+    refine ⟨fun e he => ?_, fun e he => ?_⟩
+    · subst he; exact (esyms_iff_refs fn.name e.2).2 hr
+    · subst he; exact ht
+  | trap => trivial
+
+/-- **The references of a function whose blocks are `BlockGood`.** -/
+theorem refs_of_blockGood {fn : Cfg.Func} {ret : Option Sty} (h : ∀ lb ∈ fn.blocks, BlockGood p ret lb.2) :
+    ∀ k ∈ funcRefs fn, KeyGood p k := by
+  intro k hk
+  simp only [funcRefs, List.mem_flatMap, List.mem_append] at hk
+  obtain ⟨lb, hlb, (⟨i, hi, hk⟩ | hk)⟩ := hk
+  · exact refs_of_inst fn.name ((h lb hlb).1 i hi) k hk
+  · exact refs_of_term fn.name (h lb hlb).2 k hk
+
+/-- **`BlockGood` from the references** and `ProgCommon`'s typing of the
+calls and returns of a function's blocks. -/
+theorem blockGood_of_refs {fn : Cfg.Func} (hr : ∀ k ∈ funcRefs fn, KeyGood p k) {lb : IR.Label × Cfg.Block}
+    (hlb : lb ∈ fn.blocks) (hc : ∀ i ∈ lb.2.body, Bridge.CallTyped i) (ht : Bridge.RetTyped fn lb.2.term) :
+    BlockGood p fn.sig.ret lb.2 := by
+  have hr' : ∀ k ∈ lb.2.body.flatMap (instRefs fn.name) ++ termRefs fn.name lb.2.term, KeyGood p k :=
+    fun k hk => hr k (List.mem_flatMap.2 ⟨lb, hlb, hk⟩)
+  simp only [List.mem_append, List.mem_flatMap, or_imp, forall_and] at hr'
+  exact ⟨fun i hi => inst_of_refs fn.name (fun k hk => hr'.1 k ⟨i, hi, hk⟩) (hc i hi), term_of_refs hr'.2 ht⟩
+
+/-- **Every block of a unit is `BlockGood`** when every reference of the
+unit is good (`KeyGood`, over `Opt.Refs`) and `ProgCommon` holds of it:
+the facts emission's totality takes of the bodies, for any unit with
+these facts, such as the units after the passes
+(`Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`). -/
+theorem blocksGood_of_refs {g : Cfg.Unit} (hr : ∀ k, Refs g k → KeyGood p k) (hp : ProgCommon g) :
+    ∀ fn ∈ g.funcs, ∀ lb ∈ fn.blocks, BlockGood p fn.sig.ret lb.2 := by
+  intro fn hfn lb hlb
+  obtain ⟨l, b⟩ := lb
+  exact blockGood_of_refs (fun k hk => hr k ⟨fn, hfn, hk⟩) hlb (hp.calls fn hfn l b hlb) (hp.rets fn hfn l b hlb)
+
+/-- **Every reference of the middle end's output is good**, for a lowered
+unit (`middle_good`, `refs_of_blockGood`). -/
+theorem refs_middle {q : Lc.Unit} (hq : Compile.lower p = .ok q) (hok : Lc.Ok q) :
+    ∀ k, Refs (Compile.middle q) k → KeyGood p k := by
+  rintro k ⟨fn, hfn, hk⟩
+  rw [Compile.middle_eq] at hfn
+  obtain ⟨fn, hfn', rfl⟩ := List.mem_map.1 hfn
+  exact refs_of_blockGood (middle_good hq hok hfn') k hk
+
+end
+
 /-! ### Selection keeps what the lowered bodies satisfy -/
 
 section
@@ -345,7 +552,10 @@ variable {p : Ast.Program} {opt : List Rules.Rule}
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
+    cases f with
+    | indirect _ => exact h.1.2.elim
+    | direct f =>
+    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
     rw [selInstr_direct]
@@ -359,7 +569,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_,
         ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
-      · rw [← hdst]; cases dst <;> rfl
+      · cases sig.ret <;> rfl
       · have h1 := hff.1
         rw [← hok.1] at h1
         rw [selArgs_flt]; simpa [List.all_map] using h1
@@ -449,17 +659,18 @@ theorem selBlock_good {ret : Option Sty} {b : Cfg.Block} (h : BlockGood p ret b)
   · exact selBody_good hi k x hx
   · exact this.1 x hx
 
-/-- **The blocks of the selected unit of a lowered unit**: their
-instructions are `MGood`, their terminators name the unit's symbols, and
-return values of their function's result width, for any optional rules
-`opt`. -/
-theorem select_good (hq : lower p = .ok q) {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt (Compile.middle q)).funcs) :
+/-- **The blocks of the selected unit of a unit whose blocks are
+`BlockGood`** (such as the middle end's output of a lowered unit, after
+the passes: `Proof.Emit.post_good`, `Proof/Emit/TotalUnit.lean`): their instructions are `MGood`, their
+terminators name the unit's symbols, and return values of their
+function's result width, for any optional rules `opt`. -/
+theorem select_good {g : Cfg.Unit} (hg : ∀ fn ∈ g.funcs, ∀ lb ∈ fn.blocks, BlockGood p fn.sig.ret lb.2)
+    {f : Mx.Func} (hf : f ∈ (Backend.X64.selectWith opt g).funcs) :
     ∀ lb ∈ f.blocks, (∀ x ∈ lb.2.body, MGood p (C.usedSyms p) x) ∧
       (∀ g ∈ termSyms lb.2.term, SymGood p (C.usedSyms p) g) ∧ Backend.X64.retWidthOk f lb.2.term = true := by
-  have hok := lower_lcOk hq
-  simp only [Backend.X64.selectWith, Compile.middle_eq, List.map_map, List.mem_map, Function.comp_def] at hf
+  simp only [Backend.X64.selectWith, List.mem_map] at hf
   obtain ⟨fn, hfn, rfl⟩ := hf
-  have hb := middle_good hq hok hfn
+  have hb := hg fn hfn
   intro lb hlb
   simp only [selFunc, List.mem_cons] at hlb
   rcases hlb with rfl | hlb

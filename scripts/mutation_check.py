@@ -20949,7 +20949,7 @@ MUTATIONS += [
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → True\n")],
          test=(C_TESTS_CS, "hN_unsafe")),
     dict(id="cs-safe-envplace-drop",
-         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_seven admits it (h_runs' call with no operations still is safe)",
+         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe)",
          file=C_CALLSPEC,
          hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
                  "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → False\n")],

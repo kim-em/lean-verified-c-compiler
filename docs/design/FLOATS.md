@@ -1016,13 +1016,12 @@ Not yet:
   intake refuses both;
 - `lower` of floating expressions (floats PR 3b): see the status of
   floats PR 3b-1 below;
-- selection (step 6). `Select.funcFltFree` is part of `FuncExtra`, which
-  the pipeline decides after linearisation. It requires no floating
-  operation, and no floating type in a signature, parameter, block
-  parameter, edge argument or returned value. A temporary of a floating
-  type that only moves between memory and temporaries is allowed, since
-  it selects at its width. Lowered code passes the check
-  (`LinChecks.lin_fltFree`).
+- the intake of floating programs (S3b): selection itself is done
+  (step 6). Until S3a, `Select.funcFltFree`, part of `FuncExtra`, kept
+  floating operations, floating types where the ABI passes them, and
+  floating block parameters and edge arguments out of the selected code; S3a drops it and proves `Select.correct` for
+  floating code (section 16, the S3a note), and `FuncExtra` has no
+  floating condition.
   Floating temporaries get the register numbers 5 modulo 6
   (`Select.tempId`). The other temporaries and the scratch registers
   keep their numbers. The argument registers' numbers double, which
@@ -1560,10 +1559,16 @@ passes the count is refused until S3 by the intake's type check
 runs (it takes no flag). It lowers through the separate `lowerAt true`.
 If the pipeline called `lowerAt true` with nothing else changed, the
 next gate, `checkLowered`, would refuse it first, since it runs
-`Frontend.Typed.check` at the flag off; only a floating CFG that reached
-`checkLinearised` would be refused there (the selection's `ShapeExtra`,
-whose `FuncExtra` includes `Select.funcFltFree`). The pin flip must move
-all three.
+`Frontend.Typed.check` at the flag off. Until S3a a CFG with a floating
+operation, or with a floating type in a signature, parameter, block
+parameter, edge argument or returned value (such as this definition's),
+that reached `checkLinearised` was refused there too (the selection's
+`ShapeExtra`, whose `FuncExtra` included `Select.funcFltFree`; a
+floating load and store was allowed). S3a drops that condition, so of
+the compiler pipeline's three gates the pin flip (S3b) has two left to
+move; the driver's `sourceCheck` and the statements (`Main.Intake`,
+`TotalWTStatement`) move with them, all through the two shared pins
+(section 16, the S3a note).
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -1698,10 +1703,9 @@ NaN or an infinity, is undefined in `Mx` (`.wrong`) exactly where it is
 in C (C17 6.3.1.4p1, and 4p2 for the non-finite values) and the flat
 semantics has no value, so the tile's soundness never needs it to run
 (`ftoi_sound`). The rules are proved at the tile level (`RuleSound`,
-through `exprTile` and `selInstr_flat`); `Select.correct` still takes
-`ShapeExtra`, whose `funcFltFree` rules out every function with a
-floating operation, and lifting it (S3) has to carry the rules through
-that simulation. Each floating operation's table signature has a baseline
+through `exprTile` and `selInstr_flat`), and since S3a `Select.correct`
+carries them through the simulation: `ShapeExtra` no longer rules out
+floating code. Each floating operation's table signature has a baseline
 rule (`Rules/Baseline.lean`). Since S2b2a there are no refused
 signatures: S2b2a adds fixed signatures for a call's floating result
 and a floating return (a call's argument types are not part of its
@@ -1721,8 +1725,8 @@ unchanged: floating values spill to the same 8-byte slots, which need no
 and every SSE instruction emitted has register operands only, so no SSE
 memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
 only within one instruction's sequence, never across instructions or
-calls. The pipeline's `funcFltFree` keeps the floating instructions out
-of the selected code until S3, which drops it.
+calls. Until S3a the pipeline's `funcFltFree` kept the floating
+instructions out of the selected code; S3a drops it.
 
 **As built: emission (#692, S2a).** Each floating instruction has a
 sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
@@ -2608,7 +2612,46 @@ it to be closed.
    selection of the floating operations (section 9, "As built"); S2a is
    emission of the floating instructions, the unsigned 64-bit sequences
    included (section 9, "As built: emission"); S2b is the floating ABI at
-   calls, returns and parameters; S3 drops `funcFltFree`.
+   calls, returns and parameters; S3 switches floats on, in two PRs
+   (the S3a note below).
+
+   **As built (2026-12-19): S3 is split into S3a and S3b.** S3a drops
+   `Select.funcFltFree` from `FuncExtra` (so from `ShapeExtra.check`,
+   which `checkLinearised` runs) and proves `Select.correct` for
+   floating code: the simulation passes floating parameters, call
+   arguments and results and returned values as SSE values
+   (`Cfg.FVal.abi`, `Mx.abiOf`; `Proof/Select/Entry.lean`, `Args.lean`,
+   `Terms.lean`, `Correct.lean`), and floating block parameters and edge
+   arguments as any temporary. The intake is unchanged: the pipeline
+   still runs `lower` at the flag off and `checkLowered` at the flag
+   off, so no lowered program has floating code yet. The flag-off facts
+   stay: the lowering's invariant (`exprFltFree` and `instrFltFree` in
+   `Proof.Lower.SlotsLt` and `IOk`), and the signature facts emission's
+   totality uses (`sigFltFree` through `Proof.Lower.sigOf?_fltFree`, in
+   `Proof/Emit/TotalUnit.lean` and `TotalSource.lean`). SSA
+   construction still leaves floating temporaries unrenamed
+   (`Compile/Ssa.lean`); renaming them is a later change. S3b flips the
+   pins. They are the two shared definitions `Slice.check := checkAt
+   false` and `Typed.check := checkAt false` (docs/TRUST.md, *The floats
+   slice's flag*), which every place the flag-off intake is decided or
+   stated reads:
+   - the compiler: `lower` (`Slice.check`, through `sourceRejections`,
+     and `Typed.check`) and `checkLowered` (`Frontend.Typed.check`);
+   - the driver: `Compile.sourceCheck`, which `Driver/Frontend.lean` runs
+     before the compiler (`sourceRejections`, so `Slice.check`, then
+     `Typed.check`);
+   - the statements: `Main.Intake` (`Slice.InSlice ∧ Frontend.Typed ∧ …`)
+     and `TotalWTStatement` (`WellTyped ∧ Slice.InSlice`), in
+     `VerifiedCCSpec/Correctness.lean`, so a floating unit is outside
+     both totality statements and the refinement ones until the pins
+     move. The two definitions are in every statement's closure (the
+     statement-deps goldens change), and docs/TRUST.md's account of the
+     flag changes with them;
+   - emission's totality at the flag (`sigOf?`, `CallGood`), the ABI
+     tests (`abi/s3-22int-double`, a foreign variadic
+     `int v(double, ...)` call with 22 INTEGER arguments) and
+     `Correctness.lean`'s docstring on the bounds (22 INTEGER and 8
+     SSE).
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

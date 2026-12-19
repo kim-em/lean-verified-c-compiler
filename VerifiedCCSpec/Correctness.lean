@@ -53,8 +53,9 @@ this file.
 Units `units` (each with its options, among them the unit tag) compile
 (`compile`); their objects, placed at `bases`, link with the foreign
 components `foreign` (GCC output, the C library, the startup files) into
-`L` (`Link.link`, which checks symbol resolution and the unit tags'
-distinctness, `duplicateLabel`); the source units link (`C.Linked.WF`);
+`L` (`Link.link`, which checks symbol resolution and that the labels
+surviving resolution are distinct, `duplicateLabel`: it sees only labels,
+not unit tags); the source units link (`C.Linked.WF`);
 and the image of `L` is loaded (`Open.LinkLoaded`: `Link.LinkLoaded`,
 the boundary's addresses and a guard of at least a page, and every object
 our units declare and the foreign components define at least as large as
@@ -138,10 +139,15 @@ is final: an environment that acts at the top level and then never
 calls in or ends the process (reading the units' exported state for ever
 after the last return) has those operations in no trace, and the
 statements say nothing about them (docs/C-SEMANTICS.md, *Restrictions*,
-10). Nor do they cover a foreign function handing out the address of a
-foreign global that no unit declares: it is in the footprint, so its
-announcement is a violation, and the pointer has no provenance in the
-source (*Restrictions*, 8 (d)).
+10). Nor do they cover every use of the address of a foreign global
+that a foreign function hands out when startup gave the global no block
+(no unit declares and uses it under any name) and no earlier
+announcement gave it one: announcing it is a bad operation where the
+announcement's span meets the footprint (`C.Mem.EnvBadOps.allocBad`,
+when the operations reach it), and the pointer, unannounced, is rebuilt
+from the candidate blocks at the return (`C.OfAbi.ptr`,
+`C.Mem.IntToPtr`), so a later use can fail where C17 defines it
+(*Restrictions*, 8 (d), which gives the cases).
 
 Nor do they cover a real execution past its first access below the
 initial mapping of Linux's main stack: the stack `st` is fixed, its guard
@@ -222,7 +228,8 @@ before the foreign components `foreign`, into `L`, a link of profile
 executable (`Link.link`; a shared object's link ignores it; the open
 semantics does not use it). The compiler is a parameter so that its body is not
 part of what the statements depend on (docs/design/HYGIENE.md): the
-statements hold of whatever it computes. -/
+statements hold of whatever it computes. The proved instances of the
+statements (`Main`) are for `Compile.compileObj`. -/
 def LinkedFrom (compile : Compiler) (units : List (Opts × Ast.Program))
     (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label) (L : Link.Linked)
     (prof : Link.Profile := .exe) : Prop :=
@@ -247,8 +254,8 @@ def _root_.VerifiedCC.Compile.Opts.TagOk (o : Opts) : Prop :=
 (`C.Linked.statics`): its name for a symbol of external linkage,
 `Open.localLabel` of its unit's tag for a symbol of internal linkage or
 an anonymous object of the unit, a string literal (the labels emission
-gives the symbols, as `ifaceOf`'s entries, and is to give the literals,
-whose emission is later work). -/
+gives the symbols, as `ifaceOf`'s entries, and the literals: a literal's
+symbol `.str.N` gives the label `tag..str.N`, #695). -/
 def imageLabel (units : List (Opts × Ast.Program)) (s : C.Sym) : Option Label :=
   match s.unit with
   | none => some s.name
@@ -307,13 +314,16 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
-memory of the statements' initial states (`ImageStart`). For the
+memory of the statements' defined initial states (`ImageStart`'s
+`.wait [] (pin T units L m)`; where `C.StartupOK` fails, the initial
+state is `.wrong` instead). For the
 compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
 statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
 and for a startup memory `m` with `C.InitMem` and `ImageMem`, it has a
-consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
-`Main.imageStart_consistent` for `ImageStart`'s initial states (issue
-#733). -/
+consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`. For
+`ImageStart`'s initial states, `Main.imageStart_consistent` gives, under
+the same premises, either branch: `.wrong`, or `.wait [] m'` with a
+consistent placement of `m'` (issue #733). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
