@@ -1399,6 +1399,39 @@ theorem typed_callee_compat :
       (true, false, false, false) := by
   decide
 
+/-- A function pointer `fp` of type `int (*)(int)` (fn-ptr F3a), as a value. -/
+def fnPtrTyI : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [intTy] false true)) {} none)) {} none
+def calleeFp : Ast.Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) fnPtrTyI .lvalue pos0) false false) fnPtrTyI .rvalue
+    pos0
+
+/-- A call through a function pointer (fn-ptr F3a) is through its
+pointee's type (`Typed.fnPtrTo`), not another, and `Typed`'s object
+pointer predicates exclude it (`isPtr`, `qIsPtr`) where `isFnPtrE`
+admits it. -/
+theorem typed_fnptr_callee :
+    (Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [] false true) calleeFp,
+      Frontend.Typed.calleeCompat ctxG (.mk intTy [intTy] true true) calleeFp,
+      Frontend.Typed.isPtr calleeFp, Frontend.Typed.qIsPtr fnPtrTyI, Frontend.Typed.isFnPtrE calleeFp) =
+      (true, false, false, false, false, true) := by
+  decide +kernel
+
+/-- The pointer to `int (void)` that `g` decays to. -/
+def fnPtrTyV : LeanCFrontend.Ast.QualType := .mk (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) {} none
+def convG (dst : Ast.QualType) : Ast.Expr := .mk (.conv .pointerToPointer calleeG false false) dst .rvalue pos0
+def addrG (ty : Ast.QualType) : Ast.Expr :=
+  .mk (.addrOf (.mk (.var (.global "g")) (.mk (.function (.mk intTy [] false true)) {} none) .lvalue pos0)) ty .rvalue pos0
+
+/-- A conversion between two pointers to functions is `Typed` (fn-ptr
+F3b-i, C17 6.3.2.3p8), one to `void *` is not; `&g` is, at a pointer to
+`g`'s type only (as `g`'s decay). -/
+theorem typed_fnptr_conv_addr :
+    (Frontend.Typed.expr ctxG (convG fnPtrTyI), Frontend.Typed.expr ctxG (convG (.mk (.pointer (.mk .void {} none)) {} none)),
+      Frontend.Typed.expr ctxG (addrG fnPtrTyV), Frontend.Typed.expr ctxG (addrG fnPtrTyI)) =
+      (true, false, true, false) := by
+  decide +kernel
+
 /-- The declarations of a unit with every parameter made `int *`. -/
 def ptrParamDecls (p : Ast.Program) : Ast.Program :=
   { p with functions := p.functions.map fun f => if f.body.isNone then

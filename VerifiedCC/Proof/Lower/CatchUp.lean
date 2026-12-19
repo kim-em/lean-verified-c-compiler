@@ -105,7 +105,9 @@ theorem node'_kids {fl : Bool} {Y : Typed.Ctx} {n ty es} (h : Typed.node' Y ty n
     simp only [Typed.node', Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact .inr (.inr h.1.1.1.1.1)
+    · rcases Bool.or_eq_true_iff.mp h.1.1.1.1.1 with h' | h'
+      · exact .inr (.inr h')
+      · exact .inl (Bool.and_eq_true_iff.mp h').1
     · exact argList_kids h.1.2 x hx
   case cmp k _ _ _ =>
     unfold Typed.node' at h

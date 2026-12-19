@@ -19,6 +19,17 @@ section
 open LeanCFrontend LeanCFrontend.Ast
 variable {p : Program}
 
+/-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
+theorem Typed.sigTyOk_slice {q : QualType} (h : Typed.sigTyOk q = true) :
+    (Slice.QualType.slice? q).isSome = true := h
+
+/-- `Typed.sigTyOk`, or a floating type. -/
+theorem Typed.sigTyOk_or_slice {q : QualType}
+    (h : (Typed.sigTyOk q || (Slice.QualType.flt? q).isSome) = true) :
+    ((Slice.QualType.slice? q).isSome || (Slice.QualType.flt? q).isSome) = true := by
+  simp only [Bool.or_eq_true] at h ⊢
+  exact h.imp_left Typed.sigTyOk_slice
+
 /-- The facts of a typed string step (`Typed.initStep`, `Slice.strArrOk`):
 the array it initialises, of `n` elements of an integer kind `k` of the
 slice, within the object, with no volatile part and not inside a

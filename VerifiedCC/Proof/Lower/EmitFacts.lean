@@ -16,7 +16,8 @@ the unit declares, by their linkage (`SymGood`: `refOf s ln` with
 `C.declLinkage P s = some ln`), and only to symbols its definitions
 use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
 the unit declares, through a prototyped type compatible with the
-declaration's, at the signature of its call type (`Slice.callType`:
+declaration's, or an indirect call (fn-ptr F3a) with at most
+`Slice.maxCallArgs` arguments, at the signature of its call type (`Slice.callType`:
 that type, extended by the trailing arguments' types for a variadic
 one; `CallGood`).
 
@@ -113,9 +114,13 @@ def SymGood (P : Ast.Program) (S : List String) (r : SymRef) : Prop :=
 of that symbol), used by the unit's definitions (`S`), through a
 prototyped type `fty` compatible with `d`'s, at the signature of the type
 it passes its arguments `args` as (`Slice.callType`: `fty`'s, or for a
-variadic `fty`, extended by the trailing arguments). -/
+variadic `fty`, extended by the trailing arguments); or an indirect call
+(fn-ptr F3a) at the signature of a call type with at most
+`Slice.maxCallArgs` parameters (`Typed.calleeCompat`). -/
 def CallGood (P : Ast.Program) (S : List String) : IR.Instr → Prop
-  | .call dst f sig _ => ∃ s ln d fty args, f = .direct (refOf s ln) ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call _ (.indirect _) sig _ => ∃ fty args, sigOf? Target.x86_64_linux (Slice.callType fty args) = some sig ∧
+      (Slice.callType fty args).params.length ≤ Slice.maxCallArgs
+  | .call dst (.direct g) sig _ => ∃ s ln d fty args, g = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
       fty.prototyped = true ∧ sigOf? Target.x86_64_linux (Slice.callType fty args) = some sig ∧
       dst.map (·.1) = sig.ret ∧ Typed.callArity fty args = true
@@ -208,6 +213,23 @@ theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : Str
   · exact ⟨_, ‹_›, h⟩
   · cases h
 
+/-- A call through a pointer to a function (fn-ptr F3a) is through a
+non-variadic type with at most `Slice.maxCallArgs` parameters. -/
+theorem calleeCompat_indirect {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr}
+    (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = none) :
+    fty.variadic = false ∧ fty.params.length ≤ Slice.maxCallArgs := by
+  unfold Typed.calleeCompat at h
+  split at h
+  · simp [directOf] at hd
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    refine ⟨?_, h.2⟩
+    obtain ⟨r, ps, v, p⟩ := fty
+    have h1 := h.1.1
+    cases v
+    · rfl
+    · exfalso
+      simp [Typed.fnPtrTo, Slice.CType.slice?] at h1
+
 /-! ### Small relations -/
 
 section
@@ -290,8 +312,10 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   apply LowRAt.rec
     (motive_1 := fun _ e _ code r _ _ => Typed.expr Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood X.P S code ∧ RGood X.P S r)
-    (motive_2 := fun _ fn _ code c _ _ => Typed.callee Y fn = true → (∀ s ∈ C.exprRefs fn, s ∈ S) →
-      code = [] ∧ ∃ s ln, c = .direct (refOf s ln) ∧ directOf fn = some s ∧ C.declLinkage X.P s = some ln ∧ s ∈ S)
+    (motive_2 := fun _ fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn && Typed.isFnPtrE fn) = true →
+      (∀ s ∈ C.exprRefs fn, s ∈ S) → CodeGood X.P S code ∧ match c with
+        | .direct g => ∃ s ln, g = refOf s ln ∧ directOf fn = some s ∧ C.declLinkage X.P s = some ln ∧ s ∈ S
+        | .indirect p => ESyms (SymGood X.P S) p ∧ directOf fn = none)
     (motive_3 := fun _ e _ code a _ _ => Typed.lvalue Y e = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood X.P S code ∧ ESyms (SymGood X.P S) a)
     (motive_4 := fun _ es _ code vs _ _ => (∀ e ∈ es, Typed.expr Y e = true) → (∀ s ∈ C.exprListRefs es, s ∈ S) →
@@ -310,7 +334,11 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     have := ih ht.1 hr
     exact ⟨this.1, RGood.of this.2⟩
-  case funDecay => intro _ _ _ _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node', Typed.intConv] at ht
+  case funDecay =>
+    intro _ e ty c l n code a n₁ _ _ hL ih ht hr
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
+    have := ih ht.1.1.1 hr
+    exact ⟨this.1, RGood.of this.2⟩
   case toVoid =>
     intro _ e ty c l n code r n₁ _ _ hR ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
@@ -326,7 +354,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case ptrPtr =>
     intro _ e ty c l n code p n₁ _ _ hR ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
-    exact ih ht.1.1 hr
+    exact ih ht.1 hr
   case ptrToInt =>
     intro _ e ty c l n code p n₁ w s _ _ hR hs ih ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
@@ -406,8 +434,8 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     intro _ op a b ty c l n ca pa n₁ cb pb n₂ _ hA hB iha ihb ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    have h1 := iha ht.1.1.1.1 (fun s hs => hr s (.inl hs))
-    have h2 := ihb ht.1.1.1.2 (fun s hs => hr s (.inr hs))
+    have h1 := iha ht.1.1.1 (fun s hs => hr s (.inl hs))
+    have h2 := ihb ht.1.1.2 (fun s hs => hr s (.inr hs))
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case cmpInt =>
     intro _ op k a b ty c l n ca w s ea n₁ cb eb n₂ _ hk hA hB iha ihb ht hr
@@ -532,30 +560,52 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
+    obtain ⟨hcc, hcl⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
-    obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
-    subst hcc
-    refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.none⟩
+    have hcm := ht.2
     have hf := ht.1.1.1.1.2
     have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
-      hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
+    refine ⟨(hcc.append h2.1).append (CodeGood.instr ?_ ?_), RGood.none⟩
+    all_goals cases callee with
+    | direct g =>
+      obtain ⟨s, ln, rfl, hd, hl, hs⟩ := hcl
+      obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of hcm hd
+      first
+        | exact ⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩
+        | exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+            hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
+    | indirect p =>
+      obtain ⟨hp, hd⟩ := hcl
+      obtain ⟨hv, hn⟩ := calleeCompat_indirect hcm hd
+      first
+        | exact ⟨hp, h2.2⟩
+        | exact ⟨fty, args, hT ▸ (sigOf?_fl hf).symm.trans hsig, by rw [Slice.callType_of_not_variadic hv]; exact hn⟩
   case callVal =>
     intro _ fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
     simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
-    obtain ⟨hcc, ⟨s, ln, rfl, hd, hl, hs⟩⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
+    obtain ⟨hcc, hcl⟩ := ihc ht.1.1.1.1.1 (fun s hs => hr s (.inl hs))
     have h2 := iha (argList_expr ht.1.2) (fun s hs => hr s (.inr (by rw [exprArrRefs_toList]; exact hs)))
-    obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of ht.2 hd
-    subst hcc
-    refine ⟨CodeGood.nil.append (h2.1.append (CodeGood.one ⟨⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩, ?_⟩)), RGood.temp⟩
+    have hcm := ht.2
     have hf := ht.1.1.1.1.2
     have har := ht.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true] at ht
-    exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
-      hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
+    refine ⟨(hcc.append h2.1).append (CodeGood.instr ?_ ?_), RGood.temp⟩
+    all_goals cases callee with
+    | direct g =>
+      obtain ⟨s, ln, rfl, hd, hl, hs⟩ := hcl
+      obtain ⟨d, hfd, hcomp⟩ := calleeCompat_of hcm hd
+      first
+        | exact ⟨.inl ⟨s, ln, rfl, hl, hs⟩, h2.2⟩
+        | exact ⟨s, ln, d, fty, args, rfl, hl, hs, hY ▸ hfd, hcomp, by simpa using ht.1.1.1.1.2.1.1.2,
+            hT ▸ (sigOf?_fl hf).symm.trans hsig, hret.symm, har⟩
+    | indirect p =>
+      obtain ⟨hp, hd⟩ := hcl
+      obtain ⟨hv, hn⟩ := calleeCompat_indirect hcm hd
+      first
+        | exact ⟨hp, h2.2⟩
+        | exact ⟨fty, args, hT ▸ (sigOf?_fl hf).symm.trans hsig, by rw [Slice.callType_of_not_variadic hv]; exact hn⟩
   case fconst32 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case fconst64 => intro _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
   case fltConv =>
@@ -610,11 +660,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
   case direct =>
     intro _ fn f n ln hd hl ht hr
     obtain ⟨_, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
-    exact ⟨rfl, f, ln, rfl, hd, hl, hr f (by simp [C.exprRefs, C.nodeRefs])⟩
+    exact ⟨CodeGood.nil, f, ln, rfl, hd, hl, hr f (by simp [C.exprRefs, C.nodeRefs])⟩
   case indirect =>
     intro _ fn n code p n₁ hd hR ih ht hr
-    obtain ⟨f, hf, -⟩ := callee_direct ht
-    rw [hf] at hd; cases hd
+    rcases Bool.or_eq_true_iff.1 ht with ht | ht
+    · obtain ⟨f, hf, -⟩ := callee_direct ht
+      rw [hf] at hd; cases hd
+    · have := ih (Bool.and_eq_true_iff.1 ht).1 hr
+      exact ⟨this.1, this.2.get, hd⟩
   case «local» =>
     intro _ x ty c l n s hs ht hr
     exact ⟨CodeGood.nil, trivial⟩

@@ -5,6 +5,7 @@ import VerifiedCC.C.SemTestsEdition
 import VerifiedCC.C.SemTestsR2
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsR4
+import VerifiedCC.C.SemTestsFnPtr
 import VerifiedCC.C.SemTestsR5
 import VerifiedCC.C.SemTestsEnvMem
 import VerifiedCC.C.SemTestsCallSpec

@@ -7533,6 +7533,25 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass 23 arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
 
+## Function pointers in the intake (fn-ptr F3a, F3b-i)
+
+Registered, run once locally before the merge (the merge policy runs
+mutations weekly on the hosted runner, never on the merge path).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `fnptr-sig-ok` | Frontend/Slice | Ty.fnSigOk: a function type may take a pointer to a structure (fn-ptr F3b-ii's) | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `fnptr-param-plain` | Frontend/Slice | QualType.sliceParams?: a function type of the slice may have a qualified parameter | tests/lean/IntakeTests `fnptr_slice_types` | not measured |
+| `fnptr-ptr-conv` | Frontend/Slice | ptrToPtrConv: a conversion between two function pointers is refused | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-ptr-conv-mixed` | Frontend/Slice | ptrToPtrConv: a conversion between a function pointer and void * is admitted | tests/lean/IntakeTests `fnptr_conv` | not measured |
+| `fnptr-addr-type` | Frontend/Slice | checkNode: &f may be at a pointer to another function type | tests/lean/IntakeTests `fnptr_addr_type` | not measured |
+| `fnptr-member-ok` | Frontend/Slice | fnPtrMemberOk: a member may hold a pointer to a function type outside the slice | tests/lean/IntakeTests `fnptr_member_ok` | not measured |
+| `fnptr-callee-bound` | Frontend/Slice | checkCallee: a call through a function pointer may have any number of parameters | tests/lean/IntakeTests `fnptr_callee_checked` | not measured |
+| `typed-fnptr-callee` | Frontend/Typed | calleeCompat: a call through a function pointer may be through another function type | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-isptr-fn` | Frontend/Typed | isPtr: a function pointer is an object pointer (arithmetic and relational comparison on it) | IR/Lc/LowerTests `typed_fnptr_callee` | not measured |
+| `typed-ptrptr-fn` | Frontend/Typed | node': a function pointer converts to any type (the destination unchecked, void * included) | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+| `typed-addrof-fn` | Frontend/Typed | node': &f may be at a pointer to another function type | IR/Lc/LowerTests `typed_fnptr_conv_addr` | not measured |
+
 ## Literal addresses in static initialisers (strings PR 3)
 
 Registered, not run (the merge policy runs mutations weekly on the

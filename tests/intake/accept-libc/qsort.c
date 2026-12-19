@@ -1,0 +1,30 @@
+/* In the slice since fn-ptr F3b-i (original work, Apache-2.0), linked
+   with the C library only (tests/run.sh, accept-libc): the C library's
+   qsort (C17 7.22.5.2), whose comparison parameter is a pointer to a
+   function, called with static comparison functions of the unit, which
+   qsort calls back; once through a pointer parameter of the unit's own.
+   calls (one name per call site): qsort qsort printf printf printf printf */
+#include <stdio.h>
+#include <stdlib.h>
+
+static int up(const void *a, const void *b) {
+  int x = *(const int *)a, y = *(const int *)b;
+  return (x > y) - (x < y);
+}
+static int down(const void *a, const void *b) { return up(b, a); }
+
+static void sort(int *v, unsigned long n, int (*cmp)(const void *, const void *)) {
+  qsort(v, n, sizeof v[0], cmp);
+}
+
+int main(void) {
+  int v[8] = {5, -3, 9, 0, 9, 2, -7, 4};
+  int i;
+  qsort(v, 8, sizeof v[0], up);
+  printf("%d", v[0]);
+  for (i = 1; i < 8; i++) printf(" %d", v[i]);
+  sort(v, 8, &down);
+  for (i = 0; i < 8; i++) printf(" %d", v[i]);
+  printf("\n");
+  return 0;
+}

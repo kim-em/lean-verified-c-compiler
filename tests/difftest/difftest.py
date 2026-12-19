@@ -127,14 +127,15 @@ class Config:
         return [o]
 
     def lexical_allow(self):
-        """The lexical fallback checks the first slice, as the real check
-        does: an opt-in future-slice feature (fnptr) is generated but never
-        allowed into it; the integer types (ints), the byte swaps and
-        bit counts (bits), __builtin_memcpy (memcpy), the qualifiers
-        const and restrict (const), void * (voidptr) and char and
-        unsigned char arrays initialised from string literals, with
-        sizeof of a literal (strinit), are in it."""
-        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit") if f in self.features)
+        """The lexical fallback checks the slice, as the real check does:
+        the integer types (ints), the byte swaps and bit counts (bits),
+        __builtin_memcpy (memcpy), the qualifiers const and restrict
+        (const), void * (voidptr), char and unsigned char arrays
+        initialised from string literals, with sizeof of a literal
+        (strinit), and function pointers, parameters included (fnptr,
+        since fn-ptr F3b-i), are in it."""
+        return tuple(f for f in ("ints", "bits", "memcpy", "const", "voidptr", "strinit", "fnptr")
+                     if f in self.features)
 
     def lexical_unreducible(self):
         """Why a case of this run cannot be reduced under the lexical
@@ -148,8 +149,11 @@ class Config:
         a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
-        `sizeof LIT` call in an array bound, a declaration jumped over)."""
-        for f in ("voidptr", "strinit"):
+        `sizeof LIT` call in an array bound, a declaration jumped over).
+        So is a +fnptr case: the fnptr allowance admits an unprototyped
+        pointer type, `int (*p)() = g;`, which C17 allows (6.7.6.3p15)
+        and the intake refuses (`Slice.Ty.fn` is prototyped)."""
+        for f in ("voidptr", "strinit", "fnptr"):
             if self.slice_argv is None and f in self.features:
                 return f"a +{f} case is reduced only under the real slice check (lean-cc -fsyntax-only)"
         return None

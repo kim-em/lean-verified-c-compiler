@@ -190,7 +190,7 @@ branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), function pointers, a pointer-to-integer conversion
+initialiser), pointers to variadic or unprototyped function types, a pointer-to-integer conversion
 retained in a static initializer (the other conversions between pointers
 and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and
 subtraction of `void *` pointers). The semantics is deliberately the larger of the two, so
@@ -10034,7 +10034,9 @@ function the library defines binds to that definition whatever another
 object defines (D1), so the source's one binding of each external
 identifier (6.2.2, 6.9p5) holds for its calls; an address reference
 of a function with external linkage (`&f`) is refused in a PIC compile
-(D1; function pointers are outside the intake today).
+(D1; since fn-ptr F3a, by the driver, `Driver.FnAddr`, `[driver.fn-addr-pic]`:
+`= f`, an assignment and a static initialiser naming `f`, and, since
+fn-ptr F3b-i, `&f`, `return f;` and `f` as an argument).
 
 ## Linkage attributes and inline definitions (`LinkAttrs.lean`)
 
@@ -12061,6 +12063,8 @@ that direction are under *Restrictions of the supported domain* and
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends, or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |
 | [Bytes and the uninitialised-read rule](#c17-147) (a plain lvalue conversion, not volatile, atomic or of a bit-field, at an integer type other than a character type, `_Bool` or an enumerated type, of an object with an indeterminate byte gives `mixed`; a use that needs a determinate value is then undefined, where C17 gives an unspecified value and defines the use, though a copy into a non-volatile object of the same type, or a discard, is not) | 6.2.6.1p5, 3.19.2, 3.19.3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Using an indeterminate value*): [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574), lifted by #267's C3 widened to scalars or a dedicated follow-up; reached through a scalar copy or, since #440 PR 3 lifted `slice.ptr-bytes`, through a member of a union that also holds a pointer (`u.n = x; u.n + 1u`); `SemTestsIndetScalar.x_read_mixed`, `saved_copy`, `add_saved_no_step` and `return_saved_wrong` pin today's `mixed` and the later `wrong` |
+| [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given: restriction 4, no block, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub` |
+| [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.rebuilt_unexposed`, `overwrite_not_whole`, `anon_call_wrong` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
 *Lifted by #440 PR 3*; now admitted: tests/intake/accept/ptr-bytes.c,
@@ -12157,12 +12161,12 @@ justified*):
    bytes through an object pointer type (`Mem.Decode.ptrInts` never
    yields a function block; through a function pointer type,
    `Decode.fnInts` finds the exposed function), or the address of a function of the
-   environment that the units neither declare nor were given (no block
+   environment that the units neither refer to nor were given (no block
    represents it). Kept for this slice: the trace names an external
    function by its symbol (`Event.extCall`), so a call to an anonymous
    function of the environment cannot be an event yet. Integer-to-pointer
    conversions to a function pointer type, and function pointers from
-   the environment, do find exposed function blocks (`Mem.IntToFunPtr`). *Less defined than C17 (6.5.2.2p9): kept out by* `slice.type` (tests/intake/reject/funptr.c): the slice has no function pointers. The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a GNU/POSIX extension, not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
+   the environment, do find exposed function blocks (`Mem.IntToFunPtr`). <a id="c17-151"></a>*Less defined than C17 (6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): since fn-ptr F3a the slice has function pointers, so a pointer the environment hands over (stored in an object it shares with the units; since F3b-i also a parameter or an external call's result) to a function the units neither refer to nor were given is admitted, and a call through it has no `CallStep`: it takes `Step.callUB` to `.wrong`. The C17 witness is a foreign helper returning a pointer to its own private function, called through a compatible type (6.5.2.2p9; 6.3.2.3p8 covers only conversions between function pointer types). A conversion of a function pointer to an object pointer type and back is a GNU/POSIX extension, not C17; a conversion to an integer and back is implementation-defined (6.3.2.3p5–6), with no round-trip guarantee; each is classified with its own premises (the exposure `Mem.IntToFunPtr` finds). A copy of a function pointer object's bytes into `unsigned char` storage and back is a representation copy C17 defines (6.2.6.1p4, 7.24.2.1), not an extension.
 5. (Lifted: a call to a variadic definition of the units passes its
    variadic arguments, *Variadic functions*.)
 6. **An object of the environment on the stack** (restricting the
@@ -12716,7 +12720,27 @@ fragments carry the stored pointer through unchanged: a
 pointer copied into an integer object and back, intact, reloads whole
 (`Mem.Decode.ptrWhole`). *Not less defined than TS 6010 (PNVI-ae-udi),
 the baseline restriction 3 takes (C17 6.3.2.3p5 leaves the mapping
-implementation-defined).*
+implementation-defined).* <a id="c17-152"></a>*Less defined than C17 (6.2.6.1p4,
+6.5.2.2p9): not yet kept out* (*The decision-72 refusals*, *Not yet kept
+out*, *A function pointer rebuilt from a partly overwritten
+representation*; [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)).
+Since fn-ptr F3a, the same holds for a pointer to a function type: bytes
+that are not its eight fragments in order reload as the
+integer-to-pointer conversion of the address they spell
+(`Mem.Decode.fnInts`, `Mem.IntToFunPtr`), which reveals their blocks,
+exposes none, and finds only an exposed function. So in `F p = f;
+unsigned char zero = 0; __builtin_memcpy((unsigned char *)&p + sizeof p
+- 1, &zero, 1); return p(43);`, with `f` placed below 2^56 and never
+exposed, the write leaves `p`'s representation as it was, and C17
+defines the call (6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p9), but here `p` has
+empty provenance and the call goes `wrong` (`Step.callUB`). This mirrors
+the object-pointer case above; TS 6010's provenance is that of objects,
+so for functions it is a departure from C17. Reading any byte of `p`
+first exposes `f` (`Mem.ExposeFrags`), and the call is then defined. fn-ptr
+F5, which owns the conversions between integers and function pointers,
+decides the exposure rule `Mem.IntToFunPtr` applies (#754);
+`SemTestsFnPtr.rebuilt_unexposed` and `overwrite_not_whole` pin today's
+empty provenance.
 
 **Lifted by #440 PR 3b.** `slice.conv` refused the conversions between
 a pointer and an integer type the frontend tags `pointerToInt` and
@@ -12733,8 +12757,9 @@ where a live, exposed object covers its address, and the program exposes
 an object by a pointer-to-integer conversion or a read of a pointer's
 bytes as integers, `Mem.ExposeFrags`; an object shared with the
 environment is exposed too, from startup, `InitMem.exposedShared`, or by
-the sharing, `Mem.Share`). Function pointers stay out both ways (the slice
-has no function pointer type, `slice.type`). The semantics is unchanged:
+the sharing, `Mem.Share`). Function pointers stay out both ways (since fn-ptr F3a the slice has
+function pointer types, but no conversion between one and an integer:
+`slice.conv`, until fn-ptr F5). The semantics is unchanged:
 a pointer-to-integer conversion gives the address, exposing the block
 when the pointer has block provenance (for an ambiguous pointer
 `Mem.norm` has not resolved, its upper candidate, `Mem.PtrToInt.amb`;
@@ -13237,6 +13262,58 @@ profile refusal):
   `{ from_bits(n), ((void)(unsigned long)b, b) }`) is admitted; refusing
   it means refusing lists whose values may interact, such as `{ f(),
   g() }`.
+* *A call to an anonymous function of the environment* ([c17-151](#c17-151),
+  restriction 4; milestone 14,
+  [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236)):
+  a function pointer the environment supplies to a function the units
+  neither refer to nor were given has no block, so a call through it is
+  undefined here (`callUB`), where C17 defines it when the pointer's type
+  is compatible with the function's (6.5.2.2p9). An example is `int
+  (*hook)(int); int run(int x) { return hook(x); }`, which the units
+  export, when foreign code stores in `hook` a pointer to its own `static`
+  function; since fn-ptr F3b-i, also `int apply(int (*f)(int), int x) {
+  return f(x); }` called by foreign code with such a pointer. A
+  `-shared` library export calling a consumer's canonical PLT address of
+  the library's own function is a related case the plan (#712) files
+  here: the units define that function, but the address is the PLT
+  stub's, environment code, not the function's block, so the call has no
+  block either (CODE-MODELS.md section 10, *Function pointers passed into
+  the library*; what it needs is resolving the canonical address to the
+  function's block). Keeping it out means refusing every call through a function
+  pointer that the units did not form themselves: a load from memory the
+  environment can write, a parameter, or an external call's result. That
+  is every callback interface. The fix is milestone 14's callback
+  registration (#236): a call through such a pointer becomes an external
+  call under the contract library's declared callback contract (AbiMatch's
+  callback case). A pointer whose address is that of an exposed function block
+  of the linked model finds that block (`Mem.IntToFunPtr`, `OfAbi.funPtr`:
+  an exact address) and is not this entry: a function of the environment
+  has a block only when a unit's definitions refer to it
+  (`Program.usedSyms`; a declaration alone gives none), and a function of
+  the units is exposed once its address reaches the environment. What
+  decides is the block at the supplied address: a non-PIE consumer's
+  canonical PLT address of a library function `f` is not the address of
+  `f`'s block, even when the library refers to `f` (CODE-MODELS.md
+  section 10), and a call through it is this entry. `SemTestsFnPtr.anon_call_wrong` pins
+  the `wrong` step (`Step.callUB`), and `anon_call_ub` that no call step
+  applies.
+
+* *A function pointer rebuilt from a partly overwritten representation*
+  ([c17-152](#c17-152),
+  [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)):
+  a write into some bytes of a function pointer object that leaves its
+  representation unchanged (`F p = f; unsigned char zero = 0;
+  __builtin_memcpy((unsigned char *)&p + sizeof p - 1, &zero, 1); return
+  p(43);`, `f` placed below 2^56) makes the next load the
+  integer-to-pointer conversion of the address the bytes spell
+  (`Mem.Decode.fnInts`), which finds `f` only if `f` is exposed. Where
+  nothing has exposed it, the call goes `wrong`, where C17 defines it
+  (6.2.6.1p4, 6.5.2.2p9). It mirrors the object-pointer case, which TS
+  6010 makes undefined (*Pointers through bytes*). Keeping it out means
+  refusing every access to a function pointer object's bytes; fn-ptr F5,
+  which owns the conversions between integers and function pointers,
+  decides the exposure rule and lifts it (#754).
+  `SemTestsFnPtr.rebuilt_unexposed` and `overwrite_not_whole` pin it.
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
   The frontend elaborates `__builtin_expect(e, c)` to `e` converted to

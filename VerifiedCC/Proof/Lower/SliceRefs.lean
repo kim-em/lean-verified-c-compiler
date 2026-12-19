@@ -82,7 +82,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : 
           unfold checkTy at hr
           split at hr
           · next t ht => simp [ht] at hc
-          · exact nomatch hr
+          · split at hr <;> exact nomatch hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by
@@ -106,6 +106,18 @@ theorem memcpy_rc {nm : String} {fe : Bool} {loc : SrcPos} {ty : QualType} {a b 
   refine RC.sub (((RC.skip ha).app hb).app hl) ?_
   intro s h; simpa [List.append_assoc] using h
 
+/-- A decay's operand that is no dereference refers to what it names
+(`checkFnDesignator`). -/
+theorem fnDesig_rc (loc : SrcPos) (e : Expr) (fl : Bool)
+    (hd : ∀ p sb t c l, e ≠ .mk (.deref p sb) t c l) :
+    RC (checkFnDesignator loc e fl) (C.exprRefs e) := by
+  unfold checkFnDesignator
+  split
+  · exact RC.sub (RC.refer _) (by simp [C.nodeRefs, C.exprRefs])
+  · exact RC.reject _
+  · exact absurd rfl (hd _ _ _ _ _)
+  · exact RC.reject _
+
 mutual
 theorem expr_rc : ∀ (e : Expr) {d : Bool}, RC (checkExpr e d) (C.exprRefs e)
   | .mk n ty c loc, d => node_rc n ty c loc d
@@ -118,8 +130,17 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .intConst _, _, _, _, _ => rc_mk (by simp) fun _ => RC.nil _
   | .floatConst _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .stringLit _, _, _, _, _ => RC.nil _
-  | .conv k e _ _, _, _, _, _ => rc_mk (by simp) fun _ => by
-    cases k <;> simp only [checkNode] <;> exact RC.skip (expr_rc e)
+  | .conv k (.mk n t c' l') _ _, _, _, _, _ => rc_mk (by simp) fun _ => by
+    cases k
+    case functionDecay =>
+      simp only [checkNode]
+      refine RC.skip ?_
+      cases n
+      case deref p sb _ =>
+        simp only [checkFnDesignator]
+        exact RC.sub (expr_rc p) (by simp [C.nodeRefs, C.exprRefs])
+      all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
+    all_goals simp only [checkNode]; exact RC.skip (expr_rc _)
   | .unary _ k e, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .logNot e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
   | .arith _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
@@ -132,14 +153,28 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .assign a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .cond a b d, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.app (expr_rc a) (expr_rc b)) (expr_rc d)
   | .deref e _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
-  | .addrOf e, _, _, _, _ => rc_mk (by simp) fun _ => expr_rc e
+  | .addrOf (.mk n t c' l'), _, _, _, _ => rc_mk (by simp) fun _ => by
+    simp only [checkNode]
+    split
+    · -- Of a function designator (fn-ptr F3b-i), as a decay's operand.
+      refine RC.skip ?_
+      cases n
+      case deref q sb _ _ =>
+        simp only [checkFnDesignator]
+        exact RC.sub (expr_rc q) (by simp [C.nodeRefs, C.exprRefs])
+      all_goals exact RC.sub (fnDesig_rc _ _ _ (fun _ _ _ _ _ h => by cases h)) (by simp [C.nodeRefs])
+    · exact RC.sub (expr_rc _) (by simp [C.nodeRefs])
   | .member e _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc e)
   | .bitField _ _ _, _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .compoundAssign _ k a b _ _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrCompoundAssign a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .incDec _ _ a _ _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
   | .ptrIncDec _ _ a _, _, _, _, _ => rc_mk (by simp) fun _ => RC.skip (expr_rc a)
-  | .call fn ⟨args⟩ fty _, _, _, loc, _ => rc_mk (by simp) fun _ => RC.app (callee_rc loc fn fty ⟨args⟩) (list_rc args)
+  | .call fn ⟨args⟩ fty _, _, _, loc, _ => rc_mk (by simp) fun _ => by
+    refine RC.app ?_ (list_rc args)
+    cases hd : calleeDirect fn
+    · simp only [Bool.false_eq_true, if_false]; exact RC.skip (expr_rc fn)
+    · simp only [if_true]; exact RC.skipR (callee_rc loc fn fty ⟨args⟩ hd)
   | .builtin bi ⟨args⟩ _ _, _, _, loc, _ => rc_mk (by simp) fun _ => by
     cases bi
     case memcpy =>
@@ -170,13 +205,19 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .atomicFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
   | .atomicSignalFence .., _, _, _, _ => by unfold checkExpr; exact RC.reject _
 
-theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) :
+theorem calleeDirect_inv {fn : Expr} (h : calleeDirect fn = true) :
+    ∃ f x t c l cf fe t' c' l', fn = .mk (.conv .functionDecay (.mk (.var (.global f x)) t c l) cf fe) t' c' l' := by
+  unfold calleeDirect at h
+  split at h
+  · exact ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩
+  · cases h
+
+theorem callee_rc (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (hd : calleeDirect fn = true) :
     RC (checkCallee loc fn fty args) (C.exprRefs fn) := by
-  unfold checkCallee
-  split
-  · exact RC.skipR (RC.skipR (RC.refer _))
-  · exact RC.reject _
-  · exact RC.reject _
+  obtain ⟨f, x, t, c, l, cf, fe, t', c', l', rfl⟩ := calleeDirect_inv hd
+  cases x with
+  | none => unfold checkCallee; exact RC.skipR (RC.skipR (RC.refer _))
+  | some n => unfold checkCallee; exact RC.reject _
 
 theorem ptr_rc (loc : SrcPos) : ∀ e : Expr, RC (checkMemcpyPtr loc e) (C.exprRefs e)
   | .mk n ty c l => by
@@ -186,8 +227,10 @@ theorem ptr_rc (loc : SrcPos) : ∀ e : Expr, RC (checkMemcpyPtr loc e) (C.exprR
       | pointerToPointer =>
         simp only [checkMemcpyPtr]
         split
-        · simpa [C.exprRefs, C.nodeRefs] using expr_rc e
         · exact RC.reject _
+        · split
+          · simpa [C.exprRefs, C.nodeRefs] using expr_rc e
+          · exact RC.reject _
       | _ => simp only [checkMemcpyPtr]; exact RC.reject _
     | _ => simp only [checkMemcpyPtr]; exact RC.reject _
 

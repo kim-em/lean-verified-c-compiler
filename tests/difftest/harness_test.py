@@ -590,8 +590,10 @@ def run(d):
       harness.probe_slice([chk], d)[0] == "broken")
     cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)
     fp = wfile("fp.c", gen_slice.generate(3, gen_slice.parse_features("+fnptr"), "small"))
-    t("lexical slice check: function pointers are outside the slice even with +fnptr",
-      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "out")
+    cfgn = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d)
+    t("lexical slice check: function pointers are in the slice with +fnptr (fn-ptr F3b-i), not without",
+      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "in"
+      and difftest.membership(fp, cfgn)[0] == "out")
 
     # --- A slice-check error is not reduced.
     cd = os.path.join(d, "case-sce")
@@ -629,6 +631,19 @@ def run(d):
       and cfgs.lexical_unreducible() is not None
       and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
+                          slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    # And +fnptr: `int (*p)() = g;` passes the allowance, and the intake
+    # refuses the unprototyped pointer type (slice.type).
+    cdf = os.path.join(d, "case-fnptr")
+    os.makedirs(cdf, exist_ok=True)
+    with open(os.path.join(cdf, "meta.json"), "w") as f:
+        json.dump({"config": cfgf.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a +fnptr case under the lexical check is unreducible, and under the real check reducible",
+      difftest.membership(wfile("fnunproto.c", "static int g(int a, int b) { return a + b; }\n"
+                                "int main(void) { int (*p)() = g; return p(1, 2) - 3; }\n"), cfgf)[0] == "in"
+      and cfgf.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cdf, "meta.json"), d))
+      and difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
     def reduce_status(case):
         e = io.StringIO()

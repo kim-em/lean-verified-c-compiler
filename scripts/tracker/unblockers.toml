@@ -122,7 +122,7 @@ title = "Function pointers (indirect calls, callbacks)"
 order = 21
 plan = "milestones"
 milestone = "4 (language slices)"
-prs = [712, 726]
+prs = [712, 752, 782]
 issues = [727]
 
 [[unblocker]]
@@ -408,6 +408,103 @@ issues = []
 no_demo = "a refusal no rule maps, or one without a code: a gap in this table or in lean-cc's diagnostics, not a construct"
 
 # --- Rules ------------------------------------------------------------------
+
+# A structure or union whose only reason is a member holding a pointer to
+# a function type outside the slice (Slice.compFnPtrHeld; one taking or
+# returning a pointer to a structure or union is fn-ptr F3b-ii's). The
+# refusals of such a function type itself name 'a function type' (the
+# type rules below).
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "with a member holding a pointer to a function type outside the slice"
+unblocker = "fn-ptr"
+
+# A structure or union outside the slice for another reason that also
+# has a member holding a pointer to a function type outside the slice
+# (Slice.compWhy): fn-ptr is a second blocker, after the first match's.
+[[rule]]
+code = ["slice.type", "slice.member"]
+match = "a pointer to a function type outside the slice, a second blocker"
+unblocker = "fn-ptr"
+also = true
+
+# The null pointer constant '(void *)0' compared with a function pointer
+# or cast to one, which the frontend converts by pointerToPointer until
+# lean-c-frontend#327 (its pin bump is fn-ptr's), ahead of void-ptr's
+# rules.
+[[rule]]
+code = "slice.conv"
+match = "is outside the slice until lean-c-frontend#327"
+unblocker = "fn-ptr"
+alone = true
+
+# A conversion between a pointer to a function and an object pointer or
+# 'void *', a __builtin_memcpy operand too: no C17 conversion (6.3.2.3p1,
+# p7, p8), a GNU/POSIX extension, refused for good; ahead of void-ptr's
+# rules. (A function pointer the frontend converts to 'void *' for a
+# comparison with '(void *)0' written first gets this message too, its
+# operand being no null pointer constant, until lean-c-frontend#327.)
+[[rule]]
+code = "slice.conv"
+match = "\\(no C17 conversion, 6\\.3\\.2\\.3p"
+unblocker = "gnu-ext"
+alone = true
+
+# A conversion between two pointers to function types, defined by C17
+# (6.3.2.3p8), one of whose function types is outside the slice: that
+# type's (fn-ptr's: F3b-ii, a variadic one; the type rules add another
+# owner the quoted types name), not void-ptr's.
+[[rule]]
+code = "slice.conv"
+match = "between two pointers to function types, one of them a function type outside the slice"
+unblocker = "fn-ptr"
+
+# An identity cast of a pointer to a function: refused as every identity
+# pointer cast is (C.Conv has no identity pointer-cast case, #808), with
+# the other pointer conversions, not for its function type.
+[[rule]]
+code = "slice.conv"
+match = "refused as every identity pointer cast is, #808"
+unblocker = "void-ptr"
+alone = true
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): an unprototyped one is functions'; a variadic one, and one
+# whose signature holds a type outside the slice, fn-ptr's (that type's
+# own unblocker, a float say, is added by its quoted-type rule).
+[[rule]]
+code = "slice.type"
+match = "points to a function type without a prototype"
+unblocker = "functions"
+
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii|which holds a pointer to a function type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
+
+# The conversions between integers and pointers to functions name fn-ptr
+# F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
+# pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "until fn-ptr F5"
+unblocker = "fn-ptr"
+
+# A call through a pointer to a function with more than 22 parameters
+# (Slice.maxCallArgs; the message starts at 23): the parameter bound.
+# Bounds, which caps every call's type at six parameters, refuses it too,
+# and every call from seven on (bounds.params).
+[[rule]]
+code = "slice.call"
+match = "a call through a pointer to a function with"
+unblocker = "bounds"
 
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
@@ -696,7 +793,7 @@ unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"
-match = "only direct calls"
+match = "only direct calls|only calls of a named function or through a pointer to a function|decays to a pointer in the slice"
 unblocker = "fn-ptr"
 
 [[rule]]
@@ -991,6 +1088,13 @@ unblocker = "driver"
 # (below), they matter for shared objects.
 [[rule]]
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
+unblocker = "pic"
+
+# The address of a function with external linkage in a PIC compile
+# (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 10): the GOT
+# slice lifts it.
+[[rule]]
+code = "driver.fn-addr-pic"
 unblocker = "pic"
 
 # The driver's refusal of an option it rejects by design (Driver/Flags.lean).

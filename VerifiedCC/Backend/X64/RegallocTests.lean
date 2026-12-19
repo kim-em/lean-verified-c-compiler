@@ -625,8 +625,8 @@ the other. -/
     | _, _ => false
   | _, _ => false
 
-/-- An indirect call (`Mx.callInd`, which no C program of the slice
-makes: calls through function pointers are outside it) of the external
+/-- An indirect call (`Mx.callInd`, which C programs of the slice make
+since fn-ptr F3a, a call through a function pointer) of the external
 `ext`, its address in a register, `a` live across the call:
 `indy(x) = ext(x + 7x) - 7x`, the target defined before the argument
 is computed. -/

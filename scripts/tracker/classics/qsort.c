@@ -3,6 +3,10 @@
  *
  * scripts/tracker/classics/qsort.c: sorting with the C library's qsort and
  * a comparison callback (software tracker, docs/TRACKER.md).
+ *
+ * It was the fn-ptr demo: since fn-ptr F3a, its only construct outside
+ * lean-cc's intake was qsort's function-pointer parameter, which fn-ptr
+ * F3b-i admits.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -312,13 +312,10 @@ end
 
 /-! ### Typing facts of the heads -/
 
-theorem slice_notFnPtr {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) : ¬ IsFnPtr q.ty := by
-  intro hf
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  match t, hf with
-  | .pointer ⟨.function _, qs', w'⟩, _ =>
-    simp only [Slice.CType.slice?, Slice.QualType.slice?] at ht
-    split at ht <;> simp [Slice.CType.slice?] at ht
+/-- A pointer to a function type (`IsFnPtr`) is one. -/
+theorem isFnPtr_inv {t : CType} (h : IsFnPtr t) : ∃ f qs w, t = .pointer (.mk (.function f) qs w) := by
+  match t, h with
+  | .pointer ⟨.function f, qs, w⟩, _ => exact ⟨f, qs, w, rfl⟩
 
 /-- An access of a slice type, as the lowering's chunk and alignment. -/
 theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
@@ -329,9 +326,35 @@ theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al :
   · obtain ⟨rfl, hal'⟩ := chunk_of_bool hb hacc
     rw [hal] at hal'; cases hal'
     subst hT; rw [hb, styOf_bool] at hs; cases hs
-    exact ⟨_, hacc, .inr ⟨rfl, rfl⟩⟩
-  · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs (slice_notFnPtr h) hb hacc
-    rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
+    exact ⟨_, hacc, .inr (.inl ⟨rfl, rfl⟩)⟩
+  · by_cases hf : IsFnPtr q.ty
+    · -- A pointer to a function (fn-ptr F3a): C's `fnPtr` chunk, the
+      -- lowered pointer's marked read.
+      obtain ⟨f, qs, w, hq⟩ := isFnPtr_inv hf
+      rw [hq] at hs; simp only [styOf?, Option.some.injEq] at hs; subst hs
+      have hc : C.chunkOf T q.ty = some .fnPtr := by rw [hq]; rfl
+      unfold C.accessOf at hacc ⊢; rw [hc, hal] at hacc ⊢
+      exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
+    · obtain ⟨rfl, hal'⟩ := chunk_of_sty hs hf hb hacc
+      rw [hal] at hal'; cases hal'; exact ⟨_, hacc, .refl _⟩
+
+/-- An access of a slice type other than a pointer to a function is at
+no `fnPtr` chunk. -/
+theorem access_notFn {T : Target} {q : QualType} {τ : Slice.Ty} {c : C.Chunk} {al : Nat}
+    (h : Slice.QualType.slice? q = some τ) (hnf : τ.isFnPtr = false) (hacc : C.accessOf T q = some (c, al)) :
+    c ≠ .fnPtr := by
+  rintro rfl
+  have hn := (isFnPtr_slice h).trans hnf
+  unfold C.accessOf at hacc
+  split at hacc
+  · rename_i hc _
+    cases hacc
+    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+    rcases ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨⟨qt, qq, qw⟩, τ', rfl, -⟩
+    · simp only [QualType.ty] at hc; cases k <;> simp [C.chunkOf] at hc
+    · simp only [QualType.ty] at hc hn
+      cases qt <;> simp_all [C.chunkOf, isFnPtr]
+  · cases hacc
 
 theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
     ∃ y, ints = [y] := by
@@ -434,11 +457,13 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
       exact slice_access hT' hτ hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
   rw [hT]
-  rcases hcr with rfl | ⟨rfl, rfl⟩
+  rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (hP.loadStuck hv hacc' (.refl _) hcu)
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
-      (by omega) (hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu)
+      (by omega) (hP.loadStuck hv hacc' (.inr (.inl ⟨rfl, rfl⟩)) hcu)
+  · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadFn hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
+      (hP.loadStuck hv hacc' (.inr (.inr ⟨rfl, rfl⟩)) hcu)
 
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
     (hT' : L.target = Target.x86_64_linux)
@@ -473,17 +498,18 @@ which may have no provenance and designate no object (`(void *)16`,
 6.3.2.3p5). -/
 theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
     ∃ q, ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f := by
-  unfold Typed.qIsPtr at h
-  split at h
-  · rename_i τ hτ
-    obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
-    rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
-    · cases h'
-    · refine ⟨q, rfl, fun f hf => ?_⟩
-      obtain ⟨qt, qq, qw⟩ := q
-      simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
-  · cases h
+  obtain ⟨τ, hτ, hnf⟩ := qIsPtr_inv h
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty hτ
+  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q, τ', rfl, -⟩
+  · cases h'
+  · refine ⟨q, rfl, fun f hf => ?_⟩
+    obtain ⟨qt, qq, qw⟩ := q
+    simp only [QualType.ty] at hf; subst hf
+    rcases ptr_slice ht with ⟨_, _, _, h1, -⟩ | ⟨_, _, h1, -⟩ | ⟨_, h1, -⟩ | ⟨_, _, _, r, ps, -, h1⟩
+    · cases h1
+    · cases h1
+    · simp [Slice.QualType.slice?, Slice.CType.slice?] at h1
+    · cases h1; exact hnf r ps rfl
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the
 lowered `intToPtr` is C's `Conv.intToPtr`, to a pointer to an object type. -/

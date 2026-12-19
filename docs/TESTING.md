@@ -146,9 +146,9 @@ whether a frontend warning or an error at a `#line` name that starts
 `lean-cc: `, is not one. Those errors include a failed
 preprocessor probe, whose message may quote an `error:` diagnostic; the
 frontend's checker rejecting its own output; and an internal error. The startup probe's out-of-slice program must be
-rejected by the same rule, with a `[slice.` diagnostic, and so must the
-self-tests' function-pointer program (`slice` exits 1 for rejections and
-2 for checker errors). Any other failure of the checker (a
+rejected by the same rule, with a `[slice.` diagnostic (`slice` exits 1
+for rejections and 2 for checker errors; the self-tests' function-pointer
+programs are accepted since fn-ptr F3b-i). Any other failure of the checker (a
 death by signal, a timeout, a launch failure, another exit status, a
 failure without a diagnostic) is `slice-check-error`, a failure of the
 run: a broken checker can never silently remove programs or corpus files
@@ -171,14 +171,15 @@ return type), one-dimensional `int` arrays (global and local, with
 initialisers), functions (up to eight parameters), `if`/`else`, `while`,
 `return`, globals (`static` and external, initialised or not, and global
 pointers initialised with addresses), and direct calls of named
-functions, including external ones. There is no function pointer, no
+functions, including external ones. There is no function pointer (the
+`+fnptr` feature below adds them), no
 other type, no
 cast, no pointer subtraction, no string, character or floating literal,
 and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature
@@ -198,9 +199,9 @@ with up to eight arguments, some on the stack, which are outside the first
 slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
 default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
-`dt_apply`), which are outside the slice; it is kept for later
-slices, and both slice checks reject its output (the lexical fallback
-checks the first slice whatever features were generated). The opt-in
+`dt_apply`), whose function-pointer parameters are in the slice since
+fn-ptr F3b-i: both slice checks admit its output, and quick.sh compares
+lean-cc with gcc on it (`+fnptr,+loops,+switch`). The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop
@@ -724,9 +725,10 @@ only if it was derived from a third-party program.
   - writes through its value pointers;
   - calls back into the other unit: it calls each of its callbacks,
     named functions `cb_K_I` with up to 9 `int` parameters defined in
-    `caller.c`, with known arguments, and checks the result. The first
-    slice has no function pointers, so these are direct calls of
-    external functions, across the two units.
+    `caller.c`, with known arguments, and checks the result. These
+    are direct calls of external functions, across the two units (the
+    generator predates the slice's function-pointer parameters, fn-ptr
+    F3b-i).
 
   `callee_0` always has stack arguments, a value pointer on the stack,
   and a callback that itself takes stack arguments.

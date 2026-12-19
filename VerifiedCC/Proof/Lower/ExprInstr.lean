@@ -148,6 +148,39 @@ theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t
       exact CUm.loadClash hv hacc hl' hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
 
+/-- A value read at the `fnPtr` chunk is a pointer or not an integer
+(`Decode.fnWhole`, `fnInts`, `fnIndet`). -/
+theorem load_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}
+    (h : m.Load .fnPtr al q b off m' v) : TyOK .ptr v := by
+  intro z hz
+  cases h with
+  | mk _ _ hd =>
+    cases hd with
+    | fnWhole => cases hz
+    | fnInts => cases hz
+    | fnIndet => cases hz
+    | indet _ h₂ => exact absurd rfl h₂
+
+/-- **A load of a pointer to a function** (fn-ptr F3a): the marked
+`load` (`readKind`) reads at `IR.fnChunk`, C's `fnPtr` chunk. -/
+theorem step_loadFn {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {n₁ al : Nat} {pa : Expr .ptr}
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (.fnPtr, al))
+    (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp .ptr) pa al (readKind L.target e.ty)) m ρ' m') :
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨.ptr, .temp ⟨n₁⟩⟩) := by
+  have hrk : readKind L.target e.ty = .fnPtr := by unfold readKind; rw [hacc]
+  cases h with
+  | @load _ _ _ _ _ _ q b off _ v hp hl =>
+    rw [hrk] at hl
+    have hl : C.Mem.Load m .fnPtr al q b off _ v := hl
+    have hlv : m.LoadV .fnPtr al q b off _ v := .ofNonChar hl (by intro _ e; cases e)
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨.ptr, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
+    refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
+    rw [← eval_agree hag _ hr, hp] at hq; cases hq
+    by_cases hc : C.WriteClash fp ⟨false, b, off, C.Chunk.fnPtr.size, false, false, C.lvRepr e, C.touchKind .fnPtr e⟩
+    · exact CUm.loadClash hv hacc hl hc
+    · exact CUm.red (.load hv hacc hlv hc) (valR_set (load_fn_tyOK hl))
+
 /-! ### `-` and `~` -/
 
 /-- **`-e`, `~e`**: the lowered `set` is C's `Red.unary`. -/

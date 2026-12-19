@@ -60,7 +60,7 @@ DEMOS = {
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
-        ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("visit", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("rgb", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
@@ -71,8 +71,9 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706).
-LEAN_OK = ["times", "ptrdiff"]
+# ptrdiff: pointer subtraction, #706; rpn: function pointers, fn-ptr F3a;
+# qsort: a function-pointer parameter, fn-ptr F3b-i).
+LEAN_OK = ["times", "ptrdiff", "rpn", "qsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -574,6 +575,53 @@ check("classify: an object named as a literal ('.str.0', names.symbol) is names"
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
+check("classify: a structure kept out by a function-pointer member outside the slice is fn-ptr (fn-ptr F3b-ii)",
+      gen.classify("slice.member", "a member of a structure or union with a member holding a pointer to a function type"
+                   " outside the slice (such as a variadic or unprototyped one, or one taking or returning a pointer to a structure"
+                   " or union, which is fn-ptr F3b-ii's) is outside the slice", rules) == "fn-ptr")
+check("classify: fn-ptr's refusals (F3b-ii, F5, a second blocker, the frontend's null pointer constant) are fn-ptr",
+      ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
+          "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
+          "the slice until fn-ptr F5") == ["fn-ptr"]
+      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type' of "
+              "the null pointer constant '(void *)0', compared with a function pointer or cast to one, which the frontend "
+              "makes rather than its conversion as a null pointer constant (C17 6.3.2.3p3), is outside the slice until "
+              "lean-c-frontend#327") == ["fn-ptr"]
+      and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
+              "slice; it also has a member holding a pointer to a function type outside the slice, a second blocker (such as "
+              "a variadic or unprototyped one, or one taking or returning a pointer to a structure or union, which is "
+              "fn-ptr F3b-ii's)")
+      == ["aggregates", "fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to struct S', which holds a pointer to a structure or union: outside the "
+              "slice until fn-ptr F3b-ii") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside "
+              "the slice") == ["fn-ptr"]
+      and ca_("slice.type", "pointer arithmetic on a pointer to a structure or union with a member holding a pointer "
+              "to a function type outside the slice (such as a variadic or unprototyped one, or one taking or returning a pointer to a "
+              "structure or union, which is fn-ptr F3b-ii's) is outside the slice") == ["fn-ptr"])
+# A conversion between a function pointer and an object pointer or
+# 'void *' (a __builtin_memcpy operand too) is no C17 conversion
+# (6.3.2.3p1, p7, p8): gnu-ext, not void-ptr, and not the frontend's
+# null pointer constant fix (Codex round 2 on #782).
+check("classify: a conversion between a function pointer and an object pointer or 'void *' is gnu-ext",
+      ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
+          "between a pointer to a function and 'void *' (no C17 conversion, 6.3.2.3p1, p8; the frontend also makes "
+          "it when '(void *)0' is compared with a function pointer, the constant first, which lean-c-frontend#327 "
+          "fixes), is outside the slice") == ["gnu-ext"]
+      and ca_("slice.conv", "a cast from 'pointer to a function type' to 'pointer to int', between a pointer to a "
+              "function and a pointer to an object or 'void *' (no C17 conversion, 6.3.2.3p8), is outside the slice")
+      == ["gnu-ext"]
+      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'pointer to const "
+              "void' (no C17 conversion, 6.3.2.3p8) is outside the slice") == ["gnu-ext"])
+check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to a function type', between two pointers to function types, one of them a function type outside the "
+          "slice, is outside the slice") == ["fn-ptr"])
+check("classify: an identity cast of a function pointer is void-ptr's, as every identity pointer cast (#808), not fn-ptr's",
+      ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer to a "
+          "function, refused as every identity pointer cast is, #808) is outside the slice") == ["void-ptr"])
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
@@ -1370,8 +1418,10 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c")]:
+        # The classics the intake now takes (ptrdiff, #706; rpn, fn-ptr F3a;
+        # qsort, fn-ptr F3b-i) keep their strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rpn", "rpn.c"),
+                                                                     ("qsort", "qsort.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1515,7 +1565,8 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff",
+                                    "rpn", "qsort"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5215,7 +5266,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The 11 refusals: where each code is used, and how often.
+# The 12 refusals: where each code is used, and how often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
          (os.path.join("Driver", "Frontend.lean"), "foldedRem"): 1,
@@ -5223,14 +5274,15 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "visibility"): 1,
          (os.path.join("Driver", "Frontend.lean"), "hiddenLibrary"): 1,
          (os.path.join("Driver", "CUnit.lean"), "hiddenLibrary"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3}
+         (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
       not codeless_ and code_names_ == {"overflow": "overflow", "overflowCheck": "overflow-check",
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
-                                        "hiddenSysdef": "hidden-sysdef"}
+                                        "hiddenSysdef": "hidden-sysdef", "fnAddrPic": "fn-addr-pic"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5240,7 +5292,7 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 # catch-all) and holds whatever its message (no `match`).
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
-             "driver.hidden-sysdef": "pic"}
+             "driver.hidden-sysdef": "pic", "driver.fn-addr-pic": "pic"}
 
 
 def dcode_rule_ok_(c_):

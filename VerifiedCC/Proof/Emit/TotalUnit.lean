@@ -517,6 +517,7 @@ theorem slice_align_le {g : GlobalVar} (h : (Slice.checkGlobal g).rejections.isE
              simp only [Target.x86_64_linux]; (repeat' split) <;> decide)
         | ptr => simp [Slice.Ty.size]
         | comp => simp [Slice.Ty.size]
+        | fn => simp [Slice.Ty.size]
         | void => simp [Slice.Ty.size]
       · omega
     · exact nomatch h2
@@ -807,22 +808,6 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
 
 /-! #### `unitChecks` -/
 
-theorem mapM_some_length {α β : Type} {f : α → Option β} :
-    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length
-  | [], r, h => by simp at h; subst h; rfl
-  | a :: l, r, h => by
-    rw [List.mapM_cons] at h
-    cases ha : f a with
-    | none => rw [ha] at h; cases h
-    | some b =>
-      cases hl : l.mapM f with
-      | none => rw [ha, hl] at h; cases h
-      | some r' =>
-        rw [ha, hl] at h
-        simp only [Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
-        subst h
-        simp [mapM_some_length hl]
-
 theorem sig_params_length {f : FunType} {sig : Sig} (h : Lower.sigOf? Target.x86_64_linux f = some sig) :
     sig.params.length = f.params.length :=
   mapM_some_length (Proof.Lower.sigOf?_params h)
@@ -976,7 +961,10 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
     cases hvd : d.type.variadic with
     | false => rw [← hnv hvd, sig_params_length hsig]; exact Nat.le_trans (bounds_fun hb hd (.inr hu)) (by decide)
     | true => exact Nat.le_trans (hv hvd) (by decide)
-  | callInd _ _ _ => exact h.elim
+  | callInd _ rs ret =>
+    obtain ⟨hl, hfl, hrfl⟩ := h
+    simp only [callArgsOk, hfl, hrfl, Bool.and_true, decide_eq_true_eq]
+    exact Nat.le_trans hl (by decide)
   | _ => rfl
 
 /-- **`unitChecks`: a selected call of a function the unit does not

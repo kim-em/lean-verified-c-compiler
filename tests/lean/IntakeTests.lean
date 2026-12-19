@@ -1747,7 +1747,7 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int x; union U { unsigned long n; } u = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "static int x; static struct S { unsigned long n; } s = { (unsigned long)&x };" == some ["slice.init"]
 #guard ids? "int x; int a[3] = { [1] = 4, [0] = 3, [2] = 1 }; int f(void) { int b[3] = { [1] = 4, [0] = 3, [2] = ((long)&x != 0) }; return b[0]; }" == some ["slice.init-order"]
-#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv", "slice.type"]
+#guard ids? "void g(void); long t = (long)&g;" == some ["slice.conv"]
 #guard ids? "unsigned char n = (unsigned char)(void *)256;" == some []
 -- Where a conversion between a pointer and an integer is evaluated
 -- matters (exposure), so it is not pure (`Expr.readsNothing`): in the
@@ -1800,11 +1800,12 @@ private def withGen : ExprNode → Bool → ExprNode
 -- stays `checkBackCast`'s refusal (`directBase` is not widened).
 #guard ids? "struct S { int a; }; struct S *f(unsigned long n) { return (struct S *)(int *)n; }" == some ["slice.conv"]
 -- A conversion to `_Bool` stays `toBool`'s, and function pointers stay
--- out, both ways.
+-- out, both ways (`slice.conv`, fn-ptr F5; the parameter and the result
+-- are in the slice since fn-ptr F3b-i).
 #guard ids? "_Bool f(int *p) { return (_Bool)p; }" == some []
-#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv", "slice.type"]
-#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.type", "slice.type", "slice.conv", "slice.type"]
-#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.type", "slice.type"]
+#guard ids? "void g(void); long f(void) { return (long)g; }" == some ["slice.conv"]
+#guard ids? "long f(void (*fp)(void)) { return (long)fp; }" == some ["slice.conv"]
+#guard ids? "typedef void F(void); F *f(long n) { return (F *)n; }" == some ["slice.conv"]
 -- A member access through an inline integer-to-pointer conversion is
 -- refused (`slice.pun`, `Slice.tcIn`), as one through a type-changing
 -- pointer conversion is: the semantics classifies it as a possible
@@ -2572,3 +2573,157 @@ theorem variadic_definition_refused :
         "the function 'f' has a variadic definition; variadic definitions are a later slice") =
     (["slice.function", "slice.abi"], [], true) := by
   decide +kernel
+
+/-! ### Function pointers (fn-ptr F3a; docs/design/SLICES.md, *Function pointers*) -/
+
+private def fnTy (ps : List QualType) : FunType := .mk intQ ps false true
+private def fnPtrQ (f : FunType) : QualType := .mk (.pointer (.mk (.function f) {} none)) {} none
+private def fnPtrE (f : FunType) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local "fp")) (fnPtrQ f) .lvalue (at_ "t.c")) false false) (fnPtrQ f) .rvalue (at_ "t.c")
+
+private def sPtrQ : QualType := .mk (.pointer (.mk (.composite 0) {} none)) {} none
+
+/-- A pointer to a prototyped, non-variadic function of the slice's
+parameters and result is a slice type (`Ty.fn`), also one taking or
+returning a pointer to such a function (fn-ptr F3b-i); a variadic, an
+unprototyped one, one taking a pointer to a structure (fn-ptr F3b-ii's)
+and one with a qualified parameter (`Slice.plainQuals`: the frontend
+removes those, C17 6.7.6.3p15) are not. -/
+theorem fnptr_slice_types :
+    QualType.slice? (fnPtrQ (fnTy [intQ])) = some (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) ∧
+      QualType.slice? (fnPtrQ (.mk intQ [intQ] true true)) = none ∧
+      QualType.slice? (fnPtrQ (.mk intQ [] false false)) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [intQ])])) =
+        some (.ptr (.fn (.int .int) (.cons (.ptr (.fn (.int .int) (.cons (.int .int) .nil))) .nil))) ∧
+      QualType.slice? (fnPtrQ (.mk (fnPtrQ (fnTy [])) [] false true)) =
+        some (.ptr (.fn (.ptr (.fn (.int .int) .nil)) .nil)) ∧
+      QualType.slice? (fnPtrQ (fnTy [sPtrQ])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [fnPtrQ (fnTy [sPtrQ])])) = none ∧
+      QualType.slice? (fnPtrQ (fnTy [.mk (.int .int) { const := true } none])) = none := by
+  decide +kernel
+
+/-- A conversion between two pointers to functions of the slice is
+admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a
+function pointer and `void *` is not (no C17 conversion). -/
+theorem fnptr_conv :
+    ptrToPtrConv (fnPtrQ (fnTy [intQ])) (fnPtrQ (fnTy [])) = true ∧
+      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk .void {} none)) {} none) = false ∧
+      ptrToPtrConv (.mk (.pointer (.mk .void {} none)) {} none) (fnPtrQ (fnTy [intQ])) = false ∧
+      ptrToPtrConv (fnPtrQ (fnTy [intQ])) (.mk (.pointer (.mk (.int .int) {} none)) {} none) = false := by
+  decide +kernel
+
+/-- A function type taking and returning a function pointer is admitted
+(`checkFunType`, fn-ptr F3b-i); one taking a pointer to a function
+taking a pointer to a structure is not (fn-ptr F3b-ii's). -/
+theorem fnptr_sig :
+    (idsOf (checkFunType (at_ "t.c") "f" (.mk (fnPtrQ (fnTy [intQ])) [fnPtrQ (fnTy [intQ])] false true)).rejections,
+      idsOf (checkFunType (at_ "t.c") "f" (.mk intQ [fnPtrQ (fnTy [sPtrQ])] false true)).rejections) =
+    ([], ["slice.type"]) := by
+  decide +kernel
+
+/-- A call through a function pointer of the slice is accepted, at most
+`maxCallArgs` parameters: one with more is `slice.call`. -/
+theorem fnptr_callee_checked :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy [intQ])) (fnTy [intQ]) #[i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 22 intQ))) (fnTy (List.replicate 22 intQ))
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 23 intQ))) (fnTy (List.replicate 23 intQ))
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- Which bound binds a call through a function pointer: `Bounds`, at
+six parameters (`Bounds.maxParams`: `Bounds.checkNode` checks every
+call node's function type), refuses a seven-parameter one the slice's own bound (`maxCallArgs`, 22 since
+#743) admits; the slice's bound (`slice.call`) is reached only past 22,
+where `Bounds` refuses too. So `Bounds` binds every program, and the
+slice's bound moves none. -/
+theorem fnptr_call_bounds :
+    (idsOf (checkCallee (at_ "t.c") (fnPtrE (fnTy (List.replicate 7 intQ))) (fnTy (List.replicate 7 intQ))
+        (Array.replicate 7 i0)).rejections,
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 7 intQ))) (Array.replicate 7 i0) (fnTy (List.replicate 7 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 6 intQ))) (Array.replicate 6 i0) (fnTy (List.replicate 6 intQ)) false)),
+      idsOf (VerifiedCC.Frontend.Bounds.checkNode (at_ "t.c")
+        (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
+    ([], ["bounds.params"], [], ["bounds.params"]) := by
+  decide +kernel
+-- fn-ptr F3b-i: `&f` (also in a static initialiser, and of a member),
+-- `&*fp`, a function-pointer member, and a conversion between two
+-- function pointer types; a member of a function pointer type outside
+-- the slice keeps its structure out (`Slice.fnPtrMemberOk`).
+#guard ids? "static int f(int x) { return x; } int (*p)(int) = &f;" == some []
+#guard ids? "struct S { int (*f)(int); }; static int g(int x) { return x; } struct S s = { &g }; int h(void) { return s.f(1); }" == some []
+#guard ids? "struct S { int (*f)(const char *, ...); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "struct T { int a; }; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard ids? "int (*g(int (*f)(int)))(int) { return &*f; }" == some []
+#guard ids? "int f(int); int (*g(void))(int) { return (int (*)(int))(long (*)(long))f; }" == some []
+
+/-- `&f` is checked at the pointer to the function's type (C17 6.5.3.2p3):
+at another, it is refused (`Slice.checkNode`, fn-ptr F3b-i). -/
+theorem fnptr_addr_type :
+    (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
+        (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
+      idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy []))
+        (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections) =
+    ([], ["slice.expr"]) := by
+  decide +kernel
+
+/-- A member holding a pointer to a function of the slice is admitted;
+one of a pointer to a variadic function is not (`Slice.fnPtrMemberOk`). -/
+theorem fnptr_member_ok :
+    (fnPtrMemberOk (fnPtrQ (fnTy [intQ])), fnPtrMemberOk (fnPtrQ (.mk intQ [intQ] true true)), fnPtrMemberOk intQ) =
+      (true, false, true) := by
+  decide +kernel
+
+/-- Whether some message of `check` contains `pat`, or `none` if
+elaboration failed. -/
+private def anyMsg? (src pat : String) : Option Bool :=
+  (elab? src).map fun p => (check p).toList.any fun r => (r.message.splitOn pat).length > 1
+
+-- The function-pointer member messages name a function type outside the
+-- slice only when there is one (`CType.fnTyOut`): a volatile pointer to a
+-- function of the slice is refused for its volatile qualifier alone; a
+-- structure with a const member and a member of a function type outside
+-- the slice names both blockers (`Slice.compWhy`).
+#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some false
+#guard anyMsg? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }"
+  "a second blocker" == some false
+#guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
+#guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some false
+#guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
+#guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"
+  "a pointer to a function type outside the slice, a second blocker" == some true
+#guard anyMsg? "struct T; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some true
+-- A conversion between two function pointer types one of which is outside
+-- the slice is defined by C17 (6.3.2.3p8): its message says so, not "no
+-- C17 conversion".
+#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }"
+  "between two pointers to function types, one of them a function type outside the slice" == some true
+#guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
+-- The diagnostic check of a structure's other members keeps the shape of
+-- a member holding a pointer to a function type of the slice
+-- (`CType.eraseFn`): a two-dimensional array of them is a second reason.
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+  "a pointer to a function type outside the slice, a second blocker" == some true
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some false
+-- The address of a function-pointer member, and a call through it.
+#guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
+-- The null pointer constant compared with a function pointer or cast to
+-- one names lean-c-frontend#327 as its blocker; an ordinary conversion
+-- between a function pointer and 'void *' is no C17 conversion.
+#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return p == (void *)0; }"
+  "is outside the slice until lean-c-frontend#327" == some true
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)0; return q != 0; }"
+  "is outside the slice until lean-c-frontend#327" == some true
+#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }"
+  "which lean-c-frontend#327 fixes" == some true
+#guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }"
+  "is outside the slice until lean-c-frontend#327" == some false
+#guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }"
+  "is outside the slice until lean-c-frontend#327" == some false
