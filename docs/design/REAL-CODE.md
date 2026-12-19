@@ -181,9 +181,15 @@ inih's tests to be added (`tests/build-systems/run.sh`); the gate that
 then requires a successful build and inih's own tests against untouched
 pinned baselines is milestone 14's (#245's entry there). The harness
 builds the static library only; the test runner still to be written
-links inih's test executables with `-no-pie` until the PIC slice, since
-`(ini_reader)fgets` takes a shared-library function's address (PLAN.md,
-milestone 5). PLAN.md's
+must compile the unit that forms `(ini_reader)fgets`, a shared-library
+function's address, without PIC (`-Db_staticpic=false`: Meson's default
+compiles a static library's units with `-fPIC`, and a PIC compile
+refuses forming the address of a function with external linkage,
+`docs/design/CODE-MODELS.md`) and link inih's test executables with
+`-no-pie` (under `-pie` `ld` refuses that address until the GOT access
+CODE-MODELS.md leaves to a later slice). The workaround stays until
+that address is supported in a PIE, not merely until the first PIC
+slice (PLAN.md, milestone 5, says the latter; reported as pre-existing). PLAN.md's
 coverage qualification carries over: inih's file-based tests call
 `fgets` through `ini_reader`, whose stream parameter is `void *`, not
 `FILE *`, a call through an incompatible function type (C17 6.3.2.3p8,
@@ -321,8 +327,8 @@ is also an intake gap: the host glibc declares `_longjmp` with GNU's
 `__noreturn__` attribute, which the frontend records and the intake
 refuses on a retained declaration (`Slice.checkFunction`, under
 `functions`), so a unit calling it needs that admitted, as a
-declaration attribute, separately from what C17 7.13.2.1 says of the
-call.
+declaration attribute. `_longjmp` is POSIX's interface, not C17's;
+C17 7.13.2.1 specifies the analogous `longjmp`.
 
 ### 3.4 curl
 
@@ -341,8 +347,10 @@ varargs-defs 16 (its `printf` family).
 Its default threaded resolver calls pthreads directly (13 `pthread_*`
 imports). The sequential compiler entry compiles those calls as foreign
 calls, now and after milestone 10, and the program runs as an
-empirical test, outside the theorems once a second thread exists
-(`docs/design/CONCURRENCY.md`, 6.1). Milestone 10's concurrent entry,
+empirical test, outside the theorems once a second thread has
+observable activity (a foreign helper thread with no observable effect
+leaves the run inside the thread premise; `docs/design/CONCURRENCY.md`,
+6.1). Milestone 10's concurrent entry,
 which a theorem covering the threads needs, refuses every unit
 reference to a `pthread_*` name (the 2026-12-17 pthread ruling; lifting
 it is #371). `--disable-threaded-resolver` removes the calls and leaves
@@ -480,11 +488,12 @@ by `lean-cc` under `FENV_ACCESS` off, it is undefined (7.6.1p2); and a
 foreign test reading flags as compiled code left them observes what
 the hardware premise makes unobservable (the sticky status flags,
 `docs/TRUST.md`). The premise is about the flags at each transfer from
-compiled to foreign code, whoever raised them: a foreign test that
-raises a flag, calls compiled code (a callback) and tests the flag
-after it returns depends on the flags at that transfer, so it is
-outside the premise too. Only a test whose flag operations all happen
-in foreign code with no compiled code run between them is outside
+compiled to foreign code, whoever raised them: a foreign test whose
+flag reading depends on the flags at such a transfer (it raises a flag,
+calls compiled code, a callback, and tests the flag after it returns)
+is outside the premise too. A foreign flag test whose readings depend
+on no such transfer (it clears and raises the tested flags in foreign
+code after the callback returns, or calls no compiled code) is outside
 `lean-cc`'s theorems altogether, and C17's `FENV_ACCESS` rule (7.6.1p2)
 applies to that foreign code as to any. A test that sets another rounding
 mode and then calls compiled code runs outside the theorems' premise
@@ -492,8 +501,12 @@ that compiled code is entered with the default control bits
 (`docs/PROFILE.md`, *Floating point*). A test whose own code needs
 `#pragma STDC FENV_ACCESS ON` (C17 7.6.1p2, 7.6.3.1 and 7.6.3.2) is
 refused by the intake if the pragma is in a function body
-(`slice.pragma`) or a floating operation is in its scope
-(`slice.fenv`), but a file-scope pragma over integer-only code (calls
+(`slice.pragma`), or, in the default intake, if a floating operation
+the frontend flags with `fenvAccess` is in its scope (`slice.fenv`; an
+implicit floating truth test such as `!x` carries no such flag, though
+its floating type may be refused); the floats-enabled intake refuses a
+file-scope `FENV_ACCESS` pragma in any state (`docs/design/FLOATS.md`).
+In the default intake a file-scope pragma over integer-only code (calls
 of `fetestexcept`, say) passes, and the compiler does not implement
 the environment access it asks for, so a pass there is not evidence
 either. The same holds for a test that writes the default mode
@@ -515,7 +528,8 @@ frontend `92db4912`. The checks refuse real code in many projects:
 
 `BoolInit` checks the initialisers of the initialised objects of
 `p.globals`, which have static or thread storage duration (so a
-`_Thread_local` object stops at this check before the intake's TLS
+`_Thread_local` object whose initialiser the scanner refuses stops
+here, before the intake's TLS refusal; one it passes reaches that
 refusal), whose type is an integer type of the AST (`.int`) or an array
 of one (not an enumerated type), or a structure or union or an array of
 them (`Driver/BoolInit.lean`), and has three scanners. A `_Bool` object's initialiser refuses every
@@ -570,8 +584,10 @@ no configure.
 ### 4.4 The C library surface
 
 The projects call into glibc and the host's Tcl through foreign calls.
-The image check validates the executable's reference to each named
-import (its PLT slot and relocation), not which definition the trusted
+The image check validates the executable's reference to each imported
+function it calls through the PLT (its slot and relocation; an imported
+object such as `environ` is reached otherwise, through a copy
+relocation), not which definition the trusted
 dynamic loader then selects (interposition can change that without
 changing the checked image; `docs/design/LINKING.md`), so the premise
 that the definition is compatible with the declaration stays
@@ -702,11 +718,13 @@ the table's last two rows are the option-only lanes (`-g`,
   volatile; the rest of void-ptr; unprototyped calls; `goto`. These are
   most of every project's list.
 * **Milestone 5** (driver for real builds): configuring under
-  `CC=lean-cc` (4.3, RC-6), the pre-pass removals (RC-1, RC-2), the
-  visibility forms (RC-12), and the named projects: Expat (Autoconf),
+  `CC=lean-cc` (4.3, RC-6), the pre-pass removals (RC-1, RC-2), and the
+  named projects: Expat (Autoconf),
   zlib (CMake) and inih (Meson). Expat's configure needs the VLA slice
   (4.3); curl's and CPython's configure are additional coverage, not the
   named Autoconf project.
+* **Milestone 6** (visibility, 5.1's `pic (visibility)` row): the
+  visibility forms (RC-12), which Lua's `internal` needs.
 * **Milestone 9**: atomics, first under the sequential semantics
   (SQLite needs only relaxed `__atomic_load_n` and `__atomic_store_n`),
   then the rest for Redis, CPython and `lean.h`; inline assembly for
@@ -795,10 +813,14 @@ and RC-14, with the owned fn-ptr, aggregates and floats work, are the
 first tranche of its intake list; the rest is under *After these*.
 
 **Trust.** A PR that changes `VerifiedCCSpec` is TRUSTED: the intake
-grows in place (`docs/design/SLICES.md`), so widening it changes the
-theorems' acceptance predicate (`Intake ∧ Bounds ∧ Names`), and changing
-the semantics can change the behaviours the refinement theorem compares
-with the acceptance predicate unchanged; either is trusted review. That is
+grows in place (`docs/design/SLICES.md`), so widening it changes what
+the theorems' premises admit (each theorem's own, in
+`VerifiedCCSpec/Correctness.lean`: `TotalIntakeStatement`'s `Intake ∧
+Bounds ∧ Names`, `TotalWTStatement`'s `WellTyped ∧ InSlice ∧ Bounds ∧
+Names`, `NoStuckStatement`'s `Intake`, while refinement covers every
+successful compilation), and changing the semantics can change the
+behaviours the refinement theorem compares with no premise changed;
+either is trusted review. That is
 RC-7 to RC-11 and RC-13 to RC-15, each part of a split PR included.
 RC-1, RC-2 and RC-12 change the driver, which PLAN.md lists in the
 trusted base: RC-1 and RC-2 relax guards that stand in for the
@@ -869,9 +891,10 @@ Required test cases:
   `lean-cc` refuses and records what it keeps (3.6). The scratch
   patches (SQLite's atomics, musl's `hidden`) are not rows.
 * **RC-6.** One configure per probe, each asserting its own outcome.
-  A probe whose configure finishes asserts its cached result, the
-  `HAVE_*` macro's presence or absence in the generated header, and the
-  rejected invocation with its diagnostic id; `AC_CHECK_DECLS`, whose
+  A probe whose configure finishes asserts its cached result, its
+  definition in the generated header (`AC_C_CONST`'s empty `#define
+  const`; for a function probe the `HAVE_*` macro's presence or
+  absence), and the rejected invocation with its diagnostic id; `AC_CHECK_DECLS`, whose
   configure stops, asserts the fatal outcome, the deciding diagnostic
   and that no header was generated. `AC_CHECK_FUNCS` is tested with a present and an
   absent function; what `lean-cc` answers for each after RC-7 is RC-7's
