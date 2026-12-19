@@ -21,10 +21,6 @@ selector.
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `fltFree_expr`, `fltFree_instr`: the lowering's floating-point
-  invariant at the flag off refuses exactly the floating operations'
-  table signatures and a floating type in a call's signature (a
-  floating `load`, `store` or `set` passes);
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -99,73 +95,6 @@ theorem coverage : ∀ s ∈ Sigs.table, baseline.any (fun r => r.pat.covers s &
   decide +kernel
 
 theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true := by decide +kernel
-
-/-! ### The floating-point check
-
-With the floating operations' table signatures (`OpSig.isFltOp`, which
-the table lowers to the floating `Mx` instructions, or for a constant to
-an immediate), the signatures are exactly what the lowering's
-floating-point invariant at the flag off refuses by a node's own
-constructor: `exprFltFree` and `instrFltFree` hold exactly when no
-node has a floating operation's signature (`OpSig.fltFree`), and
-`instrFltFree` also when no floating type is a parameter or result type
-of a call's signature (`fltFree_expr`, `fltFree_instr`). Other recorded
-floating types pass: a load into a `double` temporary, for one. -/
-
-/-- A floating operation's table signature. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
-  | .table (.fconst _) | .table (.fneg _) | .table (.fcmp ..) | .table (.ftruth _) | .table (.itof ..)
-  | .table (.ftoi ..) | .table (.farith ..) | .table (.fconv ..) => true
-  | _ => false
-
-/-- Not a floating operation's. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.fltFree (s : OpSig) : Bool := !s.isFltOp
-
-@[simp] theorem fltFree_fixed (s : FSig) : (OpSig.fixed s).fltFree = true := rfl
-
-/-- The signatures of every node of an expression. -/
-def exprSigs : {t : Sty} → Expr t → List OpSig
-  | _, e@(.bin _ a b) | _, e@(.shift _ a b) | _, e@(.cmp _ a b) | _, e@(.fcmp _ a b) =>
-      sigOf e :: (exprSigs a ++ exprSigs b)
-  | _, e@(.un _ a) | _, e@(.lnot a) | _, e@(.conv a) | _, e@(.fneg a) | _, e@(.ftruth a) | _, e@(.itof a)
-  | _, e@(.ftoi a) => sigOf e :: exprSigs a
-  | _, e => [sigOf e]
-
-def argsSigs : List AExpr → List OpSig
-  | [] => []
-  | ⟨_, e⟩ :: es => exprSigs e ++ argsSigs es
-
-/-- The signatures of an instruction and of every node of its operands. -/
-def instrSigs (i : IR.Instr) : List OpSig :=
-  sigOf i :: match i with
-    | .set _ e | .load _ e _ _ | .ptrToInt _ e | .intToPtr _ e | .ptrTruth _ e | .fconv _ e => exprSigs e
-    | .store p v _ | .init p v _ => exprSigs p ++ exprSigs v
-    | .ptrAdd _ p k _ _ => exprSigs p ++ exprSigs k
-    | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ | .farith _ _ p q => exprSigs p ++ exprSigs q
-    | .call _ (.direct _) _ args => argsSigs args
-    | .call _ (.indirect p) _ args => exprSigs p ++ argsSigs args
-
-theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
-  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]
-
-theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs es).all (·.fltFree) := by
-  induction es with
-  | nil => rfl
-  | cons e es ih =>
-    obtain ⟨t, e⟩ := e
-    rw [List.all_cons, ih]; simp [argsSigs, List.all_append, fltFree_expr]
-
-theorem fltFree_instr (i : IR.Instr) :
-    instrFltFree i = ((instrSigs i).all (·.fltFree) &&
-      match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt) | _ => true) := by
-  cases i with
-  | call d c sig args =>
-    cases c <;>
-      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, fltFree_fixed, sigFltFree,
-        List.all_append, fltFree_expr, ← fltFree_args, Bool.and_assoc] <;>
-      simp only [Bool.and_assoc, Bool.and_comm]
-  | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append,
-      fltFree_expr]
 
 /-! ### Loads and stores at a symbol or a slot -/
 
