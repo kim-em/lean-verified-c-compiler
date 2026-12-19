@@ -1566,7 +1566,11 @@ frontend, report it to `lean-c-frontend` as an issue.
       remove allocations. Pointer arguments (`List Val`) also carry block
       identifiers, as do pointer fragments in the bytes of a by-value
       `struct` or `union` argument (`Val.agg`), so they are normalised
-      the same way, fragments included, but without
+      the same way, fragments included, after the argument's padding
+      rule (`PadStore`, as `ToAbi.agg` applies it: a fragment copied into
+      padding is not presented, so `pre` cannot tell it from integer
+      padding), in the ordinary entry and UB rules and in `ExtPreOK`
+      alike, with a test of the value `pre` receives, but without
       losing provenance: a pointer is presented as its address together
       with the base address, extent and writability, all block-level
       facts: a C17 precondition about a designated subobject (`memset`
@@ -1804,7 +1808,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       forbidden `extRet`, `envStep`, `exit` or `abort`, an `extRet` only
       when it has the pending call's result shape, `RetShape`, in both
       the `EnvOps` and the `EnvBadOps` arm, with a malformed-return
-      control beside the malformed-call fixture; a forbidden
+      control beside the malformed-call fixture; independently of the
+      contract, an `extRet` or `envStep` with successful operations and
+      no pending external call at the head of the stack is `envBad`, and
+      so is an `extRet` of the right shape whose result does not decode
+      (`OfAbiRet`: a `_Bool` of 2), as `EnvViolation` has them and the
+      rewrite in C, `Lc` and `Cfg` keeps them; a forbidden
       response whose read cannot place what it exposes has no `EnvOps`
       outcome and, being forbidden, no `envPlaceUB`, so unless its list
       is `EnvBadOps` it has no step; the fixture covers the permitted
@@ -1893,9 +1902,10 @@ frontend, report it to `lean-c-frontend` as an issue.
       converted or cast to `size_t`, or a `sizeof`, from 0 to 4096, not
       a constant expression such as `1 + 1`; and the result discarded;
       since #643 a pointer's representation may be copied through
-      another type, a character buffer included); other copies (a
-      run-time length, a used result) are ordinary external `memcpy`
-      calls, which main already compiles
+      another type, a character buffer included); other copies spelled
+      `memcpy` (a run-time length, a used result) are ordinary external
+      calls, which main already compiles, while an explicit
+      `__builtin_memcpy` outside the slice is refused
       (`tests/intake/accept-libc/memcpy.c`), but no contract for them
       preserves provenance and definedness, which waits for that
       follow-up.
@@ -2421,13 +2431,16 @@ frontend, report it to `lean-c-frontend` as an issue.
       (`ImageCheck.protosOf`) gives `ForeignFn.arity` for each external
       function that no checked unit defines and that some checked unit
       both uses and declares with a nonvariadic prototype, the use and
-      the prototype in the same unit (a completion placed in another
-      unit supplies none, so prototype completion must reach each
-      referencing unit, which a test checks; a runtime helper referenced only by other runtime
-      objects gets none and needs none), and `arityProblems` compares
-      the metadata supplied, so the completed declaration must feed
-      that derivation too (without it, and without the standalone checker's
-      explicit `--foreign=NAME:N`, a foreign function that wins
+      the prototype in the same unit, keyed by name for the whole link
+      (a runtime helper referenced only by other runtime objects gets
+      none and needs none), and `arityProblems` compares the metadata
+      supplied. These are two separate requirements: one qualifying
+      unit supplies the link's metadata, so a link can succeed through
+      another unit's prototype, while each call needs its own completed
+      call type for lowering, so the test checks the completion at each
+      call node, not link success (without any qualifying unit, and
+      without the standalone checker's explicit `--foreign=NAME:N`, a
+      foreign function that a checked component mentions and that wins
       resolution has no arity and `Link.link` reports `noArity`); no new
       full-signature input is needed. The pinned `lean.h` does not
       declare `lean_initialize_runtime_module`, and the Lean runtime's
@@ -2637,7 +2650,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         from such a function undefined (`Step.extRetNoreturnUB` for an
         environment one, for a return the contract permits with valid
         operations and decoding; a return the contract forbids is
-        `envBad`); this slice accepts noreturn declarations and
+        `envBad` only if it has the result shape, `RetShape`, so for a
+        `void` function `extRet none`, and one carrying a value has no
+        step, as in *Memory-aware contracts*; the slice's fixture keeps
+        that malformed-return control); this slice accepts noreturn declarations and
         calls through every IR with their proofs, tested against the
         unmodified pinned `lean.h`;
       - the EmitC fixtures' header search profile, pinned, with the
