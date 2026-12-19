@@ -873,6 +873,26 @@ example {b : BlockId} {lv : LocalVar} (hb : a.locals "x" = some b) (hlv : a.loca
   c_exec using loop "l" (inv := fun mm => J m' mm) (variant := fun _ => 0)
   all_goals first | exact hJ _ | (intro _ _; exact .done (.inl trivial))
 
+/-- `n -= 4;` is a compound assignment of a pure value: `c_exec` runs it
+by `exec_compoundStmt_auto`, leaving the stored value's computation and
+the absence of overflow. -/
+example (hT : L.target = Target.x86_64_linux) {b : BlockId} (hb : a.locals "n" = some b)
+    (hd : declVol ⟨L, a⟩ (.local "n") = false) (hc : cellVal m b 4 true 4 = some 7) :
+    Exec L E log (fun st => st = .stmt .null k a stk (storeMem m b 4 3))
+      (.stmt (.expr (.mk (.compoundAssign .sub (.signed 32) (var "n" 1) (lit 4 1) tInt .usualArith .assign false)
+        tInt .rvalue (pos 1))) k a stk m) := by
+  have hA := hacc (L := L) hT
+  have hb' : refBlock ⟨L, a⟩ (.local "n") = some b := hb
+  have h7 : convInt L.target .int 7 = 7 := by rw [hT]; decide
+  have h3 : convInt L.target .int 3 = 3 := by rw [hT]; decide
+  have hv : cellOf m b 4 true 4 = 7 := by simp [cellOf, hc]
+  have h4 : valOf L a m (lit 4 1) = 4 := rfl
+  have hs : intArith .sub true 32 7 4 = some 3 := by decide
+  c_exec
+  · simp only [cpdOf, hv, h4, h7, hs, Option.getD_some, h3]
+    exact .done rfl
+  · simp [hv, h4, h7, hs]
+
 end Edges
 
 end VerifiedCC.LogicTests
