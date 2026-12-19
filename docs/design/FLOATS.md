@@ -527,7 +527,7 @@ sequence.
 | `uint64` → F | `ofUInt64` | never | `lean-verified-asm`'s `Builtin.u64ToFloat` (halve to odd above `2^63`), or its port (section 9) |
 | `__int128` ↔ F | in the C semantics, to F, `Conv.wideToFlt` (rounded to nearest even, so an `unsigned __int128` from `2^128 - 2^103` up gives binary32 `+∞`); from F, `Conv.fltToWide` (truncated, as `fltToInt`; `docs/C-SEMANTICS.md`, *Small constructs*) | from F: a truncated value out of range, a NaN or an infinity | **refused** by the compiler's intake (F16) |
 | F → `_Bool` (6.3.1.2) | `ne x 0` | never | `ucomis` against a zeroed `%xmm` (`xorps` register form), `setne`/`setp`, `or` |
-| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | a finite value whose truncated value is not representable (6.3.1.4p1); NaN and ±∞ (C17 4p2: no definition, see below) | `cvtts{s,d}2si` (32-bit), then the low bits |
+| F → `int8/16/32` | `toInt32?`, then a range check for the narrow types | a finite value whose truncated value is not representable (6.3.1.4p1); NaN and ±∞ (6.3.1.4p1: no representable integral part, see below) | `cvtts{s,d}2si` (32-bit), then the low bits |
 | F → `int64` | `toInt64?` | likewise | `cvtts{s,d}2si` (64-bit) |
 | F → `uint8/16` | `toInt32?` and a range check | outside `(-1, 2^w)` | 32-bit `cvtts*2si`, then the low bits |
 | F → `uint32` | `toUInt32?` | outside `(-1, 2^32)` | 64-bit `cvtts*2si`, then the low 32 bits (the defined range lies within `int64`) |
@@ -544,14 +544,13 @@ types need their own range check: `(signed char)300.0` is undefined
 `44`. Selection may produce any value there, since the source is
 undefined.
 
-**NaN and infinities converted to an integer.** 6.3.1.4p1 begins "When a
-*finite* value of real floating type is converted…", so it does not
-cover NaNs or infinities. Ordinary C gives such a conversion no
-definition at all, and C17 4p2 makes behaviour undefined "by the omission
-of any explicit definition of behavior"; only F.4 (not adopted, section
-3) defines it. The semantics cites 4p2 and 6.3.1.4p1 together for this
-case, and `docs/C-SEMANTICS.md` lists it with F8 as a dialect choice,
-since it is a consequence of not claiming Annex F.
+**NaN and infinities converted to an integer.** Undefined by 6.3.1.4p1
+itself: the behaviour is undefined when "the value of the integral part
+cannot be represented by the integer type", and a NaN or an infinity has
+no integral part that can be (the S3b ruling, 2026-12-19: this reading,
+stronger than undefined by omission, C17 4p2, is the one cited). Only
+F.4 (not adopted, section 3) defines it. `docs/C-SEMANTICS.md` lists it
+with F8, a consequence of not claiming Annex F.
 
 ## 6. Constant folding constraints
 
@@ -1034,10 +1033,11 @@ Not yet:
   per class (`regsFit`) and bounds a call's arguments per class
   (`callArgsOk`); `Mx.Func.Ok` no longer refuses one (its `sigNoFlt`
   is gone). Emission's totality with the flag is S3's (section 11),
-  with the `sigOf?` changes; as built: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
-  used only by `Proof/Emit/TotalSource.lean`) take the typing without
-  the flag, and `CallGood` asks for `sigOf?` without it, as emission's
-  float-free signatures do (`sigOf?_fltFree`);
+  with the `sigOf?` changes; as built (S3b): `lowR_good` and `lowS_good`
+  (`Proof/Lower/EmitFacts.lean`, used only by `Proof/Emit/TotalSource.lean`)
+  take the typing at the flag, and `CallGood` asks for `sigOf?` with it
+  and for `Typed.funTypeOk` of the call's type with it, whose parameters'
+  classes `Proof.Emit.sigOf?_classes` reads;
 - conversion to `_Bool` is `ftruth`, never `ftoi` at `.int .b8 false`
   (6.3.1.2p1). `ftruth` gives an `int`, which `conv` narrows to
   `.int .b8 false`. Lowering must choose this from the C type.
@@ -2652,6 +2652,24 @@ it to be closed.
      `int v(double, ...)` call with 22 INTEGER arguments) and
      `Correctness.lean`'s docstring on the bounds (22 INTEGER and 8
      SSE).
+
+   **As built (2026-12-19): S3b.** The pins are `Slice.check := checkAt
+   true` and `Typed.check := checkAt true`, and `lower` is `Lower.unit …
+   true` (`Proof.Lower.lowerAt_true`), so the compiler, the driver and
+   the statements all take the floats slice. The proofs moved with them:
+   `Lower.correct` is `correctAt` at `true`, the facts emission's
+   totality uses are stated at the flag (`Proof.Lower.lowR_good`,
+   `lowS_good`, `LinChecks`), and the flag-off floating invariant is
+   gone (`exprFltFree`, `instrFltFree`, `sigFltFree`,
+   `sigOf?_fltFree`). Emission's checks count per class:
+   `regsFit` and `callArgsOk` take their bounds from `Bounds` (22
+   INTEGER and 8 SSE, counted apart, `Slice.intCount`, `Slice.sseCount`)
+   for a function, a used declaration and a call of a non-variadic type,
+   and from `Typed.callArity` for a variadic call
+   (`Proof.Emit.bounds_fun`, `call_facts`). Still refused: `long double`,
+   arrays of and pointers to floating types, qualified floating types,
+   the floating builtins, floating trailing arguments of a variadic call
+   (`Slice.checkVaArgs`), and the FENV pragmas.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

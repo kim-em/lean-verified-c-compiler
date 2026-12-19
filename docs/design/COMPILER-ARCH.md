@@ -563,10 +563,10 @@ the target of its simulation).
   condition (`sideFree`: the unconditional fallback), and
   `fixed_coverage` that every fixed signature has a fixed rule. Every
   signature is lowered (the refused ones are gone since S2b2a of #692).
-  The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating parameter or result types in a call's signature to
-  `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
-  (`Proof.Lower.IOk`) until #692's S3b. The check before selection
+  Until #692's S3b the `fltFree_*` lemmas tied the floating operations'
+  table signatures to the lowering's invariant at the flag off
+  (`exprFltFree`, `instrFltFree`); the lowering takes the floats slice
+  since, and both are gone. The check before selection
   (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
   S3a.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule

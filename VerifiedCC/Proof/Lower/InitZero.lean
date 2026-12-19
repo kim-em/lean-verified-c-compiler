@@ -34,7 +34,7 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
 * `zeroH_of_obj`: `ZeroSubH` (a single zero step's start) from the fact
   that the block of the object is an object (not a function's block).
   The assembled `zeroH` (from `InvAt.objs`) and `stmtFacts_stmt_of_call`
-  (`StmtFacts.stmt` from the calls' step lemmas) are in InitString.lean.
+  (`stmtAt_reach` from the calls' step lemmas) are in InitString.lean.
 
 Owner: lane A (`Lower.correct`).
 -/

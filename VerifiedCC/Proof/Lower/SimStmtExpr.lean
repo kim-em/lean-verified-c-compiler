@@ -30,7 +30,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
-/-- The step lemma of a call instruction ready in C (`StmtFacts.call`). -/
+/-- The step lemma of a call instruction ready in C (the calls of `stmtAt_reach`). -/
 def CallHAt (fl : Bool) (EM : EMatch) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) : Prop :=
   ∀ {log i dst f sig args K a' stk' m' e c k a stk m l t'},
     MSAt EM ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →

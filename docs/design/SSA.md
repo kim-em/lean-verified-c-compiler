@@ -1653,14 +1653,11 @@ floating argument and result (`Mx.Arg.flt`, the call's result class)
 and whose return's class is the function's result type's; so every
 signature is lowered. Since #692's S3a the pipeline's check before
 selection (`ShapeExtra`, `checkLinearised`) has no floating condition,
-and `Select.correct` covers floating code. The lowering at the flag off
-still has no floating operation and no floating type in a call's
-signature (`exprFltFree`, `instrFltFree`, `sigFltFree`, until S3b):
-`fltFree_expr` and `fltFree_instr` in the tests state the first two as
-"no node has a floating operation's signature" (`OpSig.isFltOp`) and no
-floating type in a call's signature. A floating temporary, `set`,
-`load`, `store` or `init` is a table signature: `exprFltFree` and
-`instrFltFree` admit it, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+and `Select.correct` covers floating code. Since S3b the compiler lowers
+with the floats slice, so lowered code has floating operations and
+floating types in call signatures (the flag-off invariant `exprFltFree`,
+`instrFltFree`, `sigFltFree` is gone). A floating temporary, `set`,
+`load`, `store` or `init` is a table signature, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
 the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
 node and then on every type it records (`table_complete`, and

@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 /-!
 # The target's progress
 
-`StmtFacts.progress`: at every related state that is not final, C has
+`BSim.progress` of `bsimAt`: at every related state that is not final, C has
 gone wrong, or C is stuck, or `Lc` has a step.
 
 * `lc_stmt_step`: an `Lc` statement has a step (possibly to undefined
@@ -195,7 +195,7 @@ theorem ms_progress (hR : RetsOKAt fl ps)
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
 
-/-- **The target's progress** (`StmtFacts.progress`). -/
+/-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
     (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨

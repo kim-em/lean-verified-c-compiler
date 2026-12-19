@@ -60,9 +60,9 @@ theorem dblUnit_unitsAt : Progress.UnitsAt true (srcL [dblUnit]) where
 
 /-- And not at `false`. -/
 example : ¬ Progress.Units (srcL [dblUnit]) := fun h => by
-  have h₁ : Typed dblUnit := h.typed dblUnit (by simp)
+  have h₁ : TypedAt false dblUnit := h.typed dblUnit (by simp)
   have := congrArg Prod.fst typed_check_pin
-  simp only at this; rw [show Typed.check dblUnit = true from h₁] at this; cases this
+  simp only at this; unfold TypedAt at h₁; rw [h₁] at this; cases this
 
 /-- **Progress at `true`**: the linked unit of `double f(void) { return
 1.0; }` never gets stuck from a startup memory. -/

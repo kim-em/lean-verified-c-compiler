@@ -226,47 +226,6 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
 
-/-! ### No floating point at the flag off (the floats slice)
-
-Selection lowers the floating operations (the table's floating rules,
-`Rules/Baseline.lean`), and its simulation carries them, with floating
-values in signatures, parameters, block parameters, call arguments and
-results and returned values (`Proof/Select`; docs/design/FLOATS.md,
-section 16, S3a). The intake does not admit floating point yet (#692,
-S3b): the lowering at the flag off has no floating operation and no
-floating type in a call's signature (`exprFltFree`, `instrFltFree`, the
-lowering's invariants `Proof.Lower.SlotsLt` and `IOk`), and no floating
-type in a signature it computes (`sigFltFree`, through
-`Proof.Lower.sigOf?_fltFree`, which emission's totality uses,
-`Proof/Emit/TotalUnit.lean`). -/
-
-/-- No floating operation. -/
-def exprFltFree : {t : Sty} → Expr t → Bool
-  | _, .temp _ => true
-  | _, .const _ | _, .sym _ | _, .slot _ | _, .null => true
-  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
-  | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
-  | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
-
-def calleeFltFree : Callee → Bool
-  | .direct _ => true
-  | .indirect p => exprFltFree p
-
-def sigFltFree (sig : Sig) : Bool := sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt)
-
-/-- An instruction with no floating operation, and a call with no
-floating type in its signature (so none in its arguments or destination,
-which `Instr.sigOk` makes the signature's). -/
-def instrFltFree : IR.Instr → Bool
-  | .set _ e | .load _ e _ _ => exprFltFree e
-  | .store p v _ | .init p v _ => exprFltFree p && exprFltFree v
-  | .ptrAdd _ p k _ _ => exprFltFree p && exprFltFree k
-  | .ptrCmp _ _ p q | .ptrDiff _ p q _ | .copy p q _ => exprFltFree p && exprFltFree q
-  | .ptrToInt _ p | .ptrTruth _ p => exprFltFree p
-  | .intToPtr _ e => exprFltFree e
-  | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
-  | .farith .. | .fconv .. => false
-
 end Select
 
 namespace Rules

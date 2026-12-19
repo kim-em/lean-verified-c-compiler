@@ -300,7 +300,7 @@ theorem stmt_reach (F : ExprFactsAt fl) (hS : SettingAt fl ps us) (hcall : CallH
         | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv h
         | step _ _ hform hnext => exact (zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd h).2
 
-/-- **`StmtFacts.stmt`**, from the step lemmas of calls (`StmtFacts.call`)
+/-- **`stmtAt_reach`**, from the step lemmas of calls (the calls of `stmtAt_reach`)
 and of the start of a zero initialisation (`ZeroH`). -/
 theorem stmtFacts_stmt (F : ExprFactsAt fl) (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E)
     (hZ : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, ZeroHAt fl ps us E) :

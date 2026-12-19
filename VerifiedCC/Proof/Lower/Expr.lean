@@ -482,6 +482,41 @@ theorem sigOf?_fl {T : Target} {f : FunType} (h : Typed.funTypeOk f = true) {fl 
   | void => rfl
   | _ => simp only [styOf?_true hr]
 
+/-- A type the flag-off lowering takes, the flag-on one takes alike. -/
+theorem styOf?_mono {T : Target} {c : CType} {x : Sty} (h : styOf? T c = some x) :
+    styOf? T c true = some x := by
+  cases c with
+  | int k => cases k <;> simpa [styOf?] using h
+  | _ => simp [styOf?] at h ⊢ <;> exact h
+
+/-- A signature at either flag is the flag-on one. -/
+theorem sigOf?_atTrue {T : Target} {f : FunType} {fl : Bool} {s : Sig} (h : sigOf? T f fl = some s) :
+    sigOf? T f true = some s := by
+  cases fl
+  · have key : ∀ (l : List QualType) r, l.mapM (fun q => styOf? T q.ty) = some r →
+        l.mapM (fun q => styOf? T q.ty true) = some r := by
+      intro l
+      induction l with
+      | nil => intro r h; exact h
+      | cons q qs ih =>
+        intro r h
+        simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+          Option.some.injEq] at h ⊢
+        obtain ⟨a, ha, b, hb, rfl⟩ := h
+        exact ⟨a, styOf?_mono ha, b, ih b hb, rfl⟩
+    unfold sigOf? at h ⊢
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨ps, hps, h⟩ := h
+    refine ⟨ps, key _ _ hps, ?_⟩
+    generalize f.ret.ty = t at h ⊢
+    cases t with
+    | void => exact h
+    | _ =>
+      simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨x, hx, h⟩ := h
+      exact ⟨x, styOf?_mono hx, h⟩
+  · exact h
+
 /-! ### Typing facts as slice types -/
 
 theorem int_of {e : Ast.Expr} (h : Typed.isInt e = true) : Slice.QualType.slice? e.ty = some (.int .int) :=
