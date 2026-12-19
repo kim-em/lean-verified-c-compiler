@@ -1048,9 +1048,16 @@ modification (`const_local_init_ok`).
     refusals for VLAs*);
   - an operand whose immediate pointee is a structure or union outside
     the slice's layouts (`slice.type`, `Slice.checkPtrComp`, as for
-    `p + i`: the layout `compOk` asks, so not a `const` or packed
-    member, whose element size the subtraction uses), although C17
-    6.5.6p3 admits any complete object type.
+    `p + i`, whose element size the subtraction uses): `compOk`, at
+    every depth by value, refuses an incomplete, empty or packed
+    structure or union, a flexible array member, an alignment above 16,
+    and a `const`, `volatile`, `_Bool`, enumerated or misaligned member,
+    a member's alignment and offset being checked only for members that
+    are not bit-fields (`memberOk`), so a bit-field with GCC's `packed`
+    attribute, `struct S { char c; unsigned n:31
+    __attribute__((packed)); char d; }` of size 6, is admitted. C17
+    6.5.6p3 asks only complete object types, so these are refusals of
+    the slice, not of C (the `packed` attribute is a GNU extension).
 
   Beside them, the intake's existing operand, initialiser and
   full-expression checks (`slice.union-unseq`, `slice.call-order`,
@@ -1060,7 +1067,7 @@ modification (`const_local_init_ok`).
   The audit is of a subtraction that is reached. Whether one is
   reached is the rest of the semantics', and the subtraction adds
   nothing there; one such entry is *The order of an initialiser's
-  writes* ([c17-148](#c17-148), #688): in `long r[2] = { (int *)0 -
+  writes* (*Less defined than C17 (6.7.9p23)*, #688): in `long r[2] = { (int *)0 -
   (int *)0, (exit(0), 0) };` C17 6.7.9p23 allows the second value first,
   ending the program before the subtraction, while the semantics takes
   list order and reaches the undefined null subtraction (Codex round 6
@@ -1071,9 +1078,11 @@ modification (`const_local_init_ok`).
   ambiguous-pointer rules are relational comparison's (restriction 3);
   two string literals are distinct objects, the model's choice of
   6.4.5p7's unspecified storage (*String literals*, *Model choice:
-  distinct storage*), so `"xy" - "xy"` relates two blocks and is
-  undefined, one of the outcomes C17 allows, as GCC's folding to 0 is
-  another;
+  distinct storage*). C17 6.4.5p7 leaves unspecified whether the two
+  occurrences in `"xy" - "xy"` are one array; if distinct, 6.5.6p9
+  makes the subtraction undefined, and if one, it is 0, as GCC folds
+  it. The model takes distinct arrays, so its two blocks make the
+  subtraction undefined;
   `0 < sz` holds of every `WellTyped` subtraction (the frontend's
   `PtrDiffOK`); two elements of one array are a whole number of
   elements apart at any offset, packed or member arrays included, so
@@ -1081,7 +1090,8 @@ modification (`const_local_init_ok`).
   range guard is C17's; the operands are unsequenced (6.5p3), and
   `NoConflict` makes conflicting accesses in them undefined, as 6.5p2
   does, except that it takes no account of the sequencing a call inside
-  an operand gives (6.5.2.2p10): `((x = 1), a + 1) - ((peek() && x), a)`
+  an operand gives (6.5.2.2p10): with `x == 0` on entry and `peek()`
+  returning `x`, `((x = 1), a + 1) - ((peek() && x), a)`
   is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*,
   tests/intake/reject/call-order.c, tests/intake/reject/ptrdiff-call-order.c). Its less defined cases come from the operands' values and
   accesses. They are sorted below by kind, each kind an existing entry
@@ -1094,7 +1104,8 @@ modification (`const_local_init_ok`).
     or foreign storage no announcement describes (restrictions 7 and 8,
     the *Restrictions on the environment* entry of *Not yet kept out*),
     and a pointer the units rebuild from bytes that are not one
-    pointer's fragments in order, which decodes as an integer-to-pointer
+    pointer's fragments in order, each byte of a determinate integer
+    value (an indeterminate one gives `mixed`, below), which decodes as an integer-to-pointer
     conversion taking provenance only from the blocks live and exposed
     at the load: `int a[2]; int *p = a + 1; unsigned char zero = 0;
     __builtin_memcpy((unsigned char *)&p + 7, &zero, 1); p - a` with `a`
