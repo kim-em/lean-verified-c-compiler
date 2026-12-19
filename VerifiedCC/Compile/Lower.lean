@@ -43,9 +43,10 @@ parentheses, `docs/C-SEMANTICS.md`):
 * **`&&`, `||`, `?:`** are `ite` on the first operand's truth value
   (`Red.logAndL`, `logOrL`, `condL`); the second operand of `&&` and `||`
   is normalised to 0 or 1 (`Red.logR`).
-* **Pointer arithmetic** is `ptrAdd` with the element size; the integer
-  operand is converted to `ptrdiff_t` first (and negated for a
-  subtraction).
+* **Pointer arithmetic** of a pointer and an integer is `ptrAdd` with
+  the element size; the integer operand is converted to `ptrdiff_t`
+  first (and negated for a subtraction). A difference of two pointers
+  is `ptrDiff`, scaled by the element size, of type `ptrdiff_t`.
 * **Loops.** `while`, `do` and `for` are `loop`s whose condition leaves
   the loop with `exit 0`; the body is a `block`, so that `continue` is
   `exit 0` from the body and `break` is `exit 1` (counted from the body's

@@ -70,15 +70,6 @@ prs = []
 issues = []
 
 [[unblocker]]
-id = "ptr-diff"
-title = "Pointer subtraction (p - q, of type ptrdiff_t)"
-order = 16
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = [366]
-
-[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -443,8 +434,51 @@ also = true
 # rules.
 [[rule]]
 code = "slice.conv"
-match = "until lean-c-frontend#327"
+match = "is outside the slice until lean-c-frontend#327"
 unblocker = "fn-ptr"
+alone = true
+
+# A conversion between a pointer to a function and an object pointer or
+# 'void *', a __builtin_memcpy operand too: no C17 conversion (6.3.2.3p1,
+# p7, p8), a GNU/POSIX extension, refused for good; ahead of void-ptr's
+# rules. (A function pointer the frontend converts to 'void *' for a
+# comparison with '(void *)0' written first gets this message too, its
+# operand being no null pointer constant, until lean-c-frontend#327.)
+[[rule]]
+code = "slice.conv"
+match = "\\(no C17 conversion, 6\\.3\\.2\\.3p"
+unblocker = "gnu-ext"
+alone = true
+
+# An identity cast of a pointer to a function: refused as every identity
+# pointer cast is (C.Conv has no identity pointer-cast case, #808), with
+# the other pointer conversions, not for its function type.
+[[rule]]
+code = "slice.conv"
+match = "refused as every identity pointer cast is, #808"
+unblocker = "void-ptr"
+alone = true
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): an unprototyped one is functions'; a variadic one, and one
+# whose signature holds a type outside the slice, fn-ptr's (that type's
+# own unblocker, a float say, is added by its quoted-type rule).
+[[rule]]
+code = "slice.type"
+match = "points to a function type without a prototype"
+unblocker = "functions"
+
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice|outside the slice until fn-ptr F3b-ii|which holds a pointer to a function type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
 
 # The conversions between integers and pointers to functions name fn-ptr
 # F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
@@ -786,14 +820,15 @@ code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
 
-# The subtraction of two pointers (C17 6.5.6p9), which the intake refuses
-# whatever its operands (Slice.lean, ExprNode.forbidden?); its variably
-# modified form is slice.vla. Before the catch-all, whose aggregates it
-# is not.
+# A pointer subtraction whose element size is 2^63 bytes or more
+# (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
+# an aggregate. The frontend's declarators refuse such types, so no
+# source is expected to reach it. Pointer subtraction itself is in the
+# slice since #706; its variably modified form is slice.vla.
 [[rule]]
 code = "slice.expr"
-match = "^pointer subtraction \\(of type ptrdiff_t\\) is outside the slice$"
-unblocker = "ptr-diff"
+match = "^a pointer subtraction whose element size is 2\\^63 bytes or more"
+unblocker = "bounds"
 
 [[rule]]
 code = "slice.expr"

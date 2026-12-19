@@ -735,6 +735,13 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
     simp only [nodeRefs] at h₃
     exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
       (ge_expr hc fl x h₁.1.1.1.1.1 h₂.1 (refs_sub h₃).1) (ge_expr hc fl y h₁.1.1.1.1.2 h₂.2 (refs_sub h₃).2)
+  | fl, _, _, _, .ptrDiff x y _, h₁, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    simp only [nodeRefs] at h₃
+    obtain ⟨⟨⟨⟨⟨⟨hx, hy⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h₁
+    exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
+      (ge_expr hc fl x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl y hy h₂.2 (refs_sub h₃).2)
   | fl, _, _, _, .logAnd x y, h₁, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
@@ -829,7 +836,6 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl : Bool) (ty : QualType) (c : Value
   | fl, _, _, _, .var _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .floatConst _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .stringLit _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, _, _, _, .ptrDiff _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .deref _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .member _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, _, _, _, .bitField _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h

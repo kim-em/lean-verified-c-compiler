@@ -36,6 +36,13 @@ int main(void) {
   if (fp || hook != 0 || fp != hook) return 2;
   fp = twice;
   if (!fp || fp(5) != 10 || (*fp)(6) != 12) return 3;
+  _Bool bt = fp;
+  int (*z)(int) = (void *)0;
+  if (z || bt != 1) return 9;
+  z = fp;
+  z = (void *)0;
+  _Bool bf = z;
+  if (bf || z != 0) return 10;
   putchar('c');
   int (*g)(int) = neg;
   if (g == fp || g(3) != -3) return 4;

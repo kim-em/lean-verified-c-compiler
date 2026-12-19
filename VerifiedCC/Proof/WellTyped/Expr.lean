@@ -680,6 +680,36 @@ theorem res_ptrAdd (hS : Setting Γ X) {p i : Expr} {sz : Nat} {sub : Bool} {ty 
     refine ⟨⟨⟨⟨⟨hpe, hie⟩, isPtr_of hpv hpp hnf⟩, isIntTy_of hiv hii⟩, isPtr_of hv hpt (heq ▸ hnf)⟩,
       elemSize_pos hτ hc.1.1.1 hsz fun r ps h => hnf r ps (h ▸ hτ)⟩
 
+/-- Pointer subtraction: the frontend's `PtrDiffOK` gives the pointer
+operands, the result `ptrdiff_t` (`long` on x86-64) and the positive
+element size; the slice check gives the bound below `2 ^ 63`
+(`Slice.ptrDiffScaleOk`). -/
+theorem res_ptrDiff (hS : Setting Γ X) {a b : Expr} {sz : Nat} {ty : QualType} {c : ValueCat}
+    {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.ptrDiff a b sz) ty c loc)) (hs : SOk X (.mk (.ptrDiff a b sz) ty c loc))
+    (iha : ExprWT Γ a → SOk X a → Res X a) (ihb : ExprWT Γ b → SOk X b → Res X b) :
+    Res X (.mk (.ptrDiff a b sz) ty c loc) := by
+  have hv := ValTy.of_mk hs.check (by simp [Desig])
+  have hn := (checkExpr_mk hs.check).2.1
+  have hc := compNode_of hs.comp
+  simp only [checkNode, rej_append, isEmpty_append] at hn
+  simp only [compNode, rej_append, isEmpty_append] at hc
+  have hsc : Slice.ptrDiffScaleOk sz = true := ite_ok hn.1.1.2
+  cases hw with
+  | ptrDiff hC hok ha hb =>
+    obtain ⟨hcat, hac, hbc, hT, hsa, hsb, hsz, -⟩ := hok
+    obtain ⟨hae, hav⟩ := (iha ha (hs.child hn.1.2 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hac
+    obtain ⟨hbe, hbv⟩ := (ihb hb (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hbc
+    refine Res.rv hcat ?_ hv
+    rw [hS.target] at hsa hsb hT
+    have hpa := isPointerTy_of_elemSize hsa
+    have hpb := isPointerTy_of_elemSize hsb
+    have hl : Slice.QualType.slice? ty = some (.int .long) :=
+      slice_int_of hv (P := Γ.prog) (by simp [hT, Check.intKindOf]; rfl)
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, decide_eq_true_eq, hl, beq_self_eq_true, and_true]
+    exact ⟨⟨⟨⟨⟨hae, hbe⟩, isPtr_of hav hpa (noVoidArith_nf hn.1.1.1.1)⟩,
+      isPtr_of hbv hpb (noVoidArith_nf hn.1.1.1.2)⟩, hsz⟩, hsc⟩
+
 theorem res_ptrCompoundAssign (hS : Setting Γ X) {l i : Expr} {sz : Nat} {sub : Bool} {ty : QualType}
     {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.ptrCompoundAssign l i sz sub) ty c loc))
@@ -829,9 +859,9 @@ theorem intToInt_parts {a b : QualType} (h : Slice.intToIntConv a b = true) :
     exact ⟨⟨k₁, h₁⟩, k₂, h₂, fun e => by rw [e] at h; exact absurd h (by decide)⟩
   · cases h
 
-theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
+theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType} {nl : Bool}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
-    (h : (Slice.checkConv loc k a b).rejections.isEmpty = true) : Slice.intToIntConv a b = true := by
+    (h : (Slice.checkConv loc k a b false nl).rejections.isEmpty = true) : Slice.intToIntConv a b = true := by
   revert h
   cases hi : Slice.intToIntConv a b
   · rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp only [Slice.checkConv, hi, Bool.false_eq_true, ite_false] <;>
@@ -899,13 +929,13 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {ty : QualType
         · cases hm
     all_goals simp [Slice.checkFnDesignator, reject_ne] at hd
 
-theorem ptrToPtr_of {loc : SrcPos} {a b : QualType}
-    (h : (Slice.checkConv loc .pointerToPointer a b).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
+theorem ptrToPtr_of {loc : SrcPos} {a b : QualType} {nl : Bool}
+    (h : (Slice.checkConv loc .pointerToPointer a b false nl).rejections.isEmpty = true) : Slice.ptrToPtrConv a b = true := by
   simp only [Slice.checkConv] at h
   cases hp : Slice.ptrToPtrConv a b
   · rw [hp] at h
     simp only [Bool.false_eq_true, ite_false] at h
-    split at h <;> (try split at h) <;> simp [reject_ne] at h
+    split at h <;> (repeat' split at h) <;> simp [reject_ne] at h
   · rfl
 
 /-- A pointer conversion of the slice is neither from nor to a pointer to
@@ -936,7 +966,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty false (Slice.nullStart x)).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0
@@ -2211,6 +2241,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .arith _ _ a b _, _, _, _, hw => .of rfl (res_arith hS hw · (res_expr hS a) (res_expr hS b))
   | .cmp _ _ a b _, _, _, _, hw => .of rfl (res_cmp hS hw · (res_expr hS a) (res_expr hS b))
   | .ptrAdd a b _ _, _, _, _, hw => .of rfl (res_ptrAdd hS hw · (res_expr hS a) (res_expr hS b))
+  | .ptrDiff a b _, _, _, _, hw => .of rfl (res_ptrDiff hS hw · (res_expr hS a) (res_expr hS b))
   | .logAnd a b, _, _, _, hw => .of rfl (res_logic hS true hw · (res_expr hS a) (res_expr hS b))
   | .logOr a b, _, _, _, hw => .of rfl (res_logic hS false hw · (res_expr hS a) (res_expr hS b))
   | .cond x a b, _, _, _, hw =>
@@ -2231,7 +2262,7 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
     ⟨fun hs => res_builtin hS hw hs (res_list hS args),
       fun hs hc => res_builtinD hS hw hs hc (res_list hS args) (res_inners hS args)⟩
   | .floatConst _, _, _, _, _ | .complexConst .., _, _, _, _
-  | .vlaSizeof .., _, _, _, _ | .ptrDiff .., _, _, _, _ | .vmPtrAdd .., _, _, _, _
+  | .vlaSizeof .., _, _, _, _ | .vmPtrAdd .., _, _, _, _
   | .vmPtrDiff .., _, _, _, _ | .bitField .., _, _, _, _ | .complexPart .., _, _, _, _
   | .intPtrAddAssign .., _, _, _, _ | .vaArg _, _, _, _, _ | .compoundLit .., _, _, _, _
   | .stmtExpr .., _, _, _, _ | .atomicLoad .., _, _, _, _ | .atomicStore .., _, _, _, _

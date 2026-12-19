@@ -634,10 +634,15 @@ def run(d):
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
     # And +fnptr: `int (*p)() = g;` passes the allowance, and the intake
     # refuses the unprototyped pointer type (slice.type).
+    cdf = os.path.join(d, "case-fnptr")
+    os.makedirs(cdf, exist_ok=True)
+    with open(os.path.join(cdf, "meta.json"), "w") as f:
+        json.dump({"config": cfgf.to_json(), "result": {"class": "cut-compile-fail"}}, f)
     t("reducer: a +fnptr case under the lexical check is unreducible, and under the real check reducible",
       difftest.membership(wfile("fnunproto.c", "static int g(int a, int b) { return a + b; }\n"
                                 "int main(void) { int (*p)() = g; return p(1, 2) - 3; }\n"), cfgf)[0] == "in"
       and cfgf.lexical_unreducible() is not None
+      and raises(lambda: difftest.make_checker(os.path.join(cdf, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
     def reduce_status(case):

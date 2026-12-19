@@ -14,7 +14,8 @@ of the first slice the step lemmas take:
 * `DefsOK`: every definition is not variadic (`Slice.checkFunction`,
   and `Typed.func` through `Typed.funTypeOk`),
   its parameters' ABI types (as the caller passes them) lower to the
-  lowered parameters' types and are no function pointers, its
+  lowered parameters' types (a function pointer's, since fn-ptr F3b-i,
+  marked as one, C's `fnPtr` chunk, lowered to `ptr`), its
   parameters are bound as the lowering binds them (`ParamOK`: the slot of
   the name, by the distinct names of `Typed.func`; the type passed of
   the declared type's slice type, `Slice.checkFunction`; the natural

@@ -3,7 +3,7 @@
    qsort (C17 7.22.5.2), whose comparison parameter is a pointer to a
    function, called with static comparison functions of the unit, which
    qsort calls back; once through a pointer parameter of the unit's own.
-   calls (one name per call site): qsort qsort printf printf */
+   calls (one name per call site): qsort qsort printf printf printf printf */
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -21,9 +21,10 @@ int main(void) {
   int v[8] = {5, -3, 9, 0, 9, 2, -7, 4};
   int i;
   qsort(v, 8, sizeof v[0], up);
-  for (i = 0; i < 8; i++) printf("%d ", v[i]);
+  printf("%d", v[0]);
+  for (i = 1; i < 8; i++) printf(" %d", v[i]);
   sort(v, 8, &down);
-  for (i = 0; i < 8; i++) printf("%d ", v[i]);
-  putchar('\n');
+  for (i = 0; i < 8; i++) printf(" %d", v[i]);
+  printf("\n");
   return 0;
 }

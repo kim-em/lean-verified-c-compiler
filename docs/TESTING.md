@@ -179,7 +179,7 @@ and no varargs (the program defines no variadic function and calls
 none); with the default feature set there is also no `switch` and no
 `goto` (`+switch` and `+goto` add them; issue #78). This is the first slice as `VerifiedCCSpec/Frontend/Slice.lean`
 decides it, and the real slice check confirms it (*The slice check*); the
-quick mode, when the frontend is available (`real_slice`), applies it to 1320 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch` and 120 with `+strinit,+loops,+switch`), and the lexical check, in its
+quick mode, when the frontend is available (`real_slice`), applies it to 1440 generated programs (120 of them with `+loops`, 120 with `+switch,+loops`, 120 with `+goto,+switch,+loops`, 120 with `+bits,+loops,+switch`, 120 with `+memcpy,+loops,+switch`, 120 with `+voidptr,+loops,+switch`, 120 with `+const,+loops,+switch`, 120 with `+strinit,+loops,+switch` and 120 with `+fnptr,+loops,+switch`), and the lexical check, in its
 shell batches, to 240 (the default programs of 40 seeds at three sizes,
 and the 120 large `+strinit,+loops,+switch` programs, a batch the real
 check also takes, so both checks see the same sources; the feature

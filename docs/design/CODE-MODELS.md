@@ -151,7 +151,12 @@ in a PIE and with `-no-pie` alike: when no unit also calls the function
 directly, the image has no definition of it usable by the model, and
 the model's link fails (`LinkError.undefinedRef`); when one does, the
 check refuses the dynamic relocation the loader applies to our word
-(tests/run.sh, `fa-dso-data.c` and `fa-dso-mixed.c`).
+(tests/run.sh, `fa-dso-data.c` and `fa-dso-mixed.c`). In a `-no-pie`
+link where a body also takes the address PC-relatively, `ld` makes a
+canonical PLT entry and resolves the word to it at link time, with no
+dynamic relocation: the check accepts it, and the two addresses compare
+equal (`fa-dso-canon.c`). So it is the link's outcome that decides, not
+the unit's form.
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)
@@ -1482,8 +1487,8 @@ exception or keeps the old interception rule alive.
   theorem-covered compiler accepts does not depend on the code model.
   The refusal does not apply to `-fpie`, `-fPIE` or the default PIE
   build (#187). Those builds use no `-Bsymbolic-functions`, and taking
-  the address of an external function there (`= f`; `&f` and a callback
-  argument once fn-ptr F3b admits them) stays accepted. The refusal and
+  the address of an external function there (`= f`, `&f`, and a
+  callback argument, which fn-ptr F3b-i admits) stays accepted. The refusal and
   its tests landed with function pointers in the intake (fn-ptr F3a;
   `Driver.FnAddr`, `[driver.fn-addr-pic]`; tests/run.sh, *shared*): `=
   f` in an initialiser, an assignment, a static initialiser naming `f`
@@ -1695,9 +1700,9 @@ exception or keeps the old interception rule alive.
   it: address references and `-fno-plt` GOT calls of foreign units
   under `-Bsymbolic-functions`, and assembler-resolved references the
   retained relocations do not show.
-* **Function pointers passed into the library.** Once the intake admits
-  function-pointer parameters, a non-PIE C consumer can pass `f` to an
-  export that calls it. GCC and GNU ld pass the executable's canonical
+* **Function pointers passed into the library.** The intake admits
+  function-pointer parameters (fn-ptr F3b-i), so a non-PIE C consumer
+  can pass `f` to an export that calls it. GCC and GNU ld pass the executable's canonical
   PLT address. `Mem.IntToFunPtr` looks for an exact function-block
   address, so it does not recover our `f` from that pointer. Calling it
   enters the PLT stub, environment code, which jumps to `f` keeping our

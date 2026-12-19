@@ -9,6 +9,7 @@ import LeanCFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Typed
 import Lean.Elab.Tactic
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
@@ -1543,7 +1544,8 @@ theorem nolink_defined_accepted :
 
 Each new node, statement and flag of the frontend's AST is rejected with
 a named reason, except `sizeof` and `_Alignof` of a type, which the
-frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`). -/
+frontend folds to a constant (`C.Red.sizeofType`, `C.Red.alignofType`),
+and pointer subtraction, in the slice since #706 (`ptr_diff_intake`). -/
 
 /-- The `slice.type` messages of `check`, or `none` if elaboration failed. -/
 private def sig? (src : String) : Option (List String) :=
@@ -2071,8 +2073,8 @@ theorem vla_ret_stmt_expr_rejected :
 /-- `p - q` for `Row **p, **q` (`typedef int Row[n]`; the stride is a
 pointer's, so the frontend gives the ordinary `ptrDiff`): refused for
 itself (`vmPtrDiffFixed`), as the semantics does not compare the rows'
-lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is the
-ordinary refusal of pointer subtraction. -/
+lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is an
+ordinary pointer subtraction, in the slice. -/
 def rowQ : QualType := .mk (.array intQ (.variable "n.0")) {} none
 def rowPPQ : QualType := .mk (.pointer (.mk (.pointer rowQ) {} none)) {} none
 def ppQ : QualType := .mk (.pointer ipQ) {} none
@@ -2082,7 +2084,36 @@ theorem vm_ptr_diff_fixed_rejected :
         (.mk (.int .long) {} none))])),
       idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) ppQ) (ex (.intConst 0) ppQ) 8)
         (.mk (.int .long) {} none))]))) =
-      (["slice.vla"], ["slice.expr"]) := by
+      (["slice.vla"], []) := by
+  decide +kernel
+
+/-- `Slice.check` of pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`):
+`p - p` for `int *p`, of type `ptrdiff_t` (`long`), is in the slice. Not
+of `void *` operands (6.5.6p3; GNU's element size 1), refused at each
+operand; nor with an element size of `2 ^ 63` or more
+(`Slice.ptrDiffScaleOk`), the largest size below it being admitted.
+`Typed`'s own checks are `ptr_diff_typed`. -/
+theorem ptr_diff_intake :
+    (idsOf (check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) vpQ) (ex (.intConst 0) vpQ) 1) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]))) =
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], []) := by
+  decide +kernel
+
+/-- `Typed` takes the admitted subtraction, and only at `ptrdiff_t`
+(`long`), with a positive element size below `2 ^ 63` (`2 ^ 63 - 1`
+taken), and only of two pointer operands (an `int` on either side
+refused). -/
+theorem ptr_diff_typed :
+    (VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 0) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) intQ) pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV (ex (.intConst 0) intQ) 4) longQ)])) =
+      (true, false, false, false, true, false, false) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an
@@ -2661,7 +2692,7 @@ private def anyMsg? (src pat : String) : Option Bool :=
   "a second blocker" == some false
 #guard ids? "struct S { int (*volatile f)(int); int n; }; int h(struct S *s) { return s->n; }" == some ["slice.member"]
 #guard anyMsg? "int (*volatile p)(int); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some false
-#guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "a pointer to a function type outside the slice (the slice's" == some true
+#guard anyMsg? "int (*p)(int, ...); int h(void) { return 0; }" "points to a variadic function type" == some true
 #guard anyMsg? "struct T; struct S { int (*f)(struct T *); const int n; }; int h(struct S *s) { return s->n; }"
   "a pointer to a function type outside the slice, a second blocker" == some true
 #guard anyMsg? "struct T; struct S { int (*f)(struct T *); int n; }; int h(struct S *s) { return s->n; }"
@@ -2672,3 +2703,27 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }"
   "between two pointers to function types, one of them a function type outside the slice" == some true
 #guard anyMsg? "int f(int, ...); int (*g(void))(int) { return (int (*)(int))f; }" "no C17 conversion" == some false
+-- The diagnostic check of a structure's other members keeps the shape of
+-- a member holding a pointer to a function type of the slice
+-- (`CType.eraseFn`): a two-dimensional array of them is a second reason.
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+  "a pointer to a function type outside the slice, a second blocker" == some true
+#guard anyMsg? "struct T; struct S { int (*v)(struct T *); int (*u[2][2])(int); int n; }; int h(struct S *s) { return s->n; }"
+  "with a member holding a pointer to a function type outside the slice" == some false
+-- The address of a function-pointer member, and a call through it.
+#guard ids? "typedef int (*F)(int); struct S { F f; }; int g(int x) { return x; } int h(void) { struct S s = {0}; s.f = g; F *p = &s.f; return (*p)(1); }" == some []
+-- The null pointer constant compared with a function pointer or cast to
+-- one names lean-c-frontend#327 as its blocker; an ordinary conversion
+-- between a function pointer and 'void *' is no C17 conversion.
+#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return p == (void *)0; }"
+  "is outside the slice until lean-c-frontend#327" == some true
+#guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)0; return q != 0; }"
+  "is outside the slice until lean-c-frontend#327" == some true
+#guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }"
+  "which lean-c-frontend#327 fixes" == some true
+#guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }"
+  "is outside the slice until lean-c-frontend#327" == some false
+#guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }" "no C17 conversion" == some true
+#guard anyMsg? "typedef int (*F)(int); F in(void *p) { return (F)p; }"
+  "is outside the slice until lean-c-frontend#327" == some false

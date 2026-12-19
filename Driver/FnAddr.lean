@@ -29,9 +29,10 @@ compiler Theorem 1 covers (its totality gives `Accepted` the program for
 every `Opts`): lean-cc's driver makes it before that compiler runs, and
 docs/COMPLETENESS.md lists it as a driver refusal.
 
-Every path that compiles C source applies it (`picRefusal`): the
-driver's compile (`compileToAsm`), `--emit-c-unit` (`CUnit.compileC`)
-and the reconstruction of `--check-image --c-unit` (`CUnit.compileCSrc`).
+Every path that compiles or checks C source applies it (`picRefusal`):
+the driver's compile (`compileToAsm`), `-fsyntax-only`, `--emit-c-unit`
+(`CUnit.compileC`) and the reconstruction of `--check-image --c-unit`
+(`CUnit.compileCSrc`).
 
 The scan reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of
@@ -138,7 +139,7 @@ def firstExternalAddr (P : Program) : Option (String × SrcPos) :=
 /-- The refusal's text after the position. -/
 def refusalText (s : String) : String × String :=
   (s!"the address of '{s}', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) is ",
-   " (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (the default) or without -fpic")
+   " (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; to compile it, give the function internal linkage (static), or call it directly, or compile as a PIE (-fPIE, or the host compiler's default where that is PIE) or without -fpic")
 
 /-- The refusal, in a PIC compile (`pic`), of the first address of a
 function with external linkage `P` forms (`firstExternalAddr`), if any. -/

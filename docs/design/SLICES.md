@@ -1264,7 +1264,9 @@ and `Bounds` caps every call's type at six parameters
   stored at `C.Chunk.fnPtr` (the lowering's `LoadKind.fnPtr`);
 * a call through a function pointer (6.5.2.2p1): `fp(x)`, `ops[i](a,
   b)`, `(*fp)(x)`, lowered to `Callee.indirect`; its type is the
-  pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`);
+  pointee's (`Typed.calleeCompat`, `Typed.fnPtrTo`: equal as slice types,
+  which project away some pointed-to qualifiers; the frontend's `CallOK`,
+  through `WellTyped`, gives the exact type);
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
   pointer as a condition (`toBool`) and as an operand of `?:`;
@@ -1283,9 +1285,10 @@ and `Bounds` caps every call's type at six parameters
   which forgets the qualifiers of pointees) against the decay's, and the
   frontend's typing (`WellTyped`) its C type.
 
-Refused: a function type with a pointer to a structure or union among
-its parameters or result, at any depth, and a member holding a pointer
-to such a function type (`slice.type`, `slice.member`): fn-ptr F3b-ii,
+Refused: a pointer to a function type with a pointer to a structure or
+union among its parameters or result, at any depth (a named function of
+such a type is declared, defined and called directly as before), and a
+member holding a pointer to such a function type (`slice.type`, `slice.member`): fn-ptr F3b-ii,
 which keeps out the units whose twin structure types a call through a
 converted pointer could confuse (decision-72 case 2, `slice.fnptr-twin`).
 For good, a conversion between a function pointer and an object pointer
@@ -1303,7 +1306,10 @@ admitted. Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A
-pointer to a variadic function waits for `varargs-calls` (`slice.type`).
+pointer to a variadic function type is refused (`slice.type`, its
+message naming the variadic type, under fn-ptr: a call through it is a
+later fn-ptr stage), and one to an unprototyped function type too (its
+message naming that, under `functions`).
 Through lean-cc, a PIC compile refuses the address of a function with
 external linkage (`Driver.FnAddr`, `[driver.fn-addr-pic]`;
 docs/COMPLETENESS.md, CODE-MODELS.md §10).
