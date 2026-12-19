@@ -165,8 +165,10 @@ diagnostic.
 
 The order is by how much stands between the project and a build, using
 what the first stages show and what is known to be behind them; a
-project with fewer, smaller, already-owned gaps is closer. Each row in
-more detail:
+project with fewer, smaller, already-owned gaps is closer. Each
+project's readiness below lists the prerequisites the survey found; a
+project's full build may meet more, which its own PRs record when they
+reach them. Each row in more detail:
 
 ### 3.0 inih
 
