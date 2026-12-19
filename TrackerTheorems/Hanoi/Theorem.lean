@@ -17,7 +17,7 @@ definition with none, `funDefIn_main`), or, once `main` has returned,
 respond with `.exit` carrying `main`'s value (the modeled response, not
 a promise that the process ended). The environment's operations before
 the call, which read no modeled memory (`Libc.NoReads`), keep the
-function blocks and the statics, private and zero (`fnBlock_after`,
+function blocks, and keep the statics private and zero (`fnBlock_after`,
 `static_after`). So every execution from the start
 calls `main` (`main_spec`, which makes the calls of `hanoi` and of
 `putchar` for `output`, each answered as the contract allows), returns 0

@@ -15,8 +15,8 @@ assume (`Link`, `PLink`), computed: its symbols are `moves` and `check`
 (blocks 0 and 1, the unit's two statics, `Start.lean`), `putchar`,
 `hanoi`, `print_ull` and `main` (blocks 2 to 5), it has no string
 literals, and `main` is its only definition with no parameters, the only
-one the environment can call in with none (`funDefIn_main`). The unit
-links (`linked_wf`), its startup is defined (`startupOK`: the statics
+one the environment can call in with none (`funDefIn_main`). The source
+link is well formed (`linked_wf`), its startup is defined (`startupOK`: the statics
 have no explicit initialisers, so start at zero), and the image's placement facts name only the
 symbols' blocks (`pins_below`).
 -/

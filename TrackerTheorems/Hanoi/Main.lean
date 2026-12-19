@@ -83,8 +83,8 @@ theorem exists_below {m : Mem} (hf : VerifiedCC.Logic.Mem.Fresh m) (pl : BlockId
 abbrev HBlock (u : Nat) (bh : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bh = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "hanoi"
 
-/-- **A memory that is `MemOK`, with a live block of `hanoi` and the
-link's blocks below `m.next`, is one to call `hanoi` in** (`Pre`). -/
+/-- **A memory that is `MemOK`, with a live block of `hanoi` and
+`N ≤ m.next`, is one to call `hanoi` in** (`Pre`). -/
 theorem pre_of_memOK {L : Linked} {u bh bm bk N : Nat} (hL : Link L u bh bm bk N) {m : Mem} (hok : MemOK m)
     (hhb : HBlock u bh m) (hN : N ≤ m.next) : ∃ pl X, Pre u bh N m pl X := by
   obtain ⟨pl, hc⟩ := hok.minv.consistent
@@ -128,7 +128,7 @@ section
 variable {L : Linked} {E : EnvSpec} {u bh bm bk bp bc N : Nat} {P : List Event → Prop}
   {W Q : State × List Event → Prop} {K : Cont} {log : List Event} {m : Mem}
 
-/-- **`print_ull(s);`** of a static `s` holding `v`: the calls of
+/-- **`print_ull(s);`** of a static `s` (`moves` or `check`) holding `v`: the calls of
 `putchar` for `v` in decimal, then, once each has returned as the
 contract allows, the caller's continuation after the call (`.stmt .null
 K`, `hk`); a state waiting in one of
@@ -159,7 +159,8 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
   exact reach_of_rule (fun h => exec_retVoid (puDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs m₂ hw hk₂ hok₂ hext₂)
 
-/-- **`putchar(c);`**: the call, then, once it has returned as the
+/-- **`putchar(c);`**, its argument's 32-bit value that of the character
+`ch` (`charArg`): the call, then, once it has returned as the
 contract allows, the caller's continuation after the call (`.stmt .null
 K`, `hk`); the state waiting in it is
 allowed (`W`), from which the environment may idle or break its
