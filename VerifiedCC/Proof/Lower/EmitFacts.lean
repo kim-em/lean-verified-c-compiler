@@ -328,10 +328,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     exact ih ht.1.1 hr
   case ptrToInt =>
     intro _ e ty c l n code p n₁ w s _ _ hR hs ih ht hr
-    simp [Typed.expr, Typed.node', Typed.intConv] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
+    have := ih ht.1.1 hr
+    exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case intToPtr =>
     intro _ e ty c l n code w s v n₁ _ _ hR ih ht hr
-    simp [Typed.expr, Typed.node', Typed.intConv] at ht
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
+    have := ih ht.1.1 hr
+    exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convInt =>
     intro _ k e ty c l n code w s v n₁ w' s' _ _ hk hR hs ih ht hr
     have he : Typed.expr Y e = true := by

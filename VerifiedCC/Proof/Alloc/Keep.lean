@@ -105,9 +105,6 @@ theorem callDeclared_rename (m : Mx.Unit) (σ : VReg → VReg) (i : Mx.Instr) :
   cases i <;> simp only [Instr.rename, callDeclared, any_name_unit, unit_decls]
   simp [List.map_map, Function.comp_def, Arg.rename]
 
-theorem isFlt_rename (σ : VReg → VReg) (i : Mx.Instr) : (i.rename σ).isFlt = i.isFlt := by
-  cases i <;> rfl
-
 theorem callArgsOk_rename (σ : VReg → VReg) (i : Mx.Instr) : callArgsOk (i.rename σ) = callArgsOk i := by
   cases i <;> simp [Instr.rename, callArgsOk]
 
@@ -129,6 +126,6 @@ theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
   have hf : ∀ f : Func, (Regalloc.func f).blocks = f.blocks.map fun lb => (lb.1, lb.2.rename (Regalloc.colour f)) :=
     fun _ => rfl
   simp only [unit_funcs, unit_decls, unit_globals, List.all_map, Function.comp_def, hf, func_params_length,
-    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig, isFlt_rename]
+    Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig]
 
 end VerifiedCC.Proof.Alloc

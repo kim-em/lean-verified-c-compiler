@@ -10,9 +10,9 @@ import LeanCFrontend.Frontend
 /-! Unit tests of `void *` in the intake (milestone 4, decision 46):
 `void *` objects, parameters and results, the conversions between `void *`
 and the other pointer types of the slice, and between those (C17
-6.3.2.3p1, p7), implicit and cast, and null pointer constants; and what
-stays outside (arithmetic on `void *`, `volatile void *`, pointer–integer
-conversions). Each theorem is the named test of a mutation of
+6.3.2.3p1, p7), implicit and cast, null pointer constants, and (since
+#440 PR 3b) the conversions between `void *` and the integer types; and
+what stays outside (arithmetic on `void *`, `volatile void *`). Each theorem is the named test of a mutation of
 `scripts/mutation_check.py` (docs/design/MUTATIONS.md). This module
 imports no proof, so that a mutant the proofs would also reject is still
 killed by its named test. -/
@@ -196,7 +196,9 @@ theorem voidptr_conversions : True := by
   trivial
 
 /-- **Outside**: arithmetic on `void *` (a GNU extension, C17 6.5.6p2),
-its dereference, and conversions between pointers and integers. -/
+its dereference, and the inline views below; with, as controls,
+conversions between `void *` and integer types, in the slice since #440
+PR 3b. -/
 theorem voidptr_outside : True := by
   run_tac expectEq (rejections "void *f(void *p) { return p + 1; }") ["slice.expr"]
   run_tac expectEq (rejections "void *f(void *p) { return p - 1; }") ["slice.expr"]
@@ -207,8 +209,10 @@ theorem voidptr_outside : True := by
   -- `&*p` (C17 6.5.3.2p3: `p` is evaluated, neither `*` nor `&` is) is
   -- refused with its operand.
   run_tac expectEq (rejections "void *f(void *p) { return &*p; }") ["slice.type"]
-  run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") ["slice.conv"]
+  -- Conversions between `void *` and integer types, both ways, are in
+  -- the slice since #440 PR 3b.
+  run_tac expectEq (rejections "unsigned long f(void *p) { return (unsigned long)p; }") []
+  run_tac expectEq (rejections "void *f(unsigned long x) { return (void *)x; }") []
   -- Conditionals whose arms the semantics classifies differently (a
   -- member, a representation), refused until subobject provenance: see
   -- `Slice.checkCondArms`.

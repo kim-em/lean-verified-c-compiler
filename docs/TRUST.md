@@ -68,17 +68,20 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden } p)`:
-  the profile, the code model and the effective visibility it is given
-  (`hidden`: `-fvisibility=hidden`, #245) reach the `Opts` of the
-  statements; that the driver gives the profile its flags, its `-std=`
-  or a record select (`Codegen.profile`, `Options.withStd`, a record's
-  dialect), the code model of the PIE and PIC levels they select
-  (`CUnit.codeModelOf` of `Options.pieLevel` and `Options.picLevel`, or
-  of a record's levels, a mapping `tests/lean/DriverTests.lean`
-  checks), and the visibility its flags or a record select
-  (`Codegen.hidden`, a record's visibility), is outside this check), with the standard axioms only,
+  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  the profile, the code model, the effective visibility (`hidden`:
+  `-fvisibility=hidden`, #245) and the optimisation level it is given
+  reach the `Opts` of the statements; that the driver gives the profile
+  its flags, its `-std=` or a record select (`Codegen.profile`,
+  `Options.withStd`, a record's dialect), the code model of the PIE and
+  PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
+  `Options.picLevel`, or of a record's levels, a mapping
+  `tests/lean/DriverTests.lean` checks), the visibility its flags or a
+  record select (`Codegen.hidden`, a record's visibility), and the
+  optimisation level its flags or a record select (`Codegen.optLevel`, a
+  record's level), is trusted driver behaviour outside this check, *The
+  optimisation level* below), with the standard axioms only,
   and of the committed shape (no hypotheses, no `let`, the arguments
   forwarded; PR #96's second review);
 - the driver's emission is one pure function, `Driver.CUnit.emitText`:
@@ -199,6 +202,45 @@ to the image check with each unit's source. That an object's tag is
 the `unitTag` it was compiled with is proved (`Proof.Emit.emit_tag`,
 used by `Main/Start.lean`), so the driver's tag and the label prefix of
 the object it links agree.
+
+**The optimisation level.** The statements quantify over the `Opts` of
+each unit, its optimisation level (`Opts.optLevel`) included, so they
+hold for units compiled at any level and for links of units compiled
+at different levels. What the driver is trusted for, and not proved, is
+which level reaches `compileProgram`:
+- that `compileToAsm` passes the level the command line selects
+  (`Codegen.optLevel`), and likewise a frozen compile (`frozenArgs`,
+  `Frozen.compile`, which passes `Settings.optLevel` to `CUnit.emitText`
+  and writes it into the frozen note); the equations of `main-compiler.txt` cover
+  compiler calls after the level is chosen, as with the tag;
+- the unit records' level: that the record writer (`CUnit.recordOf`)
+  stores the level the unit was compiled at, that the replay reader
+  (`UnitRecord.decode`, `CUnit.compileRecorded`) recompiles at the level
+  it reads, and that the explicit-source image check (`--check-image
+  … -O<level> --c-unit=FILE.c`) associates each source with the level
+  given before it. The audit equations do not cover the level a record
+  writer stores;
+- the AST record (`Driver/AstRecord.lean`, docs/LVCC-COMPILE.md): that
+  its proof identity's level is the one passed to `Compile.Opts`, that
+  its checker recompiles at the identity's level and checks that level
+  against the object's unit note (a source unit's or a frozen one's) (a consumer's premise names the
+  identity's `Compile.Opts`). It keeps the asm library's printer and
+  host-assembler assumptions, and the record writer's association of
+  the unit note with the assembler's output, for the object's bytes.
+The linked-image check (section 4) compares the checked units' linked
+code and data with their verified compilation: for a unit compiled in
+the same invocation (`lean-cc -O1 main.c -o app`), the in-memory
+compilation itself, at the level the command line chose, with nothing
+recompiled, so that check says nothing about the level the unit's note
+records for a later replay (the record writer's obligation above); for
+a replayed unit, its recompilation at the level the record names; for
+an explicit source (`--c-unit`), its compilation at the level given
+before it. Each establishes agreement with that compilation, not that the level is the one the command line chose
+(a unit whose code is the same at two levels passes at either, and a
+driver that chooses and records the same unintended level passes its
+own check); those remain the obligations above. It covers the checked
+units' linked code and data, not the C library's, and record contents
+stay untrusted.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
@@ -2347,7 +2389,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-4`) and the AST record carry the visibility, and the
+  (`vcc-unit-5`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)

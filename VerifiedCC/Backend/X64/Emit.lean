@@ -551,10 +551,7 @@ a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
 floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
-again here so that `emit` refuses such a unit on its own), and no
-function has a floating instruction (`Mx.Instr.isFlt`: emission has no
-sequence for one yet; the pipeline's `funcFltFree` keeps them out of a
-compiled unit). Each
+again here so that `emit` refuses such a unit on its own). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
@@ -567,8 +564,7 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
     (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
-  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) &&
-  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (!·.isFlt))
+  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
 
 /-! ### The model is the program's (`Object.Models`)
 
@@ -909,7 +905,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   intro p hp
   simp only [emitUnit, List.map_map] at hp hb
   obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
@@ -1120,7 +1116,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature, no floating instruction)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

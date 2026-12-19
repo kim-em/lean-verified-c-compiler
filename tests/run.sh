@@ -137,11 +137,18 @@ fcc=(gcc -c -O2 -fno-pic -ffreestanding -fno-stack-protector -fno-asynchronous-u
 #     (-nostdlib) links: by the driver, which requires the check to pass
 #     (-fvcc-require-image-check), and by ld itself from
 #     separately compiled objects, checked with lean-cc --check-image.
-check_run() { # name exe   (stdout compared byte for byte, and the exit status)
-  local rc
-  "$2" > "$out/stdout.txt"; rc=$?
+check_run() { # name exe [SECS]   (stdout compared byte for byte, and the exit status)
+  # With SECS, the run is bounded (`timeout`, SIGKILL 10 s after its
+  # SIGTERM). Its status 124 or 137 is also what a program exiting 124
+  # or killed by SIGKILL gives, so it is compared as any other status,
+  # and a mismatch names both readings.
+  local rc why=
+  if [ -n "${3:-}" ]; then
+    timeout --kill-after=10 "$3" "$2" > "$out/stdout.txt"; rc=$?
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then why="; the $3 s deadline passed, or the program exited $rc itself"; fi
+  else "$2" > "$out/stdout.txt"; rc=$?; fi
   if cmp -s "$out/stdout.txt" "$exp_out" && [ "$rc" == "$exp_rc" ]; then pass "$1"
-  else fail "$1 (stdout/exit differ: rc=$rc)"; fi
+  else fail "$1 (stdout/exit differ: rc=$rc$why)"; fi
 }
 # check_run is shared by every area, so it stays outside the fixtures
 # area; so is the host's code-model default, read only for the areas
@@ -401,7 +408,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-4\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-5\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -668,7 +675,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-4\x00")
+i = b.index(b"vcc-unit-5\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1136,12 +1143,13 @@ else fail "-r of C: $(head -3 "$out/stage.err")"; fi
 #     -fvcc-require-image-check, and a disassembler that cannot run fails
 #     it (so the check runs), publishing nothing.
 sep_checked() {  # NAME OUT ARGS...: the separate link ARGS is checked
+  # (with SEP_SECS set, the run is bounded by that many seconds, check_run's SECS)
   local name=$1 o=$2; shift 2
   if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
     fail "separate link: $name: the check did not run (it passed with no disassembler)"
   elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ]; then
     "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] \
-      && check_run "separate link: $name is checked from its unit records (and refused when the check cannot run)" "$o" \
+      && check_run "separate link: $name is checked from its unit records (and refused when the check cannot run)" "$o" ${SEP_SECS:-} \
       || fail "separate link: $name: $(head -3 "$out/stage.err")"
   else fail "separate link: $name: $(head -3 "$out/stage.err")"; fi
 }
@@ -1185,6 +1193,233 @@ readelf -SW "$sl/a.o" 2>/dev/null | has "\.note\.vcc\.unit *NOTE" \
 sep_checked "objects compiled elsewhere, with a relative -I" "$sl/app" "$sl/a.o" "$sl/b.o"
 "$cc" --check-image="$sl/app" 2>"$out/stage.err" \
   && pass "separate link: --check-image=FILE alone checks the image against its records" || fail "--check-image from records: $(head -3 "$out/stage.err")"
+#     The optimisation level (docs/DRIVER.md, *Code-generation settings*;
+#     docs/design/OPT.md, *Separate links replay the level*): at -O0 the
+#     scaled index of p[i] is an imul and an add, at -O1 one indexed lea
+#     (`Rules.opt`'s ptrAddLea). Units compiled at different levels link,
+#     the link is checked from records that replay each unit at its own
+#     level, and --check-image takes a level per --c-unit. Every run of a
+#     compiled program has a deadline (`timeout 60`).
+lv="$out/stage/lvl"; mkdir -p "$lv"
+printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/a.c"
+printf 'long at_a(long *p, long i);\nlong at_b(long *p, long i) { return p[i]; }\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = at_a(v, 1);\n  return r + at_b(v, 2) + q[r] == 8 ? 0 : 1;\n}\n' > "$lv/b.c"
+idx='lea (%[a-z0-9]*,%[a-z0-9]*,8)'
+lvl_s() {  # FILE.s LEVEL: the assembly is that level's (imul at -O0, the indexed lea at -O1)
+  case $2 in
+    O0) grep -q imulq "$1" && ! grep -q "$idx" "$1" ;;
+    *) grep -q "$idx" "$1" && ! grep -q imulq "$1" ;;
+  esac
+}
+if "$cc" -O0 -S "$lv/a.c" -o "$lv/a0.s" && "$cc" -O1 -S "$lv/a.c" -o "$lv/a1.s" && lvl_s "$lv/a0.s" O0 && lvl_s "$lv/a1.s" O1; then
+  pass "level: -O0 selects no optional rule (an imulq and no indexed lea), -O1 the indexed lea (and no imulq)"
+else fail "level: -O0 and -O1 of p[i] do not differ as expected"; fi
+#     The aliases: -O is -O1, no level is -O0, and every nonzero level
+#     selects the optional rules (-O2, -O3, -Os, -Og); the last level given wins.
+lok=1
+for l in O O2 O3 Os Og; do "$cc" -$l -S "$lv/a.c" -o "$lv/a-$l.s" && lvl_s "$lv/a-$l.s" O1 || lok=0; done
+"$cc" -S "$lv/a.c" -o "$lv/a-none.s" && lvl_s "$lv/a-none.s" O0 || lok=0
+"$cc" -O1 -O0 -S "$lv/a.c" -o "$lv/a-10.s" && lvl_s "$lv/a-10.s" O0 && "$cc" -O0 -O2 -S "$lv/a.c" -o "$lv/a-02.s" && lvl_s "$lv/a-02.s" O1 || lok=0
+[ $lok = 1 ] && pass "level: -O is -O1, -O2/-O3/-Os/-Og select the optional rules, no level is -O0, the last level wins" || fail "level: the aliases or the default level"
+#     --emit-c-unit takes the level.
+"$cc" --emit-c-unit="$lv/a.c" -O0 -o "$lv/e0.s" && "$cc" --emit-c-unit="$lv/a.c" -O1 -o "$lv/e1.s" && lvl_s "$lv/e0.s" O0 && lvl_s "$lv/e1.s" O1 \
+  && pass "level: --emit-c-unit -O0 and -O1 emit each level's code" || fail "level: --emit-c-unit with a level"
+#     And all of it: each standalone output is the same level's -S text up
+#     to its unit note, and carries no note itself.
+before_note() {  # the -S text before its note, less the blank line `noteAsm` opens with
+  sed '/^\t\.section \.note\.vcc\.unit/,$d' "$1" | sed '${/^$/d}'
+}
+eok=1
+for l in 0 1; do
+  grep -qF '.note.vcc.unit' "$lv/a$l.s" && ! grep -qF '.note.vcc.unit' "$lv/e$l.s" \
+    && cmp -s <(before_note "$lv/a$l.s") "$lv/e$l.s" || eok=0
+done
+[ $eok = 1 ] && pass "level: --emit-c-unit -O0 and -O1 print exactly the -S text of that level before its unit note, with no note" \
+  || fail "level: --emit-c-unit at -O0 or -O1 differs from the -S text of that level before its note (or carries a note)"
+"$cc" --emit-c-unit="$lv/a.c" -o "$lv/en.s" && lvl_s "$lv/en.s" O0 && "$cc" --emit-c-unit="$lv/a.c" -O -o "$lv/eo.s" && lvl_s "$lv/eo.s" O1 \
+  && rm -f "$lv/e4.s" && ! "$cc" --emit-c-unit="$lv/a.c" -O4 -o "$lv/e4.s" 2>/dev/null && [ ! -e "$lv/e4.s" ] \
+  && pass "level: --emit-c-unit with no level is -O0, -O is -O1, and -O4 is refused" || fail "level: --emit-c-unit's default level, -O or -O4"
+#     GCC's level macros (OPT.md F2): the frontend's predefined macros do
+#     not depend on the level, so a unit branching on them elaborates alike.
+printf 'int main(void) {\n  int r = 0;\n#ifdef __OPTIMIZE__\n  r = r | 1;\n#endif\n#ifdef __OPTIMIZE_SIZE__\n  r = r | 2;\n#endif\n#ifdef __NO_INLINE__\n  r = r | 4;\n#endif\n  return r;\n}\n' > "$lv/mac.c"
+#     The frontend's defaults: __NO_INLINE__ defined, __OPTIMIZE__ and
+#     __OPTIMIZE_SIZE__ not (status 4), at every level; -D still overrides.
+mac_ok=1
+for l in O0 O1 O2 O3 Os Og; do
+  if "$cc" -$l "$lv/mac.c" -o "$lv/mac-$l"; then timeout --kill-after=10 60 "$lv/mac-$l"; r=$?; [ $r = 4 ] || { mac_ok=0; fail "level: the level macros at -$l give status $r, not 4"; }
+  else mac_ok=0; fail "level: the macro fixture does not compile at -$l"; fi
+done
+"$cc" -O2 -D__OPTIMIZE__ "$lv/mac.c" -o "$lv/mac-d" && { timeout --kill-after=10 60 "$lv/mac-d"; r=$?; [ $r = 5 ]; } || { mac_ok=0; fail "level: -D__OPTIMIZE__ does not override the default"; }
+"$cc" -O2 -U__NO_INLINE__ "$lv/mac.c" -o "$lv/mac-u" && { timeout --kill-after=10 60 "$lv/mac-u"; r=$?; [ $r = 0 ]; } || { mac_ok=0; fail "level: -U__NO_INLINE__ does not override the default"; }
+[ $mac_ok = 1 ] && pass "level: __OPTIMIZE__ and __OPTIMIZE_SIZE__ undefined and __NO_INLINE__ defined at every level (-O0 … -Og), and -D and -U override"
+lv_link() {  # NAME OUT ARGS...: the link of ARGS is checked (the check runs) and its program exits 0
+  local name=$1 o=$2; shift 2
+  if VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err"; then
+    fail "level: $name: the check did not run"
+  elif grep -q "independent disassembler" "$out/stage.err" && [ ! -e "$o" ] \
+     && "$cc" -fvcc-require-image-check "$@" -o "$o" 2>"$out/stage.err" && [ ! -s "$out/stage.err" ] && timeout --kill-after=10 60 "$o"; then
+    pass "level: $name, checked"
+  else fail "level: $name: $(head -3 "$out/stage.err")"; fi
+}
+#     check_lv NAME EXPECT IMAGE ARGS...: --check-image=IMAGE ARGS passes
+#     (EXPECT ok) or fails on the model (EXPECT mismatch).
+check_lv() {
+  local name=$1 want=$2 img=$3; shift 3
+  if "$cc" --check-image="$img" "$@" 2>"$out/stage.err"; then
+    [ "$want" = ok ] && pass "level: $name" || fail "level: $name: accepted"
+  elif [ "$want" = mismatch ] && grep -q "the linked image does not match the model" "$out/stage.err"; then pass "level: $name"
+  else fail "level: $name: $(head -3 "$out/stage.err")"; fi
+}
+if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/b.c" -o "$lv/b1.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -c "$lv/a.c" -o "$lv/a1.o" 2>>"$out/stage.err" && "$cc" -O0 -c "$lv/b.c" -o "$lv/b0.o" 2>>"$out/stage.err"; then
+  lv_link "an -O0 object and an -O1 object, replayed from their records at each unit's level" "$lv/app01" "$lv/a0.o" "$lv/b1.o"
+  lv_link "an -O1 object and an -O0 object" "$lv/app10" "$lv/a1.o" "$lv/b0.o"
+  #   One invocation that compiles one unit (-O1) and replays another (-O0).
+  lv_link "an -O0 object linked with a source compiled at -O1 in the same invocation" "$lv/app0c" -O1 "$lv/a0.o" "$lv/b.c"
+  check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
+  check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   The published image's notes: a's (from a0.o) names O0 and b's,
+  #   written by the link that compiled it, O1 (field 9 of each
+  #   vcc-unit-5 descriptor; -O1 and -O2 select the same rules, so the
+  #   replay alone does not tell them apart).
+  python3 -I -c 'import os, sys
+b = open(sys.argv[1], "rb").read()
+lv = {}
+i = b.find(b"vcc-unit-5\0")
+while i >= 0:
+    fs = b[i:].split(b"\0")
+    lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
+    i = b.find(b"vcc-unit-5\0", i + 1)
+assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
+    && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
+    || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
+  #   And from the published image's records alone: b's note, written by
+  #   the link that compiled it, names -O1 (a note at -O0 would fail).
+  check_lv "--check-image of the same-invocation link from its records alone replays b at -O1" ok "$lv/app0c"
+  #   Recordless images (the unit notes removed): the explicit levels alone.
+  for app in app01 app10; do
+    if objcopy --remove-section=.note.vcc.unit "$lv/$app" "$lv/$app-n" && readelf -SW "$lv/$app-n" > "$lv/$app-n.sec" \
+       && grep -q "\.text" "$lv/$app-n.sec" && ! grep -q "vcc\.unit" "$lv/$app-n.sec"; then :
+    else fail "level: the unit notes of $app are not removed (or its sections not read)"; fi
+  done
+  check_lv "a recordless image of a at -O0 and b at -O1 checks with -O0 a.c -O1 b.c" ok "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  #   The frontend options reach the nonzero-level compile too: d.c's
+  #   code depends on a shared -DK=1 (and is compiled at -O1), so its
+  #   recordless image checks with -DK=1 and fails on the model with -DK=2.
+  printf 'long at_d(long *p, long i) { return p[i + K]; }\n' > "$lv/d.c"
+  #   (e.c does not depend on K, so the -DK=2 mismatch is d.c's
+  #   recompile; w has four elements, so K=2's w[3] is in bounds.)
+  printf 'long at_d(long *p, long i);\nlong w[4] = { 1, 2, 3, 4 };\nint main(void) { return at_d(w, 1) == 3 ? 0 : 1; }\n' > "$lv/e.c"
+  if "$cc" -DK=1 -O0 -c "$lv/e.c" -o "$lv/e0.o" 2>"$out/stage.err" && "$cc" -DK=1 -O1 -c "$lv/d.c" -o "$lv/d1.o" 2>>"$out/stage.err" \
+     && "$cc" -fvcc-require-image-check "$lv/e0.o" "$lv/d1.o" -o "$lv/appde" 2>>"$out/stage.err" && timeout --kill-after=10 60 "$lv/appde" \
+     && objcopy --remove-section=.note.vcc.unit "$lv/appde" "$lv/appde-n"; then
+    check_lv "a recordless image of e at -O0 and d at -O1, both under -DK=1, checks with -DK=1 -O0 e.c -O1 d.c" ok "$lv/appde-n" -DK=1 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
+    check_lv "the same image fails on the model with -DK=2 (only the -O1 unit, d.c, depends on K)" mismatch "$lv/appde-n" -DK=2 -O0 --c-unit="$lv/e.c" -O1 --c-unit="$lv/d.c"
+  else fail "level: the -DK=1 mixed-level fixture: $(head -3 "$out/stage.err")"; fi
+  #   The PIC-only model at a nonzero level: pc1.c, whose code depends on
+  #   __PIC__ (2 under -fPIC, so p[i]) and which calls its own function
+  #   (an alias call under pic), at -fPIC -O1, with pm.c at -fPIC -O0.
+  printf '#ifdef __PIC__\n#define PK __PIC__\n#else\n#define PK 0\n#endif\nlong at(long *p, long i) { return p[i + PK - 2]; }\nlong use(long *p, long i) { return at(p, i); }\n' > "$lv/pc1.c"
+  printf 'long use(long *p, long i);\nlong w[4] = { 1, 2, 3, 4 };\nint main(void) { return use(w, 1) == 2 ? 0 : 1; }\n' > "$lv/pm.c"
+  #   Standalone emission at -fPIC -O1: the -S text before its note, with
+  #   the alias call, and not the -fPIC -O0 text.
+  if "$cc" -fPIC -O1 -S "$lv/pc1.c" -o "$lv/pc1.s" 2>"$out/stage.err" && "$cc" --emit-c-unit="$lv/pc1.c" -fPIC -O1 -o "$lv/pce1.s" 2>>"$out/stage.err" \
+     && "$cc" --emit-c-unit="$lv/pc1.c" -fPIC -O0 -o "$lv/pce0.s" 2>>"$out/stage.err" \
+     && cmp -s <(before_note "$lv/pc1.s") "$lv/pce1.s" && has -E '^	call[ 	]+\.Lv[^ ]*_a$' < "$lv/pce1.s" && ! cmp -s "$lv/pce0.s" "$lv/pce1.s"; then
+    pass "level: --emit-c-unit -fPIC -O1 prints the -fPIC -O1 -S text before its note (an alias call), not the -fPIC -O0 one"
+  else fail "level: --emit-c-unit -fPIC -O1: $(head -3 "$out/stage.err")"; fi
+  if "$cc" -fPIC -O1 -c "$lv/pc1.c" -o "$lv/pc1.o" 2>"$out/stage.err" && "$cc" -fPIC -O0 -c "$lv/pm.c" -o "$lv/pm0.o" 2>>"$out/stage.err"; then
+    lv_link "a -fPIC -O0 object and a -fPIC -O1 object" "$lv/apppc" "$lv/pm0.o" "$lv/pc1.o"
+    check_lv "--check-image of the -fPIC mixed-level link from its records (pic at O0 and at O1)" ok "$lv/apppc"
+    if objcopy --remove-section=.note.vcc.unit "$lv/apppc" "$lv/apppc-n"; then
+      check_lv "its recordless image checks with -fPIC -O0 pm.c -O1 pc1.c" ok "$lv/apppc-n" -fPIC -O0 --c-unit="$lv/pm.c" -O1 --c-unit="$lv/pc1.c"
+      check_lv "and fails on the model with pc1.c at -O0 (the level)" mismatch "$lv/apppc-n" -fPIC -O0 --c-unit="$lv/pm.c" -O0 --c-unit="$lv/pc1.c"
+      check_lv "and with -fno-pie (the PIC model: no alias, another PK)" mismatch "$lv/apppc-n" -fno-pie -O0 --c-unit="$lv/pm.c" -O1 --c-unit="$lv/pc1.c"
+    else fail "level: the unit notes of apppc are not removed"; fi
+  else fail "level: the -fPIC mixed-level objects: $(head -3 "$out/stage.err")"; fi
+  check_lv "a recordless image of a at -O1 and b at -O0 checks with -O1 a.c -O0 b.c (an explicit -O0 resets the level)" ok "$lv/app10-n" -O1 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  check_lv "the level persists over --c-units: -O1 a.c b.c fails on the model (b is -O0 there)" mismatch "$lv/app10-n" -O1 --c-unit="$lv/a.c" --c-unit="$lv/b.c"
+  check_lv "a at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O1 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  check_lv "b at the wrong level alone fails on the model" mismatch "$lv/app01-n" -O0 --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  check_lv "no level before the first --c-unit is -O0" ok "$lv/app01-n" --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
+  check_lv "of consecutive levels the last applies: -O1 -O0 a.c -O0 -O1 b.c" ok "$lv/app01-n" -O1 -O0 --c-unit="$lv/a.c" -O0 -O1 --c-unit="$lv/b.c"
+  for l in O O1 O2 O3 Os Og; do
+    check_lv "-$l before a --c-unit compiled at -O1 checks it" ok "$lv/app10-n" -$l --c-unit="$lv/a.c" -O0 --c-unit="$lv/b.c"
+  done
+  "$cc" --check-image="$lv/app01" --c-unit="$lv/a.c" --c-unit="$lv/b.c" -O1 2>"$out/stage.err" && fail "level: a level after the last --c-unit must be refused" \
+    || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit after it is refused" \
+      || fail "level: trailing level: $(head -3 "$out/stage.err")"; }
+  #   A level with no --c-unit at all is refused too, on an image its
+  #   records check without it (the control), not ignored by the replay.
+  if "$cc" --check-image="$lv/app01" 2>"$out/stage.err"; then
+    "$cc" --check-image="$lv/app01" -O1 2>"$out/stage.err" && fail "level: a level with no --c-unit must be refused" \
+      || { grep -q "applies to the --c-unit options after it" "$out/stage.err" && pass "level: a level with no --c-unit at all is refused, on an image its records check" \
+        || fail "level: level without --c-unit: $(head -3 "$out/stage.err")"; }
+  else fail "level: the control check of app01 from its records: $(head -3 "$out/stage.err")"; fi
+  #   A level spelling lean-cc does not take (-O4, -Ofast, -O01) is refused
+  #   as an option, not read as -O0, on an image that the right levels check.
+  for l in -O4 -Ofast -O01; do
+    "$cc" --check-image="$lv/app01-n" "$l" --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c" 2>"$out/stage.err" && fail "level: --check-image $l must be refused" \
+      || { grep -q "'$l' is not an option of --check-image" "$out/stage.err" && pass "level: --check-image refuses the level spelling $l" \
+        || fail "level: --check-image $l: $(head -3 "$out/stage.err")"; }
+  done
+else fail "level: the compiles at -O0 and -O1: $(head -3 "$out/stage.err")"; fi
+#     The level and the PIE level together: a at -O1 -fPIE (PIE level 2)
+#     and b at -O0 -fpie (level 1), each branching on __PIE__ (so a replay
+#     at another PIE level elaborates other code) and on its level (p[i]).
+#     The link is checked from the records, which replay each unit at its
+#     own level and PIE level.
+printf '#if __PIE__ == 2\nlong at_a(long *p, long i) { return p[i]; }\n#else\nlong at_a(long *p, long i) { return p[i] + 100; }\n#endif\n' > "$lv/pa.c"
+printf 'long at_a(long *p, long i);\n#if __PIE__ == 1\nlong at_b(long *p, long i) { return p[i]; }\n#else\nlong at_b(long *p, long i) { return p[i] + 100; }\n#endif\nlong v[3] = { 1, 2, 3 };\nint main(void) { return at_a(v, 1) + at_b(v, 2) == 5 ? 0 : 1; }\n' > "$lv/pb.c"
+if "$cc" -O1 -fPIE -c "$lv/pa.c" -o "$lv/pa.o" 2>"$out/stage.err" && "$cc" -O0 -fpie -c "$lv/pb.c" -o "$lv/pb.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -fPIE -S "$lv/pa.c" -o "$lv/pa.s" && lvl_s "$lv/pa.s" O1 && "$cc" -O0 -fpie -S "$lv/pb.c" -o "$lv/pb.s" && lvl_s "$lv/pb.s" O0; then
+  lv_link "a at -O1 -fPIE and b at -O0 -fpie, replayed from their records at each unit's level and PIE level" "$lv/appp" "$lv/pa.o" "$lv/pb.o"
+  check_lv "--check-image replays a at -O1, PIE level 2 and b at -O0, PIE level 1" ok "$lv/appp"
+else fail "level: the compiles at -O1 -fPIE and -O0 -fpie: $(head -3 "$out/stage.err")"; fi
+#     Level 0 and a nonzero PIE level (the .nonPic and .pie code models)
+#     with different levels: a at -O1 -fno-pie, b at -O0 -fpie, linked
+#     -no-pie (the link mode of a non-PIC unit), checked from the records.
+printf '#ifndef __PIE__\nlong at_a(long *p, long i) { return p[i]; }\n#else\nlong at_a(long *p, long i) { return p[i] + 100; }\n#endif\n' > "$lv/na.c"
+if "$cc" -O1 -fno-pie -c "$lv/na.c" -o "$lv/na.o" 2>"$out/stage.err" && "$cc" -O1 -fno-pie -S "$lv/na.c" -o "$lv/na.s" && lvl_s "$lv/na.s" O1; then
+  lv_link "a at -O1 -fno-pie (non-PIC) and b at -O0 -fpie (PIE), linked -no-pie, replayed at each unit's level and PIE level" "$lv/appn" -no-pie "$lv/na.o" "$lv/pb.o"
+  check_lv "--check-image replays a at -O1, PIE level 0 and b at -O0, PIE level 1" ok "$lv/appn"
+else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
+#     A foreign call-in across the levels: b's main (-O1) calls a foreign
+#     shim (gcc), which calls a's level-sensitive function (-O0) while
+#     main is suspended; main resumes after the foreign return into its
+#     own level-sensitive code (q[r], whose -S differs between the
+#     levels). (Indirect calls are outside the C slice: it has no
+#     function pointers.)
+printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
+printf 'long shim(long *p, long i);\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = shim(v, 1);\n  r = r + q[r];\n  return r == 5 ? 0 : 1;\n}\n' > "$lv/fb.c"
+printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"
+if "$cc" -O0 -c "$lv/fa.c" -o "$lv/fa.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/fb.c" -o "$lv/fb.o" 2>>"$out/stage.err" && gcc -c "$lv/shim.c" -o "$lv/shim.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -S "$lv/fb.c" -o "$lv/fb1.s" && lvl_s "$lv/fb1.s" O1 && "$cc" -O0 -S "$lv/fb.c" -o "$lv/fb0.s" && lvl_s "$lv/fb0.s" O0; then
+  lv_link "a foreign call-in to -O0 while an -O1 caller is suspended, which resumes after the foreign return" "$lv/appf" "$lv/fa.o" "$lv/fb.o" "$lv/shim.o"
+else fail "level: the foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
+#     And the other way round: the foreign call-in to an -O1 callee (its
+#     -S the indexed lea) while the -O0 caller is suspended.
+if "$cc" -O1 -c "$lv/fa.c" -o "$lv/fa1.o" 2>"$out/stage.err" && "$cc" -O0 -c "$lv/fb.c" -o "$lv/fb0.o" 2>>"$out/stage.err" \
+   && "$cc" -O1 -S "$lv/fa.c" -o "$lv/fa1.s" && lvl_s "$lv/fa1.s" O1; then
+  lv_link "a foreign call-in to -O1 while an -O0 caller is suspended, which resumes after the foreign return" "$lv/appf1" "$lv/fa1.o" "$lv/fb0.o" "$lv/shim.o"
+else fail "level: the reversed foreign call-in fixture: $(head -3 "$out/stage.err")"; fi
+#     The micro suite (bench/micro, docs/OPTIMISATIONS.md): each program
+#     compiles at -O0 and -O1 and prints what gcc -O0's build prints,
+#     each run within a deadline and its output kept to one byte more
+#     than the reference's: an overlong output keeps that extra byte, so
+#     `cmp` fails, and a producer that keeps writing after `head` exits
+#     dies of SIGPIPE, which fails the pipeline; the reference's output
+#     is kept to 1 MiB.
+mok=1
+for p in fib sieve matmul collatz interp isort; do
+  gcc -O0 -w "$root/bench/micro/$p.c" -o "$lv/$p-ref" && timeout --kill-after=10 120 "$lv/$p-ref" | head -c 1048577 > "$lv/$p.ref" \
+    && [ "$(wc -c < "$lv/$p.ref")" -le 1048576 ] || { mok=0; fail "micro suite: gcc -O0 of $p (or more than 1 MiB of output)"; continue; }
+  n=$(( $(wc -c < "$lv/$p.ref") + 1 ))
+  for l in -O0 -O1; do
+    "$cc" $l "$root/bench/micro/$p.c" -o "$lv/$p$l" 2>"$out/stage.err" && timeout --kill-after=10 120 "$lv/$p$l" | head -c "$n" > "$lv/$p$l.out" && cmp -s "$lv/$p.ref" "$lv/$p$l.out" \
+      || { mok=0; fail "micro suite: $p at $l (or no output within 120 s): $(head -2 "$out/stage.err")"; }
+  done
+done
+[ $mok = 1 ] && pass "micro suite: the six programs compile at -O0 and -O1 and print what gcc -O0's builds print"
 #     The replay enters each record's directory and returns (CUnit.withRecordedCwd):
 #     a link whose output path is relative, and a --check-image of it from a
 #     third directory by a relative path, both still find the output and the
@@ -1432,6 +1667,54 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
   && grep -q "check was not run: the link included none of the lean-cc units" "$out/stage.err" \
   && pass "separate link: without the flag, that link gets a note that nothing was checked" \
   || fail "separate link: unused archive without the flag: $(head -3 "$out/stage.err")"
+#     A unit record of an earlier format (`vcc-unit-3`, which has no
+#     level): an object given to the link, or an archive member it takes,
+#     is refused by name (rebuild it) and nothing is published; a member
+#     the link does not take has its notes scanned but is not replayed, so
+#     the link is checked and runs.
+#     (The old layout itself, as an older lean-cc wrote it: the unit's -S
+#     text, its note's descriptor given the format word vcc-unit-3 and
+#     no level or visibility field (fields 9 and 10), its length and
+#     padding recomputed, then assembled.)
+v3s() {  # SRC OUT.o: SRC (in $sl/src, compiled with -Iinc) with a vcc-unit-3 note
+  (cd "$sl/src" && "$cc" -S -Iinc "$1" -o "$2.s") && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-5" and fs[-1] == b"" and len(fs) - 1 == 14 + int(fs[13]), fs[:14]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[11:]
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
+}
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-5' (rebuild"
+if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
+   && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
+  rm -f "$sl/app-v3"
+  if "$cc" "$sl/a.o" "$sl/b3.o" -o "$sl/app-v3" 2>"$out/stage.err"; then fail "separate link: an object with a vcc-unit-3 record must be refused"
+  elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3" ]; then pass "separate link: an object with a vcc-unit-3 record is refused by name (rebuild it), nothing published"
+  else fail "separate link: vcc-unit-3 object: $(head -3 "$out/stage.err")"; fi
+  rm -f "$sl/app-v3m"
+  if "$cc" "$sl/a.o" -L"$sl" -lb3 -o "$sl/app-v3m" 2>"$out/stage.err"; then fail "separate link: a taken archive member with a vcc-unit-3 record must be refused"
+  elif grep -qF "$v3msg" "$out/stage.err" && [ ! -e "$sl/app-v3m" ]; then pass "separate link: an archive member the link takes with a vcc-unit-3 record is refused by name, nothing published"
+  else fail "separate link: vcc-unit-3 member: $(head -3 "$out/stage.err")"; fi
+  SEP_SECS=60 sep_checked "a link with an untaken vcc-unit-3 archive member" "$sl/app-v3u" "$sl/a.o" "$sl/b.o" -L"$sl" -lunused3
+  #   The standalone replay (`--check-image=FILE`, its own note reading)
+  #   of images gcc links (-z now, --emit-relocs): with b.o the image
+  #   passes (the control), with b3.o it is refused by name.
+  rm -f "$sl/app-v3c" "$sl/app-v3i"
+  if gcc -Wl,-z,now -Wl,--emit-relocs "$sl/a.o" "$sl/b.o" -o "$sl/app-v3c" 2>"$out/stage.err" && "$cc" --check-image="$sl/app-v3c" 2>>"$out/stage.err" \
+     && gcc -Wl,-z,now -Wl,--emit-relocs "$sl/a.o" "$sl/b3.o" -o "$sl/app-v3i" 2>>"$out/stage.err"; then
+    if "$cc" --check-image="$sl/app-v3i" 2>"$out/stage.err"; then fail "separate link: --check-image of an image with a vcc-unit-3 record must be refused"
+    elif grep -qF "$v3msg" "$out/stage.err"; then pass "separate link: --check-image of an image with a vcc-unit-3 record is refused by name (the same link with the current record passes)"
+    else fail "separate link: --check-image, vcc-unit-3 image: $(head -3 "$out/stage.err")"; fi
+  else fail "separate link: --check-image of the gcc-linked control, or the vcc-unit-3 image: $(head -3 "$out/stage.err")"; fi
+else fail "separate link: the vcc-unit-3 objects"; fi
 #     A linker script that discards one included unit's note: refused,
 #     not taken for foreign code.
 printf 'SECTIONS { /DISCARD/ : { *b.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$sl/drop-note.ld"
@@ -1611,7 +1894,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-4", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-5", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -2412,6 +2695,15 @@ for f in "$root"/tests/intake/accept/*.c; do
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
+  # Two representative units whose code the optional rules (`Rules.opt`)
+  # change, also at -O1, the level that selects them (others, memcpy.c
+  # among them, have eligible accesses too; the -O1 harness over every
+  # fixture is PR 1b's).
+  case $n in const-left|ptr-scaled)
+    "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
+      && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
+      || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
+  esac
   if nm "$o/gcc.o" | has " T main$"; then
     "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
       && run_as_gcc "accept $n: freestanding lean-cc link, the image checked, runs as gcc's" "$o/free" \
@@ -3906,9 +4198,10 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-4: the PIE level is field 8, the visibility field 9, the
-# count field 12; Codex round 25 on PR #206, #245.)
-assert fs[0] == b"vcc-unit-4", fs[:1]
+# (vcc-unit-5: the PIE level is field 8, the optimisation level field 9,
+# the visibility field 10, the count field 13; Codex round 25 on PR #206,
+# #424, #245.)
+assert fs[0] == b"vcc-unit-5", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -3918,15 +4211,17 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
 assert fs[7] in (b"", b"w"), fs[7]
 assert fs[8] in (b"0", b"1", b"2"), fs[8]
-assert fs[9] == b"", fs[9]  # compiled without -fvisibility=hidden
+# A compile with no level is at -O0 (the default level).
+assert fs[9] == b"O0", fs[9]
+assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[12] == b"0" and len(fs) == 13, fs[12:]
+assert fs[13] == b"0" and len(fs) == 14, fs[13:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 13 and len(fs) == 13 + int(fs[12]), fs
+assert len(fs) >= 14 and len(fs) == 14 + int(fs[13]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -4694,9 +4989,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-4: fields 8
-  # and 9), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-4\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[9] == b"hidden" else 1)' "$fxo" \
+  # records the PIC level and the hidden visibility (vcc-unit-5: fields 8
+  # and 10), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-5\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

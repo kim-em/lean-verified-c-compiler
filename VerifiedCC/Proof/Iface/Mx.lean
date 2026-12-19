@@ -171,20 +171,20 @@ end
 
 /-! ### The setting -/
 
-variable {os : List Opts} {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {objs : List Obj}
+variable {os : List Opts} {ps : List Ast.Program} [Profiles ps] {lcs : List Lc.Unit} {O : Nat → List Rules.Rule} {objs : List Obj}
 
 omit [Profiles ps] in
 /-- Unit `u` of the allocated selected units, with its source and lowering. -/
 theorem unit_of (hl : ps.mapM lower = .ok lcs) {u : Nat} {un : Mx.Unit}
-    (hu : (((lcs.map middle).map select).map prepare)[u]? = some un) :
-    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = prepare (select (middle U)) := by
+    (hu : ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un) :
+    ∃ P U, ps[u]? = some P ∧ lcs[u]? = some U ∧ lower P = .ok U ∧ un = prepare (selectWith (O u) (middle U)) := by
   obtain ⟨U, hU, rfl⟩ := ms_get hu
   obtain ⟨P, hP, hlow⟩ := lower_get_right hl hU
   exact ⟨P, U, hP, hU, hlow, rfl⟩
 
 /-- No definition of an external function no selected unit defines. -/
 theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
-    (h : Mx.findDef (((lcs.map middle).map select).map prepare) ⟨none, n⟩ = none) : (srcL ps).funDefs ⟨none, n⟩ = [] := by
+    (h : Mx.findDef ((Select.selUnits O (lcs.map middle)).map prepare) ⟨none, n⟩ = none) : (srcL ps).funDefs ⟨none, n⟩ = [] := by
   apply List.eq_nil_iff_forall_not_mem.2
   intro x hx
   obtain ⟨hfd, hb⟩ := funDefs_inv hx
@@ -194,7 +194,7 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   obtain ⟨hlk, rfl⟩ := symOf_none hs
   obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
   obtain ⟨lf, hlf, hfn⟩ := funcsOf_mem_left (unit_funcs (lower_ok hlow).2.2) f hf b hb
-  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc Rules.opt (middleFunc lf)))
+  have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (middleFunc lf)))
     (by rw [(unit_select_linearise U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
   simp [selFunc_lin, (func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
@@ -218,8 +218,8 @@ theorem kept_of_def {P : Ast.Program} {g : GlobalVar} (h : g.status ≠ .declara
 /-! ### The fields -/
 
 theorem extDecl_of (hl : ps.mapM lower = .ok lcs) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), (((lcs.map middle).map select).map prepare)[u]? = some un → d ∈ un.decls →
-      d.name.internal = false → Mx.findDef (((lcs.map middle).map select).map prepare) (Cfg.symOfRef u d.name) = none →
+    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un → d ∈ un.decls →
+      d.name.internal = false → Mx.findDef ((Select.selUnits O (lcs.map middle)).map prepare) (Cfg.symOfRef u d.name) = none →
       d.name.name ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).extNames := by
   intro u un d hu hd hint hfd
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -260,7 +260,7 @@ theorem callDecl_of {ms : List Mx.Unit}
     · simpa [hv] using ha
 
 theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), (((lcs.map middle).map select).map prepare)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (d : Lc.FuncDecl), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
       d ∈ un.decls → d.name.internal = false := by
   intro u un d hu hd
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -294,9 +294,9 @@ theorem declExt_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     cases this
 
 theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
-    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), (((lcs.map middle).map select).map prepare)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
       y ∈ un.globals → y.init = none → y.name.internal = false →
-      (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), (((lcs.map middle).map select).map prepare)[u']? = some un' →
+      (∀ (u' : Nat) (un' : Mx.Unit) (y' : Lc.Global), ((Select.selUnits O (lcs.map middle)).map prepare)[u']? = some un' →
         y' ∈ un'.globals → y'.name = y.name → y'.init = none) →
       (y.name.name, y.size, y.align) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))).objs := by
   intro u un y hu hy hi hint hall
@@ -332,7 +332,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   rfl
 
 theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), (((lcs.map middle).map select).map prepare)[u]? = some un →
+    ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
       y ∈ un.globals → y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome := by
   intro u un y hu hy hint
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -371,8 +371,8 @@ theorem objLocalDef_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   rw [bne_external hlk, bne_external hlk']
 
 theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), (((lcs.map middle).map select).map prepare)[u]? = some un →
-      (((lcs.map middle).map select).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
+      ((Select.selUnits O (lcs.map middle)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
       Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size := by
   intro u u' un un' y y' hu hu' hy hy' hsym
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -390,10 +390,10 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
     (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
 
 theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (he : (os.zip (((lcs.map middle).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
-    (hlen : os.length = (((lcs.map middle).map select).map prepare).length) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), (((lcs.map middle).map select).map prepare)[u]? = some un →
-      (((lcs.map middle).map select).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
+    (he : (os.zip ((Select.selUnits O (lcs.map middle)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = ((Select.selUnits O (lcs.map middle)).map prepare).length) :
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
+      ((Select.selUnits O (lcs.map middle)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
       Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome → 0 < y.align ∧ y.align ∣ y'.align := by
   intro u u' un un' y y' hu hu' hy hy' hsym hi
   obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 hi
@@ -416,8 +416,8 @@ theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
   exact ⟨Nat.pos_of_dvd_of_pos hd hpos, hd⟩
 
 theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), (((lcs.map middle).map select).map prepare)[u]? = some un →
-      (((lcs.map middle).map select).map prepare)[u']? = some un' → y ∈ un.globals →
+    ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ((Select.selUnits O (lcs.map middle)).map prepare)[u]? = some un →
+      ((Select.selUnits O (lcs.map middle)).map prepare)[u']? = some un' → y ∈ un.globals →
       (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) → Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r := by
   intro u u' un un' y r hu hu' hy hr heq
   obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
@@ -466,9 +466,9 @@ theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
 /-- **`IfaceMx` of the lowered, linearised, selected and allocated units**, with the
 C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
 theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
-    (he : (os.zip (((lcs.map middle).map select).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
-    (hlen : os.length = (((lcs.map middle).map select).map prepare).length) (hwf : (srcL ps).WF) :
-    IfaceMx os (((lcs.map middle).map select).map prepare)
+    (he : (os.zip ((Select.selUnits O (lcs.map middle)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
+    (hlen : os.length = ((Select.selUnits O (lcs.map middle)).map prepare).length) (hwf : (srcL ps).WF) :
+    IfaceMx os ((Select.selUnits O (lcs.map middle)).map prepare)
       (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))) where
   extDecl := extDecl_of hl
   callDecl := callDecl_of he hlen

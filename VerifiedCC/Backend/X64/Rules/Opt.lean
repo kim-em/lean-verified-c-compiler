@@ -35,8 +35,9 @@ instructions.
   mirrored comparison (`cmpMirror`) and `c` as the immediate.
 
 Their proofs are in `Proof/Select/OptSound.lean`; `Select.correct_with`
-covers any list of rules, so the pipeline's `select` (`selectWith opt`)
-is correct with these.
+covers any list of rules, so `select` (`selectWith opt`), the pipeline's
+selection at every level but `-O0` (`selectFor`, `rulesFor`), is correct
+with these.
 
 Owner: lane D.
 -/
@@ -54,7 +55,6 @@ def ptrAddImmRule : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [ptrAddImmCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ptrAddImmCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def ptrAddLeaRule : Rule where
   name := "ptrAddLea"
@@ -65,7 +65,6 @@ def ptrAddLeaRule : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [ptrAddLeaCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ptrAddLeaCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def binSwapRule (w : Bits) (s : Bool) (op : IntBin) (alu : Alu) (h : commAlu op = some alu) : Rule where
   name := "binSwap"
@@ -77,7 +76,6 @@ def binSwapRule (w : Bits) (s : Bool) (op : IntBin) (alu : Alu) (h : commAlu op 
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, aluSwapCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, aluSwapCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := aluSwapCode_ssa w s op alu
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def cmpSwapRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
   name := "cmpSwap"
@@ -89,7 +87,6 @@ def cmpSwapRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, cmpSwapCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, cmpSwapCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := cmpSwapCode_ssa w s op _
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- The commutative-operator rules at an integer type. -/
 def binSwapRules (w : Bits) (s : Bool) : List Rule :=

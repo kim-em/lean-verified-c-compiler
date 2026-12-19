@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Backend.X64.Rules.Baseline
 import VerifiedCC.Backend.X64.Rules.Opt
 import VerifiedCC.IR.Cfg.Live
+import VerifiedCCSpec.Compile.Error
 
 /-!
 # Instruction selection: `Cfg` to `Mx`, by proved rules
@@ -527,5 +528,15 @@ def selectWith (opt : List Rules.Rule) (u : Cfg.Unit) : Mx.Unit :=
 (`Backend/X64/Rules/Opt.lean`; see `selectWith` for the premises of its
 correctness). -/
 def select (u : Cfg.Unit) : Mx.Unit := selectWith Rules.opt u
+
+/-- The optional rules a unit compiled with options `o` is selected
+with: none at `O0` (docs/design/OPT.md, F3: `-O0` runs no optional
+optimisation), `Rules.opt` at every other level. -/
+def rulesFor (o : Compile.Opts) : List Rules.Rule :=
+  if o.optLevel = .O0 then [] else Rules.opt
+
+/-- **The selector the pipeline runs** for a unit compiled with options
+`o`: `selectWith (rulesFor o)`. -/
+def selectFor (o : Compile.Opts) (u : Cfg.Unit) : Mx.Unit := selectWith (rulesFor o) u
 
 end VerifiedCC.Backend.X64
