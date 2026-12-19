@@ -1054,7 +1054,7 @@ theorem exit_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv 
     rcases hev with ⟨s, rfl⟩ | rfl
     · exact .inl hb
     · exact .inl hb
-  · by_cases hc : ContractOK E log stk ev
+  · by_cases hc : ContractOK E log m.sharedView stk ev
     · rcases hev with ⟨s, rfl⟩ | rfl
       · have hs : Step instrSem gs E log (.wait stk m) (some (.exit s ops)) .halted := .exit hc hops
         exact .inr ⟨_, .inr (.inr ⟨ta, halted_inv hhalt ta (reach_step hI.reach hs)⟩), plus1 hs⟩
@@ -1225,7 +1225,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
@@ -1269,7 +1269,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
-  have hc : ContractOK E log stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)

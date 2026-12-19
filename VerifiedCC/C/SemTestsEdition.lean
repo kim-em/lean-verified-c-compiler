@@ -59,7 +59,7 @@ return 0 and `exit` may not be called; under C17, both are
 unconstrained. -/
 def editionSpec : EnvSpec :=
   { contract := fun f =>
-      if f = "f" then { allowed := fun std _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
+      if f = "f" then { allowed := fun std _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
       else if f = "exit" then { pre := fun std _ _ _ => std = .c17 }
       else Contract.any }
 
@@ -74,16 +74,16 @@ theorem base_is_c17 : Profile.base.std = .c17 ∧ Profile.ofStd .c99 ≠ Profile
 
 /-- A response the C99 clause forbids, to a call made from the C99
 unit, is not allowed. -/
-theorem response_c99_caller_checked (e : RExpr) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ¬ ContractOK Lmix editionSpec log (.pending "f" [] [] intTy e c k actA :: stk) (.extRet (some (.mk 32 1)) []) := by
+theorem response_c99_caller_checked (e : RExpr) (c : ExprCont) (k : Cont) (stk : List Frame) (V : SharedView) :
+    ¬ ContractOK Lmix editionSpec log V (.pending "f" [] [] intTy e c k actA :: stk) (.extRet (some (.mk 32 1)) []) := by
   simp [ContractOK, editionSpec, Lmix, actA, Act.start, Profile.ofStd]
 
 /-- The same response, to the same call made from the C17 unit, is
 allowed: in the same link (`actB`), and with the editions swapped
 (`actA` under `Lswap`). -/
-theorem response_c17_caller_free (e : RExpr) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ContractOK Lmix editionSpec log (.pending "f" [] [] intTy e c k actB :: stk) (.extRet (some (.mk 32 1)) []) ∧
-    ContractOK Lswap editionSpec log (.pending "f" [] [] intTy e c k actA :: stk) (.extRet (some (.mk 32 1)) []) := by
+theorem response_c17_caller_free (e : RExpr) (c : ExprCont) (k : Cont) (stk : List Frame) (V : SharedView) :
+    ContractOK Lmix editionSpec log V (.pending "f" [] [] intTy e c k actB :: stk) (.extRet (some (.mk 32 1)) []) ∧
+    ContractOK Lswap editionSpec log V (.pending "f" [] [] intTy e c k actA :: stk) (.extRet (some (.mk 32 1)) []) := by
   simp [ContractOK, editionSpec, Lmix, Lswap, actA, actB, Act.start, Profile.base, Profile.ofStd]
 
 /-- And the step that response makes from the C99 unit's call is the
@@ -105,7 +105,7 @@ one. -/
 theorem response_c99_caller_envBad_step (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
     Step Lmix editionSpec log (.wait [.pending "f" [] [] intTy e c k actA] m) (some (.extRet (some (.mk 32 1)) []))
       .envWrong :=
-  .envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl (response_c99_caller_checked log e c k []))⟩⟩
+  .envBad ⟨rfl, .inr ⟨m, .nil, .inr (.inl (response_c99_caller_checked log e c k [] m.sharedView))⟩⟩
 
 /-- The same response from the C17 unit's call is no violation. -/
 theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (m : Mem) :
@@ -113,7 +113,7 @@ theorem response_c17_caller_no_violation (e : RExpr) (c : ExprCont) (k : Cont) (
   rintro ⟨-, hb | ⟨m₁, hops, hno | hc | ⟨f, args, hist, rt, e', c', k', a, stk', heq, hno⟩⟩⟩
   · cases hb
   · exact hno "f" [] [] intTy e c k actB [] rfl
-  · exact hc (response_c17_caller_free log e c k []).1
+  · exact hc (response_c17_caller_free log e c k [] m₁.sharedView).1
   · cases hops
     cases heq
     exact hno ⟨_, _, .val (.int (k := .int) (n := 4) (by decide) rfl rfl)⟩
