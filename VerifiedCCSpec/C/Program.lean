@@ -730,6 +730,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
   extDefs : ∀ f, m.extDefs f = none
+  /-- No return to the environment yet, so no snapshot mask (`Mem.retMasks`, #699). -/
+  retMasks : m.retMasks = []
   placed : ∃ pl, Mem.Consistent m pl
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- No variadic argument slot and no initialised `va_list` yet: they come

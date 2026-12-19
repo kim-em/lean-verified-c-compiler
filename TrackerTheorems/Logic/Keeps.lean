@@ -71,10 +71,10 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
     have e₁ := h₁.rest; have e₂ := h₂.rest
     cases m₁; cases m₂; cases m₃
     simp only [Mem.mk.injEq] at e₁ e₂ ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e₁
-    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7⟩ := e₂
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8⟩ := e₂
     exact ⟨trivial, trivial, trivial, g1.trans h1, g2.trans h2, g3.trans h3, g4.trans h4, trivial, g6.trans h6,
-      g7.trans h7⟩
+      g7.trans h7, g8.trans h8⟩
   ext := h₂.ext.trans h₁.ext
 
 /-- The caller's cells survive. -/
@@ -157,8 +157,8 @@ theorem setExt {m m₂ : Mem} (h : Keeps m m₂) (X : String → Option (Nat × 
     have e := h.rest
     cases m; cases m₂
     simp only [Mem.mk.injEq] at e ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
-    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e
+    exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7, h8⟩
   ext := rfl
 
 end Keeps
