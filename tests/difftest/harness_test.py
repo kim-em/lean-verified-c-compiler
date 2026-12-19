@@ -499,6 +499,8 @@ def run(d):
     t("corpus: an exported result has the reason and statuses but no diagnostic or output",
       "SOURCE_LINE" not in red and "PROGRAM_OUTPUT" not in red and '"reference does not compile"' in red
       and '"ref": 0' in red)
+    t("corpus: an exported result with no step reached has empty statuses, not none (one shape in the summary and meta.json)",
+      difftest.redact({"corpus": "dir", "path": "p.c", "sha256": "0" * 64, "class": "slice-check-error", "why": "x"})["statuses"] == {})
 
     # --- The compiler-under-test probe: a refusal is exit 1 with the message.
     for body, want, what in (

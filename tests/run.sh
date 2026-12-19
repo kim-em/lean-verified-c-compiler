@@ -110,7 +110,8 @@ sub_harness() {
   fails=$((fails + $(grep -c '^FAIL ' "$log")))
   n=$(grep -cE '^(PASS|FAIL|SKIP) ' "$log")
   if [ "$rc" -ne 0 ] && ! grep -q '^FAIL ' "$log"; then fail "$label exited $rc: $(tail -3 "$log")"
-  elif [ "$n" -lt 1 ] || [ "$(tail -n 1 "$log")" != "$name: $n results" ]; then
+  elif [ "$n" -lt 1 ]; then fail "$label ran nothing: no PASS, FAIL or SKIP line (exit $rc): $(tail -3 "$log" | tr '\n' ' ')"
+  elif [ "$(tail -n 1 "$log")" != "$name: $n results" ]; then
     fail "$label did not finish: its last line is not \"$name: $n results\" ($n result lines): $(tail -3 "$log" | tr '\n' ' ')"
   fi
 }
@@ -3276,24 +3277,27 @@ cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "r
 # REPORT, as r, meets the condition.
 report_meets() { python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
 # timed REPORT PYTHON-CONDITION COMMAND...: COMMAND (its exit status in
-# timed_rc) exits 0 and the time report it wrote, REPORT (removed first),
-# meets the condition. The driver writes the report whatever the outcome
-# (in `finally`), so a failed link's report can name host:link too: the
-# command's exit status is checked first (#717).
+# timed_rc, its stderr in REPORT.err) exits 0 and the time report it
+# wrote, REPORT (removed first; a report that cannot be removed is the
+# failure, timed_rc 125), meets the condition. The driver writes the
+# report whatever the outcome (in `finally`), so a failed link's report
+# can name host:link too: the command's exit status is checked first
+# (#717).
 timed() {
   local f=$1 c=$2; shift 2
-  rm -f "$f"
-  "$@" 2>/dev/null; timed_rc=$?
+  if ! rm -f "$f" || [ -e "$f" ]; then timed_rc=125; return 1; fi
+  "$@" 2> "$f.err"; timed_rc=$?
   [ "$timed_rc" -eq 0 ] && report_meets "$f" "$c"
 }
-# timed_control WHAT PYTHON-CONDITION COMMAND...: COMMAND fails after
-# writing a report that meets the condition, and `timed` refuses it.
+# timed_control WHAT PYTHON-CONDITION DIAGNOSTIC COMMAND...: COMMAND fails
+# with DIAGNOSTIC (a fixed string) on stderr, after writing a report that
+# meets the condition, and `timed` refuses it.
 timed_control() {
-  local what=$1 c=$2; shift 2
+  local what=$1 c=$2 diag=$3; shift 3
   if timed "$out/time.jsonl" "$c" "$@"; then fail "time report: a failed command's report passes the check of $what"
-  elif [ "$timed_rc" -ne 0 ] && report_meets "$out/time.jsonl" "$c"; then
-    pass "time report: a command that fails (exit $timed_rc) with a report meeting the check of $what fails that check"
-  else fail "time report: the control for $what did not fail with a report meeting its check (exit $timed_rc), so it shows nothing"; fi
+  elif [ "$timed_rc" -ne 0 ] && [ "$timed_rc" -ne 125 ] && report_meets "$out/time.jsonl" "$c" && has -F "$diag" < "$out/time.jsonl.err"; then
+    pass "time report: a command that fails (exit $timed_rc, \"$diag\") with a report meeting the check of $what fails that check"
+  else fail "time report: the control for $what did not fail as planned (exit $timed_rc, its report and \"$diag\"), so it shows nothing: $(head -c 300 "$out/time.jsonl.err" 2>/dev/null | tr '\n' ' ')"; fi
 }
 passes_rss='r["passes"] and r["peak_rss_kb"] > 0'
 delegated='(lambda n: "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n))([p["pass"] for p in r["passes"]])'
@@ -3306,9 +3310,9 @@ timed "$out/time.jsonl" "$delegated" "$cc" "$fx/a.c" "$fx/b.c" -o "$out/tl" --ti
 # required check then refuses (`counter` moved by --defsym; its report
 # has every delegated stage, host:link included).
 rm -rf "$out/no-such-dir"
-timed_control "passes and peak memory (an -S that cannot write its output)" "$passes_rss" \
+timed_control "passes and peak memory (an -S that cannot write its output)" "$passes_rss" "$out/no-such-dir/t.s" \
   "$cc" -S "$fx/b.c" -o "$out/no-such-dir/t.s" --time-report="$out/time.jsonl"
-timed_control "the delegated stages (a link whose image check fails)" "$delegated" \
+timed_control "the delegated stages (a link whose image check fails)" "$delegated" "the linked image does not match the compiled program" \
   "$cc" -fvcc-require-image-check -Wl,--defsym,counter=0 "$fx/a.c" "$fx/b.c" -o "$out/tl-bad" --time-report="$out/time.jsonl"
 
 # --- Driver behaviour.
@@ -4875,36 +4879,41 @@ else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 #     branches (#717: row 5 named a check emit does not make and a theorem
 #     that does not exist, and the duplicate-definition branch had no row).
 #     Each `if H : COND then` of `X64.emit`, with its `.error` (any
-#     payload), has exactly one row, the one whose Branch column cites a
-#     name of COND, and every name a row cites is a declaration (by its full
-#     name, namespaces tracked, or a suffix of one). The controls: the
-#     census without row 5a; with row 5 in place of row 5a; with an
-#     unknown qualified name; and emit with a fourth branch, of another
-#     payload.
+#     payload; comments and strings aside), has exactly one row, the one
+#     whose Branch column cites COND's function by its full name, and every
+#     name a row cites is a declaration (by its full name, namespaces
+#     tracked, or a suffix of one). The controls: the census without row
+#     5a; with row 5 in place of row 5a; with an unknown qualified name;
+#     with row 5 citing another `check` (`Cfg.check`); emit with a fourth
+#     branch, of another payload, which fails; and emit with `.error` in a
+#     comment and a string, which passes.
 IFS= read -r -d '' census_py <<'PY' || true
 import os, re, sys
-root, doc = sys.argv[1], open(sys.argv[2]).read()
 # argv: the repository, the census, and optionally emit's source (a control's).
+root, doc = sys.argv[1], open(sys.argv[2]).read()
 src = open(sys.argv[3] if len(sys.argv) > 3 else os.path.join(root, "VerifiedCC/Backend/X64/Emit.lean")).read()
 body = re.search(r"^def emit \(.*?(?=^\S)", src, re.M | re.S)
-body = body.group(0) if body else ""
-# The branches: each `if H : COND then` of emit's body, with its `.error`
-# (any payload) in its else; a branch is named by COND's dotted words.
-guards = [set(re.findall(r"[A-Za-z_][\w']*", c)) for c in re.findall(r"^\s*if \w+ : (.*?) then\s*$", body, re.M)]
-errors = len(re.findall(r"\.error\b", body))
+# emit's code, comments and string literals blanked (so that `.error` in
+# prose or a diagnostic is not a branch).
+code = re.sub(r'/-.*?-/|--[^\n]*|s?!?"(?:\\.|[^"\\])*"', lambda m: re.sub(r"[^\n]", " ", m[0]), body[0] if body else "", flags=re.S)
+# The branches: each `if H : COND then`, its `.error` in its else. Each
+# guard's function is the declaration its row must cite (in the Branch
+# column), by full name; a guard not listed here fails, to be added with
+# its row.
+GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
+          "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
+errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
 bad = []
-if not guards or errors != len(guards) or len(rows) != errors:
-    bad.append(f"{len(rows)} census rows for emit, {errors} error branches, {len(guards)} guards")
-cites = lambda r: re.findall(r"`([A-Za-z_][\w.']*)`", r)
-# Each branch is the one cited, by a name in its Branch column, in exactly one row; and each row cites one branch.
-match = [[i for i, g in enumerate(guards) if any(n.split(".")[-1] in g for n in cites(r.split(" | ")[2]))] for r in rows]
-for r, m in zip(rows, match):
-    if len(m) != 1:
-        bad.append(f"row {r.split(' | ')[0][2:]} names {len(m)} of emit's branches")
-for i, g in enumerate(guards):
-    if sum(m == [i] for m in match) != 1:
-        bad.append(f"the branch on {' '.join(sorted(g))} has {sum(m == [i] for m in match)} rows")
+if not conds or errors != len(conds) or len(rows) != errors:
+    bad.append(f"{len(rows)} census rows for emit, {errors} error branches, {len(conds)} guards")
+want = []
+for c in conds:
+    ws = [w for w in GUARDS if re.search(rf"(?<![\w']){w}(?![\w'])", c)]
+    if len(ws) != 1:
+        bad.append(f"the guard {c.strip()!r} is not one the census check knows (add it to GUARDS with its row)")
+    want.append(GUARDS[ws[0]] if len(ws) == 1 else None)
 # Declarations, by full name (namespace blocks tracked), and structure fields.
 decls = set()
 for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", "Driver", ".lake/packages/lean-verified-asm"):
@@ -4932,12 +4941,22 @@ for d in ("VerifiedCC", "VerifiedCCLogic", "VerifiedCCSpec", "Main", "Driver", "
                 m = re.match(r"  ([\w']+) :", l)
                 if struct and m:
                     decls.add(f"{struct}.{m[1]}")
-def known(n):
-    return any(d == n or d.endswith("." + n) for d in decls)
+def resolve(n):
+    """The full names a cited name can denote: itself, or one it is a suffix of."""
+    return {d for d in decls if d == n or d.endswith("." + n)}
+cites = lambda t: re.findall(r"`([A-Za-z_][\w.']*)`", t)
 for r in rows:
     for n in cites(r):
-        if not known(n):
+        if not resolve(n):
             bad.append(f"`{n}` names no declaration")
+# Each branch's declaration is cited in exactly one row's Branch column, and each row cites one branch's.
+hit = [[i for i, w in enumerate(want) if w and any(w in resolve(n) for n in cites(r.split(" | ")[2]))] for r in rows]
+for r, h in zip(rows, hit):
+    if len(h) != 1:
+        bad.append(f"row {r.split(' | ')[0][2:]} cites {len(h)} of emit's branches")
+for i, w in enumerate(want):
+    if w and sum(h == [i] for h in hit) != 1:
+        bad.append(f"the branch on {w} has {sum(h == [i] for h in hit)} rows")
 print("; ".join(bad) if bad else f"{len(rows)} rows for {errors} branches")
 sys.exit(1 if bad else 0)
 PY
@@ -4945,19 +4964,23 @@ mkdir -p "$out/census"; cdoc="$root/docs/COMPLETENESS.md"
 grep -v '^| 5a | `Backend/X64/Emit\.lean`, `emit` |' "$cdoc" > "$out/census/no-5a.md"
 awk '/^\| 5 \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { r5 = $0 } /^\| 5a \| `Backend\/X64\/Emit\.lean`, `emit` \|/ { sub(/^\| 5 /, "| 5a ", r5); print r5; next } { print }' "$cdoc" > "$out/census/dup-5.md"
 sed 's/`checkSpec`/`MissingNamespace.Program.check`/' "$cdoc" > "$out/census/unknown.md"
-python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" <<'PY'
+sed 's/`Program.check` reports/`Cfg.check` reports/' "$cdoc" > "$out/census/other-check.md"
+python3 -I - "$root/VerifiedCC/Backend/X64/Emit.lean" "$out/census/Emit4.lean" "$out/census/EmitProse.lean" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
 k = s.index("\ndef emit (")
 k = s.index("\n  let e := emitUnit o u alloc\n", k) + len("\n  let e := emitUnit o u alloc\n")
-open(sys.argv[2], "w").write(s[:k] + '  if hv : e.frames.length < 1000000 = true then\n' + s[k:].replace("\n\n", "\n  else .error (.internal \"validate\" \"too many frames\")\n\n", 1))
+open(sys.argv[2], "w").write(s[:k] + '  if hv : e.frames.length < 1000000 then\n' + s[k:].replace("\n\n", "\n  else .error (.internal \"validate\" \"too many frames\")\n\n", 1))
+open(sys.argv[3], "w").write(s[:k] + '  -- Each .error below is internal.\n' + s[k:].replace('"a symbol is defined twice', '"(.error) a symbol is defined twice', 1))
 PY
 census_ctl() { # DOC WANT [SRC]: the check fails on DOC (and emit's source SRC) with a message containing WANT
   ! python3 -I -c "$census_py" "$root" "$1" ${3:+"$3"} > "$1.out" 2>&1 && has -F "$2" < "$1.out"; }
 if census=$(python3 -I -c "$census_py" "$root" "$cdoc") && census_ctl "$out/census/no-5a.md" "census rows for emit" \
    && census_ctl "$out/census/dup-5.md" "has 2 rows" && census_ctl "$out/census/unknown.md" "names no declaration" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean"; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing declarations; it fails without row 5a, with row 5 twice, with an unknown name, and for a fourth branch"
+   && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
+   && python3 -I -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, and for a fourth branch, and ignores .error in prose"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- The test scripts make their scratch under $TMPDIR when it is set
@@ -4966,12 +4989,13 @@ else fail "completeness: emission's census rows: ${census:-} / the controls: $(c
 #     The control: planted scripts with each hard-coded form are found, and
 #     the forms that honour $TMPDIR are not.
 IFS= read -r -d '' scratch_py <<'PY' || true
-import ast, os, re, sys
+import ast, os, re, shlex, sys
 # argv: a directory to leave out (tests/out), then the trees to read.
-VT = re.compile(r"(?<!:-)/var/tmp(?=/|[\s\"')]|$)")
+def vt_path(p):
+    return p == "/var/tmp" or p.startswith("/var/tmp/")
 def sh_lines(text):
-    """Logical lines (backslash continuations joined), comments removed
-    (a # that starts a word outside quotes)."""
+    """Logical lines (backslash continuations joined, numbered by their
+    first line), comments removed (a # that starts a word outside quotes)."""
     logical, start, acc = [], 1, ""
     for n, raw in enumerate(text.split("\n"), 1):
         if not acc:
@@ -4996,7 +5020,35 @@ def sh_lines(text):
                 break
             out.append(c); i += 1
         yield n, "".join(out)
-TEMP = {"mkdtemp", "mkstemp", "TemporaryDirectory", "NamedTemporaryFile", "SpooledTemporaryFile"}
+def sh_bad(line):
+    """Whether a mktemp command of LINE names a directory under /var/tmp
+    itself (an operand, or -p/--tmpdir's), or one whose fallback is
+    /var/tmp under a variable other than TMPDIR."""
+    if not re.search(r"\bmktemp\b", line):
+        return False
+    lx = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lx.whitespace_split, lx.commenters = True, ""
+    try:
+        toks = list(lx)
+    except ValueError:
+        return False  # not a shell line (unbalanced quotes: a heredoc's text, such as this one's)
+    cmd = False
+    for t in toks:
+        if t and all(c in "();<>|&" for c in t):
+            cmd = False
+            continue
+        if t == "mktemp" or t.endswith("/mktemp"):
+            cmd = True
+            continue
+        if cmd:
+            for pre in ("--tmpdir=", "-p"):
+                if t.startswith(pre) and len(t) > len(pre):
+                    t = t[len(pre):]
+            m = re.match(r"\$\{(\w+):?-([^}]*)\}", t)
+            if vt_path(t) or (m and m[1] != "TMPDIR" and vt_path(m[2])):
+                return True
+    return False
+TEMP = {"mkdtemp": 2, "mkstemp": 2, "TemporaryDirectory": 2, "NamedTemporaryFile": 6, "SpooledTemporaryFile": 8}
 def py_hits(text):
     try:
         tree = ast.parse(text)
@@ -5004,12 +5056,19 @@ def py_hits(text):
         return [f"unparsed ({e.msg})"]
     hits = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            f = node.func
-            name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
-            for k in node.keywords:
-                if name in TEMP and k.arg == "dir" and isinstance(k.value, ast.Constant) \
-                   and isinstance(k.value.value, str) and VT.fullmatch(k.value.value.rstrip("/") or "/"):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else None
+        if name not in TEMP:
+            continue
+        vals = [k.value for k in node.keywords if k.arg == "dir"]
+        if len(node.args) > TEMP[name]:
+            vals.append(node.args[TEMP[name]])
+        for v in vals:
+            if isinstance(v, ast.Constant) and isinstance(v.value, (str, bytes)):
+                p = v.value.decode("utf-8", "replace") if isinstance(v.value, bytes) else v.value
+                if vt_path(p.rstrip("/") or "/"):
                     hits.append(node.lineno)
     return hits
 skip, bad = os.path.realpath(sys.argv[1]), []
@@ -5020,26 +5079,30 @@ for top in sys.argv[2:]:
             path = os.path.join(dp, f)
             if f.endswith(".sh"):
                 text = open(path, encoding="utf-8", errors="replace").read()
-                bad += [f"{path}:{n}" for n, l in sh_lines(text) if re.search(r"\bmktemp\b", l) and VT.search(l)]
+                bad += [f"{path}:{n}" for n, l in sh_lines(text) if sh_bad(l)]
             elif f.endswith(".py"):
                 bad += [f"{path}:{n}" for n in py_hits(open(path, encoding="utf-8", errors="replace").read())]
 print(" ".join(sorted(bad)))
 PY
 mkdir -p "$out/scratch-lint"
-# The planted lines are made from vt, so that this file has none: a call
-# continued onto the next line, and (Python) one over two lines and one
-# with a nested call before dir=, are found; the TMPDIR forms, one with a
-# comment naming /var/tmp, and siblings of /var/tmp are not.
+# The planted lines are made from vt, so that this file has none. Found:
+# an operand, a call continued onto the next line, -p's operand before
+# shell punctuation, a fallback under another variable; in Python a
+# keyword dir=, one over two lines, one after a nested call, a bytes path
+# and a positional directory. Not found: the TMPDIR fallback (with a
+# comment naming /var/tmp), a sibling of /var/tmp, and another command
+# on the line naming it.
 vt=/var/tmp
-printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\n' "$vt" "$vt" > "$out/scratch-lint/bad.sh"
-printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
-printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\n' "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
+printf 'd=$(mktemp -d %s/x.XXXXXX)\ne=$(mktemp -d \\\n  %s/y.XXXXXX)\nmktemp -d -p %s; echo done\nmktemp -d -p %s>/dev/null\nf=$(mktemp -d "${VCC_SCRATCH:-%s}/x.XXXXXX")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.sh"
+printf 'import tempfile\nd = tempfile.mkdtemp(prefix="x-", dir="%s")\ne = tempfile.mkdtemp(\n    dir="%s/")\nf = tempfile.mkdtemp(prefix=str("t"), dir="%s")\ng = tempfile.mkdtemp(dir=b"%s")\nh = tempfile.mkdtemp("", "vcc-", "%s")\n' "$vt" "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/bad.py"
+printf 'd=$(mktemp -d "${TMPDIR:-%s}/x.XXXXXX")  # falls back to %s\ne=$(mktemp -d %s-cache/x.XXXXXX)\nf=$(mktemp -d); echo "mention %s"\n' "$vt" "$vt" "$vt" "$vt" > "$out/scratch-lint/good.sh"
 printf 'import os, tempfile\nd = tempfile.mkdtemp(prefix="x-", dir=os.environ.get("TMPDIR") or "%s")\ne = tempfile.mkdtemp(dir="%s2")\n' "$vt" "$vt" > "$out/scratch-lint/good.py"
 ctl=$(python3 -I -c "$scratch_py" /nonexistent "$out/scratch-lint")
-want_ctl="$out/scratch-lint/bad.py:2 $out/scratch-lint/bad.py:3 $out/scratch-lint/bad.py:5 $out/scratch-lint/bad.sh:1 $out/scratch-lint/bad.sh:2"
+sl=$out/scratch-lint
+want_ctl="$sl/bad.py:2 $sl/bad.py:3 $sl/bad.py:5 $sl/bad.py:6 $sl/bad.py:7 $sl/bad.sh:1 $sl/bad.sh:2 $sl/bad.sh:4 $sl/bad.sh:5 $sl/bad.sh:6"
 found=$(python3 -I -c "$scratch_py" "$out" "$root/tests"); r=$?
 if [ "$r" -eq 0 ] && [ -z "$found" ] && [ "$ctl" = "$want_ctl" ]; then
-  pass "scratch: the test scripts make their scratch under \$TMPDIR (default /var/tmp); the planted hard-coded forms are found, the TMPDIR forms and siblings are not"
+  pass "scratch: no test script makes scratch directly under /var/tmp in the forms checked (mktemp operands, tempfile's dir); the planted forms are found, the TMPDIR fallback and siblings are not"
 else fail "scratch: made directly under /var/tmp: ${found:-none} (exit $r; the control found: $ctl; want $want_ctl)"; fi
 
 # --- The sub-harness wrapper (sub_harness) fails a harness that exits 0
@@ -5696,7 +5759,7 @@ EOF
 if ! command -v elan > /dev/null; then echo "SKIP lake: needs elan, to run the pinned $lake_tc"
 # The scratch parent as an absolute path (a relative TMPDIR would not
 # resolve from the package directory the fixture's commands run in).
-elif ! lake_parent=$(cd -- "${TMPDIR:-/var/tmp}" && pwd -P) || ! lake_dir=$(mktemp -d "$lake_parent/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
+elif ! lake_parent=$(realpath -e -- "${TMPDIR:-/var/tmp}") || [ ! -d "$lake_parent" ] || ! lake_dir=$(mktemp -d "$lake_parent/vcc-lake.XXXXXX") || [ ! -d "$lake_dir" ]; then
   fail "lake: cannot make a scratch directory under ${TMPDIR:-/var/tmp}"
 else
   # The scratch directory goes however the area ends, a hangup, an

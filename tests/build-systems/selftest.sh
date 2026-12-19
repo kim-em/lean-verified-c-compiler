@@ -360,7 +360,7 @@ tl_line() { # PROG CHECKED: a time-report line of a link of PROG, with a check-i
 }
 [ "$(times_mark "$T")" = 0 ] && ok "times_mark: a report not yet written marks 0 lines" || bad "times_mark: a missing report: $(times_mark "$T")"
 { tl_line ./demo 1; tl_line test-mini 1; } > "$T"; m=$(times_mark "$T")
-{ tl_line ./demo 0; tl_line "$D/test-mini" 1; } >> "$T"
+{ tl_line ./demo 0; tl_line sub/test-mini 1; } >> "$T"
 [ "$m" = 2 ] && ok "times_mark: the lines written so far (2)" || bad "times_mark: $m lines, not 2"
 link_checked "$T" "$m" demo && bad "link_checked: a rebuild's unchecked link of demo passes on the initial build's checked one" \
   || ok "link_checked: a rebuild's link with no check-image pass fails, whatever the initial build's link ran"
@@ -373,12 +373,19 @@ link_checked "$T" 4 demo && bad "link_checked: a link of notdemo counts as one o
 # A compile whose output is named like the program is not a link of it; a
 # link whose last -o names another file is not; a joined -oFILE is.
 T2="$D/t2.jsonl"
-{ printf '{"args":["-c","probe.c","-o","demo"],"passes":[{"pass":"host:assemble","ns":1}],"peak_rss_kb":1}\n'; tl_line demo 1; } > "$T2"
-link_checked "$T2" 0 demo && ok "link_checked: a compile record with -o demo is not an unchecked link of demo" || bad "link_checked: a compile record counted as a link"
+{ printf '{"args":["-c","probe.c","-o","demo"],"passes":[{"pass":"host:assemble","ns":1}],"peak_rss_kb":1}\n'
+  printf '{"args":["-M","probe.c","-o","demo"],"passes":[],"peak_rss_kb":1}\n'; tl_line demo 1; } > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: a compile or -M record with -o demo (no host:link) is not an unchecked link of demo" || bad "link_checked: a compile record counted as a link"
+printf '{"args":["a.o","-Xlinker","-S","-o","demo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with -Xlinker -S passes" || ok "link_checked: a link is told by its host:link pass, not its options (-Xlinker -S: unchecked, fails)"
 printf '{"args":["a.o","-o","demo","-o","other"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: a link whose last -o is another file counts as one of demo" || ok "link_checked: the last -o is the link's output"
 printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1}],"peak_rss_kb":1}\n' > "$T2"
 link_checked "$T2" 0 demo && bad "link_checked: an unchecked link with a joined -odemo passes" || ok "link_checked: a joined -odemo is a link of demo (unchecked: fails)"
+printf '{"args":["a.o","-odemo"],"passes":[{"pass":"host:link","ns":1},{"pass":"check-image","ns":1}],"peak_rss_kb":1}\n' > "$T2"
+link_checked "$T2" 0 demo && ok "link_checked: a checked link with a joined -odemo passes" || bad "link_checked: a checked joined -odemo link fails"
+{ tl_line demo 1; printf '{"args":"","passes":[]}\n'; } > "$T2"
+link_checked "$T2" 0 demo && bad "link_checked: a JSON line of the wrong shape is ignored" || ok "link_checked: a JSON line that is not a report line's shape fails"
 printf 'not json\n' >> "$T"
 link_checked "$T" 2 test-mini && bad "link_checked: a report line that is not JSON is ignored" || ok "link_checked: a report line that is not a report line fails"
 

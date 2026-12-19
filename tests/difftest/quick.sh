@@ -102,23 +102,34 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2"
 }
 field() { py -c 'import json,sys; print(eval(sys.argv[2], {"d": json.load(open(sys.argv[1] + "/summary.json"))}))' "$1" "$2"; }
 # corpus_pass NAME DIR: the PASS line of a corpus run of gcc that exited
-# 0 (its summary in DIR, its log DIR.log, NAME the corpus's name in the
-# log): the slice counts and the class counts of the summary. Exit 0
-# means no failing case, not that every case ran against the reference:
-# a compile-only or reference-rejects case exits 0 too (#748), so the
-# line counts each class rather than claiming agreement.
-# The evidence is read first: a log without the slice tally, or a summary
-# that is missing or malformed, is a failure, not an empty PASS line.
+# 0 (its summary in DIR, its log DIR.log, NAME the corpus's name in both):
+# the slice counts and the class counts of the summary. Exit 0 means no
+# failing case, not that every case ran against the reference: a
+# compile-only or reference-rejects case exits 0 too (#748), so the line
+# counts each class rather than claiming agreement. The evidence is
+# checked first: the summary's tally of NAME must be the log's, its
+# counts positive integers of passing or inconclusive classes only
+# (difftest.py's PASSES and INCONCLUSIVE) summing to the cases in the
+# slice, with no failures; otherwise it is a failure, not a PASS line.
 corpus_pass() {
-  local tally text
-  tally=$(grep -m1 -o "$1: [0-9]* of [0-9]* in the slice" "$2.log" 2>/dev/null)
-  if [ -n "$tally" ] && text=$(py -c 'import json, sys
-d = json.load(open(sys.argv[1] + "/summary.json"))
-c = d["counts"]
-assert d["slice_check"] in ("frontend", "lexical") and isinstance(c, dict) and d["failures"] == 0
-print(f"({d['slice_check']} check), zero failing cases: " + (", ".join(f"{v} {k}" for k, v in sorted(c.items())) or "none tested"))' "$2" 2>/dev/null)
-  then pass "corpus $tally $text"
-  else fail "corpus $1 with gcc exited 0 without its evidence (the slice tally in $2.log, or a well-formed summary.json with no failures)"; fi
+  local text
+  if text=$(py - "$1" "$2" 2>/dev/null <<'PY'
+import json, re, sys
+name, d = sys.argv[1], sys.argv[2]
+s = json.load(open(d + "/summary.json"))
+log = open(d + ".log", encoding="utf-8", errors="replace").read()
+m = re.findall(rf"(?<![\w-]){re.escape(name)}: (\d+) of (\d+) in the slice", log)
+c, t = s["counts"], s["corpora"][name]
+ok = ("agree", "compile-only", "interp-inconclusive", "reference-rejects", "uninit-dependent")
+assert m == [(str(t["in_slice"]), str(t["candidates"]))] and s["slice_check"] in ("frontend", "lexical")
+assert s["failures"] == 0 and isinstance(c, dict) and all(k in ok and type(v) is int and v > 0 for k, v in c.items())
+assert sum(c.values()) == sum(v["in_slice"] for v in s["corpora"].values())
+print(f"{name}: {m[0][0]} of {m[0][1]} in the slice ({s['slice_check']} check), zero failing cases: "
+      + (", ".join(f"{v} {k}" for k, v in sorted(c.items())) or "none tested"))
+PY
+)
+  then pass "corpus $text"
+  else fail "corpus $1 with gcc exited 0 without consistent evidence (the log's slice tally, and a summary.json with that tally, no failures and only passing or inconclusive classes)"; fi
 }
 SEEDS=${DIFFTEST_QUICK_SEEDS:-0:60}
 nseeds=$(( ${SEEDS#*:} - ${SEEDS%:*} ))
@@ -508,9 +519,23 @@ else fail "corpus mode: the summary's statuses: $(field "$d" '[(s["class"], s.ge
 # (In a subshell, its line captured: results=/dev/null keeps it out of
 # this run's result count.)
 cp_line=$(results=/dev/null corpus_pass dir "$d")
-if [[ $cp_line == "PASS difftest: corpus dir: 3 of 4 in the slice ("*") check), zero failing cases: 2 agree, 1 compile-only" ]]
+cp_want="zero failing cases: 2 agree, 1 compile-only"
+if [ "$cp_line" = "PASS difftest: corpus dir: 3 of 4 in the slice (frontend check), $cp_want" ] \
+   || [ "$cp_line" = "PASS difftest: corpus dir: 3 of 4 in the slice (lexical check), $cp_want" ]
 then pass "corpus mode: the corpus PASS line reports the class counts, not agreement (a compile-only file is counted as one)"
 else fail "corpus mode: the corpus PASS line on a corpus with a compile-only file: $cp_line"; fi
+# corpus_pass refuses evidence that does not hold together: a failing
+# class with failures 0, a count that is not a positive integer, and a
+# summary whose tally is not the log's.
+cp_bad=0
+for edit in "d['counts']['invalid'] = 1; d['corpora']['dir']['in_slice'] += 1" "d['counts']['agree'] = '2'" "d['corpora']['dir']['candidates'] = 5"; do
+  rm -rf "$out/cp-bad"; mkdir -p "$out/cp-bad"; cp "$d.log" "$out/cp-bad.log"
+  py -c 'import json, sys
+d = json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2], "w"))' "$d/summary.json" "$out/cp-bad/summary.json" "$edit"
+  case $(results=/dev/null corpus_pass dir "$out/cp-bad") in "FAIL difftest: corpus dir with gcc exited 0 without consistent evidence"*) ;; *) cp_bad=1 ;; esac
+done
+if [ "$cp_bad" = 0 ]; then pass "corpus mode: the corpus PASS line is refused for a failing class, a malformed count and a tally that is not the log's"
+else fail "corpus mode: corpus_pass accepted inconsistent evidence"; fi
 # A string-initialised array in a corpus: the real slice check takes it,
 # the lexical fallback excludes it (corpus mode keeps the base fallback,
 # never `strinit`), and the exclusion is counted and printed.

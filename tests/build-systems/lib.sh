@@ -507,7 +507,7 @@ make_workspace() {
 # to OUTDIR cannot redirect a write. Sets RESULTS.
 publish_results() {
   RESULTS=$(mktemp -d "$2/logs.XXXXXX") || return 1
-  (set -o pipefail; cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt \) -print0 \
+  (set -o pipefail; cd -- "$1" && find . -type f \( -name '*.log' -o -name '*.yaml' -o -name meson-log.txt -o -name lean-link-times.jsonl \) -print0 \
      | tar --null -T - -cf -) \
     | (cd -- "$RESULTS" && tar -xf - --no-same-owner --no-same-permissions)
 }
@@ -565,21 +565,28 @@ times_mark() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 # first MARK lines is a link of PROG, and every such line has a
 # check-image pass: that build's own links of PROG all ran the
 # linked-image check, whatever an earlier build's did. A link is an
-# invocation with no -c, -S, -E or -fsyntax-only whose effective output
-# (the last -o FILE or -oFILE) has the basename PROG (the toy projects'
-# programs have distinct basenames); a line that is not a report line
-# fails.
+# invocation whose report has a host:link pass (a link that failed has
+# none, and is the build's own failure, checked by build_ok); it is of
+# PROG when its effective output (the last -o FILE or -oFILE) has the
+# basename PROG (the toy projects' programs have distinct basenames). A
+# line that is not a report line (an object with an `args` list of
+# strings and a `passes` list of objects with a string `pass`) fails.
 link_checked() {
   tail -n +"$(( $2 + 1 ))" -- "$1" 2>/dev/null | python3 -I -c 'import json, os, sys
 prog, links, bad = sys.argv[1], 0, False
 for line in sys.stdin:
     try:
         r = json.loads(line)
-        args, passes = r["args"], [p["pass"] for p in r["passes"]]
+        args, ps = r["args"], r["passes"]
+        ok = isinstance(args, list) and all(isinstance(a, str) for a in args) and isinstance(ps, list) \
+            and all(isinstance(p, dict) and isinstance(p.get("pass"), str) for p in ps)
     except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
         bad = True
         continue
-    if any(a in ("-c", "-S", "-E", "-fsyntax-only") for a in args):
+    passes = [p["pass"] for p in ps]
+    if "host:link" not in passes:
         continue
     out, i = None, 0
     while i < len(args):

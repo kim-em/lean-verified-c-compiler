@@ -596,13 +596,16 @@ through the same steps as a generated program, with these differences:
 The summary records, per corpus, how many candidates there were and how
 many are in the slice, and lists every selected file with its path,
 sha256, origin (c-testsuite's `.otags`: the upstream project,
-revision and file each case came from), class and exit statuses (`statuses`: under `ref`, `cut` and
-`cut_delivered` the runs of the reference's program and of the compiler
-under test's, separately linked and self-linked, and under
-`cut_compile`, `cut_link` and `cut_deliver` the status of the compiler
-under test's compile, link or self-link when that step failed; each only
-when the case reached it, so none for a compile-only file, which is not
-run), as `tests/MANIFEST` requires.
+revision and file each case came from), class and exit statuses (`statuses`: under `ref` the run of the
+reference's program; under `cut` the run of the compiler under test's
+object linked by gcc, and under `cut_delivered` of the program the
+compiler under test linked itself; and, when that step failed, under
+`cut_compile` the compiler under test's compile, under `cut_link` gcc's
+link of its object, and under `cut_deliver` its own link. Each is
+present only when the case reached it, so a compile-only file, which is
+not run, has none. A status is the process's exit status, `-N` for its
+death by signal N, `"timeout"`, or `"launch-error"` when it could not be
+started), as `tests/MANIFEST` requires.
 Nothing exported quotes a corpus file: the summary, a failing case's
 `meta.json` and the log record the file by path and checksum, its class,
 the reason without the diagnostics or output it quoted, and the exit

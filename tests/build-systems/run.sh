@@ -163,7 +163,7 @@ image_checks() {
     # an earlier build's link in the same report does not count, #748).
     if link_checked "$times" "$mark" "$(basename "$p")"; then
       pass "$name: the build's own link of $(basename "$p") ran the linked-image check"
-    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (a link of it with no check-image pass, or none, in $times after line $mark)"; fi
+    else fail "$name: the build's own link of $(basename "$p") ran no linked-image check (a link of it with no check-image pass, or none, in $(published "$times") after line $mark)"; fi
     if ctl "$cc" --check-image="$p" > "$b/check-records-$(basename "$p").log" 2>&1; then
       pass "$name: $(basename "$p") passes the linked-image check from its unit records"
     else rc=$?; fail "$name: $(basename "$p") fails the linked-image check from its unit records: $(log_reasons "$b/check-records-$(basename "$p").log" '' "$(published "$b/check-records-$(basename "$p").log")") (the step's exit status $rc)"; fi
