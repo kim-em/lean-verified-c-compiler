@@ -626,8 +626,9 @@ that fails its check: `compKwBad` over all of it; then, for each scalar
 member of integer type of the typed initialiser `si` (`intLeaves`), the
 element of the list holding the position the frontend gives it (`idx`)
 checked as an integer object's initialiser is (`boolInitBad` for a
-`_Bool`, `intInitBad` otherwise); the member's own position if no
-element holds it. Pointer members are not checked here, as a pointer
+`_Bool`, `genBad` and `intInitBad` otherwise); the member's own position
+if no element holds it. A string literal's code units that the frontend
+keeps as constants at no source position are not members here. Pointer members are not checked here, as a pointer
 object's initialiser is not (issue #807). -/
 def compInitBad (bt : Std.HashSet String) (c : IntNames) (gen : Std.HashSet String)
     (idx : Std.HashMap SrcPos Nat)
