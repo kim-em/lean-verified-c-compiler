@@ -947,7 +947,8 @@ wrote), and `xchg` set for an `xchg` with a memory operand
 (`Open.xchgAt`). The fault rules carry the accesses made before the
 fault the same way. The boundary steps' labels carry the machine data
 (`MachineData`: every register, the direction flag and the data
-memory): `callOut pc d top`, `extRet d ops`, `callIn pc d top ops` and
+memory): `callOut pc d top`, `extRet d ops`, `callIn pc d lo top ops` (`lo`
+the bottom of the stack, `Image.stackLo`) and
 `retOut d`; the environment's own steps carry its operations as before
 (`envStep ops`, `exit status ops`, `abort ops`); and the closed model's
 return from `main` is `mainExit status` (*The closed program*).
@@ -981,8 +982,9 @@ one C event (`AbiMatch`):
   value's width (the other bits are not part of it, as the psABI leaves
   them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
   data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
-- `callIn pc d top ops` is `callIn pc vs ops w`, with the layout witness
-  `w` the call's stack top `rsp + 8` (`Abi.inWitness`), and the arguments where
+- `callIn pc d lo top ops` is `callIn pc vs ops lo w`, with the layout
+  witness the bottom of the stack `lo` and `w` the call's stack top
+  `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
   in a stack slot above the return address, which must lie in the free
@@ -1150,7 +1152,10 @@ listed operations in order, then unlisted changes again:
 
 - *unlisted* (`Scribble`): a byte of `[stackLo, envBound)`, the free
   stack and the pending call out's argument window (`Open.envBound`;
-  psABI §3.2.3: the callee owns its stack arguments), may hold anything and keeps its mapping; a *private* byte (`Private`:
+  psABI §3.2.3: the callee owns its stack arguments), outside every live
+  allocation of the environment (`Open.FreeStack`: a stack buffer the
+  environment announced keeps its contents but for listed writes, as any
+  allocation does; #645's PR C1), may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
   also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside

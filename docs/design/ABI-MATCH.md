@@ -459,9 +459,9 @@ def AbiMatch (X : Ctx) : C.Event → X64Event → Prop
   | .extCall f vs sp,  .callOut pc a top => X.addr f = some pc ∧ ArgsAt vs a top ∧ AlOk vs a ∧
                                             a.df = false ∧ (a.rsp.toNat + 8) % 16 = 0 ∧
                                             sp = outWitness a top  -- the layout witness (#645, PR B)
-  | .callIn fa vs ops w, .callIn pc a top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
-                                            w = inWitness a        -- the layout witness (#645, PR B)
-  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'
+  | .callIn fa vs ops lo w, .callIn pc a lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs a top ∧
+                                            lo = lo' ∧ w = inWitness a  -- the layout witness (#645, PRs B, C1)
+  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'
   | .extRet v ops,     .extRet r ops'    => ops = ops' ∧ RetAt v r
   | .retOut v mem,     .retOut r         => RetAt v r ∧ mem = X64.byte r.dmem
                                             -- the snapshot (#36; IMAGE-CHECK.md, PR 1)

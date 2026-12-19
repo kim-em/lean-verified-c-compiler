@@ -1340,7 +1340,7 @@ assumes of the other code in the process:
   `CallInShape` admits any argument list there (its first disjunct), the
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
-  emission proof uses the canonical `callIn fa [] ops (Abi.inWitness d)`, which matches
+  emission proof uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is
@@ -1387,14 +1387,17 @@ assumes of the other code in the process:
   layout witness, the stack layout of the boundary
   (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
   same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
-  call's argument window, and `C.Event.callIn fa args ops top`, with
-  `top` the call's stack top, the caller's `%rsp` before the call.
+  call's argument window, and `C.Event.callIn fa args ops lo top`, with
+  `lo` the low end of the stack the call runs on and `top` the call's
+  stack top, the caller's `%rsp` before the call.
   `Abi.AbiMatch` fixes both to the machine's. For a call out
   `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
   that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
   bound `Open.envBound` gives the environment's unlisted changes while
-  the call is the innermost pending one; and `top = Abi.inWitness d`, the callee's
-  `rsp + 8` at its entry. The closed machine's return from `main`
+  the call is the innermost pending one; and for a call in
+  `X64Event.callIn pc d stackLo bound ops`, `lo = stackLo`, the image's
+  bottom of the stack (since #645's PR C1), and `top = Abi.inWitness d`,
+  the callee's `rsp + 8` at its entry. The closed machine's return from `main`
   (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
   of its `exit` call free. The source does not know the stack: its call
   steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
@@ -1411,7 +1414,8 @@ assumes of the other code in the process:
   keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
   memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
-  stack, and the caller-side premises that a breach is the
+  stack, and the caller-side premises, which read `lo` to tell a stack
+  buffer from one elsewhere, that a breach is the
   environment's violation (`envBad`, docs/design/CODE-MODELS.md,
   section 10) are #645's PR C. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
