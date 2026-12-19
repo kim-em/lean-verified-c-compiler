@@ -28,6 +28,7 @@ import TrackerTheorems.Logic.Nodes
 import TrackerTheorems.Logic.Open
 import TrackerTheorems.Logic.Params
 import TrackerTheorems.Logic.Putchar
+import TrackerTheorems.Logic.PushedE
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Stack
@@ -72,6 +73,9 @@ import TrackerTheorems.Hanoi.Machine
 import TrackerTheorems.Rgb.Blend
 import TrackerTheorems.Rgb.BlendBody
 import TrackerTheorems.Rgb.MainBody
+import TrackerTheorems.Rgb.Print
+import TrackerTheorems.Rgb.PrintBody
+import TrackerTheorems.Rgb.PrintFacts
 import TrackerTheorems.Rgb.PrintSpec
 import TrackerTheorems.Rgb.Program
 import TrackerTheorems.Rgb.Spec

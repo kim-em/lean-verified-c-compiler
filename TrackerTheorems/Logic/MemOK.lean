@@ -17,9 +17,9 @@ blocks that `Main.pin` records), every exposed block shared, and every
 pointer stored whole in a shared block naming a shared block. It gives
 `Mem.EnvClosed` (`MemOK.envClosed`), so a call to the environment with
 integer arguments shares nothing, and it is kept by the units'
-allocations of private blocks, their stores to them, their frees, a call
-that keeps its caller's memory (`Keeps`), and the environment's
-operations that read nothing (`MemOK.envOps`). A program's proof shows
+allocations of private blocks, their stores to them and resets of
+them (`MemOK.resetOf`), their frees, a call that keeps its caller's
+memory (`Keeps`), and the environment's operations that read nothing (`MemOK.envOps`). A program's proof shows
 it of its startup memories (for fib, `Fib.memOK_start`).
 -/
 
@@ -288,13 +288,9 @@ theorem envOps (h : MemOK m) {A : Nat → Prop} {ops : List EnvOp} (he : Mem.Env
   obtain ⟨-, hcl, hcons, hex, hwd⟩ := envOps_aux he hr h.fresh h.clocked h.cons h.exposed h.words
   exact ⟨(VerifiedCC.Proof.CStep.envOps_pres he h.minv).1, hcl, hcons, hex, hwd⟩
 
-end MemOK
-
-/-! ### Resets, stores and allocations -/
-
-/-- A block reset to undefined bytes (`ResetOf`), not shared, keeps the
-memory sound. -/
-theorem MemOK.resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
+/-- A declaration with no initialiser that resets a private block's bytes
+(`ResetOf`). -/
+theorem resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
     (hb : ∀ blk, m.blocks b = some blk → blk.shared = false) (hr : ResetOf m b n m') : MemOK m' := by
   rcases hr with rfl | ⟨blk, hblk, -, -, rfl⟩
   · exact h
@@ -315,6 +311,10 @@ theorem MemOK.resetOf {m m' : Mem} (h : MemOK m) {b : BlockId} {n : Nat}
   · by_cases e : b' = b
     · subst e; rw [hblk] at hb'; cases hb'; rw [hsh] at hs; cases hs
     · exact ⟨blk₀, by simp [Mem.update, e, hb'], hs⟩
+
+end MemOK
+
+/-! ### Flags and external definitions kept -/
 
 theorem resetOf_extDefs {m m' : Mem} {b : BlockId} {n : Nat} (hr : ResetOf m b n m') : m'.extDefs = m.extDefs := by
   rcases hr with rfl | ⟨blk, -, -, -, rfl⟩ <;> rfl

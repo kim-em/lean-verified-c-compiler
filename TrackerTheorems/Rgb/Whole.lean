@@ -101,6 +101,7 @@ theorem link_blend : Link (linked o) 0 2 5 where
 environment `Common.env A`. -/
 theorem link_pr (A : Nat → Prop) : PrLink (linked o) (Common.env A) 0 3 1 0 where
   target := rfl
+  unit := rfl
   defn := by rfl
   compat := Linked.compatTy_none rfl
   argCompat := Linked.compatTy_none rfl
