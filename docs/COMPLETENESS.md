@@ -647,10 +647,12 @@ structural comparison of `Ast.Program`).
      arguments, the call itself being checked as for any value), not
      the indeterminate-value rules. So is a constant index the path
      recognizer (`Slice.Expr.selfPath?`) does not take, which wants a
-     literal index node: `{1, a[(int)0]}` and `{1, a[1 - 1]}` are
-     refused, `{1, a[0]}` and `{1, 0[a]}` accepted, for reads and
+     literal index node under a dereference the frontend marks as a
+     subscript: `{1, a[(int)0]}`, `{1, a[1 - 1]}` and `{1, *(a + 0)}`
+     are refused, `{1, a[0]}` and `{1, 0[a]}` accepted, for reads and
      assignment destinations alike; lifting that needs a value-preserving
-     recognition of constant indices.
+     recognition of constant indices and of the dereference spelling
+     (6.5.2.1p2).
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
      steps stored or ones a later step stores a value into that
@@ -742,9 +744,15 @@ structural comparison of `Ast.Program`).
   ... 1] = n}); }` keeps `__range.1` among the locals with no access to
   it left (C17 6.5.3.4p2: the operand is not evaluated) and is refused
   for it (`slice.range`); lifting that is the frontend dropping (or the
-  intake recognising) a temporary nothing accesses. Lifting the refusal of the temporary means
-  admitting it: its assignment in the first store and its reads in the
-  later ones, with the temporary named by nothing else; lifting the
+  intake recognising) a temporary nothing accesses; the same holds for a
+  range whose stores the overrides all drop (`struct P a[2] = {[0 ... 1]
+  = s, [0] = {3}, [1] = {4}};`, refused for its temporary alone, which
+  gets no `slice.init` advice). That is a smaller lift than a live
+  temporary's: lifting the refusal of a temporary that is accessed means
+  admitting it: its assignment in the first surviving store and its
+  reads in the later ones, with the temporary named by nothing else, and
+  for a structure-valued range the whole-structure assignment and reads
+  as well; lifting the
   second needs the replicated value shared, or shown to have one
   result.
 * **A unit that only queries a refused attribute name**

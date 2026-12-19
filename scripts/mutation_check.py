@@ -4397,7 +4397,7 @@ MUTATIONS += [
     dict(id="m4s-r1-union-init",
          what="Slice.checkCompInit: a local structure or union needs no initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
+         hunks=[("  | some _ => if inits.contains v.name || isRangeTemp v then ok else",
                  "  | some _ => if true then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
     dict(id="m4s-r1-compobj-arr1",
@@ -4756,8 +4756,8 @@ MUTATIONS += [
     dict(id="m4s-r3-comp-init-struct",
          what="Slice.checkCompInit: a local of the first table entry (a structure, not a union) needs no initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name then ok else",
-                 "  | some c => if c == 0 || inits.contains v.name then ok else")],
+         hunks=[("  | some _ => if inits.contains v.name || isRangeTemp v then ok else",
+                 "  | some c => if c == 0 || inits.contains v.name || isRangeTemp v then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
 ]
 

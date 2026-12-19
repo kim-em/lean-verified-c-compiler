@@ -14261,10 +14261,12 @@ refusal.
   steps give 9, and the steps do not tell the literal from the list; for
   an array the frontend's `compoundAsList?` gives an array compound
   literal the braced list's meaning too, where C17 has no such
-  initialiser (6.7.9p14-p16) and GCC 11.5 refuses it at block scope for
-  an automatic array unless it is constant, so `int a[2] = (int[2]){1,
-  a[0]};` (GCC: "array initialized from non-constant array expression")
-  is accepted as `{1, a[0]}`, a program outside GCC's dialect, which the
+  initialiser (6.7.9p14-p16) and GCC 11.5 refuses it for an automatic
+  array whatever its elements (`int a[2] = (int[2]){1, 2};` inside a
+  function: "array initialized from non-constant array expression", also
+  for a `const int[2]` literal) and accepts it for a block-scope static
+  one (`static int a[2] = (int[2]){1, 2};`), so `int a[2] = (int[2]){1,
+  a[0]};` is accepted as `{1, a[0]}`, a program outside GCC's dialect, which the
   intake does not keep out (lvcc #829, the frontend's `compoundAsList?`);
   `Slice.selfReadAt?`, for an array of scalars: a value naming the object
   must either read only subobjects earlier steps stored, by a constant

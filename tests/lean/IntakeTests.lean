@@ -192,6 +192,17 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- value).
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
+-- A subscript spelled as a dereference, and a computed or converted
+-- index, are not constant paths (`selfPath?`): refused, for reads and
+-- writes.
+#guard ids? "int f(void) { int a[2] = {1, *(a + 0)}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, (*(a + 0) = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, a[1 - 1]}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, (a[(int)0] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
+-- A range whose stores the overrides all drop, of a structure value: its
+-- temporary alone is refused, with no advice to initialise it.
+#guard ids? "struct P { int x; }; int f(void) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; return a[0].x; }" ==
+  some ["slice.range"]
 -- A variable index may be an unstored element: refused.
 #guard ids? "int f(int i) { int a[2] = {1, a[i]}; return a[1]; }" == some ["slice.init-order"]
 -- An array compound literal of the array's type, which the frontend
@@ -205,7 +216,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 /-- Refused: in an array of scalars (`selfReadAt?`), a read of an
 element no earlier step stored (an indeterminate value), a write no store
 of a nonzero constant follows, a read and a write in one value, and any
-use after an address or a write; in an object with a structure in it
+use that may read or modify an object after an address or a write (one
+that reads nothing, `a != 0`, is accepted: `self_read_stored_accepted`); in an object with a structure in it
 (`compSelfUseAt?`, first), every value naming it that may read or modify
 an object, the structure, union and call witnesses here. -/
 theorem self_read_rejected : True := by
@@ -271,6 +283,15 @@ theorem self_use_reasons : True := by
       throwError "increment"
     unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
       throwError "compound assignment"
+    -- A stored element passed by value: a form not looked into, not a
+    -- read before a store.
+    unless has "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }" "a form the slice does not look into" do
+      throwError "by-value call"
+    -- No diagnostic names a compiler-internal temporary.
+    let rs := (elab? "struct P { int x; }; int f(int n) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; int b[2] = {[0 ... 1] = n}; return a[0].x + b[0]; }").map
+      fun p => (check p).toList.map (·.message)
+    unless rs.map (fun ms => !ms.isEmpty && ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
+      throwError m!"internal name: {repr rs}"
     -- A destination computed from the object: another object modified.
     unless has "int f(void) { int out[2]; int a[2] = {1, (out[a[0]] = 2, 1)}; return a[1] + out[1]; }" "an object it designates through an index or pointer computed from it" do
       throwError "computed destination"
@@ -278,14 +299,20 @@ theorem self_use_reasons : True := by
 
 /-- A compound literal or statement expression that does not mention the
 object initialised is refused for itself (`slice.expr`) and gets no
-self-use reason (`Expr.mentionsLocal`); one that mentions it does. -/
+self-use reason (`Expr.mentionsLocal`), also beside a permitted read; a
+read of the object through a compound literal's element (an lvalue
+conversion of a subscript of the literal, holding `a[1]`) gets one, and a
+bare statement expression reading it is refused for itself alone
+(`Expr.selfUsesStored` does not look into it). -/
 theorem self_use_occurrence : True := by
   run_tac do
     let noOrder := ["struct S { int x, y; }; int f(void) { struct S s = {1, ((int[]){7})[0]}; return s.y; }",
       "struct S { int x, y; }; int f(void) { struct S s = {1, ({ int k = 2; k; })}; return s.y; }",
       "int f(void) { int a[2] = {1, ((int[]){7})[0]}; return a[1]; }",
       "int f(void) { int a[2] = {1, (((int[]){0})[0] = 2)}; return a[1]; }",
-      "int f(void) { int a[3] = {1, (a[0] = 9, 2), ((int[]){7})[0]}; return a[2]; }"].map ids?
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), ((int[]){7})[0]}; return a[2]; }",
+      "int f(void) { int a[2] = {1, a[0] + ((int[]){7})[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, ({ a[1]; 2; })}; return a[1]; }"].map ids?
     unless noOrder.all (fun r => r.map (fun ids => ids.contains "slice.expr" && !ids.contains "slice.init-order") == some true) do
       throwError m!"unrelated literal: got {repr noOrder}"
     let c := ids? "int f(void) { int a[2] = {1, ((int[]){a[1]})[0]}; return a[1]; }"
@@ -304,6 +331,10 @@ theorem self_read_stored_accepted : True := by
       "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3}; return a[2]; }",
       -- A negative enumeration constant: an `.intConst` other than 0.
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
+      -- After a write, a value naming the object that reads nothing.
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
+      -- The reversed subscript is a constant path too.
+      "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?
