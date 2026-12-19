@@ -532,16 +532,27 @@ def BodyAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (
     ActHomes E a s.data.regs.get64 s.data.dmem ∧
     Rest E s.data.dmem a (callerView E a s.data.regs.get64 s.data.dmem) stk ctl
 
+/-- A stack parameter of width `w` at `A`: its `w.bytes` bytes mapped and
+within the address space, and `x` their value, zero-extended (as the
+prologue's `loadAt` reads it). Only the value's bytes, not the
+eightbyte slot's padding (`Abi.Readable`). -/
+def StackParam (M : DataMem) (A : Nat) (w : Bits) (x : BitVec 64) : Prop :=
+  A + w.bytes ≤ 2 ^ 64 ∧ ∃ bs, readBytes (byte M) A w.bytes = some bs ∧ x = Mx.ofBytes bs
+
 /-- At the function's label, after a call in: the return address at
 `rsp`, the parameters in the argument registers (zero-extended, as the
-prologue stores them), every other home holding its value, the
-callee-saved registers the caller's. -/
+prologue stores them) and, past the sixth, in their eightbyte stack
+slots above the return address (`StackParam`, psABI §3.2.3: parameter
+`7 + j`, zero-based index `6 + j`, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`), every
+other home holding its value, the callee-saved registers the caller's. -/
 def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
     (∀ (j : Nat) (p : Bits × Mx.VReg) (r : Reg64), a.fn.params[j]? = some p → Backend.X64.argRegs[j]? = some r →
       a.regs p.2 = Val.zext p.1 (s.data.regs.get64 r)) ∧
+    (∀ (j : Nat) (p : Bits × Mx.VReg), a.fn.params[Backend.X64.argRegs.length + j]? = some p →
+      StackParam s.data.dmem (a.base + 8 * j) p.1 (a.regs p.2)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl

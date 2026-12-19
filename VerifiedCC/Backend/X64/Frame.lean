@@ -28,7 +28,7 @@ slots                      each at a multiple of its alignment (at most 16), in 
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
-outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if the function may call out)
+outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, or any call passing more than six arguments)
 B - size                   rsp during the body; size is a multiple of 16
 ```
 
@@ -43,10 +43,15 @@ semantics treats it as reserved).
   the guard (at least 4096 bytes, `guardSize`) by a stack access, as the
   spike does; then the saves; then the arguments from `rdi`, `rsi`,
   `rdx`, `rcx`, `r8`, `r9` into their virtual registers' homes, the low
-  bits of their widths zero-extended.
+  bits of their widths zero-extended; then the parameters past the sixth
+  (`stackParamMove`), each loaded at its width from its eightbyte at
+  entry `rsp + 8 + 8 j`, which is `rsp + size + 8 j` after the
+  prologue's `sub`, through `rcx` and `rax` into its home.
 * Epilogue: the restores, `add rsp, size - 8` in steps below `2^31`,
   `ret`.
-* Call: each argument's 64 bits into its register, an 8- or 16-bit one
+* Call: first the arguments past the sixth (`stackArgs`), each extended
+  through `rax` and stored to its eightbyte at body `rsp + 8 j`, the
+  outgoing area; then each register argument's 64 bits into its register, an 8- or 16-bit one
   then extended to 32 bits by its signedness (`argExt`), for a call through a register the target into `r10`,
   `%al := 0` (`alZero`), `call f`, the result from `rax`, zero-extended
   from its width, into its home. Before the call only caller-saved
@@ -158,19 +163,24 @@ is the frame's bottom, `[rsp, rsp + outArea)` during the body, and it
 holds only the stack arguments of the call being made. -/
 def outArea : Nat := 128
 
-/-- The function may call out: it has an indirect call, or a direct call
-of an external-linkage symbol other than itself (a call of a function of
-the units, `Mx.Step.callInt`, needs no area, but which of them that is
-lies outside the unit). A call of an internal-linkage symbol is of the
-unit's own function (`Mx.Step.callExt` asks `f.internal = false`). -/
+/-- The function has the outgoing argument area: it may call out (an
+indirect call, or a direct call of an external-linkage symbol other than
+itself: the environment's argument window, `Open.argWindow`; a call of a
+function of the units, `Mx.Step.callInt`, needs no window, but which of
+them that is lies outside the unit; a call of an internal-linkage symbol
+is of the unit's own function, as `Mx.Step.callExt` asks
+`f.internal = false`), or it has a direct call passing more than six
+arguments, of any function, whose stack arguments go in the area, where
+the callee reads its parameters past the sixth (`prologue`). -/
 def callsOut (f : Mx.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
-    | .call g _ _ => !g.internal && g != f.name
+    | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)
     | .callInd _ _ _ => true
     | _ => false
 
-/-- The function's outgoing argument area: `outArea` bytes if it may
-call out (`callsOut`), else none. -/
+/-- The function's outgoing argument area: `outArea` bytes if
+`callsOut` (a call that may leave the units, or any call passing more
+than six arguments), else none. -/
 def outAreaOf (f : Mx.Func) : Nat := if callsOut f then outArea else 0
 
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
@@ -274,12 +284,36 @@ decreasing_by unfold shrinkMax at *; omega
 /-- The System V integer argument registers, in order. -/
 def argRegs : List Reg64 := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
+/-- `R :=` the `w`-bit value at `[rcx]`, zero-extended (also `Seq`'s loads). -/
+def loadAt (w : Bits) (R : Reg64) : Code :=
+  match w with
+  | .b8 => [i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b16 => [i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b32 => [i64 (w := .W32) (.mov (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b64 => [i64 (w := .W64) (.mov (.reg (r64 R)) (.mem (atReg .rcx 0)))]
+
+/-- One stack parameter's move: `rax :=` the `w`-bit value at
+`[rsp + n]`, zero-extended, through `rcx` (`leaRsp`, `loadAt`), into
+`v`'s home. -/
+def stackParamMove (c : FCtx) (w : Bits) (v : Mx.VReg) (n : Nat) : Code :=
+  leaRsp .rcx n ++ loadAt w .rax ++ c.stV v .rax
+
 /-- The prologue: grow the frame, save the callee-saved registers the
-assignment uses, move the arguments into their homes. -/
+assignment uses, move the arguments into their homes: the first six from
+the argument registers, then each later one from its eightbyte on the
+stack (psABI §3.2.3), which the call left at `[rsp + 8 + 8 j]` on entry,
+`[rsp + size + 8 j]` once the frame is grown. A stack parameter is read
+at its own width, not the slot's eight bytes: the caller need not have
+the padding mapped (`Abi.Readable`). The stack moves use `rcx` and `rax`
+as scratch registers, holding no virtual register (`allocatable`): `rax`
+carries no parameter, and `rcx`'s incoming value (the fourth parameter)
+is already in its home, since the register parameters are in their homes
+before the first stack one is read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) : Code :=
   grow (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
-  (params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax
+  (params.zip argRegs).flatMap (fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax) ++
+  (params.drop argRegs.length).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j)
 
 /-- The epilogue: restore, pop the frame, return (the result is in `rax`). -/
 def epilogue (c : FCtx) : Code :=
