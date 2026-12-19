@@ -26,7 +26,7 @@ is, by `StackProbed`:
   as `%rsp ≤ top ≤ 2 ^ 47` (`add_rsp_moves`, `ret_rsp_moves`);
 * a direct or register `call`: `%rsp` falls by 8, and when that would
   leave the stack the push's first byte is in the guard, so the step has
-  no successor (`call_push`, `out_write_unmapped`);
+  no running successor (`call_push`, `out_write_unmapped`);
 * `sub rsp, k` with `0 ≤ k ≤ guardMin`: `%rsp` falls by `k`, the memory
   and the rest of the step's data as `sub_rsp_eq` states; when it lands
   in the guard, the next directive of the code is the probe (adjacency in
@@ -107,7 +107,7 @@ theorem frontier_of_probed {j : Nat} {ds : List (Kraken.Sized Directive)} (hc : 
         show I.base.stackLo ≤ (d.regs.get64 .rsp).toNat
         rw [hd, BitVec.toNat_sub_of_le (by rw [BitVec.le_def]; simp; omega)]
         simp; omega
-      · -- the push's first byte is in the guard: no successor
+      · -- the push's first byte is in the guard: no running successor
         exfalso
         obtain ⟨a, -, -, he⟩ := call_push t ht s.data ⟨s.pc, I.base.exe.addrOf (j + n + 1)⟩
           (fun d' => .done ⟨d', I.base.exe.addrOf (j + n + 1)⟩) (fun pc d' => .done ⟨d', pc⟩)

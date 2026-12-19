@@ -21255,7 +21255,7 @@ MUTATIONS += [
                  "      OurCode I s'.pc)")],
          test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
     dict(id="codeat-extent",
-         what="CodeAt: the code must end below 2 ^ 12 (a placement no real image meets), so the statement is vacuous",
+         what="CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet",
          file=STACKFRONTIER,
          hunks=[("(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 47", "(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 12")],
          test=(STACKFRONTIER_TESTS, "codeAt")),

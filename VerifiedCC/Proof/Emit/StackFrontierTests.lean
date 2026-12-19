@@ -121,7 +121,8 @@ theorem prog_probed : StackProbed (prog.map (·.directive)) := by
 
 /-! ## States -/
 
-/-- The state at instruction `k` with `%rsp = rsp`, empty memory. -/
+/-- The state at instruction `k` with `%rsp = rsp` and the memory `m`,
+empty by default. -/
 def st (k : Nat) (rsp : BitVec 64) (m : DataMem := ∅) : MachineState :=
   ⟨{ regs := ({} : Reg64s).set64 .rsp rsp, dmem := m }, exe.addrOf k⟩
 
@@ -158,13 +159,13 @@ theorem add_step (rsp : BitVec 64) :
 /-- The exec step of `sub rsp, 4096` from any state at instruction 1. -/
 theorem sub_step_of (d0 : MachineData) :
     ∃ s', Open.Step img (.run ⟨d0, exe.addrOf 1⟩ [] []) none (.run s' [] []) ∧
-      s'.data.regs.rsp.toNat = (d0.regs.get64 .rsp - 4096).toNat := by
+      s'.data.regs.rsp.toNat = (d0.regs.get64 .rsp - 4096).toNat ∧ s'.pc = exe.addrOf 2 := by
   have hcj : img.base.exe.program[1]? = some prog[1] := rfl
   have hstep := step_fetch ov hcj (by decide) (fetchAt 1 (by decide)) ⟨d0, exe.addrOf 1⟩ rfl .done
   letI := img.base.exe.labels; letI := img.base.exe.resolver
   obtain ⟨d, -, hdr, he⟩ := sub_rsp_eq 4096 d0 ⟨exe.addrOf 1, img.base.exe.addrOf (1 + 1)⟩
     (fun d' => .done ⟨d', img.base.exe.addrOf (1 + 1)⟩) (fun pc d' => .done ⟨d', pc⟩)
-  refine ⟨⟨d, img.base.exe.addrOf (1 + 1)⟩, ?_, ?_⟩
+  refine ⟨⟨d, img.base.exe.addrOf (1 + 1)⟩, ?_, ?_, rfl⟩
   · refine .exec (accs := []) (ourAt 1 (by decide)) (fun ⟨_, _, _, h, _⟩ => by cases h) (fetchAt 1 (by decide)) ?_
     rw [hstep, show prog[1].directive =
       .instr (.regular .W64 .W64 (.sub (.reg (.low .rsp .W64)) (.imm (.int64 4096))) false) from rfl]
@@ -177,9 +178,10 @@ theorem sub_step_of (d0 : MachineData) :
 
 /-- The exec step of `sub rsp, 4096` from `st 1 rsp`. -/
 theorem sub_step (rsp : BitVec 64) :
-    ∃ s', Open.Step img (.run (st 1 rsp) [] []) none (.run s' [] []) ∧ s'.data.regs.rsp.toNat = (rsp - 4096).toNat := by
-  obtain ⟨s', hs, hr⟩ := sub_step_of (st 1 rsp).data
-  exact ⟨s', hs, by rw [hr]; simp [st, get64_set64_same]⟩
+    ∃ s', Open.Step img (.run (st 1 rsp) [] []) none (.run s' [] []) ∧ s'.data.regs.rsp.toNat = (rsp - 4096).toNat ∧
+      s'.pc = exe.addrOf 2 := by
+  obtain ⟨s', hs, hr, hpc⟩ := sub_step_of (st 1 rsp).data
+  exact ⟨s', hs, by rw [hr]; simp [st, get64_set64_same], hpc⟩
 
 /-- Every outcome of `call r10` from `st 3 stackLo` is the refused push at
 `stackLo - 8`, in the guard, by the call's implicit stack access. -/
@@ -239,7 +241,7 @@ theorem guard_then_quiet : ¬ Open.StackFrontier img (st 0 0xFFF8) [] [] := by
   · simp only [img, base, h8] at h; omega
   · obtain ⟨data, pc⟩ := s'
     simp only at hpc; subst hpc
-    obtain ⟨s'', hs'', -⟩ := sub_step_of data
+    obtain ⟨s'', hs'', -, -⟩ := sub_step_of data
     cases ha _ _ hs''
 
 end VerifiedCC.Proof.Emit.StackFrontierTests

@@ -11,13 +11,13 @@ import VerifiedCCSpec.Compile.Error
 `lean-cc` accepts the GCC flags that real builds pass, under one rule
 (PLAN.md, *The compiler*, *Driver*): a flag that does not affect the
 semantics of the generated code is accepted; a flag that would change
-semantics is rejected, with the reason. Two kinds of accepted flag
-qualify this (docs/DRIVER.md, *The rule*): the layout requests
+semantics is rejected, with the reason. One kind of accepted flag
+qualifies this (docs/DRIVER.md, *The rule*): the layout requests
 `-ffunction-sections` and `-fdata-sections`, which change no C rule but
 can change placement-dependent observations under GCC, and which the
-verified backend accepts and keeps its layout for
-(`-fstack-clash-protection` is accepted with its guarantee, which every
-compile gives: `Codegen.stackClashProtection`). This file is the single place that
+verified backend accepts and keeps its layout for.
+`-fstack-clash-protection` is accepted with its guarantee, which every
+compile gives (`Codegen.stackClashProtection`). This file is the single place that
 decides, for the single-word flag families: `-O…`, `-g…`, `-f…`, `-m…`,
 `-W…` (warnings), `-w`, `-pedantic…` and `--param`.
 

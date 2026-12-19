@@ -12,7 +12,8 @@ PLAN.md, *Hardening options*, asks for the guarantee of each hardening
 option as a theorem about the compiled code. This file states them for
 an arbitrary compiler (`Main.Compiler`), as `Correctness.lean` states the
 main theorems, which it leaves unchanged; the compiler proves them of
-itself (`Main/Theorems.lean`), and `scripts/main-statements.txt` lists
+itself (`Main/Hardening.lean`, as `Main/Theorems.lean` proves the main
+theorems), and `scripts/main-statements.txt` lists
 them.
 
 ## `-fstack-clash-protection`: the stack frontier (S1b2)
@@ -38,8 +39,10 @@ The statement is about one state: whether the states of an execution
 satisfy its premises (`%rsp` in the stack, the guard still unmapped) is
 not part of it.
 It makes no claim about an access below the guard that does not move
-`%rsp`: covered accesses are valid by the source simulation (an access
-through an invalid pointer is undefined, C17 6.5.3.2p4).
+`%rsp`. Under the main theorems' premises, the accesses of a related,
+defined source execution are valid (an evaluated indirection through an
+invalid pointer is undefined, C17 6.5.3.2p4; `&*p` evaluates none,
+6.5.3.2p3); a prefix ending in undefined behaviour certifies no access.
 -/
 
 namespace VerifiedCC.Main

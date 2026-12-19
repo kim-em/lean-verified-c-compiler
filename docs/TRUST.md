@@ -3732,7 +3732,8 @@ relocations against `.text`. These unwind tables are
   `fault [callIn main [5] []]`, and the source has an execution with that
   trace.
 - **`-fstack-clash-protection`: the stack frontier (milestone 11, S1b2;
-  it ends the temporary exception of decision 62:b of 2026-12-17).**
+  it ends the temporary exception of decision 62:b of 2026-12-17, as
+  emission honours the flag's probing for every frame it emits).**
   The driver accepts the flag, which `leanc` passes (`v4.37.0` and
   `v4.38.0-rc1`, x86-64 Linux), and records it
   (`Driver.Codegen.stackClashProtection`, docs/DRIVER.md); it changes no
@@ -3766,12 +3767,19 @@ relocations against `.text`. These unwind tables are
   emission has no dynamic allocation, so every frame `compileObj` emits
   has the size `Frame.ofFunc` fixes when the function is compiled; the
   dynamic allocations (variable-length arrays, `alloca`) are milestone
-  11's S2, with milestone 9's slice for them. The statement is about one state: whether the states of an
-  execution meet its premises (`%rsp` in the stack, the guard still
-  unmapped) is not part of it. It makes no claim about an access below
-  the guard that does not move `%rsp` (the source simulation makes
-  covered accesses valid: an access through an invalid pointer is
-  undefined, C17 6.5.3.2p4). The proof is S1a's syntactic criterion
+  11's S2, with milestone 9's slice for them. The guarantee proved is
+  this state-local frontier: `Open.CodeAt` and the unmapped guard are
+  premises of the statement, not derived from linking (`LinkedFrom`,
+  `LinkLoaded`), and whether the states of an execution meet its
+  premises (`%rsp` in the stack, the guard still unmapped) is not part
+  of it. The whole-execution form, in which every reachable state of a
+  linked and loaded program keeps the frontier, is milestone 11's S2b,
+  with its reachability work. It makes no claim about an access below
+  the guard that does not move `%rsp` (under the main theorems'
+  premises the accesses of a related, defined source execution are
+  valid: an evaluated indirection through an invalid pointer is
+  undefined, C17 6.5.3.2p4, and `&*p` evaluates none, 6.5.3.2p3; a
+  prefix ending in undefined behaviour certifies no access). The proof is S1a's syntactic criterion
   (`StackProbed`, `compileObj_stackProbed`, `Proof/Emit/StackClash.lean`),
   S1b1's classifier against Kraken (`step_keeps` and how the criterion's
   forms move `%rsp`, `Proof/Emit/RegWrites.lean`) and

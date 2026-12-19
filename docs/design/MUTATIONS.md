@@ -7552,13 +7552,17 @@ hosted runner, never on the merge path). `names1-init`'s hunk follows
 Run once, on the PR (2026-12-19, 3/3 killed). The named tests are in
 `StackFrontierTests.lean`, which does not import `frontier_of_probed`'s
 proof, so a mutant reaches them and not a proof that no longer fits it.
-The second case's lower bound (`guardLo ≤ %rsp`) has no mutation: on a
-step whose successor's next instruction accesses memory at `%rsp`, the
-permitted fault already asks for an address in the guard, so no test of
-this image tells it apart.
+The second case's lower bound (`guardLo ≤ %rsp`) has no mutation: the
+tests' states have empty memory, and from them a step whose successor
+faults in the guard on every step leaves `%rsp` in the guard anyway (the
+probe's read starts at `%rsp`). A state with mapped bytes just below the
+guard would tell it apart (a `ret` from `guardLo - 12` popping the
+address of a `ret`, which then, from `%rsp = guardLo - 4`, below the
+guard, reads across `guardLo` and faults in it); no test builds one
+yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `sf-floor-guard` | Target/X64/StackFrontier | StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo) | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
 | `sf-no-fault` | Target/X64/StackFrontier | StackFrontier: a step into the guard need not be followed by the fault | Proof/Emit/StackFrontierTests `guard_then_quiet` | not measured |
-| `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end below 2 ^ 12 (a placement no real image meets), so the statement is vacuous | Proof/Emit/StackFrontierTests `codeAt` | not measured |
+| `codeat-extent` | Target/X64/StackFrontier | CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet | Proof/Emit/StackFrontierTests `codeAt` | not measured |

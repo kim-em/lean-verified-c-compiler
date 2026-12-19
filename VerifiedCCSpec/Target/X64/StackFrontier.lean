@@ -19,11 +19,14 @@ open process (docs/design/HARDENING.md, section 3): every step from it to
 a running state leaves `%rsp` at or above `stackLo`, or in the guard at
 an instruction of our code that has a step and every step of which is
 the permitted guard fault (`Open.Step.guard`: a refused access whose
-first unmapped byte is in the guard, by a stack access). A step that
+first unmapped byte is in the guard, by a stack access, and, for a
+write, whose whole span is writable where mapped, `SpanWritable`; a
+write that also meets mapped read-only bytes is `failHw`). A step that
 faults, traps or fails reaches no running state, and nothing is claimed
 of it. So compiled code never moves `%rsp` below `stackLo` and continues
-from there: either the move stays in the stack, or the very next
-instruction faults in the guard.
+from there: either `%rsp` stays at or above `stackLo` (a step to a
+running state, so not one that faults), or the very next instruction
+faults in the guard.
 
 `CodeAt I ctl j ds` says where the guarantee is asked: the directives
 `ds` (a code section's model, `ObjSection.dirs`) are the executable's at
@@ -33,9 +36,12 @@ not the innermost call in's return address under `ctl`). The statement
 about the compiler (`Main.StackFrontierStatement`,
 `VerifiedCCSpec/Hardening.lean`) asks `StackFrontier` at every state at
 an instruction of a code section of a compiled object placed so, with
-`%rsp` in `[stackLo, top]` and the guard unmapped in the state's own
-memory (the guard's width alone is not enough, and `X64.Loaded.guard`
-speaks of the initial state only).
+the guard at least `guardMin` bytes wide, the memory canonical
+(`X64.Canonical`: without it `top` could be `2 ^ 64 - 1`, and an `add`
+from `%rsp = 2 ^ 64 - 8` would wrap below the guard), `%rsp` in
+`[stackLo, top]` and the guard unmapped in the state's own memory (the
+guard's width alone is not enough, and `X64.Loaded.guard` speaks of the
+initial state only); `VerifiedCCSpec/Hardening.lean` lists them all.
 -/
 
 namespace VerifiedCC.Target.Open
