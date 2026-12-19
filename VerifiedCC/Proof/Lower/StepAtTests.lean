@@ -11,8 +11,8 @@ import VerifiedCC.Proof.Lower.MatchAtTests
 Regressions for floats PR 3b-2h2's relations with the floats slice
 (`fl = true`):
 
-- the intake's decision and the lowering at `false` are `sourceCheck`
-  and `lower` (`sourceCheckAt_false`, `lowerAt_false`);
+- the intake's decision and the lowering at `true` are `sourceCheck`
+  and `lower` (`sourceCheckAt_true`, `lowerAt_true`);
 - `double f(void) { return 1.0; }` is refused by `lower` and accepted by
   `lowerAt true` (the intake's decision at the flag, `sourceCheckAt`);
 - `lowerAt true` keeps the intake's decision: a unit that `Lower.unit`
@@ -40,8 +40,8 @@ namespace VerifiedCC.Proof.Lower.StepAtTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
-example : sourceCheckAt false = sourceCheck := sourceCheckAt_false
-example : lowerAt false = lower := lowerAt_false
+example : sourceCheckAt true = sourceCheck := sourceCheckAt_true
+example : lowerAt true = lower := lowerAt_true
 
 /-- Whether a source lowers at the flag (`lowerAt`), and without it
 (`lower`). -/

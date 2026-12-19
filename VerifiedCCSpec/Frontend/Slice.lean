@@ -191,8 +191,8 @@ docs/design/SLICES.md).
   (`fenvPragmas`). A structure's array member may be of a floating
   type: its elements are initialised by stores at their offsets, but no
   expression reaches them (that takes a pointer to a floating type). `check`, the intake of the
-  language the compiler accepts, is `checkAt false`: floats are not in
-  it yet.
+  language the compiler accepts, is `checkAt true`: floats are in it
+  since #692's S3b.
 
 Only what the unit defines, and the declarations it uses, must be in the
 slice: an unused declaration from a header (`printf`, say) is ignored, and
@@ -3900,19 +3900,18 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
 /-- **The intake's decision for the language the compiler accepts**:
-`checkAt` without the floats slice. This is the one place the slice's
+`checkAt` with the floats slice. This is the one place the slice's
 floats flag is pinned (with `Typed.check` for the typing facts): the
-compiler does not compile floating code yet (its selection refuses it,
-docs/design/FLOATS.md, *Status (floats PR 3b-1)*), and when it does,
-this becomes `checkAt true`. -/
-def check (p : Program) : Array Rejection := checkAt false p
+compiler compiles floating code since #692's S3b
+(docs/design/FLOATS.md, section 16). -/
+def check (p : Program) : Array Rejection := checkAt true p
 
 /-- The slice with or without floats, as a source predicate: `checkAt`
 finds nothing. -/
 def InSliceAt (floats : Bool) (p : Program) : Prop := (checkAt floats p).isEmpty = true
 
 /-- **The first slice**, as a source predicate: `check` finds nothing.
-It is the slice without floats (`InSliceAt false`), the language the
+It is the slice with floats (`InSliceAt true`), the language the
 compiler accepts. -/
 def InSlice (p : Program) : Prop := (check p).isEmpty = true
 
@@ -3930,7 +3929,7 @@ theorem InSliceAt.strings {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
   · rfl
 
 /-- `InSliceAt.strings` for the first slice. -/
-theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := false) h
+theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := true) h
 
 /-! ## Unused header definitions
 

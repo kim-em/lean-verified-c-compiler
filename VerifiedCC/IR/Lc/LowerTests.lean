@@ -1224,7 +1224,7 @@ theorem lower_readonly_nonconst :
 `Typed` asks every global object to have a positive size (C17
 6.7.6.2p1: an array's length is greater than zero, so `int a[0]` is a
 constraint violation): the startup memory's blocks of the units' objects
-then have positive sizes (`SliceFacts.init`). -/
+then have positive sizes (`objPos_init`). -/
 
 def arrTy (n : Nat) : Ast.QualType := .mk (.array intTy (.fixed n)) {} none
 
