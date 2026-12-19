@@ -970,7 +970,18 @@ def source_html(s, ctx, tree=False, quote=False):
         return a_href(url, f"<code>{esc(shown)}</code>") + why
     if "record" in s:
         label = f"<code>{esc(s['record'])}/{esc(s.get('path'))}</code>"
-        lk = None if tree else record_link(ctx["recs"], s["record"], s.get("path", ""))
+        p = s.get("path", "").rstrip("/")
+        if tree:
+            # A directory: the headers the record fetches into it, each
+            # linked; else a GitHub archive's directory as its tree page.
+            r = (ctx["recs"] or {}).get(s["record"]) or {}
+            hs = sorted(d for d in r.get("fetch", {}) if d.endswith(".h") and os.path.dirname(d) == p)
+            if hs:
+                return label + " (" + ", ".join(source_html(dict(record=s["record"], path=h), ctx) for h in hs) + ")"
+            lk = record_link(ctx["recs"], s["record"], p)
+            return a_href(lk[0].replace("/blob/", "/tree/", 1), label) if lk and lk[1] is None and "/blob/" in lk[0] \
+                else label
+        lk = record_link(ctx["recs"], s["record"], p)
         if lk is None:
             return label
         url, inside = lk
@@ -979,7 +990,7 @@ def source_html(s, ctx, tree=False, quote=False):
         return f'<code>{esc(inside)}</code> in <a href="{esc(url)}">{esc(url.rsplit("/", 1)[-1])}</a>'
     if "generated" in s:
         return f"<code>generated/{esc(s['generated'])}</code> (written by the generation step)"
-    return f"<code>{esc(s.get('other'))}</code>"
+    return f"<code>{esc(shlex.quote(s.get('other') or '') if quote else s.get('other'))}</code>"
 
 
 def sources_html(srcs, ctx):
@@ -1385,7 +1396,7 @@ def bench_measured_html(p, bench, results, ctx):
             ld = " ".join(f.get("ldflags") or []) or "none"
             cpu = h.get("pinned_cpu")
             pin = (f"pinned to CPU {esc(cpu)} of" if isinstance(cpu, int) and not isinstance(cpu, bool)
-                   else "not pinned to a CPU, on" if "pinned_cpu" in h and cpu is None
+                   else "not pinned to a CPU by the runner (it set no affinity), on" if "pinned_cpu" in h and cpu is None
                    else "its CPU pinning not recorded, on")
             wrec = f["workloads"][wl]
             samples = (wrec.get("runtime") or {}).get("samples") if isinstance(wrec.get("runtime"), dict) else None
@@ -1396,7 +1407,7 @@ def bench_measured_html(p, bench, results, ctx):
                        f"; it records reps {esc(reps)}, which does not agree with them" if n != reps else "") + ")"
                     if n is not None else f"timed runs (no samples recorded; reps {esc(pr.get('reps'))})")
             metric = pr.get("metric")
-            metric_note = ("" if metric is None or "wall" in str(metric) else
+            metric_note = ("" if metric is None or str(metric).startswith("wall-clock seconds") else
                            f" (its protocol records the metric {esc(metric)}; the value shown is its recorded "
                            "wall-clock median, runtime.median)")
             stat = pr.get("statistic")

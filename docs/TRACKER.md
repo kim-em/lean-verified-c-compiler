@@ -392,7 +392,11 @@ directory of the host (a generated archive in a generation step's link
 arguments, or a host path given in a row; a slash in literal text such as
 `-DN=(100 /20)` is kept; the build lists the arguments so shortened,
 `redacted`, and the page says they are not runnable as shown), shown
-as its `generated/`, record or repository path, or its base name. Only a checked path is linked at the revision; any other
+as its `generated/`, record or repository path, or its base name (a
+system path, such as a toolchain archive or `/usr/include/...`, by its
+base name too). An include directory of a record is shown with the
+headers the record fetches into it, each linked; one of a GitHub archive
+as its tree page. Only a checked path is linked at the revision; any other
 repository path is named, with why it is not linked. Third-party files
 are linked by the manifest instead (below). A row with host
 runtimes but no `build`, or results with host runtimes but no `run_reps`

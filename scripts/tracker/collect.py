@@ -1016,13 +1016,15 @@ class Program:
             m = re.search(r"(?:^|(?<=[= ,]))/", a)
             i = j.end() if j else m.start() if m else None
             top = a[i:].split("/")[1] if i is not None else ""
+            def short(p):
+                # display_path, with a system path it keeps whole (a
+                # toolchain file, /usr/include/...) by its base name.
+                d = display_path(p, self.roots)
+                return os.path.basename(d) if d.startswith("/") else d
             if top and top not in (".", "..") and os.path.isdir("/" + top):
-                a = redact_arg(a, self.roots)
-            # A quoted one (-DDATA="/home/x/data") too, quotes kept; and a
-            # system path left whole (a toolchain archive) by its base name.
-            a = re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1",
-                       lambda t: t.group(1) + display_path(t.group(2), self.roots) + t.group(1), a)
-            return os.path.basename(a) if a.startswith("/") else a
+                a = a[:i] + short(a[i:])
+            # A quoted one (-DDATA="/home/x/data") too, quotes kept.
+            return re.sub(r"(?<=[= ,])([\"'])(/[^\"']*)\1", lambda t: t.group(1) + short(t.group(2)) + t.group(1), a)
         def repo(path):
             return self.source(os.path.join(REPO, path))
         return dict(sources=[dict(self.source(s), unit=display_path(s, self.roots)) for s in self.srcs],
@@ -1394,7 +1396,12 @@ def _collect(argv):
     # The manifest the inputs are verified against and fingerprinted (its
     # fingerprint now, before it is read, checked again after the checks).
     manifest_sha = input_fingerprints(br)["manifest_sha256"]
-    manifest = parse_manifest(br.manifest_path()) if os.path.isfile(br.manifest_path()) else {}
+    try:
+        manifest = parse_manifest(br.manifest_path())
+    except (OSError, UnicodeDecodeError):
+        # A repository-only collection does not need it; one with cached
+        # inputs fails their verification instead.
+        manifest = {}
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
     if verifying:

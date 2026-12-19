@@ -2786,14 +2786,15 @@ try:
     # the collection made is redacted; a generation step's ROOT is its row's.
     rt_litp_ = collect.Program(dict(toml_rows_["wc"], args=["https://example.org/a", "-DX=/var/tmp", "101 / 20", "101 /20"],
                                     defs=["-DURL=\"http://h/p\"", '-DDATA="/var/tmp/data"', "-DCOUNT=(100 /20)"]), br, rt_cache_)
-    rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a"]
+    rt_litp_.libs += ["/usr/lib/gcc/x86_64-linux/11/libgcc.a", "-L/usr/lib/gcc/example"]
+    rt_litp_.defs += ['-DHEADER="/usr/include/local.h"']
     rt_lit_ = rt_litp_.describe()
     rt_lnx_ = rt_res_["programs"][3]["build"]
     check("collect: literal arguments and defines are published as given, an absolute path operand by its "
           "display path; a generation step's ROOT is recorded",
-          rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)"]
-          and rt_lit_["libs"][-1] == "libgcc.a"
-          and sorted(rt_lit_["redacted"]) == sorted(["-DX=tmp", '-DDATA="data"', "libgcc.a"])
+          rt_lit_["args"] == ["https://example.org/a", "-DX=tmp", "101 / 20", "101 /20"] and rt_lit_["defs"][:3] == ['-DURL="http://h/p"', '-DDATA="data"', "-DCOUNT=(100 /20)"]
+          and rt_lit_["libs"][-2:] == ["libgcc.a", "-Lexample"] and rt_lit_["defs"][-1] == '-DHEADER="local.h"'
+          and sorted(rt_lit_["redacted"]) == sorted(["-DX=tmp", '-DDATA="data"', '-DHEADER="local.h"', "libgcc.a", "-Lexample"])
           and "shown shortened (so not runnable as shown): <code>generated/libgx.a</code>" in
           rt_section_(gen.program_html(dict(rt_res_["programs"][0], build=dict(rt_res_["programs"][0]["build"],
                                                                                 redacted=["generated/libgx.a"])),
@@ -2811,6 +2812,8 @@ try:
           "FLAGS_STR; unchecked cached inputs are said not to be confirmed",
           gen.esc("'scripts/tracker/packages/linux/my gen.sh'") in rt_section_(rt_spp_, "host-measured")
           and gen.esc("-DVALIDATION_RUN=1 '-DFLAGS_STR=\"CFLAGS\"'") in rt_cmv_
+          and all(f'href="https://github.com/eembc/coremark/blob/{rt_rev_["coremark"]}/{h_}"' in rt_cmv_
+                  for h_ in ("coremark.h", "posix/core_portme.h", "posix/core_portme_posix_overrides.h"))
           and "not confirmed to be the ones built" in rt_unchk_ and "--no-verify" in rt_unchk_)
     check("collect: a negative --run-reps is refused",
           raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
@@ -3022,6 +3025,15 @@ try:
                           'echo "lean-cc: $src: outside the slice (1 reason above)" >&2\nexit 1\n', "c.json")
     wc = cj["programs"][0]
     ctext = json.dumps(cj)
+    # A repository-only collection does not need the manifest: an override
+    # that cannot be read gives a null fingerprint, not a failure.
+    os.environ["BENCH_MANIFEST"] = work
+    try:
+        mrc_, mj_ = run_collect("exit 0\n", "cm.json")
+    finally:
+        del os.environ["BENCH_MANIFEST"]
+    check("collect: a repository-only collection with an unreadable manifest override records a null fingerprint",
+          mrc_ == 0 and mj_["inputs"]["manifest_sha256"] is None and mj_["inputs_checked"] is False)
     # The per-unit `coded` field is new in schema 2: a version-1 file has
     # no such field, so the generator refuses it rather than misread it.
     check("collect: writes the schema the generator reads (version 3)",
