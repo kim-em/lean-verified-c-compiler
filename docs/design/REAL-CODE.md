@@ -74,8 +74,9 @@ the pinned benchmark machine). For each project:
    the same arguments. A compile-and-link line became one `-c` per
    source: its other sources, its `-o` and its link-only arguments
    (`-l`, `-L`, `-Wl,…`, objects, archives) were dropped. Lines that
-   only preprocess or check (`-E`, `-M`, `-MM`, `-S`, `-fsyntax-only`)
-   and configure's own probes were skipped. When `lean-cc` refused an option,
+   only preprocess or check (`-E`, `-M`, `-MM`, `-fsyntax-only`), lines
+   that compile to assembly only (`-S`), and configure's own probes were
+   skipped. When `lean-cc` refused an option,
    the refusal was recorded, the option removed (for `-g`, every `-g`
    option), and the compile run again;
 3. each diagnostic was classified with the tracker's own rules
@@ -83,7 +84,8 @@ the pinned benchmark machine). For each project:
    page classifies its rows.
 
 Configure was also run with `CC=lean-cc` for curl, CPython, musl and
-Expat, and the Redis build with `CC=lean-cc` (section 4.3).
+Expat (section 4.3), and the Redis build with `CC=lean-cc`, which stops
+at the option refusals of 3.5 before any intake.
 
 What this measures, and what it does not:
 
@@ -94,14 +96,13 @@ What this measures, and what it does not:
   checks); the intake (`Slice`, `Bounds`, `Names`); then lowering,
   emission and assembly. That is a simplification of
   `Driver/Frontend.lean` (`frontendSliceFull`), which is the authority:
-  some refusals come before elaboration (a C99 unit including
-  `<threads.h>`; a GNU `case` range, `slice.case-range`; a designator
-  in a volatile automatic object's initialiser), some placement
-  refusals are reported together with the intake's, and
-  `driver.hidden-library` runs twice, before the intake on every
-  explicitly hidden declaration of a C-library name (used or not) and
-  after emission on every nonlocal symbol emitted hidden (by
-  `-fvisibility=hidden`, say). A unit stops at its first refusing stage, and
+  a few checks run before elaboration (a GNU `case` range,
+  `slice.case-range`, among them), others after it beside the intake
+  (the volatile-initialiser check, placement checks whose refusals are
+  reported with the intake's), and `driver.hidden-library` runs twice
+  (before the intake, on explicitly hidden external declarations of
+  C-library names, used or not; after emission, on emitted symbols of
+  such names made hidden). A unit stops at its first refusing stage, and
   what a later stage would refuse is not seen: a frontend refusal
   (`profile.atomics`, say) hides the driver's checks after it. Where an
   early stage hid the rest, the source was patched in a scratch copy to
@@ -119,7 +120,8 @@ What this measures, and what it does not:
   is X is one that X alone stops *at that stage*, not one that compiles
   once X lands (the tracker's *only blocker* has the same caveat,
   `docs/TRACKER.md`, *Unblockers*). The tracker also withholds that
-  verdict when a unit's diagnostics were capped, and adds
+  verdict when a row's diagnostics were capped (the cap is per row, not
+  per unit), and adds
   `unclassified` for a refusal with no diagnostic code; the survey's
   counts do neither, so a row's page can differ from them there.
 * The survey's scripts and the fetched sources are not in this
@@ -375,11 +377,12 @@ compiled as hosted code, so this replay is not musl's own build. 1,068
 units then stop at the driver's visibility checks: musl declares its
 internal functions `hidden` (`src/include/features.h`), and many of them
 are names of the C library, whose hidden visibility the driver refuses
-(`driver.hidden-library`, before the intake, on every explicitly hidden
-declaration of a C-library name, so also on the header declarations a
-unit never uses; the check on symbols emitted hidden comes after
-emission, so a unit refused there by the intake would show its intake
-diagnostics). The musl profile (D3) has to account for both. With `hidden`
+(`driver.hidden-library`, before the intake, on the explicitly hidden
+external declarations of names `ImageCheck.libraryName` recognises, so
+also on header declarations a unit never uses; the check on emitted
+symbols of such names made hidden comes after emission, so a unit
+refused there by the intake would show its intake diagnostics). The
+musl profile (D3) has to account for both. With `hidden`
 defined away (scratch copy),
 260 of 1,321 units compile, and the rest need aggregates 555, bounds
 491, inline assembly 478 (system calls), volatile 377, abi-domain 273,
@@ -391,12 +394,13 @@ musl needs a profile of its own, beyond the unblockers. A C library
 defines the reserved names and the library functions that `lean-cc`'s
 semantics and link checks treat as the environment's (`memcpy`,
 `malloc`), and the test programs then link against it rather than
-glibc. The library itself must be linked by `lean-cc` with its image
-checked, and the driver refuses what a libc link uses today
-(`-shared -nostdlib`, `-nostartfiles`, startup objects other than the
-host's, user linker scripts; `docs/DRIVER.md`), so the profile includes
-the library's own checked link and the test executables' checked link
-against that musl build, not the host's C library. The checking
+glibc. Every test executable's link against that musl build, not the
+host's C library, is checked (*Testing* item 6), and the driver refuses
+what a libc build's links use today (`-shared -nostdlib`,
+`-nostartfiles`, startup objects other than the host's, user linker
+scripts; `docs/DRIVER.md`). Whether the tests link a static archive or
+a shared `libc.so` is D3's choice; if a shared object is built, its own
+link is checked too. The checking
 builtins are a separate matter: `__builtin___memcpy_chk` is a compiler
 builtin, which lean-c-frontend's elaboration turns into a call of
 `__memcpy_chk`, an environment function with a glibc contract
@@ -454,16 +458,19 @@ literals*). The bootstrap is last.
 | `-fno-omit-frame-pointer` | CPython 3.15 | refused until the backend keeps a frame pointer (`codegen-settings`) | the `codegen-settings` unblocker |
 | `-fstack-clash-protection` | the bootstrap (`leanc`'s flags) | accepted under the dated exception (decision 62:b, `docs/DRIVER.md`) | milestone 11 (the hardening options) |
 | `visibility("internal")` | Lua | refused (`driver.visibility`) | RC-12 |
-| `visibility("hidden")` before `extern` on a data declaration (`LUAI_DATA`: `__attribute__((visibility("hidden"))) extern const TValue luaO_nilobject_;`) | Redis's bundled Lua 5.1 (15 units) | refused (`driver.visibility`); why this placement is refused is not analysed here | issue #787 |
+| `visibility("hidden")` (`LUAI_FUNC` and `LUAI_DATA`) | Redis's bundled Lua 5.1 (15 units) | refused (`driver.visibility`); the first site reported is `LUAI_DATA const TValue luaO_nilobject_;` in `lobject.h`, which passes on its own, so the cause lies elsewhere in the unit | issue #787 |
 
 musl under `lean-cc` is built without `-frounding-math`, and PLAN.md
 lists no exclusion for libc-test's floating-environment tests, so the
 test arrangement (part of D3) must say how they run. A test that only
 reads the rounding mode at its default (`fegetround()` returning
 `FE_TONEAREST`) is an ordinary test. A test that reads the exception
-flags (`fetestexcept`, C17 7.6.2.5) observes what the profile makes
-unobservable (the sticky status flags), so it is not theorem-covered
-even at the default rounding mode. A test that sets another rounding
+flags (`fetestexcept`, C17 7.6.2.5) is two different cases: compiled
+by `lean-cc` under `FENV_ACCESS` off, it is undefined (7.6.1p2); and a
+foreign test reading flags as compiled code left them observes what
+the hardware premise makes unobservable (the sticky status flags,
+`docs/TRUST.md`), while one reading flags only foreign code raised is
+outside both. A test that sets another rounding
 mode and then calls compiled code runs outside the theorems' premise
 that compiled code is entered with the default control bits
 (`docs/PROFILE.md`, *Floating point*), and a test whose own code needs
@@ -515,12 +522,15 @@ misconfigured or stops:
 | the undeclared-builtins check of `AC_CHECK_DECLS` (Autoconf 2.70 on) | `(void) ac_decl;`, a function designator converted and discarded | fn-ptr (F3a, #752) | `configure` stops: "cannot make CC report undeclared builtins" (curl, CPython), hiding the probes after it |
 
 Expat's row was checked on the current main's `lean-cc`: its configure
-is Autoconf 2.71's, and the decisive check is the C99 test's VLA
-(`profile.vla`). The `__STDC_NO_VLA__` the profile defines does not
-help, since 2.71's test does not consult it. So the milestone 5
-Autoconf project needs the VLA slice, or Expat regenerated with an
-Autoconf whose C99 test honours `__STDC_NO_VLA__`, which would be a
-change to the pinned record. The toy Autoconf project
+is Autoconf 2.71's, and the first refusal in the decisive check, the
+C99 test, is its VLA (`profile.vla`). The `__STDC_NO_VLA__` the profile
+defines does not help, since 2.71's test does not consult it. The same
+test also defines a variadic function using `va_copy` and `va_arg` (of
+a `double` too) and a flexible array member, which the VLA hides. So
+the milestone 5 Autoconf project needs the VLA slice and those
+(RC-13 with its floating part, RC-10), or Expat regenerated with an
+Autoconf whose C99 test avoids the VLA, a change to the pinned record
+whose test would need its own full check. The toy Autoconf project
 (`tests/build-systems/autoconf`) calls `AC_PROG_CC`, whose C99 test
 fails there too without stopping it, and none of the other three (its
 checks are hand-written link probes), which is why its configure
@@ -580,7 +590,11 @@ and CPython need #371 for coverage, not for a build. A unit with a
 `_Thread_local` object passes only the concurrent entry, even for a
 one-thread run, so a configuration that keeps one needs milestone 10
 for its build, and #371 too if it also keeps a `pthread_*` reference;
-the bootstrap's TLS (*Testing* item 4) is one such case. Signal handlers stay outside the model after
+the bootstrap's TLS (*Testing* item 4) is one such case. Its links
+must also be checked (*Testing* item 6), and a checked link of
+concurrent-entry units is the concurrent image guarantee that PLAN.md
+gives its own follow-up after milestone 10: the bootstrap waits for
+that follow-up too. Signal handlers stay outside the model after
 milestone 10 too (`docs/design/CONCURRENCY.md`, *Not modelled*; C17
 7.14.1.1), as do `setjmp` and `longjmp` (PLAN.md, *Language scope*):
 Redis and CPython install handlers, and their records say so.
@@ -605,8 +619,11 @@ PRs, and the issues `unblockers.toml` names.
 
 ### 5.1 Tracker unblockers
 
-Every unblocker the survey met, with the units it stops (the first
-refusing stage only; musl past `hidden`):
+Every unblocker the survey met in source diagnostics, with the units
+it stops (the first refusing stage only; musl past `hidden`). The
+option refusals of 4.1 also classify (`-fno-strict-overflow` under
+`unsupported`, `-Werror=NAME` under `frontend`); this table lists them
+in 4.1 instead:
 
 | Unblocker | Milestone | So far | Needed by | Notes |
 |---|---|---|---|---|
@@ -652,7 +669,9 @@ refusing stage only; musl past `hidden`):
 * **Milestone 9**: atomics, first under the sequential semantics
   (SQLite needs only relaxed `__atomic_load_n` and `__atomic_store_n`),
   then the rest for Redis, CPython and `lean.h`; inline assembly for
-  musl; TLS, VLAs and complex for musl, CPython and Expat's configure.
+  musl; TLS, VLAs and complex for musl, CPython and Expat's configure
+  (whose C99 test also needs varargs definitions and flexible array
+  members, 4.3).
   TLS needs milestone 10 as well: a `_Thread_local` object is admitted
   only by the concurrent entry, even in a one-thread run
   (`docs/design/CONCURRENCY.md`, 6.1).
@@ -687,29 +706,25 @@ Each is **pending**; the plan is written on the recommendation shown.
 * **D3. The musl profile** (pending). How a C library is built by
   `lean-cc`: `-ffreestanding` and `-nostdinc`, its definitions of
   reserved and library names and their hidden visibility, `weak` and
-  `alias`, the checking builtins (3.6), the library's own checked link,
-  and the test programs' checked link against it. Recommended: a design
+  `alias`, the checking builtins (3.6), the library's form (an archive,
+  or a shared object whose own link is then checked), and the test
+  programs' checked link against it. Recommended: a design
   document of its own (`docs/design/`), starting from an inventory of
   musl 1.2.5's exports, before any PR that builds or checks musl under
   the profile; RC-5's survey row of the gcc-configured sources does not
   wait for it.
 * **D4. Union members** (pending; decision 72's `slice.union-addr` and
-  `slice.union-unseq`; their exact scope is `docs/C-SEMANTICS.md`, *The
-  decision-72 refusals*). The first refuses a union member's address
-  taken by `&` or an array's decay along the syntactic paths it
-  recognises, unless dereferenced there; a member reached through a
-  converted pointer (`(int *)(void *)&g`, the initial member's address,
-  C17 6.7.2.1p16) or a pointer from foreign code escapes it, and those
-  are #455's. The second is syntactic and conservative: a full
-  expression with a write, other than at its root, through a union
-  member, together with another union member access, or with a member
-  access and a dereference (`((g.i = 2) != 0) + *q`, `q` possibly from
-  foreign code); a write at the root is admitted, and it refuses some
-  defined expressions (a comma between the accesses, C17 6.5.17p2, or
-  two distinct unions). The semantics questions differ (C17 6.5p2,
-  6.5.2.3p3 and 6.2.5p20 against 6.5.3.2p1 and 6.7.2.1p6).
-  Recommended: route them separately, member addresses to #435 first
-  (159 of SQLite's 170 diagnostics) and the access guard to #455.
+  `slice.union-unseq`, whose exact scope is `docs/C-SEMANTICS.md`, *The
+  decision-72 refusals*). Both are syntactic and conservative. The
+  first concerns a union member's address and the paths along which
+  the intake recognises one (a member reached through a converted
+  pointer, an integer converted back, or a pointer from foreign code is
+  #455's); the second concerns unsequenced writes and accesses through
+  union members and dereferences, and refuses some defined expressions.
+  The semantics questions differ (C17 6.5p2, 6.5.2.3p3 and 6.2.5p20
+  against 6.5.3.2p1 and 6.7.2.1p6). Recommended: route them separately,
+  member addresses to #435 first (159 of SQLite's 170 diagnostics) and
+  the access guard to #455.
 
 None blocks RC-1 to RC-6, or RC-16.
 
@@ -733,7 +748,8 @@ place (`docs/design/SLICES.md`), so widening `Slice`, `Bounds` or
 `Names`, or changing the semantics, changes the theorems' acceptance
 predicate, even with the ABI relation untouched. That is RC-7 to
 RC-11 and RC-13 to RC-15, each part of a split PR included, and RC-12
-if its change reaches `VerifiedCCSpec`. RC-1 and RC-2 change no
+if its change reaches `VerifiedCCSpec` (and a trusted-driver review in
+any case, below). RC-1 and RC-2 change no
 `VerifiedCCSpec` definition, but they are not outside the trusted base:
 PLAN.md lists the driver and the frontend's elaboration in it, and
 these guards stand in for the elaboration where it erases an invalid
@@ -742,14 +758,15 @@ notice a guard that admits too much. Their obligation is that every
 unit they newly admit elaborates to an AST with the source's behaviour,
 shown by the probes and tests each names, and their review is a
 trusted-base review routed under PLAN.md (both also edit
-`docs/C-SEMANTICS.md`'s restriction text). RC-12 is the same if it
-changes a trusted visibility assumption. RC-3 to RC-6 (the tracker and
+`docs/C-SEMANTICS.md`'s restriction text). RC-12 is a trusted-driver
+review too, whatever it changes: it widens what the driver admits and
+what visibility it emits, and the PR names any specification edit. RC-3 to RC-6 (the tracker and
 the tests) and RC-16 (a report) are none of these.
 
 | PR | What | Depends on | Review |
 |---|---|---|---|
-| RC-1 | Driver: `BoolInit`'s integer-object scanner against the pinned frontend (`92db4912`, #68's fix). Probe what the frontend now keeps, folds and refuses; then stop refusing only the identifiers the probe shows safe (casts to typedef names of other types, enumeration constants, `offsetof` designators, folded builtins, and objects whose retained conversion the intake refuses), and keep refusing `_Bool`, the `typeof` spellings and every typedef name of `_Bool`, aliases included; the `_Bool` object's and the aggregate scanners are unchanged. The tests take each case through the driver and the intake, and through a checked link where it compiles: the positive typedef, enumerator and `offsetof` cases; in an ordinary integer object's initialiser, a direct and a nested conversion to `_Bool` (`int x = (_Bool)(a + 100);`, `int x = 1 + (B)(a + 100);` with `typedef _Bool B;`, and `int x = 1 + (C)(a + 100);` with `typedef B C;`, for `int a[2]`, C17 6.5.6p8), each still refused with `driver.bool-init`; and, as a control on the unchanged scanner, the typed-only reference to an undefined hidden object (`_Bool b = s;`, `docs/TRUST.md`), still refused. Whether this clears the eight projects' sites is that PR's result | none | less than a day |
-| RC-2 | Driver: the same for `FoldedRem` (#66) and `Overflow` (#71), one PR each if they differ in size. Tests: a defined folded `%` and an unevaluated one (`sizeof (a % b)`, C17 6.5.3.4p2) get through the driver; `INT_MIN % -1`, whose quotient is unrepresentable (6.5.5p6), still fails; a real constant overflow in a system header (6.6p4) stays refused once the second elaboration pass is gone | none | a day each |
+| RC-1 | Driver: `BoolInit`'s integer-object scanner against the pinned frontend (`92db4912`, #68's fix). Probe what the frontend now keeps, folds and refuses; then stop refusing only the identifiers the probe shows safe (casts to typedef names of other types, enumeration constants, `offsetof` designators, folded builtins, and objects whose retained conversion the intake refuses), and keep refusing `_Bool`, the `typeof` spellings and every typedef name of `_Bool`, aliases included; the `_Bool` object's and the aggregate scanners are unchanged. The tests take each case through the driver and the intake, and through a checked link where it compiles: the positive typedef, enumerator, `offsetof` and folded-builtin (`__builtin_popcount(7)`) cases; a retained address converted to an integer (`unsigned long x = (unsigned long)&a;`), reaching the intake's `slice.init`; in an ordinary integer object's initialiser, a direct and a nested conversion to `_Bool` (`int x = (_Bool)(a + 100);`, `int x = 1 + (B)(a + 100);` with `typedef _Bool B;`, and `int x = 1 + (C)(a + 100);` with `typedef B C;`, for `int a[2]`, C17 6.5.6p8), each still refused with `driver.bool-init`; and, as a control on the unchanged scanner, the typed-only reference to an undefined hidden object (`_Bool b = s;`, `docs/TRUST.md`), still refused. Whether this clears the eight projects' sites is that PR's result | none | less than a day |
+| RC-2 | Driver: the same for `FoldedRem` (#66) and `Overflow` (#71), one PR each if they differ in size. Tests: a defined folded `%` and an unevaluated one (`sizeof (a % b)`, C17 6.5.3.4p2) get through the driver; `INT_MIN % -1`, whose quotient is unrepresentable (6.5.5p6), still fails; a real constant overflow in a system header (6.6p4) stays refused once the second elaboration pass is gone; the existing strict-mode system-header `sizeof(void)` fixture (`tests/run.sh`, expecting `driver.overflow-check`) is updated to its intended new verdict | none | a day each |
 | RC-3 | Tracker: a `tests/MANIFEST` record for Tcl 8.6.16 (its headers for the row; its interpreter for Redis's suite, 3.5), the collector's support for a row reading a second record (fetched and verified before use), and SQLite's testfixture units as a row on it | none | a day |
 | RC-4 | Tracker: Redis 7.2.17 and curl 8.24.0 records and rows, each configured by a generation step with the host gcc | none | a day |
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
@@ -766,156 +783,174 @@ the tests) and RC-16 (a report) are none of these.
 | RC-16 | Compile time: profile where `sqlite3.c`'s 6.5 minutes go (preprocessing and elaboration, the driver's checks, the intake, and the proof-free compile path once reached), with `lean-cc --time-report=FILE` (which reports preprocessing, elaboration, the driver's checks and the intake as one `frontend+slice` bucket) and a sampling profiler for the breakdown inside it, under `systemd-run --user --scope -p MemoryMax=32G -p MemorySwapMax=0`, on the patched scratch copy until the unit compiles; a report, no optimisation | none | less than a day |
 
 What each PR's tests must include, where the one-line description is
-not enough:
+not enough. One rule covers every intake widening (RC-7 to RC-11,
+RC-13 to RC-15): `docs/C-SEMANTICS.md` lists, as *Less defined than
+C17* rows and *Known imprecisions*, cases the model gets wrong that a
+current refusal keeps out (each row says what keeps it out). A PR that
+lifts or narrows a refusal finds every row that names it, and for each
+either corrects the model or keeps a targeted refusal, with a test of
+the defined case it admits and of the case it still refuses (decision
+72). The rows this survey's PRs meet are named below as examples; the
+PR's own search is the authority.
 
-* **The tracker rows (RC-3 to RC-5).** The collector verifies a row's
-  own `record` and nothing else, so RC-3's row needs the second-record
-  support its table entry names. Its tests: a collection of the SQLite
-  rows alone from a clean cache, and one with the SQLite record intact
-  and a Tcl input modified, which must be rejected before generation or
-  compilation. A row compiles each source with
+* **The tracker rows (RC-3 to RC-5).** A row compiles each source with
   the tracker's own level and standard plus the row's common `defs`
   and `incs` (`scripts/tracker/programs.toml`), and its generation step
   runs with `CC` the host gcc. So a row measures the language blockers
   of the project's sources under its gcc configuration, not its own
   command lines: the option refusals (`-g`, `-Werror=…`) and the
-  retries of section 2 are not in it, and stay in 4.1 and in RC-6's
-  and the build-system checks. A project whose units need different
-  flags is several rows (Redis: `src`, `hiredis`, the bundled Lua and
-  the small dependencies; curl: libcurl and the tool), each row's
-  `defs` taken from the logged build. Generation steps: SQLite's
-  testfixture's runs SQLite's `configure` and generates the headers its
-  units include through `sqliteInt.h` (`parse.h`, `opcodes.h` and the
-  others the testfixture build makes), beside the Tcl headers; curl's runs
-  `configure` and then removes `HAVE_ATOMIC` and `HAVE_STDATOMIC_H`
-  (the patch of 3.4, named in the row) until RC-6 shows what a
-  `lean-cc` configure writes; musl's runs `configure` and writes the
-  generated headers, its row passing musl's include directories and
-  flags without `-nostdinc` and `-ffreestanding` (as 3.6 says, not
-  musl's own build, until D3). The scratch patches (SQLite's atomics,
-  musl's `hidden`) are not rows: those numbers stay this snapshot's.
+  retries of section 2 are not in it. A project whose units need
+  different flags is several rows (Redis: `src`, `hiredis`, the bundled
+  Lua and the small dependencies; curl: libcurl and the tool). Each PR
+  also adds its records to the hosted tracker's fetch step
+  (`.github/workflows/tracker.yml`), without which a fresh runner fails
+  verification before collecting any row. RC-3: the collector verifies
+  a row's own `record` and nothing else, so RC-3 adds the second-record
+  support; the testfixture row's generation step runs SQLite's
+  `configure` and makes the headers its units include through
+  `sqliteInt.h` (`parse.h`, `opcodes.h` and the others), which needs a
+  `tclsh` (the host's, recorded, or one built from the Tcl record),
+  besides the Tcl headers the units include. Its tests: the SQLite rows
+  collected alone after fetching both records into a clean cache, and,
+  with the SQLite record intact, a Tcl input modified after the fetch,
+  which must be rejected before generation or compilation. curl's
+  generation step runs `configure` and then removes `HAVE_ATOMIC` and
+  `HAVE_STDATOMIC_H` (the patch of 3.4, named in the row) until RC-6
+  shows what a `lean-cc` configure writes; musl's runs `configure` and
+  writes the generated headers, its row passing musl's include
+  directories and flags without `-nostdinc` and `-ffreestanding` (3.6).
+  The scratch patches (SQLite's atomics, musl's `hidden`) are not rows.
 * **RC-6.** `AC_C_CONST` and `AC_CHECK_FUNCS` record `no` and let
   configure finish, while `AC_CHECK_DECLS` stops it, so one exit status
   cannot carry three verdicts. The toy project's existing positive
-  harness (the gcc control, `lean-cc`'s configure and the header
-  comparison) stays as it is; each new probe is a separate configure
-  with assertions of its own expected outcome: for `AC_C_CONST` and
-  `AC_CHECK_FUNCS` the cached result, the header's definition (which
-  then differs from gcc's) and the rejected `lean-cc` invocation with
-  its diagnostic id; for `AC_CHECK_DECLS` the stop, its message, the
-  rejected invocation and the absence of a generated header. For
-  `AC_CHECK_FUNCS`, the present function's result differs from gcc's
-  today (gcc `yes`, `lean-cc` `no`); the absent function's is `no` for
-  both, failing at different stages (gcc's link, `lean-cc`'s intake),
-  and after RC-7 `lean-cc`'s `no` comes from the link as gcc's does. The
-  nightly curl and CPython checks assert their known stop
-  (`AC_CHECK_DECLS`, "cannot make CC report undeclared builtins") until
-  F3a lands; they then require a finished configure and check its
-  header, once #718 and RC-7 have landed too (the probes of 4.3).
+  harness stays as it is, and each new probe is a separate configure
+  asserting its own outcome. `AC_C_CONST`: the cached `no`, the
+  header's definition of `const` (differing from gcc's) and the
+  rejected invocation with its diagnostic id. `AC_CHECK_FUNCS`, for a
+  present function: gcc `yes`, `lean-cc` `no` today, with the rejected
+  invocation; for an absent one: `no` from both (the `HAVE_` macro
+  absent on both sides), failing at different stages (gcc's link,
+  `lean-cc`'s intake). `AC_CHECK_DECLS`: the stop, its message, the
+  rejected invocation and no generated header. After RC-7 the absent
+  function's `no` comes from `lean-cc`'s link too; the present
+  function's `yes` needs, besides RC-7, a checked link of a call
+  through `char f ();`, whose declaration gives the link no arity
+  (decision 50's C3, or RC-7 completing it), and the test then asserts
+  that link. The nightly curl and CPython checks assert their known
+  stop ("cannot make CC report undeclared builtins") until F3a lands,
+  and then a finished configure once #718 and RC-7 have landed too.
 * **RC-7.** Admitting the call is more than the intake: the typed
   layer (`Typed.funTypeOk`) requires a prototype and the lowering proof
   uses it, and the image check's prototypes (`ImageCheck.protosOf`)
   omit unprototyped declarations. `char f ();` is compatible with a
   prototyped `char f (int)` definition (C17 6.7.6.3p15), so what the
-  image check records for the call is its symbol and the emitted call
-  shape (no arguments), not a prototype of the foreign definition; if
-  decision 50's C3, which removes the link's prototype comparison,
-  lands first, RC-7 follows it. Autoconf's probe is
-  link-only: calling a foreign definition through `char f ()` with a
-  different return type, or with parameters, is undefined (C17 6.2.7p2,
-  6.5.2.2p6 and p9), so it stays a link test, and the running interop
-  test uses a compatible `char f (void)` definition.
+  link learns from the declaration is the symbol and the emitted call
+  shape, not the foreign definition's prototype. How that interacts
+  with the link's arity gates and the separate comparison of supplied
+  metadata with prototypes (decision 50's C3, `docs/TRUST.md`) is that
+  PR's design, keeping the checked-prototype completion PLAN.md
+  requires for the Lean runtime. Autoconf's probe is link-only: calling
+  a foreign definition through `char f ()` with a different return
+  type, or with parameters, is undefined (C17 6.2.7p2, 6.5.2.2p6 and
+  p9), so it stays a link test, and the running interop test uses a
+  compatible `char f (void)` definition.
 * **RC-8.** `Bounds.checkNode` checks the callee's type at each call,
   so a seven-parameter definition is useless with its callers still
-  refused; and a `lean-cc` caller of a GCC definition with seven fixed
-  parameters still fails the link's arity gate (`LinkError.arity`)
+  refused, and a `lean-cc` caller of a GCC definition with seven fixed
+  INTEGER parameters fails the link's arity gate (`LinkError.arity`)
   until C3, with the open boundary's arity premise (#552) beside it.
-  The gate counts INTEGER-class arguments (six registers), and SSE-class
-  ones have their own eight registers, so RC-8 states which classes it
-  admits and the bound in each bank. Tests: 6, 7, 22 and 23 INTEGER
-  parameters (the last still refused, and the existing six/seven
-  regression of the INTEGER gate kept), in both interop directions with
-  GCC, for each admitted class.
+  The gate counts INTEGER-class arguments (six registers); SSE-class
+  ones have eight registers of their own. RC-8 states the classes it
+  admits; its tests sit at each admitted bank's limit (and a mixed one
+  if SSE is admitted), up to 22 and with 23 still refused at the
+  intake, in both interop directions with GCC. The existing seven
+  INTEGER fixture, which expects `LinkError.arity`, keeps its inputs
+  and takes the new verdict where the gate goes.
 * **RC-9.** Only non-volatile fields of the types C17 6.7.2.1p5
   requires (`_Bool`, `signed int`, `unsigned int`, plain `int`), as
-  far as `BitField.lean` models them. Volatile fields (no read and
-  write rules yet, C17 6.7.3p7), enumerated fields (no value rule) and
-  the other implementation-defined field types (6.7.2.1p5) stay
-  refused, and the aggregate and ABI paths of admitted fields are
-  covered. Lifting the broad gates must keep a known decision-72 case
-  out: an unsequenced pair of an aggregate member and an overlapping
-  bit-field of a union (`f(u.s, u.a = 1)`), which the model's
-  whole-member footprint can make undefined where C17 6.5p2 does not
-  (`docs/C-SEMANTICS.md`): a targeted refusal, or the corrected
-  footprint rule, comes with RC-9.
+  far as `BitField.lean` models them, with fixtures that tell `_Bool`,
+  signed and unsigned fields apart and cover an unnamed zero-width
+  field (6.7.2.1p12), and a volatile field still refused. Enumerated
+  and the other implementation-defined field types stay refused. Rows
+  it meets: unsequenced accesses to overlapping union members with a
+  bit-field among them, whose footprint the model can make undefined
+  where C17 6.5p2 does not (`f(u.s, u.a = 1)`, and two same-layout
+  fields `(u.a = 1) + u.b`).
 * **RC-10.** A store through a cast to a `const` member is undefined
   (C17 6.7.3p6), and the memory model can treat the member as writable
   today, which is why it is refused: the `const` member PR needs that
   semantics first. Flexible array members (6.7.2.1p18) have their own
-  type gate, and #709's PR A is not enough to lift it: a pointer to the
-  member array (`int (*p)[] = &s.a;`) that is then dereferenced and
-  decays is defined even for an empty tail, and the model can get stuck
-  there because the pointer has lost the member designation
-  (`docs/C-SEMANTICS.md`). The PR either fixes that or keeps a narrower
-  refusal of the indirect case, with tests of the defined direct decay
-  (`s.a`) and of the still-refused indirect one. The nonempty static GNU initialiser of a flexible member
-  is #537's (`flexible-init`), a separate item.
+  type gate, and #709's PR A is not enough to lift it: a decay of the
+  member array reached indirectly (through a stored `int (*)[]`, or a
+  conditional's arms) is defined even for an empty tail, and the model
+  can get stuck there (`docs/C-SEMANTICS.md`). The tests: the direct
+  decay (`s.a`) admitted and defined, and the indirect forms either
+  defined (if the PR fixes the model) or refused by a targeted check
+  (if it does not). The nonempty static GNU initialiser of a flexible
+  member is #537's (`flexible-init`), a separate item.
 * **RC-11.** GCC chooses an enumeration's compatible type (C17
   6.7.2.2p4): a packed one can be `unsigned char`, and an unpacked
   `int`-width one is `unsigned int` with no negative enumerator and
-  `int` with one, so `((enum E)0 - 1) > 0` depends on it (6.3.1.1p2,
-  6.3.1.8). The PR uses the frontend's recorded compatible type in
-  every case; width only limits which enumerations it admits (unpacked
-  `int`-width ones first, the rest refused). The passing part adds GCC
-  interop in both directions with a signed and an unsigned compatible
-  type and a value that tells them apart (6.5.2.2p7).
+  `int` with one. The PR uses the frontend's recorded compatible type
+  in every case; width only limits which enumerations it admits. The
+  first part runs `((enum E)0 - 1) > 0` for a type with a negative
+  enumerator and one without (6.3.1.1p2, 6.3.1.8); the passing part
+  adds GCC interop in both directions with both kinds and a value that
+  tells them apart (6.5.2.2p7).
 * **RC-13.** zlib's `gzprintf` passes its list to `gzvprintf`, and
   SQLite's `sqlite3_vmprintf` takes a `va_list` parameter: these are
   `abi-domain` until the `va_list` parameter part, which also decides
   whether a `va_list` function is an entry foreign code may call. The
-  first part must keep out a gap the semantics relies on the current
-  refusals for: after `va_end(ap)` the model poisons the list, while the
-  pinned ABI leaves its representation (`gp_offset` and the rest)
-  intact, so a representation read of an ended list is undefined in the
-  model where C17 (7.16.1.3p2, 6.2.6.1p4 and p5) may not make it so
-  (`docs/C-SEMANTICS.md`); RC-13 resolves it first or keeps such
-  representation reads refused, with a test. The floating part includes
-  the caller's upper bound on the vector registers used (`%al`, 0 to 8)
-  and a test that consumes distinct `double` arguments from both the
-  register-save area and the overflow area (7.16.1.1), before `va_arg`
-  of a `double` is claimed end to end.
+  first part's tests: a GCC interop fixture whose integer and pointer
+  arguments cross from the registers to the stack, with distinct
+  values, and a `va_copy` advanced independently (C17 7.16.1.1 to
+  7.16.1.3). A row it meets: an ended list (`va_end`), whose bytes the
+  model poisons where GCC leaves them intact; the documented gap is a
+  later typed use of a copy of those bytes, not a character read, which
+  the model allows (`docs/C-SEMANTICS.md`; 7.16.1.3p2, 6.2.6.1p4 and
+  p5). The floating part includes the caller's upper bound on the
+  vector registers used (`%al`, 0 to 8) and a test that consumes
+  distinct `double` arguments from both the register-save area and the
+  overflow area.
 * **RC-14.** Each PR states the access kinds it admits and keeps the
-  others refused: the zeroing of an omitted volatile member, which can
-  become a plain store today, and volatile bit-fields among them. The
-  tests check the observed accesses' width and order (C17 5.1.2.3p6,
-  6.7.3p7).
+  others refused, and checks the observed accesses' width and order
+  (C17 5.1.2.3p6, 6.7.3p7). Rows it meets: the zeroing of an omitted
+  volatile member, which can become a plain store today; volatile
+  bit-fields; and a non-volatile member of a union that overlaps a
+  volatile one, whose access the model can refuse because it sees the
+  volatile bytes (6.7.2.1p16).
 * **RC-15.** The pin's `c_atomic` advertises `_Atomic` and the Clang
   atomic builtins wholesale; turning it on for two relaxed builtins
   would send another project's configure into code the compiler still
-  refuses. The PR defines what the partial slice advertises (and keeps
-  `__STDC_NO_ATOMICS__` while `_Atomic` is refused, C17 6.10.8.3), and
-  tests a supported and a refused probe through both preprocessing
-  paths (the frontend's, and the host `gcc -E` that `lean-cc -E` runs),
-  including the GNU builtin queries: `lean-cc -E` answers yes to
-  `__has_builtin(__atomic_fetch_add)` today, beside
-  `__STDC_NO_ATOMICS__` defined to 1, while the compile path refuses the
-  builtin. The probes cover a supported relaxed form and an unsupported
-  operation or memory order.
+  refuses. The PR states the widths and alignment it covers (the
+  naturally aligned 1, 2, 4 and 8 bytes, `docs/PROFILE.md`) and what
+  the partial slice advertises, keeping `__STDC_NO_ATOMICS__` while
+  `_Atomic` is refused (C17 6.10.8.3). Both preprocessing paths (the
+  frontend's, and the host `gcc -E` that `lean-cc -E` runs) are
+  tested: an unsupported builtin name answers no to `__has_builtin`
+  (today `lean-cc -E` answers yes to `__atomic_fetch_add`), a supported
+  name with an unsupported memory order is refused at compile time, a
+  16-byte operation is refused, and the relaxed load and store compile.
 
 After these, `sqlite3.c`, `shell.c` and `speedtest1.c` are expected to
-stop at what this list leaves: d72-unions (D4), provenance (#361),
-jumps (#72), the identity pointer casts and other void-ptr conversions,
-`slice.call-order` (#786), the abi-domain cases the PRs
-above leave, `shell.c`'s gnu-ext (104), and `__int128` unless built
-with `-DSQLITE_DISABLE_INTRINSIC`. Then come the backend and, once
+stop at what this list leaves: the aggregate members outside the
+slice that no PR here addresses (packed, over-aligned and incomplete
+members among the 3,907), d72-unions (D4), provenance (#361), the
+alignment conversions (#361), jumps (#72), the identity pointer casts
+and other void-ptr conversions, `slice.call-order` (#786), the
+abi-domain cases the PRs above leave, `shell.c`'s gnu-ext (104), and
+`__int128` unless built with `-DSQLITE_DISABLE_INTRINSIC`. Then come the
+backend, the links and the image checks, the shell's tests,
+`speedtest1`'s run with its named query script, and the testfixture's
+Tcl suite, with its exclusions recorded. The protocol compile-time
+measurement is independent of these: it can be taken as soon as
 unpatched `sqlite3.c` compiles to an object under the benchmark's
-defines (3.2), the protocol compile-time measurement, which waits for nothing else. Then the links and the image
-checks, the shell's tests, `speedtest1`'s run with its named query
-script, and the testfixture's Tcl suite, with its exclusions recorded.
+defines (3.2), and nothing in milestone 12 waits for it.
 
 **The first independent PR is RC-1**: it depends on nothing in flight,
-it touches only the driver, and it may remove the `driver.bool-init`
-refusal from the eight projects above that have one.
+its code change is local to the driver (with the restriction text of
+`docs/C-SEMANTICS.md` and end-to-end fixtures), and it may remove the
+`driver.bool-init` refusal from the eight projects above that have one.
 
 ## 7. What this plan does not decide
 
@@ -926,7 +961,8 @@ refusal from the eight projects above that have one.
   closer by the counts (its gaps are fewer kinds, and with the patched
   header it needs no atomics), and Redis's test suite is easier to run
   (Tcl only); either needs #371 for its threads to be covered by the
-concurrent entry, and neither for its build. A native `lean-cc`
+concurrent entry, and neither for its build unless its configuration
+keeps a `_Thread_local` object beside a `pthread_*` reference (4.4). A native `lean-cc`
   configure of curl may choose differently, so the choice waits for
   RC-6's result and RC-4's rows.
 * The musl profile (D3) and union members (D4).
