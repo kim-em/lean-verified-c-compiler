@@ -79,6 +79,8 @@ import TrackerTheorems.Rgb.MainInv
 import TrackerTheorems.Rgb.Loop1
 import TrackerTheorems.Rgb.Loop2
 import TrackerTheorems.Rgb.Main
+import TrackerTheorems.Rgb.Theorem
+import TrackerTheorems.Rgb.Machine
 import TrackerTheorems.Rgb.Print
 import TrackerTheorems.Rgb.PrintBody
 import TrackerTheorems.Rgb.PrintFacts
