@@ -799,7 +799,7 @@ def ptrMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .frag (.blk 1 0) i else .int 0 }
       else if b = 1 then some (blk0 16 4 (.object true) .unit none false) else none,
-    next := 2, clock := 2, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `p += (p = q, 1)` with `q` and `p` both `&a[0]`: the write of `p` is
 settled by the comma only, so it is unsequenced with the read of `p`

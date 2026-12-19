@@ -713,7 +713,7 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact hs.leave _
   | retOut _ hr hx =>
     simp only [StateObjs, recordEv_scopes] at hs ⊢
-    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx)
+    exact (ScopeObjs.back hs (funBack_toAbiRet hr)).leave _ |>.back (funBack_exposeClosure hx) |>.back (FunBack.refl _)
   | extRet _ hops hv _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact ScopeObjs.back hs ((funBack_envOps hops).trans (funBack_ofAbiRet hv))

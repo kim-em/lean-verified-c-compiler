@@ -335,7 +335,7 @@ has issued identifier 5 (`ambNext` is past it), as for a foreign `int
 def twoObj : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 8 8 (.object true) .unit none false)
       else if b = 1 then some (blk0 24 16 (.object true) .unit none false) else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false,
     ambNext := 6 }
 
 /-- **The decay of a row through an unresolved ambiguous pointer steps,

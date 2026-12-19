@@ -792,7 +792,7 @@ holding `v`, and `add` at block 2. -/
 def xB (v : BitVec 8) : Block :=
   { blk0 8 4 (.object true) .unit none false with contents := fun i => if i = 0 then .int v else .int 0 }
 def mXA (xb : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1,
+  { blocks := fun b => if b = 0 then some xb else if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mXA_small {xb : Block} (h : xb.size ≤ 16 ∧ xb.align ∣ 16 ∧ xb.addr = none) : Small (mXA xb) := by
