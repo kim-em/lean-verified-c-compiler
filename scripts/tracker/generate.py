@@ -899,7 +899,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                      f'<td>{esc(KIND_LABEL.get(p.get("kind"), p.get("kind")))}</td>',
                      status_cell(st),
                      f'<td class="tags">{tags}</td>',
-                     theorem_cell(thms.get(name), results, repo),
+                     theorem_cell(theorem_of(thms, p), results, repo),
                      f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                      f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
             if host:
@@ -985,9 +985,10 @@ def lean_scan(text):
     line, and `/- -/`, nested, doc comments among them) and the contents of
     its string and character literals (`"..."`, raw `r#"..."#`, `'c'`)
     blanked out, newlines kept, so that a declaration in a comment or a
-    literal is not taken for one; and the (start, end) offsets of each
-    outermost block comment."""
-    out, i, n, depth, start, spans = list(text), 0, len(text), 0, 0, []
+    literal is not taken for one; the (start, end) offsets of each
+    outermost block comment; and those of each string literal, from its
+    opening to its closing delimiter."""
+    out, i, n, depth, start, spans, lits = list(text), 0, len(text), 0, 0, [], []
     ident = re.compile(r"[\w.'!?\u0080-\uffff]")
 
     def blank(a, b):
@@ -1026,12 +1027,14 @@ def lean_scan(text):
             e = text.find(close, i + 2 + len(hashes))
             e = n if e < 0 else e + len(close)
             blank(i + 1, e)
+            lits.append((i, e))
             i = e
         elif c == '"':
             k = i + 1
             while k < n and text[k] != '"':
                 k += 2 if text[k] == "\\" else 1
             blank(i + 1, k)
+            lits.append((i, k + 1))
             i = k + 1
         elif c == "'" and (i == 0 or not ident.match(text[i - 1])):
             m = re.match(r"'(\\.[^']*|[^'\\\n])'", text[i:])
@@ -1042,7 +1045,7 @@ def lean_scan(text):
                 i += 1
         else:
             i += 1
-    return "".join(out), spans
+    return "".join(out), spans, lits
 
 
 def lean_code(text):
@@ -1062,7 +1065,7 @@ def statement_span(text, name, where, ns=None):
     modifier), and, given `ns`, in the namespace `ns` (by the `namespace`,
     `section` and `end` lines before it)."""
     lines = text.split("\n")
-    code_text, spans = lean_scan(text)
+    code_text, spans, lits = lean_scan(text)
     code = code_text.split("\n")
     spaces, stack = [], []
     for l in code:
@@ -1091,10 +1094,17 @@ def statement_span(text, name, where, ns=None):
             lo = text.count("\n", 0, a)
     hi = i
     k = i + 1
+
+    def in_lit(j):
+        """Line `j` starts inside a string literal (after its opening)."""
+        return any(a < line_start[j] < b for a, b in lits)
+
     # The end, on the scanned code (comments and literals blanked): a
-    # comment at column 0 does not end the body.
-    while k < len(code) and (not code[k].strip() or code[k][0].isspace()):
-        if code[k].strip():
+    # comment at column 0 does not end the body, nor a line inside a
+    # literal (its closing delimiter at column 0 included), which counts as
+    # the body's.
+    while k < len(code) and (not code[k].strip() or code[k][0].isspace() or in_lit(k)):
+        if code[k].strip() or (in_lit(k) and lines[k].strip()):
             hi = k
         k += 1
     return lo + 1, hi + 1, i + 1
@@ -1129,10 +1139,12 @@ def statement_body(text, defline, last):
 
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
-    "fact", "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
-    lines read from the Lean files of the checkout at `root`, whose commit
-    is `rev` if the file and the table at `path` are that commit's, and
-`fact` the C statement's source (statement_body), which the page shows. Each statement's `def NAME` is in
+    "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
+    Theorems), the lines read from the Lean files of the checkout at
+    `root`, whose commit is `rev` if the file and the table at `path` are
+    that commit's, `fact` the C statement's source (statement_body), which
+    the page shows, and `bench` the program's workloads in programs.toml
+    (theorem_of matches a result by them). Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
     declaration theorem-proofs.py checks."""
     try:
@@ -1141,6 +1153,9 @@ def load_theorems(path=THEOREMS, root=REPO):
         raise DataError(str(e)) from e
     with open(path, encoding="utf-8") as f:
         table = f.read()
+    with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
+        programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
+                          if isinstance(q, dict)}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
@@ -1151,9 +1166,19 @@ def load_theorems(path=THEOREMS, root=REPO):
         spans = [(n, *statement_span(text, n, f"{file}", ns)) for n in names]
         stmts = [(n, lo, hi) for n, lo, hi, _ in spans]
         rev = table_rev if table_rev and checkout_rev(root, file, text) == table_rev else None
+        bench = programs_bench.get(prog)
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
-                     "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2])}
+                     "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
+                     "bench": bench}
     return out
+
+
+def theorem_of(thms, p):
+    """The theorem of the result program `p`: its name's row, if `p` was
+    built from that program's workloads (programs.toml's `bench`), not
+    another program given the same name (`collect.py --programs`)."""
+    t = thms.get(p.get("name"))
+    return t if t is not None and t.get("bench") and p.get("bench") == t["bench"] else None
 
 
 def theorem_cell(t, results, repo, page=False):
@@ -1426,7 +1451,7 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
         f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms))
     for p in results.get("programs", []):
         with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
-            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, thms.get(p["name"])))
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p)))
     # GitHub Pages: serve the files as they are (no Jekyll).
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 

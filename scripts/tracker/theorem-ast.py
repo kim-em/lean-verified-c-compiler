@@ -300,13 +300,21 @@ def document_ok(text):
     return None
 
 
+def wrapper(text):
+    """The module with every part a regeneration may change blanked (the
+    document, its digest, the source digest, the command and the header
+    list): what makes it a generated module of its row."""
+    text = skeleton(text)
+    text = re.sub(r"^Source: .*$", "Source: SRC", text, count=1, flags=re.M)
+    text = re.sub(r"^    lean-cc .*$", "    COMMAND", text, count=1, flags=re.M)
+    text = re.sub(r"^System headers: \d+$", "System headers: N", text, count=1, flags=re.M)
+    return re.sub(r"^    [0-9a-f]{64}  .*\n", "", text, flags=re.M)
+
+
 def command_of(row):
     """The compile command, shell-quoted (shlex.join): the argument
     vector elaborate runs, with lean-cc's name."""
     return shlex.join(["lean-cc", LEVEL, STD, *row["defs"], "-c", row["src"]])
-
-
-GENERATED = re.compile(r"^# (\S+): the program \(generated; do not edit\)$", re.M)
 
 
 def main(argv):
@@ -315,6 +323,10 @@ def main(argv):
     ap.add_argument("--check", action="store_true")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args(argv)
+    # An explicit path is the caller's, not the checkout's (the compile runs
+    # in the repository's root); a bare name is looked up on PATH.
+    if os.sep in a.lean_cc:
+        a.lean_cc = os.path.abspath(a.lean_cc)
     try:
         rows = load_rows()
     except InputError as e:
@@ -390,16 +402,29 @@ def main(argv):
                 status = 1
         else:
             if os.path.exists(path):
-                with open(path, encoding="utf-8") as f:
-                    m = GENERATED.search(f.read())
-                if not m or m.group(1) != r["program"]:
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        cur = f.read()
+                except (OSError, UnicodeDecodeError):
+                    cur = None
+                # Overwritten only if it is this row's generated module, but
+                # for the parts a regeneration changes.
+                if cur is None or wrapper(cur) != wrapper(text):
                     print(f"theorem-ast: {r['ast']} exists and is not {r['program']}'s generated module;"
                           f" not overwritten", file=sys.stderr)
                     status = 2
                     continue
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
+            # Written to a sibling, then renamed over the module: a failed
+            # write leaves the old module whole.
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".theorem-ast-", suffix=".lean")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+            except BaseException:
+                os.unlink(tmp)
+                raise
             print(f"wrote {r['ast']}")
     return status
 

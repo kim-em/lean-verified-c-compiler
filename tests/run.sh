@@ -5001,6 +5001,10 @@ i = mod.index("  ast_document% ") + len("  ast_document% ") + 1
 other = mod[:i] + ("a" if mod[i] != "a" else "b") + mod[i + 1:]
 ok = ok and ta.document_ok(mod) is None and ta.document_ok(other) is not None \
     and ta.document_ok(mod.replace("  ast_document% ", "  ast_document% \"\" ++ ", 1)) is not None
+# Regeneration overwrites only the row's generated module: one whose
+# document changed is that, a hand-written one quoting its title is not.
+hand = "/-\n# fib: the program (generated; do not edit)\n-/\ndef program := 1\n"
+ok = ok and ta.wrapper(other) == ta.wrapper(mod) and ta.wrapper(hand) != ta.wrapper(mod)
 sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"

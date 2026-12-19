@@ -110,8 +110,10 @@ theorem runPrefix_of {fa : Nat} {ops : List EnvOp} {p : List Event} (h : WritesP
   exact ⟨_, ⟨fa, ops, evs, fun _ => none, [], hw, rfl⟩, ⟨t ++ [.retOut (some (.mk 32 0)) fun _ => none, .exit 0 []],
     by rw [← ht]; simp⟩⟩
 
-/-- **After the top-level call returned 0**, the environment can only
-end the process with status 0, or break its contract. -/
+/-- **After the top-level call returned 0**: the waiting state is final
+(the trace may end there, at the return, with no `exit`: the environment
+stopped), and any further step ends the process with `exit 0`, or breaks
+the environment's contract. -/
 theorem reach_returned {fa : Nat} {ops : List EnvOp} {evs : List Event} {sn : Nat → Option (BitVec 8)} {m : Mem}
     (hw : Writes output.toList evs) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done
@@ -182,8 +184,10 @@ theorem fnBlock_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm
 
 /-- **From a startup memory**, every execution calls `main` in, which
 makes the calls of `putchar` for `output` and returns 0, and the process
-ends with status 0 (module documentation), or the environment ends it
-as `Outcome` allows. -/
+ends with `exit 0` (module documentation), unless the environment stops
+it first as `Outcome` allows: before the call in, at the return (the
+behaviour then ends there, with no `exit`: the end of a modeled
+behaviour, not of the process), in a breach, or idling in a call. -/
 theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow 4 c.p ∧ PtrBelow 4 c.q) (hpl : ∃ pl, Consistent { m with constraints := cs } pl) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done

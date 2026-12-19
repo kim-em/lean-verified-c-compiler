@@ -704,11 +704,14 @@ or its correctness theorems import depends on it
   open and of byte or no orientation, as at startup, its buffer is the
   library's own, no foreign code runs inside the library's startup,
   `putchar` or `exit` (a constructor or `atexit` handler, a signal
-  handler, a stream with user callbacks: so `exit` ends the process with
-  `main`'s value as its argument), all the state of the library that `putchar`
+  handler, a stream with user callbacks: so `exit`, if it is called, is
+  called with `main`'s value; whether it then ends the process, or blocks
+  in its flush, the theorems do not say), all the state of the library that `putchar`
   touches (the stream's control object, buffer and error indicator) is
   outside the memory the operations model, and no signal ends the process during a call, at
-  startup or in `exit`'s flush (premises of the contracts); the program is called
+  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  contract asks each call to return, while the open semantics also lets
+  the environment idle in one for ever, a behaviour the fact allows); the program is called
   in as a function the startup can call with no arguments, which for each
   program its proof shows is `main` (fib's `callIn_main`);
 * **its proofs**: the full description first, `Common.Outcome` of the
