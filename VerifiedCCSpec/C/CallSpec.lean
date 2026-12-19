@@ -78,13 +78,16 @@ section 4). The direct memory views have no private block (no
 descriptor and none of its bytes), but they and the trace can still
 carry facts about private storage, which a specification may use: a
 shared byte that is a fragment of a pointer to a private object with a
-revealed address has a value, so it shows that object's address; each
-`retOut`'s snapshot, the matching return's included, relates to the
-target's whole data memory (#699); and an access to a private
-`volatile` object is an event with its value. Facts that need the raw
-memory (the contents of a private `static` the function reads or
-keeps, which no view or event shows) are `CImplementsFrom`'s invariant
-`Inv`, over the raw memory.
+revealed address has a value, one byte of the pointer's numeric
+representation (`Mem.intByte`); each `retOut`'s snapshot, the matching
+return's included, is in the trace, and while the source constrains it
+only at the bytes of live shared objects (`Mem.SnapOK`: at a private
+address a source return admits any byte or none), the boundary relation
+equates it with the target's whole data memory (#699); and an access to
+a private `volatile` object is an event with its value. Facts that need
+the raw memory (the contents of an unobserved private `static` the
+function reads or keeps, one that no view, snapshot or event shows) are
+`CImplementsFrom`'s invariant `Inv`, over the raw memory.
 
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
@@ -463,7 +466,7 @@ all, almost no function would be provable: in an arbitrary memory its
 return (`Step.retOut`) may have no `ExposeClosure`, and is then the
 units' own resource fallback (`Step.retOutShareUB`), which `safe` does
 not excuse. `CImplementsFrom`
-is for invariants of the user's (the contents of a private `static`
+is for invariants of the user's (the contents of an unobserved private `static`
 the function reads, which the precondition cannot read from memory: its
 view has no private bytes, module documentation). -/
 def CImplements (L : Linked) (E : EnvSpec) (sym : Sym) (spec : CallSpec) : Prop :=

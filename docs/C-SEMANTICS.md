@@ -11256,11 +11256,15 @@ are about the open semantics `openLTS` in an environment `E`.
   arguments of the `callIn`. Neither memory view has a private block
   (its descriptor or its bytes), but the views and the trace can still
   carry facts about private storage, which a specification may use: a
-  shared pointer fragment's value shows its private pointee's revealed
-  address; each `retOut`'s snapshot, the matching return's included,
-  covers the target's whole data memory until #699; and an access to a
-  private `volatile` object is an event with its value. Facts that need
-  the raw memory (a private `static`'s contents) are
+  shared pointer fragment to a private pointee with a revealed address
+  has a value, one byte of the pointer's numeric representation; each
+  `retOut`'s snapshot, the matching return's included, is in the trace,
+  constrained by the source only at the bytes of live shared objects
+  (`Mem.SnapOK`: at a private address a source return admits any byte
+  or none) and equated by the boundary relation with the target's whole
+  data memory (until #699); and an access to a private `volatile`
+  object is an event with its value. Facts that need the raw memory (an
+  unobserved private `static`'s contents) are
   `CImplementsFrom`'s invariant, over the raw memory. The
   specification's predicates are over the source projection: carrying
   one to an image needs a proved correspondence for what it observes
