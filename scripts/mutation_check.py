@@ -3418,10 +3418,20 @@ MUTATIONS += [
                  "  if true then")],
          test=(INTAKE_TESTS, "bounds_unused_decl_accepted")),
     dict(id="bounds1-used-decl",
-         what="Bounds.check: a used declaration that is never called is not bounded to six parameters",
+         what="Bounds.check: a used declaration that is never called is not bounded to 22 parameters",
          file=BOUNDS,
          hunks=[("      if (VerifiedCC.C.usedSyms p).contains f.symbol then\n", "      if false then\n")],
          test=(INTAKE_TESTS, "bounds_used_decl_rejected")),
+    dict(id="bounds-params-up",
+         what="Bounds.maxParams: 23 parameters are in the slice, one more than a call passes",
+         file=BOUNDS,
+         hunks=[("def maxParams : Nat := Slice.maxCallArgs", "def maxParams : Nat := Slice.maxCallArgs + 1")],
+         test=(INTAKE_TESTS, "bounds_used_decl_rejected")),
+    dict(id="bounds-params-down",
+         what="Bounds.maxParams: 22 parameters, the most a call passes, are refused",
+         file=BOUNDS,
+         hunks=[("def maxParams : Nat := Slice.maxCallArgs", "def maxParams : Nat := Slice.maxCallArgs - 1")],
+         test=(INTAKE_TESTS, "bounds_used_decl22_accepted")),
 ]
 
 # Lane T (totality): a function without a body and with no linkage (an
@@ -7153,7 +7163,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 710, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 720, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "

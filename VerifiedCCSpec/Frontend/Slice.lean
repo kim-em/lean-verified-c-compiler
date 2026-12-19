@@ -1539,13 +1539,14 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
 /-- The most arguments a call passes: six in the integer argument
 registers and up to sixteen more on the stack, in the caller's 128-byte
 outgoing argument area (psABI §3.2.3; `Open.argWindow`, `Frame.outArea`).
-Only a call of a variadic function, which can pass more than its type's
-parameters (or only them, C17 6.5.2.2p7), passes more than six: it is
-bounded by this here (`checkVaArgs`, `Typed.callArity`), as a total
-count, though with the floats flag a floating fixed parameter would go
-in a vector register. `Bounds` bounds the parameters of the unit's
-definitions, of the declarations it uses and of its calls' function
-types by six (`Bounds.maxParams`). -/
+A call of a variadic function, which can pass more than its type's
+parameters (or only them, C17 6.5.2.2p7), is bounded by this here
+(`checkVaArgs`, `Typed.callArity`), as a total count, though with the
+floats flag a floating fixed parameter would go in a vector register.
+`Bounds` bounds the parameters of the unit's definitions, of the
+declarations it uses and of its calls' function types by the same count
+(`Bounds.maxParams`), so a fixed-arity call passes at most this many
+too. -/
 def maxCallArgs : Nat := 22
 
 /-- The trailing arguments of a call through a variadic function type

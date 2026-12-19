@@ -5,10 +5,9 @@
  * function taking both colours' channels and the weight (software
  * tracker, docs/TRACKER.md).
  *
- * The bounds demo: its only construct outside lean-cc's intake is a
- * function of seven parameters, where the slice passes at most six, all
- * in registers (bounds.params), so it needs no other unblocker. It prints
- * with putchar.
+ * The bounds demo until the slice passed stack parameters (#755): a
+ * function of seven parameters, the seventh on the stack. It prints with
+ * putchar.
  */
 #include <stdio.h>
 
