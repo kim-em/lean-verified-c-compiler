@@ -83,6 +83,29 @@ def load_module(name, path):
     return mod
 
 
+# The keys a programs.toml row without bench may have, for its program to
+# be one unit compiled from one source of this repository with no other
+# argument: anything else (defines, include directories, a driver, a
+# generation step, libraries) would change the unit or the program.
+REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness"}
+
+
+def repo_source(name, p):
+    """The source of a programs.toml row that is one source of this
+    repository (record "repo", one entry of srcs, under root), compiled
+    with no defines, include directories or other units; InputError if
+    the row is not of that form."""
+    srcs = p.get("srcs")
+    if (p.get("record") != "repo" or not isinstance(p.get("root"), str) or not isinstance(srcs, list)
+            or len(srcs) != 1 or not isinstance(srcs[0], str) or set(p) - REPO_KEYS):
+        raise InputError(f"{name}: not a program of programs.toml built from one bench workload"
+                         " or from one source of this repository")
+    src = os.path.normpath(os.path.join(p["root"], srcs[0]))
+    if os.path.isabs(src) or src.startswith(".."):
+        raise InputError(f"{name}: its source {src!r} is not in this repository")
+    return src
+
+
 def load_rows():
     """The rows of theorems.toml, each with its program's source and
     defines from its bench/run.py workload."""
@@ -98,9 +121,13 @@ def load_rows():
     out = []
     for r in rows:
         p = progs.get(r["program"])
+        if p is not None and "bench" not in p:
+            out.append(dict(r, src=repo_source(r["program"], p), defs=[]))
+            continue
         bench = p.get("bench") if p is not None else None
         if not (isinstance(bench, list) and len(bench) == 1 and isinstance(bench[0], str) and bench[0] in ws):
-            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload")
+            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload"
+                             " or from one source of this repository")
         w = ws[p["bench"][0]]
         srcs = w["srcs"]
         if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):

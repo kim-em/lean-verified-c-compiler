@@ -38,3 +38,10 @@ ast = "TrackerTheorems/Hanoi/Program.lean"
 file = "TrackerTheorems/Hanoi/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "rgb"
+namespace = "TrackerTheorems.Rgb"
+ast = "TrackerTheorems/Rgb/Program.lean"
+file = "TrackerTheorems/Rgb/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
