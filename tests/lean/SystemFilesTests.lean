@@ -53,12 +53,43 @@ theorem main_bytes_veto :
       (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "aa")]) = [] := by
   decide +kernel
 
--- A search from after the system entry (`#include_next` from `sys`)
--- gives no role it can tell: user, so the file is not system.
+-- A recorded hit the search list from its start cannot give (a
+-- deliberately inconsistent record: `#include` from start 3, past every
+-- search entry, with a hit in `sys`) has a role the classification cannot
+-- place: user, so the file is not system although another search found it
+-- through the system entry.
 theorem conflicting_user_role :
     SystemFiles.systemFiles manifest
       (record #[find "h.h" false none "sys/h.h", find "h.h" false none "sys/h.h" (start := 3)]) =
       [] := by decide +kernel
+
+-- The first identity observation of a path counts: here the primary
+-- file's, so the header is vetoed (a last-wins lookup would make it
+-- system).
+theorem first_identity_counts :
+    SystemFiles.systemFiles manifest
+      (record #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "src/m.c",
+                .identity "sys/h.h" "sys/h.h"]) = [] := by decide +kernel
+
+-- The first available digest of a path counts: a read without one, then
+-- the primary file's bytes, then other bytes. With no identity for the
+-- header, the primary file's bytes veto it (a last-wins lookup would not).
+theorem first_digest_counts :
+    SystemFiles.systemFiles manifest
+      (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" none,
+                .read "sys/m.h" (some "aa"), .read "sys/m.h" (some "bb")]) = [] := by
+  decide +kernel
+
+-- The controls: the header with only the second observation of each is
+-- system.
+example :
+    SystemFiles.systemFiles manifest
+      (record #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h"]) =
+      ["sys/h.h"] := by decide +kernel
+example :
+    SystemFiles.systemFiles manifest
+      (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "bb")]) =
+      ["sys/m.h"] := by decide +kernel
 
 -- `dirOf`, by the kernel (FrozenTests compares it with the frontend's).
 theorem dirOf_cases :

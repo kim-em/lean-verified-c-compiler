@@ -41,8 +41,10 @@ open LeanCFrontend
 SHA-256 is the digest a record names (`Manifest.digest`). -/
 def manifestText (m : Pinned.Manifest) : String := m.toJson.render
 
-/-- The interim classification (`SystemFiles.systemFiles`), sorted: the
-form the AST record keeps (`AstRecord`). -/
+/-- The interim classification (`SystemFiles.systemFiles`), sorted: a view
+for tests (tests/lean/FrozenTests.lean). A frozen unit's AST record keeps
+the manifest and the pinned record, not this list, and its replay
+computes the classification again (`pruned`). -/
 def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : Array String :=
   (VerifiedCC.Frontend.SystemFiles.systemFiles m r).toArray.qsort (· < ·)
 

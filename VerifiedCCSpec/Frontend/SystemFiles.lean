@@ -15,10 +15,13 @@ its `Pinned.Record`), and its intake is the slice intake
 `intake` here). The driver's frozen path (`Driver.FrozenIntake`) runs the
 same definition, with the checks it adds around it.
 
-The definitions are over lists and the frontend's records, with
-structural recursion only, so that the kernel reduces them on a frozen
-unit's literal (`decide +kernel`: tests/lean/FrozenKernelTests.lean),
-for a consumer that states a property of a frozen unit's intake.
+The classifier (`systemFiles` and its helpers) is over lists and the
+frontend's records, with structural recursion only, so that the kernel
+reduces it on a frozen unit's literal, for a consumer that states a
+property of a frozen unit's intake. `intake` wraps `Slice.intake`, whose
+pruning uses well-founded recursion (`Slice.reachable`). The kernel
+still reduces it on a small unit, as `decide +kernel` shows
+(tests/lean/FrozenKernelTests.lean).
 
 `Slice.prune` takes a classification of locations' files. A frozen unit's
 is the **interim classification** (docs/design/IMAGE-CHECK.md, section 5), a function
@@ -164,16 +167,18 @@ def roles (m : Pinned.Manifest) (r : Pinned.Record) : List (String × List Role)
   (dedup (r.main :: fs.map (·.1))).map fun p =>
     (p, (if p == r.main then [Role.user] else []) ++ (fs.filter (·.1 == p)).map (·.2))
 
-/-- The first canonical identity the record `r` shows for each lookup
-path (`Event.identity`), as an association list. A path with none is its
-own identity (`systemFiles`'s `idOf`). -/
+/-- The canonical identities the record `r` shows (`Event.identity`), as an
+association list of every observation in record order, so that
+`List.lookup` gives a path's first. A path with none is its own identity
+(`systemFiles`'s `idOf`). -/
 def identities (r : Pinned.Record) : List (String × String) :=
   r.events.toList.filterMap fun
     | .identity p c => some (p, c)
     | _ => none
 
-/-- The SHA-256 of each path the record `r` shows read (an association
-list: the first read with a digest counts). -/
+/-- The SHA-256 digests of the reads the record `r` shows, as an
+association list of every read with a digest in record order, so that
+`List.lookup` gives a path's first available digest. -/
 def reads (r : Pinned.Record) : List (String × String) :=
   r.events.toList.filterMap fun
     | .read p (some h) => some (p, h)
@@ -245,8 +250,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- distinct files, and the header's is system). A vetoed path is removed from `allowed` and
   -- the fixed point recomputed, so that a file it alone made system (a
   -- quoted child) is not left system; each pass removes a path or stops.
-  let vetoes (allowed : List String) : Option (List String) :=
-    let s := systemOf allowed
+  -- The state is the allowed paths with their system files
+  -- (`systemOf`), so that the last pass's result is the answer.
+  let vetoes (st : List String × List String) : Option (List String × List String) :=
+    let (allowed, s) := st
     let userIds := mainId :: (paths.filter (!s.contains ·)).map idOf
     match paths.filter fun p =>
         s.contains p && (userIds.contains (idOf p) ||
@@ -255,8 +262,10 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
            | some a, some b => a == b
            | _, _ => false)) with
     | [] => none
-    | vetoed => some (allowed.filter (!vetoed.contains ·))
-  let sys := systemOf (iterate vetoes n paths)
+    | vetoed =>
+      let allowed' := allowed.filter (!vetoed.contains ·)
+      some (allowed', systemOf allowed')
+  let sys := (iterate vetoes n (paths, systemOf paths)).2
   paths.filter sys.contains
 
 /-- Whether a location's file name `f` is a system file of the frozen
@@ -266,9 +275,11 @@ def isSystem (m : Pinned.Manifest) (r : Pinned.Record) (f : String) : Bool :=
   (systemFiles m r).contains f
 
 /-- The slice intake of the frozen program `p` with the intake inputs `m`
-and `r`: `Slice.intake` with the system files `isSystem m r`. -/
+and `r`: `Slice.intake` with the system files `isSystem m r`, the list
+computed once. -/
 def intake (m : Pinned.Manifest) (r : Pinned.Record) (p : Ast.Program) :
     Ast.Program × Array Slice.Rejection :=
-  Slice.intake (isSystem m r) p
+  let sys := systemFiles m r
+  Slice.intake (fun f => sys.contains f) p
 
 end VerifiedCC.Frontend.SystemFiles

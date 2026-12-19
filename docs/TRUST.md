@@ -308,30 +308,48 @@ mentions `VerifiedCC.Frontend.SystemFiles` (`Frontend/SystemFiles.lean`,
 files whose unused definitions `Slice.prune` may remove, a function of
 the pinned manifest and record alone (the interim classification,
 docs/LVCC-COMPILE.md, *The classification*, and the module's docstring,
-which state its rules). Two things rely on it: a consumer that states a
-property of a frozen unit's intake (lean-ffi-proofs' `LeanCImplements`),
-and the driver's frozen path, which runs this definition as it is
-(`Driver.FrozenIntake.pruned`, and `systemFiles`, its sorted list for the
-AST record), so the two prune by the same files. Its inputs are
-lean-c-frontend's pinned records, so `LeanCFrontend.Pinned.Manifest`,
-`Root`, `Record`, `Event` and `InternalCpp.FileQuery` are frontend types
-the specification now depends on, and it uses the frontend's
-`InternalCpp.joinPath`. The module imports `LeanCFrontend.Pinned`, the only
-module that defines the record types, whose import closure is the whole
-frontend. The definitions reached are those types, the types of their
-fields and `joinPath`, not the elaborator. A later repin can narrow the
-import to a light module of the record types, once lean-c-frontend has
-one (lean-c-frontend#355). Its own `dirOf` is the frontend's
-`InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean`
-compares the two on a list of paths. It is written over lists with
-structural recursion only, so the kernel reduces it on an `include_c`
-literal: `tests/lean/FrozenKernelTests.lean` checks the classification,
-and the intake itself, by `decide +kernel` on a small frozen unit. The
-classification decides only which definitions are prunable. `Slice.prune`
-removes only those with internal (or no) linkage and no symbol attribute
-that no kept definition refers to. So a file wrongly taken as system
-loses unused internal definitions, and the unit compiled, the one the
-theorems are about, is the pruned one.
+which state its rules).
+
+Two things rely on it. A consumer can state a property of a frozen
+unit's intake (lean-ffi-proofs' `LeanCImplements`). And the driver's
+frozen path runs this definition as it is (`Driver.FrozenIntake.pruned`),
+so the two prune by the same files. A frozen unit's AST record stores
+the manifest and the pinned record (`intakeInputs.kind` is
+`pinned-record`), not the list, and its replay computes the
+classification again. `FrozenIntake.systemFiles` is only the sorted view
+of the computed list, which tests/lean/FrozenTests.lean checks.
+
+Its inputs are lean-c-frontend's pinned records, so
+`LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
+`InternalCpp.FileQuery` are frontend types the specification now depends
+on, and it uses the frontend's `InternalCpp.joinPath`. The module imports
+`LeanCFrontend.Pinned`, the only module that defines the record types,
+whose import closure includes the elaborator and its dependencies. The
+definitions reached are those types, the types of their fields and
+`joinPath`, not the elaborator. A later repin can narrow the import to a
+light module of the record types, once lean-c-frontend has one
+(lean-c-frontend#355). Its own `dirOf` is the frontend's
+`InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean` compares
+the two on a list of paths.
+
+The classifier (`systemFiles` and its helpers) is written over lists,
+with structural recursion only, so that the kernel reduces it.
+`intake` wraps `Slice.intake`, whose pruning uses well-founded recursion
+(`Slice.reachable`). The kernel still reduces it on a small unit, which
+`decide +kernel` shows: `tests/lean/FrozenKernelTests.lean` checks the
+classification, the pruned unit and the slice's rejections on an
+`include_c` literal.
+
+The classification decides only which definitions are prunable.
+`Slice.prune` removes those with internal (or no) linkage and no symbol
+attribute that its reference scan finds no kept definition referring to.
+So a file wrongly taken as system loses unused internal definitions, and
+the unit compiled, the one the theorems are about, is the pruned one. The
+scan can miss a reference that only a typed static initializer keeps
+(#503). The driver's intake then refuses the pruned unit, because it runs
+the frontend's checker on it again (`FrozenIntake.checkPruned`).
+`SystemFiles.intake` is the slice intake alone, without that check, so a
+consumer that needs the pruned unit to be well typed checks it.
 
 **Trusted tooling outside the specification.** The linked-image check
 (`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,
