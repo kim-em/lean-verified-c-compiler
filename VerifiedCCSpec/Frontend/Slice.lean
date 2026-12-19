@@ -81,8 +81,9 @@ docs/design/SLICES.md).
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
   an array element or a member at any depth, not a bit-field, on no path
   through an array of arrays, also inside a structure member, so no row
-  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator whose value has side effects or
-  reads an object, which the frontend holds in a `__range.N` temporary:
+  of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator of more than one
+  element whose value has side effects or reads an object, which the
+  frontend holds in a `__range.N` temporary:
   see `checkLocal` and `checkReplicated`;
   nor one whose designators put it out of layout order when a value has
   a side effect or reads an object, nor one with an integer-to-pointer
@@ -1582,27 +1583,30 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 /-! ### GNU range designators without a temporary
 
 A GNU range designator (`[lo ... hi] = x`) whose value has no side
-effects and reads no object gets no `__range.N` temporary (the frontend
-holds any other value in one, `checkLocal`, since lean-c-frontend's
-decision 56, lean-c-frontend#318): the frontend gives
-each element of the range a store of the same elaborated `x`, at the same
-position, so `x` is evaluated once per element. GCC's documentation
-promises only that its side effects happen once; GCC can recompute a
-side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
-`[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
-performs an initialiser's steps in the frontend's order (`Step.initStore`:
-the first pending step), each value evaluated at its store, so
-`{[0 ... 1] = i, [2] = ++i}` is treated as the expanded list `{i, i,
-++i}`, whose three values C17 6.7.9p23 leaves indeterminately sequenced:
-an order it permits for that list puts the increment between the two
-reads of `i`, giving the elements values the one evaluation of the
-written `i` cannot give them (found while writing PR #174). C17 itself
-gives no order for the extension's two evaluations of one written value. The slice
-accepts a replicated value only when its evaluations cannot differ: when
-it reads no object and has no side effect (`Expr.readsNothing`, which
-also excludes a conversion between a pointer and an integer, since #440
-PR 3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may
-give its own provenance). -/
+effects and reads no object gets no `__range.N` temporary, and neither
+does a range of one element (`lo = hi`); the frontend holds the value
+of any other range in one (`checkLocal`), since lean-c-frontend's
+decision 56 (lean-c-frontend#318) for a value that reads an object. For
+a range without a temporary the frontend gives each element of the range
+a store of the same elaborated `x`, at the same position, so `x` is
+evaluated once per element. GCC's documentation promises only that its
+side effects happen once; GCC can recompute a side-effect-free value at
+each store (GCC 11.5 at `-O0 -fPIE`, for `[0 ... 2] = &x`), or compute
+it once (`[0 ... 2] = i + 1`). The semantics performs an initialiser's
+steps in the frontend's order (`Step.initStore`: the first pending step),
+each value evaluated at its store, so a replicated value that reads an
+object (`{[0 ... 1] = i, [2] = ++i}` before decision 56, or a direct AST
+client's) is treated as the expanded list `{i, i, ++i}`, whose three
+values C17 6.7.9p23 leaves indeterminately sequenced: an order it
+permits for that list puts the increment between the two reads of `i`,
+giving the elements values the one evaluation of the written `i` cannot
+give them (found while writing PR #174). C17 itself gives no order for
+the extension's two evaluations of one written value. The slice accepts
+a replicated value only when its evaluations cannot differ: when it
+reads no object and has no side effect (`Expr.readsNothing`, which also
+excludes a conversion between a pointer and an integer, since #440 PR
+3b: each evaluation of `(int *)((unsigned long)a + sizeof a)` may give
+its own provenance). -/
 
 
 /-- A value of an initialiser that reads nothing (`Expr.readsNothing`).
@@ -1627,8 +1631,9 @@ text (unlike the line and column, which `#line` can repeat): distinct
 values that only share a position the frontend made up (offset 0) are
 refused too, as a precaution. The later stores of a range whose value is
 held in a `__range.N` temporary (one with side effects or that reads an
-object), which read the temporary, are reported here as well as by
-`checkLocal`, so such a range is refused twice: telling a temporary from a user's `__range`, renamed
+object), which read the temporary, are reported here as well, when two
+of them survive the overrides, besides `checkLocal`'s report for the
+temporary (once per initialiser, however many ranges): telling a temporary from a user's `__range`, renamed
 `__range.N` too, needs the function's objects. The positions are sorted by offset, so
 that equal ones are adjacent. -/
 def replicatedAt? (steps : List InitStep) : Option SrcPos :=
@@ -1839,7 +1844,8 @@ The self-reference case still refuses `int a[3] = {[0] = 1, [2] = (a[1] =
 9, 2)};` and `int a[2] = {[1] = a[0]};`, whose implicit zeros the
 frontend places at a time of its choosing (6.7.9p19 leaves it open),
 conservatively: the pinned frontend's place for those (right after the
-explicit step before them in layout) gives GCC's result in both, but the
+explicit step before them in layout, or first when none is, as for
+`a[0]` in `{[1] = a[0]}`) gives GCC's result in both, but the
 intake does not rely on it. An out-of-order list whose values read
 nothing is accepted: its values are fixed for the whole initialiser; so is
 `int a[4] = {f()};`, whose zero steps no value can reach. A value at a
@@ -1865,13 +1871,6 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
           "an initialiser that names the object it initialises may read or modify it, and the initialisation has a zero or string step, whose place among the stores may differ from GCC's"
       else ok
     | none => ok
-
-/-- The object a statement initialises and its steps (`init`, possibly
-labelled). -/
-def initOf? : Stmt → Option (String × Array InitStep)
-  | .init x steps => some (x, steps)
-  | .case _ _ s | .default s | .label _ s => initOf? s
-  | _ => none
 
 /-- The position of a statement's first expression, if it has one at its
 top: the best position for a rejection of the statement, or of the

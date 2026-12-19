@@ -1100,9 +1100,10 @@ def litSlots (x : String) (ty : QualType) (steps : List InitStep) : List RExpr :
 expression `e` is evaluated: held for every store whose value expression
 is `e` (equal as terms; the frontend's `BEq` on expressions is opaque to
 the logic, so it is not used). The frontend gives each element of a GNU
-range designator whose value has no side effects a store of the same
-expression, at the same source position (`[0 ... 1] = i`), which GCC
-evaluates once; two expressions written separately differ in their
+range designator whose value has no side effects and reads no object a
+store of the same expression, at the same source position (`[0 ... 1] =
+7`; a value that reads an object or has side effects it holds in a
+`__range.N` temporary, since its decision 56), which GCC evaluates once; two expressions written separately differ in their
 positions (`Expr.loc`), so only a range's share a value. -/
 noncomputable def litHold (v : Val) (e : Ast.Expr) : List InitStep → List RExpr → List RExpr
   | .store _ e' :: sts, h :: hs =>

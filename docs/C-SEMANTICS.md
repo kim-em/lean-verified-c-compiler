@@ -5244,12 +5244,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   in initialiser-list order (lean-c-frontend 63fa194,
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
   imprecisions*). A GNU range designator whose value has no side
-  effects is a store per element, each with the same value expression
-  (`frontend_lit_range_shared`). GCC evaluates the value once, so the
-  value evaluated for one of them is held for all (`litHold`;
-  `lit_range_once`): a sibling initialiser with a side effect cannot
-  fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
-  `p[0] == p[1]`). Two expressions written separately differ in their
+  effects and reads no object is a store per element, each with the
+  same value expression (`frontend_lit_range_shared`: `(int[3]){[0 ...
+  1] = 7, [2] = ++i}`). GCC evaluates the value once, so the value
+  evaluated for one of them is held for all (`litHold`;
+  `lit_range_once`). A range of more than one element whose value reads
+  an object (`[0 ... 1] = i`, since lean-c-frontend's decision 56) or
+  has side effects the frontend holds in a `__range.N` temporary, and
+  such a literal has no start step (`Red.litStart` and
+  `Red.litStartAgg` require `¬ RangeTemp`; below). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
   text tells apart two expansions of one macro), so only a range's
   stores share a value. The shared expression is compared as a term
@@ -13666,8 +13669,9 @@ refusal.
   lean-c-frontend#318; in `int a[2] = {1, a[0]};`, `a[0]` is read after
   the store of 1). GCC 11 at `-O0` can use another order. The intake
   refuses, conservatively, a list with a value that may read or modify
-  an object, where the stores are out of layout order or such a value
-  names the object beside a zero or string step
+  an object, where the stores (`.store` steps; zero and string steps
+  carry no position) are out of layout order or such a value names the
+  object beside a zero or string step
   (`Slice.checkInitOrder`, `slice.init-order`).
   <a id="c17-148"></a>*Less defined than C17 (6.7.9p23): not yet kept out*
   ([#688](https://github.com/kim-em/lean-verified-c-compiler/issues/688)).
@@ -13892,15 +13896,18 @@ refusal.
   another order would expose undefined behaviour. This holds for a value
   that names the object too: the frontend evaluates each value at its
   own step, in place (its decision 56, lean-c-frontend#318; before it,
-  lean-c-frontend 63fa194's `hoistSelfReads` evaluated such a value into
-  a temporary before every store of the object, and the intake refused
-  it unless it was an address that could not be undefined). So in `int
+  lean-c-frontend 63fa194's `hoistSelfReads` evaluated such a value, in
+  a store after the first elaborated step, into a temporary before every
+  store of the object, and the intake refused it unless it was an
+  address that could not be undefined; a value in the first step, as in
+  `{(a[1] = 9, 1), 2}`, was already in place). So in `int
   a[2] = {1, a[0]};` the value reads `a[0]` after the store of 1, as GCC
   11 at `-O0` does, and in `struct S { int x; int *p; } s = {first(),
   &s.x + 32};` the out-of-bounds addition (6.5.6p8) comes after
   `first()`, as in GCC; both are accepted
-  (tests/intake/accept/init-self-read.c, init-self-address.c;
-  `inplace_address_accepted`). C17 also allows evaluating `a[0]` first
+  (tests/intake/accept/init-self-read.c; `inplace_address_accepted`;
+  tests/intake/accept/init-self-address.c is the control with a valid
+  address, `&s.y`, written out of layout order). C17 also allows evaluating `a[0]` first
   (an unspecified value, the array not being `register`-like), or `&s.x +
   32` before a `first()` that ends the execution (undefined): the
   semantics keeps only list order, the more defined side
@@ -13930,13 +13937,18 @@ refusal.
   `init_order_rejected`, tests/intake/reject/init-order.c,
   init-order-struct.c), and accepts such a list of values that read
   nothing (tests/intake/accept/init-order-const.c), for which the two
-  orders give the same object. `checkInitOrder` refuses exactly the
-  lists it refused before 63fa194; the test now sorts the list-ordered
-  stores into layout order before looking for the descent of source
-  positions it looked for in the layout-ordered steps. Two further
-  refusals stand beside it: a GNU range's value that reads an object
-  (`checkReplicated`, `slice.range`), and a value naming the object with
-  a zero or string step (below). Lifting the refusal means the semantics adopting layout order
+  orders give the same object. The layout-descent test refuses exactly
+  the lists it refused before 63fa194 (it looks only at `.store` steps);
+  it now sorts the list-ordered stores into layout order before looking
+  for the descent of source positions it looked for in the
+  layout-ordered steps. Further refusals stand beside it: a GNU range of
+  more than one element whose value reads an object or has side effects
+  (its `__range.N` temporary, `checkLocal`, and the replicated reads of
+  it when two of its stores survive, `checkReplicated`, both
+  `slice.range`), a value naming the object with a zero or string step
+  (below), and, since #440 PR 3b, an integer-to-pointer conversion in a
+  value beside another value that may read an object or have a side
+  effect (`intToPtrSiblingAt?`). Lifting the refusal means the semantics adopting layout order
   (decision 43; docs/COMPLETENESS.md). Zero steps and string steps carry
   no source position. An explicit `{}` (GNU and C23) and a string take
   their initialiser's place in the list, and an implicit zero, for a
@@ -14277,32 +14289,43 @@ refusal.
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, each with the same value
-  expression. A compound literal evaluates it once and holds the value
-  for each element (`Red.litHold`), as GCC does. A declared object's
-  stores each evaluate it again, in step order: a sibling store laid out
-  between two of them (`struct P a[2] = {[0 ... 1].x = i, [0].y = ++i};`,
-  `a[0].y` between `a[0].x` and `a[1].x`) is evaluated between the two
-  reads, a result GCC's single evaluation excludes, which can lead to
-  undefined behaviour the program does not have under GCC (`1 / (a[0].x
-  == a[1].x)`). The intake refuses such a declaration (`slice.range`,
-  `Slice.checkReplicated`): two stores of one initialiser whose values
-  have the same byte offset in the preprocessed text (the frontend's
-  replication of a range value; distinct expressions differ in it even
-  where `#line` repeats a file, line and column, and two positions the
+* **GNU range designators** (`[lo ... hi] = x`). Since lean-c-frontend's
+  decision 56 (lean-c-frontend#318), a range of more than one element
+  whose value reads an object or has side effects is held in a
+  `__range.N` temporary: the range's first store assigns it and the
+  later ones read it, so the value is evaluated once, as GCC does. The
+  intake refuses such a declaration (`slice.range`, `Slice.checkLocal`
+  for the temporary, and `Slice.checkReplicated` for its reads when two
+  of the range's stores survive the overrides; tests/intake/reject/range.c,
+  range-read.c, range-read-member.c, range-seed.c). Any other range is
+  a store per element, each with the same value expression, which reads
+  no object and has no side effect, so every evaluation gives the same
+  value; a compound literal evaluates it once and holds it for each
+  element (`Red.litHold`). For a direct AST client that replicates a
+  value that reads an object in a declared object's stores (as the
+  frontend did before decision 56), the stores each evaluate it again,
+  in step order: a sibling store laid out between two of them (`struct P
+  a[2] = {[0 ... 1].x = i, [0].y = ++i};`, `a[0].y` between `a[0].x` and
+  `a[1].x`) is evaluated between the two reads, a result GCC's single
+  evaluation excludes, which can lead to undefined behaviour the program
+  does not have under GCC (`1 / (a[0].x == a[1].x)`). The intake
+  refuses that too (`slice.range`, `Slice.checkReplicated`): two stores
+  of one initialiser whose values have the same byte offset in the
+  preprocessed text (distinct expressions differ in it even where
+  `#line` repeats a file, line and column, and two positions the
   frontend made up, offset 0, are conservatively taken as one) are
   refused unless the value is built so that it can read no object and
   have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
-  the byte swap and bit counts, and operators over them, so that every
-  evaluation gives the same value; a syntactic check, so `0 && i` is
-  refused too). A constant range value stays in the slice. Lifting that
-  refusal needs the declared-object follow-up of the initialiser-order
-  change (the value evaluated once and held for the range's stores, as
-  for a compound literal). *Less defined than GNU C (C17 6.7.9p23 makes
-  the initializer expressions' evaluations indeterminately sequenced,
-  and 6.7.9p19 orders the initialisation in list order; the
-  evaluate-once rule of `[lo ... hi]` is GNU's range designators'): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose own example the frontend's grouping of the reads before `++i` no longer separates; range.c, the generated range temporary).
+  the byte swap and bit counts, and operators over them; a syntactic
+  check, so `0 && i` is refused too). *Less defined than GNU C (C17
+  6.7.9p23 makes the initializer expressions' evaluations
+  indeterminately sequenced, and 6.7.9p19 orders the initialisation in
+  list order; the evaluate-once rule of `[lo ... hi]` is GNU's range
+  designators'), for such a replicated value: kept out by* `slice.range`
+  (`Slice.checkReplicated`; the frontend no longer replicates such a
+  value, and its temporary is refused by `Slice.checkLocal`). Lifting
+  the refusal of the temporary means admitting its assignment in the
+  first store and its reads in the later ones (docs/COMPLETENESS.md).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
