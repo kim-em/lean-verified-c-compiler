@@ -86,8 +86,9 @@ def accepted (src : String) : Bool :=
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.i; }" == some ["slice.init"]
 -- Intake only: a local structure never initialised, whose members are
 -- assigned, and an array of them (admitted since the aggregates
--- unblocker's PR A; in the semantics a character read of their padding
--- picks, `c17-13`).
+-- unblocker's PR A; in the semantics, on the `Step.initIndet` path, a
+-- character read of their padding while it still holds `.undef` picks,
+-- `c17-13`).
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s v; v.c = 1; v.i = 2; return v.c; }" ==
   some []
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
