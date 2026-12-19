@@ -8,8 +8,7 @@ import VerifiedCCSpec.Compile.Error
 /-!
 # The target as an explicit parameter
 
-Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The target
-parameter*). PLAN.md (milestone 13) asks for the intermediate languages
+Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, decision D8). PLAN.md (milestone 13) asks for the intermediate languages
 to stay target-neutral above instruction selection, with the target an
 explicit parameter from milestone 3. Everything above `Cfg` (the
 lowering, linearisation, the milestone-7 SSA passes and the milestone-8
@@ -18,8 +17,9 @@ the target only through the frontend's data layout (`LeanCFrontend.Target`,
 sizes and alignments) and the flat layout's stack convention. A
 `Backend` is everything below `Cfg`: its machine language, the premise
 its selection takes of the middle end's output, selection, assignment
-and emission, and its artifact (docs/design/AARCH64.md, PR R1: the
-shared pipeline, `Compile.compileWith`, names nothing of one back end). Milestone 3 has one, `x64`
+and emission, and its artifact (the milestone-13 plan's R1,
+`docs/design/AARCH64.md`, PR #757: the shared pipeline,
+`Compile.compileWith`, names nothing of one back end). Milestone 3 has one, `x64`
 (`Backend/X64.lean`); AArch64 (milestone 13) is a second value of this
 type, with its own correctness theorem against its own target semantics.
 
@@ -39,8 +39,11 @@ structure Backend where
   Obj : Type
   /-- The premise this back end's selection takes of the middle end's
   output beyond `Cfg.Ok`, decided. The pipeline checks it before
-  selection (`Compile.checkLinearised`), an internal error if it fails;
-  the back end's totality proof shows the middle end's output passes it.
+  selection (`Compile.checkLinearised`), an internal error if it fails.
+  Nothing in this record forces it to hold: a back end's totality proof
+  must establish it of the middle end's output on its accepted units (for
+  x86-64, `ShapeExtra`, from `lin_checks_of_lower` and
+  `Proof.Ssa.ssa_shapeExtra`, as `Main.compile_total` uses them).
   For x86-64 it is `X64.Select.ShapeExtra.check`. -/
   ready : Cfg.Unit → Bool
   /-- Instruction selection: total. It depends on the unit's options

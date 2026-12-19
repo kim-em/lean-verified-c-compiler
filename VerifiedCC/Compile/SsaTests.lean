@@ -366,6 +366,13 @@ def mixed : Func :=
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
+/- The pipeline's check after the middle end is the back end's premise
+(`Backend.ready`), with no x86-64 check of its own: `edgeNotDominated`'s
+unit fails x86-64's (`ShapeExtra`), and passes with a back end whose
+premise accepts every unit. -/
+#guard !(Compile.checkLinearised Backend.x64 (unitOf edgeNotDominated)).toBool &&
+  (Compile.checkLinearised { Backend.x64 with ready := fun _ => true } (unitOf edgeNotDominated)).toBool
+
 /-- The join gets one parameter, for `x`, an integer; the load still
 defines and the store still reads `fx` itself (not renamed); selection's
 premise holds. -/
