@@ -12184,11 +12184,53 @@ justified*):
    the loaded image (`Main.ImageStart`, `Main.ImageMem`): no block but
    the static objects' (the symbols' and the string literals',
    `Linked.statics`), and every byte of a foreign object the loaded byte as
-   an integer. So with a foreign `static int x = 7; int *p = &x;`, a
-   `*p` in our units is undefined in the source the theorems compare
-   with (the integer has no provenance, and `x` has no block), and the
-   guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST). Preserving them needs the relocations and the
+   an integer. A unit's load of such a pointer (an object or `void *`
+   pointer) is an integer-to-pointer conversion of its bytes (`Mem.Decode.ptrInts`),
+   which takes provenance only from the candidate blocks live and
+   exposed at the load (`Mem.Cand`, `Mem.IntToPtr`: none gives empty
+   provenance, one gives that block's, two give restriction 3's
+   ambiguity), and a candidate can be a block other than the original
+   object: a neighbour (one past a lower object that ends at the
+   address, which supports no access there, or the start of an upper
+   object that begins there, which can where the access fits that
+   object's size and alignment, `Mem.Resolve`), an earlier announcement of
+   part of the storage, or the block of another name for it, such as an
+   alias. So the
+   guarantee covers a foreign startup pointer's uses only as far as the
+   rebuilt pointer supports them: with a foreign `static int x = 7; int
+   *p = &x;` and no block for `x` at the load, `*p` in a unit is
+   undefined in the source the theorems compare with unless a candidate
+   supports it, and a use that needs the original provenance (`p[-1]`
+   from one past `x`, a relational comparison, a contract's check) can
+   fail where C17 defines it (6.5.6p8 for `p[-1]`, 6.5.8p5 for the
+   comparison, and the function's own clause for a library contract); a test against null stays
+   defined while the rebuilt pointer's block, if it has one, is live
+   (`Mem.PtrEq`). A foreign object that the linked units declare and
+   one of them uses has a live, exposed block from startup
+   (`C.Linked.syms`, `C.usedSyms`, `C.InitBlock.objEnv`), when intake
+   admits the declaration (a complete type), the loaded symbol's extent
+   covers the access and the image passes the loader's checks
+   (`--check-image` refuses some images, such as tests/link-image.sh's
+   GCC PIE whose unit reads the foreign `relro_tab`), so it is among the
+   candidates: with a foreign `int a[2] = {0, 7}; int *p = a + 1;` and
+   units declaring and using `extern int a[2]; extern int *p;`, `*p`
+   reads `a[1]`'s current value in the source, as in the image, where
+   the load of `p` still reads the startup address `a + 1` (the
+   environment can write either before the first load, `Step.callIn`),
+   while at an address shared
+   with a neighbour a use still depends on the ambiguity's resolution
+   and on any contract's check. A typed copy of a loaded pointer stores
+   the rebuilt pointer whole (`Mem.encode`, reloaded by
+   `Mem.Decode.ptrWhole`), and a `__builtin_memcpy` of that copy, an
+   abstract-byte copy, carries it on; a character load-and-store loop
+   writes integer bytes instead, as does any byte copy of the foreign
+   `p`'s own bytes, which a later load rebuilds afresh. Also outside the
+   guarantee are the uses of a foreign thread-local's initial pointer
+   to or just past a foreign private object, at startup and at each
+   `spawn`, that TRUST's premise for them excludes (CONCURRENCY.md
+   6.2); handing a unit a pointer into or just past private thread-local storage is
+   the separate `envBad` rule of the planned concurrency model (TRUST,
+   CONCURRENCY.md 2.3). Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
@@ -12202,23 +12244,39 @@ justified*):
    (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
    is always writable (`.object true`); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
-   area covers, so its allocation is a violation (`allocBad`); (c) the
+   area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
    the announced object has its provenance only through the
-   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
-   object *with a symbol* that no unit declares (a GCC unit's global
-   `int count;`, or one only foreign code names) is in the loaded
-   image's footprint too (`Open.footprint` reserves every object
-   symbol's extent, PR 21's sixth review), so a foreign function
-   returning `&count` cannot announce it either: the allocation is a
-   violation (`EnvSpec.imageArea`), and without it the pointer has empty
-   provenance (PR 21's seventh review; the checked image runs normally,
-   the source is undefined at the dereference). A unit that declares the
-   object (`extern int count;`) makes it one of the environment's
-   objects with a block from startup (`Open.Iface.objs`,
-   `C.InitBlock.objEnv`), which avoids the restriction. With such
-   storage the pointer has empty provenance in the source and the
-   guarantee ends after the return that hands it out. TODO: a read-only
+   integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) storage in the loaded image's footprint
+   (`Open.footprint`: among others the modelled extent of every object
+   symbol the linked model keeps, a foreign `int count;` that no unit
+   declares included, PR 21's sixth review; the half-open extents are
+   `Open.objRanges`, so a symbol of modelled size 0 reserves no byte, and
+   which symbols are kept, with their sizes, comes from the ELF reader,
+   `ImageCheck.modelWith`, `Elf.File.rawSymbols`,
+   `Elf.File.dsoHandleSize`) cannot be announced where the
+   announcement's span meets it: under the theorems' premise that the
+   environment's area covers the footprint (`E.imageArea`, a premise of
+   `Main.RefinesAt`), an allocation there is a bad operation
+   (`EnvBadOps.allocBad`). A foreign function returning a pointer to
+   storage with no block of its own, such as `&count`, or a `get_end()`
+   returning one past a private array, hands out a pointer rebuilt from
+   the candidate blocks at the return (`C.OfAbi.ptr`, by restriction
+   7's rule): the original's provenance can be lost, so `*get_end()`
+   can read a neighbour and `get_end()[-1]` can fail though C17
+   defines it (6.5.6p8), while the storage's own block, where it is a
+   candidate, is recovered when it is the only one or a use selects it
+   from an ambiguity (`Mem.SameObj`) (a unit's declaration and use of the object,
+   `extern int count;`, or of another name for it, gives it a block from
+   startup, `Open.Iface.objs`, `C.InitBlock.objEnv`) (PR 21's seventh
+   review; for `&count` the checked image runs normally, and the source
+   is undefined at a dereference that no candidate supports). Where the
+   contract requires the announcement, a return without it can be a
+   violation. A permitted return that decodes continues (`C.Step.extRet`,
+   `announce_step`); among the other responses, `C.EnvViolation` gives
+   an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+   `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+   guards (`env_ret_place_ub`); the exact cases are those definitions'. TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a
    `.object false` block at the source, read-only bytes allowed at the
    target), and an announcement of existing foreign storage distinct
