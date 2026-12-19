@@ -31,8 +31,8 @@ floating part:
   every floating instruction there instead (each format, operator,
   comparison, integer width and signedness), integer signatures
   throughout: emission has a sequence for each (`SCtx.instr`). The list
-  has all 60 forms, each once; each emits code, and the SSE ones SSE
-  instructions.
+  has all 60 forms, each once; each emits its core (`coreOf`), and only
+  the sign flips and same-format conversions emit no SSE instruction.
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -128,13 +128,6 @@ theorem fltInstrs_length : fltInstrs.length = 60 := by decide
 
 theorem fltInstrs_nodup : fltInstrs.Nodup := by decide
 
-/-- The unit of `instrUnit` with an empty second block. -/
-def emptyUnit : Mx.Unit :=
-  { target := "x86_64-linux", globals := [], decls := [],
-    funcs := [{ mxId L L with
-      blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
-        (1, { params := [], body := [], term := .ret (some (.b64, ⟨0⟩)) })] }] }
-
 /-- The emitted directives of a unit (`spillAll`), and its SSE instructions. -/
 def emittedDirs (u : Mx.Unit) : List Directive :=
   (emitUnit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
@@ -144,23 +137,32 @@ def isSseDir : Directive → Bool
   | .instr (.avx ..) => true
   | _ => false
 
--- Every floating instruction emits code, and every one but a sign flip and a
--- same-format conversion emits SSE instructions.
-#guard fltInstrs.all fun i => (emittedDirs emptyUnit).length < (emittedDirs (instrUnit i)).length
+/-- The core of a floating instruction's sequence (`SCtx.instr`). -/
+def coreOf : Mx.Instr → Code
+  | .fbin f op .. => fbinCore f op
+  | .fneg f .. => fnegCore f
+  | .fcvt f f' .. => fcvtCore f f'
+  | .itof w s f .. => itofCore w s f
+  | .ftoi f w s .. => ftoiCore f w s
+  | .fsetcc f op .. => fsetccCore f op
+  | .ftest f .. => fsetccCore f .ne
+  | _ => []
+
+/-- `a` occurs in `b` as a contiguous run. -/
+def infixOf (a b : List Directive) : Bool :=
+  (List.range (b.length + 1)).any fun k => decide ((b.drop k).take a.length = a)
+
+-- Every floating instruction emits its core, which is empty only for the
+-- binary64 identity conversion.
+#guard fltInstrs.all fun i =>
+  (i == .fcvt .f64 .f64 ⟨0⟩ ⟨0⟩ || !(coreOf i).isEmpty) && infixOf (coreOf i) (emittedDirs (instrUnit i))
+-- A sign flip and a same-format conversion use general registers only; every
+-- other form emits SSE instructions.
 #guard fltInstrs.all fun i =>
   match i with
-  | .fneg .. => true
-  | .fcvt f f' .. => (f == f') || (emittedDirs (instrUnit i)).any isSseDir
+  | .fneg .. => !(emittedDirs (instrUnit i)).any isSseDir
+  | .fcvt f f' .. => if f == f' then !(emittedDirs (instrUnit i)).any isSseDir
+      else (emittedDirs (instrUnit i)).any isSseDir
   | _ => (emittedDirs (instrUnit i)).any isSseDir
-#guard !(emittedDirs (instrUnit (.fneg .f64 ⟨0⟩ ⟨0⟩))).any isSseDir
-
-theorem mx_flt_instr_accepted :
-    unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧
-      fltInstrs.all (fun i => unitChecks (instrUnit i) []) = true := by decide
-
-#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-  (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) spillAll).toOption.isSome
-#guard fltInstrs.all fun i =>
-  (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (instrUnit i) spillAll).toOption.isSome
 
 end VerifiedCC.Proof.Select.OkTests

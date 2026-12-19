@@ -289,12 +289,14 @@ def cmpCore (w : Bits) : Code := [i64 (w := kw w) (.cmp (.reg (rw (kw w) .rax)) 
 
 A floating value lives in a 64-bit home like any other (binary32
 zero-extended, docs/design/FLOATS.md, section 9). A floating instruction
-loads its operands into `rax` and `rcx` and stores its result from `rax`,
-as every instruction does; its core leaves the result in `rax`. The SSE
-cores move the operands into `%xmm14` and `%xmm15` (`movq`), compute
-there, and move the result back (`movd`, which zero-extends a binary32
-result, or `movq`); a comparison's result comes from the flags, and
-`fneg` and a same-format `fcvt` use general registers only.
+loads its first operand into `rax` and its second, if any, into `rcx`; its
+core leaves the result in `rax`, which is stored to the destination's
+home. The SSE cores use `%xmm13`-`%xmm15` as scratch: an operand moves in
+by `movq` (or is converted from a general register by `cvtsi2s*`), and a
+result moves back by `movd`, which zero-extends a binary32 result, or
+`movq` (or is converted into a general register by `cvtts*2si`); a
+comparison's result comes from the flags, and `fneg` and a same-format
+`fcvt` use general registers only.
 `%xmm13`-`%xmm15` are the only vector registers emission writes, and
 none is live after its instruction's sequence; every SSE instruction has
 register operands only, so no SSE memory operand, and no alignment,

@@ -1600,12 +1600,13 @@ of the selected code until S3, which drops it.
 
 **As built: emission (#692, S2a).** Each floating instruction has a
 sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
-operands are loaded into `%rax` and `%rcx`, and its result is stored
-from `%rax` to the destination's home, as for every instruction; a core
-in between computes the result in `%rax`, zero-extended for binary32.
-The SSE cores move their operands into `%xmm14` and `%xmm15` (`movq`),
-compute there, and move the result back (`movd`, which zero-extends a
-binary32 result, or `movq`); a comparison's result comes from the flags
+first operand is loaded into `%rax` and its second, if any, into `%rcx`;
+a core computes the result in `%rax`, zero-extended for binary32, and it
+is stored to the destination's home. The SSE cores use `%xmm13`–`%xmm15`
+as scratch: an operand moves in by `movq` (or is converted from a general
+register by `cvtsi2s*`), and a result moves back by `movd`, which
+zero-extends a binary32 result, or `movq` (or is converted into a general
+register by `cvtts*2si`); a comparison's result comes from the flags
 (`setcc`), and `-x` and a same-format conversion use general registers
 only. Where they differ from the table of section 5, the sequences are:
 - an integer narrower than 64 bits is extended to 64 bits (`movsx` or

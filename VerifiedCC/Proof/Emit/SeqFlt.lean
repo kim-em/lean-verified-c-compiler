@@ -67,7 +67,7 @@ theorem take_zeroExtend {m n : Nat} (x : BitVec m) (k : Nat) (h : k ≤ n) :
 @[simp] theorem take32_replaceLow (old : BitVec 128) (v : BitVec 32) : (old.replaceLow v).take 32 = v :=
   replaceLow_take _ _ (by decide)
 
-/-- Run the register and SSE instructions of a sequence, one at a time. -/
+/-- One SSE instruction (`isse`; a general-register one is `rstep`). -/
 macro "sstep" : tactic => `(tactic|
   (refine seq_sse ‹Spans _ _ (_ :: _)› (fun _ => ?_)
    simp only [AvxOperation.interp, RegOrMem.interp, AvxRegOrMem.interpScalar, MachineData.sseScalar,
