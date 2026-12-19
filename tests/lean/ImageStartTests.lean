@@ -179,33 +179,33 @@ call/return trace.** -/
 theorem image_start_witness (s₀ : MachineState) :
     Main.ImageStart .x86_64_linux unitsU Target.LinkTests.fixtureL s₀ (.wait [] mUp, []) ∧
       Sem.Behaves (openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any) (.wait [] mUp, [])
-        (.term [.callIn 0x401000 [] [] 0, .retOut (some (.mk 32 0)) (fun _ => none)]) := by
+        (.term [.callIn 0x401000 [] [] 0 0, .retOut (some (.mk 32 0)) (fun _ => none)]) := by
   refine ⟨⟨srcOf_unitsU ▸ unused_decl_ignored.2, rfl, mU, mU_init, mU_image s₀, .inl ⟨mU_startupOK _, rfl⟩⟩, ?_⟩
   have hct : CallInTarget (Main.srcOf .x86_64_linux unitsU) mUp 0x401000 0 (mainFd mainRet0) mainRet0 :=
     ⟨0, bMain, "main", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] [] 0))
+  have h1 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [] (.wait [] mUp) (some (.callIn 0x401000 [] [] 0 0))
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .callIn trivial hct rfl .nil .nil rfl .nil
-  have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0]
+  have h2 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.stmt mainRet0.body (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .retSome
-  have h3 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0]
+  have h3 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.expr (.src (ex (.intConst 0))) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .exprStep (fun ⟨_, _, _, _, _, h, _⟩ => by cases h) (.of_plug (by rfl) .here) .intConst
-  have h4 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0]
+  have h4 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.expr (.val (.int 0) []) .ret (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) none
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp) :=
     .retV (fun h => by cases h)
-  have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0]
+  have h5 : Step (Main.srcOf .x86_64_linux unitsU) EnvSpec.any [.callIn 0x401000 [] [] 0 0]
       (.ret (.int 0) (.endBlock [] .stop) (Act.start 0 (mainFd mainRet0) mainRet0) [] mUp)
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] mUp) :=
     .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun b blk _ hb => by obtain ⟨rfl, rfl⟩ := mU_cases b blk (by simpa [mUp, Main.pin, Cont.scopes, Mem.freeAll] using hb); rfl)
       (fun _ b blk _ ⟨hb, _, hobj, _⟩ => by obtain ⟨rfl, rfl⟩ := mU_cases b blk hb; cases hobj)
   let S := openLTS (Main.srcOf .x86_64_linux unitsU) EnvSpec.any
-  let e₁ : Event := .callIn 0x401000 [] [] 0
+  let e₁ : Event := .callIn 0x401000 [] [] 0 0
   let e₂ : Event := .retOut (some (.mk 32 0)) (fun _ => none)
   have s1 : S.step (.wait [] mUp, []) (some e₁) (_, [e₁]) := ⟨h1, rfl⟩
   have s2 : S.step (_, [e₁]) none (_, [e₁]) := ⟨h2, rfl⟩

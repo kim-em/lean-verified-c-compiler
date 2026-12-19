@@ -1314,7 +1314,8 @@ assumes of the other code in the process:
   the domain.
 - **Calls in** by address: the environment may transfer to any address
   of our code (`Open.Step.callIn`), with the stack as above (`rsp + 8` a
-  multiple of 16, the return slot in the free stack), the direction flag
+  multiple of 16, the return slot in `[stackLo, bound)`, the geometric
+  interval, not checked against the live recorded allocations), the direction flag
   clear, and a return address in foreign code (`ForeignRet`), which may
   differ for every call in: a callback returns into its caller's code.
   Foreign code is the image's foreign `.text` or, in a dynamically
@@ -1352,7 +1353,7 @@ assumes of the other code in the process:
   `CallInShape` admits any argument list there (its first disjunct), the
   machine's call in at such an address, with admissible operations, is
   matched by a violation; the
-  emission proof uses the canonical `callIn fa [] ops (Abi.inWitness d)`, which matches
+  emission proof uses the canonical `callIn fa [] ops stackLo (Abi.inWitness d)`, which matches
   every machine call in there. The matching C event is not unique at
   such an address: another argument list whose layout the machine data
   satisfies matches too. Narrowing it to the canonical payload is
@@ -1387,7 +1388,8 @@ assumes of the other code in the process:
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
   `unread` argument exactly to a stack slot that is not readable (a
   slot is readable when every value byte, not counting the slot's
-  padding, is mapped and inside the free stack), the
+  padding, is mapped and inside the geometric stack window below
+  `Open.bound`, which does not consult the live recorded allocations), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
   touches a range of `Ctx.volRanges` (the static volatile ranges
@@ -1399,14 +1401,17 @@ assumes of the other code in the process:
   layout witness, the stack layout of the boundary
   (docs/design/CODE-MODELS.md, section 10, *The caller's objects on the
   same stack*): `C.Event.extCall f args sp`, with `sp` the end of the
-  call's argument window, and `C.Event.callIn fa args ops top`, with
-  `top` the call's stack top, the caller's `%rsp` before the call.
+  call's argument window, and `C.Event.callIn fa args ops lo top`, with
+  `lo` the low end of the stack the call runs on and `top` the call's
+  stack top, the caller's `%rsp` before the call.
   `Abi.AbiMatch` fixes both to the machine's. For a call out
   `X64Event.callOut pc d imageTop`, `sp = Abi.outWitness d imageTop`,
   that is `min (rsp + 8 + Open.argWindow) imageTop` at the callee's entry, the
   bound `Open.envBound` gives the environment's unlisted changes while
-  the call is the innermost pending one; and `top = Abi.inWitness d`, the callee's
-  `rsp + 8` at its entry. The closed machine's return from `main`
+  the call is the innermost pending one; and for a call in
+  `X64Event.callIn pc d stackLo bound ops`, `lo = stackLo`, the image's
+  bottom of the stack (since #645's PR C1), and `top = Abi.inWitness d`,
+  the callee's `rsp + 8` at its entry. The closed machine's return from `main`
   (`X64Event.mainExit`) carries no stack pointer, and leaves the witness
   of its `exit` call free. The source does not know the stack: its call
   steps admit any witness (`C.CallStep.external`, `C.Step.callIn`,
@@ -1423,7 +1428,8 @@ assumes of the other code in the process:
   keeps the witnesses of its events. Apart from `Abi.AbiMatch`, no source step or
   memory-ownership check reads the witness yet: the environment's area is still the
   fixed `EnvSpec.imageArea`, the footprint still reserves the whole
-  stack, and the caller-side premises that a breach is the
+  stack, and the caller-side premises, which read `lo` to tell a stack
+  buffer from one elsewhere, that a breach is the
   environment's violation (`envBad`, docs/design/CODE-MODELS.md,
   section 10) are #645's PR C. `Event.callInUncovered` carries no
   witness: a step that admits it ends in `envWrong` (the environment's
@@ -1451,9 +1457,11 @@ assumes of the other code in the process:
   link address, the guarantee for an unshared static volatile object is
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack, a
-  pending call out's argument window (the stack bytes above its return
-  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+- **Memory.** Unlisted, the environment changes only the free stack and a
+  pending call out's argument window outside the live recorded
+  allocations (`Open.FreeStack`, over the heap before the operations for
+  the first `Scribble` and after them for the second; the window is the
+  stack bytes above its return slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
   never past the top of the stack: the callee owns its stack
   arguments, psABI §3.2.3, and the target, which has no signatures,
   gives every call out the same window; a function of ours that may
@@ -1489,7 +1497,12 @@ assumes of the other code in the process:
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; a freed allocation's bytes become private. Its observable I/O
+  bytes; freeing one removes the first record at its address, if there
+  is one, and the
+  later unlisted changes classify each of its bytes by the resulting heap,
+  the image and the current bound: private (`Open.Private`), free stack
+  (`Open.FreeStack`), or neither and so kept (a stack byte above the
+  bound, for one). Its observable I/O
   (`EnvOp.output`, `EnvOp.input`) is listed too, and touches no memory:
   the bytes the process writes to and reads from files are in the trace,
   where the source's contracts constrain them. The target does not check
