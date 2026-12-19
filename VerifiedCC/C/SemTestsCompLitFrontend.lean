@@ -33,9 +33,10 @@ representation:
   initialises as any other object of static storage duration
   (`frontend_lit_file_scope`, 6.5.2.5p5), and whose symbol the intake
   refuses (`names.symbol`: it has a dot);
-* a GNU range designator with side effects in a literal uses the
-  temporary the intake refuses (`frontend_lit_range_temp`), as does one
-  that reads an object, and one with neither repeats the value expression
+* a GNU range designator of more than one element with side effects in
+  a literal uses a temporary for each such expression leaf, assigned at
+  its first surviving store, which the intake refuses
+  (`frontend_lit_range_temp`), as does one that reads an object, and one with neither repeats the value expression
   in each store
   (`frontend_lit_range_shared`);
 * in GNU C a literal of the declared object's own type as its

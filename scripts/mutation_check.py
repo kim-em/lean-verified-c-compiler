@@ -2027,6 +2027,13 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("        | some p => writes.contains p\n", "        | some _ => true\n")],
          test=(INTAKE_TESTS, "self_read_rejected")),
+    # Codex round 6 of PR #749: a compound literal of a structure's type
+    # elaborated as its braced list (`compSelfUseAt?`).
+    dict(id="s1-self-comp",
+         what="Slice.compSelfUseAt?: a value naming an object with a structure in it is checked as for an array of scalars",
+         file=SLICE,
+         hunks=[("  if !inComp then none else\n", "  if true then none else\n")],
+         test=(INTAKE_TESTS, "self_read_rejected")),
     dict(id="s1-self-write-zero",
          what="Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write",
          file=SLICE,
@@ -2050,7 +2057,7 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("      if steps.toList.any (fun | .zero _ | .string _ _ _ => true | _ => false) then\n",
                  "      if false then\n")],
-         test=(INTAKE_TESTS, "init_order_names_rejected")),
+         test=(INTAKE_TESTS, "init_order_steps_rejected")),
     # The frontend gives the steps in list order (lean-c-frontend#166):
     # the check sorts the stores into layout order (`layoutStores`).
     dict(id="s1-init-order-no-sort",

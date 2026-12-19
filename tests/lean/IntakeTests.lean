@@ -142,7 +142,12 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- elements overridden the intake refuses the temporary; the list, the
 -- one-element range and the file-scope range are accepted
 -- (docs/COMPLETENESS.md, *GNU range designators*).
-#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }" == none
+#guard
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c"
+    "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }"
+  !ds.any (·.severity == .error) &&
+    ((Elab.elaborate {} sys tu).2.filter (·.severity == .error)).map (·.message) ==
+      #["initializer element is not constant: an object's value"]
 #guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { static int a[2] = {0 && n, 0 && n}; return a[0]; }" == some []
 #guard ids? "int f(int n) { static int a[1] = {[0 ... 0] = 0 && n}; return a[0]; }" == some []
@@ -206,17 +211,26 @@ theorem self_read_rejected : True := by
       "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
       "int f(void) { int a[12] = {1, (a[2] = 9, 2), [2 ... 11] = 0}; return a[2]; }",
       -- After a write, a second value writing only is refused too.
-      "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }"].map ids?
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }",
+      -- After a write, a later read of a stored subobject.
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), a[0]}; return a[2]; }",
+      -- A compound literal of the structure's type, which the frontend
+      -- elaborates as the braced list (GNU): C17 gives `s.a` the
+      -- literal's 1, the steps 9; refused for any structure, the braced
+      -- list included.
+      "struct S { int a, b; }; int f(void) { struct S s = (struct S){1, (s.a = 9, 2)}; return 1 / (s.a == 1); }",
+      "struct S { int a, b; }; int f(void) { struct S s[1] = {(struct S){1, (s[0].a = 9, 2)}}; return 1 / (s[0].a == 1); }",
+      "struct S { int a, b; }; int f(void) { struct S s = {1, (s.a = 9, 2)}; return s.a; }",
+      "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }"].map ids?
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
-/-- A read of a stored subobject, a member included, a write to a stored
+/-- In an array of scalars, a read of a stored subobject, a write to a stored
 subobject or to one a later step stores a nonzero constant into, and a
 scalar's whole-object store, which has no prefill, are accepted. -/
 theorem self_read_stored_accepted : True := by
   run_tac do
     let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
-      "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }",
       "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
@@ -1205,21 +1219,33 @@ private def callS : Expr :=
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
     (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
-/-- A zero step (`.b = {}`) beside a store whose value has a side effect
-naming `s` is refused, as is a string step after it, though `setS` only
-writes `s.x`, which an earlier step stored (`selfReadAt?` accepts it);
-a call given `s`'s address, `set(&s)`, is refused (by `selfReadAt?`).
-The same `setS` initialising another object `t`, or after the store of
-`s.x` with no zero or string step, is accepted (`int a[4] = {f()};`: no
-value can reach the zero steps). -/
+/-- A value with a side effect naming the structure `s` is refused
+(`compSelfUseAt?`: a compound literal of its type looks the same), with
+or without a zero or string step, as is a call given `s`'s address; the
+same `setS` initialising another object `t` is accepted (`int a[4] =
+{f()};`: no value can reach the zero steps). The zero and string check
+alone is `init_order_steps_rejected`'s. -/
 theorem init_order_names_rejected :
     (idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .zero #[.member 0 1], .store #[.member 0 2] setS]).rejections,
       idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 2] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
       idsOf (checkInitOrder "t" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] callS]).rejections) =
-    (["slice.init-order"], ["slice.init-order"], [], [], ["slice.init-order"]) := by
+    (["slice.init-order"], ["slice.init-order"], [], ["slice.init-order"], ["slice.init-order"]) := by
   decide +kernel
+
+/-- In an array of scalars, a value writing a stored element beside a
+zero step (an element left out) is refused by the zero and string check
+alone (`selfReadAt?` accepts the write); with none it is accepted. The
+string case is `init_order_names_rejected`'s second. -/
+theorem init_order_steps_rejected : True := by
+  run_tac do
+    let r := ["int f(void) { int a[3] = {1, (a[0] = 9, 2)}; return a[0]; }",
+      "int f(void) { int a[4] = {1, (a[0] = 9, 2), [3] = 4}; return a[0]; }"].map ids?
+    unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
+    let c := ids? "int f(void) { int a[2] = {1, (a[0] = 9, 2)}; return a[0]; }"
+    unless c == some [] do throwError m!"control: got {repr c}"
+  trivial
 
 /-- An address in the object that may be undefined (an addition, or `&`
 of a subscript, past one past the end of a fixed-length array, or an index

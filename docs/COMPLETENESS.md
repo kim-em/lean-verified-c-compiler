@@ -583,37 +583,51 @@ structural comparison of `Ast.Program`).
   observation changes.
   Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
-* **An initialiser value that may read a subobject of its object that
-  no earlier step stored** (`slice.init-order`, `Slice.selfReadAt?`).
-  The semantics fills the object with zeros first (`Step.initAgg`), so
-  such a read gives 0 where C17 gives an indeterminate value, which for
-  a character subobject whose address is taken is an unspecified one
-  (`struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};`). The intake
-  refuses a value naming the object unless it reads nothing (an address
-  computation) or only reads, by a constant path, subobjects earlier
-  steps stored, or only writes, by one, subobjects earlier steps stored
-  or ones a later step stores a nonzero integer constant into: `int a[2]
-  = {1, a[0]};`, `{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are
-  accepted, `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0};` is refused (the pinned GCC zeroes the array first and skips the
-  stores of 0, giving `a[2] == 9` where list order gives 0;
-  tests/intake/reject/init-self-write-zero.c, refused on main too for
-  the write in the second value, accepted there in the first), and a
-  value reads or writes, not both, so `{1, (a[0] = 9, a[0])}` is
-  refused, and so is a second value that only writes after one that
-  wrote (`int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)};`), `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
-  s.x + 1 }` and a value passing the object's address to a call (`{1,
-  f(&s.b)}`) are refused, as is, after a stored value naming the object
-  that reads nothing (an address, `{&s.b, (q = s.p, 1 / *q)}`, or
-  conservatively `{&s.a != 0, s.a}`) or a value writing the object (`{{.i
-  = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`, where C17 leaves the bytes of
-  `i` beyond `c` unspecified), a later value naming it that reads
-  anything, an array of scalars included (no prefill there,
-  but the read is of an indeterminate value). A whole-object store (a
-  scalar's initialiser, `int x = x + 1;`) is not checked: it has no
-  prefill. Some of these main accepted (a first value, evaluated in
-  place there too). Lifting it needs a prefill that keeps
-  the indeterminate bytes of the subobjects the initialiser stores.
+* **An initialiser value that names its object and may read or modify
+  it** (`slice.init-order`, `Slice.compSelfUseAt?`, `Slice.selfReadAt?`).
+  Four separate refusals, each with its own lift:
+  1. *An object with a structure or union in it* (`compSelfUseAt?`): any
+     such value is refused, the braced list included (`struct S s = {1,
+     (s.a = 9, 2)};`, `{1, s.a ? 2 : 3}`), because the pinned frontend
+     elaborates a compound literal of the structure's type as the list it
+     holds (GNU, `compoundAsList?`), and `struct S s = (struct S){1, (s.a
+     = 9, 2)};` gives `s.a == 1` in C17 (the literal is its own object,
+     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps (GCC gives 9 too). Main
+     refused these too. Lifting it needs the frontend to keep the
+     literal's origin in the steps, and then the rules below for
+     structures.
+  2. *A read of a subobject no earlier step stored*, in an array of
+     scalars: `{a[1], 1}` and `{1, a[1]}` are refused, and so is passing
+     the object's address on (`{1, f(&a[1])}`); `int a[2] = {1, a[0]};`
+     is accepted. The read is of an indeterminate value (no prefill for
+     an array of scalars, `Step.initS`; a structure would read the
+     prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
+     possibly unspecified value). Lifting it needs the intake to rely on
+     the indeterminate-value rules (`c17-147`), and for structures a
+     prefill that keeps the indeterminate bytes of the subobjects the
+     initialiser stores.
+  3. *A write the pinned GCC may order differently*: a value may write,
+     by a simple assignment to a constant path, only elements earlier
+     steps stored or ones a later step stores a nonzero integer constant
+     into (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
+     since GCC at `-O0` zeroes a large array first and leaves out its
+     explicit stores of 0: `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order
+     (tests/intake/reject/init-self-write-zero.c; on main refused for
+     the write in the second value, accepted in the first). This is a
+     GCC-agreement refusal (decision 43), independent of any prefill:
+     lifting it needs the semantics or the lowering to follow GCC's
+     store generation.
+  4. *Anything naming the object after an address of it is stored or it
+     is written* (`dirty`): a value reads or writes, not both (`{1, (a[0]
+     = 9, a[0])}`), and after a write or a stored address a later value
+     naming the object must read nothing (`{1, (a[0] = 9, 2), a[0]}`,
+     `{1, (a[0] = 9, 2), (a[1] = 5, 3)}`, though list order fixes these
+     values), since the slice tracks neither pointers stored in the
+     object nor which bytes a write to a union member leaves unspecified
+     (6.2.6.1p7). Lifting it needs that tracking.
+  A whole-object store (a scalar's initialiser, `int x = x + 1;`) is not
+  checked: it has no prefill.
 * **GNU range designators whose value reads an object**
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds

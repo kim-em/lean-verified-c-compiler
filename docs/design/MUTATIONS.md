@@ -7605,3 +7605,15 @@ subobject, were rerun (10/10 killed).
 |---|---|---|---|---|
 | `s1-self-write-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a write to any constant path of the object is accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
 | `s1-self-write-zero` | Frontend/Slice | Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 6 of #749: the frontend elaborates a compound literal of a
+structure's type that initialises it as the braced list it holds, so a
+value naming an object with a structure or union in it is refused
+(`Slice.compSelfUseAt?`). `s1-self-comp` was added and run once, killed
+by its named test; `s1-init-order-steps` now names
+`init_order_steps_rejected`, whose array witnesses reach the zero-step
+check, and the round-2 to round-5 mutations were rerun (11/11 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-comp` | Frontend/Slice | Slice.compSelfUseAt?: a value naming an object with a structure in it is checked as for an array of scalars | tests/lean/IntakeTests `self_read_rejected` | not measured |
