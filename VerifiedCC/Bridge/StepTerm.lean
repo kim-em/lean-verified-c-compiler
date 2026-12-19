@@ -437,13 +437,16 @@ theorem retOut_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : Optio
       obtain ⟨hM₂, hsr₂, hsk₂, hfi₂, hown₂, hfn₂, -⟩ :=
         ret_free hM₁ (hsr.ext he₁) (ha.keeps he₁ hk₁) (hsk.keeps he₁ hk₁) (hfi.keeps hk₁)
           (StackOwn.keeps hI.own hk₁) (FunInv.keeps hI.fn hk₁) hgf hgn hfm
-      obtain ⟨m₃, hexp, hM₃, hg₃⟩ := MemInv.exposeClosure_exists [val] hM₂
+      obtain ⟨m₃, hexp, hM₃₀, hg₃₀⟩ := MemInv.exposeClosure_exists [val] hM₂
+      have hsnC : m₃.SnapOK sn :=
+        snapOK_of_snapAt hlo hM₃₀ (hsk₂.keeps (hg₃₀.memExt ta) (Keeps.ofGrow hg₃₀)) ⟨hgf.hi, hgn⟩
+          (StackOwn.keeps hown₂ (Keeps.ofGrow hg₃₀)) hsn
+      have hM₃ := hM₃₀.recordRet
+      have hg₃ := hg₃₀.trans (Grow.recordRet m₃)
       have hk₃ := Keeps.ofGrow hg₃
       have he₃ := hg₃.memExt ta
-      have hsnC : m₃.SnapOK sn :=
-        snapOK_of_snapAt hlo hM₃ (hsk₂.keeps he₃ hk₃) ⟨hgf.hi, hgn⟩ (StackOwn.keeps hown₂ hk₃) hsn
       have hs : Step instrSem gs E log (.run [] (.ret r) a stk m) (some (.retOut (res.map FVal.abi) sn))
-          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) sn)) m₃) :=
+          (.wait (Cfg.recordEv stk (.retOut (res.map FVal.abi) (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) :=
         Step.retOut (R := instrSem) hni' hv hab₁ hexp hsnC
       refine .inr ⟨_, ?_, plus1 hs⟩
       exact .inr (.inr ⟨ta, {
