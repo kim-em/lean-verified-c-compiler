@@ -82,8 +82,9 @@ docs/design/SLICES.md).
   an array element or a member at any depth, not a bit-field, on no path
   through an array of arrays, also inside a structure member, so no row
   of `char m[2][4]` from a literal: `rowsOnPath`; not a GNU range designator of more than one
-  element whose value has side effects or reads an object, which the
-  frontend holds in a `__range.N` temporary, nor one whose replicated
+  element whose value has side effects or reads an object, by the
+  frontend's syntactic test (an unevaluated operand counts), which it
+  holds in a `__range.N` temporary, nor one whose replicated
   value computes with floating values or converts between a pointer and
   an integer, with no temporary:
   see `checkLocal` and `checkReplicated`;
@@ -1621,8 +1622,10 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 
 /-! ### GNU range designators without a temporary
 
-A GNU range designator (`[lo ... hi] = x`) whose value has no side
-effects and reads no object gets no `__range.N` temporary, and neither
+A GNU range designator (`[lo ... hi] = x`) whose value the frontend
+finds free of side effects and object reads, by a syntactic test (an
+lvalue conversion in an unevaluated operand counts: `[0 ... 1] = 1 ? 7
+: n` gets a temporary, though it reads nothing, C17 6.5.15p4), gets no `__range.N` temporary, and neither
 does a range of one element (`lo = hi`); the frontend holds the value
 of any other range in one (`checkLocal`), since lean-c-frontend's
 decision 56 (lean-c-frontend#318) for a value that reads an object. For
@@ -1825,11 +1828,19 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   | none => none
 
 /-- The local `x` occurs in `e`, at any depth (`Expr.anyNode`: a compound
-literal's initialiser and a statement expression's body included, and
-under `sizeof` of an expression too): the syntactic occurrence.
+literal's initialiser and a statement expression's body included): the
+syntactic occurrence in the AST the frontend gives, which no longer has
+the operand of a fixed-size `sizeof` (C17 6.5.3.4p2: `sizeof a != 0`
+does not mention `a`) but keeps what a variable-length array's size
+evaluates.
 
 This is how `checkInitOrder` tells which initialisers can reach the
-object being initialised. Inside the slice, nothing but an expression
+object being initialised. Inside the slice, for an array, structure or
+union `x` (the objects whose initialisers the checks look into: a
+scalar's whole-object store is not checked, and a jump back to a
+scalar's declaration is not refused, so a scalar's initialiser can read
+it through a pointer from its previous pass, which C17 6.2.4p6 and
+6.8p3 define), nothing but an expression
 naming `x` can reach `x` during its own initialiser (the escape
 argument): its address cannot have been taken before its declarator,
 whose scope starts there (C17 6.2.1p7); a jump back to the declaration
@@ -1893,7 +1904,9 @@ def nonzeroStored (steps : List InitStep) : List (List SubobjectStep) :=
 
 /-- The position of a value of `x`'s initialiser that may read a
 subobject of `x` that no earlier store wrote. The semantics fills an
-automatic aggregate with zeros before its first step (`Step.initAgg`,
+automatic object with a structure or union in it, when no step
+initialises the whole object, with zeros before its first step (`Step.initAgg`; an array of
+scalars gets no prefill, `Step.initS`, below;
 docs/C-SEMANTICS.md `c17-11`), and the lowering does too, so such a read
 sees 0 where C17 gives the subobject an indeterminate value before its
 initialisation: in `struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};`
@@ -1945,12 +1958,15 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
       selfReadAt? x true (path.toList :: stored) rest
     else if dirty then some (v.loc, "an initialiser names the object it initialises, and may read or modify an object, after an earlier initialiser either named it while reading nothing (an address in it, or a value computed from one) or has a write to it, found syntactically: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
     else if Expr.anyNode (fun
-        | .assign l _ | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .intPtrAddAssign l ..
+        | .assign l r => Expr.mentionsLocal x l && !(match Expr.selfPath? x l with
+            | some p => (stored ++ nonzeroStored rest).contains p && !Expr.mentionsLocal x r
+            | none => false)
+        | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .intPtrAddAssign l ..
         | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
           Expr.mentionsLocal x l
         | _ => false) v then
       some (v.loc, "an initialiser has a write, found syntactically and possibly never evaluated, to the object it initialises, or to an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
-    else some (v.loc, "an initialiser uses the object it initialises other than by reading, with a constant index or member path, subobjects earlier initialisers stored: it may read a subobject before its store, which has no value C17 fixes, or it uses the object in a form the slice does not look into (its address passed on, a call, pointer arithmetic, an index that is not a literal)")
+    else some (v.loc, "an initialiser uses the object it initialises other than only by reading, or only by simply assigning, with a constant index or member path, subobjects earlier initialisers stored (or, for an assignment, one a later initialiser stores a nonzero constant into): it may read a subobject before its store, which has no value C17 fixes, it reads and writes the object in one value, or it uses the object in a form the slice does not look into (its address passed on or compared, a call, pointer arithmetic, an index that is not a literal)")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
 /-- The position of the first value of `x`'s initialiser that names `x`
@@ -1966,7 +1982,7 @@ The test is on the steps (a member step), not the type: an array of
 structures initialised by whole values has none, and is refused anyway:
 each structure-valued lvalue conversion for its type (`slice.type`), and
 each store of a whole structure into an element (`slice.init`). An array of scalars cannot be initialised
-from a literal in C17; the frontend gives `int a[2] = (int[2]){1, a[0]};`
+from an array compound literal in C17; the frontend gives `int a[2] = (int[2]){1, a[0]};`
 the braced list's meaning, where GCC 11.5 refuses an array compound
 literal initialising an automatic array, whatever its elements (and
 accepts one for a static array): a program GCC rejects, accepted as the
@@ -2517,7 +2533,7 @@ def checkGlobal (g : GlobalVar) (floats : Bool := false) : Result :=
 
 /-- The frontend's temporary for the shared value of a GNU range
 designator (`[lo ... hi] = x` with side effects in `x`, or reading an
-object, `docs/AST.md` of
+object, by the frontend's syntactic test, `docs/AST.md` of
 lean-c-frontend, *Initialisers*): an unnamed automatic object (no source
 name) `__range.N`. Its name contains a `.`, which no C identifier does, so
 no object the program declares is taken for one (a user's shadowed
