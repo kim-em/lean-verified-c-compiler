@@ -46,7 +46,14 @@ relates to the memory after the return's sharing closure
   it, whatever frame it resumes (`closed_callback_retOut`,
   `closed_callback_retOut_any`);
 * that the closed semantics' return from `main` is no `retOut`
-  (`closed_main_no_retOut`).
+  (`closed_main_no_retOut`);
+* the projected history the contracts see (`Mem.histView`, #699): each
+  return's snapshot restricted to the mask that return recorded
+  (`histView_restricts`), a past private byte unseen by a contract that
+  would read it while a shared one is seen (`private_past_byte_unseen`,
+  `shared_past_byte_seen`), a return without a recorded mask seen with
+  no bytes (`histView_no_mask`), and no startup memory with a mask
+  (`initMem_no_mask`).
 -/
 
 namespace VerifiedCC.C.SemTestsSnap
@@ -690,5 +697,56 @@ theorem closed_main_no_retOut (L : Linked) (E : EnvSpec) (log : List Event) {v k
   | step hs _ _ _ hf =>
     cases hs with
     | retOut => exact hf _ _ _ rfl rfl
+
+/-! ## The projected history (#699)
+
+A contract sees the trace through `Mem.histView`: a past return's
+snapshot restricted to the addresses that return shared (its mask in
+`Mem.retMasks`, recorded by `Step.retOut`). A snapshot may hold any byte
+where no live shared object is (`snapOK_elsewhere_any`); the contract
+does not see such a byte. -/
+
+/-- A past return's snapshot: the shared byte at 96 is 0, and 5 at the
+private address 32. -/
+def snapPriv : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then some 5 else none
+
+/-- A memory whose one recorded return shared only 96. -/
+def mMask : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
+
+def logPriv : List Event := [.callIn 64 [] [], .retOut none snapPriv]
+
+/-- **Each return's snapshot is restricted to its mask**: the call in is
+kept, the return's snapshot keeps 96 and drops 32. -/
+theorem histView_restricts :
+    mMask.histView logPriv = [.callIn 64 [] [], .retOut none (fun a => if a = 96 then some 0 else none)] := by
+  simp only [Mem.histView, mMask, logPriv, histViewOf]
+  congr 3
+  funext a
+  by_cases h : a = 96 <;> simp [Snapshot.restrict, snapPriv, h]
+
+/-- A top-level caller that calls in only once a past return showed
+`byte` at `a`. -/
+def peekE (a : Nat) (byte : BitVec 8) : EnvSpec :=
+  { topLevel := fun log _ _ => ∃ r s, Event.retOut r s ∈ log ∧ s a = some byte }
+
+/-- **A past private byte is unseen**: the contract that waits for the
+5 at 32 refuses the call in, though the trace's snapshot holds it. -/
+theorem private_past_byte_unseen (L : Linked) :
+    ¬ ContractOK L (peekE 32 5) logPriv mMask [] (.callIn 64 [] []) := by
+  simp [ContractOK, peekE, histView_restricts]
+
+/-- ... and a shared one is seen: the contract that waits for the 0 at
+96 allows it. -/
+theorem shared_past_byte_seen (L : Linked) : ContractOK L (peekE 96 0) logPriv mMask [] (.callIn 64 [] []) := by
+  simp only [ContractOK, peekE, histView_restricts]
+  exact ⟨none, fun a => if a = 96 then some 0 else none, by simp, rfl⟩
+
+/-- A return with no recorded mask is seen with no bytes. -/
+theorem histView_no_mask : Mem.empty.histView logPriv = [.callIn 64 [] [], .retOut none (fun _ => none)] := by
+  simp [Mem.histView, Mem.empty, logPriv, histViewOf]
+
+/-- **No startup memory has a mask** (`InitMem.retMasks`). -/
+theorem initMem_no_mask (L : Linked) : ¬ InitMem L mMask := fun h => by
+  have := h.retMasks; simp [mMask] at this
 
 end VerifiedCC.C.SemTestsSnap
