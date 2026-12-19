@@ -1794,8 +1794,8 @@ since PR 21's first review (below).
 `Typed` asks a call's function type to be compatible with the unit's
 declaration of the callee (`Typed.calleeCompat`; C17 6.5.2.2p2, p9 and
 6.7.6.3p15), so that the signature the lowering gives a direct call
-(`sigOf?` of the call's type) is that of the callee's lowered
-declaration (emission's `callDeclared`, `IfaceMx.callDecl`).
+(`sigOf?` of `Slice.callType` of the call's type) is that of the callee's
+lowered declaration, or extends its parameters for a variadic one (emission's `callDeclared`, `IfaceMx.callDecl`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -1808,7 +1808,9 @@ its definition in its unit for internal linkage) says nothing of it, and
 `IfaceMx.sameSize` and `objLocalDef` would not hold of it.
 
 Emission checks that a direct call of an external function the unit does
-not define has a declaration of the call's widths (`callDeclared` in
+not define has a declaration of the call's widths, or, for a variadic
+declaration, whose parameters' widths start the call's, with the
+call's result width (`callDeclared` in
 `unitChecks`, internal error otherwise, owed by `Emit.total`; true of
 the lowering since `Typed.calleeCompat`), which `IfaceMx.callDecl`
 takes.
@@ -3960,7 +3962,7 @@ add.
 | `fabi-callin-total` | Target/X64/Open | Step.callIn: at most six arguments in all | Target/OpenFloatTests `callIn_full_banks_steps` | not measured |
 | `fabi-extof-variadic` | Target/X64/Open | extOf: a variadic declaration is intercepted | Target/OpenFloatTests `iface_variadic` | not measured |
 | `fabi-entries-variadic` | Target/X64/Open | entriesOf: a variadic definition is an entry | Target/OpenFloatTests `iface_variadic` | not measured |
-| `fabi-typed-variadic` | Frontend/Typed | Typed.check: a used declaration may be variadic | IR/Lc/LowerTests `typed_decl_variadic` | not measured |
+| `fabi-typed-variadic` | Frontend/Typed | retired (issue #687): a used declaration may now be variadic, its calls typed at `Slice.callType` | — | — |
 | `fabi-entries-fit` | Target/X64/Open | entriesOf: an entry whose signature does not fit the registers is listed | Target/OpenFloatTests `iface_entries_fit` | not measured |
 | `fabi-entries-declared` | Target/X64/Open | entriesOf: slots of the declared parameter types, not the types passed | Target/OpenFloatTests `iface_knr_float` | not measured |
 | `fabi-callin-ret-int` | Target/X64/Open | Step.callIn: the frame records an INTEGER result slot | Target/OpenFloatTests `callIn_sse_ret` | not measured |
@@ -4079,8 +4081,10 @@ kind, `SemTestsFltCompoundFrontend`).
 
 One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
 killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
-refusal by the kernel-checked `string_unit_rejected` of
-tests/lean/IntakeTests).
+conditions on a literal, `Slice.stringsOk`, by the kernel-checked
+`string_unit_checked`, `string_unit_names` and `string_unit_decl` of
+tests/lean/IntakeTests, and the name and size conditions by the emission
+proofs that use them, below).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4095,12 +4099,32 @@ tests/lean/IntakeTests).
 | `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
 | `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
 | `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
-| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_rejected` | |
+| `str-slice-refusal` | Frontend/Slice | checkStrings: a literal not as the compiler emits it is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-decl` | Frontend/Slice | strOk: a literal's symbol may be a name the unit declares | tests/lean/IntakeTests `string_unit_decl` | |
+| `strx-dup` | Frontend/Slice | strOk: two literals may have one symbol | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-empty` | Frontend/Slice | strOk: a literal may have no code unit | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-width` | Frontend/Slice | strOk: a code unit may be 8 bytes wide | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-range` | Frontend/Slice | strOk: a code unit may be out of its width's range | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-name-digits` | Frontend/Slice | litName: `.str.` followed by any characters | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-empty` | Frontend/Slice | litName: `.str.` with no digit | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-asked` | Frontend/Slice | litOk: the literal's name is not asked | Proof/Emit/TotalUnit `litName_of_stringsOk` | `plain_of` (the emitted label is no other symbol's); not measured |
+| `strx-size` | Frontend/Slice | litOk: a literal may have `2 ^ 32` code units or more | Proof/Emit/TotalUnit `lit_align` (the object's size below `2 ^ 63`) | not measured |
 | `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |
 | `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
 | `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
 | `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
 | `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
+
+The `strx-` mutations come from the PR that compiles literal
+expressions: each is a condition of `Slice.stringsOk`. The emission
+proofs use the name (a literal's label is no other symbol's:
+`TotalUnit.litName_of_stringsOk`, used by `plain_of`), the size bound
+(its object within `NamesOk.align`: `lit_align`), the width and the
+declaration and earlier-literal conditions; the startup proofs use the
+nonempty one (a positive block size). The range condition is the
+intake's own (the emitted bytes and the startup bytes both take a code
+unit's low bytes). No test can hold a literal of `2 ^ 32` code units, so
+`strx-size` and `strx-name-asked` are killed by those proofs.
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
 are per unit (each unit numbers its own `.str.N`), the volatility of an
@@ -6967,6 +6991,7 @@ they follow the move and were not rerun.
 | `ix-asm-conv` | C/AddrTaken | Expr.asmAddrTaken: a register asm input's lvalue conversion hides its object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-baselocal-stmtexpr` | C/AddrTaken | Expr.baseLocalOf: a statement expression's result designates no object | C/SemTestsIndet `frontend_regLike` | not measured |
 | `ix-reglikein-align` | C/AddrTaken | regLikeIn: an object declared with an alignment is register-like | C/SemTestsIndet `frontend_regLike` | not measured |
+| `ix-reglikein-notreg` | C/AddrTaken | regLikeIn: a local the frontend marks notRegisterable (an erased address use or alignment specifier) is register-like | C/SemTestsIndet `frontend_regLike_erased` | not measured |
 | `ix-alloclocals-reglike` | C/Step | AllocLocals: no local's block is register-like | C/SemTestsIndet `allocLocals_regLike` | not measured |
 | `ix-compoundread-load` | C/Expr | Red.compoundRead: the early read is a Load, so it holds a never-written byte the right operand may pick | C/SemTestsIndet `early_read_not_held` | not measured |
 | `ix-readschar-anybyte` | C/Expr | RedReadsChar: a redex's character read may be judged over any byte | C/SemTestsIndet `caR_reads_only` | not measured |
@@ -7450,3 +7475,17 @@ each killed by the named test.
 | `img-arity-ignored` | Target/ImageCheck | checkFile: the declared arities are not compared with the prototypes (retargeted in #558's second review: the comparison moved from `ifaceProblems` to `checkFile`, which runs it with or without the interface) | Target/ImageTests `checkFile_arity` | not measured |
 | `so-entry-def` | Target/ImageCheck | sharedExportProblems: a dynamic symbol in our pieces need not be one of our definitions (a dynamic alias passes) | Target/ImageTests `shared_exports` | not measured |
 | `fabi-slot-ldbl64` | C/Float | abiFmt: a binary64 long double has an ABI format (an SSE slot) | Target/OpenFloatTests `abiFmt_ldouble_ldbl64` | not measured |
+
+## Calls of variadic functions (issue #687)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). `typed1-decl-proto`'s hunk
+follows the declaration conjunct, which lost its `!f.type.variadic`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-call-bound` | Frontend/Slice | checkVaArgs: a variadic call may pass seven arguments | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-call-trailing` | Frontend/Slice | checkVaArgs: the trailing arguments' types are not checked | tests/lean/IntakeTests `variadic_call_checked` | not measured |
+| `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
+| `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
+| `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |

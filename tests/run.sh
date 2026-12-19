@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -387,7 +387,7 @@ else fail "code model: the -fpie unit's replay: $(head -3 "$out/fakepie/err")"; 
 #     unit calls its own function, so a replay under another model has
 #     other assembly, which the stale-unit gate and the AST record's digest
 #     refuse. An object for an executable links checked under either
-#     default; -shared stays refused.
+#     default; the checked -shared link is below (PIC PR 6b).
 cat > "$out/fakepie/pc.c" <<'EOF'
 static int k = 3;
 int helper(int v) { return v + k; }
@@ -625,12 +625,304 @@ json.dump(r, open(sys.argv[2], "w"))' "$app.rec" "$app.bad.rec" \
    && has -Fx "lean-cc: $app.bad.rec: the record's unit compiles to other assembly than the record names" < "$out/fakepie/err2"; then
   pass "code model: an AST record of a -fPIC compile with its PIC level removed replays under nonPic, and check 6 refuses its assembly"
 else fail "code model: the AST record's PIC level: $(head -3 "$out/fakepie/err2" 2>/dev/null)"; fi
-# A shared library is still refused, with -fPIC as without.
-if ! fp -pie "$cc" -fPIC -shared "$out/fakepie/pc.c" -o "$out/fakepie/pc.so" 2>"$out/fakepie/err" \
-   && has -F "'-shared' is not supported: lean-cc's own shared-library link waits for milestone 6's checked -shared link" < "$out/fakepie/err" \
-   && [ ! -e "$out/fakepie/pc.so" ]; then
-  pass "code model: -fPIC -shared is refused (the checked shared link is PIC PR 6b, after PIC PRs 4b and 5)"
-else fail "code model: -fPIC -shared: $(head -3 "$out/fakepie/err")"; fi
+# The checked -shared link (milestone 6, PIC PR 6b; docs/design/
+# CODE-MODELS.md section 10; docs/DRIVER.md, *Shared objects*): PIC units
+# only, the driver's own -z now, -z relro and -Bsymbolic-functions (D1),
+# GCC's CRT objects the only foreign objects (link.shared.foreign), the
+# image checked as a shared object. Each library goes to a fresh path,
+# and the time report shows the check ran (shared_ok).
+shd="$out/shared"; mkdir -p "$shd"
+# The driver refuses -shared with the CRT search variables set; the
+# positive fixtures run without them (scc), and each refusal sets one.
+scc() { env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$cc" "$@"; }
+shared_ok() { # NAME OUT ARGS...: lean-cc ARGS -o OUT links a checked shared object
+  local name=$1 so=$2; shift 2
+  rm -f "$so" "$shd/time.jsonl"
+  if scc "$@" -o "$so" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+     && file -b "$so" | has "shared object" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null; then
+    return 0
+  else fail "shared: $name: $(head -3 "$shd/err")"; return 1; fi
+}
+# D1: the library's f calls g of another of its units; the executable
+# defines its own g. With -Bsymbolic-functions the library's call binds
+# to the library's g (11), the executable's to its own (2); the control,
+# the same objects linked by gcc -shared without it, binds the library's
+# call to the executable's g (12), so the test can tell the two apart.
+printf 'int g(void) { return 1; }\n' > "$shd/d1g.c"
+printf 'int g(void);\nint f(void) { return g() + 10; }\n' > "$shd/d1f.c"
+printf '#include <stdio.h>\nint g(void) { return 2; }\nint f(void);\nint main(void) { printf("%%d %%d\\n", f(), g()); return 0; }\n' > "$shd/main.c"
+d1run() { # SO: the output of an executable linked against SO
+  gcc "$shd/main.c" "$1" -Wl,-rpath,"$(dirname "$1")" -o "$shd/main" 2>>"$shd/err" && "$shd/main"
+}
+if shared_ok "-fPIC -shared" "$shd/libd1a.so" -fPIC -shared "$shd/d1f.c" "$shd/d1g.c"; then
+  r=; if r=$(d1run "$shd/libd1a.so") && [ "$r" = "11 2" ]; then
+    pass "shared: -fPIC -shared of two units links a checked library; its call of its other unit's g binds within it (D1), the executable's g to its own"
+  else fail "shared: -fPIC -shared: D1: got '${r:-}', not '11 2'"; fi
+fi
+if shared_ok "-fpic -shared" "$shd/libd1p.so" -fpic -shared "$shd/d1f.c" "$shd/d1g.c"; then
+  pass "shared: -fpic -shared links a checked library"
+fi
+# -fPIC -c objects, then a separate checked -shared link (their records).
+scc -fPIC -c "$shd/d1f.c" -o "$shd/d1f.o" && scc -fPIC -c "$shd/d1g.c" -o "$shd/d1g.o"
+if shared_ok "separate -shared link" "$shd/libd1b.so" -shared "$shd/d1f.o" "$shd/d1g.o"; then
+  r=; if r=$(d1run "$shd/libd1b.so") && [ "$r" = "11 2" ]; then
+    pass "shared: -fPIC -c objects link into a checked library in a separate -shared link, D1 binding"
+  else fail "shared: separate -shared link: D1: got '${r:-}', not '11 2'"; fi
+fi
+r=; if gcc -shared "$shd/d1f.o" "$shd/d1g.o" -o "$shd/libd1c.so" && r=$(d1run "$shd/libd1c.so") && [ "$r" = "12 2" ]; then
+  pass "shared: D1 control: without -Bsymbolic-functions the library's call binds to the executable's g"
+else fail "shared: D1 control: got '${r:-}', not '12 2'"; fi
+# The initialiser boundary (CODE-MODELS section 10, Initialisers): the
+# root object dlopen loads, libctor.so (gcc's), has a constructor that
+# calls bump, a checked export of its dependency libctr.so, during that
+# dlopen. bump reaches its static count through a pointer the loader
+# relocates (R_X86_64_RELATIVE), so the call needs the checked library
+# relocated; a call of get after dlopen returns sees the update.
+printf 'static int count;\nstatic int *p = &count;\nint bump(void) { *p = *p + 1; return *p; }\nint get(void) { return *p; }\n' > "$shd/ctr.c"
+printf 'static int count;\nint bump(void) { count = count + 1; return count; }\nint get(void) { return count; }\n' > "$shd/ctr0.c"
+nrel() { readelf -rW "$1" | grep -c R_X86_64_RELATIVE; }
+printf 'int bump(void);\n__attribute__((constructor)) static void init(void) { bump(); }\n' > "$shd/ctor.c"
+printf '#include <dlfcn.h>\n#include <stdio.h>\nint main(int c, char **v) {\n  if (c != 3) return 2;\n  void *h = dlopen(v[1], RTLD_NOW);\n  if (!h) { printf("%%s\\n", dlerror()); return 1; }\n  void *l = dlopen(v[2], RTLD_NOW | RTLD_NOLOAD);\n  if (!l) { printf("%%s\\n", dlerror()); return 1; }\n  int (*get)(void) = (int (*)(void))dlsym(l, "get");\n  if (!get) { printf("%%s\\n", dlerror()); return 1; }\n  printf("%%d\\n", get());\n  return 0;\n}\n' > "$shd/host.c"
+if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
+   && shared_ok "initialiser fixture, control" "$shd/libctr0.so" -fPIC -shared "$shd/ctr0.c"; then
+  r=; if readelf -rW "$shd/libctr.so" > /dev/null && readelf -rW "$shd/libctr0.so" > /dev/null \
+     && [ "$(nrel "$shd/libctr.so")" -eq $(( $(nrel "$shd/libctr0.so") + 1 )) ] \
+     && gcc -fPIC -shared "$shd/ctor.c" "$shd/libctr.so" -Wl,-rpath,"$shd" -o "$shd/libctor.so" \
+     && gcc "$shd/host.c" -o "$shd/host" -ldl \
+     && r=$("$shd/host" "$shd/libctor.so" "$shd/libctr.so") && [ "$r" = "1" ]; then
+    pass "shared: a foreign constructor of the dlopen root calls a checked export of its dependency, after the dependency's relocation; a later call sees the update"
+  else fail "shared: initialiser fixture: got '${r:-}', not '1'"; fi
+fi
+# Refusals: each names its cause and leaves no output.
+gcc -fPIC -c -x c - -o "$shd/foreign.o" <<<'int z(void) { return 3; }'
+printf 'extern int x;\n' > "$shd/decl.c"
+"$cc" -fPIE -c "$shd/d1g.c" -o "$shd/d1pie.o"
+"$cc" -fno-pie -c "$shd/d1g.c" -o "$shd/d1nopic.o"
+rm -f "$shd/libunused.a"; ar rcs "$shd/libunused.a" "$shd/d1g.o"
+shref() { # NAME EXPECTED ARGS...
+  local name=$1 want=$2; shift 2
+  rm -f "$shd/r.so"
+  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && has -F -- "$want" < "$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ]; then
+    pass "shared: refused: $name"
+  else fail "shared: $name: $(head -3 "$shd/err")"; fi
+}
+shref "a -fPIE unit" "was not compiled as PIC" -fPIE -shared "$shd/d1g.c"
+shref "a -fno-pie unit" "was not compiled as PIC" -fno-pie -shared "$shd/d1g.c"
+shref "a -fPIE object" "was not compiled as PIC" -shared "$shd/d1pie.o"
+shref "a non-PIC object" "was not compiled as PIC" -shared "$shd/d1nopic.o"
+shref "a foreign object" "link.shared.foreign: the shared object has input sections from '$shd/foreign.o'" -fPIC -shared "$shd/d1g.c" "$shd/foreign.o"
+# One named crti.o, not the host gcc's: compared by real path, not name.
+mkdir -p "$shd/fake" && gcc -fPIC -c -x c - -o "$shd/fake/crti.o" <<<'int fake_crti(void) { return 4; }'
+shref "an object named crti.o that is not GCC's" "input sections from '$shd/fake/crti.o'" -shared "$shd/d1g.o" "$shd/fake/crti.o"
+shref "an archive of which the link takes no member" "included none of the lean-cc units" -shared "$shd/libunused.a"
+shref "units of declarations alone" "no code or data" -fPIC -shared "$shd/decl.c"
+shref "-z lazy" "'-z lazy' is not supported: a checked shared object binds eagerly (-z now)" -fPIC -shared -Wl,-z,lazy "$shd/d1g.c"
+shref "-z lazy then -z now" "binds eagerly (-z now)" -fPIC -shared -Wl,-z,lazy,-z,now "$shd/d1g.c"
+shref "-z norelro" "must lie in its PT_GNU_RELRO range" -fPIC -shared -Wl,-z,norelro "$shd/d1g.c"
+shref "-Bsymbolic" "binds the library's data references locally" -fPIC -shared -Wl,-Bsymbolic "$shd/d1g.c"
+shref "-Bno-symbolic" "'-Bno-symbolic' is not supported: it changes the binding" -fPIC -shared -Wl,-Bno-symbolic "$shd/d1g.c"
+printf '{ g; };\n' > "$shd/dl.txt"
+shref "--dynamic-list" "'--dynamic-list' is not supported: it changes the binding" -fPIC -shared -Wl,--dynamic-list="$shd/dl.txt" "$shd/d1g.c"
+shref "-nostdlib" "a freestanding link (-nostdlib)" -fPIC -shared -nostdlib "$shd/d1g.c"
+shref "-s" "keeps its symbol table" -fPIC -shared -s "$shd/d1g.c"
+shref "-static" "a static link is outside the checked shared profile" -fPIC -shared -static "$shd/d1g.c"
+shref "-pie" "select an executable's kind" -fPIC -shared -pie "$shd/d1g.c"
+shref "-no-pie" "select an executable's kind" -fPIC -shared -no-pie "$shd/d1g.c"
+shref "-r" "a partial link (-r)" -shared -r "$shd/d1g.o"
+shref "-Wl,-r" "a partial link (-r)" -shared -Wl,-r "$shd/d1g.o"
+shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocatable "$shd/d1g.o"
+shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
+shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
+# D1's provenance: what a file with records places in the image's
+# allocated sections is its units' pieces alone, but for call frame
+# information the loader maps read-only (opaque foreign bytes), and the
+# initialisers and finalisers are the CRT's. Mixed partial links, one
+# with gcc's code and a constructor and one with a common symbol alone,
+# are refused; a partial link of lean-cc's units alone is accepted.
+printf 'int h(void) { return 5; }\n__attribute__((constructor)) static void c(void) { }\n' > "$shd/gc.c"
+gcc -fPIC -c "$shd/gc.c" -o "$shd/gc.o"
+printf 'int foreign_counter;\n' > "$shd/cm.c"
+gcc -fPIC -fcommon -c "$shd/cm.c" -o "$shd/cm.o"
+ld -r "$shd/d1g.o" "$shd/gc.o" -o "$shd/mixed.o" && ld -r "$shd/d1g.o" "$shd/cm.o" -o "$shd/mixc.o" \
+  && ld -r "$shd/d1f.o" "$shd/d1g.o" -o "$shd/pure.o" || fail "shared: ld -r (test setup)"
+shref "a partial link of a lean-cc unit with gcc's code" "the input section .text of '$shd/mixed.o'" -shared "$shd/mixed.o"
+shref "a partial link of a lean-cc unit with a common symbol" "the input section COMMON of '$shd/mixc.o'" -shared "$shd/mixc.o"
+# The map's columns are bytes: a UTF-8 section name (-ffunction-sections
+# of an identifier with a non-ASCII letter) is read, and refused.
+printf 'int caf\xc3\xa9(void) { return 3; }\n' > "$shd/u8.c"
+gcc -fPIC -O1 -ffunction-sections -fno-asynchronous-unwind-tables -c "$shd/u8.c" -o "$shd/u8.o" \
+  && ld -r "$shd/d1g.o" "$shd/u8.o" -o "$shd/mixu8.o" || fail "shared: ld -r of a UTF-8 section (test setup)"
+shref "a partial link with a UTF-8 section name" "the input section .text.café of '$shd/mixu8.o'" -shared "$shd/mixu8.o"
+# A recorded file with a section whose name ends in a space (which the
+# map's trimmed column would misread): refused by the pre-scan.
+# An output section whose name ends in a space, which the map's trimmed
+# column reads as another name: still found, and refused.
+printf '\t.section\t".pdata ","aw"\n\t.long 5\n' > "$shd/sp.s"
+as "$shd/sp.s" -o "$shd/sp.o" && ld -r "$shd/d1g.o" "$shd/sp.o" -o "$shd/mixsp.o" || fail "shared: ld -r of a section named with a final space (test setup)"
+shref "a partial link with a section named with a final space" "with a space or a control character" -shared "$shd/mixsp.o"
+# One whose name starts with a space, which the map prints where an
+# input row would be: refused.
+printf '\t.section\t" .rprobe","aw"\n\t.long 5\n' > "$shd/lp.s"
+as "$shd/lp.s" -o "$shd/lp.o" && ld -r "$shd/d1g.o" "$shd/lp.o" -o "$shd/mixlp.o" || fail "shared: ld -r of a section named with a leading space (test setup)"
+shref "a partial link with a section named with a leading space" "has a section named \" .rprobe\", with a space" -shared "$shd/mixlp.o"
+# A line break in a section name puts a line of its own into the map
+# (here, an output section heading, or the discarded list's heading): a
+# file with records and such a name is refused.
+printf '\t.section\t".text.x\\n.comment","ax"\n\tret\n' > "$shd/nlc.s"
+printf '\t.section\t".text.x\\nDiscarded input sections","ax"\n\tret\n\t.section\t".text.y\\nLinker script and memory map","ax"\n' > "$shd/nld.s"
+for v in nlc nld; do
+  as "$shd/$v.s" -o "$shd/$v.o" && ld -r "$shd/d1g.o" "$shd/$v.o" -o "$shd/mix$v.o" || fail "shared: ld -r of a section name with a line break (test setup)"
+done
+shref "a section name with a line break (an output heading)" "with a space or a control character" -shared "$shd/mixnlc.o"
+shref "a section name with a line break (the discarded list)" "with a space or a control character" -shared "$shd/mixnld.o"
+# Visibility (#245, ack 111): a hidden definition is refused in a shared
+# object (hiddenLocalized); -fvisibility=hidden with a default-visibility
+# export is a checked library.
+shref "-fvisibility=hidden" "our units make g hidden" -fPIC -shared -fvisibility=hidden "$shd/d1g.c"
+printf '__attribute__((visibility("default"))) int vd(int x) { return x + 1; }\n' > "$shd/vd.c"
+if shared_ok "-fvisibility=hidden, a default export" "$shd/libvd.so" -fPIC -shared -fvisibility=hidden "$shd/vd.c"; then
+  pass "shared: -fvisibility=hidden with a default-visibility export links a checked library"
+fi
+# Call frame information is read as foreign bytes when the loader maps
+# it neither writable nor executable, in a section the image reader
+# keeps; otherwise the provenance check's tiling rule refuses its rows
+# (the refusal names the row and the rule: shtile).
+shtile() { # NAME ROW ARGS...: refused, by the tiling rule, for ROW
+  local name=$1 row=$2; shift 2
+  rm -f "$shd/r.so"
+  if ! scc "$@" -o "$shd/r.so" 2>"$shd/err" && grep -F -- "$row" "$shd/err" | has -F "is not exactly the pieces of the lean-cc units" \
+      && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ]; then
+    pass "shared: refused: $name"
+  else fail "shared: $name: $(head -3 "$shd/err")"; fi
+}
+efseg() { # SO: the flags (R, W, E, run together) of the PT_LOAD that maps .eh_frame
+  readelf -lW "$1" | python3 -I -c '
+import re, sys
+t = sys.stdin.read()
+head, _, mapping = t.partition("Section to Segment mapping:")
+phdrs = [l.split() for l in head.split("Program Headers:")[1].splitlines()[2:] if l.strip() and not l.strip().startswith("[")]
+for n, secs in re.findall(r"^\s*(\d+)\s+(.*)$", mapping, re.M):
+    ph = phdrs[int(n)]
+    if ph[0] == "LOAD" and ".eh_frame" in secs.split():
+        print("".join(ph[6:-1]))
+'
+}
+# An executable .eh_frame (code) in a partial link: gcc's link maps it
+# executable (the host control), and lean-cc refuses it.
+printf '\t.section\t.eh_frame,"ax",@progbits\n\tret\n' > "$shd/efx.s"
+as "$shd/efx.s" -o "$shd/efx.o" && ld -r "$shd/d1g.o" "$shd/efx.o" -o "$shd/mixefx.o" 2>/dev/null || fail "shared: ld -r of an executable .eh_frame (test setup)"
+if gcc -shared "$shd/mixefx.o" -o "$shd/hefx.so" 2>/dev/null && efseg "$shd/hefx.so" | has -x 'RE'; then
+  pass "shared: host control: an executable .eh_frame stays executable"
+else fail "shared: host control: an executable .eh_frame is not in an R E load of gcc's link"; fi
+shtile "an executable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefx.o'" -shared "$shd/mixefx.o"
+# -z noseparate-code maps a read-only .eh_frame with the code (R E):
+# the units' call frame information is not exempt there.
+shtile "-z noseparate-code" "the input section .eh_frame of '$shd/d1g.o'" -shared -Wl,-z,noseparate-code "$shd/d1g.o"
+# A read-only note named .eh_frame_hdr, which the image reader drops,
+# kept by --no-eh-frame-hdr in the output .eh_frame_hdr: not exempt.
+printf '\t.section\t.eh_frame_hdr,"a",@note\n\t.long 4, 4, 1\n\t.asciz "abc"\n\t.long 7\n' > "$shd/ehn.s"
+as "$shd/ehn.s" -o "$shd/ehn.o" && ld -r "$shd/d1g.o" "$shd/ehn.o" -o "$shd/mixehn.o" || fail "shared: ld -r of a note named .eh_frame_hdr (test setup)"
+shtile "a note named .eh_frame_hdr" "the input section .eh_frame_hdr of '$shd/mixehn.o'" -shared -Wl,--no-eh-frame-hdr "$shd/mixehn.o"
+# A writable .eh_frame, which gcc's link maps in the RW load: not exempt.
+printf '\t.section\t.eh_frame,"aw",@progbits\n\t.long 5\n' > "$shd/efw.s"
+as "$shd/efw.s" -o "$shd/efw.o" && ld -r "$shd/d1g.o" "$shd/efw.o" -o "$shd/mixefw.o" 2>/dev/null || fail "shared: ld -r of a writable .eh_frame (test setup)"
+if gcc -shared "$shd/mixefw.o" -o "$shd/hefw.so" 2>/dev/null && efseg "$shd/hefw.so" | has -x 'RW'; then
+  pass "shared: host control: a writable .eh_frame is mapped writable"
+else fail "shared: host control: a writable .eh_frame is not in gcc's RW load"; fi
+shtile "a writable .eh_frame in a partial link" "the input section .eh_frame of '$shd/mixefw.o'" -shared "$shd/mixefw.o"
+shref "-fuse-ld=gold" "'-fuse-ld=gold' is not supported: a checked shared object is linked by GNU ld (bfd)" -fPIC -shared -fuse-ld=gold "$shd/d1g.c"
+if shared_ok "a partial link of lean-cc units" "$shd/libpure.so" -shared "$shd/pure.o"; then
+  r=; if r=$(d1run "$shd/libpure.so") && [ "$r" = "11 2" ]; then
+    pass "shared: a partial link of lean-cc's units alone links into a checked library"
+  else fail "shared: partial link of lean-cc units: got '${r:-}', not '11 2'"; fi
+fi
+# An archive member the link takes is checked like an object.
+rm -f "$shd/libd1.a"; ar rcs "$shd/libd1.a" "$shd/d1g.o"
+if shared_ok "an archive member" "$shd/libarch.so" -shared "$shd/d1f.o" "$shd/libd1.a"; then
+  r=; if r=$(d1run "$shd/libarch.so") && [ "$r" = "11 2" ]; then
+    pass "shared: a lean-cc unit taken from an archive links into a checked library"
+  else fail "shared: archive member: got '${r:-}', not '11 2'"; fi
+fi
+# The CRT objects are the host gcc's own, found with no option and no
+# search variable: -B, --sysroot and GCC_EXEC_PREFIX, COMPILER_PATH and
+# LIBRARY_PATH are refused, as are -nostartfiles and a linker script.
+mkdir -p "$shd/crt" && cp "$(gcc -print-file-name=crti.o)" "$shd/crt/crti.o"
+shref "a CRT directory given with -B" "it changes which CRT objects" -B "$shd/crt/" -fPIC -shared "$shd/d1g.c"
+shref "--sysroot" "it changes which CRT objects" --sysroot=/ -fPIC -shared "$shd/d1g.c"
+for v in GCC_EXEC_PREFIX COMPILER_PATH LIBRARY_PATH; do
+  rm -f "$shd/r.so"
+  if ! env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$v=$shd/crt/" "$cc" -fPIC -shared "$shd/d1g.c" -o "$shd/r.so" 2>"$shd/err" \
+     && has -F "the environment sets $v" < "$shd/err" && [ ! -e "$shd/r.so" ]; then
+    pass "shared: refused: $v set"
+  else fail "shared: $v: $(head -3 "$shd/err")"; fi
+done
+shref "-nostartfiles" "'-nostartfiles' is not supported" -fPIC -shared -nostartfiles "$shd/d1g.c"
+printf 'SECTIONS { .text : { *(.text) } } INSERT AFTER .init;\n' > "$shd/s.ld"
+shref "a linker script" "a linker script of the link's own" -fPIC -shared -Wl,-T,"$shd/s.ld" "$shd/d1g.c"
+shref "a default script (--dT)" "'--dT' is not supported: a linker script of the link's own" -fPIC -shared -Xlinker --dT -Xlinker "$shd/s.ld" "$shd/d1g.c"
+printf 'ADDLIB %s\n' "$shd/libd1.a" > "$shd/mri.txt"
+shref "an MRI script" "'-c' is not supported: a linker script of the link's own" -fPIC -shared -Wl,-c,"$shd/mri.txt" "$shd/d1g.c"
+shref "a section-ordering script" "'--section-ordering-file' is not supported: a linker script of the link's own" -fPIC -shared -Wl,--section-ordering-file="$shd/s.ld" "$shd/d1g.c"
+printf 'INPUT(-lm)\n' > "$shd/extra.ld"
+shref "a linker script as an input" "neither an ELF file nor an archive" -fPIC -shared "$shd/d1g.c" "$shd/extra.ld"
+# A script a library option names: by -l:FILE, or by -lNAME in a -L
+# directory of the user's (the toolchain's own, libc.so, is read).
+mkdir -p "$shd/sl" && cp "$shd/extra.ld" "$shd/sl/libxs.so"
+shref "a linker script by -l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -l:extra.ld
+shref "a linker script by -Wl,-l:FILE" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd" "$shd/d1g.c" -Wl,-l:extra.ld
+shref "a linker script by -lNAME in a -L directory" "is not supported with -shared: it is neither an ELF file nor an archive" -fPIC -shared -L"$shd/sl" "$shd/d1g.c" -lxs
+# gcc's own -lc finds a copy of the C library's script in a -L
+# directory of the user's: the link loaded it, and it is refused.
+mkdir -p "$shd/sdk" && cp "$(gcc -print-file-name=libc.so)" "$shd/sdk/libc.so"
+shref "gcc's -lc finding a script in a -L directory" "the link loaded the linker script '$shd/sdk/libc.so', which is not one of the toolchain's" -fPIC -shared -L"$shd/sdk" "$shd/d1g.c"
+shref "a -L directory read against the sysroot" "is read against the sysroot" -fPIC -shared -L="$shd/sdk" "$shd/d1g.c" -lc
+shref "a --sysroot= word as an option's operand" "'--sysroot=/' is not supported" -fPIC -shared -u --sysroot=/ "$shd/d1g.c"
+shref "the linker's -pie" "the linker's -pie" -fPIC -shared -Wl,-pie "$shd/d1g.c"
+shref "-init" "'-init' is not supported: it changes the binding" -fPIC -shared -Wl,-init,g "$shd/d1g.c"
+shref "-fini" "'-fini' is not supported: it changes the binding" -fPIC -shared -Wl,-fini,g "$shd/d1g.c"
+# Only the linker options the driver lists (Driver.sharedLdOptions):
+# others can change the inputs or definitions the link uses.
+shref "--remap-inputs" "'--remap-inputs' is not supported" -fPIC -shared '-Wl,--remap-inputs=*crtn.o=/dev/null' "$shd/d1g.c"
+shref "--defsym" "'--defsym' is not supported" -fPIC -shared -Wl,--defsym,_init=_fini "$shd/d1g.c"
+shref "-z muldefs" "'-z muldefs' is not supported" -fPIC -shared -Wl,-z,muldefs "$shd/d1g.c"
+shref "a script given to the linker itself" "an input given to the linker itself" -fPIC -shared -Wl,"$shd/extra.ld" "$shd/d1g.c"
+# A refusal of the shared-object check itself, after the link.
+shref "-z nodlopen (the image check)" "DT_FLAGS_1 0x41" -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c"
+# A refusal after the link leaves an earlier output as it was.
+printf 'sentinel\n' > "$shd/keep.so" && cp "$shd/keep.so" "$shd/keep.ref"
+if ! scc -fPIC -shared -Wl,-z,nodlopen "$shd/d1g.c" -o "$shd/keep.so" 2>"$shd/err" && has -F "DT_FLAGS_1 0x41" < "$shd/err" \
+   && cmp -s "$shd/keep.so" "$shd/keep.ref"; then
+  pass "shared: a refused link leaves an earlier output as it was"
+else fail "shared: a refused link changed an earlier output"; fi
+# --gc-sections: a checked shared link with a kept unit.
+if shared_ok "--gc-sections" "$shd/libgc.so" -fPIC -shared -Wl,--gc-sections "$shd/d1f.c" "$shd/d1g.c"; then
+  pass "shared: a --gc-sections link is checked"
+fi
+# Without the default libraries: checked, and no libc dependency.
+# The control, with --no-as-needed, has the dependency the options drop.
+if shared_ok "default libraries, control" "$shd/libwlibc.so" -fPIC -shared -Wl,--no-as-needed "$shd/d1g.c" \
+   && readelf -dW "$shd/libwlibc.so" > "$shd/dyn" && has -E 'NEEDED.*\[libc\.so' < "$shd/dyn"; then
+  for f in -nodefaultlibs -nolibc; do
+    if shared_ok "$f" "$shd/libnolibc.so" -fPIC -shared -Wl,--no-as-needed "$f" "$shd/d1g.c"; then
+      if ! readelf -dW "$shd/libnolibc.so" > "$shd/dyn"; then fail "shared: $f: readelf cannot read the library"
+      elif has -E 'NEEDED.*\[libc\.so' < "$shd/dyn"; then fail "shared: $f: a libc dependency"
+      else pass "shared: $f links a checked library with no C library dependency"; fi
+    fi
+  done
+else fail "shared: default libraries control: no libc dependency"; fi
+# The plan -### shows is the checked shared link, with the driver's flags.
+rm -f "$shd/x.so"
+if scc -### -shared "$shd/d1g.o" -o "$shd/x.so" 2>&1 | has -F '"-Wl,-z,now" "-Wl,--emit-relocs" "-shared" "-Wl,-z,relro" "-Wl,-Bsymbolic-functions"' \
+   && [ ! -e "$shd/x.so" ]; then
+  pass "shared: -### shows the checked shared link's flags"
+else fail "shared: -###: the plan lacks the shared link's flags"; fi
+# -shared with -c compiles: an explicitly PIC compile still makes an
+# object, which links into a checked library.
+if scc -fPIC -shared -c "$shd/d1g.c" -o "$shd/c.o" 2>"$shd/err" && file -b "$shd/c.o" | has relocatable \
+   && shared_ok "-shared -c object" "$shd/libc-o.so" -shared "$shd/c.o"; then
+  pass "shared: -shared -c compiles a PIC object, which links into a checked library"
+else fail "shared: -shared -c: $(head -3 "$shd/err")"; fi
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its
 # own, and the image check refuses the link.
@@ -1646,7 +1938,7 @@ printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
     && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
 #     A shared library with a record (t1.o's only relocations are its
 #     .eh_frame's, PC-relative into its own .text, so gcc makes one of
-#     it) is outside the profile.
+#     it) is outside the profile until PIC PR 6c (a consumer of a checked library).
 if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
   "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
     || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \
@@ -2468,7 +2760,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -2729,6 +3021,7 @@ done
 #     none is an inline copy).
 libc_wrap="$out/accept-libc-wrap.c"
 cat > "$libc_wrap" <<'WRAP'
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2736,21 +3029,48 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
-void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
-void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
-void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The record goes to its own file, $VCC_LIBC_TRACE (not the program's
+   stderr, which fprintf may write), through vfprintf, which is not
+   wrapped, flushed at each record. */
+static void trace(const char *fmt, ...) {
+  static FILE *t;
+  const char *path = getenv("VCC_LIBC_TRACE");
+  if (!t && (!path || !(t = fopen(path, "a")))) { fputs("trace: cannot open VCC_LIBC_TRACE\n", stderr); _Exit(97); }
+  va_list ap; va_start(ap, fmt); int w = vfprintf(t, fmt, ap); va_end(ap);
+  if (w < 0 || fflush(t) != 0) { fputs("trace: cannot write VCC_LIBC_TRACE\n", stderr); _Exit(98); } }
+void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
+void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { trace("memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The variadic ones forward their arguments through the v* functions. */
+int __wrap_printf(const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("printf %zu\n", strlen(f)); int r = vprintf(f, ap); va_end(ap); return r; }
+int __wrap_fprintf(FILE *s, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("fprintf %s\n", s == stdout ? "stdout" : s == stderr ? "stderr" : "file");
+  int r = vfprintf(s, f, ap); va_end(ap); return r; }
+int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
+int __real_puts(const char *s);
+int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
 WRAP
+# check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
+# status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
+check_run_err() {
+  local rc
+  "$2" > "$3/run.stdout" 2> "$3/run.stderr"; rc=$?
+  if cmp -s "$3/run.stdout" "$exp_out" && cmp -s "$3/run.stderr" "$3/exp.stderr" && [ "$rc" == "$exp_rc" ]; then pass "$1"
+  else fail "$1 (stdout/stderr/exit differ: rc=$rc)"; fi
+}
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
-  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  "$o/gcc-run" > "$o/exp.stdout" 2> "$o/exp.stderr"; echo $? > "$o/exp.exit"
   if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
     pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
   else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
-    && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    && check_run_err "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's (stdout, stderr, exit)" "$o/lean-run" "$o" \
     || fail "accept-libc $n: lean-cc -c and gcc link"
   calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
   if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
@@ -2765,37 +3085,102 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
-  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
-  # memcpy, one line per call in order with its byte count (and free's
-  # null arguments), and forward them to the C library, must both exit 0
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset,
+  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
+  # its byte count (and free's null arguments, printf's format length,
+  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
+  # and its details, written to the file $VCC_LIBC_TRACE names, apart
+  # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
+  # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
-    trc=0
+    why=""
     for w in gcc lean; do
-      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
-      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
-      cp "$o/$w-traced.stderr" "$o/$w-trace.txt"
+      : > "$o/$w-trace.txt"
+      VCC_LIBC_TRACE="$o/$w-trace.txt" "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" \
+        || why="$why; the traced $w program failed"
+      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || why="$why; the traced $w program's stdout is not $n.stdout"
     done
+    cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || why="$why; the traced programs' stderr differ"
+    cmp -s "$o/gcc-traced.stderr" "$o/exp.stderr" || why="$why; the traced gcc program's stderr is not the untraced one's"
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
-      [ "$got" -ge "$want" ] || trc=1
+      [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
-    if [ "$trc" -eq 0 ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
+    cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
+      || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
+    if [ -z "$why" ]; then
       pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
-    else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
+    else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
-    && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    && check_run_err "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's (stdout, stderr, exit)" "$o/dyn" "$o" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
+# A variadic prototype's arity is its fixed parameters' count (issue #687;
+# ImageCheck.protosOf): the replay of printf.c's checked link, from the
+# source (--c-unit) or from the image's own unit records, derives
+# printf:1 whatever its calls pass, accepts it, fprintf:2 and snprintf:3
+# explicitly, and refuses printf:2, fprintf:1 and snprintf:2.
+o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
+if [ -x "$o/dyn" ]; then
+  "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:1 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=printf:1 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && pass "accept-libc printf: the replay (from the source and from the image's records) derives and accepts printf:1, fprintf:2 and snprintf:3, their fixed parameters' counts" \
+    || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
+  "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
+         && pass "accept-libc printf: the replay refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
+  for t in fprintf:1:2 snprintf:2:3; do
+    fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
+    "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
+      && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
+           && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
+           || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
+  done
+  "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
+         && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2 (records): $(head -3 "$o/replay3.err")"; }
+  # The floating fields of a variadic prototype's contract: printf's named
+  # parameter is INTEGER and its result INTEGER, so printf:1+1 and
+  # printf:1:sse are refused, from the source and from the records.
+  for c in 1+1 1:sse; do
+    for mode in src rec; do
+      if [ $mode = src ]; then set -- --c-unit="$f"; else set --; fi
+      # From the source the explicit contract replaces the derived one, so
+      # the prototype comparison reports it; from the records both are
+      # declared, and the conflict may be reported too.
+      if [ $mode = src ]; then alt1=; alt2=; else
+        alt1="foreign function printf is declared with conflicting contracts printf:$c and printf:1"
+        alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
+      "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
+        && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+               ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
+             && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
+             || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
+    done
+  done
+else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake
 
@@ -3188,6 +3573,12 @@ if area scripts; then
 (cd "$root" && scripts/spec-imports.sh) > "$out/spec-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "spec-imports: VerifiedCCSpec imports nothing from the compiler, and the check fails on planted imports"
 else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-imports.log")"; fi
+# --- The proof tools (VerifiedCCLogic) import only the specification, and
+#     nothing trusted imports them; the checks fail on planted imports
+#     (scripts/logic-imports.sh, with its self-test).
+(cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
+if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
+else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
@@ -3322,6 +3713,29 @@ if [ -f "$e" ] \
    && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
   pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
+# Calls of variadic functions (issue #687): each refusal is the variadic
+# call's own (Slice.checkVaArgs), at the call, beside whatever else the
+# unit's types give (variadic-double.c's float parameter, the conversions
+# of its argument), and a definition's message is not a call's. From the
+# loop's run.
+for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
+         "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
+         "variadic-seven:6:slice.call:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers" \
+         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# Seven fixed parameters of a variadic prototype: the call's count
+# (slice.call) and both parameter bounds (bounds.params, at the
+# declaration and at the call), in that order.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

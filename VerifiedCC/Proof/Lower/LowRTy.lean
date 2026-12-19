@@ -196,11 +196,11 @@ theorem lowR_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} :
     | callVoid _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
     | callVal _ _ hsig hr =>
       simp only [Typed.node', Typed.retMatches, Bool.and_eq_true, beq_iff_eq] at ht
       intro τ hτ
-      rw [sigOf?_ret (hT ▸ hsig) (ht.1.1.1.2.1.trans hτ)] at hr; cases hr
+      rw [sigOf?_ret (hT ▸ hsig) (by rw [Frontend.Slice.callType_ret]; exact ht.1.1.1.2.1.trans hτ)] at hr; cases hr
       exact ⟨_, rfl, rfl⟩
 
 /-! ### With the flag
@@ -652,6 +652,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
         Bool.and_eq_true, beq_iff_eq, fltKind_beq] at ht
       have hv := (sigOfT_ret (hT ▸ hsig)).2 hr
+      rw [Frontend.Slice.callType_ret] at hv
       have hs := ht.1.1.1.2.1.1
       have hf := ht.1.1.1.2.1.2
       exact valOkT_none (hs.symm.trans (slice_voidTy hv)) (hf.symm.trans (void_flt? hv))
@@ -659,6 +660,7 @@ theorem lowR_valOkT {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} 
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.retMatches,
         Bool.and_eq_true, beq_iff_eq, fltKind_beq] at ht
       have hv := (sigOfT_ret (hT ▸ hsig)).1 _ hr
+      rw [Frontend.Slice.callType_ret] at hv
       exact valOkT_congr ht.1.1.1.2.1.1.symm ht.1.1.1.2.1.2.symm (valOkT_styOf hv _)
 
 end VerifiedCC.Proof.Lower

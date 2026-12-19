@@ -325,7 +325,10 @@ cert c-f.json fa.o.vcc.json
   && pass "foreign: a frozen unit's call of host code is checked with the arity its declaration gives" || fail "foreign: $(tail -2 fo1.log)"
 "$cc" --check-image=app-f --ast-record=fa.o.vcc.json --certificate=c-f.json --foreign=host:2 > fo2.log 2>&1 \
   && fail "foreign: a disagreeing --foreign=host:2 is accepted" \
-  || { has -F "but our units' prototype has 1" < fo2.log && pass "foreign: a disagreeing --foreign=host:2 is refused" || fail "foreign: refusal: $(tail -1 fo2.log)"; }
+  || { has -F "but our units' prototype gives host:1" < fo2.log && pass "foreign: a disagreeing --foreign=host:2 is refused" || fail "foreign: refusal: $(tail -1 fo2.log)"; }
+"$cc" --check-image=app-f --ast-record=fa.o.vcc.json --certificate=c-f.json --foreign=host:1:sse > fo3.log 2>&1 \
+  && fail "foreign: a disagreeing result class --foreign=host:1:sse is accepted" \
+  || { has -F "declared as host:1:sse (--foreign), but our units' prototype gives host:1" < fo3.log && pass "foreign: a disagreeing result class --foreign=host:1:sse is refused" || fail "foreign: result-class refusal: $(tail -1 fo3.log)"; }
 
 # A C99 unit beside a C17 one: each replay has its record's profile, and
 # the certificate of both actual profiles is accepted.

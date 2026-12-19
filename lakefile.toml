@@ -1,6 +1,6 @@
 name = "verified-c-compiler"
 version = "0.1.0"
-defaultTargets = ["VerifiedCCSpec", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
+defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Driver", "lean-cc", "Tests"]
 
 [[require]]
 name = "Kraken"
@@ -35,6 +35,13 @@ relaxedAutoImplicit = false
 # compiler (`scripts/spec-imports.sh`).
 [[lean_lib]]
 name = "VerifiedCCSpec"
+
+# Proof tools for C units, not trusted: the symbolic executor `c_exec`
+# and function specifications (milestone 14, #241). It imports
+# the specification only, and nothing trusted imports it
+# (`scripts/logic-imports.sh`).
+[[lean_lib]]
+name = "VerifiedCCLogic"
 
 [[lean_lib]]
 name = "VerifiedCC"
@@ -71,4 +78,4 @@ root = "OptTimer"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["DriverTests", "FrozenTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "HandoffTests"]
+roots = ["DriverTests", "FrozenTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "HandoffTests", "LogicTests"]

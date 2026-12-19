@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake, emission and the checked link still count six in total, section 8; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake and emission still count six in total, section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -532,7 +532,7 @@ sequence.
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
 | `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
 | `double` → `float` | source: `ToFloatPermitted`: round to nearest for numbers, overflow gives ±∞; any quiet NaN for a quiet NaN, **anything** for a signalling NaN | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss`, which is `Double.toFloat` (deterministic; within the permitted set) |
-| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
+| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | `Mx.fcvt` with the same format: the home's bits, a binary32 normalised by a 32-bit `mov` |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
 
 `(unsigned)-0.5` is `0` and defined: the truncated value is `0`
@@ -803,12 +803,39 @@ units or the environment, are ordinary steps, and PR 2b's interim rules
 for them are gone: `FltCallOut`'s second case and `Step.callInUB`'s K&R
 premise.
 
-Deferred:
-- to the compiler's ABI PR, which first passes a floating value:
-  `ImageCheck.ForeignFn`'s slots, the `--foreign=NAME:SIG` syntax, the
-  link check's per-class bound, and emission's per-class caps. The
-  intake refuses floating point, so these see INTEGER-only signatures,
-  for which a count and the slots agree.
+**Status (floats PR S2b1, the linked-image check's contracts).**
+Landed, revising the plan above, whose `AbiSig.fitsRegs` decision 50's
+PR C2c removed:
+- `ImageCheck.ForeignFn` carries per-class counts, not a slot list: its
+  INTEGER arguments (`arity`, the link model's arity, which the trusted
+  link text already describes as a number of integer arguments, so
+  `Link.lean` and the statement's `ForeignFor.arity` are unchanged), its
+  SSE arguments (`sse`) and its result's class (`sseRet`, a result in
+  `%xmm0`). Within the registers, which is all the compiler passes,
+  SysV gives each argument the next register of its own class, so the
+  counts fix the occupied registers of each bank whatever the order of
+  the classes (which parameter uses which register is the prototype's);
+- `ImageCheck.protoOf` counts a prototype's parameters by class
+  (`sseTy`: `float` and `double`, through `C.abiFmt`) and takes its
+  result's; `foreignConflicts` and `arityProblems` compare whole
+  contracts, so, when the caller supplies the units' prototypes
+  (`checkFile`'s `protos`, as the driver does for C units), a contract
+  that disagrees with the matching prototype in either bank or in the
+  result's class is refused (the prototype
+  `double f(void)` places the result in `%xmm0`, so the prototype
+  comparison refuses `--foreign=f:0`, an INTEGER or `void` result,
+  against it);
+- the per-class bound: six INTEGER arguments by `LinkError.arity`, as
+  before, and eight SSE ones by the image check (`sseProblems`);
+- `--foreign=NAME:N[+M][:sse|:int]` (`CheckImage.parseForeign`):
+  `NAME:N` keeps its meaning (`N` INTEGER arguments, an INTEGER or
+  `void` result).
+
+Deferred to PR S2b2, which first passes a floating value: emission's
+per-class caps (with `Bounds`'s `[bounds.params]` per class, imported by
+the emission checks). The intake refuses floating point, so these see
+INTEGER-only signatures, for which the total and the INTEGER count
+agree.
 
 **The shared classifier (F13).** PLAN.md and PROFILE.md require one
 classifier, `lean-verified-asm`'s `X86Asm.Call.classify : Signature →
@@ -857,7 +884,17 @@ The design:
   depends on anyway (milestone 9's "seven named `double`s" test).
 - **Varargs** (a later slice): `%al` (the classifier's `CallLayout.al`)
   and the register save area (`X86Asm.Call.Varargs`) for SSE arguments.
-  Until then variadic functions stay rejected (`Slice`).
+  Until then the emitter sets `%al` to 0 before every call
+  (`Frame.alZero`), which is right for the shipped slice, whose calls of
+  variadic functions pass integer and pointer arguments only (floating
+  types are refused, `Slice.checkFunType`, and trailing floating
+  arguments whatever the flag, `Slice.checkVaArgs`). Under the internal
+  floats flag the intake admits a variadic call with a floating named
+  argument (`int g(double, ...)` called as `g(0.25, 1)`); emitting such
+  calls needs `%al` to be an upper bound, at most 8, on the vector
+  registers the call uses, the named SSE arguments counted (psABI 3.5.7,
+  `AlOk`; the exact count is one such bound).
+  Variadic definitions stay rejected (`Slice.checkFunction`).
 
 ## 9. The compiler
 
@@ -1291,10 +1328,12 @@ landed; the pin flip is open:
   kinds agree. The
   callee's received parameter types slice as its declared ones at either
   flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
-  floating types are the same type, so a call's signature is the
-  callee's at either flag (`call_sig`, `Common.sigOf?_compatIn`). An
-  external call's signature is that of every declaration of its symbol
-  in the lowered units (`Common.extSigOK_of_extCallOK`, with the units'
+  floating types are the same type, so a call into a definition of the
+  linked units has the callee's signature at either flag (`call_sig`,
+  `Common.sigOf?_compatIn`; such a callee is not variadic). An
+  external call's signature agrees with every declaration of its symbol
+  in the lowered units (it is the declaration's, or, for a variadic one,
+  starts with its parameters and has its result) (`Common.extSigOK_of_extCallOK`, with the units'
   declarations `us.map (·.decls)`), through the environment's definition
   type, which C asks to be compatible with each declaration and with the
   call's type (`C.ExtCallOK`, C17 6.2.7p2, 6.5.2.2p9). Nothing here
@@ -1591,13 +1630,57 @@ baseline needs none.
 There is one register bank. A floating vreg is an ordinary 64-bit vreg,
 binary32 zero-extended, so register allocation and the frame are
 unchanged: floating values spill to the same 8-byte slots, which need no
-16-byte alignment (S2 checks this against the emitted sequences).
-`%xmm13`–`%xmm15` are emission scratch, live only within one
-instruction's sequence, never across instructions or calls. Emission
-refuses the floating instructions (`Emit.unitChecks`) until S2, and the
-pipeline's `funcFltFree` keeps them out of the selected code
-(`selectWith_noFlt`, which discharges that one conjunct of
-`unitChecks`). S3 drops `funcFltFree`.
+16-byte alignment (homes are read and written by general-register `mov`,
+and every SSE instruction emitted has register operands only, so no SSE
+memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
+only within one instruction's sequence, never across instructions or
+calls. The pipeline's `funcFltFree` keeps the floating instructions out
+of the selected code until S3, which drops it.
+
+**As built: emission (#692, S2a).** Each floating instruction has a
+sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
+first operand is loaded into `%rax` and its second, if any, into `%rcx`;
+a core computes the result in `%rax`, zero-extended for binary32, and it
+is stored to the destination's home. The SSE cores use `%xmm13`–`%xmm15`
+as scratch: an operand moves in by `movq` (or is converted from a general
+register by `cvtsi2s*`), and a result moves back by `movd`, which
+zero-extends a binary32 result, or `movq` (or is converted into a general
+register by `cvtts*2si`); a comparison's result comes from the flags
+(`setcc`), and `-x` and a same-format conversion use general registers
+only. Where they differ from the table of section 5, the sequences are:
+- an integer narrower than 64 bits is extended to 64 bits (`movsx` or
+  `cdqe`, Kraken's `cbw` at 64 bits; or `movzx` or a 32-bit `mov`) and
+  converted with the 64-bit `cvtsi2s{s,d}q`; that is one rounding of
+  the exact value, and an unsigned one is below `2^63` once extended;
+- `uint64` → F is `Builtin.u64ToFloat` with `cmov` in place of its
+  branch (`u64ToFltCore`): the conversion of `(n >> 1) | (n & 1)`,
+  doubled, selected when the top bit is set;
+- `Mx.ftoi` to any integer type but `uint64` is the 64-bit
+  `cvtts{s,d}2si`, whose low bits are the result wherever the conversion
+  is defined (the defined range lies within `int64`); to `uint64` it is
+  a port of `Builtin.floatToU64`, keeping its `cmovnc` (`fltToU64Core`:
+  the constant built in a general register and an XMM-to-XMM `movq` in
+  place of `movaps`). Both candidates are converted, and the discarded
+  one may raise the masked invalid flag, which the MXCSR contract allows
+  (docs/TRUST.md). A conversion to
+  `_Bool` is not `ftoi` but the truth test (`ftest`, C17 6.3.1.2p1);
+- `-x` flips the sign bit with a general-register `xor`, and a
+  same-format conversion is the identity on the bits (a 32-bit `mov`
+  clears the high half of a binary32);
+- a comparison is one `ucomis{s,d}` (operands swapped for `<` and `<=`)
+  and `seta`/`setae`, or for `==` and `!=` also the parity flag
+  (`sete` and `setnp`, `setne` or `setp`); the truth value is `!=`
+  against `+0.0` loaded by `movq` from a zeroed general register.
+
+The stepping proofs are local (`Proof/Emit/SeqFlt.lean`: `seq_sse`
+steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
+the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
+`X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
+`X86Float.Consumer.toU64Seq_of_toInt?` and
+`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+(`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
+`unitChecks` no longer refuses a floating instruction. Floating
+parameters, arguments and results (the ABI) are S2b's.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -2379,9 +2462,10 @@ it to be closed.
    (R1, or local ones). `classify_scalar_agrees`, which this step used
    to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
    classifier itself (section 11). The split is #692's: S1 is `Mx` and
-   selection of the floating operations (section 9, "As built"); S2 is
-   emission, the floating ABI at calls, returns and parameters, and the
-   unsigned 64-bit sequences; S3 drops `funcFltFree`.
+   selection of the floating operations (section 9, "As built"); S2a is
+   emission of the floating instructions, the unsigned 64-bit sequences
+   included (section 9, "As built: emission"); S2b is the floating ABI at
+   calls, returns and parameters; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).

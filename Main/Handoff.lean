@@ -260,7 +260,7 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
     {names : List String} (hn : names.length = objs.length)
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List (Label × Nat)} (h : checkFile b listing (unitsOf names objs) foreign envRet start iface protos = []) :
+    {protos : List ForeignFn} (h : checkFile b listing (unitsOf names objs) foreign envRet start iface protos = []) :
     ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
       model f R (unitsOf names objs) foreign envRet = .ok ([], L) ∧
       (unitsOf names objs).mapM (place f.sections f.definedSymbols) = .ok ours ∧

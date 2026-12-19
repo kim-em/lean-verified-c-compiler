@@ -510,15 +510,21 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
 
 /-- A direct call of a function with external linkage the unit does not
 define calls one it declares, with the declaration's widths: its
-arguments' widths are the declaration's parameters', and its result's
-the declaration's result's (`IfaceMx.callDecl`). The
-lowering gives a direct call the signature of its function type
-(`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
-callee's declaration in the unit, and so of its lowered declaration's
-signature; that every direct call passes is owed by `Emit.total`. -/
+arguments' widths are the declaration's parameters' (for a variadic
+declaration, they start with them: the trailing arguments follow), and
+its result's the declaration's result's (`IfaceMx.callDecl`). The
+lowering gives a direct call the signature of its call type
+(`Lower.sigOf?` of `Slice.callType`: its function type's, extended by
+the trailing arguments' types for a variadic one); the function type is
+compatible with the callee's declaration in the unit
+(`Typed.calleeCompat`), so the call's signature is its lowered
+declaration's or, for a variadic one, extends its parameters with the
+same result; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
-      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&
+      u.decls.any fun d => d.name == f &&
+        (if d.variadic then (d.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (args.map (·.w.n))
+         else d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n)) &&
         d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
   | _ => true
 
@@ -532,9 +538,11 @@ def callArgsOk : Mx.Instr → Bool
 parameters (the argument registers; the source's `Bounds`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
+passes at most six arguments (`callArgsOk`; `Bounds` bounds every
+non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
-its declaration's widths (`callDeclared`), and every entry of
+its declaration's widths, or, for a variadic declaration, starts with
+its parameters' widths and has its result's (`callDeclared`), and every entry of
 `u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no
@@ -543,10 +551,7 @@ a call of a floating external function would break the ABI; `Mx.Func.Ok`'s
 `sigNoFlt` is the same for a defined function), every
 defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
 floating type in its signature (as `Mx.Func.Ok`'s `sigNoFlt`, checked
-again here so that `emit` refuses such a unit on its own), and no
-function has a floating instruction (`Mx.Instr.isFlt`: emission has no
-sequence for one yet; the pipeline's `funcFltFree` keeps them out of a
-compiled unit). Each
+again here so that `emit` refuses such a unit on its own). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
@@ -559,8 +564,7 @@ def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
     (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
   u.globals.all globalAlignOk &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
-  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) &&
-  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (!·.isFlt))
+  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
 
 /-! ### The model is the program's (`Object.Models`)
 
@@ -901,7 +905,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   intro p hp
   simp only [emitUnit, List.map_map] at hp hb
   obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
@@ -1112,7 +1116,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature, no floating instruction)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

@@ -5,7 +5,6 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.EmitFacts
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Ssa.Preserve
-import VerifiedCC.Proof.Select.FltCode
 
 /-!
 # Emission's premises, from the source
@@ -144,11 +143,15 @@ open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
 through a prototyped type `fty` compatible with `d`'s, with the widths
-of `fty`'s signature. No other instruction is a call. -/
+of the signature of its call type (`Slice.callType fty args`: `fty`'s
+for a non-variadic `fty`, else its parameters followed by the trailing
+arguments' types), with at most `Slice.maxCallArgs` arguments if
+variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
-  | .call f rs ret => ∃ s ln d fty sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
+  | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux fty = some sig ∧
+      fty.prototyped = true ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+      Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width
   | .callInd .. => False
   | _ => True
@@ -266,8 +269,8 @@ theorem callGood_renI {P : Ast.Program} {S : List String} (u d : ATemp → Nat) 
     (h : CallGood P S i) : CallGood P S (renI u d i) := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, h7⟩ := h
-    refine ⟨s, ln, dd, fty, rfl, h1, h2, h3, h4, h5, h6, ?_⟩
+    obtain ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
+    refine ⟨s, ln, dd, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, ?_, h8⟩
     rw [← h7]; cases dst <;> rfl
   | _ => trivial
 
@@ -336,7 +339,7 @@ variable {p : Ast.Program} {opt : List Rules.Rule}
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨⟨hs, s, ln, d, fty, hf, hl, hu, hd, hc, hpr, hsig, hdst⟩, hok⟩ := h
+    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, hdst, har⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
     cases hr : sig.ret.all (!·.isFlt)
@@ -347,7 +350,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, sig, rfl, hl, hu, hd, hc, hpr, hsig, ?_, ?_⟩
+      refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · rw [← hdst]; cases dst <;> rfl
   | _ =>
@@ -477,16 +480,14 @@ theorem unitChecks_intro {m : Mx.Unit} {secs : List ObjSection}
     (hdf : ∀ d ∈ m.decls, (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt)) = true)
     (hg : ∀ g ∈ m.globals, globalAlignOk g = true)
     (hc : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, callDeclared m i = true)
-    (hff : ∀ f ∈ m.funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true)
-    (hnf : ∀ f ∈ m.funcs, ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, i.isFlt = false) :
+    (hff : ∀ f ∈ m.funcs, (f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt)) = true) :
     unitChecks m secs = true := by
   have hff' := fun f hf => Bool.and_eq_true _ _ ▸ hff f hf
   have hdf' := fun d hd => Bool.and_eq_true _ _ ▸ hdf d hd
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
+  exact ⟨⟨⟨⟨⟨⟨fun f hf => ⟨hp f hf, fun lb hlb => ⟨fun i hi => (hr f hf lb hlb).1 i hi, (hr f hf lb hlb).2⟩⟩,
     by simpa [List.all_eq_true] using hd⟩, ha⟩, fun d hd => ⟨hdc d hd, by
       have := hdf' d hd; simp only [List.all_eq_true] at this; exact this⟩⟩, hg⟩, hc⟩, fun f hf => by
-      have := hff' f hf; simp only [List.all_eq_true] at this; exact this⟩,
-    fun f hf lb hlb i hi => by simpa using hnf f hf lb hlb i hi⟩
+      have := hff' f hf; simp only [List.all_eq_true] at this; exact this⟩
 
 end VerifiedCC.Proof.Emit

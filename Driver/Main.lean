@@ -723,15 +723,39 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
     match linkRefusal o false, linkRefusal o true with
     | some e, some _ => die e
     | r0, r1 =>
-      IO.eprintln "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show"
+      IO.eprintln (if o.shared then
+          "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: it is the checked shared link, which the link gets only with records in them"
+        else "lean-cc: note: -###: the inputs are not read for lean-cc's unit records, so this plan is conditional: with records in them, the link gets the linked-image check and its link flags, which the plan does not show")
       if let some e := r0 then IO.eprintln s!"lean-cc: note: -###: without records, the link would be refused: {e}"
       if let some e := r1 then IO.eprintln s!"lean-cc: note: -###: with records, the link would be refused: {e}"
   else if let some e := linkRefusal o (!scanned.isEmpty) then die e
+  -- The CRT search variables (`crtSearchVars`, D1) under `-shared`.
+  if o.shared && finalLink then
+    -- A linker input that is neither an ELF file nor an archive is a
+    -- linker script of the user's (GNU ld reads it as one), refused as
+    -- `-T` is (`sharedScriptOptions`, D1).
+    unless o.dryRun do
+      for i in o.inputs do
+        if i.lang == .object || i.lang == .archive || i.lang == .sharedObject then
+          let head ← try (do
+              let h ← IO.FS.Handle.mk i.path .read
+              h.read 8) catch _ => pure ByteArray.empty
+          let elf := head.size ≥ 4 && head.extract 0 4 == ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩
+          let ar := head == "!<arch>\n".toUTF8 || head == "!<thin>\n".toUTF8
+          unless elf || ar || head.isEmpty do
+            die s!"lean-cc: '{i.path}' is not supported with -shared: it is neither an ELF file nor an archive, so GNU ld would read it as a linker script of the link's own, which can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
+    for v in crtSearchVars do
+      if (← IO.getEnv v).isSome then
+        let what := if v == "COMPILER_PATH" then "which programs gcc runs, the linker among them"
+          else "which CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) gcc links"
+        die s!"lean-cc: -shared: the environment sets {v}, which changes {what}; a checked shared object's CRT objects and link are compared with the host gcc's own (D1, docs/design/CODE-MODELS.md section 10); unset it"
   let scannedRecs := scanned
   let units ← IO.mkRef (#[] : Array Compiled)
   -- A partial link (`-r`) of C is an object: no startup code, no C
   -- library flags and no linked-image check (`isPartialLink`).
-  let exe := finalLink && (o.inputs.any (·.lang == .c) || !scanned.isEmpty)
+  -- Under `-###` with `-shared`, the plan shown is the checked shared
+  -- link, the only one `-shared` makes (`sharedRefusal`).
+  let exe := finalLink && (o.inputs.any (·.lang == .c) || !scanned.isEmpty || (o.dryRun && o.shared))
   let free := exe && isFreestanding o
   -- A link with the C library the user asked to be outside the check's
   -- scope (decided on the effective options of the link, `uncheckedReason`).
@@ -894,6 +918,25 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           | .error e => die s!"lean-cc: {out}: the linker's map ({mf}) cannot be read: {e}; which inputs the link included is not known, so the linked-image check cannot run"
         let ownerRecs ← UnitRecord.ownersRecords owners (!scannedRecs.isEmpty || !here.isEmpty)
         let recsOf : Std.HashMap String (List String) := ownerRecs.foldl (fun m (n, rs) => m.insert n rs) {}
+        -- `link.shared.foreign` (milestone 6, PIC PR 6b): a shared object's
+        -- inputs are lean-cc's units (each with its records) and GCC's CRT
+        -- objects alone (`sharedCrtObjects`), so the foreign code the check
+        -- trusts as the environment's, the initialiser and finaliser
+        -- targets included (`ImageCheck.initFiniProblems`), is GCC's.
+        let mut crtOwners : Std.HashMap String String := {}
+        if o.shared then
+          let crts ← sharedCrtObjects
+          for n in owners do
+            if (recsOf.getD n []).isEmpty then
+              let rp ← try pure (← IO.FS.realPath n).toString catch _ => pure n
+              let some (k, _) := crts.find? (·.2 == rp)
+                | die s!"lean-cc: {out}: link.shared.foreign: the shared object has input sections from '{n}', which is neither a lean-cc unit nor one of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) as the host gcc finds them with no options; a checked shared object holds no other foreign object (docs/design/CODE-MODELS.md section 10)"
+              if let some (m, _) := crtOwners.toList.find? (·.2 == k) then
+                die s!"lean-cc: {out}: link.shared.foreign: GCC's {k} is in the link twice, as '{m}' and as '{n}'; a checked shared object has each CRT object once, as gcc links it"
+              crtOwners := crtOwners.insert n k
+          for (k, _) in crts do
+            unless crtOwners.toList.any (·.2 == k) do
+              die s!"lean-cc: {out}: link.shared.foreign: the link has no input section from GCC's {k}; a checked shared object has each of GCC's CRT objects (crti.o, crtbeginS.o, crtendS.o, crtn.o) once, as gcc links it"
         -- Each input section of unit records the map lists, one by one
         -- (#467's eighth to tenth reviews): one a linker script discarded
         -- (`/DISCARD/`) or placed in another output section, where it is
@@ -945,13 +988,29 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- among its inputs (PR 61's fifth review): foreign code, as
         -- lean-cc's objects are never LTO bytecode.
         let tmp ← UnitRecord.gccTempDir
+        -- Under `-shared`, a linker script the link loaded (by any
+        -- library option, gcc's own `-lc` and `-lgcc_s` among them) is the
+        -- toolchain's, in one of gcc's or ld's own directories (by real
+        -- path): one a `-L` directory of the user's supplies, or a
+        -- sysroot moved, is a script of the link's own (D1).
+        let toolDirs ← if o.shared then
+            List.filterMapM (fun (d : String) => do
+              try pure (some (← IO.FS.realPath d).toString) catch _ => pure none) pre.toolDirs
+          else pure []
         for l in UnitRecord.mapLoads mapText do
           unless ← System.FilePath.pathExists l do
             if pre.lto && UnitRecord.isLtransTemp tmp l then continue
             die s!"lean-cc: {out}: the linker's map says it loaded '{l}', which is no file the driver can find, so whether it is a shared library with lean-cc's units cannot be known; not supported for a checked link"
           if ← System.FilePath.isDir l then continue
+          if o.shared then
+            let head ← try (do (← IO.FS.Handle.mk l .read).read 8) catch _ => pure ByteArray.empty
+            unless head.isEmpty || UnitRecord.isElf head || UnitRecord.isArchive head do
+              let rp ← try pure (← IO.FS.realPath l).toString catch _ => pure l
+              let dir := ((System.FilePath.mk rp).parent.map (·.toString)).getD ""
+              unless toolDirs.contains dir do
+                die s!"lean-cc: {out}: the link loaded the linker script '{l}', which is not one of the toolchain's (in gcc's or ld's own library directories): a script of the link's own can place, add or move the bytes of a checked shared object's CRT objects (D1, docs/design/CODE-MODELS.md section 10)"
           if ← UnitRecord.sharedWithRecords l then
-            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): lean-cc makes no shared objects (milestone 6), so a link with one is outside the profile"
+            die s!"lean-cc: {l}: a shared library with lean-cc's units (loaded by the link, from a linker script): a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile"
         -- The recorded units, recompiled as they were compiled
         -- (`CUnit.compileRecorded`).
         let mut replayed : Array Compiled := #[]
@@ -1002,6 +1061,13 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             replayed := replayed.push { path := d.path, prog := p, obj, record := r, pie := d.pie, pic := d.pic,
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level }
         let us := here ++ replayed.toList
+        -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
+        -- PIE or non-PIC unit's code may bind its calls to preemptible
+        -- symbols or need text relocations.
+        if o.shared then
+          for u in us do
+            unless CUnit.codeModelOf u.pie u.pic == .pic do
+              die s!"lean-cc: {out}: -shared: the unit '{u.path}' was not compiled as PIC (-fpic or -fPIC); a shared object's units must all be"
         -- The freestanding startup calls `main` with no arguments: only
         -- `int main(void)` of a checked unit (PR 21's fifth review), decided
         -- before any way out of the check (PR 61's third review).
@@ -1050,6 +1116,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- link took no member): nothing is checked, which
         -- `-fvcc-require-image-check` refuses (PR 61's first review).
         if us.isEmpty then
+          if o.shared then
+            die s!"lean-cc: {out}: -shared: the link included none of the lean-cc units its inputs carry (an archive of lean-cc's units of which it took no member?), so the shared object would not be checked; a checked shared object holds at least one lean-cc unit with code or data"
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the link included none of the lean-cc units its inputs carry, so the linked-image check has no unit to check"
           notChecked.set (some "the link included none of the lean-cc units its inputs carry")
@@ -1058,6 +1126,8 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- nothing to compare (PR 61's second review): not checked.
         let cus := us.map fun u => CUnit.unitOfObj u.path u.obj
         unless CUnit.hasCheckedBytes cus do
+          if o.shared then
+            die s!"lean-cc: {out}: -shared: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the shared object; a checked shared object holds at least one lean-cc unit with code or data"
           if o.requireImageCheck then
             die s!"lean-cc: -fvcc-require-image-check: {out}: the lean-cc units in the image have no code or data (declarations alone), so the linked-image check would compare nothing with the image"
           notChecked.set (some "its lean-cc units have no code or data (declarations alone), so the check would compare nothing")
@@ -1074,7 +1144,21 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           timed ref "check-image" (CheckImage.postLink path
             (us.map fun u => CUnit.unitOfObj u.path u.obj) (CUnit.foreignOf (us.map (·.prog)))
             (iface := some (CUnit.ifaceOfTagged (us.map fun u => (u.prog, u.obj.tag))))
-            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag))) (display := out))
+            (protos := CUnit.protosOfTagged (us.map fun u => (u.prog, u.obj.tag)))
+            (envRet := if o.shared then some CheckImage.sharedEnvRet else none)
+            (start := if o.shared then none else some CheckImage.defaultStart) (display := out))
+          -- A shared object: each file with records is its units alone
+          -- but for read-only call frame information, and the
+          -- initialisers and finalisers are the CRT's
+          -- (`CheckImage.sharedProvenanceProblems`).
+          if o.shared then
+            let rows ← match UnitRecord.mapRows mapText with
+              | .ok rs => pure rs
+              | .error e => die s!"lean-cc: {out}: the linker's map cannot be read: {e}"
+            let ps ← CheckImage.sharedProvenance path (us.map fun u => CUnit.unitOfObj u.path u.obj)
+              (CUnit.foreignOf (us.map (·.prog))) rows (fun n => !(recsOf.getD n []).isEmpty) (crtOwners[·]?)
+            unless ps.isEmpty do
+              die (String.intercalate "\n" (s!"lean-cc: {out}: the shared object is not one lean-cc checks:" :: ps.map fun p => s!"  {p}"))
           -- The freestanding startup's call reaches the checked main, not
           -- a wrapper or another definition (PR 21's seventh review).
           if free then
