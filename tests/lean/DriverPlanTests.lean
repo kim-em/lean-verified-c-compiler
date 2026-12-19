@@ -373,8 +373,8 @@ private def honoured (args : List String) : Bool := (ok args).isSome && refusal 
   (fun c => (c.functionSections, c.dataSections)) == some (true, false)
 #guard (cg ["-ffunction-sections", "-fno-data-sections", "-fdata-sections", "x.c"]).map
   (fun c => (c.functionSections, c.dataSections)) == some (true, true)
--- -fstack-clash-protection: accepted under the dated exception of
--- decision 62:b (no further stack probes until milestone 11), recorded.
+-- -fstack-clash-protection: accepted and recorded; every compile gives
+-- its guarantee (compile_stackFrontier, docs/TRUST.md *The finite stack*).
 #guard honoured ["f.c", "-fstack-clash-protection"]
 -- Accepted flags are forwarded to the host steps of the user's own
 -- preprocessing and assembly, these as others.
