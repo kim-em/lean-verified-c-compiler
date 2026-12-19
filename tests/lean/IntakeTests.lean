@@ -180,7 +180,9 @@ theorem self_read_rejected : True := by
       "struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / s.b}; return s.b; }",
       "int f(void) { int a[2] = {a[1], 1}; return a[0]; }",
       "int f(void) { int a[2] = {1, a[1]}; return a[0]; }",
-      "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }"].map ids?
+      "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
+      "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
+      "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }"].map ids?
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
@@ -1227,8 +1229,11 @@ theorem user_initv_ordinary : True := by
     let a := ids? "int f(int __initv) { { int __initv = 7; int a[2] = {[1] = __initv, [0] = 0}; return a[1]; } }"
     let b := ids? "int f(int normal) { { int normal = 7; int a[2] = {[1] = normal, [0] = 0}; return a[1]; } }"
     let c := ids? "int f(int __initv) { return __initv; }"
-    unless (a, b, c) == (some ["slice.init-order"], some ["slice.init-order"], some []) do
-      throwError m!"got {repr (a, b, c)}"
+    -- A shadowed `__initv` with no other reason for refusal: main refused
+    -- it by its name (`isUserInitvName`).
+    let d := ids? "int f(int __initv) { { int __initv = 7; return __initv; } }"
+    unless (a, b, c, d) == (some ["slice.init-order"], some ["slice.init-order"], some [], some []) do
+      throwError m!"got {repr (a, b, c, d)}"
   trivial
 
 theorem fun_align_rejected :
@@ -2197,6 +2202,10 @@ theorem range_float_op_rejected : True := by
     let r := (idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }").map
       (·.contains "slice.range")
     unless r == some true do throwError m!"got {repr r}"
+    let r2 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)(0.0 + 1.0)}; return a[1]; }"
+    unless r2 == some ["slice.range"] do throwError m!"under a conversion: got {repr r2}"
+    let r3 := idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }"
+    unless (r3.map (·.contains "slice.range")) == some false do throwError m!"a constant: got {repr r3}"
   trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,

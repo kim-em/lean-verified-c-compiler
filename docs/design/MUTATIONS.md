@@ -7537,3 +7537,14 @@ added, run once and killed by their named tests:
 | `s1-self-read-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a read of any constant path of the object counts as stored | tests/lean/IntakeTests `self_read_rejected` | not measured |
 | `s1-self-read-whole` | Frontend/Slice | Slice.checkInitOrder: a whole-object store is checked for self-reads too | tests/lean/IntakeTests `self_read_stored_accepted` | not measured |
 | `s1-range-float` | Frontend/Slice | Slice.replicatedAt?: a replicated floating operation is in the slice | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 3 of #749: an address of the object stored by an earlier
+step can carry a later read past the stored-path check, and a floating
+constant under a conversion escapes a check of the value's own type.
+Two mutations were added, run once and killed by their named tests, with
+the round-2 four rerun (6/6):
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read-leak` | Frontend/Slice | Slice.selfReadAt?: after an address of the object is stored, a read of a stored subobject is still accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-range-float-inner` | Frontend/Slice | Slice.Expr.floatValued: only the value's own type is looked at, not its floating constants | tests/lean/IntakeTests `range_float_op_rejected` | not measured |

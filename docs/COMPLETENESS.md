@@ -594,7 +594,9 @@ structural comparison of `Ast.Program`).
   steps stored, and writes by one: `int a[2] = {1, a[0]};` and `{(a[1]
   = 9, 1), 2}` are accepted, `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
   s.x + 1 }` and a value passing the object's address to a call (`{1,
-  f(&s.b)}`) are refused, an array of scalars included (no prefill there,
+  f(&s.b)}`) are refused, as is, after an address of the object is
+  stored, a later value naming it that reads anything (`{&s.b, (q =
+  s.p, 1 / *q)}`), an array of scalars included (no prefill there,
   but the read is of an indeterminate value). A whole-object store (a
   scalar's initialiser, `int x = x + 1;`) is not checked: it has no
   prefill. Some of these main accepted (a first value, evaluated in
@@ -608,7 +610,9 @@ structural comparison of `Ast.Program`).
   temporary and its later stores read it, so the value is evaluated
   at most once. It does so only for a range of more than one element
   (`[0 ... 0] = n` is one store, accepted), with one temporary for each
-  such scalar value (`[0 ... 1] = {n, m}` gets two, each refused). The
+  such expression leaf of the range's value (`[0 ... 1] = {n, m}` gets
+  two, each refused; `[0 ... 1] = s` with a structure `s` gets one of the
+  structure's type). The
   pinned frontend mis-elaborates a range nested in such a range
   (`struct R r[2] = {[0 ... 1] = {.v = {[0 ... 1] = n}}};` reads an
   undeclared `__range.0`), which the driver reports as the frontend's
@@ -618,11 +622,19 @@ structural comparison of `Ast.Program`).
   value at each element (one read survived the override), is now
   refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
   replicated reads (`checkReplicated`), is refused for the temporary too
-  (`tests/lean/IntakeTests.lean`, the range guards). A range of values
-  that read nothing (`[0 ... 1] = 7`) stays accepted. Lifting the
-  refusal means admitting the temporary: its assignment in the first
-  store and its reads in the later ones, with the temporary named by
-  nothing else.
+  (`tests/lean/IntakeTests.lean`, the range guards). A range with no
+  temporary repeats each leaf of its value at each element (an
+  expression as a store, a string as a string step, `{}` as a zero
+  step); the intake accepts the repeated expression stores only when
+  every evaluation gives one value (`Slice.checkReplicated`): `[0 ...
+  1] = 7` is accepted, while `[0 ... 1] = (int *)16` (each conversion
+  takes the provenance exposed then) and, with floats, `[0 ... 1].x =
+  1.0 + 1.0` (each floating operation may choose another NaN) are
+  refused with no temporary. Lifting the refusal of the temporary means
+  admitting it: its assignment in the first store and its reads in the
+  later ones, with the temporary named by nothing else; lifting the
+  second needs the replicated value shared, or shown to have one
+  result.
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a source-path driver refusal outside `compileUnit`, which
