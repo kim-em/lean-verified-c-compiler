@@ -1691,7 +1691,8 @@ values that only share a position the frontend made up (offset 0) are
 refused too, as a precaution. The later stores of a range whose value is
 held in a `__range.N` temporary (one with side effects or that reads an
 object), which read the temporary, are reported here as well, when two
-of them survive the overrides, once per initialiser however many
+stores of the value survive the overrides (the first, which assigns the
+temporary, counts: `int a[2] = {[0 ... 1] = n};` is reported), once per initialiser however many
 ranges; `checkLocal` reports each temporary besides, once per temporary
 (`int a[4] = {[0 ... 1] = n, [2 ... 3] = m};` gets three `slice.range`s).
 Telling a temporary from a user's `__range`, renamed
@@ -1792,55 +1793,6 @@ order (`{[0 ... 1].x = 1, [0].y = ...}`). -/
 def layoutDescentAt? (steps : List InitStep) : Option SrcPos :=
   descentAt? ((layoutStores steps).map (·.loc))
 
-mutual
-/-- Does the expression name the automatic object `x` (`var (.local
-x)`) anywhere in it, in every form the frontend has, under `sizeof` of
-an expression too (syntactic and conservative: a statement expression
-or a compound literal counts as naming it, being refused anyway)?
-
-This is how `checkInitOrder` tells which initialisers can reach the
-object being initialised. Inside the slice, nothing but an expression
-naming `x` can reach `x` during its own initialiser (the escape
-argument): its address cannot have been taken before its declarator,
-whose scope starts there (C17 6.2.1p7); a jump back to the declaration
-in its block, or into its scope past it, is refused (`slice.goto-reinit`,
-`slice.jump-init`); statement expressions and compound literals are
-outside the slice; and a pointer to an earlier instance, from an earlier
-iteration of a loop around its block, is to an object whose lifetime has
-ended (6.2.4p2: a use of it is undefined). So a function called by an
-initialiser reaches `x` only through an address that the initialiser
-itself takes by naming `x`. -/
-def Expr.namesLocal (x : String) : Expr → Bool
-  | .mk n _ _ _ => ExprNode.namesLocal x n
-
-def ExprNode.namesLocal (x : String) : ExprNode → Bool
-  | .var (.local y) => y == x
-  | .var (.global _ _) | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
-  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
-  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => Expr.namesLocal x e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
-  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
-  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
-  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-      Expr.namesLocal x a || Expr.namesLocal x b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
-  | .vmPtrCompoundAssign c t e _ =>
-      Expr.namesLocal x c || Expr.namesLocal x t || Expr.namesLocal x e
-  | .call f args _ _ => Expr.namesLocal x f || Expr.argsNameLocal x args
-  | .builtin _ args _ _ => Expr.argsNameLocal x args
-  | .compoundLit _ _ | .stmtExpr _ _ _ => true
-
-def Expr.argsNameLocal (x : String) : Array Expr → Bool
-  | ⟨es⟩ => Expr.listNamesLocal x es
-
-def Expr.listNamesLocal (x : String) : List Expr → Bool
-  | [] => false
-  | e :: es => Expr.namesLocal x e || Expr.listNamesLocal x es
-end
-
-
 /-- The position of a retained value of an initialiser with an
 integer-to-pointer conversion in it, when another retained value may read
 an object or have a side effect (`Expr.initPure`), at another position
@@ -1866,15 +1818,23 @@ def intToPtrSiblingAt? (steps : List InitStep) : Option SrcPos :=
   | none => none
 
 /-- The local `x` occurs in `e`, at any depth (`Expr.anyNode`: a compound
-literal's initialiser and a statement expression's body included). Unlike
-`Expr.namesLocal`, which counts every compound literal and statement
-expression as naming any object (the safe answer to whether `e` can
-reach `x`), this is the syntactic occurrence, used where the slice's
-initialiser checks attribute a use of `x` to a value: a value with a
-compound literal or statement expression is outside the slice anyway
-(`slice.expr`), so one that does not mention `x` gets no second reason
-(`struct S s = {1, ((int[]){7})[0]};`); for any other value the two
-agree. -/
+literal's initialiser and a statement expression's body included, and
+under `sizeof` of an expression too): the syntactic occurrence.
+
+This is how `checkInitOrder` tells which initialisers can reach the
+object being initialised. Inside the slice, nothing but an expression
+naming `x` can reach `x` during its own initialiser (the escape
+argument): its address cannot have been taken before its declarator,
+whose scope starts there (C17 6.2.1p7); a jump back to the declaration
+in its block, or into its scope past it, is refused (`slice.goto-reinit`,
+`slice.jump-init`); statement expressions and compound literals are
+outside the slice (`slice.expr`), so a value with one is refused
+whether or not it mentions `x`, and one that does not gets no second
+reason (`struct S s = {1, ((int[]){7})[0]};`); and a pointer to an
+earlier instance, from an earlier iteration of a loop around its block,
+is to an object whose lifetime has ended (6.2.4p2: a use of it is
+undefined). So a function called by an initialiser reaches `x` only
+through an address that the initialiser itself takes by naming `x`. -/
 def Expr.mentionsLocal (x : String) (e : Expr) : Bool :=
   Expr.anyNode (fun | .var (.local y) => y == x | _ => false) e
 
@@ -1910,8 +1870,7 @@ def Expr.selfUsesStored (x : String) (reads writes : List (List SubobjectStep)) 
       (!Expr.mentionsLocal x l || match Expr.selfPath? x l with
         | some p => writes.contains p
         | none => false) && Expr.selfUsesStored x reads writes r
-    -- Counted as naming every object by `Expr.namesLocal`, and refused
-    -- anyway (`slice.expr`).
+    -- Refused anyway (`slice.expr`), whatever they do with `x`.
     | .compoundLit .. | .stmtExpr .. => true
     | _ => false
 
@@ -1965,7 +1924,7 @@ into `x`, through which a read of an unstored subobject names nothing
 leaves the bytes of a wider one unspecified (C17 6.2.6.1p7) where the
 semantics keeps them (`{{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`).
 From then on a value naming `x` must read nothing. A value that does not
-name `x` cannot reach it (`Expr.namesLocal`). For an object with a
+name `x` cannot reach it (`Expr.mentionsLocal`). For an object with a
 structure or union in it `compSelfUseAt?` refuses every value naming it
 that may read or modify an object first, so the structure examples here
 are refused by it (`checkInitOrder`); the rules hold for them too. -/
@@ -1997,8 +1956,9 @@ C17 gives the literal its own object (6.5.2.5p4-p6), whose value is then
 `s`'s (6.7.9p13): `s.a` is 1 there. The steps do not tell that from
 `{1, (s.a = 9, 2)}`, so every such value is refused, conservatively.
 The test is on the steps (a member step), not the type: an array of
-structures initialised by whole values has none, and is refused for its
-type anyway (`slice.type`). An array of scalars cannot be initialised
+structures initialised by whole values has none, and is refused anyway:
+each structure-valued lvalue conversion for its type (`slice.type`), and
+each store of a whole structure into an element (`slice.init`). An array of scalars cannot be initialised
 from a literal in C17; the frontend gives `int a[2] = (int[2]){1, a[0]};`
 the braced list's meaning, where GCC 11.5 refuses an array compound
 literal initialising an automatic array, whatever its elements (and
@@ -2030,13 +1990,21 @@ object (`Expr.initPure`) and either
   may read an object or have a side effect (`intToPtrSiblingAt?`: where
   the conversion is evaluated among the other values matters, even in
   layout order),
-
+* `x` has a structure or union in it and such a value mentions `x`
+  (`compSelfUseAt?`), unless one step initialises the whole object,
+* a value mentions `x` other than to read, or simply assign, by a
+  constant path, a subobject an earlier step stored, or after a value
+  that writes `x` or names it reading nothing (`selfReadAt?`, which also
+  allows the assignment of a path a later nonzero constant stores;
+  `{[1] = a[0]}` and `{[0] = 1, [2] = (a[1] = 9, 2)}` are refused here),
+  unless one step initialises the whole object,
 * the stores' values, taken in layout order (`layoutStores`), are out of
   their order in the list (`layoutDescentAt?`), or
 * a value that may read or modify an object (conservatively: a read
-  counts too, as for the first case) names `x` (`Expr.namesLocal`: the
-  only way to reach `x` during its initialiser) and there is a zero step
-  or a string step, whose place among the stores need not be GCC's:
+  counts too, as for the first case) mentions `x` (`Expr.mentionsLocal`:
+  the only way to reach `x` during its initialiser) and there is a zero
+  step or a string step, whose place among the stores need not be GCC's
+  (`int a[3] = {1, (a[0] = 9, 2)};`):
   `struct S s = {.b = (s.a.x = 9, 2), .a = {}};` (GNU, C23) zeroes `s.a`
   last in list order, first in layout order, and
   `{.b = (s.s[0] = 'z', 1), .s = "ab"}` initialises `s.s` last.
@@ -2048,7 +2016,7 @@ lean-c-frontend's decision 56 (lean-c-frontend#318) every value is
 evaluated at its own step, in place, so a value that names `x` reads or
 writes it there: `int a[2] = {1, a[0]};` reads `a[0]` after the store
 of 1, as GCC (`-O0`) does, and is accepted (no zero or string step).
-The self-reference case still refuses `int a[3] = {[0] = 1, [2] = (a[1] =
+`selfReadAt?` refuses `int a[3] = {[0] = 1, [2] = (a[1] =
 9, 2)};` and `int a[2] = {[1] = a[0]};`, whose implicit zeros the
 frontend places at a time of its choosing (6.7.9p19 leaves it open),
 conservatively: the pinned frontend's place for those (right after the
