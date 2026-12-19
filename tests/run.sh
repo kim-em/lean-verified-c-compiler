@@ -3050,6 +3050,8 @@ int __wrap_fprintf(FILE *s, const char *f, ...) {
   int r = vfprintf(s, f, ap); va_end(ap); return r; }
 int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
+int __real_puts(const char *s);
+int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3084,9 +3086,9 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
-  # memcpy, printf, fprintf and snprintf, one line per call in order with
+  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
-  # fprintf's stream and snprintf's size; each line is the name, a space
+  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
   # and its details, written to the file $VCC_LIBC_TRACE names, apart
   # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
@@ -3095,7 +3097,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then

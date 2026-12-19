@@ -773,8 +773,8 @@ printf '%s\n' '__attribute__((visibility("hidden"))) int f(void);' '__attribute_
 # a restriction (one explicit visibility per unit).
 printf '%s\n' 'int a __attribute__((visibility("hidden"))), b __attribute__((visibility("default")));' 'int main(void) { return a + b; }' > "$out/c-ab.c"
 # A function named visibility, called: no attribute (with an int
-# argument, as the slice has no string literals; DriverTests'
-# visibility_attr_guard checks the call with a string).
+# argument; DriverTests' visibility_attr_guard checks the call with a
+# string).
 printf '%s\n' 'int visibility(int s) { return s; }' 'int main(void) { return visibility(0); }' > "$out/c-fn.c"
 for c in c-ph c-ih c-hd c-pu c-ab; do
   if "$cc" -c "$out/$c.c" -o "$out/$c.o" 2>"$out/$c.err"; then fail "$c.c must be refused"

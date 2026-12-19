@@ -1082,14 +1082,31 @@ a nested structure (`struct S { struct { char a[2]; } inner; } s = {
 "a" };`) it records one while probing whether the literal initialises
 the enclosing structure, then uses only the code units for the member.
 `prune`, not the elaboration, removes such an entry, as it removes the
-literal of `sizeof "abc"`. `InSlice.strings` (see there, and `prune`) is unchanged: `slice.string` refuses the
-entries that survive `prune`. For a literal as an
-expression see `Slice.checkExpr`, `Slice.prune` and `InSlice.strings`
-(`char *p = "hi";` is refused, `slice.string` and `slice.expr`): the main
-statements' initial memory places the literal's block at its label
-`tag..str.N` (`ImageStart`'s `pin`; `ImageMem` checks the address of a
-block revealed at startup; ledger decision 49:d), and the compiler does not emit the
-literals there yet (the next PRs).
+literal of `sizeof "abc"`.
+
+A literal as an expression in a function body (`puts("hi")`, `const
+char *p = "hi";`, `"xyz"[2]`) is in the slice: `Slice.checkExpr` admits
+`stringLit` as an lvalue (converted to a pointer to its first element;
+the frontend folds `sizeof "abc"` to a constant before the check, and
+`prune` removes its unused entry), and the compiler emits each entry of the
+unit's `strings` that survives `prune` as a read-only object of the unit
+(`Lower.strGlobal`: its code units as `.int` items, of the element
+type's size and alignment), in `.rodata` at the label `tag..str.N`,
+where the main statements' initial memory places the literal's block
+(`ImageStart`'s `pin`; `ImageMem` checks the address of a block
+revealed at startup; ledger decision 49:d); `stringLit` lowers to the object's address.
+`InSlice.strings` (`slice.string`, `Slice.stringsOk`) checks that the
+entries are as the compiler emits them (no symbol a declaration of the
+unit or an earlier literal has, nonempty, fewer than `2 ^ 32` code
+units, 1, 2 or 4 bytes wide with every code unit in range, named
+`.str.N` with `N` decimal); the frontend gives every literal such an
+entry, except that when a declaration's assembler name is a literal's
+(`extern int x __asm__(".str.0");`) it renames the literal (`.str.0.1`),
+which `Slice.litName` refuses. tests/intake/accept/string-expr.c and
+tests/intake/accept-libc/strings.c are in the slice. A literal's address
+in a static initialiser (`const char *s = "hi";` at file scope) stays
+refused, `names.symbol` (tests/intake/reject/string-static-init.c),
+until the compiler emits such relocations (the next PR).
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
@@ -1157,9 +1174,9 @@ constraint violation (6.7.9p16: the initialiser of an aggregate "shall
 be" a brace-enclosed list, outside a constraint), so no diagnostic is
 required and the meaning given is one C allows.
 
-Missing: string literals as expressions (decay to a pointer, arguments,
-`static const char *p = "hi";`) and their emission into `.rodata`, which
-wait on decision 49; automatic initialisation of the rows of an array of
+Missing: a string literal's address in a static initialiser
+(`static const char *p = "hi";`, refused by `names.symbol` until the
+compiler emits its relocation); automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static

@@ -4081,8 +4081,10 @@ kind, `SemTestsFltCompoundFrontend`).
 
 One mutation per rule of docs/C-SEMANTICS.md, *String literals*, each
 killed by a test of `VerifiedCC/C/SemTestsStrings.lean` (the intake's
-refusal by the kernel-checked `string_unit_rejected` of
-tests/lean/IntakeTests).
+conditions on a literal, `Slice.stringsOk`, by the kernel-checked
+`string_unit_checked`, `string_unit_names` and `string_unit_decl` of
+tests/lean/IntakeTests, and the name and size conditions by the emission
+proofs that use them, below).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4097,12 +4099,32 @@ tests/lean/IntakeTests).
 | `str-init-count` | C/Strings | strInitBytes: the last unit copied is a zero | `init_string_drop_null` | |
 | `str-init-room` | C/Step | Step.initString: a literal longer than the array (beyond its null) initialises it, truncated | `init_string_too_long_stuck` | |
 | `str-init-volatile` | C/Step | Step.initString: an array with a volatile part is initialised in one silent step | `init_string_volatile_stuck` | |
-| `str-slice-refusal` | Frontend/Slice | check: a unit with string literals is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_rejected` | |
+| `str-slice-refusal` | Frontend/Slice | checkStrings: a literal not as the compiler emits it is refused under another id (`slice.expr`) | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-decl` | Frontend/Slice | strOk: a literal's symbol may be a name the unit declares | tests/lean/IntakeTests `string_unit_decl` | |
+| `strx-dup` | Frontend/Slice | strOk: two literals may have one symbol | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-empty` | Frontend/Slice | strOk: a literal may have no code unit | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-width` | Frontend/Slice | strOk: a code unit may be 8 bytes wide | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-range` | Frontend/Slice | strOk: a code unit may be out of its width's range | tests/lean/IntakeTests `string_unit_checked` | |
+| `strx-name-digits` | Frontend/Slice | litName: `.str.` followed by any characters | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-empty` | Frontend/Slice | litName: `.str.` with no digit | tests/lean/IntakeTests `string_unit_names` | |
+| `strx-name-asked` | Frontend/Slice | litOk: the literal's name is not asked | Proof/Emit/TotalUnit `litName_of_stringsOk` | `plain_of` (the emitted label is no other symbol's); not measured |
+| `strx-size` | Frontend/Slice | litOk: a literal may have `2 ^ 32` code units or more | Proof/Emit/TotalUnit `lit_align` (the object's size below `2 ^ 63`) | not measured |
 | `str-block-unit` | C/Program | Linked.strBlock: the unit is not compared (another unit's `.str.0`) | `str_per_unit` | |
 | `str-init-vol-above` | C/Step | Step.initString: a member of a volatile structure is initialised silently | `init_string_volatile_member_stuck` | |
 | `str-prune-keep` | Frontend/Slice | prune: the removed definitions' literals are kept | tests/lean/IntakeTests `unused_helper_string_pruned` | the `#guard`s on `intake?` |
 | `str-prune-drop` | Frontend/Slice | prune: every literal is removed | tests/lean/IntakeTests `used_helper_string_kept` | |
 | `str-init-drop-siblings` | C/Step | Step.initString: the other pending steps are dropped | `init_string_keeps_siblings` | |
+
+The `strx-` mutations come from the PR that compiles literal
+expressions: each is a condition of `Slice.stringsOk`. The emission
+proofs use the name (a literal's label is no other symbol's:
+`TotalUnit.litName_of_stringsOk`, used by `plain_of`), the size bound
+(its object within `NamesOk.align`: `lit_align`), the width and the
+declaration and earlier-literal conditions; the startup proofs use the
+nonempty one (a positive block size). The range condition is the
+intake's own (the emitted bytes and the startup bytes both take a code
+unit's low bytes). No test can hold a literal of `2 ^ 32` code units, so
+`strx-size` and `strx-name-asked` are killed by those proofs.
 
 `str-block-unit` to `str-prune-drop` come from Codex's first review of the PR: string symbols
 are per unit (each unit numbers its own `.str.N`), the volatility of an
