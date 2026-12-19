@@ -1102,8 +1102,9 @@ is `e` (equal as terms; the frontend's `BEq` on expressions is opaque to
 the logic, so it is not used). The frontend gives each element of a GNU
 range designator whose value has no side effects and reads no object,
 for each expression leaf of the value, a store of the same expression, at the same source position (`[0 ... 1] =
-7`; a value that reads an object or has side effects it holds in a
-`__range.N` temporary, since its decision 56), whose value GCC's range
+7`; a leaf of a range of more than one element that reads an object or
+has side effects it holds in a `__range.N` temporary, assigned at its
+first surviving store, since its decision 56), whose value GCC's range
 shares (it may compute an address again at each store, with the same
 result); two expressions written separately differ in their
 positions (`Expr.loc`), so only a range's share a value. -/

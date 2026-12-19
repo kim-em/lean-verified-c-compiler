@@ -1943,8 +1943,11 @@ into `x`, through which a read of an unstored subobject names nothing
 leaves the bytes of a wider one unspecified (C17 6.2.6.1p7) where the
 semantics keeps them (`{{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}`).
 From then on a value naming `x` must read nothing. A value that does not
-name `x` cannot reach it (`Expr.namesLocal`). -/
-def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option SrcPos
+name `x` cannot reach it (`Expr.namesLocal`). For an object with a
+structure or union in it `compSelfUseAt?` refuses every value naming it
+that may read or modify an object first, so the structure examples here
+are refused by it (`checkInitOrder`); the rules hold for them too. -/
+def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option (SrcPos × String)
   | _, _, [] => none
   | dirty, stored, .store path v :: rest =>
     if Expr.initPure v then selfReadAt? x (dirty || Expr.namesLocal x v) (path.toList :: stored) rest
@@ -1952,8 +1955,30 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
       selfReadAt? x dirty (path.toList :: stored) rest
     else if !dirty && Expr.selfUsesStored x [] (stored ++ nonzeroStored rest) v then
       selfReadAt? x true (path.toList :: stored) rest
-    else some v.loc
+    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier one stored an address in it or wrote it, after which what the earlier stores wrote is no longer known to the slice (a stored pointer may reach any subobject, a write to a union member leaves its other bytes unspecified)")
+    else if Expr.anyNode (fun | .assign l _ => Expr.namesLocal x l | _ => false) v then
+      some (v.loc, "an initialiser writes the object it initialises other than by a simple assignment to a subobject an earlier initialiser stored or a later one stores a nonzero integer constant into, or reads it besides: a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
+    else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
+
+/-- The position of the first value of `x`'s initialiser that names `x`
+and may read or modify an object, when a step's path goes into a
+structure or union member: the frontend (GNU mode, `compoundAsList?`)
+elaborates a compound literal of a structure's type that initialises it
+as the braced list it holds, as GCC does, so in `struct S s = (struct
+S){1, (s.a = 9, 2)};` the write of 9 lands after the store of 1, where
+C17 gives the literal its own object (6.5.2.5p4-p6), whose value is then
+`s`'s (6.7.9p13): `s.a` is 1 there. The steps do not tell that from
+`{1, (s.a = 9, 2)}`, so every such value is refused, conservatively; an
+array of scalars cannot be initialised from a literal in C17, and the
+GNU extension's meaning there is the braced list's. -/
+def compSelfUseAt? (x : String) (steps : List InitStep) : Option SrcPos :=
+  let inComp := steps.any fun
+    | .store p _ | .zero p | .string p .. => p.any (· matches .member ..)
+  if !inComp then none else
+  steps.findSome? fun
+    | .store _ v => if !Expr.initPure v && Expr.namesLocal x v then some v.loc else none
+    | _ => none
 
 /-- C17 6.7.9p19 initialises the subobjects in initialiser list order,
 and the frontend gives a local's initialisation steps in that order
@@ -2009,9 +2034,12 @@ def checkInitOrder (x : String) (steps : Array InitStep) : Result :=
   | some pos => reject "slice.init-order" pos
       "an integer-to-pointer conversion in an initialiser takes the provenance of what is exposed when it is evaluated, and another value of the same initialiser may read an object or have a side effect: C17 6.7.9p23 leaves their evaluations indeterminately sequenced, and the semantics takes list order"
   | none =>
-  match (if C.wholeInit steps then none else selfReadAt? x false [] steps.toList) with
+  match (if C.wholeInit steps then none else compSelfUseAt? x steps.toList) with
   | some pos => reject "slice.init-order" pos
-      "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give (a structure or union is filled with zeros first)"
+      "an initialiser of an object with a structure or union in it names the object and may read or modify it: the steps do not tell a braced list from a compound literal of the structure's type, which C17 gives its own object"
+  | none =>
+  match (if C.wholeInit steps then none else selfReadAt? x false [] steps.toList) with
+  | some (pos, why) => reject "slice.init-order" pos why
   | none =>
   match layoutDescentAt? steps.toList with
   | some pos => reject "slice.init-order" pos
