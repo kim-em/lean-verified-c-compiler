@@ -657,7 +657,7 @@ theorem step_CS {E : EnvSpec} {log : List Event} (ha : Cpd ⟨L, a⟩ m lhs rhs 
     refine ⟨rfl, _, _, rfl, ?_⟩
     have hl : Good ⟨L, a⟩ m lhs := by
       obtain ⟨rr, t, l, rfl, hb, -⟩ := ha.var
-      exact .inr ⟨rr, t, l, rfl, by simp [hb]⟩
+      exact .inr (.inl ⟨rr, t, l, rfl, by simp [hb]⟩)
     have hr : Good ⟨L, a⟩ m rhs := .inl (by simp [ha.val])
     cases hred with
     | unfold hk =>
