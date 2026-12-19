@@ -97,8 +97,8 @@ structure Facts (program : Ast.Program) (output : String) where
   for `output` (the continuation, with any activation of `main` and a
   memory sound once its scopes end), through states whose traces are
   the calls made so far (`hP`), or waits as allowed (`PutW`). -/
-  main : ∀ o A {m₀ : Mem} (log₀ : List Event) {P : List Event → Prop} {W Q : State × List Event → Prop}, Pre o A m₀ → MemOK m₀ →
-    (∀ c, PutW c → W c) → (∀ p, WritesPre output.toList p → P (log₀ ++ p)) →
+  main : ∀ o A {m₀ : Mem} (log₀ : List Event) {P : List Event → Prop} {W Q : State × List Event → Prop},
+    Pre o A m₀ → MemOK m₀ → (∀ c, PutW c → W c) → (∀ p, WritesPre output.toList p → P (log₀ ++ p)) →
     (∀ evs m k (a : Act), Writes output.toList evs → a.fn = mainDecl → MemOK (m.freeAll k.scopes) →
       Reach (openLTS (linkedOf program o) (env A)) (fun c => P c.2) W Q (.ret (.int 0) k a [] m, log₀ ++ evs)) →
     Reach (openLTS (linkedOf program o) (env A)) (fun c => P c.2) W Q
