@@ -12205,9 +12205,13 @@ justified*):
    provenance, and `q != 0` or `q - q` with a neighbour's provenance
    while that neighbour is live). A pointer into a
    foreign object that the linked units declare and one of them uses
-   is covered, when the compiler admits the declaration (a complete
-   type: `compileObj` refuses a used global of no size, `Lower.global`,
-   and the source block then has the declared size, `startSize_of`),
+   keeps that object as a candidate at the load (whether a later use is
+   covered then depends on that use, as for any pointer: the ambiguity
+   below, a contract's check), when the compiler admits the declaration
+   (a complete type: intake refuses a used array of unknown bound before
+   lowering, the slice's object types, `QualType.object?`, checked by
+   `sourceCheck`, and the source block then has the declared size,
+   `C.InitBlock.objEnv`, `startSize_of`),
    the loaded symbol's extent covers the access, and the image passes
    the loader's checks (`--check-image` refuses some images, such as
    tests/link-image.sh's GCC PIE whose unit reads the foreign
@@ -12232,9 +12236,11 @@ justified*):
    keeps both, so `p[-1]` can pick `a`, and which a precondition
    asking for exactly one block can reject; with no neighbour there,
    `a + 2` is rebuilt as one past `a`; when no linked unit
-   uses `a`, it has no block, and `*p` alone is then undefined, as for
-   `x`). Also
-   outside the guarantee is a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution in which a unit uses such a pointer where its provenance is needed (a copy or a test against null stays in), CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST. Preserving the excluded pointers needs the relocations and the
+   uses `a`, it has no block, and `p` is rebuilt as for `x`: for
+   `p = a + 1` it is empty, and `*p` is undefined; for `p = a + 2`
+   with an exposed `b` just after `a`, it is `b`'s start, so `*p`
+   reads `b[0]` and `p[-1]` fails). Also
+   outside the guarantee is a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution in which a unit uses such a pointer where its provenance is needed (a copy stays in, and so does a test against null of a fresh load; a typed copy keeps the rebuilt pointer, whose test against null stays defined with empty provenance, or while the block that gave the provenance is live), CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST. Preserving the excluded pointers needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
@@ -12248,7 +12254,9 @@ justified*):
    (`Open.Ops.alloc`, `alloc_not_readOnly`), and the source's allocation
    is always writable (`.object true`); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
-   area covers, so its allocation is a violation (`allocBad`); (c) the
+   area covers, so an allocation there is a bad operation (`allocBad`),
+   making a response of the call's ABI shape that reaches it a
+   violation; (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
    the announced object has its provenance only through the
    integer-to-pointer rules (exposure, `Mem.IntToPtr`); (d) a foreign
@@ -12261,8 +12269,9 @@ justified*):
    int x` reserves nothing there, while a shared object's model can
    keep an eligible one, which then reserves its extent; the modelled
    size is the ELF `st_size`, except that a `__dso_handle` of size 0
-   becomes 8 where those 8 bytes fit in an allocated, non-TLS section,
-   `dsoHandleSize`, and a symbol of modelled size 0 reserves no byte), so a foreign function returning
+   read from the global and weak `.symtab` symbols (the pass that calls
+   `dsoHandleSize`; the dynamic-symbol path keeps its size) becomes 8
+   where those 8 bytes fit in an allocated, non-TLS section, and a symbol of modelled size 0 reserves no byte), so a foreign function returning
    `&count` cannot announce it either where the announcement's span
    meets a reserved range: under the theorems' premise that the
    environment's area covers the footprint (`E.imageArea`, a premise of
@@ -12295,7 +12304,8 @@ justified*):
   violation: a read that disagrees with memory before any bad operation makes the return
   impossible, while a read whose exposure or sharing closure cannot be placed, in a response
   the contract allows and that is otherwise admissible (`C.EnvRespOK`), steps to `wrong`
-  (`C.Step.envPlaceUB`, `env_ret_place_ub`); an allocation that cannot be placed (at
+  (`C.Step.envPlaceUB`, `env_ret_place_ub`); an allocation that cannot be placed (of
+  length 0, which the target's `Open.Ops.alloc` can take, `relro_page_alloc`; at
   address 0, over a live block, or over `E.imageArea`) is a bad operation
   (`EnvBadOps.allocBad`). TODO: a read-only
    allocation operation (`EnvOp.alloc` with a writability flag, a

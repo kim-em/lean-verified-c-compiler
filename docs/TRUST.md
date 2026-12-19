@@ -1421,15 +1421,17 @@ assumes of the other code in the process:
   the modelled extent of every object symbol of `L.symbols`: an
   executable's model drops a foreign component's local definitions,
   which reserve nothing there, while a shared object's model can keep
-  an eligible one; a `__dso_handle` of ELF size 0 is modelled as 8
-  bytes where those fit in an allocated, non-TLS section,
-  `dsoHandleSize`, and a symbol of modelled size 0 reserves no byte).
+  an eligible one; a `__dso_handle` of ELF size 0 read from the global
+  and weak `.symtab` symbols (the pass that calls `dsoHandleSize`; the
+  dynamic-symbol path keeps its size) is modelled as 8 bytes where
+  those fit in an allocated, non-TLS section, and a symbol of modelled size 0 reserves no byte).
   Under the theorems' premise that `E.imageArea` covers the footprint,
-  a source allocation there is forbidden (`EnvBadOps.allocBad`), so a
-  response announcing it is a violation even where the target's
-  `Open.Ops.alloc` would take the operation, and the environment
-  cannot announce it to the units where the announcement's span meets
-  that extent: a
+  a source allocation operation there is a bad operation
+  (`EnvBadOps.allocBad`), even where the target's `Open.Ops.alloc`
+  would take it, so a response of the call's ABI shape whose
+  operations reach it is a violation (the guards below), and the
+  environment cannot announce the object to the units where the
+  announcement's span meets that extent: a
   foreign function returning the address of such a global (one with a
   kept symbol that no unit declares) hands out a
   pointer without that object's provenance in the source (it takes
@@ -1582,8 +1584,8 @@ assumes of the other code in the process:
   of these only. Excluded from the guarantee: **the uses that need the
   original provenance of a pointer that a foreign component stores in
   its data at startup to storage with no block** (a test against null
-  stays in, with empty provenance, or while a neighbour that gave the
-  provenance is live). Such a pointer, a relocated `int *p = &x;` of a
+  stays in, with empty provenance, or while the block that gave the
+  provenance, a neighbour or an announced block, is live). Such a pointer, a relocated `int *p = &x;` of a
   foreign `static int x`, is integer bytes in the initial memory, which
   a unit's load converts to an object pointer with provenance only
   from the blocks live and exposed at the load
@@ -1598,9 +1600,13 @@ assumes of the other code in the process:
   needs the original provenance can fail, where the guarantee ends
   (docs/C-SEMANTICS.md, *Restrictions*, 7). A foreign startup pointer
   into a foreign object that the linked units declare and one of them
-  uses is not excluded, when the compiler admits the declaration (a
-  complete type; a used global of no size is refused, `Lower.global`,
-  and the source block has the declared size, `startSize_of`), the
+  uses keeps that object as a candidate at the load (a later use is
+  then covered or not as any pointer's is: the ambiguity below, a
+  contract's check), when the compiler admits the declaration (a
+  complete type; intake refuses a used array of unknown bound before
+  lowering, `QualType.object?`, checked by `sourceCheck`, and the
+  source block has the declared size, `C.InitBlock.objEnv`,
+  `startSize_of`), the
   loaded symbol's extent covers the access, and the image passes the
   loader's checks (`--check-image`): that object is a linked symbol
   (`C.Linked.syms` keeps a declaration that some unit uses,
@@ -1650,9 +1656,10 @@ assumes of the other code in the process:
   orientation), the pointer is restriction 3's ambiguity
   (`C.Mem.IntToPtr.two`), which keeps both candidates for a later use
   to pick (`C.Mem.SameObj`) and which a precondition asking for exactly
-  one block can reject; no candidate, the pointer has none of the
-  object's provenance, and a later use that needs it can fail, where
-  the guarantee ends. Whether a return without the announcement is
+  one block can reject; the announced object absent from the
+  candidate set (another block recovered instead, as above, or none,
+  empty provenance), the pointer has none of the object's provenance,
+  and a later use that needs it can fail, where the guarantee ends. Whether a return without the announcement is
   allowed is the contract's own requirement, separate from this
   decoding (`second_get_unannounced` in
   VerifiedCC/Target/ForeignStaticTests.lean: a contract that allows
