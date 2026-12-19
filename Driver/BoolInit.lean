@@ -610,6 +610,11 @@ fold keeps only their values (a constant, `intConst`), so the operations
 that produced them are in the source tokens only. -/
 def intLeaves : StaticInit → List Ast.Expr
   | .scalar e => match e with
+    -- An element the frontend made from a string literal's code units
+    -- (`.a = "ab", .a[2] = 'x'` keeps `"ab"`'s as constants at no source
+    -- position): no operation produced it.
+    | .mk (.intConst _) _ _ loc => if loc.line == 0 then [] else
+        match e with | .mk _ (.mk t _ _) _ _ => if intLeafTy t then [e] else []
     | .mk _ (.mk t _ _) _ _ => if intLeafTy t then [e] else []
   | .array es | .struct es => (es.attach.toList.map fun ⟨x, _⟩ => intLeaves x).flatten
   | .union _ v => intLeaves v

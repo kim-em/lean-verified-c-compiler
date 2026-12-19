@@ -290,8 +290,8 @@ BOOL_INIT_MSG = (
     "enumeration whose constants have its type, a tag or an offsetof member with no index and "
     "no sizeof, alignof or _Generic in its type name, and no pointer declarator, string "
     "literal but a whole element, compound literal, statement expression, nullptr, -> or label "
-    "address (&&); a structure or union's none of those keywords and no typedef name of _Bool) "
-    "[driver.bool-init]")
+    "address (&&); a structure or union's none of those keywords and no typedef name of _Bool, "
+    "and each integer member's as another integer object's) [driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
