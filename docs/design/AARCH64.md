@@ -48,7 +48,12 @@ SYSVABI64 2026Q3 (parameter passing, result return, the variable
 argument list appendix, the SIMD and floating-point registers, the
 PLT and dynamic linking), the Arm ARM DDI 0487 (FPCR and NEP, `FCMP`,
 `LDAR`/`STLR`, single-copy atomicity), and AAELF64 through the asm
-pin's relocation tables and GNU binutils 2.45.1.
+pin's relocation tables and GNU binutils 2.45.1. The full Arm ARM and
+AAELF64 texts were not consulted for this plan, so it records no
+revision of either: S3 records the Arm ARM revision and the pseudocode
+section behind each architectural claim it relies on (FEAT_AFP, FPCR,
+single-copy atomicity), and S4 the AAELF64 edition, separately from what
+the asm pin and binutils show.
 
 PLAN.md's provenance rules apply unchanged: no other verified compiler,
 formal C semantics, or paper about either is consulted. The pinned
@@ -209,7 +214,10 @@ x86-TSO lifting. Arm's memory model (the Arm ARM, *The AArch64
 Application Level Memory Model*) would be a separate lifting, and
 Kraken has no exclusive, acquire/release or LSE instructions yet. Until
 then the AArch64 intake refuses retained `_Atomic` objects, atomic
-operations and atomic helper calls in the AST. That is separate from
+operations and the frontend-generated atomic helper calls in the AST
+(`.call … true`). An ordinary call to a declared `__atomic_load_8`,
+with the flag clear, reaches the ordinary external-call checks, as it
+does on x86-64. That is separate from
 the driver's frontend profile, which refuses atomics during
 elaboration, before any folding: an atomic builtin
 (`__atomic_always_lock_free(4, 0)`, which the frontend could otherwise
@@ -274,7 +282,9 @@ construct must be refused on AArch64:
   locals more strictly, which refines it, so an execution test cannot
   tell the rules apart. S1 checks the rule directly at the source level
   (`char a[16]` and `_Alignas(8) char b[16]` on both targets, the
-  x86-64 rule as the control). x86-64's value is unchanged.
+  x86-64 rule as the control, and `char a[15]`, below x86-64's
+  16-byte threshold, whose alignment is the type's on both targets, so
+  a rule applying the minimum to every array is caught). x86-64's value is unchanged.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain
   at a call to a variadic function of our units (`C.VaCallOut`,
@@ -424,7 +434,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
 | composite parameters and results | refused (not representable in the IR's signatures) | F2 | AAPCS64 aggregate rules (section 4); if x86-64 admits them first, this row keeps AArch64 refusing them until F2 |
 | VLAs, `alloca` | refused | the phase that has asm milestone 21's dynamic stack, or B if x86-64 admits them first and B takes the prerequisite | dynamic stack frames and probes |
-| retained `_Atomic` objects, atomic operations and helper calls in the AST | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
+| retained `_Atomic` objects, atomic operations and frontend-generated helper calls (`.call … true`) in the AST; an ordinary call to a declared `__atomic_*` function is an ordinary external call | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
 | `_Thread_local` definitions and used declarations (not an unused declaration, as in a header, which stays accepted and is a positive control) | refused | X (asm milestone 20) | TLS relocations and blocks |
 | `long double` objects, values, signatures and operations (not `sizeof(long double)` or `_Alignof(long double)`, not an unused declaration (`tests/intake/accept/unused-ldouble.c`), and not a member that only occupies storage, as in `union U { long double x; char c; } g;` used through `sizeof g`; these are the positive controls) | refused | *(pending Q5)* | binary128 has no C format |
 
@@ -510,7 +520,10 @@ gets it wrong, not because the plan prescribes an answer.
   - a stack just below `2 ^ 48`;
   - at the high stack placement, an access to the last byte below the
     bound, the formation of the one-past pointer, and the refusal to
-    dereference it (C17 6.5.6p8).
+    dereference it (C17 6.5.6p8);
+  - the same three for a foreign-owned object placed above `2 ^ 47`
+    and passed into compiled code, so that the environment's placement
+    path is tested and not only the stack's.
 - **Pages.** Linux on AArch64 runs with 4, 16 or 64 KiB pages, and GNU
   `ld`'s default maximum page size for AArch64 is 64 KiB. The S3 design
   must say which page sizes the loader assumption covers, and how
@@ -571,7 +584,10 @@ gets it wrong, not because the plan prescribes an answer.
   - nested calls and callbacks, including a GCC callback that
     re-enters the same compiled function, which calls out through the
     same instruction: the two pending calls share a return address,
-    and the inner return must consume only the inner descriptor.
+    and the inner return must consume only the inner descriptor;
+  - a nested call with distinct continuations whose inner callee jumps
+    to the older continuation: the older pending call survives in the
+    state, and the jump takes the intended violation path.
 - **The floating-point environment** (with F1; PLAN.md, *Shared
   decisions*, and milestone 13's "Arm floating-point environment"). Which
   FPCR state is a premise, and where it holds: at loader entry, after
@@ -645,7 +661,10 @@ gets it wrong, not because the plan prescribes an answer.
     S4 states the binding and an explicit address-identity premise
     (C17 6.5.9p6), and the fixture compares the pointer obtained in the
     executable with the one obtained inside the DSO, or asserts the
-    checked-link refusal;
+    checked-link refusal. The intake refuses function pointers today,
+    so in S4 this is a hand-assembled object or a link-model fixture;
+    the C17 6.5.9p6 equality test runs through the compiler once
+    function pointers are admitted;
   - in phase X, `RELATIVE` for a PIE's local binding (`static int x;
     int *p = &x;`), with a nonzero load bias and a wrong-addend control;
   - the dynamic relocations `JUMP_SLOT`, `GLOB_DAT`, `COPY` and `ABS64`,
@@ -656,10 +675,12 @@ gets it wrong, not because the plan prescribes an answer.
   premise of the AArch64 link statement and of link totality. Cases:
   - `CALL26`/`JUMP26`: the displacement to the branch's first hop
     (`PLT(S) + A − P` for an imported function, `S + A − P` otherwise)
-    in `[-2^27, 2^27)` and a multiple of 4, at both endpoints; the
+    in `[-2^27, 2^27)` and a multiple of 4, at both endpoints: `−2^27`
+    and `2^27 − 4` accepted, `−2^27 − 4` and `2^27` refused; the
     onward binding through the PLT is checked separately, and the
     no-veneer profile admits this PLT path;
-  - `ADRP`'s page delta, at both signed endpoints;
+  - `ADRP`'s page delta, at both signed endpoints, in 4 KiB steps: the
+    last page in range on each side accepted and the next one refused;
   - a low-12 access with the wrong scale or alignment;
   - a far foreign callee from a small `.text`.
 - **External calls through the PLT.** A `bl` that reaches `f@plt` fixes
@@ -667,6 +688,10 @@ gets it wrong, not because the plan prescribes an answer.
   `JUMP_SLOT` binding decide the rest, so the S4 design must say how the
   whole path is established. Cases:
   - a PLT entry with the wrong GOT slot, with its positive neighbour;
+  - the right slot with a wrong binding: the `bl`, the PLT
+    instructions and the slot address fixed, and only the eager
+    `JUMP_SLOT` binding changed to a different callable function of
+    the same type, with the binding diagnostic asserted;
   - a link requested with a PAC-enabled PLT (`DT_AARCH64_PAC_PLT`),
     which reaches phase B's refusal or the verdict S4 chooses, against a
     plain eager PLT;
@@ -730,7 +755,10 @@ gets it wrong, not because the plan prescribes an answer.
 - **Data accesses.** Kraken models `ldp`/`stp` as two accesses in a
   fixed order, lower address first (a model limitation, #803). Volatile accesses must be emitted one by one, at their
   own width, under the implementation's volatile policy (C17 5.1.2.3p6,
-  6.7.3p8). Pairs stay available for private frame traffic. Under
+  6.7.3p8). The test is a trace of address, direction, width and order
+  for adjacent volatile bytes, a model-level fixture while the intake
+  excludes the source case, since one 8-byte read of a volatile byte
+  still gives the right value and event count. Pairs stay available for private frame traffic. Under
   FEAT_LSE2 conditions an aligned pair may be single-copy atomic, which
   differs from Kraken's two ordered accesses. A private frame pair at
   the guard's boundary must be preceded by a single-access probe, or
@@ -774,7 +802,10 @@ defining a local one. Its cases:
     `envBad` (ABI-MATCH.md).
 
 **F1: scalar FP.** Floating arguments in `v0`–`v7` (then on the
-stack), and a scalar result in the matching view of `v0` (`s0` for a
+stack; the six-parameter cap and F3's gate on unnamed floating
+arguments keep a ninth `double` out of F1's sources, so a classifier
+fixture checks eight FP registers, then the first stack slot, with a
+following integer argument still in the general bank), and a scalar result in the matching view of `v0` (`s0` for a
 `float`, `d0` for a `double`), whatever register the value came from;
 multi-register results are F2's. `d8`–`d15` preserved. The tests check the low 64 bits of `v8`–`v15`
 independently of the upper halves, across foreign calls and callbacks.
@@ -900,14 +931,20 @@ independently of the upper halves, across foreign calls and callbacks.
   carries only the pointer and the cursors cannot tell `(int, double)`
   from `(double, int)`; F3 must say how that list's metadata is
   supplied, or keep a foreign-area rule that admits the defined
-  execution. Cases: a `va_arg` past the last
+  execution. A case where the two interact: a foreign helper calls
+  back into a reader of ours that advances the live list through
+  `&ap`, and the original caller then reads the following argument,
+  checking its value and type (C17 7.16p3, 7.16.1.1p2). Cases: a `va_arg` past the last
   unnamed argument while the cursor's bytes are still readable, and one
   after `va_end`, both undefined (7.16.1.1p2), against a control that
   reads the last valid argument. Reading the ended list object's bytes
   through `unsigned char *` is a separate case (C17 7.16.1.3p2,
   6.2.6.1p4–5), refused today (decision 72; docs/C-SEMANTICS.md); a
   positive character-read control comes before that refusal is
-  lifted.
+  lifted, and so does a read of a live list: its initialised
+  representation copied to `unsigned char[]` (C17 6.2.6.1p4, 7.24.2.1),
+  after which the original is consumed and ended normally
+  (ABI-MATCH.md records this as a decision-72 case).
 
 ## 5. Emission and linking
 
@@ -942,15 +979,17 @@ independently of the upper halves, across foreign calls and callbacks.
   an optimisation. The copy's tests cover a 9-byte copy whose two
   endpoints are both unaligned, in a fixture that establishes and checks
   both address residues mod 8, with the source end against a guard page
-  (or an access trace) and destination canaries, so an extra word read
-  or written is caught, and whose lowering is either valid under the
+  and destination canaries, so an extra word read or written is caught,
+  and a read trace over the whole source interval (or a source start
+  against a guard page), so that a first load aligned down to read
+  before the source is caught too, and whose lowering is either valid under the
   alignment controls S3 admits (an 8-byte `ldr` at an odd address
   faults if alignment checking is enabled; C17 7.24.2.1 gives `memcpy`
   no alignment precondition) or rests on an S3 premise on Normal memory
   and the alignment control; the existing 4,096-byte case
   (`tests/intake/accept/memcpy.c`), which exercises the loop, and a
-  large copy whose size is not a multiple of 8, with a protected
-  endpoint, for the loop's tail; a semantic negative for an overlapping
+  large copy whose size is not a multiple of 8, with both source
+  endpoints protected or traced, for the loop's tail; a semantic negative for an overlapping
   copy (`__builtin_memcpy(a + 1, a, 8)`, C17 7.24.2.1p2); a
   zero-length copy whose operands have side effects, with valid
   pointers including a one-past pointer, where the C fixture checks the
@@ -978,10 +1017,13 @@ independently of the upper halves, across foreign calls and callbacks.
     a mutant that misaligns `sp` after the last SP-relative access and
     before a foreign call, with the verdict asserted at the foreign
     entry;
-  - AAPCS64's universal stack constraints: no access below the current
-    `sp` through any base register (an address in `x9` below `sp` is
-    mapped and escapes the SP alignment check, but is on the inactive
-    stack), with the guard-fault path witnessed explicitly;
+  - AAPCS64's universal stack constraints: no access to the inactive
+    stack interval `[T.limit, T.SP)` through any base register (an
+    address in `x9` in that interval is mapped and escapes the SP
+    alignment check, but is on the inactive stack). The positive
+    neighbour reads a global below the stack mapping through `x9`,
+    which the rule allows, and the guard-fault fixture asserts its own
+    verdict separately;
   - the callee-saved registers the placement uses are saved and
     restored, with CFI at each transition;
   - the stack grows in steps of at most the guard size, and each step,
@@ -1024,15 +1066,19 @@ independently of the upper halves, across foreign calls and callbacks.
     upstream declarative specification (section 3.1) if it has landed,
     or proves acceptance for its own output directly. The checker's
     size limits (an executable section above 127 MiB, any section
-    reaching `2 ^ 64` bytes, and the frame feasibility bound
-    `N + 32 + e < 2 ^ 64` of the asm pin's `Feasibility/Frame.lean`, which
-    several representable slots can exceed, so a wrapped size could skip
-    probes; tested on the arithmetic or a bounded prefix) are not implied by the source's `Bounds`,
+    reaching `2 ^ 64` bytes) are not implied by the source's `Bounds`,
     which caps neither the total code nor the sum of the globals: a
     large accepted unit in one `.text`, or eight tentative `2 ^ 61`-byte
     arrays in one `.bss`, fails before any link. B4 settles this, by a
     layout strategy that never reaches the limits or by a source limit;
-    a placement premise cannot discharge it. The policy is chosen before
+    a placement premise cannot discharge it. Separately, B4's frame
+    proof owns the emitted frame's arithmetic and probing bound, which
+    the checker does not compute: individually encodable stack
+    adjustments can pass `AArch64Asm.check` while the frame's total
+    wraps and skips probes. The asm pin's `Feasibility/Frame.lean`
+    states such a bound for one frame shape (`N + 32 + e < 2 ^ 64`, with
+    four saved registers and `e` of callee space); B4 states its own for
+    the actual layout, tested on the arithmetic or a bounded prefix. The policy is chosen before
     S2 lands, so that any cap is an S2 intake rule with a row in
     section 2.4's matrix, a boundary fixture and a totality premise. B5a owes the
     soundness of an accepted ELF verdict against the trusted link model,
@@ -1106,8 +1152,16 @@ independently of the upper halves, across foreign calls and callbacks.
     link with `_Alignas(4) int g[6];` in one unit and `extern int g[6];`
     in the other (docs/C-SEMANTICS.md records the case) has different
     link verdicts on the two targets, and is the test that `CLinkCheck`
-    uses the recorded target. The test also asserts the `Linked.target`
-    `CLinkCheck` builds, and has a wrong-target control. A two-unit
+    uses the recorded target end to end, from the frontend through
+    replay. It cannot show that the check itself uses the target: the
+    frontend writes the effective alignments into the AST and the check
+    reads `d'.2.align ∣ d.2.align`, so it passes whatever target the
+    check uses internally (C17 6.7.5p8 governs the alignment
+    specifiers). The test also asserts the `Linked.target` `CLinkCheck`
+    builds, with a wrong-target control, and B5b adds a fixed-AST
+    control at the check if the check comes to read the target, or
+    records that the constructor assertion is the extent of the
+    target-wiring coverage. A two-unit
     `char` case (one unit defines `char c = '\xc8';`, the other returns
     `c < 0`) is a smoke test of the whole path, not of the link check.
 
@@ -1156,6 +1210,11 @@ independently of the upper halves, across foreign calls and callbacks.
   check (`difftest.py`'s `object_problem`, for a file with no `main`)
   hard-codes ELF machine 62, so it becomes target-indexed, with an
   AArch64 compile-only positive and a wrong-machine negative.
+  - The generated ABI tests (`tests/abi/abi.py`) put every signature
+    above the fixed-parameter cap today, so they could pass on expected
+    refusals and GCC/GCC runs alone. The area adds a signature profile
+    within each phase's intake and asserts nonzero executed cases and
+    check sites in every required pairing.
   - The area sets up its own `PATH`. The x86-64 prelude (assembling
     `start.s` and the like), which today runs before any area guard,
     runs only for the x86-64 areas (section 2.3's control).
@@ -1305,7 +1364,10 @@ goldens stay unchanged, apart from moved modules.
   its own preservation through SSA (B2) and through every pass of the
   admitted schedule, the counterpart of `Proof/Opt/X64.lean`'s
   `X64Keeps` (B6). `compileWithPasses` and `Backend.report` take the
-  back end as they are. Untrusted, small (PR #760).
+  back end as they are. Byte identity cannot show that the check reads
+  `B.ready`, since `x64.ready` is `ShapeExtra.check`, so R1's tests run
+  the same otherwise-valid `Cfg.Unit` through two test back ends whose
+  `ready` differ, and assert the verdicts. Untrusted, small (PR #760).
 - **R2. The lifting leaves `Target/X64/`.** `Target/X64/Lift.lean` moves
   to `VerifiedCCSpec/Target/Lift.lean`, with names unchanged. It imports
   only the target-neutral Kraken modules it uses (effect trees, machine
@@ -1466,7 +1528,10 @@ larger domain.
   target-parametric flat floating results and the admission lemmas of
   section 2.1, an unordered-comparison control (runtime quiet NaNs in
   each operand position for every relational and equality operator,
-  `<`, `<=`, `>`, `>=`, `==` and `!=`, with ordered neighbours),
+  `<`, `<=`, `>`, `>=`, `==` and `!=`, with ordered neighbours, and
+  runtime `+0.0` against `-0.0`, which compare equal under every
+  operator, so a comparison of bit patterns is caught; C17 6.5.8p6,
+  6.5.9p3),
   float-to-integer conversions at the truncated range's edges, with
   runtime operands (`(unsigned int)-0.5` is defined and gives 0;
   `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
@@ -1500,7 +1565,10 @@ larger domain.
   exist upstream), a PIE image reader and its checked link profile.
 - Shared objects (`-shared`): their profile, checker and delivery gate,
   with a fixture of a DSO loaded by a separate caller.
-- TLS (asm 20).
+- TLS (asm 20), with the initialisation controls ported to the
+  AArch64 main-thread profile: an initialised `_Thread_local` object
+  and a `.tbss` one, which must start zero, each read directly and
+  through a same-thread callback (C17 6.2.4p4).
 - BTI/PAC and the stack protector (asm 21).
 - Dynamic stack (asm 21), once its prerequisites land, if the x86-64
   intake admits VLAs or `alloca` and B has not taken them (whenever
@@ -1670,7 +1738,11 @@ other than the recommended one.
   - lowering and selection of the atomic operations;
   - the target- and phase-specific updates to the driver's frontend
     profile (`.atomics`) and the AST intake that admit them;
-  - tests, including a source-to-execution test (C17 7.17.7.2);
+  - tests, including a source-to-execution test (C17 7.17.7.2); a
+    16-byte atomic load is tested on a read-only mapping with a
+    writable neighbour, since writable memory cannot tell a load from
+    an exclusive loop that writes the value back, asserting the load
+    result or the profile's named refusal;
   - and, under (b), the Arm memory-model lifting and its theorem.
 
   TLS is unaffected: it waits for asm milestone 20 whatever Q4 says.
