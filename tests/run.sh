@@ -1016,6 +1016,15 @@ for t in explicit:-fPIE:-pie default:: ; do
     pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
   else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
 done
+# The default PIE compile, told from a non-PIE one: fa-cross.c only
+# declares inc, whose address a non-PIE compile refuses (fn-ptr F3a's
+# eighth review); fa-def.c defines it.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-pie2"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-pie2" 2>&1 | has "Type: *DYN" && "$shd/fa-pie2"; then
+  pass "shared: a default PIE build takes the address of a function another unit defines (fa-cross.c, fa-def.c), checked, linked and run"
+else fail "shared: default PIE build of fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
 # The reconstruction of --check-image --c-unit (CUnit.compileCSrc) applies
 # the PIC refusal too: the same source, given as a -fPIC unit.
 if [ -x "$shd/fa-pie" ] && ! scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
@@ -1124,6 +1133,7 @@ if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
    && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
    && ! scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
    && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+   && has -F -- "link the units into an executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
    && ! scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
   pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
 else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi

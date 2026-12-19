@@ -254,13 +254,14 @@ def dynamicNonPie (b : ByteArray) : Bool :=
   | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty
   | .error _ => false
 
-/-- Is the image `b` a shared object (`Elf.File.isShared`)? Its C units'
-addresses of a function with external linkage are refused
-(`FnAddr.sharedRefusal`). An image that does not parse is not: the check
-refuses it. -/
+/-- Is the image `b` a shared object (`Elf.File.isShared`, without
+`DF_1_PIE`)? Its C units' addresses of a function with external linkage
+are refused (`FnAddr.sharedRefusal`). An image that does not parse is
+not, nor is a static PIE (`DF_1_PIE` without a program interpreter): the
+check refuses each with its own diagnostic. -/
 def sharedImage (b : ByteArray) : Bool :=
   match VerifiedCC.Target.Elf.parse b with
-  | .ok f => f.isShared
+  | .ok f => f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
   | .error _ => false
 
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after

@@ -1334,7 +1334,11 @@ function pointer type rather than as a null pointer constant
 (`nullToPointer`); F3b takes the frontend's fix
 (tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
 fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
-admitted. Refused for good or until
+admitted. A known gap: the frontend folds a static initialiser's
+constant condition and keeps only the selected arm, so a refused form
+in the condition, such as `&f` or a conversion above, reaches no check
+(`static F p = &f ? f : 0;` is admitted, its value correct; #862, the
+frontend's kim-em/lean-c-frontend#367). Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
 conversions between function pointers and integers (`slice.conv`). A

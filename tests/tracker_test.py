@@ -608,7 +608,10 @@ check("classify: a pointer to a qualified function type is gnu-ext alone",
           "undefined)") == ["gnu-ext"])
 # The messages below are lean-cc's own, captured from small C examples
 # (fn-ptr F3a's sixth review): `(void *)0 == p`; `F a[2][2];` and
-# `F (*pa)[2];`; `int (* volatile p)() = 0;`; a call through `int (*q)()`;
+# `F (*pa)[2];` (since #778 admitted those, the messages of the incomplete
+# `extern F a[][2];` and `F (*pa)[];`, which still give them;
+# tests/intake/accept/fnptr-arrays2d.c is the fixed-array
+# control); `int (* volatile p)() = 0;`; a call through `int (*q)()`;
 # and `volatile F p` called.
 check("classify: a comparison of (void *)0 with a function pointer is fn-ptr",
       ca_("slice.conv", "a comparison of the null pointer constant '(void *)0' with a pointer to a function, which "

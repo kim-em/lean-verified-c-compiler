@@ -284,13 +284,15 @@ inductive Ty where
   /-- A function type, as a pointer's target only (fn-ptr F3a): a
   prototyped, non-variadic function type (C17 6.7.6.3) returning `ret`
   (`Ty.void` for a `void` result) and taking `params` (`.nil` for
-  `(void)`), each, as a non-`void` result, an integer type or a pointer,
-  at any depth, to an integer type or `void`
-  (`Ty.fnSigOk`: no structure, union or function at any depth). The slice has no objects,
+  `(void)`), each, as a non-`void` result, a type `Ty.fnSigOk` admits:
+  an integer type, or a pointer, through pointers and arrays of fixed
+  lengths, to an integer type or `void` (`int (*)[3]`), with no
+  structure, union or function at any depth. The slice has no objects,
   values or lvalues of a function type: `ptr (fn ..)` is a pointer to a
-  function, whose value is the decay of a function designator
-  (6.3.2.1p4), and a function designator is only a callee or such a
-  decay's operand (`checkCallee`; `checkConv`'s `.functionDecay` arm and
+  function, whose value comes from the decay of a function designator
+  (6.3.2.1p4), a null pointer constant, or a load of such a value; a
+  function designator is only a callee or such a decay's operand
+  (`checkCallee`; `checkConv`'s `.functionDecay` arm and
   `checkFnDesignator`). -/
   | fn (ret : Ty) (params : TyList)
   -- Arrays of arrays (aggregates PR C): an array of `n` elements of `t`
