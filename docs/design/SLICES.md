@@ -129,7 +129,9 @@ prologue's extensions) were already width-general.
   kinds above, `const` or not but not `volatile` (`Slice.sliceQuals`),
   `_Bool` included (`Slice.intKindOk`: not `__int128` or
   `unsigned __int128`), or such a pointer to a slice type, a structure
-  or union, or `void` (since *`void *`*, below; `const void *` too); so
+  or union, or `void` (since *`void *`*, below; `const void *` too), or
+  an array of slice types (since *Arrays of arrays and pointers to
+  arrays*, below: `int (*)[3]`); so
   not from an enumerated type, which C17 counts among the integer types
   but the slice does not take, a floating type, a structure, or a
   `volatile void *`; issues #54, #62)
@@ -1201,10 +1203,11 @@ required and the meaning given is one C allows.
 
 Missing: automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
-char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
-such object at file scope is accepted, its bytes flattened like any static
-initialiser, though indexing its rows is outside the slice, and a
-standalone array of arrays is refused as a type outside the slice).
+char a[2][4]; } x = {{"ab", "cd"}};` in a function, or `char a[2][4] =
+{"ab", "cd"};`; the definition of a static such object, a structure or,
+since aggregates PR C, a standalone `static char a[2][4] = {"ab",
+"cd"};`, is accepted, its bytes flattened like any static initialiser,
+and its rows may be indexed, `a[1][0]`).
 A block-scope `static` array is in the slice with block-scope statics
 (`Names.blockStatic`: its identifier passes `Names.nameOk` and is not
 `str`; `str` is refused, `names.symbol`).
@@ -1275,3 +1278,85 @@ eight SSE arguments (`unclassified` on the tracker since `bounds` was
 retired, #755), floating
 and aggregate trailing arguments, and variadic definitions
 (`varargs-defs`).
+
+## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
+
+The intake accepts objects whose type is an array of arrays of an
+integer or pointer type of the slice, to any depth (`int m[2][3]`,
+`unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
+(`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
+state_t[4][4]`), with what C17 does with them: the decay of an array of
+arrays to a pointer to its first row (6.3.2.1p3), `p[i][j]`, `(*p)[j]`,
+row-pointer arithmetic, differences and comparisons (6.5.6, 6.5.8,
+6.5.9), `&m`, `sizeof`, and conversions between such pointers and
+`void *` or other object pointers, under the conversion guards of any
+pointer (`slice.pun`: `(*(int (*)[3])v)[0]` for a `void *v` is refused,
+while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it had
+arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
+
+* `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
+  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  slice type, or an array, with the slice's qualifiers, of a positive,
+  fixed number of such elements; `CType.slice?` of a pointer is the
+  pointer to `elem?` of its target (beside structures, unions and
+  `void`, as before). Not an array of structures or unions, of unknown
+  or variable length, or of length 0.
+* `Slice.QualType.object?` flattens an array of arrays to its scalar
+  element and the number of scalar elements in all dimensions (`int
+  [2][3]` is `(int, 6)`), the layout of `int [6]` (6.2.5p20), so the
+  object checks that read it (`checkAlign`) treat it as the one-dimensional array of the same
+  bytes.
+* The decay (`Slice.checkConv`, `.arrayDecay`) asks the destination's
+  target to be `elem?` of the array's element: `int [2][3]` decays to
+  `int (*)[3]` only.
+* A conversion to a pointer to an array (`(state_t *)buf` from an
+  `unsigned char *`, `(int (*)[3])cp` from a `char *`) is not refused by
+  `Slice.checkBackCast` (since #755 PR 2 it refuses no stricter scalar
+  alignment either): `C.Conv.ptrToPtr` checks the element's alignment
+  (`C.ptrAlign`, `rowAlign`) in every placement the memory permits, and
+  a value some placement misaligns is `c17-129`'s case, as for a scalar
+  destination.
+* The lowering is unchanged: it was type-generic. The frontend's
+  `ptrAdd` and `ptrDiff` scales are a row's size, a decay is the row's
+  address, and an object's slot or block is `C.objSize` bytes. The
+  proofs follow (`SliceCheck.object_size`, now through any depth;
+  `sty` of `arr` is a pointer, never reached as a value).
+* An automatic initialisation step whose path meets an array of arrays
+  stays refused, the object's own (`int a[2][3] = {{1}};`) or a
+  structure member's (`Slice.rowsOnPath`, `slice.init`); a zero step that
+  ends at an enclosing aggregate is not such a step (`struct T t = {.x =
+  1};` for a `struct T { struct S s; int x; }` whose `struct S` has a
+  member `int m[2][3]` zeroes `t.s` whole). A static one is the
+  frontend's flattened data, as before.
+* An array of arrays of structures or unions as an object's own type, and
+  a pointer to an array of them, stay outside (`slice.type`); as a member
+  of an admitted structure or union, it is carried by its enclosing
+  aggregate as before (a global `struct S { struct Leaf m[2][3]; int n; }
+  g = {.n = 3};` is in; an automatic one with that initialiser
+  is refused, `slice.init`: MultidimTests `multidim_programs`).
+
+Decision 72: one case admitted here is less defined than C17,
+c17-153 (#783): the decay of `*p` for a pointer to an array of fixed
+length that the compiled unit receives from foreign code (a result, an
+argument, shared storage or, where c17-154's rebuilt pointer gives a block, a startup value; no cast needed for a member
+`int rows[][3]`, docs/C-SEMANTICS.md, c17-153) designating an empty
+flexible array member, asks
+the row's bytes, where C17 6.7.2.1p18 defines it; it stays admitted until
+the semantic fix (`SemTestsMultidim.flex_row_decay_stuck` pins it). The
+others are more defined: row bounds are the whole object's (c17-17,
+c17-104), and the decay of `*p` through an ambiguous pointer commits
+nothing (c17-108); a `register` array of arrays and an `int a[static
+2][3]` parameter reach the compiler as their one-dimensional forms did
+(c17-19, c17-20). The entries the slice already admitted apply to these
+objects as to any other (c17-147: a plain read of an uninitialised
+`unsigned a[2][2]` element gives `mixed`).
+
+Tests: tests/lean/MultidimTests.lean (`object_multidim`,
+`ptr_to_array_types` and `decay_row`, with their mutations, and the
+regressions `backcast_array`, `multidim_programs` and
+`multidim_outside`), VerifiedCC/C/SemTestsMultidim.lean
+(`frontend_row_stride`, `flex_row_decay_stuck`) and
+`tests/intake/accept/arrays2d.c` (its output compared with gcc's). Two
+reject tests, `ptr-to-array.c` and `matrix.c`, are accepted now and
+removed. Missing: automatic initialisers of arrays of arrays, arrays of
+arrays of structures and unions.
