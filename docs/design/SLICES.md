@@ -749,24 +749,22 @@ which changes which unsequenced accesses are undefined.
 node: an implicit conversion still has to satisfy C's constraints, which
 the frontend checks first (`int *f(long *p) { return p; }`
 violates C17 6.8.6.4p3 and 6.5.16.1p1 and is refused
-there; the cast `int *f(long *p) { return (int *)p; }` is admitted, while
-`(long *)` of an `int *` is refused by the alignment rule below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
+there; the cast `int *f(long *p) { return (int *)p; }` is admitted, and
+so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`, `free(n)`,
   `(int *)v` and `(unsigned char *)&x` are in. A conversion from a
-  pointer other than `void *` to a pointer type of a stricter alignment
-  (`(int *)cp` for a `char *cp`, `(long *)ip`) is refused
-  (`Slice.checkBackCast`, `slice.conv`; decision 72; the alignment is
-  approximated by `Ty.size`, in which a structure or union counts as 1,
-  so `(int *)p` of a `struct s { long a; } *p` is refused too, and a
-  structure or union destination is left to `Slice.checkCompCast` below): `Conv.ptrToPtr`
-  checks the destination's alignment at a known address, which the
-  intake cannot show, so the check refuses whatever the value: for an
-  aligned `int *`, whose round trip through `unsigned char *` C17
-  6.3.2.3p7 defines, a conservative refusal (issue #361); for an `int *`
-  not aligned for `int` (a foreign caller's), the conversion back is
-  undefined in C17 (6.3.2.3p7) as in the model (docs/C-SEMANTICS.md,
-  `c17-4`, *Known imprecisions*); through `void *` (`(int *)(void *)cp`)
-  it is in, where for a misaligned value the model is more defined
-  (`c17-4`). A cast of a pointer to its
+  pointer other than `void *` to a pointer to an integer or pointer
+  type of a stricter alignment (`(int *)cp` for a `char *cp`, `(long
+  *)ip`) is in since #755 PR 2 (#221's round 17 refused it,
+  `Slice.checkBackCast`; a structure or union destination is
+  `Slice.checkCompCast`'s, below): `Conv.ptrToPtr` checks the
+  destination's alignment at the value, so an aligned value converts
+  and a misaligned one is undefined, as in C17 (6.3.2.3p7); a value
+  into a block the model has not placed, of an alignment below the
+  destination's (`(int *)buf` of an `unsigned char buf[8]`), has no step
+  in any placement, where C17 defines the placements that align it:
+  less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking, issue
+  #433), the loss the `void *` spelling (`(int *)(void *)cp`, more
+  defined for a misaligned value, `c17-4`) already had at the access. A cast of a pointer to its
   own type, the frontend's identity `cast`, stays refused
   (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).

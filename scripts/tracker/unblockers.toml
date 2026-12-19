@@ -588,12 +588,6 @@ alone = true
 
 [[rule]]
 code = "slice.conv"
-match = "to a pointee the intake's size check takes as larger"
-unblocker = "bounds"
-alone = true
-
-[[rule]]
-code = "slice.conv"
 match = "to a structure or union of a stricter alignment"
 unblocker = "bounds"
 alone = true

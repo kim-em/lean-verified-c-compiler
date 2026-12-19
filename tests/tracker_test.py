@@ -63,7 +63,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("words", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("records", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -71,8 +71,9 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755).
-LEAN_OK = ["times", "ptrdiff", "rgb"]
+# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
+# words: a byte pointer back to a word pointer, #755 PR 2).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -294,10 +295,6 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       == "gnu-ext"
       and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
                        "the slice", rules) == "bounds"
-      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
-                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
-                       "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
-      == "bounds"
       and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
                        "type', from a pointer other than 'void *', to a structure or union of a stricter "
                        "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
@@ -438,8 +435,8 @@ check("classify_all: names with '$' are not types; a refusal naming its cause st
       and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
       and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
       and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
-              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
-              "slice") == ["bounds"]
+              "pointer other than 'void *', to a structure or union of a stricter alignment (4 below 8; to struct S), "
+              "is outside the slice") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
       and raises(lambda: gen.load_unblockers(alone_bad_))
@@ -1370,8 +1367,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1380,7 +1377,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff and rgb classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb and words classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1515,7 +1512,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True

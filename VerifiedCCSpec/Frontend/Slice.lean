@@ -476,9 +476,10 @@ def intToIntConv (src dst : QualType) : Bool :=
 
 /-- The type check of a conversion between two pointer types of the
 slice (C17 6.3.2.3p1, p7), as the frontend tags an implicit one or a
-cast (`pointerToPointer`; `checkBackCast` refuses some of them, a
-stricter alignment and structure or union destinations outside its
-recognised forms, and `checkCondArms` some accesses through them):
+cast (`pointerToPointer`; `checkBackCast` refuses some of them,
+structure or union destinations outside its recognised forms,
+`checkCompCast` a structure or union of a stricter alignment, and
+`checkCondArms` some accesses through them):
 between `void *` and a pointer to an object type of the slice, either
 way, and between two pointers to object types of the slice. Its value is
 the operand's, under the alignment premises of `C.Conv.ptrToPtr`, or with
@@ -1311,21 +1312,18 @@ classifies by syntax as a possible representation access (`C.ptrCast`):
 a spurious unsequenced conflict. The list is conservative, refusing
 defined forms too; subobject provenance (ledger decision 52) widens it.
 
-Also (#221, Codex round 17; decision 72): a conversion from a pointer
-to an object type other than `void` to a pointer to an integer or
-pointer type of a stricter alignment (`Ty.size`, which is the alignment
-of a scalar of the slice; a structure or union, or `void`, counts as 1,
-so a structure or union destination is never stricter, and a structure
-or union source ties with any one-byte destination: `(char *)sp` and
-`(_Bool *)sp` are in) is refused. `C.Conv.ptrToPtr` checks the
-destination's alignment at the value, which the intake cannot show, so
-the check refuses whatever the value: for a pointer to `T` aligned for
-`T`, whose round trip through `unsigned char *` C17 6.3.2.3p7 defines, a
-conservative refusal (issue #361); for one not aligned for `T` (from a
-foreign caller) the conversion back is undefined in C17 (6.3.2.3p7) as
-in the model (docs/C-SEMANTICS.md, `c17-4`, *Known imprecisions*). A
-conversion from `void *` checks no alignment (`fromVoidPtr`; more
-defined than C17 for a misaligned value, `c17-4`). -/
+A conversion to a pointer to an integer or pointer type of a stricter
+alignment, from a pointer to an object type other than `void`
+(`(unsigned *)b` for an `unsigned char *b`), is not refused here (since
+#755 PR 2; #221's round 17 refused it): `C.Conv.ptrToPtr` checks the
+destination's alignment at the value. A value aligned for the
+destination converts, as in C17 (6.3.2.3p7); a misaligned one is
+undefined, as in C17. A value into a block whose address the model has
+not revealed and whose alignment is below the destination's has no step
+in any placement, where C17 defines the conversion in the placements
+that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
+(blocking; issue #433), the loss the `(T *)(void *)q` spelling already
+had at the access. -/
 def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Result :=
   match k, dst.ty with
   | .pointerToPointer, .pointer (.mk (.composite _) _ _) =>
@@ -1333,14 +1331,6 @@ def checkBackCast (loc : SrcPos) (k : ConvKind) (e : Expr) (dst : QualType) : Re
       reject "slice.conv" loc
         s!"a conversion to '{QualType.show dst}' of a pointer that is neither of that type nor a pointer read from an object or returned by a call (an address, pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance"
     else ok
-  | .pointerToPointer, _ =>
-    match QualType.slice? e.ty, QualType.slice? dst with
-    | some (.ptr t), some (.ptr d) =>
-      if t != .void && t.size < d.size then
-        reject "slice.conv" loc
-          s!"a conversion from '{QualType.show e.ty}' to '{QualType.show dst}', from a pointer other than 'void *', to a pointee the intake's size check takes as larger, is outside the slice (see Slice.checkBackCast; convert through 'void *')"
-      else ok
-    | _, _ => ok
   | _, _ => ok
 
 mutual
@@ -2858,7 +2848,7 @@ or to an array of them, from a pointer to an object type other than
 `void` whose alignment as `srcAlign` estimates it is less than the
 structure's or union's (its table entry; an incomplete entry contributes
 1, the natural alignment of `C.ptrAlign`, whose maximum with a kept
-`Quals.align` is the semantics' alone) is refused (decision 72, as `checkBackCast` does for the scalars). The
+`Quals.align` is the semantics' alone) is refused (decision 72; `checkBackCast` refused the scalar case until #755 PR 2). The
 check compares pointee type alignments only (the destination's
 `compAlign`, the source's `srcAlign`): it cannot show the value aligned
 for the stricter type, and `C.Conv.ptrToPtr` judges the value's

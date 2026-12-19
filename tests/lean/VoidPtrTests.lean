@@ -421,18 +421,18 @@ theorem voidptr_outside : True := by
   -- conversion stays refused: `slice.type`, and a `slice.conv` of another check).
   run_tac expectEq (reasons "struct s { int a; }; struct s *f(int (*p)(void)) { return (struct s *)p; }") ["slice.type", "slice.type", "slice.conv", "slice.type"]
   -- A conversion to a pointer type of a stricter alignment from a pointer
-  -- other than `void *` is refused (`Slice.checkBackCast`, decision 72):
-  -- the semantics checks the destination's alignment at the value, which
-  -- the intake cannot show: for an aligned `int *`, whose round trip
-  -- through `unsigned char *` C17 6.3.2.3p7 defines, the refusal is
-  -- conservative (#361); for a misaligned one the conversion back is
-  -- undefined in C17 as in the model (C-SEMANTICS `c17-4`). The comparison is of
-  -- `Ty.size` (see `Slice.checkBackCast`; conservative: a structure counts
-  -- as 1, so `(int *)sp` is refused). Through `void *` it is in.
-  run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") ["slice.conv"]
-  run_tac expectEq (rejections "int **f(char *p) { return (int **)p; }") ["slice.conv"]
+  -- other than `void *` is in (since #755 PR 2; #221's round 17 refused
+  -- it, `Slice.checkBackCast`): the semantics checks the destination's
+  -- alignment at the value, aligned converting and misaligned undefined,
+  -- as in C17 (6.3.2.3p7); an unrevealed block below the destination's
+  -- alignment has no step in any placement, less defined than C17
+  -- (C-SEMANTICS `c17-129`, the loss the `void *` spelling below already
+  -- had at the access; SemTestsR1 `direct_narrow_unrevealed_ub`).
+  run_tac expectEq (rejections "int *f(int *p) { return (int *)(unsigned char *)p; }") []
+  run_tac expectEq (rejections "long *f(int *p) { return (long *)p; }") []
+  run_tac expectEq (rejections "struct s { int a; }; int *f(struct s *p) { return (int *)p; }") []
+  run_tac expectEq (rejections "int **f(char *p) { return (int **)p; }") []
+  run_tac expectEq (rejections "unsigned f(const unsigned char *b) { return *(const unsigned *)b; }") []
   run_tac expectEq (rejections "int *f(int *p) { return (int *)(void *)(unsigned char *)p; }") []
   run_tac expectEq (rejections "int *f(unsigned *p) { return (int *)p; }") []
   run_tac expectEq (rejections "char *f(int *p) { return (char *)p; }") []

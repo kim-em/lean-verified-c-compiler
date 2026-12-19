@@ -759,7 +759,10 @@ demo, compiles), its one refusal left, a call of more than 22
 arguments, going to `bounds`. A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
-converted back to a word pointer.
+converted back to a word pointer, and `words.c`, once the intake took
+that conversion (#755 PR 2), by `records.c`, a byte pointer converted
+back to a pointer to a structure of a stricter alignment
+(`Slice.checkCompCast`).
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
