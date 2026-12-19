@@ -98,7 +98,8 @@ check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
 and `VerifiedCCSpec/Frontend/Slice.lean`, with the driver's own
 prechecks of the elaborated unit between them (`Driver/Frontend.lean`:
 the constant-overflow, folded-remainder, static-initialiser
-(`Driver/BoolInit.lean`) and attribute checks), and nothing else. The slice checker
+(`Driver/BoolInit.lean`) and attribute checks, among others; the
+whole sequence is `Driver/Frontend.lean`'s `frontendSliceFull`). The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`

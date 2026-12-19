@@ -1330,7 +1330,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned); in a unit with a scope hazard (`BoolInit.scopeHazard`: a tag defined inside parentheses or brackets, a tag keyword inside a `_Generic` or `__builtin_constant_p`, issue #837, a tag defined after an attribute or `_Alignas` argument naming an identifier, or an enumeration whose constants have its type) it admits no identifier at all, in those operands too. Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1), outside a `sizeof` or alignof operand, which it skips (a `_Generic` controlling expression is scanned); in a unit with a scope hazard (`BoolInit.scopeHazard`: a tag defined inside parentheses or brackets, a tag keyword or a statement expression inside a `_Generic` or `__builtin_constant_p`, issue #837, a tag defined after an attribute or `_Alignas` argument naming an identifier, or an enumeration whose constants have its type) it admits no identifier at all, in those operands too. Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -13398,7 +13398,8 @@ name, where the operand exception below does not apply), and nothing
 that forms a pointer value (an abstract pointer declarator but as a
 generic association's type, `int *: 0`, which forms no value, a `*`
 followed by `)`, `*`, `[`, `,`, a qualifier or an attribute, where a
-named one, `int *A` in a prototype, declares a type and forms no value;
+named one, `int *A` in a prototype, forms no value (its name is refused
+as a declarator's, below);
 a string literal but as a whole element or as an operand of a comma
 operator, the one pointer value admitted, in an arm the fold does not
 evaluate; a compound literal or a brace after `(` or `)`; `nullptr`;
@@ -13440,7 +13441,7 @@ keyword, a typedef name, a tag name or a declarator's `*`), a `(` that
 begins a function or parenthesised declarator (after one of those) and
 a GNU attribute (`__attribute__`) are refused, as a prototype's scope begins inside the
 initialiser and a parameter can name a pointer there (Codex rounds 6
-and 7 on PR #795); a builtin's spelling is not admitted as an
+and 7 on PR #795); a `__builtin_` spelling is not admitted as an
 enumeration constant (the frontend dispatches it first, C17 7.1.3). These refuse defined initialisers too:
 `_Bool f = a;`, `_Bool b = (_Bool)1;`, `_Bool c = E;` with an
 enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
