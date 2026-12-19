@@ -380,10 +380,9 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   parameters, block parameters, call signatures, edge arguments or
   returned values (`funcFltFree`; a floating temporary that only moves
   between memory and temporaries is allowed). Selection does not take
-  floating values at calls, returns and parameters yet, the selection
-  simulation does not carry the float rules yet, and emission refuses
-  the floating instructions (docs/design/FLOATS.md, section 16, step
-  6). -/
+  floating values at calls, returns and parameters yet, and the
+  selection simulation does not carry the float rules yet
+  (docs/design/FLOATS.md, section 16, step 6). -/
   fltFree : funcFltFree f = true
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block

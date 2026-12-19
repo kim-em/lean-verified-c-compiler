@@ -448,7 +448,26 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
       (Enc.of_all (by cases cc <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
   | call f args ret => exact enc_callSeq _ _ _ _
   | callInd f args ret => exact enc_callIndSeq _ _ _ _
-  | fbin | fneg | fcvt | itof | ftoi | fsetcc | ftest => exact Enc.nil
+  | fbin f op d a b =>
+    exact (((enc_ldV _ _ hc _).append (enc_ldV _ _ ha _)).append
+      (Enc.of_all (by cases f <;> cases op <;> decide +kernel))).append (enc_stV _ _ _)
+  | fneg f d a =>
+    exact (((enc_ldV _ _ ha _).append ((enc_ldImm _ _).append (enc_aluCore _ _)))).append (enc_stV _ _ _)
+  | fcvt f f' d a =>
+    exact ((enc_ldV _ _ ha _).append (Enc.of_all (by cases f <;> cases f' <;> decide +kernel))).append
+      (enc_stV _ _ _)
+  | itof w sg f d a =>
+    exact ((enc_ldV _ _ ha _).append (Enc.of_all (by cases w <;> cases sg <;> cases f <;> decide +kernel))).append
+      (enc_stV _ _ _)
+  | ftoi f w sg d a =>
+    exact ((enc_ldV _ _ ha _).append (Enc.of_all (by cases f <;> cases w <;> cases sg <;> decide +kernel))).append
+      (enc_stV _ _ _)
+  | fsetcc f op d a b =>
+    exact (((enc_ldV _ _ hc _).append (enc_ldV _ _ ha _)).append
+      (Enc.of_all (by cases f <;> cases op <;> decide +kernel))).append (enc_stV _ _ _)
+  | ftest f d a =>
+    exact (((enc_ldImm _ _).append (enc_ldV _ _ ha _)).append
+      (Enc.of_all (by cases f <;> decide +kernel))).append (enc_stV _ _ _)
 
 theorem enc_jumpTo (l : Kraken.Label) : Enc (jumpTo l) :=
   Enc.cons (encB_leaLabel _ _) (Enc.one (by decide +kernel))

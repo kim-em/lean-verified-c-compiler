@@ -39,7 +39,6 @@ def tempRule (t : Sty) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := holeCode_temp_ssa t
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- `.const v`: an immediate. -/
 def constRule (w : Bits) (s : Bool) : Rule where
@@ -51,7 +50,6 @@ def constRule (w : Bits) (s : Bool) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := holeCode_const_ssa w s
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- An integer operator with an ALU operation. -/
 def aluRule (w : Bits) (s : Bool) (op : IntBin) (alu : Alu) (h : aluOf op = some alu) : Rule where
@@ -64,7 +62,6 @@ def aluRule (w : Bits) (s : Bool) (op : IntBin) (alu : Alu) (h : aluOf op = some
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, aluCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, aluCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := aluCode_ssa w s op alu
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- Division and remainder. -/
 def divRule (w : Bits) (s : Bool) (op : IntBin) (h : aluOf op = none) : Rule where
@@ -76,7 +73,6 @@ def divRule (w : Bits) (s : Bool) (op : IntBin) (h : aluOf op = none) : Rule whe
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := divCode_ssa w s op h
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- An integer operator: by its ALU operation, if any. -/
 def binRule (w : Bits) (s : Bool) (op : IntBin) : Rule :=
@@ -95,7 +91,6 @@ def shiftRule (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) (op : Shift) : Rule 
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, shiftCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, shiftCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := shiftCode_ssa w s w' s' op _
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- Negation and complement. -/
 def unRule (w : Bits) (s : Bool) (op : IntUn) : Rule where
@@ -107,7 +102,6 @@ def unRule (w : Bits) (s : Bool) (op : IntUn) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => by cases op <;> exact ⟨rfl, rfl⟩
   scratch_ssa := unCode_ssa w s op
-  flt_ok := fltOk_of_all fun _ _ _ _ => by cases op <;> rfl
 
 /-- A comparison. -/
 def cmpRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
@@ -120,7 +114,6 @@ def cmpRule (w : Bits) (s : Bool) (op : Cmp) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, cmpCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, cmpCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := cmpCode_ssa w s op _
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- Logical negation. -/
 def lnotRule (w : Bits) (s : Bool) : Rule where
@@ -132,7 +125,6 @@ def lnotRule (w : Bits) (s : Bool) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := lnotCode_ssa w s
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- A conversion. -/
 def convRule (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) : Rule where
@@ -145,7 +137,6 @@ def convRule (w : Bits) (s : Bool) (w' : Bits) (s' : Bool) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => by
     simp only [convCode]; split <;> simp [slotsOf, symsOf, sx, Instr.slots, Instr.refSyms, opnd_slots h, opnd_refSyms h]
   scratch_ssa := convCode_ssa w s w' s'
-  flt_ok := fltOk_of_all fun _ _ _ _ => by simp only [convCode]; split <;> rfl
 
 /-- A symbol's address. -/
 def symRule : Rule where
@@ -157,7 +148,6 @@ def symRule : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := symCode_refs
   scratch_ssa := symCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- A slot's address. -/
 def slotRule : Rule where
@@ -169,7 +159,6 @@ def slotRule : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := slotCode_refs
   scratch_ssa := slotCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- The null pointer. -/
 def nullRule : Rule where
@@ -181,7 +170,6 @@ def nullRule : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := nullCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-! ### Instruction rules -/
 
@@ -195,7 +183,6 @@ def setRule (t : Sty) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, setCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, setCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := setCode_ssa t
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def loadRule (t : Sty) : Rule where
   name := "load"
@@ -206,7 +193,6 @@ def loadRule (t : Sty) : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [loadCode]
   refs_ok := loadCode_refs t
   scratch_ssa := loadCode_ssa t
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def storeRule (t : Sty) : Rule where
   name := "store"
@@ -217,7 +203,6 @@ def storeRule (t : Sty) : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
   refs_ok := storeCode_refs_of t rfl
   scratch_ssa := storeCode_ssa_of t rfl rfl
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 /-- An initialisation: a store in the compiled image (see `FAct.instr`). -/
 def initRule (t : Sty) : Rule where
@@ -229,7 +214,6 @@ def initRule (t : Sty) : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
   refs_ok := storeCode_refs_of t rfl
   scratch_ssa := storeCode_ssa_of t rfl rfl
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def ptrAddRule : Rule where
   name := "ptrAdd"
@@ -240,7 +224,6 @@ def ptrAddRule : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [ptrAddCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ptrAddCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def ptrCmpRule (op : Cmp) : Rule where
   name := "ptrCmp"
@@ -252,7 +235,6 @@ def ptrCmpRule (op : Cmp) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, ptrCmpCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, ptrCmpCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := ptrCmpCode_ssa op
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def ptrDiffRule : Rule where
   name := "ptrDiff"
@@ -263,7 +245,6 @@ def ptrDiffRule : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [ptrDiffCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ptrDiffCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def ptrToIntRule (w : Bits) (s : Bool) : Rule where
   name := "ptrToInt"
@@ -275,7 +256,6 @@ def ptrToIntRule (w : Bits) (s : Bool) : Rule where
   refs_ok := refs_shaped fun _ _ _ _ h => ⟨by simp [slotsOf, ptrToIntCode, sx, Instr.slots, opnd_slots h],
     by simp [symsOf, ptrToIntCode, sx, Instr.refSyms, opnd_refSyms h]⟩
   scratch_ssa := ptrToIntCode_ssa w s
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 def intToPtrRule (w : Bits) (s : Bool) : Rule where
   name := "intToPtr"
@@ -288,7 +268,6 @@ def intToPtrRule (w : Bits) (s : Bool) : Rule where
     simp only [slotsOf, symsOf, intToPtrCode, intToPtrInstr]
     constructor <;> split <;> simp [Instr.slots, Instr.refSyms, opnd_slots h, opnd_refSyms h]
   scratch_ssa := intToPtrCode_ssa w s
-  flt_ok := fltOk_of_all fun _ _ _ _ => by simp only [intToPtrCode, intToPtrInstr]; split <;> rfl
 
 def ptrTruthRule : Rule where
   name := "ptrTruth"
@@ -299,7 +278,6 @@ def ptrTruthRule : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [ptrTruthCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ptrTruthCode_ssa
-  flt_ok := fltOk_of_all fun _ _ _ _ => rfl
 
 theorem copyPieces_refs (w : Bits) (rd rs : VReg) :
     ∀ o j q, slotsOf (copyPieces w rd rs o j q) = [] ∧ symsOf (copyPieces w rd rs o j q) = []
@@ -309,20 +287,6 @@ theorem copyPieces_refs (w : Bits) (rd rs : VReg) :
     simp only [slotsOf, symsOf] at h1 h2 ⊢
     simp only [copyPieces, List.flatMap_cons, h1, h2]
     exact ⟨rfl, rfl⟩
-
-theorem copyPieces_noFlt (w : Bits) (rd rs : VReg) :
-    ∀ o j q, ((copyPieces w rd rs o j q).all fun c => !c.val.isFlt) = true
-  | _, _, 0 => rfl
-  | o, j, q + 1 => by
-    simp only [copyPieces, List.all_cons, copyPieces_noFlt w rd rs (o + w.bytes) (j + 1) q]
-    rfl
-
-theorem copyCode_fltOk : FltOk (.copy .reg .reg) copyCode :=
-  fltOk_of_all fun m os _ k => by
-    simp only [copyCode, copyTile]
-    split
-    · rfl
-    · simp only [List.all_append, copyPieces_noFlt, Bool.and_self]
 
 def copyRule : Rule where
   name := "copy"
@@ -340,7 +304,6 @@ def copyRule : Rule where
       simp only [slotsOf, symsOf, List.flatMap_append] at h1 h2 ⊢
       exact ⟨by rw [h1.1, h2.1]; rfl, by rw [h1.2, h2.2]; rfl⟩
   scratch_ssa := copyCode_ssa
-  flt_ok := copyCode_fltOk
 
 /-! ### Floating point (docs/design/FLOATS.md, section 9) -/
 
@@ -354,7 +317,6 @@ def fconstRule (f : C.FFmt) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := fconstCode_ssa f
-  flt_ok := fltOk_of_flt rfl
 
 def fnegRule (f : C.FFmt) : Rule where
   name := "fneg"
@@ -365,7 +327,6 @@ def fnegRule (f : C.FFmt) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := fnegCode_ssa f
-  flt_ok := fltOk_of_flt rfl
 
 def fcmpRule (f : C.FFmt) (op : Cmp) : Rule where
   name := "fcmp"
@@ -376,7 +337,6 @@ def fcmpRule (f : C.FFmt) (op : Cmp) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := fcmpCode_ssa f op
-  flt_ok := fltOk_of_flt rfl
 
 def ftruthRule (f : C.FFmt) : Rule where
   name := "ftruth"
@@ -387,7 +347,6 @@ def ftruthRule (f : C.FFmt) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ftruthCode_ssa f
-  flt_ok := fltOk_of_flt rfl
 
 def itofRule (w : Bits) (s : Bool) (f : C.FFmt) : Rule where
   name := "itof"
@@ -398,7 +357,6 @@ def itofRule (w : Bits) (s : Bool) (f : C.FFmt) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := itofCode_ssa w s f
-  flt_ok := fltOk_of_flt rfl
 
 /-- A floating value to an integer type other than `_Bool` (that one is
 the truth value, `ftruthRule`): undefined when the truncated value
@@ -413,7 +371,6 @@ def ftoiRule (f : C.FFmt) (w : Bits) (s : Bool) : Rule where
   code_ne_nil := fun h => nomatch h
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := ftoiCode_ssa f w s
-  flt_ok := fltOk_of_flt rfl
 
 def farithRule (f : C.FFmt) (op : FBin) : Rule where
   name := "farith"
@@ -424,7 +381,6 @@ def farithRule (f : C.FFmt) (op : FBin) : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [farithCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := farithCode_ssa f op
-  flt_ok := fltOk_of_flt rfl
 
 def fconvRule (f f' : C.FFmt) : Rule where
   name := "fconv"
@@ -435,7 +391,6 @@ def fconvRule (f f' : C.FFmt) : Rule where
   code_ne_nil := fun _ _ _ _ _ => by simp [fconvCode]
   refs_ok := refs_none fun _ _ _ _ => ⟨rfl, rfl⟩
   scratch_ssa := fconvCode_ssa f f'
-  flt_ok := fltOk_of_flt rfl
 
 /-! ### The table -/
 

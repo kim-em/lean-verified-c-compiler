@@ -532,7 +532,7 @@ sequence.
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
 | `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
 | `double` → `float` | source: `ToFloatPermitted`: round to nearest for numbers, overflow gives ±∞; any quiet NaN for a quiet NaN, **anything** for a signalling NaN | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss`, which is `Double.toFloat` (deterministic; within the permitted set) |
-| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
+| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | `Mx.fcvt` with the same format: the home's bits, a binary32 normalised by a 32-bit `mov` |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
 
 `(unsigned)-0.5` is `0` and defined: the truncated value is `0`
@@ -1591,13 +1591,57 @@ baseline needs none.
 There is one register bank. A floating vreg is an ordinary 64-bit vreg,
 binary32 zero-extended, so register allocation and the frame are
 unchanged: floating values spill to the same 8-byte slots, which need no
-16-byte alignment (S2 checks this against the emitted sequences).
-`%xmm13`–`%xmm15` are emission scratch, live only within one
-instruction's sequence, never across instructions or calls. Emission
-refuses the floating instructions (`Emit.unitChecks`) until S2, and the
-pipeline's `funcFltFree` keeps them out of the selected code
-(`selectWith_noFlt`, which discharges that one conjunct of
-`unitChecks`). S3 drops `funcFltFree`.
+16-byte alignment (homes are read and written by general-register `mov`,
+and every SSE instruction emitted has register operands only, so no SSE
+memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
+only within one instruction's sequence, never across instructions or
+calls. The pipeline's `funcFltFree` keeps the floating instructions out
+of the selected code until S3, which drops it.
+
+**As built: emission (#692, S2a).** Each floating instruction has a
+sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
+first operand is loaded into `%rax` and its second, if any, into `%rcx`;
+a core computes the result in `%rax`, zero-extended for binary32, and it
+is stored to the destination's home. The SSE cores use `%xmm13`–`%xmm15`
+as scratch: an operand moves in by `movq` (or is converted from a general
+register by `cvtsi2s*`), and a result moves back by `movd`, which
+zero-extends a binary32 result, or `movq` (or is converted into a general
+register by `cvtts*2si`); a comparison's result comes from the flags
+(`setcc`), and `-x` and a same-format conversion use general registers
+only. Where they differ from the table of section 5, the sequences are:
+- an integer narrower than 64 bits is extended to 64 bits (`movsx` or
+  `cdqe`, Kraken's `cbw` at 64 bits; or `movzx` or a 32-bit `mov`) and
+  converted with the 64-bit `cvtsi2s{s,d}q`; that is one rounding of
+  the exact value, and an unsigned one is below `2^63` once extended;
+- `uint64` → F is `Builtin.u64ToFloat` with `cmov` in place of its
+  branch (`u64ToFltCore`): the conversion of `(n >> 1) | (n & 1)`,
+  doubled, selected when the top bit is set;
+- `Mx.ftoi` to any integer type but `uint64` is the 64-bit
+  `cvtts{s,d}2si`, whose low bits are the result wherever the conversion
+  is defined (the defined range lies within `int64`); to `uint64` it is
+  a port of `Builtin.floatToU64`, keeping its `cmovnc` (`fltToU64Core`:
+  the constant built in a general register and an XMM-to-XMM `movq` in
+  place of `movaps`). Both candidates are converted, and the discarded
+  one may raise the masked invalid flag, which the MXCSR contract allows
+  (docs/TRUST.md). A conversion to
+  `_Bool` is not `ftoi` but the truth test (`ftest`, C17 6.3.1.2p1);
+- `-x` flips the sign bit with a general-register `xor`, and a
+  same-format conversion is the identity on the bits (a 32-bit `mov`
+  clears the high half of a binary32);
+- a comparison is one `ucomis{s,d}` (operands swapped for `<` and `<=`)
+  and `seta`/`setae`, or for `==` and `!=` also the parity flag
+  (`sete` and `setnp`, `setne` or `setp`); the truth value is `!=`
+  against `+0.0` loaded by `movq` from a zeroed general register.
+
+The stepping proofs are local (`Proof/Emit/SeqFlt.lean`: `seq_sse`
+steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
+the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
+`X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
+`X86Float.Consumer.toU64Seq_of_toInt?` and
+`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+(`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
+`unitChecks` no longer refuses a floating instruction. Floating
+parameters, arguments and results (the ABI) are S2b's.
 
 **Instruction-selection subset (F15).** Only these, all baseline SSE2
 with legacy encodings, all modelled by Kraken at `00992c82d`, and all
@@ -2379,9 +2423,10 @@ it to be closed.
    (R1, or local ones). `classify_scalar_agrees`, which this step used
    to name, is gone since decision 50's PR C2c: `AbiMatch` uses the
    classifier itself (section 11). The split is #692's: S1 is `Mx` and
-   selection of the floating operations (section 9, "As built"); S2 is
-   emission, the floating ABI at calls, returns and parameters, and the
-   unsigned 64-bit sequences; S3 drops `funcFltFree`.
+   selection of the floating operations (section 9, "As built"); S2a is
+   emission of the floating instructions, the unsigned 64-bit sequences
+   included (section 9, "As built: emission"); S2b is the floating ABI at
+   calls, returns and parameters; S3 drops `funcFltFree`.
 7. Difftest and ABI generators, the Cerberus probes, and the exit
    criteria (a number of seeds with zero disagreements, all four ABI
    combinations green).
