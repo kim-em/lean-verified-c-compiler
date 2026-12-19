@@ -13,17 +13,21 @@ import VerifiedCC.IR.Cfg.Lts
 docs/design/OPT.md, section 2.3. A pass that rewrites the expressions of
 its units' code in place (`Compile.Opt.mapFunc`), keeping each one's
 value in every context, refines its input with no escape at all
-(`Opt.MxBSim`, so `Opt.Refines MO` for every marking `MO`): each state of
-the output is a state of the input with its code rewritten
-(`rwState`), and the two take the same steps, with the same events, into
-states related the same way (`step_back`, `step_fwd`).
+(`Opt.MxBSim`, so `Opt.Refines MO` for every marking `MO`). The
+simulation relates each state of the input to that state with its code
+rewritten (`rwState`: the code of its running activation and of each
+suspended frame; a terminal state carries none), and the two take the
+same steps, with the same events, into states related the same way
+(`step_back`, `step_fwd`).
 
 The rewriter is chosen per function (`Rw`: by the unit's index and the
 input's function), so that the units a pass leaves alone (mixed levels)
 and the functions it does not change are rewritten by the identity.
-`RwOk K gs gs'` says that the output units `gs'` are the input units
-`gs` with every function rewritten by its rewriter: the same symbols and
-declarations, and each function the input's, rewritten (`funcIn`).
+`RwOk K gs gs'` states what the semantics reads of the units: the
+rewriter keeps every expression's value, the output has the input's
+symbols and declarations, and each function found by symbol in a unit
+(`funcIn`) is the input's found there, rewritten. A pass that rewrites
+every function of the units it transforms (`fold_unit`) meets it.
 
 Every state of the input's semantics carries its code (the rest of a
 block, the code of each suspended frame) and its activation's function,
@@ -68,8 +72,9 @@ def rwState : State → State
 
 end
 
-/-- **The output units are the input units rewritten by `K`**, which
-keeps every expression's value. -/
+/-- **What the semantics reads of the output units is the input's
+rewritten by `K`**, which keeps every expression's value: the symbols,
+the declarations, and each function found by symbol. -/
 structure RwOk (K : Rw) (gs gs' : List Cfg.Unit) : Prop where
   eval : ∀ u f (X : Cfg.Ctx) ρ t (e : Expr t), (K u f t e).eval X ρ = e.eval X ρ
   syms : Cfg.syms gs' = Cfg.syms gs

@@ -53,11 +53,14 @@ def ρ1 : Temps := Temps.init.set ⟨.cint, ⟨0⟩⟩ (.int 1)
 def folds {t : Sty} (e : Expr t) (v : Int) : Bool :=
   lit (foldE t e) == some v && e.eval X0 Temps.init == some (.int v) && (foldE t e).eval X0 Temps.init == some (.int v)
 
-/-- `e` is undefined, and folding leaves it as it is (no fewer nodes,
-no constant), still undefined. -/
+/-- Two expressions are the same syntax (`Expr` has no `DecidableEq`;
+its `Repr` prints every node and literal). -/
+def same {t : Sty} (a b : Expr t) : Bool := reprStr a == reprStr b
+
+/-- `e` is undefined, and folding leaves it exactly as it is, still
+undefined. -/
 def keepsUB {t : Sty} (e : Expr t) : Bool :=
-  e.eval X0 Temps.init == none && exprSize (foldE t e) == exprSize e && lit (foldE t e) == none &&
-    (foldE t e).eval X0 Temps.init == none
+  e.eval X0 Temps.init == none && same (foldE t e) e && (foldE t e).eval X0 Temps.init == none
 
 -- Integer operators on constants, where defined (unsigned arithmetic
 -- wraps; a conversion reduces modulo 2 ^ N; a comparison and `!` give
@@ -69,6 +72,14 @@ def keepsUB {t : Sty} (e : Expr t) : Bool :=
 #guard folds (.bin .rem (ci (-7)) (ci 2)) (-1)
 #guard folds (.shift .shl (ci 1) (ci 4) : Expr .cint) 16
 #guard folds (.shift .shr (ci (-8)) (ci 1) : Expr .cint) (-4)
+-- The IR's signed left shift wraps (the GCC profile's choice,
+-- docs/C-SEMANTICS.md), so these are defined, and fold.
+#guard folds (.shift .shl (ci 1) (ci 31) : Expr .cint) (-2147483648)
+#guard folds (.shift .shl (ci (-1)) (ci 1) : Expr .cint) (-2)
+#guard folds (.bin .and (ci 12) (ci 10)) 8
+#guard folds (.bin .or (ci 12) (ci 10)) 14
+#guard folds (.bin .xor (ci 12) (ci 10)) 6
+#guard folds (.shift .shl (.const 1#64 : Expr (.int .b64 false)) (ci 63) : Expr (.int .b64 false)) (2 ^ 63)
 #guard folds (.un .neg (ci 5)) (-5)
 #guard folds (.un .not (ci 0)) (-1)
 #guard folds (.cmp .lt (ci 2) (ci 3)) 1
@@ -95,27 +106,27 @@ def keepsUB {t : Sty} (e : Expr t) : Bool :=
 -- Under an undefined operator, its operands fold and it stays undefined.
 #guard
   let e : Expr .cint := .bin .sub (.bin .add (ci 2147483647) (ci 1)) (.bin .mul (ci 2) (ci 3))
-  e.eval X0 Temps.init == none && (foldE _ e).eval X0 Temps.init == none && exprSize (foldE _ e) + 2 == exprSize e
+  e.eval X0 Temps.init == none && (foldE _ e).eval X0 Temps.init == none &&
+    same (foldE _ e) (.bin .sub (.bin .add (ci 2147483647) (ci 1)) (ci 6))
 
 -- An operand that is not a constant blocks its operator; its constant
 -- operand folds, and the value is kept.
 #guard
   let e : Expr .cint := .bin .add x0 (.bin .mul (ci 2) (ci 3))
-  e.eval X0 ρ1 == some (.int 7) && (foldE _ e).eval X0 ρ1 == some (.int 7) && exprSize (foldE _ e) == 3 &&
-    lit (foldE _ e) == none
+  e.eval X0 ρ1 == some (.int 7) && (foldE _ e).eval X0 ρ1 == some (.int 7) && same (foldE _ e) (.bin .add x0 (ci 6))
 
 -- Floating operations are not folded: a negated floating constant and a
 -- floating comparison stay as they are; an integer operand converted to
 -- a floating type folds, and the conversion stays.
 #guard
   let e : Expr (.flt .f64) := .fneg (.fconst 0x3FF8000000000000#64)
-  exprSize (foldE _ e) == exprSize e && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
+  same (foldE _ e) e && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
 #guard
   let e : Expr .cint := .fcmp .lt (.fconst 0x3FF0000000000000#64 : Expr (.flt .f64)) (.fconst 0x4000000000000000#64)
-  exprSize (foldE _ e) == exprSize e && lit (foldE _ e) == none && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
+  same (foldE _ e) e && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
 #guard
   let e : Expr (.flt .f64) := .itof (.bin .add (ci 2) (ci 3))
-  exprSize (foldE _ e) == 2 && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
+  same (foldE _ e) (.itof (ci 5)) && (foldE _ e).eval X0 Temps.init == e.eval X0 Temps.init
 
 /-! ## The pass, on lowered C -/
 
@@ -125,12 +136,26 @@ def mid (src : String) : Cfg.Unit :=
   | .ok lc => middle lc
   | .error _ => { target := "", globals := [], decls := [], funcs := [] }
 
-/-- The value (with no temporary set), size and constant of each `set`
-of a unit, in order. -/
-def sets (g : Cfg.Unit) : List (Option C.Val × Nat × Option Int) :=
-  g.funcs.flatMap fun f => f.blocks.flatMap fun lb => lb.2.body.filterMap fun
-    | .op (.set _ e) => some (e.eval X0 Temps.init, exprSize e, lit e)
-    | _ => none
+/-- An operator whose operands are all literals: a candidate for
+folding. -/
+def cand {t : Sty} : Expr t → Bool
+  | .bin _ a b | .shift _ a b | .cmp _ a b => (lit a).isSome && (lit b).isSome
+  | .un _ a | .lnot a | .conv a => (lit a).isSome
+  | _ => false
+
+/-- Each `set` of a unit, in order, run in order through its function's
+first block with each defined value bound to its destination (the
+lowered fixtures here are straight-line): its value, its syntax and
+whether it is a candidate for folding. -/
+def sets (g : Cfg.Unit) : List (Option C.Val × String × Bool) :=
+  g.funcs.flatMap fun f => match f.blocks with
+    | (_, b) :: _ =>
+      (b.body.foldl (fun (acc : List (Option C.Val × String × Bool) × Temps) i => match i with
+        | .op (.set (t := t) x e) =>
+          let v := e.eval X0 acc.2
+          (acc.1 ++ [(v, reprStr e, cand e)], match v with | some v => acc.2.set ⟨t, x⟩ v | none => acc.2)
+        | _ => acc) ([], Temps.init)).1
+    | [] => []
 
 /-- The values of a unit's `set`s. -/
 def vals (g : Cfg.Unit) : List (Option C.Val) := (sets g).map (·.1)
@@ -141,12 +166,13 @@ def check (src : String) : Bool × (String × Nat × Nat × Nat) :=
   let g := mid src
   (vals (fold.unit g) == vals g && !(sets g).isEmpty, (fold.apply g).2)
 
-/-- A negative fixture: the pass's input has an undefined `set` (on
-constants only, so a candidate for folding), its output has it too, as
-it is, and the function is reported unchanged. -/
+/-- A negative fixture: the pass's input has an undefined `set` that is
+an operator on literals only (a candidate for folding), its output has
+every `set` exactly as it is, and the function is reported
+unchanged. -/
 def negative (src : String) : Bool :=
   let g := mid src
-  (sets g).any (fun s => s.1 == none && s.2.1 == 3) && sets (fold.unit g) == sets g && check src == (true, ("fold", 0, 1, 0))
+  (sets g).any (fun s => s.1 == none && s.2.2) && sets (fold.unit g) == sets g && check src == (true, ("fold", 0, 1, 0))
 
 #guard negative "int f(void) { return 2147483647 + 1; }"
 #guard negative "int f(void) { return 1 / 0; }"
@@ -156,31 +182,62 @@ def negative (src : String) : Bool :=
 #guard negative "long f(void) { return 1L << 64; }"
 #guard negative "int f(void) { return 65536 * 65536; }"
 
--- The most negative `int` divided by -1: its operands fold (a change),
--- the division stays, undefined, in the output.
+-- The most negative `int` divided by -1, as lowered: the operands are
+-- computed by earlier `set`s, which fold (a change); run in order, the
+-- division receives the most negative `int` and -1 and is undefined
+-- (C17 6.5.5p6), in the input and in the output.
 #guard
-  let g := mid "int f(void) { return (-2147483647 - 1) / -1; }"
-  check "int f(void) { return (-2147483647 - 1) / -1; }" == (true, ("fold", 1, 0, 0)) &&
-    (vals g).contains none && (vals (fold.unit g)).contains none
+  let src := "int f(void) { return (-2147483647 - 1) / -1; }"
+  let g := mid src
+  let has (g : Cfg.Unit) := (vals g).contains (some (.int (-2147483648))) && (vals g).contains (some (.int (-1))) &&
+    (vals g).getLast? == some none
+  check src == (true, ("fold", 1, 0, 0)) && has g && has (fold.unit g)
+
+/-- The unit of `int f(void) { return 0; }` with its function's blocks
+replaced by `bs` (built by hand). -/
+def withBlocks (bs : List (IR.Label × Cfg.Block)) : Cfg.Unit :=
+  let base := mid "int f(void) { return 0; }"
+  { base with funcs := base.funcs.map fun f => { f with blocks := bs } }
+
+-- The same with literal operands, built by hand: the division itself is
+-- the candidate, and it stays.
+#guard
+  let d : Expr .cint := .bin .div (ci (-2147483648)) (ci (-1))
+  let g := withBlocks [(0, { params := [], body := [.op (.set (⟨1⟩ : Temp .cint) d)], term := .ret none })]
+  (fold.apply g).2 == ("fold", 0, 1, 0) && sets (fold.unit g) == sets g && sets g == [(none, reprStr d, true)]
 
 -- A fold: reported as a change, a constant in the output with the
 -- input's value.
 #guard
   let g := mid "int f(void) { return 2 * 3; }"
   check "int f(void) { return 2 * 3; }" == (true, ("fold", 1, 0, 0)) &&
-    (sets g).any (·.2.2 == none) && (sets (fold.unit g)).all (·.2.2 == some 6)
+    sets g == [(some (.int 6), reprStr (.bin .mul (ci 2) (ci 3) : Expr .cint), true)] &&
+    sets (fold.unit g) == [(some (.int 6), reprStr (ci 6), false)]
 
--- A floating operation is not folded: nothing to do.
 -- A floating operation is not folded: a function whose code is floating
 -- only (built by hand: the lowering of the base profile has no floating
 -- types) has nothing to do.
 #guard
-  let base := mid "int f(void) { return 0; }"
-  let flt : List Cfg.Func := base.funcs.map fun f => { f with blocks := [(0, { params := [], term := .ret none, body := [
+  let g := withBlocks [(0, { params := [], term := .ret none, body := [
         .op (.set (⟨1⟩ : Temp (.flt .f64)) (.fneg (.fconst 0x3FF8000000000000#64))),
-        .op (.set (⟨2⟩ : Temp .cint) (.fcmp .lt (.fconst 0x3FF0000000000000#64 : Expr (.flt .f64)) (.fconst 0x4000000000000000#64)))] })] }
-  let g := { base with funcs := flt }
+        .op (.set (⟨2⟩ : Temp .cint) (.fcmp .lt (.fconst 0x3FF0000000000000#64 : Expr (.flt .f64)) (.fconst 0x4000000000000000#64)))] })]
   (fold.apply g).2 == ("fold", 0, 1, 0) && sets (fold.unit g) == sets g && (sets g).length == 2
+
+-- Terminators fold too: a branch condition, an edge argument and a
+-- returned value, each an operator on literals (built by hand), each a
+-- literal in the output; the function counts as changed.
+#guard
+  let e1 : Cfg.Edge := { target := 1, args := [] }
+  let e2 (a : Expr .cint) : Cfg.Edge := { target := 2, args := [⟨.cint, a⟩] }
+  let g := withBlocks [
+    (0, { params := [], body := [], term := .branch (.cmp .lt (ci 1) (ci 2)) e1 e1 }),
+    (1, { params := [], body := [], term := .jump (e2 (.bin .add (ci 1) (ci 2))) }),
+    (2, { params := [⟨.cint, ⟨1⟩⟩], body := [], term := .ret (some ⟨.cint, .bin .mul (ci 6) (ci 7)⟩) })]
+  let want := withBlocks [
+    (0, { params := [], body := [], term := .branch (ci 1) e1 e1 }),
+    (1, { params := [], body := [], term := .jump (e2 (ci 3)) }),
+    (2, { params := [⟨.cint, ⟨1⟩⟩], body := [], term := .ret (some ⟨.cint, ci 42⟩) })]
+  (fold.apply g).2 == ("fold", 1, 0, 0) && reprStr (fold.unit g).funcs == reprStr want.funcs
 
 -- One count per function, of its own outcome.
 #guard (check "int f(void) { return 2 * 3; }\nint g(int x) { return x; }\nint h(void) { return 1 / 0; }\n").2 ==

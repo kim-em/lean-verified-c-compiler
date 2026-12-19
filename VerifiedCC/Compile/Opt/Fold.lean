@@ -18,9 +18,11 @@ behaviour: a folded expression has the input's value in every context
 folded (their operands' integer subexpressions are).
 
 The pass rewrites expressions in place (`mapFunc`): instructions,
-branch conditions, edge arguments and returned values, keeping every
-instruction, block, edge and header, so it keeps every reference, slot
-and type of the code. Its proof is a lockstep simulation of the
+branch conditions, edge arguments and returned values. It keeps every
+instruction's and terminator's constructor and destinations, every
+block, label, edge and header, and the type of each replaced
+expression, so it keeps every slot and type the code declares, and
+every reference but those of the operands it folds away. Its proof is a lockstep simulation of the
 rewritten code against its input (`Proof/Opt/ExprMap.lean`), for any
 rewriter that keeps every expression's value.
 
@@ -80,7 +82,9 @@ def mapTerm : Term → Term
 def mapBlock (b : Block) : Block := { b with body := b.body.map (mapInst k), term := mapTerm k b.term }
 
 /-- **A function with its expressions rewritten by `k`**: the same
-header, labels, block parameters, instructions and edges. -/
+header, labels and block parameters, and the same instruction and
+terminator constructors and edge targets, with `k` applied to each
+expression. -/
 def mapFunc (f : Func) : Func := { f with blocks := f.blocks.map fun lb => (lb.1, mapBlock k lb.2) }
 
 end
@@ -93,7 +97,8 @@ def lit : {t : Sty} → Expr t → Option Int
   | _, _ => none
 
 /-- The constant `r` of type `.int w s` if `r` is a value of the type
-(as every defined result of an operator is), else `d`. -/
+(as every defined result of an operator on literals of its operand
+types is), else `d`. -/
 def mkConst (w : Bits) (s : Bool) (r : Int) (d : Expr (.int w s)) : Expr (.int w s) :=
   if constVal s (BitVec.ofInt w.n r) = r then .const (BitVec.ofInt w.n r) else d
 

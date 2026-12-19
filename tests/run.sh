@@ -3481,7 +3481,7 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
   python3 -I -c "$outcome_rows"'
 r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
 ua, ub = sys.argv[4], sys.argv[5]
-assert r["compilations"] == 2 and [o["compilation"] for o in r["outcomes"]] == [0, 1], r
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ub, 1)], r
 assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
 assert c(a[ua]) == [("fold", 1, 1, 0)] and c(b[ub]) == [("fold", 0, 1, 0)], (a, b)' \
@@ -3501,12 +3501,14 @@ done
 # A checked separate link of two objects recompiles both for the image
 # check: each replay is recorded too, with its unit's own counts. Both
 # units are compiled at -O1, and each has code that depends on the level
-# (a fold), so that a replay at the wrong level would fail the check.
+# (a fold: an imul at -O0, the constant 42 at -O1), so that a replay at
+# -O0 would fail the check (-O1 and -O2 give the same code here).
 printf 'int g(void);\nint main(void) { return g() - 6 * 7; }\n' > "$out/ra.c"
 printf 'int g(void) { return 2 * 21; }\nint h(int x) { return x; }\n' > "$out/rb.c"
 rok=1
 for u in ra rb; do
-  "$cc" -O0 -S "$out/$u.c" -o "$out/$u-0.s" && "$cc" -O1 -S "$out/$u.c" -o "$out/$u-1.s" && ! cmp -s "$out/$u-0.s" "$out/$u-1.s" || rok=0
+  "$cc" -O0 -S "$out/$u.c" -o "$out/$u-0.s" && "$cc" -O1 -S "$out/$u.c" -o "$out/$u-1.s" && \
+    grep -q imul "$out/$u-0.s" && ! grep -q '\$42\b' "$out/$u-0.s" && grep -q '\$42\b' "$out/$u-1.s" && ! grep -q imul "$out/$u-1.s" || rok=0
 done
 rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
 [ $rok = 1 ] && "$cc" -O1 -c "$out/ra.c" -o "$out/ora.o" --time-report="$out/ta.jsonl" && "$cc" -O1 -c "$out/rb.c" -o "$out/orb.o" --time-report="$out/tb.jsonl" && \
@@ -3518,6 +3520,7 @@ ua, ub = sys.argv[4], sys.argv[5]
 n = [p["pass"] for p in r["passes"]]
 assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
 assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
+assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ub]), r
 strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
 assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]

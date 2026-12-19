@@ -522,7 +522,7 @@ and the header files they read (`Proof/Opt/Post.lean`,
 `Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
-unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
+unfolding the schedule to its concrete pass list implicitly (`rfl`, `simp`,
 `congr`). It does not stop an explicit `unfold Compile.Opt.schedule`;
 review catches that, and no proof of the chain or of totality has one.
 Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
@@ -1379,9 +1379,11 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   `Expr.eval` is undefined on them (signed overflow, a division or
   remainder by zero or of the most negative value by -1, a shift count
   out of range); floating operations are not folded, their integer
-  operands are. Instructions, blocks, edges and headers are kept, so the
-  pass keeps every reference, slot and type, and every fact
-  `X64Keeps` reads (`fold_x64Keeps`, `Proof/Opt/X64.lean`). A function
+  operands are. The rewrite keeps every instruction's and terminator's
+  constructor, its destinations, the blocks, labels, edges and headers,
+  and the type of each replaced expression, so the pass keeps every
+  reference (it may drop some, with the operands it folds), every slot
+  and every fact `X64Keeps` reads (`fold_x64Keeps`, `Proof/Opt/X64.lean`). A function
   is reported changed when its expression nodes are fewer (`funcSize`),
   which a fold always makes them and which also gives `Result.changed`'s
   inequality; otherwise unchanged; it never falls back. The proof
@@ -1396,10 +1398,11 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
   later passes see folded operands; it is the only pass, and its
   estimate assumes the `-O1` pipeline of the day (`Rules.opt`, no other
-  pass). It folds within one expression only: the lowering puts each
-  C operator's result in its own temporary, so `2 * 3 + 4` folds its
-  product and keeps the addition, which waits for propagation (M4a,
-  M5). Tests: `Proof/Opt/FoldTests.lean` (positive and negative
+  pass). It folds within one expression only: the lowering puts the
+  result of each arithmetic operator in its own temporary, so
+  `2 * 3 + 4` folds its product and keeps the addition, which waits for
+  propagation (M4a, M5); an operand the lowering already gives as a
+  literal (`sizeof(int)`, say) folds with its operator. Tests: `Proof/Opt/FoldTests.lean` (positive and negative
   fixtures on expressions, and the pass's input and output on lowered
   C, each `set` keeping its value, defined or not),
   `Proof/Opt/PassTests.lean` (the schedule's counts at each level),
@@ -1758,7 +1761,7 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
    order, before 1c. Status (2026-12-20): 1a (#424), 1b-i (#713),
    1b-ii-a (#793), 1b-ii-b (#802), 1b-ii-c (#858, issue #770) and 1c (#863,
-   (constant folding, section 3.3, *M1*) have landed. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   constant folding, section 3.3, *M1*) have landed. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated

@@ -522,9 +522,11 @@ code; the C and target execution rules do not consult them, though a
 program that unwinds through its own frames can observe them).
 The setting that no backend has to act on is `tuning`. The verified
 backend receives `optLevel` in each unit's `Compile.Opts`
-(`Opts.optLevel`): at `-O0` it runs no optional pass (instruction
-selection uses no optional rule, `X64.rulesFor`); at every other level
-it applies the optional selection rules (`Rules.opt`). The correctness
+(`Opts.optLevel`): at `-O0` it runs no optional pass (no middle-end
+pass, `Opt.run`, and no optional selection rule, `X64.rulesFor`); at
+every other level it runs the middle end's schedule (`Opt.run`: constant
+folding, docs/design/OPT.md section 3.3, *M1*) and applies the optional
+selection rules (`Rules.opt`). The correctness
 theorems hold at every level, and for links of units compiled at
 different levels.
 
@@ -1330,10 +1332,14 @@ or not its replay is accepted: a record refused after its unit compiled,
 because it names other assembly or lacks a code-generation setting, is
 still reported, before the link fails). The top-level `compilations`
 counts the invocation's completed compilations, those with no outcome
-rows included: at `-O0`, which runs no pass (OPT.md, section 8),
-`outcomes` is `[]` and `compilations` tells a run that compiled nothing
-from one that compiled two units; at every other level each compilation
-has a row for constant folding (`fold`, OPT.md section 3.3, *M1*). A compilation's rows share its `compilation`,
+rows included. The rows are per compilation, at that compilation's own
+level: a compilation at `-O0`, which runs no pass (OPT.md, section 8),
+contributes none, and one at any other level a row for constant folding
+(`fold`, OPT.md section 3.3, *M1*); a replay runs at the level its unit
+was recorded with, whatever the link's own `-O`. So an invocation whose
+compilations are all at `-O0` has `outcomes` `[]`, and there
+`compilations` tells a run that compiled nothing from one that compiled
+two units. A compilation's rows share its `compilation`,
 one row per pass its level ran, in pass order; rows are grouped by
 `compilation`, not by `(unit, tag)`.
 
