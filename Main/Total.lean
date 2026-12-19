@@ -44,7 +44,9 @@ theorem total_intake : TotalIntakeStatement compileObj :=
     (fun _ h => middle_ok h)
     (lin_checks_of_slice fun _ h => h.1.1)
     (fun _ _ h hx => X64.Select.Select.ok_of_cfgOk h hx)
-    (fun _ _ _ ho _ hq => ⟨namesOk'_of hq ho, unitChecks_of_lower hq (Placeable.emitUnit_placeable' _ _ _)⟩)
+    (fun _ _ _ ho hp hq => ⟨namesOk'_of hq ho,
+      unitChecks_of_lower hq (Proof.Ssa.ssa_shapeExtra (Proof.Lower.lin_checks_of_lower hp.1.1 hq).1)
+        (Placeable.emitUnit_placeable' _ _ _)⟩)
     (fun _ _ hm hn => Emit.total' checkSpec (Proof.Destruct.prepare_ok hm) (Proof.Destruct.namesOk'_prepare hn.1)
       (Proof.Destruct.unitChecks_prepare hn.2))
 

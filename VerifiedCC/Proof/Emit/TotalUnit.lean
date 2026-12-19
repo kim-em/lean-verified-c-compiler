@@ -735,8 +735,10 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
     dataNames := dataNames_of hn hu }
 
 /-- **`unitChecks` of the selected unit of a lowered unit**, given that
-every directive of its model is placeable. -/
-theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
+every directive of its model is placeable, and the pipeline's checks of
+the middle end's unit (`ShapeExtra`, whose `funcFltFree` keeps floating
+instructions out of the selected code: `selectWith_noFlt`). -/
+theorem unitChecks_of_lower (hq : lower p = .ok q) (hx : Select.ShapeExtra (middle q)) {secs : List ObjSection}
     (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (selectWith opt (middle q)) secs = true :=
   unitChecks_intro (params_of hq)
     (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good hq hf lb hlb).1 i hi).2,
@@ -746,6 +748,7 @@ theorem unitChecks_of_lower (hq : lower p = .ok q) {secs : List ObjSection}
     (decls_of hq) (declsFlt_of hq) (globalAlignOk_of hq)
     (fun f hf lb hlb i hi => callDeclared_of hq ((select_good hq hf lb hlb).1 i hi).2)
     (funcsFlt_of hq)
+    (Select.selectWith_noFlt opt fun f hf => (hx.funcs f hf).fltFree)
 
 end assemble
 

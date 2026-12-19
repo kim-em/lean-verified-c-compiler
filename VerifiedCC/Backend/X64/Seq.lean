@@ -307,6 +307,10 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
       [i64 (w := .W8) (.setcc (kcond cc) (.reg (rw .W8 .rax)))] ++ zext .b8 .rax ++ c.stV d .rax
   | .call f args ret => callSeq c.toFCtx (callLabel c.o c.fns f) args (Mx.Instr.retReg ret)
   | .callInd f args ret => callIndSeq c.toFCtx f args (Mx.Instr.retReg ret)
+  -- The floating instructions have no sequence yet: emission refuses a
+  -- unit that has one (`Emit.unitChecks`, `Mx.Instr.isFlt`;
+  -- docs/design/FLOATS.md, section 16, step 6).
+  | .fbin .. | .fneg .. | .fcvt .. | .itof .. | .ftoi .. | .fsetcc .. | .ftest .. => []
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

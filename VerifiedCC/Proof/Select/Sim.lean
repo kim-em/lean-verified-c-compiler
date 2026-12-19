@@ -197,9 +197,8 @@ theorem Bnd.tail {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} 
   { h with code := by rw [h.code]; simp [selRest, selBody_cons, hx],
            term := by rw [h.term]; simp [selEnd, selBody_cons, hx], body := h.body.tail }
 
-theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) (hf : instrFltFree i = true) : Rules.Legal i := by
-  refine ⟨hf, ?_⟩
-  cases i <;> simp_all [scaleOkB, Rules.ScaleLegal]
+theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) : Rules.Legal i := by
+  cases i <;> simp_all [scaleOkB, Rules.Legal, Rules.ScaleLegal]
 
 section Item
 
@@ -240,7 +239,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hfi' : fa.instr FL (rsv a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   have hff := (fn_facts hgs hB.act.mem).2.inst_fltFree hlb hib
-  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1 hff) hfi' k
+  obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
   have hne := selInstr_ne_nil opt i hff k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he

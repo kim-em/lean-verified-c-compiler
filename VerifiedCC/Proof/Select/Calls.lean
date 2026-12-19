@@ -412,7 +412,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     obtain ⟨v, hv, ⟨s', _⟩, hfind, rfl⟩ := hres
     have hpT : ∀ q ∈ p.temps, q ∈ funcTemps fa.fn := fun q hq =>
       hT q (by simp only [IR.Instr.temps, List.mem_append, Callee.temps]; exact .inl (.inr hq))
-    have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv a stk) (m := m) hB.act.on hpT hv (by simpa [calleeFltFree] using hff.1.1) k)
+    have ht0 := toReg_ok (exprTile_on (opt := opt) (P := selUnits O gs) (R := rsv a stk) (m := m) hB.act.on hpT hv k)
     obtain ⟨⟨ip, rp, k₁⟩, ht⟩ : ∃ x, toReg (ET opt _ p k) = x := ⟨_, rfl⟩
     simp only [toRegT, ht] at ht0
     obtain ⟨ρ₁, he₁, hval, hf₁, hr₁, -⟩ := ht0
