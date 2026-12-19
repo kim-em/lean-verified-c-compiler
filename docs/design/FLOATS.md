@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the compiler uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`). When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake, emission and the checked link still count six in total, section 8; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | at most 6 INTEGER and 8 SSE arguments, counted per bank (the intake and emission still count six in total, section 8, until PR S2b2; the linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list the classifier places, though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552); stack arguments come with the ABI slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected: every call clears `%al` (decision 50's PR C2b), an upper bound only for a call that passes no vector argument, and computing `%al` from the call's actual vector arguments is the pending work. Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -818,9 +818,10 @@ PR C2c removed:
   (`sseTy`: `float` and `double`, through `C.abiFmt`) and takes its
   result's; `foreignConflicts` and `arityProblems` compare whole
   contracts, so a contract that disagrees with the units' prototype in
-  either bank or in the result's class is refused (a unit declaring
-  `double f(void)` reads `%xmm0`, so `--foreign=f:0`, an INTEGER or
-  `void` result, is refused against it);
+  either bank or in the result's class is refused (the prototype
+  `double f(void)` places the result in `%xmm0`, so the prototype
+  comparison refuses `--foreign=f:0`, an INTEGER or `void` result,
+  against it);
 - the per-class bound: six INTEGER arguments by `LinkError.arity`, as
   before, and eight SSE ones by the image check (`sseProblems`);
 - `--foreign=NAME:N[+M][:sse|:int]` (`CheckImage.parseForeign`):

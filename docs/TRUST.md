@@ -550,7 +550,8 @@ alignment specifiers across units). The premises:
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution takes at most six arguments) and
+  foreign function that wins resolution takes at most six INTEGER
+  arguments: its arity is its contract's INTEGER count, `ImageCheck.ForeignFn`) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
@@ -2163,8 +2164,9 @@ point (a shared object's is not validated; its exports pass
 half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with the prototypes it is given (`protos`,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
-their interface), that every declared foreign function is declared
-(`--foreign=NAME:N[+M][:sse]`) with its prototype's contract: its
+their interface), that every declared foreign function with a
+prototype of its name in `protos` is declared
+(`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: its
 numbers of INTEGER and SSE arguments and its result's class
 (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
 review; it stays until PR C3 removes the arity-dependent checks). The

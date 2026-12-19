@@ -1027,7 +1027,7 @@ floating point, so no compiled program reaches such a step. The
 linked-image check's foreign functions count their arguments per class
 (`ImageCheck.ForeignFn`: INTEGER, `arity`, the link model's arity, which
 `LinkError.arity` bounds by six; SSE, `sse`, at most eight; and the
-result's class, `sseRet`; `--foreign=NAME:N[+M][:sse]`). Emission's
+result's class, `sseRet`; `--foreign=NAME:N[+M][:sse|:int]`). Emission's
 argument caps (`Emit.callArgsOk`, `unitChecks`) still count all
 arguments against six, until the compiler passes floating values
 (docs/design/FLOATS.md, section 8); they are about INTEGER-only units

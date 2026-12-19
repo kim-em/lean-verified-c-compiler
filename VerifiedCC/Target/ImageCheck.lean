@@ -98,10 +98,14 @@ A weak definition of ours that loses to a weak foreign one is refused
 separate-compilation statement links our units first.
 
 A declared foreign function must be a function the image defines outside
-our pieces (`foreignMissing`). Its contract agrees with the units'
-prototype of it, if they have one (`arityProblems`), and has at most
-eight SSE arguments (`sseProblems`; the INTEGER bound, six, is the link
-model's, `LinkError.arity`).
+our pieces (`foreignMissing`). With the prototypes the caller supplies
+(`checkFile`'s `protos`, `protosOf` of the C units; whether or not it
+also supplies their interface, and none by default), a declared
+contract with a prototype of its name agrees with it (`arityProblems`):
+the compiled units carry no prototypes, so without `protos` nothing is
+compared. A contract has at most eight SSE arguments (`sseProblems`,
+reported once the model is built; the INTEGER bound, six, is the link
+model's, `LinkError.arity`, reported while building it).
 
 `checkFile_nil`: a file passing the check parses, its image is `R`, `L`
 is exactly `model`'s result (the link of our units as `place` puts them
@@ -239,8 +243,10 @@ inductive Problem where
   and the separate-compilation statement links our units first, where
   ours would win. -/
   | weakTie (name : Label)
-  /-- A foreign function is declared with two different arities. -/
-  | foreignConflict (name : Label)
+  /-- A foreign function is declared with two different contracts
+  (`ForeignFn`: in an argument count or in the result's class), the
+  first two of which are `a` and `b`. -/
+  | foreignConflict (name : Label) (a b : ForeignFn)
   /-- An exported function's address is not one the model can fetch an
   instruction at (`X64.Fetch`). -/
   | notFetchable (name : Label)
@@ -475,7 +481,7 @@ instance : ToString Problem where
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
         "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
-    | .foreignConflict n => s!"foreign function {n} is declared with different arities"
+    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign)"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
@@ -810,8 +816,10 @@ theorem foreignPiecesFast_eq : foreignPiecesFast = foreignPieces := by
 /-- The foreign functions declared with two different contracts
 (arities, SSE counts or result classes). -/
 def foreignConflicts (foreign : List ForeignFn) : List Problem :=
-  (foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g' != g).map (·.name)
-    |>.eraseDups.map .foreignConflict
+  ((foreign.filter fun g => foreign.any fun g' => g'.name == g.name && g' != g).map (·.name)).eraseDups.filterMap
+    fun n => match (foreign.filter (·.name == n)).eraseDups with
+      | a :: b :: _ => some (.foreignConflict n a b)
+      | _ => none
 
 /-- The direct branch targets of an instruction: the labels of a `jcc` or
 `jrcxz`, and those of a `call`'s or `jmp`'s `.rel` operand. -/
@@ -2417,11 +2425,13 @@ theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start :
   simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
     callTargetProblemsFast_eq]
 
-/-- Is a parameter or result of type `t` passed in the SSE class on the
-target `T`: a `float` or `double` (an atomic one as its non-atomic type),
-a floating type with an SSE format (`C.abiFmt`; `long double` has
-none). Every other type the compiler passes is INTEGER (it refuses the
-others). -/
+/-- Is a parameter or result of type `t` one of the slice's SSE-class
+types on the target `T`: a `float` or `double` (an atomic one as its
+non-atomic type), a floating type with an ABI format (`C.abiFmt`;
+`long double` has none, whatever its layout: its transfer is outside
+the slice). Every other type the compiler passes is INTEGER. Types
+outside the slice's scalar signatures (`long double`, aggregates) are
+not classified correctly here: the intake refuses them. -/
 def sseTy (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Bool :=
   match t.nonAtomic with
   | .float k => (C.abiFmt T k).isSome
@@ -2429,7 +2439,8 @@ def sseTy (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Bool :=
 
 /-- The contract of a prototype `ft` on the target `T` (`ForeignFn`,
 named `g`): its INTEGER and SSE parameters, counted by `sseTy`, and its
-result's class. -/
+result's class. It assumes the slice's signatures: scalar parameters,
+and a scalar or `void` result (`sseTy`). -/
 def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunType) : ForeignFn :=
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }

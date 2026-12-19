@@ -536,8 +536,9 @@ prototypes' contracts, `derived`, as the driver's post-link check derives
 them (`CUnit.foreignOf`; PR 21's eleventh review: an image the driver checked
 is checked again with no `--foreign`). A derived function given
 explicitly too is declared as given, so that a contract that disagrees
-with the prototype is refused by the interface check
-(`ImageCheck.arityProblems`). In record mode (the image's own records)
+with the prototype is refused by the prototype comparison
+(`ImageCheck.arityProblems`, with the units' prototypes, `protos`,
+whether or not the interface is given). In record mode (the image's own records)
 the derived ones are in `foreign` already, appended after the replay, so
 a disagreeing explicit contract arrives beside the derived one and may be
 refused first as conflicting declarations; either way it is refused.

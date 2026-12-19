@@ -1354,7 +1354,7 @@ theorem entry_data : True := by
 /-- A foreign function declared with two arities is refused; twice with
 one arity is not. -/
 theorem foreign_conflict : True := by
-  run_tac expectEq (foreignConflicts [{ name := "helper", arity := 1 }, { name := "helper", arity := 2 }]) [.foreignConflict "helper"]
+  run_tac expectEq (foreignConflicts [{ name := "helper", arity := 1 }, { name := "helper", arity := 2 }]) [.foreignConflict "helper" { name := "helper", arity := 1 } { name := "helper", arity := 2 }]
   run_tac expectEq (foreignConflicts [{ name := "helper", arity := 1 }, { name := "helper", arity := 1 }]) []
   trivial
 
@@ -1963,11 +1963,50 @@ theorem sse_contracts_checked : True := by
   run_tac expectEq (arityProblems [scaleProto] [{ name := "scale", arity := 3 }]) [.arity "scale" { name := "scale", arity := 3 } scaleProto]
   run_tac expectEq (arityProblems [scaleProto] [{ scaleProto with sseRet := false }]) [.arity "scale" { scaleProto with sseRet := false } scaleProto]
   run_tac expectEq (arityProblems [scaleProto] [{ name := "scale", arity := 3, sseRet := true }]) [.arity "scale" { name := "scale", arity := 3, sseRet := true } scaleProto]
-  run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sseRet := false }]) [.foreignConflict "scale"]
+  run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sseRet := false }]) [.foreignConflict "scale" scaleProto { scaleProto with sseRet := false }]
+  run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sse := 3 }]) [.foreignConflict "scale" scaleProto { scaleProto with sse := 3 }]
+  run_tac expectEq (foreignConflicts [scaleProto, scaleProto]) []
   run_tac expectEq (sseProblems [scaleProto, { name := "many", arity := 0, sse := 8 }]) []
   run_tac expectEq (sseProblems [{ name := "many", arity := 0, sse := 9 }]) [.sseArity "many" 9]
   run_tac expectEq (scaleProto.sig, ({ name := "get", arity := 0 } : ForeignFn).sig) ("1+2:sse", "0")
   trivial
+
+/-- A unit whose `main` calls the foreign `scale`, declared with
+`scaleTy` and defined by no unit: `protosOf` extracts its contract
+(`protoOf`), `scale:1+2:sse`. -/
+def scaleDecl (n : String) (t : LeanCFrontend.Ast.FunType) (b : Option LeanCFrontend.Ast.FunctionBody) :
+    LeanCFrontend.Ast.FunctionDecl :=
+  { name := n, symbol := n, type := t, linkage := .external, definition := if b.isSome then .external else .none,
+    isInline := false, noreturn := false, body := b, loc := default }
+
+def scaleMain : LeanCFrontend.Ast.FunctionBody :=
+  { params := #[], locals := #[],
+    body := .expr (.mk (.var (.global "scale")) (.ofType (.int .int)) .rvalue default) }
+
+def scaleUnit : LeanCFrontend.Ast.Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[]
+  functions := #[scaleDecl "scale" scaleTy none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some scaleMain)]
+
+def scaleLinked : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [scaleUnit] }
+
+theorem protos_sse_checked : True := by
+  run_tac expectEq (protosOf scaleLinked) [scaleProto]
+  trivial
+
+/-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the
+model is built, beside the link model's INTEGER bound. -/
+theorem checkFile_sse {b : ByteArray} {listing : String} {units : List CompiledUnit} {foreign : List ForeignFn}
+    {envRet : Label} {start : Option Label} {iface : Option Open.Iface} {protos : List ForeignFn} {f : Elf.File}
+    {R : RawImage} {ps : List Problem} {L : Linked} (hf : Elf.parse b = .ok f) (hR : f.toRawImage = .ok R)
+    (hm : modelFast f R units foreign envRet = .ok (ps, L)) {p : Problem} (hp : p ∈ sseProblems foreign) :
+    p ∈ checkFile b listing units foreign envRet start iface protos := by
+  simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm, List.mem_append]
+  simp [hp]
 
 /-- `checkFile` reports the arity problems of the contracts against the
 prototypes it is given, whether or not it is given the interface

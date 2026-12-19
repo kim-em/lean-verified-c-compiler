@@ -608,7 +608,8 @@ units** and **the declared foreign components**:
   lost included, needs a declared contract (`noContract`), whatever its
   ELF type: a declared foreign function is a function with its
   contract's arity even as an untyped assembly label; a function
-  declared with two arities is refused (`foreignConflict`). The names
+  declared with two different contracts (an argument count or the
+  result's class) is refused (`foreignConflict`). The names
   counted are all those our units mention (`Component.mentions`), not
   only those they leave undefined (`Component.refs`): a unit's call of a
   weak function it defines itself binds, after resolution, to the

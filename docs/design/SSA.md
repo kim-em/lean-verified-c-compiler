@@ -1023,9 +1023,12 @@ totality would have to prove unreachable, which is the same proof again.
 * **Register classes and tied operands.** One class: the
   general-purpose registers. The floats slice keeps it: a floating value
   lives in a 64-bit virtual register (a `float`'s bits zero-extended),
-  coloured like any other, and emission moves it into the SSE scratch
-  registers `%xmm13`-`%xmm15` for each floating instruction and back
-  (docs/design/FLOATS.md, section 9, *As built: emission*), so no SSE
+  coloured like any other. Emission moves it into the SSE scratch
+  registers `%xmm13`-`%xmm15` for the floating instructions that compute
+  in SSE (arithmetic, conversions between formats or with integers,
+  comparisons, which read the flags) and back; negation, a sign-bit
+  `xor`, and a conversion to the same format stay in general registers
+  (docs/design/FLOATS.md, section 9, *As built: emission*). So no SSE
   register is allocated and no second colouring runs. `Mx` is
   three-address, and emission makes it two-address through scratch, so
   no operand is tied in `Mx`.

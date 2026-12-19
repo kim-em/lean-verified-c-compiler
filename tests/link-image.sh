@@ -332,6 +332,16 @@ reject "compiled get-main.c with get:0+1, against the prototype int get(void)" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1
 reject "a contract with an unknown result class" "expected NAME:N, NAME:N+M" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:x87
+reject "compiled get-main.c with get:0+1:sse, against the prototype int get(void)" \
+  "foreign function get is declared as get:0+1:sse (--foreign), but our units' prototype gives get:0" \
+  "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1:sse
+if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+0:int 2>"$out/err"; then
+  pass "compiled get-main.c with get:0+0:int (get:0 spelt out): passes"
+else fail "compiled get-main.c with get:0+0:int must pass: $(head -3 "$out/err")"; fi
+for bad in get:1+ get:+1 get:1++2 get: get:x; do
+  reject "a malformed contract $bad" "lean-cc: --foreign=$bad:" \
+    "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign="$bad"
+done
 reject "an image linked with -Ttext=0" "piece of the program starts at address 0" \
   "$cc" --check-image="$out/get-c0" --c-unit="$src/get-main.c" --foreign=get:0
 # #558's first review: the foreign get defined in .text as an explicit
@@ -1064,7 +1074,8 @@ reject "a foreign alias: two declared functions at one address" "another foreign
 # --loader-only asks for the loader's view alone (PR 18's first review).
 reject "an untyped assembly helper without a contract" "has no declared contract" \
   "$cc" --check-image="$out/notype" --unit=demo --unit=aux
-reject "conflicting arities for one foreign function" "declared with different arities" check "$out/a.out" --foreign=helper:2
+reject "conflicting arities for one foreign function" "declared with conflicting contracts helper:1 and helper:2" check "$out/a.out" --foreign=helper:2
+reject "conflicting result classes for one foreign function" "declared with conflicting contracts helper:1 and helper:1:sse" check "$out/a.out" --foreign=helper:1:sse
 # PR 18's third review.
 reject "a call of our weak function whose foreign winner has no contract" "foreign code label wfn, which has no declared contract" \
   checkw "$out/wcall-foreign"

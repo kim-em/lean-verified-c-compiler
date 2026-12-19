@@ -759,7 +759,10 @@ the last applies; only a level after the last `--c-unit`, or one with
 no `--c-unit` at all, is refused. The foreign functions the units call are declared with
 their prototypes' contracts, as the post-link check declares them
 (`CUnit.foreignOf`; an explicit `--foreign=NAME:SIG` that disagrees
-with the prototype is refused; PR 21's eleventh review). A contract
+with the prototype is refused; PR 21's eleventh review), in a C-only or
+record check: with a registered `--unit`, nothing is derived or
+compared (`CheckImage.replayForeign`), and only the explicit contracts
+are declared. A contract
 `SIG` is `N` (`N` INTEGER arguments, an INTEGER or `void` result), `N+M`
 (and `M` SSE arguments, `float` or `double`), either followed by `:sse`
 for a `float` or `double` result, in `%xmm0`, or `:int`, the default

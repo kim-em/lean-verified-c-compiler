@@ -589,8 +589,9 @@ prototyped, non-variadic declarations of external functions no unit
 defines and some unit uses (`ImageCheck.protosOf`), each with its
 prototype's contract (`ImageCheck.protoOf`: its numbers of INTEGER-class
 parameters, pointers included, and of SSE-class ones, `float` and
-`double`, and its result's class; the compiler refuses the other
-types). C3: kept until PR C3 removes the arity-dependent checks. -/
+`double`, and its result's class). The compiler refuses floating
+signatures until PR S2b2 (#692), so today every contract derived here is
+INTEGER-only. C3: kept until PR C3 removes the arity-dependent checks. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 

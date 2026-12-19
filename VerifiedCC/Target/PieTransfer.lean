@@ -36,9 +36,9 @@ shared object's is not a startup address), the pieces above 0,
 the alignment of our sections, and the fit of the foreign definitions.
 Not restated at the bias are the checker's own results at the link
 addresses (`check L R = []`, `imageProblems … = []` and the like, which
-`checkFile_nil` turns into the facts above) and the foreign contracts'
-arities agreeing with the declarations, which does not depend on the
-placement and is `checkFile_nil`'s (#169's seventh review).
+`checkFile_nil` turns into the facts above) and the foreign contracts
+agreeing with the supplied prototypes (both argument counts and the
+result's class), which does not depend on the placement and is `checkFile_nil`'s (#169's seventh review).
 An `ET_EXEC` file is loaded at its link addresses: `checkFile_nil`.
 
 The four rules of a PIE (`ImageCheck.pieProblems`) carry it: our code's
