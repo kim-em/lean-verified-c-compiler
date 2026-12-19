@@ -183,7 +183,8 @@ The milestone's exit, as this plan reads it:
    - the linked-image check on every linked AArch64 output in the
      delivery scope S4 settles (section 3.2);
    - unwinding through emitted frames (the system unwinder, as the
-     x86-64 `unwind` area tests it, plus `gdb` backtraces checked
+     x86-64 `unwind` area tests it, the public `backtrace()` entry
+     point under `-g` (PLAN.md's debugging item), plus `gdb` backtraces checked
      against the expected ordered frames); the variable-value and
      availability checks of PLAN.md's debugging item are owned by B4
      (which emits the frames and their debug information) if it emits
@@ -464,7 +465,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | unnamed floating arguments of a variadic call (`sink(0, x)` with `float x`) | refused even with the floats flag (`checkVaArgs`) | F3 | AAPCS64 variadic passing of the promoted `double` in the FP bank; its fixture observes the `double` there |
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
-| composite parameters and results | refused (not representable in the IR's signatures) | F2 | AAPCS64 aggregate rules (section 4); if x86-64 admits them first, this row keeps AArch64 refusing them until F2 |
+| composite parameters and results | refused (not representable in the IR's signatures) | F2, fixed: phase B never admits them, even if x86-64 does first | AAPCS64 aggregate rules (section 4): the classifier's composite stages, the ABI relation's aggregate cases, their proofs and F2's tests; until then this row keeps AArch64 refusing them |
 | VLAs, `alloca` (a VLA is refused first by the driver's frontend profile, during elaboration, so the intake's refusal is tested on a permissively elaborated AST and the driver's on ordinary source; phase X's profile change, C17 6.7.6.2p5, 6.10.8.3p1) | refused | the phase that has asm milestone 21's dynamic stack, or B if x86-64 admits them first and B takes the prerequisite | dynamic stack frames and probes |
 | retained `_Atomic` objects, atomic operations and frontend-generated helper calls (`.call … true`) in the AST; an ordinary call to a declared `__atomic_*` function is an ordinary external call | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
 | `_Thread_local` definitions and used declarations (not an unused declaration, as in a header, which stays accepted and is a positive control) | refused | X (asm milestone 20) | TLS relocations and blocks |
@@ -573,6 +574,9 @@ gets it wrong, not because the plan prescribes an answer.
   - a `PT_LOAD` with `p_filesz < p_memsz` whose zero-filled tail starts
     partway through a page, asserting both the file bytes and the
     zeroed bytes, for each admitted page size;
+  - a writable BSS-only `PT_LOAD` with `p_filesz = 0` and
+    `p_memsz = P`, whose whole mapped page is zero-filled with the
+    segment's permissions, for each admitted page size;
   - the existing trailing-partial-page RELRO control
     (`Target/ElfTests.lean`), ported to each admitted page size, with
     the trailing page's permissions asserted;
@@ -712,10 +716,13 @@ gets it wrong, not because the plan prescribes an answer.
     in an ordinary link, which the checker must accept, against a
     neighbour where a definition supplies it;
   - the `.eh_frame` relocations from our CFI, with signed `PREL32`
-    endpoints: `−2^31` and `2^31 − 1` accepted, and the first value
-    beyond each refused, so a checker that treats `S + A − P` as
-    unsigned is caught (the asm pin's `Link/Range.lean` states the
-    interval);
+    endpoints, so a checker that treats `S + A − P` as unsigned is
+    caught (the asm pin's `Link/Range.lean` states the interval). An
+    FDE's initial-location field and its target are both word-aligned,
+    so through emitted CFI the endpoints are `−2^31` and `2^31 − 4`
+    accepted, with `−2^31 − 4` and `2^31` as the first aligned overflow
+    cases; the full signed endpoints `−2^31` and `2^31 − 1`, with the
+    adjacent integers beyond them, are a raw relocation test;
   - if S4 admits GOT access for a shared library's data, the
     `ADR_GOT_PAGE` and `LD64_GOT_LO12_NC` of a checked unit, with a
     positive and a wrong-slot control on B5a's checklist, and a slot at
@@ -765,7 +772,11 @@ gets it wrong, not because the plan prescribes an answer.
   - the right slot with a wrong binding: the `bl`, the PLT
     instructions and the slot address fixed, and only the eager
     `JUMP_SLOT` binding changed to a different callable function of
-    the same type, with the binding diagnostic asserted;
+    the same type, with the binding diagnostic asserted; and a symbol
+    version case: a DSO exporting `f@V1` and `f@@V2`, both callable at
+    the same C type, with the branch, PLT, slot and base name the same
+    and the binding picking the wrong version, asserting the binding
+    verdict or S4's explicit refusal for that profile;
   - a link requested with a PAC-enabled PLT (`DT_AARCH64_PAC_PLT`),
     which reaches phase B's refusal or the verdict S4 chooses, against a
     plain eager PLT;
@@ -941,7 +952,10 @@ integer function.
   float a, b; }` is 16 bytes with padding, so it is not an HFA, while its
   unpadded neighbour is. A 32-byte four-`double` HFA is passed in
   `v0`–`v3`, not by reference. `float _Complex` and `double _Complex`
-  are HFAs of two members (PLAN.md, milestone 13).
+  are HFAs of two members (PLAN.md, milestone 13). The first non-HFA
+  size that needs a copy: `struct { unsigned char b[17]; }` is replaced
+  by one pointer (stage B.4), while its 16-byte neighbour takes two GP
+  registers.
 - **Register pairs.** Naturally 16-aligned arguments in the general
   bank start at an even register; the rule applies to the argument after
   marshalling. A naturally 16-aligned 32-byte non-HFA after a `long` is
@@ -1005,7 +1019,11 @@ integer function.
   caller's own record, which the caller may use afterwards (7.16p3's
   footnote). A by-value helper that leaves the list untouched
   (`peek(ap); va_arg(ap, int)`) is a positive case against one that
-  consumes an argument. A list made by `va_copy` is a third case. The
+  consumes an argument. A list made by `va_copy` is a third case: a
+  helper that receives `ap`, does `va_copy(tmp, ap)`, fetches from
+  `tmp` and ends `tmp` leaves the caller's next fetch from `ap`
+  returning the first argument, since C17 7.16p3 ties the
+  indeterminacy to the list the helper's `va_arg` used. The
   consuming case asserts the source verdict for the caller's
   indeterminate list (C17 7.16p3): on AArch64 the helper advances its
   own copy and the caller's bytes stay unchanged, so a native fetch
@@ -1048,7 +1066,11 @@ integer function.
   composite in `x2`–`x3`) starts the cursor at `x4`, the classifier's
   final NGRN, not at the count of occupied registers, with the first
   and the following unnamed values checked (AAPCS64 stages A and
-  C.10–C.12, and the variable argument list appendix). A copied list record stored outside the variadic frame but
+  C.10–C.12, and the variable argument list appendix). A `va_start`
+  after a named stack argument: GCC calls a compiled variadic
+  definition with nine named integer parameters and two distinct
+  unnamed integers, and both fetches are asserted, since `__stack`
+  starts after the last named stack argument, not at the entry `sp`. A copied list record stored outside the variadic frame but
   pointing into it outlives that frame, with two verdicts, for a
   global `saved`: `va_copy(saved, ap); return;` without the `va_end`
   returns normally (C17 7.16.1p1 and 7.16.1.3p2 make it undefined, and
@@ -1083,10 +1105,12 @@ integer function.
   checks only the supplied type is caught),
   character pointers and `void *`). The machine payload has no C type
   tag, so the steps are: access and validate the list record (for a
-  helper's `va_arg(*p, int)` with `p == 0`, the address verdict of C17
-  6.5.3.2p4 comes before the argument-type rules, with a live-list
-  neighbour, so an implementation that looks up cursor metadata before
-  validating the record address is caught); identify
+  helper's `va_arg(*p, int)` with `p == 0`, the null/live pair is the
+  rejection control; the pin elaborates the operand `*p` as `&*p`,
+  which gives no separate dereference failure (C17 6.5.3.2p3), and
+  both failures can project to the same verdict, so the order is
+  checked by asserting the record-resolution rule, or an access trace
+  showing that the cursor metadata was never reached); identify
   the next argument from the record's current offsets (which a callee
   given `&ap`, or a callback, may have moved) and a witness of the
   original argument order for a tracked list; check its promoted type
@@ -1229,7 +1253,11 @@ integer function.
     instruction's probe faults on the guard, so the extent rule
     states this terminal probe transition and its precedence (the
     guard fault after the call-in event is the positive case, and an
-    unrelated out-of-extent adjustment the violation); no access to the inactive
+    unrelated out-of-extent adjustment the violation). AAPCS64's
+    constraint holds at all times, so B4 states either that the
+    exhaustion sequence ends in a terminal exception of the compiler's
+    exhaustion model, outside the ABI guarantee from the decrement on,
+    or that its probing sequence keeps the extent until the fault; no access to the inactive
     stack interval `[T.limit, T.SP)` through any base register (an
     address in `x9` in that interval is mapped and escapes the SP
     alignment check, but is on the inactive stack). The positive
@@ -1268,8 +1296,11 @@ integer function.
     code from data. A mixed text section with its mapping symbols is
     tested against the same layout with them removed, whose verdict
     S4 and B5a specify (and where the check runs, if stripping is
-    supported), so a checker that treats the whole section as code is
-    caught. That way an encoder and a decoder that agree on the
+    supported). The mixed section's data includes a word that does not
+    decode in the admitted instruction set, asserted to stay data (or
+    the classified intervals are asserted directly), since a `.word`
+    that encodes a valid instruction leaves every comparison intact; so
+    a checker that treats the whole section as code is caught. That way an encoder and a decoder that agree on the
     same wrong field are still caught (PLAN.md, *Testing*, item 6). A
     test exercises that verdict directly: a case that passes the
     decoder-and-directive comparison and fails only because the
@@ -1360,8 +1391,11 @@ integer function.
     a separate verdict. The `-l` case gets its target explicitly
     or from a direct recorded input, since `-l` cannot select it. A
     direct archive with both an x86-64 and an AArch64 record is
-    ambiguous and refused, with a fixture, so that archive order never
-    decides the toolchain. A note from before
+    ambiguous for inference and refused when no `--target` is given,
+    with a fixture, so that archive order never decides the toolchain;
+    with an explicit `--target=aarch64-linux`, the same archive is
+    accepted if the link takes only AArch64 members (the post-link
+    check of selected members applies), tested both ways. A note from before
     the change (no target) or for another target is refused, with a
     test for each. `UnitRecord.elfForTarget` accepts machine 62 only
     today, and becomes a function of the target. A test replays an
@@ -1594,7 +1628,9 @@ integer function.
     positive neighbour.
   - **Unwinding.** The port of the `unwind` area's fixture: the system
     unwinder walks emitted frames and must print the all-GCC build's
-    backtrace. Its controls are behavioural: without the CFI the walk
+    backtrace. That fixture calls libgcc's `_Unwind_Backtrace`
+    directly, so a second one calls the public `backtrace()` under
+    `-g` (PLAN.md's debugging item), with the same expected frames. Its controls are behavioural: without the CFI the walk
     stops early, and a mutation that makes a CFI row the fixture reaches
     wrong makes it go wrong (if the back end uses
     `.cfi_remember_state`/`.cfi_restore_state`, the existing check that
@@ -1780,10 +1816,11 @@ S3–S5b.
 the time, without the floating constructs of section 2.4's matrix and
 without its other refusals: today, integers and pointers, objects in memory, and calls,
 including calls to foreign variadic functions. If the x86-64 intake
-admits more before B6 (composite parameters and results, VLAs,
-`alloca`, inline assembly, as milestone 9 may), each such feature
-either enters B with its prerequisites or gets a phased row in section
-2.4's matrix in the PR that admits it on x86-64; each parity gate
+admits more before B6 (VLAs, `alloca`, inline assembly, as milestone
+9 may), each such feature either enters B with its prerequisites or
+gets a phased row in section 2.4's matrix in the PR that admits it on
+x86-64; composite parameters and results are not among them, and stay
+F2's whatever x86-64 does (section 2.4's matrix); each parity gate
 compares against the x86-64 intake at a named commit, with section 1's
 reviewed differences.
 - **B1.** `Backend/AArch64/Mx.lean` and its semantics, over R6's profile
