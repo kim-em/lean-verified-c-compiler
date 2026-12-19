@@ -46,6 +46,9 @@ lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie
         [-fvisibility=hidden | -fvisibility=default] [-O<level>]
 ```
 
+The `--foreign` contracts (`parseForeign`) are read by the full model
+check only: `--loader-only` parses them and checks none.
+
 `--emit-c-unit` prints the verified pipeline's output on a C file
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
 with the reason it cannot be compiled; `--c-unit=FILE.c` checks the

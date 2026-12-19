@@ -550,8 +550,9 @@ alignment specifiers across units). The premises:
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution takes at most six INTEGER
-  arguments: its arity is its contract's INTEGER count, `ImageCheck.ForeignFn`) and
+  foreign function that wins resolution and has arity metadata takes at
+  most six INTEGER arguments: its arity is its contract's INTEGER count,
+  `ImageCheck.ForeignFn`; one without metadata is unconstrained here) and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through

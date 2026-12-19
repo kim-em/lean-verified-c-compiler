@@ -338,7 +338,7 @@ reject "compiled get-main.c with get:0+1:sse, against the prototype int get(void
 if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+0:int 2>"$out/err"; then
   pass "compiled get-main.c with get:0+0:int (get:0 spelt out): passes"
 else fail "compiled get-main.c with get:0+0:int must pass: $(head -3 "$out/err")"; fi
-for bad in get:1+ get:+1 get:1++2 get: get:x; do
+for bad in get:1+ get:+1 get:1++2 get: get:x :0+0:sse get:0+0: get:0+0:sse:int; do
   reject "a malformed contract $bad" "lean-cc: --foreign=$bad:" \
     "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign="$bad"
 done
@@ -1075,6 +1075,17 @@ reject "a foreign alias: two declared functions at one address" "another foreign
 reject "an untyped assembly helper without a contract" "has no declared contract" \
   "$cc" --check-image="$out/notype" --unit=demo --unit=aux
 reject "conflicting arities for one foreign function" "declared with conflicting contracts helper:1 and helper:2" check "$out/a.out" --foreign=helper:2
+# The two banks' bounds together, with explicit contracts (registry
+# units: nothing is compared with a prototype): six INTEGER and eight
+# SSE arguments pass; a ninth SSE one is refused by the image check
+# (sseProblems), a seventh INTEGER one by the link model (LinkError.arity).
+if "$cc" --check-image="$out/a.out" --unit=demo --unit=aux --foreign=helper:6+8:sse 2>"$out/err"; then
+  pass "a contract helper:6+8:sse (both banks full): passes"
+else fail "helper:6+8:sse must pass: $(head -3 "$out/err")"; fi
+reject "a contract with nine SSE arguments" "declared with 9 SSE arguments" \
+  "$cc" --check-image="$out/a.out" --unit=demo --unit=aux --foreign=helper:6+9:sse
+reject "a contract with seven INTEGER arguments" "LinkError.arity" \
+  "$cc" --check-image="$out/a.out" --unit=demo --unit=aux --foreign=helper:7+8:sse
 reject "conflicting result classes for one foreign function" "declared with conflicting contracts helper:1 and helper:1:sse" check "$out/a.out" --foreign=helper:1:sse
 # PR 18's third review.
 reject "a call of our weak function whose foreign winner has no contract" "foreign code label wfn, which has no declared contract" \

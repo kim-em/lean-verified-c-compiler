@@ -163,7 +163,9 @@ link model's arity, `Link.SymDef.arity`) and of SSE-class arguments
 (`sseRet`, a `float` or `double` result) rather than `%rax` (an INTEGER
 one) or none (`void`). Under the System V ABI arguments within the
 registers take the next register of their own class (psABI §3.2.3), so
-the counts fix the registers whatever the order of the classes. -/
+the counts fix the occupied registers of each bank whatever the order of
+the classes; which parameter position uses which register, and the
+widths, are the prototype's and the ABI relation's (`Abi.AbiMatch`). -/
 structure ForeignFn where
   name : Label
   arity : Nat
@@ -2439,8 +2441,11 @@ def sseTy (T : LeanCFrontend.Target) (t : LeanCFrontend.Ast.CType) : Bool :=
 
 /-- The contract of a prototype `ft` on the target `T` (`ForeignFn`,
 named `g`): its INTEGER and SSE parameters, counted by `sseTy`, and its
-result's class. It assumes the slice's signatures: scalar parameters,
-and a scalar or `void` result (`sseTy`). -/
+result's class. It assumes the slice's signatures: adjusted parameters
+of the single-eightbyte types the intake admits (integer types,
+pointers, `float`, `double`; not `long double`, whose argument the
+default target passes in memory and whose result in `%st(0)`), and a
+result of those types or `void`. -/
 def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunType) : ForeignFn :=
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }

@@ -813,12 +813,15 @@ PR C2c removed:
   SSE arguments (`sse`) and its result's class (`sseRet`, a result in
   `%xmm0`). Within the registers, which is all the compiler passes,
   SysV gives each argument the next register of its own class, so the
-  counts fix the registers whatever the order of the classes;
+  counts fix the occupied registers of each bank whatever the order of
+  the classes (which parameter uses which register is the prototype's);
 - `ImageCheck.protoOf` counts a prototype's parameters by class
   (`sseTy`: `float` and `double`, through `C.abiFmt`) and takes its
   result's; `foreignConflicts` and `arityProblems` compare whole
-  contracts, so a contract that disagrees with the units' prototype in
-  either bank or in the result's class is refused (the prototype
+  contracts, so, when the caller supplies the units' prototypes
+  (`checkFile`'s `protos`, as the driver does for C units), a contract
+  that disagrees with the matching prototype in either bank or in the
+  result's class is refused (the prototype
   `double f(void)` places the result in `%xmm0`, so the prototype
   comparison refuses `--foreign=f:0`, an INTEGER or `void` result,
   against it);

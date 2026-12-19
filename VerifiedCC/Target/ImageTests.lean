@@ -1959,6 +1959,8 @@ theorem sse_contracts_checked : True := by
   run_tac expectEq (protoOf LeanCFrontend.Target.x86_64_linux "scale" scaleTy) scaleProto
   run_tac expectEq (sseTy LeanCFrontend.Target.x86_64_linux (.float .longDouble)) false
   run_tac expectEq (sseTy LeanCFrontend.Target.x86_64_linux (.int .int)) false
+  run_tac expectEq (sseTy LeanCFrontend.Target.x86_64_linux (.atomic (.float .float) 4 4)) true
+  run_tac expectEq (arityProblems [scaleProto] [{ scaleProto with sse := 3 }]) [.arity "scale" { scaleProto with sse := 3 } scaleProto]
   run_tac expectEq (arityProblems [scaleProto] [scaleProto]) []
   run_tac expectEq (arityProblems [scaleProto] [{ name := "scale", arity := 3 }]) [.arity "scale" { name := "scale", arity := 3 } scaleProto]
   run_tac expectEq (arityProblems [scaleProto] [{ scaleProto with sseRet := false }]) [.arity "scale" { scaleProto with sseRet := false } scaleProto]
@@ -1966,6 +1968,7 @@ theorem sse_contracts_checked : True := by
   run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sseRet := false }]) [.foreignConflict "scale" scaleProto { scaleProto with sseRet := false }]
   run_tac expectEq (foreignConflicts [scaleProto, { scaleProto with sse := 3 }]) [.foreignConflict "scale" scaleProto { scaleProto with sse := 3 }]
   run_tac expectEq (foreignConflicts [scaleProto, scaleProto]) []
+  run_tac expectEq (foreignConflicts [scaleProto, scaleProto, { scaleProto with sse := 3 }]) [.foreignConflict "scale" scaleProto { scaleProto with sse := 3 }]
   run_tac expectEq (sseProblems [scaleProto, { name := "many", arity := 0, sse := 8 }]) []
   run_tac expectEq (sseProblems [{ name := "many", arity := 0, sse := 9 }]) [.sseArity "many" 9]
   run_tac expectEq (scaleProto.sig, ({ name := "get", arity := 0 } : ForeignFn).sig) ("1+2:sse", "0")
@@ -1979,9 +1982,14 @@ def scaleDecl (n : String) (t : LeanCFrontend.Ast.FunType) (b : Option LeanCFron
   { name := n, symbol := n, type := t, linkage := .external, definition := if b.isSome then .external else .none,
     isInline := false, noreturn := false, body := b, loc := default }
 
+/-- `scale(1, 2.0, 3.0f);` (the arguments' nodes are placeholders: only the call matters here) -/
 def scaleMain : LeanCFrontend.Ast.FunctionBody :=
+  let e (n : LeanCFrontend.Ast.ExprNode) (t : LeanCFrontend.Ast.CType) : LeanCFrontend.Ast.Expr :=
+    .mk n (.ofType t) .rvalue default
   { params := #[], locals := #[],
-    body := .expr (.mk (.var (.global "scale")) (.ofType (.int .int)) .rvalue default) }
+    body := .expr (e (.call (e (.var (.global "scale")) (.pointer (.ofType (.function scaleTy))))
+      #[e (.intConst 1) (.int .long), e (.intConst 2) (.float .double), e (.intConst 3) (.float .float)]
+      scaleTy false) (.float .double)) }
 
 def scaleUnit : LeanCFrontend.Ast.Program where
   target := "x86_64-linux"
