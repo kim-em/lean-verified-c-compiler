@@ -99,8 +99,15 @@ import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
 import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Slots
+import VerifiedCC.Compile.Opt.SlotsTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.SlotsLinearise
+import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target
@@ -246,6 +253,8 @@ import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
 import VerifiedCC.Proof.Emit.StackClash
 import VerifiedCC.Proof.Emit.StackClashTests
+import VerifiedCC.Proof.Emit.RegWrites
+import VerifiedCC.Proof.Emit.RegWritesTests
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Emit.Placeable
 import VerifiedCC.Proof.Emit.TotalUnit

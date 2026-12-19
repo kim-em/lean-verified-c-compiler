@@ -209,16 +209,19 @@ unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
 
-The intake rejects every static function without a body, whatever its
-`definition` field says (the frontend gives none such; the AST admits
-one), and so every function without a body whose linkage is not
+The intake rejects every used static function without a body, whatever its
+`definition` field says (for an ordinary C17 declaration the frontend
+gives none such; a GNU `alias` attribute can give one, which the slice
+rejects as an attribute; the AST admits one), and so every used function without a body whose linkage is not
 external: a function has internal or external linkage (C17 6.2.2p3,
 p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
 entity with a body (`tests/intake/accept/staticfwd.c`).
 
 **Implementation limits of totality.** The totality theorem
-(`Main.TotalIntakeStatement`) asks that every unit within the intake
-and two further decidable source predicates compiles. Both are limits of
+(`Main.TotalIntakeStatement`; proved only for a schedule where
+`middleAt_eq` holds, today's empty one, docs/design/OPT.md, section 2.4,
+issue #770) asks that every unit within the intake
+and two further decidable source predicates compiles, under options satisfying `Opts.TagOk`. Both are limits of
 this implementation, not of C:
 
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of
