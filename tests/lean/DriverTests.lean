@@ -1443,7 +1443,8 @@ theorem bool_init_zero : True := by
 /-- Milestone 12, RC-1 (the milestone 12 plan, PR #777; issue #54): in an
 integer object's initialiser, an identifier passes only if it is an
 enumeration constant or a typedef name of an integer type other than
-`_Bool` that the unit declares nothing else as (`BoolInit.intNames`), a
+`_Bool` or an enumerated type that the unit declares nothing else as
+(`BoolInit.intNames`), a
 tag, or a member designator of `__builtin_offsetof` with no index; and
 no pointer is formed outside an unevaluated operand (no pointer
 declarator, string literal but as a whole element, compound literal,
@@ -1472,6 +1473,8 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "extern int missing;\nint x = 0 && &missing;") (some [(2, 15)])
   run_tac expectEq (boolInitCols "extern int missing;\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
   run_tac expectEq (boolInitCols "extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
+  -- The integer path (`p.typedefs` gives `B` as `_Bool`), not the typedef
+  -- scan's depth fix, which the structure and block cases below test.
   run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);") (some [(3, 10)])
   -- The literal forms main admitted too (issue #807): a pointer
   -- declarator, a string literal's pointer, a compound literal.
@@ -1498,8 +1501,11 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };") (some [(3, 26)])
   run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }") (some [(2, 70)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
-  -- declared in a block (shadowing a file-scope typedef of `int`), or
-  -- declared with `typeof`, is refused.
+  -- or declared in a block (shadowing a file-scope typedef of `int`), is
+  -- refused; so is one declared with `typeof` after `typedef` (here of
+  -- `int`: the scan does not look inside `typeof`), a restriction.
+  -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
+  -- `p.typedefs`' `int` and passes.
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
   -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
@@ -1508,6 +1514,30 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);") (some [(4, 14)])
   run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
+  run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
+  -- A typedef name of an enumerated type is refused (a restriction).
+  run_tac expectEq (boolInitCols "enum E { X };\ntypedef enum E Et;\nint x = (Et)1;") (some [(3, 10)])
+  -- Every identifier of a typedef declaration that may name `_Bool` is
+  -- excluded, a member's or a parameter's too (a restriction).
+  run_tac expectEq (boolInitCols "enum { A = 1 };\ntypedef struct { _Bool A; } S;\nint x = A;") (some [(3, 9)])
+  -- A tag spelt as a `_Bool` typedef name is refused (a restriction).
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nstruct B { int m; };\nunsigned long n = __builtin_offsetof(struct B, m);") (some [(3, 45)])
+  -- Concatenated strings in a `sizeof` operand: only the first is
+  -- skipped (a restriction).
+  run_tac expectEq (boolInitCols "unsigned long n = sizeof \"a\" \"b\" - 1;") (some [(1, 34)])
+  -- Forming a pointer: a compound literal, a qualified or attributed
+  -- pointer declarator (`->` is tested on the tokens below, as the
+  -- frontend rejects its static uses first).
+  run_tac expectEq (boolInitCols "int x = (int){ 3 };") (some [(1, 14)])
+  run_tac expectEq (boolInitCols "long x = (long)(int * const)0;") (some [(1, 23)])
+  run_tac expectEq (boolInitCols "long x = (long)(int * __attribute__((aligned(8))))0;") (some [(1, 23)])
+  -- offsetof: a token after a member other than `.` or `)` (`sizeof`
+  -- in the type name is tested on the tokens below).
+  run_tac expectEq (boolInitCols "struct S { int m[2]; };\nunsigned long n = __builtin_offsetof(struct S, m[1]);") (some [(2, 49)])
+  -- The forms the documentation cites.
+  run_tac expectEq (boolInitCols "int x;\nunsigned long a[1] = { (unsigned long)&x };") (some [(2, 40)])
+  run_tac expectEq (boolInitCols "unsigned char n = (unsigned char)(void *)256;") (some [(1, 41)])
+  run_tac expectEq (boolInitCols "int x;\nlong t = (long)(int *)sizeof x;") (some [(2, 22)])
   -- A `_Bool` object's initialiser still allows no identifier.
   run_tac expectEq (boolInitCols "enum { E = 1 };\n_Bool b = E;") (some [(2, 11)])
   trivial
@@ -1591,6 +1621,14 @@ theorem bool_init_linear : True := by
     -- initialiser: Codex round 1 on PR #136). The scan makes one call of
     -- `initStep`, which is pure, and one recursive call per token, so `Id`
     -- and a state monad do the same work.
+    -- `sizeof` in an offsetof's type name is refused (Claude stand-in for
+    -- Codex round 3 on PR #795).
+    if ((BoolInit.intInitBad {} (lexToks "__builtin_offsetof(struct S[sizeof(int)], m)")).map fun q => (q.line, q.col)) != some (1, 29) then
+      throwError "the scan admits sizeof in an offsetof type name"
+    -- `->` outside an unevaluated operand is refused (Claude stand-in for
+    -- Codex round 3 on PR #795).
+    if ((BoolInit.intInitBad {} (lexToks "1 -> 2")).map fun q => (q.line, q.col)) != some (1, 3) then
+      throwError "the scan admits ->"
     for src in ["sizeof (int) + sizeof x[1] + (_Bool)g", "sizeof a.b->c + (_Bool)y", "1 + 2", "sizeof a + y"] do
       let ts := lexToks src
       if (countedScan ts).1 != BoolInit.intInitBad {} ts then

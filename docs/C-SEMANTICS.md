@@ -1325,7 +1325,7 @@ such as an enumeration constant or a case label. lean-c-frontend folds
 them the same way, and the intake sees only the folded constant
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object one is still refused, before the intake, by lean-cc's scan
-of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool`, tags and `offsetof` members (milestone 12's RC-1). Operands that are
+of the initialiser's tokens, which admits there as identifiers only enumeration constants, typedef names of integer types other than `_Bool` or an enumerated type, tags and `offsetof` members (milestone 12's RC-1). Operands that are
 not evaluated are mostly accepted: `sizeof(__builtin_clz(0))` is
 `sizeof(int)`, since `sizeof` does not evaluate its operand (C17
 6.5.3.4p2), and a `_Generic` controlling expression is not evaluated
@@ -13269,10 +13269,11 @@ another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 converts to `_Bool`: issue #62), no typedef name declared with one,
 directly or through such a name (`BoolInit.boolTypedefs`), no
 identifier but an enumeration constant, a file-scope typedef name of an
-integer type other than `_Bool` or an enumerated type, not declared
-with `typeof` (the unit declaring neither name as an object, function,
-parameter, automatic object, block-scope typedef name or file-scope
-typedef name of another type: `BoolInit.intNames`), a tag or a member
+integer type other than `_Bool` or an enumerated type (the unit
+declaring neither name as an object, function, parameter, automatic
+object or file-scope typedef name of another type, and naming it in no
+`typedef` declaration at block scope or that may name `_Bool`, members
+and parameters included: `BoolInit.intNames`), a tag or a member
 designator of `__builtin_offsetof` (with no index: the frontend does
 not check an index against its bound), and nothing that forms a pointer
 (a pointer declarator, a `*` followed by `)`, `*`, `[`, `,`, a

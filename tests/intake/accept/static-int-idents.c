@@ -3,7 +3,7 @@
    initialisers of integer objects, as real code writes them. lean-cc's
    scan of such an initialiser (Driver/BoolInit.lean) admits an
    enumeration constant, a typedef name of an integer type other than
-   _Bool (in a cast), a tag and an offsetof member designator, and
+   _Bool or an enumerated type (in a cast), a tag and an offsetof member designator, and
    forms no pointer; the intake sees the folded constants. */
 typedef unsigned short u16;
 typedef long long i64;

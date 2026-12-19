@@ -538,8 +538,9 @@ expression is required: in an enumeration constant
 (`enum { M = __builtin_bswap32(1u) };`) or a case label
 (`tests/intake/accept/builtin-const.c`). In the static initialiser of an
 integer object it is refused by lean-cc's token scan of the initialiser
-(which admits there as identifiers only enumeration constants, integer
-typedef names, tags and `offsetof` members), before the intake. An operand that is not
+(which admits there as identifiers only enumeration constants,
+typedef names of integer types other than `_Bool` or an enumerated
+type, tags and `offsetof` members), before the intake. An operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
 accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
 unless it contains a `%`: the driver refuses a `%` or `%=` whose node

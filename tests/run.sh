@@ -4339,11 +4339,14 @@ if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail
 else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
 # Milestone 12's RC-1 (Codex round 1 on PR #795, issue #807): an integer
-# object's static initialiser names only enumeration constants, integer
-# typedef names, tags and offsetof members, and forms no pointer, since
+# object's static initialiser names only enumeration constants, typedef
+# names of integer types other than _Bool or an enumerated type, tags and
+# offsetof members, and forms no pointer, since
 # the frontend folds pointer arithmetic, its overflow and references to
 # undefined names without a check. Each form is refused at its token;
 # real code's forms pass (tests/intake/accept/static-int-idents.c).
+# ri-nested-td covers the integer path (p.typedefs gives B as _Bool), not
+# the typedef scan's depth fix, which ri-struct-td and ri-block-td test.
 for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
          'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \

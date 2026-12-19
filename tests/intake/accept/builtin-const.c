@@ -2,7 +2,8 @@
    byte swap or bit count in a constant expression, which lean-c-frontend
    folds to a constant as GCC does, in an enumeration constant and in a
    case label. (lean-cc's own scan admits only enumeration constants,
-   integer typedef names, tags and offsetof members as identifiers in the
+   typedef names of integer types other than _Bool or an enumerated type,
+   tags and offsetof members as identifiers in the
    static initialiser of an integer object, so a builtin there is refused
    before the slice check.) */
 enum { M = __builtin_bswap32(1u) };

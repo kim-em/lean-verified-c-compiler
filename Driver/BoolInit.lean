@@ -50,8 +50,9 @@ allowlists:
   by a cast, written, through a typedef name or through `typeof`, as
   `(typeof(true))p` in C23: issue #62); no identifier but an
   enumeration constant or a typedef name of an integer type other than
-  `_Bool` that the unit declares as nothing else, in any scope
-  (`intNames`), a tag, or a member designator of `__builtin_offsetof`
+  `_Bool` or an enumerated type that the unit declares as nothing else,
+  in any scope, and that no `typedef` declaration at block scope or that
+  may name `_Bool` declares or mentions (`intNames`), a tag, or a member designator of `__builtin_offsetof`
   with no index; and nothing that forms a pointer (`ordStep`).
 
 The second allowlist is milestone 12's RC-1 (the milestone 12 plan,
@@ -190,7 +191,7 @@ def boolInitBadBy (ts : List Token) : M (Option SrcPos) :=
 the typedef names that may name `_Bool` (`boolTypedefs`), refused; and
 `ok`, the identifiers admitted as ordinary identifiers (`intNames`):
 enumeration constants and typedef names of integer types other than
-`_Bool`, none of which the unit also declares as anything else. -/
+`_Bool` or an enumerated type, none of which the unit also declares as anything else. -/
 structure IntNames where
   bt : Std.HashSet String := {}
   ok : Std.HashSet String := {}
@@ -227,13 +228,16 @@ def tagKw : Option TokKind → Bool
 /-- The ordinary step of `initStep`: the position of `t` if it is refused
 outside an unevaluated operand (`.inl`), else the next state, in mode 0
 (`.inr`). Refused: a `_Bool` or `typeof` keyword; a typedef name of
-`c.bt`; an identifier that is not a tag (after `struct`, `union` or
+`c.bt` (no name of `c.bt` is in `c.ok`, so this refuses beyond `c.ok`
+only a tag spelt as such a name: a restriction); an identifier that is not a tag (after `struct`, `union` or
 `enum`) and not one of `c.ok` (so no object, function or builtin is
 named; a label, `&&L`, is left to the frontend and the slice,
 `intNames`); a `*` of a pointer declarator (followed by `)`, `*`, `[`, `,`
 or a qualifier or attribute keyword); a string literal anywhere but as
 a whole element (after the start, `{`, `,`, `=` or another string, and
-before `,`, `}`, another string or the end); a brace after `(` or `)`
+before `,`, `}`, another string or the end; any `,` counts, so a string
+may also be an operand of a comma operator, as in the unevaluated arm
+of `0 ? 2, "ab", 3 : 4`, where no pointer arithmetic is folded); a brace after `(` or `)`
 (a compound literal or a statement expression); `nullptr`; and `->`.
 So no pointer is formed outside an unevaluated operand. -/
 def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
@@ -405,7 +409,8 @@ def typedefScan (toks : Array Token) : TdSt :=
 def boolTypedefs (toks : Array Token) : Std.HashSet String :=
   (typedefScan toks).bool
 
-/-- The type is an integer type other than `_Bool`. -/
+/-- The type is an integer type other than `_Bool` (not an enumerated
+or atomic type). -/
 def intNotBool : QualType → Bool
   | .mk (.int .bool) _ _ => false
   | .mk (.int _) _ _ => true
@@ -414,12 +419,13 @@ def intNotBool : QualType → Bool
 /-- What an integer object's initialiser may name (`IntNames`): `bt`, the
 typedef names that may name `_Bool`; `ok`, the enumeration constants of
 `p` and its file-scope typedef names of integer types other than
-`_Bool`, less every name the unit also declares as anything but an
+`_Bool` or an enumerated type, less every name the unit also declares as anything but an
 enumeration constant or such a typedef name: as an object or function
 (with static storage or linkage: `globals`, `functions` and their shared
 names), a parameter or automatic object of a function definition
-(`locals`, by their names as written), a typedef name at block scope or
-one that may name `_Bool` (`typedefScan`), or a file-scope typedef name
+(`locals`, by their names as written), any identifier of a `typedef`
+declaration at block scope or of one that may name `_Bool`
+(`typedefScan`: member and parameter names included), or a file-scope typedef name
 of any other type, so that no declaration in any scope can make an
 admitted name an object or a pointer type where it is used. (A label is
 in a name space of its own and is not excluded: the frontend requires
