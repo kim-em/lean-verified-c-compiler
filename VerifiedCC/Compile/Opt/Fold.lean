@@ -22,7 +22,8 @@ branch conditions, edge arguments and returned values. It keeps every
 instruction's and terminator's constructor and destinations, every
 block, label, edge and header, and the type of each replaced
 expression, so it keeps every slot and type the code declares, and
-every reference but those of the operands it folds away. Its proof is a lockstep simulation of the
+every reference: an operand it folds away is a literal, which names
+none (`fold_refs`). Its proof is a lockstep simulation of the
 rewritten code against its input (`Proof/Opt/ExprMap.lean`), for any
 rewriter that keeps every expression's value.
 

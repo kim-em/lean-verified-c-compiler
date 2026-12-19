@@ -83,15 +83,22 @@ def keepsUB {t : Sty} (e : Expr t) : Bool :=
 #guard folds (.un .neg (ci 5)) (-5)
 #guard folds (.un .not (ci 0)) (-1)
 #guard folds (.cmp .lt (ci 2) (ci 3)) 1
+#guard folds (.cmp .gt (ci 2) (ci 3)) 0
 #guard folds (.lnot (ci 0)) 1
+#guard folds (.lnot (ci 1)) 0
+#guard folds (.bin .div (cu 7) (cu 2)) 3
+#guard folds (.bin .rem (cu 7) (cu 2)) 1
+#guard folds (.conv (ci 255) : Expr (.int .b8 true)) (-1)
 #guard folds (.conv (ci (-1)) : Expr (.int .b8 false)) 255
 #guard folds (.conv (cu 0xFFFFFFFF) : Expr (.int .b64 true)) 0xFFFFFFFF
 
--- Where `Expr.eval` is undefined, nothing is folded: signed overflow,
+-- An operator on literals where `Expr.eval` is undefined is not folded
+-- (below, its defined operands still are): signed overflow,
 -- division and remainder by zero, the most negative value divided by -1
 -- (and its remainder, C11 6.5.5p6), its negation, a shift count out of
 -- range (negative, or the width).
 #guard keepsUB (.bin .add (ci 2147483647) (ci 1))
+#guard keepsUB (.bin .sub (ci (-2147483648)) (ci 1))
 #guard keepsUB (.bin .mul (ci (-2147483648)) (ci (-1)))
 #guard keepsUB (.bin .div (ci 1) (ci 0))
 #guard keepsUB (.bin .rem (ci 1) (ci 0))
@@ -146,16 +153,21 @@ def cand {t : Sty} : Expr t → Bool
 /-- Each `set` of a unit, in order, run in order through its function's
 first block with each defined value bound to its destination (the
 lowered fixtures here are straight-line): its value, its syntax and
-whether it is a candidate for folding. -/
+whether it is a candidate for folding (the syntax with its destination's
+type and index). -/
 def sets (g : Cfg.Unit) : List (Option C.Val × String × Bool) :=
   g.funcs.flatMap fun f => match f.blocks with
     | (_, b) :: _ =>
       (b.body.foldl (fun (acc : List (Option C.Val × String × Bool) × Temps) i => match i with
         | .op (.set (t := t) x e) =>
           let v := e.eval X0 acc.2
-          (acc.1 ++ [(v, reprStr e, cand e)], match v with | some v => acc.2.set ⟨t, x⟩ v | none => acc.2)
+          (acc.1 ++ [(v, s!"{reprStr t} {x.idx} ⟸ {reprStr e}", cand e)], match v with | some v => acc.2.set ⟨t, x⟩ v | none => acc.2)
         | _ => acc) ([], Temps.init)).1
     | [] => []
+
+/-- The `set`s without their destinations. -/
+def exprs (g : Cfg.Unit) : List (Option C.Val × String × Bool) :=
+  (sets g).map fun (v, e, c) => (v, (e.splitOn " ⟸ ").getLastD "", c)
 
 /-- The values of a unit's `set`s. -/
 def vals (g : Cfg.Unit) : List (Option C.Val) := (sets g).map (·.1)
@@ -204,15 +216,15 @@ def withBlocks (bs : List (IR.Label × Cfg.Block)) : Cfg.Unit :=
 #guard
   let d : Expr .cint := .bin .div (ci (-2147483648)) (ci (-1))
   let g := withBlocks [(0, { params := [], body := [.op (.set (⟨1⟩ : Temp .cint) d)], term := .ret none })]
-  (fold.apply g).2 == ("fold", 0, 1, 0) && sets (fold.unit g) == sets g && sets g == [(none, reprStr d, true)]
+  (fold.apply g).2 == ("fold", 0, 1, 0) && sets (fold.unit g) == sets g && exprs g == [(none, reprStr d, true)] && (sets g).map (·.2.1) == [s!"{reprStr Sty.cint} 1 ⟸ {reprStr d}"]
 
 -- A fold: reported as a change, a constant in the output with the
 -- input's value.
 #guard
   let g := mid "int f(void) { return 2 * 3; }"
   check "int f(void) { return 2 * 3; }" == (true, ("fold", 1, 0, 0)) &&
-    sets g == [(some (.int 6), reprStr (.bin .mul (ci 2) (ci 3) : Expr .cint), true)] &&
-    sets (fold.unit g) == [(some (.int 6), reprStr (ci 6), false)]
+    exprs g == [(some (.int 6), reprStr (.bin .mul (ci 2) (ci 3) : Expr .cint), true)] &&
+    exprs (fold.unit g) == [(some (.int 6), reprStr (ci 6), false)] && (sets g).map (·.2.1.splitOn " ⟸ " |>.head!) == (sets (fold.unit g)).map (·.2.1.splitOn " ⟸ " |>.head!)
 
 -- A floating operation is not folded: a function whose code is floating
 -- only (built by hand: the lowering of the base profile has no floating

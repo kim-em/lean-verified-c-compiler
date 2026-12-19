@@ -1382,7 +1382,8 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   operands are. The rewrite keeps every instruction's and terminator's
   constructor, its destinations, the blocks, labels, edges and headers,
   and the type of each replaced expression, so the pass keeps every
-  reference (it may drop some, with the operands it folds), every slot
+  reference exactly (`fold_refs`: an operand it folds away is a literal,
+  which names none), every slot
   and every fact `X64Keeps` reads (`fold_x64Keeps`, `Proof/Opt/X64.lean`). A function
   is reported changed when its expression nodes are fewer (`funcSize`),
   which a fold always makes them and which also gives `Result.changed`'s

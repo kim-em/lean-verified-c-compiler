@@ -29,9 +29,9 @@ symbols and declarations, and each function found by symbol in a unit
 (`funcIn`) is the input's found there, rewritten. A pass that rewrites
 every function of the units it transforms (`fold_unit`) meets it.
 
-Every state of the input's semantics carries its code (the rest of a
-block, the code of each suspended frame) and its activation's function,
-and every step reads expressions only through their values
+The code a state carries is that of its running activation (the rest
+of a block, and its function) and of each suspended frame; every step
+reads expressions only through their values
 (`Expr.eval`), instructions only through their steps (`InstrStep`, which
 evaluates their operands), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
@@ -168,7 +168,9 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {σ m ps
 
 /-! ## The shape of the rewritten code
 
-A rewrite keeps every type, label, block parameter, edge target, slot
+A rewrite keeps the type of each expression it rewrites, and every
+instruction and terminator constructor (so `isCall` and every call's
+signature and argument types), label, block parameter, edge target, slot
 operand of `alloc` and `free`, and header, so it keeps `Cfg.Ok`, the
 block parameters' distinctness, the typing of calls and returns, and the
 slot discipline; and it keeps the references when the rewriter keeps
