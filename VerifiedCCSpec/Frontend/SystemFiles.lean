@@ -259,8 +259,9 @@ def systemFiles (m : Pinned.Manifest) (r : Pinned.Record) : List String :=
   -- identity, or, when the record lacks either file's identity, its bytes
   -- (both first read digests present and equal). Known, distinct
   -- identities disable only the byte fallback: two such files with equal
-  -- bytes are distinct, and the header's stays system unless another
-  -- veto removes it. A vetoed path is removed from `allowed` and
+  -- bytes are treated as distinct (hard links to one file can have
+  -- distinct recorded identities), and the header's stays system unless
+  -- another veto removes it. A vetoed path is removed from `allowed` and
   -- the fixed point recomputed, so that a file it alone made system (a
   -- quoted child) is not left system; each pass removes a path or stops.
   -- The state is the allowed paths with their system files
