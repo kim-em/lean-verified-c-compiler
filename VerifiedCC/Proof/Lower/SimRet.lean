@@ -167,7 +167,8 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
     (hn : ∀ dst k' a'' stk₀, stk' ≠ .internal dst k' a'' :: stk₀)
     (hr : Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r) (hx : (m₁.freeAll K.scopes).ExposeClosure [v] m₃)
     (hsn : m₃.SnapOK sn) :
-    MatchedAt EM ps us fl E log (.ret v k a stk m) (some (.retOut r sn)) (.wait (Lc.recordEv stk' (.retOut r sn)) m₃) := by
+    MatchedAt EM ps us fl E log (.ret v k a stk m) (some (.retOut r sn))
+      (.wait (Lc.recordEv stk' (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) m₃.recordRet) := by
   cases hms with
   | ret hA hk hrv hs hdc hm =>
     have hrt := hR _ _ _ _ _ hA.prog hA.fn
@@ -175,11 +176,14 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
       rw [hm.eq_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (hr.ext _)
     have hx' : ((m₁.withExt m.extDefs).freeAll k.scopes).ExposeClosure [v] (m₃.withExt m.extDefs) := by
       rw [hk, ← freeAll_ext]; exact hx.ext _
-    have hst := C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
-    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _) (memEq_withExt _ _), ?_⟩)⟩
+    have hst : C.Step (srcL ps) E log (.ret v k a stk m) (some (.retOut r sn))
+        (.wait (C.recordEv stk (.retOut r (C.Snapshot.restrict sn m₃.sharedMask))) (m₃.withExt m.extDefs).recordRet) :=
+      C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
+    refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
+      (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
     exact InvAt.step hU hst hinv fun m₄ h₄ => by
       cases h₄
-      exact objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv)))
+      exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs))
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. -/

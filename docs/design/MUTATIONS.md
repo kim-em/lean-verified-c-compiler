@@ -7435,6 +7435,23 @@ named test.
 | `cs-progress-consecutive` | Sem/Progress | InfExec.Progress: only a suffix consisting entirely of turns at one fixed depth fails it, so endless returning callbacks have progress | C/SemTestsCallSpecCb `cb_forever_excused` | not measured |
 | `cs-progress-turn` | Sem/Progress | InfExec.Progress: every state at the depth counts, not only turns, so a callback looping in the units is excused | C/SemTestsCallSpecCb `g_cb_progress` | not measured |
 
+## Milestone 14: per-return snapshot masks (#699, #789)
+
+The contracts and the function specifications see the history projected
+(`Mem.histView`: each past `retOut`'s snapshot restricted to the mask its
+return recorded, `Mem.retMasks`) and erased (`Event.eraseLog`);
+docs/C-SEMANTICS.md, *The projected history*.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `p699-retout-record` | C/Step | Step.retOut: the return records no mask | C/SemTestsSnap `return_addr_step` | not measured |
+| `p699-retout-hist-raw` | C/Step | Step.retOut: the pending call's history receives the full snapshot | C/SemTestsSnap `callback_return_after_free` | not measured |
+| `p699-toplevel-raw-history` | C/Step | ContractOK: the top-level caller's contract sees the raw history | C/SemTestsSnap `private_past_byte_unseen` | not measured |
+| `p699-asm-pre-raw-history` | C/Step | Step.asmS0UB: a block's precondition sees the raw history | C/SemTestsAsm `asm_pre_past_private_unseen` | not measured |
+| `p699-initmem-masks` | C/Program | InitMem: a startup memory may already hold masks | C/SemTestsSnap `initMem_no_mask` | not measured |
+| `p699-mainret-keeps-mask` | C/Closed | CStep.mainRet: the implicit exit keeps the mask of the retOut it replaces | C/SemTestsR1 `main_return_calls_exit` | not measured |
+| `p789-invview-witness` | C/CallSpec | invView: a specification sees the invocation's trace with its layout witnesses | C/SemTestsCallSpecCb `invView_erased` | not measured |
+
 ## The switch to machine events (decision 50, PR C2c)
 
 `Target/X64/Open.lean` labels its steps with machine events
