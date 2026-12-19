@@ -1897,14 +1897,18 @@ a character view (`p[1] = x` with `p` viewing an initialised structure
 and `x` an uninitialised `unsigned char`: `Red.assign` stores the
 `.undef` it reads). A byte copy of a pointer's fragment into the padding
 makes it read as `undef` once the pointee dies (`c17-143`), without
-holding `.undef`. Among declared objects, nothing else makes an object's
-padding hold `.undef` in the intake (allocated storage starts `.undef`,
-`EnvOps.alloc`): static objects' padding starts zero, whole-object
-assignment, copies, arguments and results are outside the step, and the
-intake refuses a jump past an initialiser (`slice.jump-init`, which C17
-permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
-6.8.6.1 constrain only jumps into a variably modified object's scope; a
-block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which would leave the object as allocated), for the other-member reads of a union whose bytes hold `.undef` (a union declared with an initialiser and then filled by a byte copy from such a structure is admitted, above); a structure's plain integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
+holding `.undef`. These are examples, not a complete list: any admitted
+store or copy of indeterminate bytes can put `.undef` into padding (a
+scalar store of a `mixed` value through an overlapping union member
+writes its `.undef` bytes over another member's padding, for example),
+and so can allocated storage, which starts `.undef` (`EnvOps.alloc`).
+What the declarations themselves give is fixed: static objects' padding
+starts zero, an automatic object initialised by a list is zeroed first,
+whole-object assignment, arguments and results are outside the step, and
+the intake refuses a jump past an initialiser (`slice.jump-init`, which
+C17 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2
+and 6.8.6.1 constrain only jumps into a variably modified object's
+scope; a block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which would leave the object as allocated), for the two declaration routes to a union whose bytes hold `.undef` (one declared without an initialiser, and a jump past a union's initialiser); a union declared with an initialiser that later receives `.undef` bytes by any admitted store or copy, from a structure or a scalar, is admitted, and its reads are the entries' (`c17-147` for a plain integer read, `c17-149` for copied bytes); a structure's plain integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
 is still indeterminate, and a use of
 its value that needs a determinate value undefined (a copy into a
 non-volatile object of the same type, or a discard, is not), the
@@ -2043,8 +2047,10 @@ as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
 the zeroing and padding rules, and those paths have not been checked
 against `_Bool`'s two values; a pointer to `_Bool` as a member is in),
-automatic structures and unions
-without an initialiser, compound literals. Each restriction covers
+automatic unions without an initialiser, and automatic structures
+without one that hold a union by value or are `register`-like
+(`Slice.checkCompInit`; since the aggregates unblocker's PR A, the
+others are admitted, `c17-13`), compound literals. Each restriction covers
 the structures and unions held by value at any depth (`Slice.compOk`),
 and applies wherever such a type is used: objects, member accesses, and
 pointer arithmetic on pointers to it (`Slice.checkPtrComp`). The
@@ -11933,7 +11939,7 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`; a structure's plain integer reads of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser and filled by a byte copy from an uninitialised structure is admitted (`c17-147`, `c17-149`) |
+| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`; a structure's plain integer reads of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser that later receives `.undef` bytes by any admitted store or copy, from a structure or a scalar, is admitted (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
@@ -13910,9 +13916,10 @@ refusal.
   (`Step.initIndet` is an alternative for the same `init s #[]`: it
   makes every byte indeterminate, on entry and when a backward `goto`
   reaches the declaration again (C17 6.8p3; *Small constructs*). On
-  that path a character read of a byte still holding `.undef` picks a
-  byte (`c17-145`), as C17 gives an unspecified value; a plain integer
-  read of a member with such a byte gives `mixed`, whose use is undefined
+  that path a character read of a byte still holding `.undef`, in a
+  block whose `regLike` is false, picks a byte (`c17-145`), as C17 gives
+  an unspecified value; a plain multi-byte integer read of a member with
+  such a byte gives `mixed`, whose use is undefined
   (`c17-147`, less defined than C17); and a structure whose enclosing
   block the model marks `register`-like, whose character member read
   would load `.undef` though the member lvalue is outside 6.3.2.1p2
