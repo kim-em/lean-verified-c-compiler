@@ -14471,20 +14471,21 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("""  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-off",
-         what="Slice.checkBackCast: a conversion to a stricter alignment is accepted, so (int *)(unsigned char *)p is in",
+    dict(id="vp-align-restored",
+         what="Slice.checkBackCast: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if false then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-void",
-         what="Slice.checkBackCast: a conversion from void * to a stricter alignment is refused, so (int *)(void *)q is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if t.size < d.size then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-equal",
-         what="Slice.checkBackCast: a conversion to an equal alignment is refused, so (int *)p for an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if t != .void && t.size <= d.size then""")],
+         hunks=[("""until subobject provenance"
+    else ok
+  | _, _ => ok""", """until subobject provenance"
+    else ok
+  | .pointerToPointer, _ =>
+    match QualType.slice? e.ty, QualType.slice? dst with
+    | some (.ptr t), some (.ptr d) =>
+      if t != .void && t.size < d.size then
+        reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
+      else ok
+    | _, _ => ok
+  | _, _ => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so *(int *)p is refused",

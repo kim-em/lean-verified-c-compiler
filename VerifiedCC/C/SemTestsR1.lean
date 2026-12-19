@@ -458,6 +458,42 @@ theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
   | fltToFlt _ hsrc => cases hsrc
   | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `unsigned char buf[8]; (int *)buf`, the direct spelling the intake
+admits since #755 PR 2 (C-SEMANTICS `c17-129`): `buf`'s block has
+recorded alignment 1 and no revealed address, so a permitted placement
+puts it at an odd address, and the conversion has no step, where C17
+defines it in the placements that align `buf` (6.3.2.3p7). -/
+def charArrObj : Mem := mem1 (blk0 8 1 (.object true) .unit none false)
+
+def ucharQT : QualType := .mk (.int .uchar) {} none
+
+theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by decide)
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- The other half of the mixed case: a placement at 8, aligned for
+`int`, is permitted too, so the loss is of an execution C17 defines
+(6.3.2.3p7), not of a value misaligned in every placement. -/
+theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+  refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
+  simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+    Option.getD]
+  decide
+
 /-! ### Falling off the end of a non-`void` function -/
 
 /-- `int f(void) { }` called as `f();` (C11 6.9.1p12): reaching the `}`
