@@ -591,8 +591,17 @@ structural comparison of `Ast.Program`).
   (`struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};`). The intake
   refuses a value naming the object unless it reads nothing (an address
   computation) or only reads, by a constant path, subobjects earlier
-  steps stored, and writes by one: `int a[2] = {1, a[0]};` and `{(a[1]
-  = 9, 1), 2}` are accepted, `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
+  steps stored, or only writes, by one, subobjects earlier steps stored
+  or ones a later step stores a nonzero integer constant into: `int a[2]
+  = {1, a[0]};`, `{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are
+  accepted, `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0};` is refused (the pinned GCC zeroes the array first and skips the
+  stores of 0, giving `a[2] == 9` where list order gives 0;
+  tests/intake/reject/init-self-write-zero.c, refused on main too for
+  the write in the second value, accepted there in the first), and a
+  value reads or writes, not both, so `{1, (a[0] = 9, a[0])}` is
+  refused, and so is a second value that only writes after one that
+  wrote (`int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)};`), `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
   s.x + 1 }` and a value passing the object's address to a call (`{1,
   f(&s.b)}`) are refused, as is, after a stored value naming the object
   that reads nothing (an address, `{&s.b, (q = s.p, 1 / *q)}`, or
@@ -630,13 +639,28 @@ structural comparison of `Ast.Program`).
   expression as a store, a string as a string step, `{}` as a zero
   step); the intake accepts the repeated expression stores only when
   every evaluation gives one value (`Slice.checkReplicated`, for an
-  automatic object; a static one's initialiser is checked as its
-  flattened values): `[0 ... 1] = 7` is accepted, while `[0 ... 1] =
+  automatic object; a static one's typed initialiser is checked
+  recursively, `Slice.checkStaticInit`, and its flattened values by
+  `Slice.checkGlobal`, so `unsigned long p[2] = {[0 ... 1] = (unsigned
+  long)&x};` gets a `slice.init` for each retained pointer-to-integer
+  conversion): `[0 ... 1] = 7` is accepted, while `[0 ... 1] =
   (int *)16` (each conversion takes the provenance exposed then) and,
-  with floats, `[0 ... 1].x = 1.0 + 1.0` (refused conservatively: any
-  floating operation, though this one has one result; `0.0 / 0.0` may
-  give another quiet NaN at each evaluation) are refused with no
-  temporary. Lifting the refusal of the temporary means
+  with floats, a value of floating type other than a constant, or one
+  with a floating arithmetic or unary operation, a floating comparison
+  or a conversion from a floating operand in it (`[0 ... 1].x = 1.0 +
+  1.0`, `[0 ... 1] = (int)1.0`, `[0 ... 1] = (0.0 == 1.0)`, refused
+  conservatively, though these have one result; `0.0 / 0.0` may give
+  another quiet NaN at each evaluation; `[0 ... 1] = !1.5` is accepted)
+  are refused with no temporary. The pinned frontend also holds a range
+  of a block-scope `static` object in a temporary when its constant
+  value names an object it does not evaluate (`static int a[2] = {[0
+  ... 1] = 0 && n};`, and `1 ? 3 : n`, which GCC accepts): the frontend
+  refuses it (`initializer element is not constant`), and with both
+  elements overridden (`[0] = 1, [1] = 2`) the intake refuses the
+  leftover temporary (`slice.range`); `{0 && n, 0 && n}`, `[0 ... 0] = 0
+  && n` and the file-scope range are accepted. Lifting that means the
+  frontend introducing range temporaries only for runtime
+  initialisation. Lifting the refusal of the temporary means
   admitting it: its assignment in the first store and its reads in the
   later ones, with the temporary named by nothing else; lifting the
   second needs the replicated value shared, or shown to have one

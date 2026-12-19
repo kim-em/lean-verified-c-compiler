@@ -136,6 +136,17 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- alone. A range of one element gets no temporary: one store, accepted.
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
+-- A block-scope static range whose constant value names an object it
+-- does not evaluate: the pinned frontend holds it in a temporary all the
+-- same and refuses it as not constant (GCC accepts it), and with both
+-- elements overridden the intake refuses the temporary; the list, the
+-- one-element range and the file-scope range are accepted
+-- (docs/COMPLETENESS.md, *GNU range designators*).
+#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }" == none
+#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { static int a[2] = {0 && n, 0 && n}; return a[0]; }" == some []
+#guard ids? "int f(int n) { static int a[1] = {[0 ... 0] = 0 && n}; return a[0]; }" == some []
+#guard ids? "int n; int a[2] = {[0 ... 1] = 0 && n}; int f(void) { return a[0]; }" == some []
 -- A byte swap or bit count reads what its operand reads.
 #guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
   some ["slice.range", "slice.range"]
@@ -185,17 +196,30 @@ theorem self_read_rejected : True := by
       "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
       "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
       "struct S { union U { unsigned i; unsigned char c; } u; unsigned char t; unsigned v; }; int f(void) { struct S s = {{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}; return s.v; }",
-      "struct S { int a, b; }; int f(void) { struct S s = { &s.a != 0, s.a }; return s.b; }"].map ids?
+      "struct S { int a, b; }; int f(void) { struct S s = { &s.a != 0, s.a }; return s.b; }",
+      -- A write and a read of a stored subobject in one value.
+      "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+      -- A write to a subobject a later step stores 0 into: the pinned GCC
+      -- (`-O0`) zeroes the array first and skips the stores of 0, so it
+      -- returns 9, list order 0; in the first value too.
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), [2 ... 11] = 0}; return a[2]; }",
+      -- After a write, a second value writing only is refused too.
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }"].map ids?
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
   trivial
 
-/-- A read of a stored subobject, a member included, a write, and a
+/-- A read of a stored subobject, a member included, a write to a stored
+subobject or to one a later step stores a nonzero constant into, and a
 scalar's whole-object store, which has no prefill, are accepted. -/
 theorem self_read_stored_accepted : True := by
   run_tac do
     let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
       "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }",
       "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
+      -- A write after the subobject's store, which GCC makes too (9).
+      "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?
     unless r.all (· == some []) do throwError m!"got {repr r}"
   trivial
@@ -1181,16 +1205,18 @@ private def callS : Expr :=
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
     (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
-/-- A zero step (`.a = {}`) before a store whose value has a side effect
-naming `s` is refused (also when `s`'s address is a call's argument,
-`set(&s)`), as is a string step after it; the same value
-initialising another object `t`, or with no zero or string step, is
-accepted (`int a[4] = {f()};`: no value can reach the zero steps). -/
+/-- A zero step (`.b = {}`) beside a store whose value has a side effect
+naming `s` is refused, as is a string step after it, though `setS` only
+writes `s.x`, which an earlier step stored (`selfReadAt?` accepts it);
+a call given `s`'s address, `set(&s)`, is refused (by `selfReadAt?`).
+The same `setS` initialising another object `t`, or after the store of
+`s.x` with no zero or string step, is accepted (`int a[4] = {f()};`: no
+value can reach the zero steps). -/
 theorem init_order_names_rejected :
-    (idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 0] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
+    (idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .zero #[.member 0 1], .store #[.member 0 2] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 2] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
       idsOf (checkInitOrder "t" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] callS]).rejections) =
     (["slice.init-order"], ["slice.init-order"], [], [], ["slice.init-order"]) := by
   decide +kernel
@@ -2259,9 +2285,9 @@ private def floatsOnly (src : String) : Bool :=
 each of its evaluations may give its own NaN. -/
 theorem range_float_op_rejected : True := by
   run_tac do
-    let r := (idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }").map
-      (·.contains "slice.range")
-    unless r == some true do throwError m!"got {repr r}"
+    -- Exactly the replication refusal: no range temporary.
+    let r := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }"
+    unless r == some ["slice.range"] do throwError m!"got {repr r}"
     let r2 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)(0.0 + 1.0)}; return a[1]; }"
     unless r2 == some ["slice.range"] do throwError m!"under a conversion: got {repr r2}"
     let r3 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 1.5}; return a[1].x; }"
@@ -2272,6 +2298,15 @@ theorem range_float_op_rejected : True := by
     -- as an operation.
     let r5 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !((double)0 + (double)1)}; return a[1]; }"
     unless r5 == some ["slice.range"] do throwError m!"under '!': got {repr r5}"
+    -- A conversion from a floating constant, and a floating comparison,
+    -- with no floating operation.
+    let r6 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)1.0}; return a[1]; }"
+    unless r6 == some ["slice.range"] do throwError m!"a conversion: got {repr r6}"
+    let r7 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (0.0 == 1.0)}; return a[1]; }"
+    unless r7 == some ["slice.range"] do throwError m!"a comparison: got {repr r7}"
+    -- `!` of a floating constant: an integer result, accepted.
+    let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
+    unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
   trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,

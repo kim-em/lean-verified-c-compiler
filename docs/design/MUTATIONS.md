@@ -7578,7 +7578,7 @@ the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-self-read-leak` | Frontend/Slice | Slice.selfReadAt?: after an address of the object is stored, a read of a stored subobject is still accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
-| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` looks for floating operations, comparisons and conversions, under one of which every floating constant is, so the constant test it removed is gone | — | — |
+| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and is accepted), so the test it removed is gone | — | — |
 
 Codex round 4 of #749: a write to a narrower union member leaves a wider
 one's bytes unspecified in C17, and a floating operation needs no
@@ -7591,3 +7591,17 @@ follow the `dirty` flag, and the round-2 and round-3 ones were rerun
 |---|---|---|---|---|
 | `s1-self-write-dirty` | Frontend/Slice | Slice.selfReadAt?: a value writing the object leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
 | `s1-range-float-op` | Frontend/Slice | Slice.Expr.floatValued: a floating operation with no floating constant is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 5 of #749: a write to a subobject that a later step stores 0
+into is undone in list order, while the pinned GCC zeroes a large object
+first and skips the stores of 0. `s1-self-write-any` and
+`s1-self-write-zero` were added and run once, killed by their named
+test; the self-read hunks follow `Expr.selfUsesStored`'s separate read
+and write path lists, and the round-2 to round-4 ones and
+`s1-init-order-steps`, whose test's witnesses now write a stored
+subobject, were rerun (10/10 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-write-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a write to any constant path of the object is accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-write-zero` | Frontend/Slice | Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write | tests/lean/IntakeTests `self_read_rejected` | not measured |
