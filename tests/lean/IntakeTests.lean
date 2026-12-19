@@ -1466,7 +1466,9 @@ theorem static_unused_accepted :
   decide +kernel
 
 /-- A static function without a body whose `definition` field claims one
-(an AST the frontend never gives, but which the AST type admits): no
+(an AST the frontend never gives for an ordinary C17 declaration; a
+GNU `alias` attribute can give one, which the slice rejects anyway; the
+AST type admits it): no
 symbol is emitted for it, so it is rejected like a prototype (lane T,
 totality: emission's `callResolved` has no label to call). -/
 theorem static_bodyless_rejected :

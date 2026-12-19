@@ -22,49 +22,79 @@ import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Lower.LinChecks
 import VerifiedCC.Proof.Ssa.Fresh
 import VerifiedCC.Proof.Ssa.Preserve
+import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.Post
+import VerifiedCC.Proof.Opt.Slots
 
 /-!
 # How the main theorems compose from the per-pass lemmas
 
-docs/design/COMPILER-ARCH.md, section 4, *How they compose*. With `lcs`
-the lowered units, `ls = lcs.map linearise`, the middle end's units
-`gs = lcs.map middle = ls.map ssa`, `ms = Select.selUnits (rulesOf os) gs`
-(unit `u` selected with the optional rules of its options, `rulesOf`), the
-allocated, destructed units `as = ms.map prepare`, the objects `objs` and the
-layout `FL` emission gives the linked image (each `Mx.lts` with today's
-share of the stack for the environment, `Mx.EnvStack.below FL`):
+docs/design/COMPILER-ARCH.md, section 4, *How they compose*, and
+docs/design/OPT.md, section 2.1, *How a pass joins the chain*. With
+`lcs` the lowered units, `os = units.map (·.1)` their options,
+`ls = lcs.map linearise`, the middle end's units
+`gs = lcs.map middle = ls.map ssa`, the units after the passes of each
+unit's level `gs₁ = middles os lcs` (`middleAt`, `Opt.run`),
+`ms = Select.selUnits (rulesOf os) gs₁` (unit `u` selected with the
+optional rules of its options, `rulesOf`), the allocated, destructed
+units `as = ms.map prepare`, the objects `objs` and the layout `FL`
+emission gives the linked image (each `Mx.lts` with today's share of the
+stack for the environment, `Mx.EnvStack.below FL`):
 
 ```
-Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E)
+Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E: a RefinesBy up to
+                                                 the ABI event relation, Abi.EvMatch)
 Mx.lts as FL             ⊑  Mx.lts ms FL         Destruct.prepare_correct
                                                  (Destruct.correct, then Alloc.correct)
-Mx.lts ms FL             ⊑  Cfg.flatLTS gs FL    Select.correct_units (lane D)
-Cfg.flatLTS gs FL        ⊑  Cfg.lts gs E         Bridge.correct    (lane C), FL.WF from layout_wf,
-                                                 InitRel and m₀ from Bridge.init
+Mx.lts ms FL             ⊑  Cfg.flatLTS gs₁ FL   Select.correct_units (lane D)
+Cfg.flatLTS gs₁ FL       ⊑  Cfg.lts gs₁ E        Bridge.correct    (lane C), FL.WF from layout_wf,
+                                                 m₀ = pin .x86_64_linux units L m, m from piece 1
+                                                 (StartMemPiece); InitRel of m₀ from Bridge.init
+                                                 (bridgeInit_of_pieces)
+Cfg.lts gs₁ E            ⊑  Cfg.lts gs E         Opt.run_refines   (its Sem.Refines conjunct)
 Cfg.lts gs E             ⊑  Cfg.lts ls E         Ssa.correct
 Cfg.lts ls E             ⊑  Lc.lts lcs E         Linearise.correct (lane B)
 Lc.lts lcs E             ⊑  C.openLTS (srcOf .x86_64_linux units) E  Lower.correct (lane A)
 ```
 
-The source's initial state is `C.openInit`'s: `(.wait [] m₀, [])` (the
-empty trace) for the startup memory `m₀` of `Bridge.init` if its static
-initialisers are defined (`C.StartupOK`), and undefined behaviour from
-startup otherwise, which permits every behaviour (`refinesBy_of_ub`).
+The chain is generic in the schedule: no proof of it reads the passes,
+only their contract (`Opt.Pass.Correct`) and the checks the compiler
+makes of their output (`ShapeExtra`, `progExtra`), through `Opt.run_refines`,
+`Opt.pre_middleAt` and the headers the passes keep (`middleAt_unit`,
+`postFunc_name`, `heads_middles`, `Proof/Opt/Post.lean`).
+
+The source's initial states are `ImageStart`'s
+(`VerifiedCCSpec/Correctness.lean`): `(.wait [] m₀, [])` (the empty
+trace) for `m₀ = pin .x86_64_linux units L m`, a startup memory `m` of
+the source (`C.InitMem`) that matches the loaded image (`ImageMem`: the
+environment's objects hold the loaded bytes; piece 1, `StartMemPiece`,
+gives one, and `bridgeInit_of_pieces` reads `ImageMem` from its
+`StartShape`) with the image's placement of its blocks recorded (`pin`), if `m₀`'s static
+initialisers are defined (`C.StartupOK` of `m₀`), and undefined behaviour
+from startup otherwise, which permits every behaviour
+(`refinesBy_of_ub`). Under `C.StartupOK` of `m₀`, `Bridge.init` relates
+`m₀` to the loaded image (`bridgeInit_of_pieces`).
 
 The compiler's checks between passes (`Compile.checkLowered`,
 `Compile.checkLinearised`) give the premises the lanes' lemmas take:
 `Typed` and `Scoped` of each unit (`Lower.correct`, `C.progress`),
-`Lc.Ok` of each lowered unit (`Linearise.correct`, `Linearise.ok`,
-`Linearise.freshAllocs`), `ShapeExtra` and `progExtra` of each
-of the middle end's units (`shapeExtra_of_pipeline`, `progOk_of_pipeline`).
+`Lc.Ok` of each lowered unit (`Linearise.correct`, `Linearise.ok`),
+`ShapeExtra` and `progExtra` of each unit after the passes
+(`shapeExtra_of_pipeline`, `progOk_of_pipeline`).
 SSA construction's (`Ssa.correct`) are `Cfg.Ok` of each linearised unit
-and its blocks' distinct parameters (`Linearise.noParams`). The
-bridge's premises (`Bridge.Correct`, lane C) are `Bridge.ProgOk`
-(`progOk_of_pipeline`), `FuncSymsUnique` (`funcSymsUnique_of_pipeline`),
-`FreshAllocs'` (`Linearise.freshAllocs`, kept by `Ssa.freshAllocs`), `ImageAreaOK`
+and its blocks' distinct parameters (`Linearise.noParams`). The passes'
+(`Opt.run_refines`) are `Opt.Pre` of each of the middle end's units
+(`pre_passInputs`: `Proof.Opt.pre_middle` from `Lc.Ok` and `progExtra`'s
+slot sizes through the headers) and the startup facts `Opt.Start`
+(`start_of_initRel`, from `InitRel` and `C.InitMem`). The
+bridge's premises (`Bridge.Correct`, lane C), on the units after the
+passes, are `Bridge.ProgOk`
+(`progOk_of_pipeline`: `Pre.ok` and `progExtra`), `FuncSymsUnique`
+(`funcSymsUnique_of_pipeline`, through the headers), `FreshAllocs'`
+(`Proof.Opt.freshAllocs_of_slotDisc`, from `Pre.slots`), `ImageAreaOK`
 (`imageAreaOK_of_footprint`), `FL.WF` (`layout_wf`) and `InitRel`.
 Selection's premises (`Select.correct_units`, lane D2) are `Cfg.Ok` of each
-of the middle end's units (`middle_ok`), `ShapeExtra` (`shapeExtra_of_pipeline`),
+unit after the passes (`Pre.ok`, `pre_middles`), `ShapeExtra` (`shapeExtra_of_pipeline`),
 `FL.WF` and the stack mapped in the initial flat memory
 (`InitRel.stackMapped`); the allocator's (`Proof.Alloc.correct`) are
 none, SSA destruction's (`Proof.Destruct.correct`) `Mx.Ok` of each
@@ -72,6 +102,13 @@ allocated unit (`Alloc.unit_ok`); emission's (lane E, `Proof.Emit.emitCorrect`)
 are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
 allocation and destruction, `Destruct.prepare_ok`) and the
 interface (`iface_lower`).
+
+**Totality's proof uses `middleAt_eq`.** `total_of_passes`,
+`Main/Total.lean` and `Main/Links.lean` read the units `middle` gives,
+through one lemma, `middleAt_totality` (`middleAt_eq`), which today's
+empty schedule discharges (by definition): Theorem 1 is proved only for a
+schedule where `middleAt_eq` holds. docs/design/OPT.md, section 2.4, and issue #770
+(PR 1b-ii-c) make it generic in the schedule, before the first pass.
 
 The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,
 `Mx.lts`) and every lane's top-level lemma is a theorem, except the
@@ -81,11 +118,14 @@ theorems' statements (`VerifiedCCSpec/Correctness.lean`) are proved from any
 `Chain` (`Chain.refines`, `Chain.noStuck`), and totality from the lanes'
 totality lemmas (`total_of_passes`). `Main/Start.lean` splits
 `bridge_init` in three pieces and proves it from them. Source progress is
-`C.progress_units` (lane A), which discharges `ProgressStatement`
-(`ProgressStatement.of_units`) once it is restated for the open semantics
-with the trace (`ProgressUnits`). None of this is in the trusted base:
+`C.progress_units` (lane A), which, restated for the open semantics
+with the trace (`ProgressUnits`, `Main.progressUnits`), discharges
+`ProgressStatement` (`ProgressStatement.of_units`). None of this is in the trusted base:
 it is proofs, from hypotheses.
 -/
+
+-- The chain is generic in the schedule: no proof here may unfold it.
+attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 
 namespace VerifiedCC.Main
 
@@ -96,16 +136,17 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 /-! ## The pipeline of a list of units -/
 
 /-- The units `units` lower to `lcs`, pass the checks after lowering
-(`Typed`, `Scoped`, `Lc.Ok`) and after the middle end (`ShapeExtra`,
-`progExtra`), and emission of the allocated selected outputs of the middle end gives `objs`:
-what `compileBare` does (`compileUnit`, the outcome counts dropped), pass
-by pass, with the schedule empty (`middleAt_eq`). -/
+(`Typed`, `Scoped`, `Lc.Ok`) and after the middle end and the passes of
+each unit's level (`ShapeExtra`, `progExtra` of `middles`), and emission
+of the allocated selected outputs after the passes gives `objs`: what
+`compileBare` does (`compileUnit`, the outcome counts dropped), pass by
+pass, for any schedule. -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
-    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middle p.2))) X64.place) = .ok objs ∧
+    (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middleAt p.1.1 p.2))) X64.place) = .ok objs ∧
     units.length = lcs.length ∧
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) ∧ (∀ U ∈ lcs, Lc.Ok U) ∧
-    ∀ U ∈ lcs, X64.Select.ShapeExtra (middle U) ∧ progExtra (middle U) = true
+    ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g ∧ progExtra g = true
 
 /-- The optional rules unit `u` of a link with options `os` is selected
 with: `X64.rulesFor` of its options (`X64.selectFor`). -/
@@ -114,32 +155,18 @@ def rulesOf (os : List Opts) (u : Nat) : List X64.Rules.Rule := X64.rulesFor (Pr
 /-- The selected units of a link, unit `u` selected with `rulesOf os u`:
 what `X64.selectFor` of each unit's options gives. -/
 theorem zip_selUnits (us : List (Opts × Ast.Program)) (ls : List Lc.Unit) :
-    (us.map (·.1)).zip ((X64.Select.selUnits (rulesOf (us.map (·.1))) (ls.map middle)).map X64.prepare) =
-      (us.zip ls).map (fun p => (p.1.1, X64.prepare (X64.selectFor p.1.1 (middle p.2)))) := by
+    (us.map (·.1)).zip ((X64.Select.selUnits (rulesOf (us.map (·.1))) (middles (us.map (·.1)) ls)).map X64.prepare) =
+      (us.zip ls).map (fun p => (p.1.1, X64.prepare (X64.selectFor p.1.1 (middleAt p.1.1 p.2)))) := by
   apply List.ext_getElem
   · simp [X64.Select.selUnits]
   · intro n h₁ h₂
     have hn : n < us.length := by simp at h₂; omega
-    simp [X64.Select.selUnits, rulesOf, Proof.Emit.optsOf, X64.selectFor, List.getElem?_eq_getElem hn]
+    simp [X64.Select.selUnits, rulesOf, Proof.Emit.optsOf, X64.selectFor, middles, optsAt,
+      List.getElem?_eq_getElem hn]
 
 /-- `Cfg.Ok` of the middle end's output (`Linearise.ok`, kept by SSA
 construction, `Ssa.ssa_ok`). -/
 theorem middle_ok {q : Lc.Unit} (h : Lc.Ok q) : Cfg.Ok (middle q) := Proof.Ssa.ssa_ok (Linearise.ok h)
-
-/-- The blocks of a linearised `Lc.Ok` unit have no parameters
-(`Linearise.every_blocks`). -/
-theorem Linearise.noParams {q : Lc.Unit} (hok : Lc.Ok q) :
-    ∀ f ∈ (linearise q).funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := by
-  intro f hf lb hlb
-  simp only [linearise, List.mem_map] at hf
-  obtain ⟨fn, hfn, rfl⟩ := hf
-  have hck : fn.check = true := by
-    simp only [Lc.Ok, Lc.Unit.check, Bool.and_eq_true, List.all_eq_true] at hok; exact hok.2 fn hfn
-  have h2 : fn.body.check fn.sig.ret 0 = true := by
-    simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.2
-  rw [(Compile.Linearise.every_blocks (PR := fun v => ∀ e, v = some e → some e.1 = fn.sig.ret)
-    (fun _ h => nomatch h) (Lc.Stmt.Every.of_check _ h2) lb hlb).1]
-  exact List.nodup_nil
 
 theorem map_middle (lcs : List Lc.Unit) : lcs.map middle = (lcs.map linearise).map ssa := by
   simp [middle, List.map_map, Function.comp_def]
@@ -165,7 +192,6 @@ theorem pipeline_of_compile :
       | ok objs' =>
         rw [hus] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
         obtain ⟨lc, hlc, ht, hs, hok, hsh, hpx, hem⟩ := compileBare_ok.mp hu
-        rw [middleAt_eq] at hsh hpx hem
         obtain ⟨lcs, h₁, h₂, h₃, h₄, h₅, h₆⟩ := pipeline_of_compile hus
         refine ⟨lc :: lcs, ?_, ?_, by simp [h₃], ?_, ?_, ?_⟩
         · simp only [List.mapM_cons, bind, Except.bind, hlc, h₁, pure, Except.pure]
@@ -179,11 +205,10 @@ theorem pipeline_of_compile :
           · exact hok
           · exact h₅ V hV
         · intro V hV
+          rw [List.map_cons, middles_cons] at hV
           rcases List.mem_cons.mp hV with rfl | hV
           · exact ⟨hsh, hpx⟩
           · exact h₆ V hV
-
-/-! ## The checks after linearisation -/
 
 /-! ## The compiler the statements are about -/
 
@@ -240,33 +265,37 @@ theorem linkedFromObj_of {units : List (Opts × Ast.Program)} {bases : List (Lis
   rw [← hl, List.zip_map_left, List.map_map]
   rfl
 
-/-- `ShapeExtra` of the middle end's units, from the pipeline's check
+/-- `ShapeExtra` of the units after the passes, from the pipeline's check
 (`Compile.checkLinearised`). -/
 theorem shapeExtra_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
-    (hp : Pipeline units lcs objs) : ∀ g ∈ lcs.map middle, X64.Select.ShapeExtra g := by
+    (hp : Pipeline units lcs objs) : ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g :=
+  fun g hg => (hp.2.2.2.2.2 g hg).1
+
+/-- **`Pre` of the passes' input** (`Proof.Opt.pre_middle`): `Lc.Ok` of the
+lowered unit, and positive slot sizes, which the check after the passes
+(`progExtra`) gives through the headers the passes keep. -/
+theorem pre_middle_of {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) {u : Nat} {U : Lc.Unit} (hU : lcs[u]? = some U) : Proof.Opt.Pre (middle U) := by
+  refine Proof.Opt.pre_middle (hp.2.2.2.2.1 U (List.mem_of_getElem? hU)) fun fn hfn d hd => ?_
+  have hx := (hp.2.2.2.2.2 _ (List.mem_of_getElem? (middles_get (os := units.map (·.1)) hU))).2
+  rw [middle_eq] at hfn
+  obtain ⟨f, hf, rfl⟩ := List.mem_map.mp hfn
+  simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hx
+  exact ((hx _ (mem_middleAt_of hf)).1 d (by rw [postFunc_slots]; simpa using hd)).1
+
+/-- `Pre` of the passes' inputs of a pipeline (`passInputs`). -/
+theorem pre_passInputs {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) : ∀ p ∈ passInputs (units.map (·.1)) lcs, Proof.Opt.Pre p.2 := by
+  intro p hp'
+  obtain ⟨u, U, hU, rfl⟩ := mem_passInputs hp'
+  exact pre_middle_of hp hU
+
+/-- `Pre` of the units after the passes (`Proof.Opt.pre_middleAt`). -/
+theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) : ∀ g ∈ middles (units.map (·.1)) lcs, Proof.Opt.Pre g := by
   intro g hg
-  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg
-  exact (hp.2.2.2.2.2 q hq).1
-
-theorem callTyped_of {i : Cfg.Inst} (h : callTypedB i = true) : Bridge.CallTyped i := by
-  cases i with
-  | op i =>
-    cases i with
-    | call dst f sig args =>
-      simp only [callTypedB, Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at h
-      refine ⟨h.1, fun x hx => ?_⟩
-      subst hx
-      have h2 := h.2; simp at h2; exact h2.symm
-    | _ => trivial
-  | _ => trivial
-
-theorem retTyped_of {fn : Cfg.Func} {t : Cfg.Term} (h : retTypedB fn t = true) : Bridge.RetTyped fn t := by
-  cases t with
-  | ret v =>
-    cases v with
-    | some e => simpa [retTypedB, Bridge.RetTyped] using h
-    | none => trivial
-  | _ => trivial
+  obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
+  exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok` and `progExtra`. -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) :
@@ -281,44 +310,45 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
   refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_⟩
   · intro u fn hf l blk hb i hi
-    exact callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
+    exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
-    exact retTyped_of ((key u fn hf).2 (l, blk) hb).2
+    exact Proof.Opt.retTyped_of ((key u fn hf).2 (l, blk) hb).2
 
-/-- **`prog_ok`**: the middle end's units of a pipeline are `Bridge.ProgOk`
-(`Cfg.Ok` is `middle_ok`, the rest the pipeline's `progExtra`). -/
+/-- **`prog_ok`**: the units of a pipeline after the passes are
+`Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`, the rest the pipeline's
+`progExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
-    (hp : Pipeline units lcs objs) : Bridge.ProgOk (lcs.map middle) := by
-  refine progOk_of_checks (fun g hg => ?_) (fun g hg => ?_) <;> obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg
-  · exact middle_ok (hp.2.2.2.2.1 q hq)
-  · exact (hp.2.2.2.2.2 q hq).2
+    (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
+  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
-options, zipped with the allocated selected outputs of the middle end,
+options, zipped with the allocated selected units after the passes
+(`middles`),
 each selected with the rules of its options (`rulesOf`). -/
 theorem emit_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) :
-    ((units.map (·.1)).zip ((X64.Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map X64.prepare)).mapM
+    ((units.map (·.1)).zip ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare)).mapM
         (fun p => X64.emit p.1 p.2 X64.place) = .ok objs ∧
       (units.map (·.1)).length =
-        ((X64.Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map X64.prepare).length := by
+        ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare).length := by
   obtain ⟨-, he, hl, -⟩ := hp
   refine ⟨?_, by simp [X64.Select.selUnits, hl]⟩
   rw [zip_selUnits, List.mapM_map]
   simp only [Function.comp_def]
   exact he
 
-/-- **The functions' symbols of the middle end's units are distinct**
+/-- **The functions' symbols of the units after the passes are distinct**
 (`Bridge.FuncSymsUnique`, from `C.Linked.WF.oneDef`:
 `Proof.Lower.funcSymsUnique`). -/
 theorem funcSymsUnique_of_pipeline {units : List (Opts × Ast.Program)} {lcs objs}
-    (hp : Pipeline units lcs objs) (hwf : (srcOf .x86_64_linux units).WF) : Bridge.FuncSymsUnique (lcs.map middle) := by
+    (hp : Pipeline units lcs objs) (hwf : (srcOf .x86_64_linux units).WF) :
+    Bridge.FuncSymsUnique (middles (units.map (·.1)) lcs) := by
   have h : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
-  exact Proof.Lower.funcSymsUnique h hwf
+  exact funcSymsUnique_middles (Proof.Lower.funcSymsUnique h hwf)
 
 /-- **`layout_wf`**: the layout emission gives the linked image is well
-formed for the middle end's units, under `Proof.Emit.LayoutGaps`
+formed for the units after the passes (`middles`), under `Proof.Emit.LayoutGaps`
 (`Proof.Emit.layout_wf_of_gaps`). -/
 theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
@@ -326,11 +356,10 @@ theorem layout_wf {units : List (Opts × Ast.Program)} {lcs objs} {bases : List 
     (hbs : ∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hL : Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L)
     (hld : Open.LinkLoaded L st F s₀ prof)
-    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (lcs.map middle) objs L st) :
-    (X64.Emit.layout L objs st).WF (lcs.map middle) :=
+    (G : Proof.Emit.LayoutGaps (units.map (·.1)) (middles (units.map (·.1)) lcs) objs L st) :
+    (X64.Emit.layout L objs st).WF (middles (units.map (·.1)) lcs) :=
   Proof.Emit.layout_wf_of_gaps (emit_of_pipeline hp).1 (emit_of_pipeline hp).2 hb hbs hL hld
-    (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact middle_ok (hp.2.2.2.2.1 q hq))
-    (fun g hg => by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact (hp.2.2.2.2.2 q hq).2) G
+    (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) G
 
 /-- The bytes the bridge owns under the layout outside the stack (the
 units' defined objects and functions, and every symbol's extent) lie in
@@ -433,13 +462,32 @@ symbols, `Bridge.genvOf`). -/
 def InitRel (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (m₀ : C.Mem) (f₀ : X64.Mx.FMem) : Prop :=
   Bridge.InitRel (Bridge.genvOf gs) gs FL m₀ f₀
 
-/-- **The milestone-3 chain**: the one premise of the composition not yet
-proved (COMPILER-ARCH.md, section 3). The intermediate semantics are
+/-- **The passes' startup facts** (`Opt.Start`, docs/design/OPT.md,
+section 2.1) of the middle end's units, from the bridge's initial
+relation on the units after the passes (each symbol's block, and each
+function block's kind) and `C.InitMem`'s `noOther`. `Opt.Start` reads only
+the headers, which the passes keep (`heads_middles`). -/
+theorem start_of_initRel {os : List Opts} {lcs : List Lc.Unit} {FL : Bridge.FlatLayout} {m : C.Mem}
+    {f₀ : X64.Mx.FMem} (hrel : InitRel (middles os lcs) FL m f₀) (hno : ∀ b, m.next ≤ b → m.blocks b = none) :
+    Proof.Opt.Start (lcs.map middle) m := by
+  obtain ⟨ta, hta⟩ := hrel
+  refine ⟨fun s b hs => ?_, hno, fun b blk uo x hb hk => ?_⟩
+  · rw [← heads_middles os lcs, Proof.Opt.genvOf_heads] at hs
+    have h1 := (hta.sym s b hs).1
+    refine ⟨h1, Nat.lt_of_not_le fun hle => ?_⟩
+    rw [hno b hle] at h1; cases h1
+  · obtain ⟨-, -, s, hs, -, -, hk'⟩ := hta.funcs b blk uo x hb hk
+    refine ⟨s, by rw [← heads_middles os lcs, Proof.Opt.genvOf_heads]; exact hs, ?_⟩
+    rw [← heads_middles os lcs]; exact Proof.Opt.funKindOK_heads hk'
+
+/-- **The milestone-3 chain**: the one premise of the composition
+(COMPILER-ARCH.md, section 3), proved by `Main.chain`
+(`Chain.ofPieces`, `Main/Theorems.lean`). The intermediate semantics are
 fixed: `Lc.lts` (lane A), `Cfg.lts` (lane B), `Cfg.flatLTS` (lane C) and
 `Mx.lts` (lane D), each started from the startup memory with the empty
 trace; and each lane's top-level lemma is a theorem, used in
 `Chain.refines`: `Proof.Lower.correct`, `Linearise.correct`,
-`Linearise.ok`, `Ssa.correct`, `Ssa.ssa_ok`, `Ssa.freshAllocs`, `Bridge.correct`, `Linearise.freshAllocs`,
+`Linearise.ok`, `Ssa.correct`, `Ssa.ssa_ok`, `Opt.run_refines`, `Opt.freshAllocs_of_slotDisc`, `Bridge.correct`,
 `InitRel.stackMapped`, `Select.correct_units`, `Select.ok_of_cfgOk`,
 `Proof.Destruct.prepare_correct` (`Proof.Alloc.correct` and
 `Proof.Destruct.correct`), `Proof.Destruct.prepare_ok`, `Proof.Emit.emitCorrect`
@@ -466,7 +514,7 @@ structure Chain where
     (srcOf .x86_64_linux units).WF → Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof →
     ∃ m₀, C.InitMem (srcOf .x86_64_linux units) m₀ ∧ ImageMem .x86_64_linux units L s₀ m₀ ∧
       (C.StartupOK (srcOf .x86_64_linux units) (pin .x86_64_linux units L m₀) →
-        InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
+        InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀))
 
 /-- **The interface against the allocated selected units** (lane A22,
 `Proof.Iface.ifaceMx`, no longer a chain field): `Proof.Emit.IfaceMx` of
@@ -479,7 +527,7 @@ globals, the objects a unit defines or declares and uses, satisfy
 `.extIndirect` their interface half (`IfaceFacts`). -/
 theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipeline units lcs objs → (srcOf .x86_64_linux units).WF →
     Proof.Emit.IfaceMx (units.map (·.1))
-      ((X64.Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map X64.prepare)
+      ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare)
       (ifaceOf .x86_64_linux units) := by
   intro units lcs objs hp hwf
   have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
@@ -491,8 +539,9 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
   exact h
 
 /-- **`Lower.correct`, proved** (lane A, `Proof.Lower.correct`, with no
-hypothesis): the `lower_correct` field of a chain whose `Lc` is `Lc.lts`
-started in `(.wait [] m₀, [])`. -/
+hypothesis), for `Lc.lts` started in `(.wait [] m₀, [])`: a theorem,
+not a `Chain` field (whose only field is `bridge_init`), which
+`Chain.refines'` uses. -/
 theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
     (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) →
@@ -523,17 +572,17 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
   · have hrel := hrel' hok
     obtain ⟨ta, hta⟩ := hrel
     have hup := initMemUpTo_pin hm₀ (Bridge.MemInv.consistent hta.mem)
-    have hrel : InitRel (lcs.map middle) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀) (Proof.Emit.flatOf s₀) :=
-      ⟨ta, hta⟩
+    have hrel : InitRel (middles (units.map (·.1)) lcs) (X64.Emit.layout L objs st) (pin .x86_64_linux units L m₀)
+        (Proof.Emit.flatOf s₀) := ⟨ta, hta⟩
     have hWF := layout_wf hp hb hbs hl hld
       (Proof.Emit.layoutGaps_of he hlen hb hbs hf hl hld hI (Proof.Emit.globalAlign_of he hlen hb hbs hal hl hld hI))
-    have hsel : ∀ g ∈ lcs.map middle, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
-      ⟨by obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact middle_ok (hp.2.2.2.2.1 q hq),
-        shapeExtra_of_pipeline hp g hg⟩
-    have hms : ∀ m ∈ X64.Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle), m.Ok := fun m hm => by
+    have hsel : ∀ g ∈ middles (units.map (·.1)) lcs, Cfg.Ok g ∧ X64.Select.ShapeExtra g := fun g hg =>
+      ⟨(pre_middles hp g hg).ok, shapeExtra_of_pipeline hp g hg⟩
+    have hms : ∀ m ∈ X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs), m.Ok :=
+        fun m hm => by
       obtain ⟨u, g, hg, rfl⟩ := X64.Select.mem_selUnits hm
       exact X64.Select.Select.ok_of_cfgOk (hsel g hg).1 (hsel g hg).2
-    have hmx : ∀ m ∈ (X64.Select.selUnits (rulesOf (units.map (·.1))) (lcs.map middle)).map X64.prepare, m.Ok :=
+    have hmx : ∀ m ∈ (X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map X64.prepare, m.Ok :=
         fun m hm => by
       obtain ⟨m', hm', rfl⟩ := List.mem_map.mp hm
       exact Proof.Destruct.prepare_ok (hms m' hm')
@@ -543,9 +592,17 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.ok (hp.2.2.2.2.1 q hq)
     have hlnd : ∀ g ∈ lcs.map linearise, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup := fun g hg => by
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hg; exact Linearise.noParams (hp.2.2.2.2.1 q hq)
-    have hfresh : Bridge.FreshAllocs' (lcs.map middle) E (pin .x86_64_linux units L m₀) := by
-      rw [map_middle]
-      exact Proof.Ssa.freshAllocs hlok hlnd (Linearise.freshAllocs hp.2.2.2.2.1 E _)
+    -- The bridge's `FreshAllocs'`, from the slot discipline of every unit
+    -- after the passes (`Pre.slots`).
+    have hfresh : Bridge.FreshAllocs' (middles (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀) :=
+      Proof.Opt.freshAllocs_of_slotDisc (fun g hg => (pre_middles hp g hg).slots) E _
+    -- The passes' link (`Opt.run_refines`, its `Sem.Refines` conjunct), for
+    -- each unit at its own level.
+    have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin .x86_64_linux units L m₀) := by
+      rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
+    have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin .x86_64_linux units L m₀)
+      (pre_passInputs hp) hst).2.1
+    rw [passInputs_run, passInputs_snd] at hrun
     have hssa := Proof.Ssa.correct (lcs.map linearise) E hlok hlnd (pin .x86_64_linux units L m₀)
     rw [← map_middle] at hssa
     refine ⟨_, hinit, .inr ⟨_, hup, rfl⟩, ?_⟩
@@ -558,7 +615,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
       (X64.Select.correct_units _ hsel hWF (Bridge.InitRel.stackMapped hrel)).trans <|
       (Bridge.correct _ _ _ hWF hrel
         (imageAreaOK_of_footprint hA (Proof.Emit.symsInFootprint_of he hlen hb hbs hf hl hld hI)) (progOk_of_pipeline hp) (funcSymsUnique_of_pipeline hp hwf)
-        hfresh).trans <| hssa.trans <|
+        hfresh).trans <| hrun.trans <| hssa.trans <|
       (Linearise.correct lcs E hp.2.2.2.2.1 _).trans
         (lower_correct_proved units lcs E _ hp.1 hp.2.2.2.1 hwf hup)
   · exact ⟨_, hinit, .inl rfl, refinesBy_of_ub (S := C.openLTS (srcOf .x86_64_linux units) E) trivial⟩
@@ -580,11 +637,10 @@ def ProgressStatement : Prop :=
     (∀ u ∈ units, Intake u.2) → StartState (srcOf .x86_64_linux units) c₀ →
     ∀ tr, ¬ Behaves (C.openLTS (srcOf .x86_64_linux units) E) c₀ (.stuck tr)
 
-/-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`
-on m3-laneA-progress c18724c), for the open semantics with the trace
-(m3-slice c38c71f): from a startup memory, with the empty trace. Lane A's
-theorem is proved for the semantics before the trace was added, at
-`.wait [] m₀`; restated as here when it is ported. The startup memory is
+/-- The statement of lane A's `C.progress_units` (`Proof/Progress/Main.lean`),
+for the open semantics with the trace: from a startup memory, with the
+empty trace, at `.wait [] m₀`. `Main.progressUnits` (`Main/Theorems.lean`)
+proves it from `C.progress_units`. The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
 statements' pinned initial memory is. -/
 def ProgressUnits : Prop :=
@@ -611,7 +667,10 @@ theorem ProgressStatement.of_units (h : ProgressUnits) : ProgressStatement := by
       | step hs _ => exact wrong_no_step hs.1
   · exact h E units m₀ (fun u hu => (hin u hu).2.1) (fun u hu => (hin u hu).2.2) hm₀ tr hb
 
-/-- **Theorem 2' from the chain and source progress.** -/
+/-- **Theorem 2' from the chain and source progress.** Like
+`Chain.refines`, proved for any schedule whose passes meet the contract:
+it does not use totality's `middleAt_totality` (docs/design/OPT.md,
+section 2.4; issue #770 is about Theorem 1 only). -/
 theorem Chain.noStuck (c : Chain) (hprog : ProgressStatement) : NoStuckStatement compileObj := by
   intro prof E units bases foreign envRet L st s₀ hL hwf hld hA hin
   obtain ⟨c₀, hc₀, hst, hr⟩ := c.refines' prof E units bases foreign envRet L st s₀ hL hwf hld hA
@@ -643,6 +702,29 @@ theorem safe_of_refines {compile : Compiler} (h : RefinesStatement compile) : Sa
 
 /-! ## Totality -/
 
+/-- **Totality's one use of the schedule** (issue #770, docs/design/OPT.md,
+section 2.4): the middle end at every level is `middle`, which holds by
+definition while the schedule is empty. Totality (`total_of_passes`,
+`Main/Total.lean`, `Main/Links.lean`) is proved for the units `middle`
+gives, so only for a schedule where this holds; PR 1b-ii-c (#770)
+re-proves it for any schedule whose passes meet the contract
+(`Opt.Pass.Correct`, with `Opt.run_pre` and `Opt.run_refs`) and the
+x86-64 pass list's `Opt.X64Keeps` (`ShapeExtra` and `progExtra` of the
+output, which selection's and emission's checks need and `Pre` alone does
+not give), from emission's facts over `Opt.Refs` and placeability of the
+passes' output, and removes this lemma. The refinement chain (`Chain.refines'`) does not use
+it. -/
+theorem middleAt_totality (o : Opts) (lc : Lc.Unit) : middleAt o lc = middle lc := middleAt_eq o lc
+
+/-- `middles` at the units' levels is `map middle`, through
+`middleAt_totality`: for totality only. -/
+theorem middles_totality (os : List Opts) (lcs : List Lc.Unit) : middles os lcs = lcs.map middle := by
+  apply List.ext_getElem?; intro i
+  rw [getElem?_middles, List.getElem?_map]
+  cases lcs[i]? with
+  | none => rfl
+  | some U => simp only [Option.map_some, middleAt_totality]
+
 
 /-- **Theorem 1's first conjunct (every unit compiles) from the lanes'
 totality lemmas**: `Lower.total` (lane A,
@@ -652,12 +734,19 @@ imply them), `middle_ok` (`Linearise.ok`, lane B, and `Ssa.ssa_ok`: `Cfg.Ok`), `
 `Mx.Ok` from `Cfg.Ok` and `ShapeExtra`, which `lin_checks` gives: `Cfg.Ok`
 alone does not give it, a function returning the address of an
 undeclared slot passes `Lc.check` but not `ShapeExtra.check`) and `Emit.total` (lane E: `Emit.total' hspec`, from the asm
-library's `CheckSpec`, owed upstream, kim-em/lean-verified-asm#14, and
-`NamesOk'` of the selected unit under the unit's options, here `NamesOk`,
-which the source and the tag give: `names_ok`, owed), of the selected
+library's `CheckSpec`, which `Proof/Asm/CheckSpec.lean` proves for the
+pinned checker (`checkSpec`), and `NamesOk'` of the selected unit under
+the unit's options, here `NamesOk`, which the source and the tag give:
+`names_ok`; `total_intake` (`Main/Total.lean`) discharges every premise,
+with `checkSpec` and `namesOk'_of`), of the selected
 unit's allocation and destruction (`prepare`, as the back end emits it). The checks after
 the middle end are owed too (`lin_checks`: `ShapeExtra` and `progExtra`
-of the middle end's output for a lowered unit, from the lowering). -/
+of the middle end's output for a lowered unit, from the lowering); these
+owed premises are discharged for the intake by `Main.total_intake`
+(`Main/Total.lean`).
+Proved for the units `middle` gives, through `middleAt_totality`, so
+only for a schedule where `middleAt_eq` holds (today's, empty): issue
+#770 and docs/design/OPT.md, section 2.4. -/
 theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → Prop} {MxOk : X64.Mx.Unit → Prop}
     {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
@@ -674,12 +763,14 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
   obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok q hok) (lin_checks p q hp hq).1)
     (names_ok o p q ho hp hq)
   have hc : compileBare o p = .ok obj := compileBare_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok,
-    (lin_checks p q hp hq).1, (lin_checks p q hp hq).2, hobj⟩
+    by rw [middleAt_totality]; exact (lin_checks p q hp hq).1, by rw [middleAt_totality]; exact (lin_checks p q hp hq).2,
+    by rw [middleAt_totality]; exact hobj⟩
   exact ⟨obj.toObject, by rw [compileObj_bare, hc]; rfl⟩
 
 /-- `total_of_passes`'s selection premise is discharged by lane D's
 theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
-`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones. -/
+`MxOk := Mx.Unit.Ok`: the remaining premises are the owed ones, which
+`Main.total_intake` discharges for the intake. -/
 example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Prop}
     (lower_total : ∀ p, Accepted p → ∃ q, lower p = .ok q ∧ Lc.Ok q)
     (intake : ∀ p, Accepted p → Frontend.Typed p ∧ Proof.Progress.Scoped p)
