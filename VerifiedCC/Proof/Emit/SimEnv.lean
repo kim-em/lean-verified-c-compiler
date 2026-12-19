@@ -19,8 +19,8 @@ import VerifiedCC.Proof.Emit.ArgWindow
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
   zero-extend them (`retRegs`). The source's result is the low bits of
-  `rax` at the call's result width (`extRetVal`), which the machine
-  event's data holds (`RetAt`).
+  `rax`, or of `%xmm0` for an SSE result, at the call's result width
+  (`extRetVal`), which the machine event's data holds (`RetAt`).
 -/
 
 set_option linter.unusedSimpArgs false
@@ -197,20 +197,28 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
-/-- The source's result of a pending call with an INTEGER result `ret`,
-from the machine data `d` it returns with: the low bits of `rax` at the
-result's width, as `.mk`. For an SSE result it is not the call's result
-(that is in `%xmm0`, and `Mx.resultFits` refuses a `.mk` for it); its
-caller has the INTEGER fact from `Placed.intCalls`, and S2b2b changes
-it. -/
+/-- The source's result of a pending call with result `ret`, from the
+machine data `d` it returns with: the low bits, at the result's width,
+of `%rax` for an INTEGER result and of `%xmm0` for an SSE one
+(`retVal`), as a value of the result's class (`Mx.abiOf`). -/
 def extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData) : Option C.AbiVal :=
-  ret.map fun p => .mk p.1.n (d.regs.rax.toBitVec.setWidth p.1.n)
+  ret.map fun p => Mx.abiOf p.2.1 p.1 ((retVal p.2.1 d).setWidth p.1.n)
 
-theorem retAt_extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData) :
+/-- `RetAt` of the result, for one whose SSE width is 32 or 64 bits
+(`sseWidthOk`, from `callArgsOk`). -/
+theorem retAt_extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData)
+    (hw : ret.all (fun p => sseWidthOk p.2.1 p.1) = true) :
     Abi.RetAt (extRetVal ret d) d := by
   cases ret with
   | none => trivial
-  | some p => exact AbiClassify.retAt_of_rax (bits_n_abi p.1) (by simp [BitVec.toNat_setWidth])
+  | some p =>
+    obtain ⟨w, fl, r⟩ := p
+    cases fl
+    · refine AbiClassify.retAt_of_rax (bits_n_abi w) ?_
+      simp [BitVec.toNat_setWidth, retVal]; rfl
+    · have hw' : w.n = 32 ∨ w.n = 64 := by
+        cases w <;> simp_all [sseWidthOk, Bits.n]
+      exact AbiClassify.retAt_of_xmm0 hw' (xmmVal_xlo d w.n hw')
 
 /-- **The `extRet` field**, from `envMirror`. -/
 theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
@@ -231,21 +239,22 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
   subst hsp2
   have hV := hP.valid
-  -- the call's result is not of class SSE (`callArgsOk`)
-  have hret : ret.all (!·.2.1) = true := by
+  -- the call's result is of an ABI width (`callArgsOk`)
+  have hret : ret.all (fun p => sseWidthOk p.2.1 p.1) = true := by
     obtain ⟨⟨un, hu, hfm⟩, -⟩ := hok
     obtain ⟨bb, hbb, -, -, hcall⟩ := hcs
-    have hc := fun i hi => hP.intCalls _ _ _ hu hfm _ (block_mem hbb) i hi
+    have hc := fun i hi => hP.callsOk _ _ _ hu hfm _ (block_mem hbb) i hi
     rcases hcall with ⟨f, args, h'⟩ | ⟨g, args, h'⟩ <;>
     · have h'' := hc _ (List.mem_of_getElem? h')
       simp only [callArgsOk, Bool.and_eq_true] at h''
       exact h''.2
   have hlbl : LblBy E.EM (some (.extRet d' ops)) [.extRet (extRetVal ret d') ops] :=
-    Abi.EvMatch.one ⟨rfl, retAt_extRetVal ret d'⟩
+    Abi.EvMatch.one ⟨rfl, retAt_extRetVal ret d' hret⟩
   have hfits : Mx.resultFits ret (extRetVal ret d') = true := by
-    match ret, hret with
-    | none, _ => rfl
-    | some (_, false, _), _ => simp [extRetVal, Mx.resultFits]
+    match ret with
+    | none => rfl
+    | some (_, false, _) => simp [extRetVal, Mx.resultFits, Mx.abiOf]
+    | some (_, true, _) => simp [extRetVal, Mx.resultFits, Mx.abiOf]
   obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
     hwin.2 hwin.1 hMA henv
   case inr =>
@@ -261,15 +270,20 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
   have hclt : c.sp < 2 ^ 64 := by
     have := sp_le_ra hok; have := hok.size8; have := hin.2.2.1; have := hin.2.2.2; omega
   -- the result
-  have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret)) ret
+  have hres : Mx.ResultIn c.regs (retRegs c.regs (retVal (Mx.Instr.retFlt ret) d') (Mx.Instr.retReg ret)) ret
       (extRetVal ret d') := by
-    match ret, hret with
-    | none, _ => rfl
-    | some (_, _, none), _ => rfl
-    | some (w0, false, some r), _ =>
-      refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
+    match ret with
+    | none => rfl
+    | some (_, _, none) => rfl
+    | some (w0, false, some r) =>
+      refine ⟨Val.zext w0 (retVal false d'), rfl, fun x hx => ?_⟩
       simp only [extRetVal, Mx.abiOf, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq,
         C.AbiVal.mk.injEq, heq_eq_eq, true_and] at hx
+      rw [low_zext, ← hx]; rfl
+    | some (w0, true, some r) =>
+      refine ⟨Val.zext w0 (retVal true d'), rfl, fun x hx => ?_⟩
+      simp only [extRetVal, Mx.abiOf, ↓reduceIte, Option.map_some, Option.some.injEq,
+        C.AbiVal.sse.injEq, heq_eq_eq, true_and] at hx
       rw [low_zext, ← hx]; rfl
   refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.extRet hfits hresp hres), ?_⟩
   obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
@@ -296,11 +310,11 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     rw [hsp', Nat.mod_eq_of_lt hclt]
   · intro w0 r hret; rw [hret]; simp [retRegs, Mx.Regs.set]
   · intro v' hv' hne
-    have hrv : retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret) v' = c.regs v' := by
+    have hrv : retRegs c.regs (retVal (Mx.Instr.retFlt ret) d') (Mx.Instr.retReg ret) v' = c.regs v' := by
       cases hq : Mx.Instr.retReg ret with
       | none => rfl
       | some p => obtain ⟨w0, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w0, r) (by rw [hq]; rfl)).symm]
-    show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret) v')
+    show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (retVal (Mx.Instr.retFlt ret) d') (Mx.Instr.retReg ret) v')
     rw [hrv, hd1]
     exact actHomes_congrRW hV hok (fun y hy hy2 => hkeep y (by simp [Mx.stkReserved, hy]) (by omega))
       hregs hh v' hv'

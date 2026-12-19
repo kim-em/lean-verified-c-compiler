@@ -491,10 +491,12 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (22 parameters per defined function, per declaration
-the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
-slice check instead, `Slice.checkVaArgs`, at most 22, six in
-registers and 16 on the stack, `Slice.maxCallArgs`; objects below
+`Frontend.Bounds` (22 INTEGER and eight SSE parameters, counted apart,
+`Slice.sseTy`, per defined function, per declaration
+the unit uses and per call's function type, a variadic call's arguments being bounded by the trusted
+slice check instead, `Slice.checkVaArgs`, at most 22 INTEGER ones, six in
+registers and 16 on the stack, `Slice.maxCallArgs`, and eight SSE ones,
+`Slice.maxSseArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols, other than the unit's string
 literals' `.str.N`, which `Slice.stringsOk` checks, are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
