@@ -33,7 +33,8 @@ and then the units' string literals, none of the environment's own
    environment holds the loaded bytes as integers).
 2. `StartBlocksPiece`: such an `m` is a `Bridge.StartMem` of the
    units after the passes (`middles`) under the layout.
-3. `DataImagePiece`: if its initialisers' relocations resolve
+3. `DataImagePiece`: if each flattened relocation of its static
+   initialisers resolves to a block, within it or one past its end
    (`C.InitAddrsOK`, which the pinned `C.StartupOK` gives), the loaded flat
    memory is its data image (`Bridge.DataImage`; lane E's `Emit.data`
    for the units' objects, `StartShape` for the environment's).

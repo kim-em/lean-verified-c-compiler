@@ -43,8 +43,10 @@ namespace VerifiedCC.Main
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's bounds and names compiles, under options satisfying `Opts.TagOk`, and the objects of
-such units, of distinct tags, that link as C units, link with any
+within the first slice's bounds and names compiles, under options
+satisfying `Opts.TagOk`, and the objects of such units, each of a tag
+satisfying `Opts.TagOk` and the tags distinct, that link as C units,
+link with any
 foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
 section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,

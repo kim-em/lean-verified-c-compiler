@@ -27,8 +27,10 @@ by neither, and for x86-64 by `ShapeExtra`'s slot references,
   of them in the set at that point. `alloc ss` adds `ss` to the set and
   `free ss` removes them.
 
-The checked annotation over-approximates the slots whose current
-binding is live (in the activation's live list) at each point, in every
+The checked annotation over-approximates, at each block's entry, the
+slots whose current binding is live (in the activation's live list),
+and the transfer through the block's instructions (`alloc` adds, `free`
+removes) over-approximates them at each instruction inside it, in every
 execution (`Proof/Opt/Slots.lean`, `freshAllocs_of_slotDisc`), so an
 `alloc` never finds the current binding of one of its slots live: `Bridge.FreshAllocs'`, proved from the units alone, with no
 reference to a source program.

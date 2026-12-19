@@ -102,7 +102,10 @@ theorem allocSlots_bound {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
 /-! ## The invariant -/
 
 /-- **The slot discipline's invariant of an activation** whose block
-continues with `body` and `term`, below block identifier `n`. -/
+continues with `body` and `term`, below block identifier `n`. `A` is the
+checked annotation, of block entries; `D` is the set at this point
+inside the block (`A` at the entry, transferred through the instructions
+already run), from which the rest of the block respects `A`. -/
 def ActDisc (n : Nat) (a : Act) (body : List Inst) (term : Term) : Prop :=
   (∃ A, funcOk a.fn A = true ∧ ∃ D, tailOk A D body term = true ∧ ∀ s, s ∉ D → a.instances [s] = []) ∧
     (∀ x b, a.slots x = some b → b < n) ∧ (∀ b ∈ a.live, b < n) ∧ a.live.Nodup

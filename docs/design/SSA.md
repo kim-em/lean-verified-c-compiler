@@ -636,9 +636,12 @@ ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
   The middle end is `Compile.middle lc = ssa (linearise lc)`, and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
-  milestone 8's PR 1b-ii-a the first four are stated for the units after
-  the passes (`middles`, docs/design/OPT.md, section 2.1), and totality
-  still for `middle` (section 2.4 there, issue #770).
+  milestone 8's PR 1b-ii-a the first three, and the refinement chain's
+  interface lemmas in `Proof/Iface/*`, are stated for the units after
+  the passes (`middles`, docs/design/OPT.md, section 2.1), while the
+  interface lemmas totality uses (`select_linearise`,
+  `unit_select_linearise`) stay over `middle`, as totality does
+  (section 2.4 there, issue #770).
 * **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which

@@ -202,8 +202,9 @@ def returnsConst (f : Func) (l : IR.Label) (v : Nat) : Bool :=
 -- An unreachable `goto` into a scope: its target block is not reachable
 -- from the entry, and is reached from an unreachable predecessor, which
 -- allocates the slot; the inference visits the predecessor first, so the
--- target's set has it. The edge checked is `L1`'s to `L2`'s block, the
--- one returning 1.
+-- target's set has it. The edge checked is from some unreachable block
+-- that allocates to `L2`'s block (the one returning 1); the guard does
+-- not identify that block as `L1`'s.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
   g.funcs.length == 1 && allocReachesTarget g && SlotDisc.check g &&
     g.funcs.all fun f => f.blocks.any fun p =>
@@ -244,13 +245,6 @@ def storesAllocated (g : Cfg.Unit) : Bool :=
   g.funcs.all fun f => (reach f).all fun l =>
     ((f.blocks.lookup l).map fun b => liveAtUses (must f l) b.body).getD true
 
-/-- Some block reachable from the entry stores the constant `v` to slot
-`s` directly. -/
-def stored (g : Cfg.Unit) (s : SlotId) (v : Nat) : Bool :=
-  g.funcs.any fun f => (reach f).any fun l =>
-    ((f.blocks.lookup l).map fun b => b.body.any fun
-      | .op (.store (.slot s') e _) => s' == s && constVal e == some v | _ => false).getD false
-
 /-- For each path from the entry to a return, every direct store to slot
 `s` on it, in order: its constant, or `none` if the value is not a
 constant. -/
@@ -268,9 +262,9 @@ not a parameter's). -/
 def localSlot (g : Cfg.Unit) : SlotId :=
   ((g.funcs.head?.map fun f => (f.slots.map (·.id)).filter (· ∉ f.params.map (·.1))).getD []).head?.getD 999
 
--- The next three check, of the middle end's output: the function's
--- stores of the listed constants to the scope's slot are reachable from
--- the entry (`stored`), every direct store to and load from a slot that
+-- The next three check, of the middle end's output: on each path from
+-- the entry to a return, its `alloc`s and its stores to the scope's slot
+-- (`retTrace`), every direct store to and load from a slot that
 -- is reachable finds the slot definitely allocated on every path from the
 -- entry (`storesAllocated`), the number of nonempty `alloc`s reachable
 -- from the entry and on each path to a return (`retAllocs`, with no
@@ -364,6 +358,9 @@ def loopFn : Cfg.Func :=
 #guard !funcOk (fn [] [(0, ⟨[], [.alloc [1]], jmp 1⟩), (1, ⟨[], [], .ret none⟩)]) (fun _ => [])
 -- `free` needs no membership: freeing a slot not yet allocated is accepted.
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.free [1]], .ret none⟩)]))
+-- Annotations are sets: an entry annotated `[1, 1]` frees slot 1 and
+-- allocates it again.
+#guard funcOk (fn [] [(0, ⟨[], [.free [1], .alloc [1]], .ret none⟩)]) (fun _ => [1, 1])
 -- `free` removes only the named slots: slot 1 stays live after
 -- `free [0]`, so allocating it again is rejected.
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [.alloc [0, 1], .free [0], .alloc [1]], .ret none⟩)]))

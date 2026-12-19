@@ -432,9 +432,11 @@ bridge and SSA construction, and no proof of it reads the schedule. The
 headers the passes keep (F7) carry the rest: `middleAt o lc` is
 `middle lc` with each function replaced by `postFunc o lc f` of the same
 name, signature, slots and parameters (`middleAt_unit`,
-`postFunc_name`, …; `heads_middles`). From the headers alone follow
-`FuncSymsUnique`, the symbols and their C-side sizes (`Bridge.symsOf`),
-and the C side of the startup memory's blocks. The rest is read from
+`postFunc_name`, …; `heads_middles`). From the headers follow the
+symbols and their C-side sizes (`Bridge.symsOf`) and the C side of the
+startup memory's blocks; `FuncSymsUnique` is proved before the passes,
+from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`), and
+the headers carry it to the units after them (`funcSymsUnique_middles`). The rest is read from
 the units after the passes as compiled: the interface's compatibility
 (`IfaceMx`, `ifaceMx`, for the source interface `Open.Iface` of the C
 units and their tags; its call-declaration
@@ -587,7 +589,7 @@ The bridge's premises on `gs₁` come from the contract:
 | Premise | From |
 |---|---|
 | `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
-| `FuncSymsUnique gs₁` | the headers (F7): `Main.funcSymsUnique_of_pipeline`, through `heads_middles` |
+| `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
@@ -777,7 +779,8 @@ rule is of that validator), so the whole check is linear in the
 function up to the set operations. `Proof/Opt/Slots.lean` proves
 `freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
 by an invariant of every reachable state (each activation's live slots
-are within the annotation at its point, `Disc`);
+are within the set at its point: the annotation at the block's entry,
+transferred through the instructions run so far, `Disc`);
 `Proof/Opt/SlotsLinearise.lean` proves `linearise_slotDisc` of every
 `Lc.Ok` unit and `Proof/Opt/SlotsSsa.lean` `ssa_slotDisc`, so
 `pre_middle` (`Proof/Opt/Middle.lean`) gives `Pre.slots` of the middle

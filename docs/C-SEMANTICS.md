@@ -209,9 +209,9 @@ unused header definition is pruned; since the frontend records one
 declaration per symbol, merged with its definition, a static prototype
 whose definition was pruned goes with it.
 
-The intake rejects every static function without a body, whatever its
+The intake rejects every used static function without a body, whatever its
 `definition` field says (the frontend gives none such; the AST admits
-one), and so every function without a body whose linkage is not
+one), and so every used function without a body whose linkage is not
 external: a function has internal or external linkage (C17 6.2.2p3,
 p5), so no linkage is an AST the frontend never gives. A static forward declaration followed by its definition is one
 entity with a body (`tests/intake/accept/staticfwd.c`).
