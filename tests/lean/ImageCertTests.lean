@@ -26,9 +26,9 @@ def c17 : C.Profile := C.Profile.ofStd .c17
 def entryOf (p : Ast.Program) : Option ImageCert.Entry :=
   (Frozen.roundTrip "p" p).toOption.map fun doc => { doc, program := p, profile := c17 }
 
-def replayOf (p : Ast.Program) (tag : String) (pie : Nat) : Option ImageCert.Replay :=
+def replayOf (p : Ast.Program) (tag : String) (pie : Nat) (lvl : Compile.OptLevel := .O0) : Option ImageCert.Replay :=
   (Frozen.roundTrip "p" p).toOption.map fun doc =>
-    { name := tag, tag, codeModel := CUnit.codeModelOf pie 0, doc, unit := p, profile := c17 }
+    { name := tag, tag, codeModel := CUnit.codeModelOf pie 0, doc, unit := p, profile := c17, optLevel := lvl }
 
 def p1 : Option Ast.Program := progOf "int f(int x) { return x; }\n"
 def p2 : Option Ast.Program := progOf "int f(int x) { return x + 1; }\n"
@@ -58,6 +58,16 @@ def c99 : C.Profile := C.Profile.ofStd .c99
     let rs := [← replayOf a "t1" 1, ← replayOf a "t2" 2]
     let l ← (ImageCert.check [← entryOf a, ← entryOf a] rs).toOption
     return l.map fun (o, _) => o.codeModel == .pie) == some [true, true]
+
+-- The optimisation level each replay compiled at, and the default
+-- visibility of a frozen compile: the options returned are the replay's
+-- (an -O1 unit is not handed on at the default -O0).
+#guard (do
+    let a ← p1
+    let rs := [← replayOf a "t0" 0 .O1, ← replayOf a "t1" 0 .O0, ← replayOf a "t2" 2 .Os]
+    let l ← (ImageCert.check [← entryOf a, ← entryOf a, ← entryOf a] rs).toOption
+    return l.map fun (o, _) => (o.optLevel, o.hiddenDefault)) ==
+  some [(.O1, false), (.O0, false), (.Os, false)]
 
 -- Another program is refused, and so it is when the lookup key collides
 -- (`key` giving every text one digest): the structural comparison decides.
