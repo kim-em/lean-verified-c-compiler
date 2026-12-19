@@ -224,11 +224,19 @@ def SavesOk (c : FCtx) : Prop := ∀ p ∈ c.fr.saves, p.1 ≠ .rsp
 theorem argRegs_ne {r : Reg64} (h : r ∈ argRegs) : r ≠ .rsp := by
   simp [argRegs] at h; rcases h with h | h | h | h | h | h <;> subst h <;> decide
 
+/-- A stack parameter's move writes no `%rsp`: `rcx`, `rax` and a home. -/
+theorem stackParamMove_q {c : FCtx} (hc : HomesOk c) (w : Bits) (v : Mx.VReg) (n : Nat) :
+    QCode (stackParamMove c w v n) := by
+  unfold stackParamMove
+  refine QCode_append.mpr ⟨QCode_append.mpr ⟨leaRsp_q (by decide) _, ?_⟩, stV_q hc _ _⟩
+  cases w <;> simp only [loadAt, QCode_cons, QCode_nil, and_true] <;> q_ok
+
 theorem prologue_probed {c : FCtx} (hc : HomesOk c) (ps : List (Bits × Mx.VReg)) :
     StackProbed (prologue c ps) := by
   unfold prologue
-  refine stackProbed_append (stackProbed_append (grow_probed _) (QCode.stackProbed
-    (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (QCode_flatMap fun x hx => ?_))
+  refine stackProbed_append (stackProbed_append (stackProbed_append (grow_probed _) (QCode.stackProbed
+    (QCode_flatMap fun _ _ => stRsp_q _ _))) (QCode.stackProbed (QCode_flatMap fun x hx => ?_)))
+    (QCode.stackProbed (QCode_flatMap fun _ _ => stackParamMove_q hc _ _ _))
   have hr := argRegs_ne (List.of_mem_zip hx).2
   simp only [QCode_cons, QCode_append]
   exact ⟨⟨movReg_q (by decide) _, zext_q _ (by decide)⟩, stV_q hc _ _⟩
