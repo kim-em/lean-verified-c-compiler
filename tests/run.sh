@@ -2760,7 +2760,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -3021,6 +3021,7 @@ done
 #     none is an inline copy).
 libc_wrap="$out/accept-libc-wrap.c"
 cat > "$libc_wrap" <<'WRAP'
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3028,21 +3029,48 @@ void *__real_malloc(size_t n);
 void __real_free(void *p);
 void *__real_memset(void *d, int c, size_t n);
 void *__real_memcpy(void *d, const void *s, size_t n);
-void *__wrap_malloc(size_t n) { fprintf(stderr, "malloc %zu\n", n); return __real_malloc(n); }
-void __wrap_free(void *p) { fprintf(stderr, "free %s\n", p ? "ptr" : "null"); __real_free(p); }
-void *__wrap_memset(void *d, int c, size_t n) { fprintf(stderr, "memset %zu %d\n", n, c); return __real_memset(d, c, n); }
-void *__wrap_memcpy(void *d, const void *s, size_t n) { fprintf(stderr, "memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The record goes to its own file, $VCC_LIBC_TRACE (not the program's
+   stderr, which fprintf may write), through vfprintf, which is not
+   wrapped, flushed at each record. */
+static void trace(const char *fmt, ...) {
+  static FILE *t;
+  const char *path = getenv("VCC_LIBC_TRACE");
+  if (!t && (!path || !(t = fopen(path, "a")))) { fputs("trace: cannot open VCC_LIBC_TRACE\n", stderr); _Exit(97); }
+  va_list ap; va_start(ap, fmt); int w = vfprintf(t, fmt, ap); va_end(ap);
+  if (w < 0 || fflush(t) != 0) { fputs("trace: cannot write VCC_LIBC_TRACE\n", stderr); _Exit(98); } }
+void *__wrap_malloc(size_t n) { trace("malloc %zu\n", n); return __real_malloc(n); }
+void __wrap_free(void *p) { trace("free %s\n", p ? "ptr" : "null"); __real_free(p); }
+void *__wrap_memset(void *d, int c, size_t n) { trace("memset %zu %d\n", n, c); return __real_memset(d, c, n); }
+void *__wrap_memcpy(void *d, const void *s, size_t n) { trace("memcpy %zu\n", n); return __real_memcpy(d, s, n); }
+/* The variadic ones forward their arguments through the v* functions. */
+int __wrap_printf(const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("printf %zu\n", strlen(f)); int r = vprintf(f, ap); va_end(ap); return r; }
+int __wrap_fprintf(FILE *s, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("fprintf %s\n", s == stdout ? "stdout" : s == stderr ? "stderr" : "file");
+  int r = vfprintf(s, f, ap); va_end(ap); return r; }
+int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
+  va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
+int __real_puts(const char *s);
+int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
 WRAP
+# check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
+# status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
+check_run_err() {
+  local rc
+  "$2" > "$3/run.stdout" 2> "$3/run.stderr"; rc=$?
+  if cmp -s "$3/run.stdout" "$exp_out" && cmp -s "$3/run.stderr" "$3/exp.stderr" && [ "$rc" == "$exp_rc" ]; then pass "$1"
+  else fail "$1 (stdout/stderr/exit differ: rc=$rc)"; fi
+}
 for f in "$root"/tests/intake/accept-libc/*.c; do
   n=$(basename "$f" .c); o="$out/accept-libc-$n"; mkdir -p "$o"
   gcc -O0 -fno-builtin "$f" -o "$o/gcc-run" || { fail "accept-libc $n: gcc"; continue; }
-  "$o/gcc-run" > "$o/exp.stdout"; echo $? > "$o/exp.exit"
+  "$o/gcc-run" > "$o/exp.stdout" 2> "$o/exp.stderr"; echo $? > "$o/exp.exit"
   if [ "$(cat "$o/exp.exit")" = 0 ] && cmp -s "$o/exp.stdout" "${f%.c}.stdout"; then
     pass "accept-libc $n: gcc's program exits 0 printing $n.stdout"
   else fail "accept-libc $n: gcc's program does not exit 0 printing $n.stdout"; continue; fi
   exp_out="$o/exp.stdout"; exp_rc=$(cat "$o/exp.exit")
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" -o "$o/lean-run" \
-    && check_run "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
+    && check_run_err "accept-libc $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's (stdout, stderr, exit)" "$o/lean-run" "$o" \
     || fail "accept-libc $n: lean-cc -c and gcc link"
   calls=$(sed -n 's/^ *calls (one name per call site): \(.*\) \*\/$/\1/p' "$f")
   if [ -z "$calls" ]; then fail "accept-libc $n: no calls: line"
@@ -3057,37 +3085,102 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
     else fail "accept-libc $n: lean-cc's object has too few call relocations:$miss"; fi
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
-  # wrappers (ld --wrap) that count the calls of malloc, free, memset and
-  # memcpy, one line per call in order with its byte count (and free's
-  # null arguments), and forward them to the C library, must both exit 0
+  # wrappers (ld --wrap) that count the calls of malloc, free, memset,
+  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
+  # its byte count (and free's null arguments, printf's format length,
+  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
+  # and its details, written to the file $VCC_LIBC_TRACE names, apart
+  # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
+  # through vprintf, vfprintf and vsnprintf), must both exit 0
   # printing NAME.stdout and record the same calls, every wrapped call
   # (also of a function the `calls:` line does not name), each function
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
-    trc=0
+    why=""
     for w in gcc lean; do
-      "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" || trc=1
-      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || trc=1
-      cp "$o/$w-traced.stderr" "$o/$w-trace.txt"
+      : > "$o/$w-trace.txt"
+      VCC_LIBC_TRACE="$o/$w-trace.txt" "$o/$w-traced" > "$o/$w-traced.stdout" 2> "$o/$w-traced.stderr" \
+        || why="$why; the traced $w program failed"
+      cmp -s "$o/$w-traced.stdout" "${f%.c}.stdout" || why="$why; the traced $w program's stdout is not $n.stdout"
     done
+    cmp -s "$o/gcc-traced.stderr" "$o/lean-traced.stderr" || why="$why; the traced programs' stderr differ"
+    cmp -s "$o/gcc-traced.stderr" "$o/exp.stderr" || why="$why; the traced gcc program's stderr is not the untraced one's"
     for c in $(printf '%s\n' $calls | sort -u); do
       want=$(printf '%s\n' $calls | grep -cx "$c")
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
-      [ "$got" -ge "$want" ] || trc=1
+      [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
-    if [ "$trc" -eq 0 ] && cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt"; then
+    cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
+      || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
+    if [ -z "$why" ]; then
       pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
-    else fail "accept-libc $n: library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"; fi
+    else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
-    && check_run "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
+    && check_run_err "accept-libc $n: lean-cc link with the C library, the image checked, runs as gcc's (stdout, stderr, exit)" "$o/dyn" "$o" \
     || fail "accept-libc $n: link with the C library: $(head -3 "$o/dyn.err")"
 done
+# A variadic prototype's arity is its fixed parameters' count (issue #687;
+# ImageCheck.protosOf): the replay of printf.c's checked link, from the
+# source (--c-unit) or from the image's own unit records, derives
+# printf:1 whatever its calls pass, accepts it, fprintf:2 and snprintf:3
+# explicitly, and refuses printf:2, fprintf:1 and snprintf:2.
+o="$out/accept-libc-printf"; f="$root/tests/intake/accept-libc/printf.c"
+if [ -x "$o/dyn" ]; then
+  "$cc" --check-image="$o/dyn" --c-unit="$f" 2>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:1 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=printf:1 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && "$cc" --check-image="$o/dyn" --foreign=fprintf:2 --foreign=snprintf:3 2>>"$o/replay.err" \
+    && pass "accept-libc printf: the replay (from the source and from the image's records) derives and accepts printf:1, fprintf:2 and snprintf:3, their fixed parameters' counts" \
+    || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
+  "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
+         && pass "accept-libc printf: the replay refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
+  for t in fprintf:1:2 snprintf:2:3; do
+    fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
+    "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
+      && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
+           && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
+           || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
+  done
+  "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
+    && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
+         && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
+         || fail "accept-libc printf: --foreign=printf:2 (records): $(head -3 "$o/replay3.err")"; }
+  # The floating fields of a variadic prototype's contract: printf's named
+  # parameter is INTEGER and its result INTEGER, so printf:1+1 and
+  # printf:1:sse are refused, from the source and from the records.
+  for c in 1+1 1:sse; do
+    for mode in src rec; do
+      if [ $mode = src ]; then set -- --c-unit="$f"; else set --; fi
+      # From the source the explicit contract replaces the derived one, so
+      # the prototype comparison reports it; from the records both are
+      # declared, and the conflict may be reported too.
+      if [ $mode = src ]; then alt1=; alt2=; else
+        alt1="foreign function printf is declared with conflicting contracts printf:$c and printf:1"
+        alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
+      "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
+        && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+               ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
+             && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
+             || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
+    done
+  done
+else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake
 
@@ -3513,6 +3606,29 @@ if [ -f "$e" ] \
    && grep -F -- "$f:10:" "$e" | has -F -- "has the address of a label ('&&label', a GNU extension), outside the slice [slice.label-address]"; then
   pass "intake: a label's address in a static initialiser is refused for its owner and its flattened item"
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
+# Calls of variadic functions (issue #687): each refusal is the variadic
+# call's own (Slice.checkVaArgs), at the call, beside whatever else the
+# unit's types give (variadic-double.c's float parameter, the conversions
+# of its argument), and a definition's message is not a call's. From the
+# loop's run.
+for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
+         "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
+         "variadic-seven:6:slice.call:a call of the variadic function 'printf' passes 7 arguments; the slice passes at most 6, all in registers" \
+         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# Seven fixed parameters of a variadic prototype: the call's count
+# (slice.call) and both parameter bounds (bounds.params, at the
+# declaration and at the call), in that order.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

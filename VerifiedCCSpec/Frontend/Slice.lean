@@ -45,8 +45,9 @@ docs/design/SLICES.md).
   table entry's alignment (or 16, at most: `checkCompObj`), and pointers
   may point to structures and unions (`Ty.comp`) and to `void`
   (`Ty.void`: `void *` and `const void *`, qualified as the others are).
-  Function types are prototyped, not variadic, take slice types and
-  return a slice type or `void`. Nothing else: not `__int128`
+  Function types are prototyped, take slice types and return a slice
+  type or `void`; they may be variadic, but a variadic function is only
+  declared and called, not defined (`checkFunction`). Nothing else: not `__int128`
   or `unsigned __int128`, no
   pointer to `volatile void`, no multidimensional arrays or pointers to arrays, no
   structure or union parameters or results, no enums, floating types or
@@ -119,14 +120,18 @@ docs/design/SLICES.md).
   and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound
   assignment (converting as C17 6.5.16.2p3 does, `compoundConvOk`), `++` and
   `--` on integers other than `_Bool` and on pointers; `.` and `->` of a member that is no
-  bit-field (`checkMember`); and direct calls of a named function
-  (the callee is the decayed designator of a function the unit declares);
+  bit-field (`checkMember`); string literals, as lvalues (their
+  objects checked by `checkStrings`); and direct calls of a named function
+  (the callee is the decayed designator of a function the unit declares),
+  a variadic one included, whose trailing arguments are of the slice's
+  scalar types after the default argument promotions (C17 6.5.2.2p7;
+  `defaultArgPromotion` between integer types is in `checkConv`);
   the byte swap (of its operand's type, `checkBuiltinTy`) and bit-count builtins, `__builtin_unreachable`,
   `__builtin_trap`, and the overflow-checking builtins
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating, string or compound literals, bit-fields, pointer
+  copy), floating or compound literals, bit-fields, pointer
   subtraction (its type is `ptrdiff_t`), a pointer-to-integer conversion
   retained in a static initializer (`checkStaticInit`; the conversions
   between pointers and integers are in since #440 PR 3b, `ptrToIntConv`,
@@ -420,15 +425,31 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
     | false => reject "slice.type" loc
       s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types and to structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not volatile)"
 
-/-- Check a function type: prototyped, not variadic, slice parameters and
-a slice or `void` result. -/
+/-- Check a function type: prototyped, slice parameters and a slice or
+`void` result. It may be variadic (`...`): a variadic function may be
+declared and called (the varargs calls slice, docs/design/SLICES.md), but
+not defined (`checkFunction`). -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
   (if f.prototyped then ok else
     reject "slice.function" loc s!"function '{name}' has no prototype; the slice needs prototypes") ++
-  (if f.variadic then
-    reject "slice.function" loc s!"function '{name}' is variadic; varargs are a later slice" else ok) ++
   (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
   f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
+
+/-- **The type a call passes its arguments as** (the varargs calls
+slice): for a variadic function type `fty`, the prototype extended by the
+types of the trailing arguments `args` (past the named parameters; they
+have had the default argument promotions, C17 6.5.2.2p7, which the
+frontend applies as `defaultArgPromotion`), and not variadic; for any
+other type, `fty` itself. A call is typed at it (`Typed.funTypeOk`, `Typed.argList`), its
+argument count bounded at it (`checkVaArgs`, `Typed.callArity`; `Bounds`
+bounds only the declared parameters), and lowered to its signature (`Lower.sigOf?`), each argument at its own
+type; the call's own type `fty` is what is checked for compatibility
+(6.5.2.2p9): against the callee's declaration in the unit
+(`Typed.calleeCompat`), and, by C, against the definition the call
+reaches (`C.ExtCallOK`, `C.ExtTypeOK`, for a foreign one). -/
+def callType (fty : FunType) (args : Array Expr) : FunType :=
+  if fty.variadic then .mk fty.ret (fty.params ++ (args.toList.drop fty.params.length).map (·.ty)) false fty.prototyped
+  else fty
 
 /-! ## Expressions and statements -/
 
@@ -748,7 +769,7 @@ def isPlainVoidPtrTy : QualType → Bool
 mutual
 /-- Does evaluating the expression read no object and have no side
 effect? Built from constants (integer and floating), objects designated but not read (no
-lvalue conversion), and the operators other than assignments, `++`,
+lvalue conversion; a string literal's array object among them), and the operators other than assignments, `++`,
 `--` and calls, which the slice admits; every other form is taken to
 read memory, and so are the conversions between pointers and integers
 (since #440 PR 3b): a pointer-to-integer conversion can expose a block,
@@ -764,7 +785,7 @@ def Expr.readsNothing : Expr → Bool
   | .mk node _ _ _ => ExprNode.readsNothing node
 
 def ExprNode.readsNothing : ExprNode → Bool
-  | .var _ | .intConst _ | .floatConst _ | .sizeofType .. | .alignofType .. => true
+  | .var _ | .intConst _ | .floatConst _ | .stringLit _ | .sizeofType .. | .alignofType .. => true
   | .conv k e _ _ => k != .lvalue && k != .pointerToInt && k != .intToPointer && Expr.readsNothing e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => Expr.readsNothing e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b =>
@@ -897,15 +918,12 @@ def vlaExitRetStmtExpr : Stmt → Bool
   | _ => false
 
 /-- The expression forms outside the slice whatever their operands, with
-the identifier and the reason. A string literal is reported as such also
-under its decay. -/
+the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .floatConst _ => some ("slice.expr", "floating constants are outside the slice")
   | .complexConst .. => some ("slice.complex", "complex constants are outside the slice")
   | .complexPart .. => some ("slice.complex", "__real__ and __imag__ are outside the slice")
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
-  | .stringLit _ | .conv .arrayDecay (.mk (.stringLit _) _ _ _) _ _ =>
-    some ("slice.expr", "string literals are outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
     else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
@@ -1329,7 +1347,9 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | some (id, msg) => reject id loc msg
     | none =>
       match node with
-      | .var _ | .deref .. | .member _ _ _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
+      -- A string literal designates its array object (`C.Red.stringLit`;
+      -- the unit's literals are checked by `checkStrings`).
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ => checkObjTy loc (ExprNode.what node) ty ++ checkNode loc ty node
       -- Its value (the destination, a `void *`) is admitted only where it is
       -- discarded: an intake policy (the lowering gives it, as `Red.memcpy`
       -- does), kept from before `void *` was a slice type.
@@ -1350,7 +1370,7 @@ def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false
     | some (id, msg) => reject id loc msg
     | none =>
       match node with
-      | .var _ | .deref .. | .member _ _ _ =>
+      | .var _ | .deref .. | .member _ _ _ | .stringLit _ =>
         checkObjTy loc (ExprNode.what node) ty true ++ checkNode loc ty node true
       | .builtin .memcpy .. =>
         if discarded then checkNode loc ty node true else
@@ -1369,6 +1389,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- variable length array are integer constants too (C17 6.5.3.4p2, p3),
   -- whose operand is not evaluated, so its type is not checked.
   | .intConst _, _ | .sizeofType .., _ | .alignofType .., _ => ok
+  -- A string literal's object is the unit's, no symbol (`checkStrings`).
+  | .stringLit _, _ => ok
   -- Refused by `ExprNode.forbidden?` before this is reached.
   | .labelAddr .., _ =>
     reject "slice.label-address" loc "the address of a label ('&&label', a GNU extension) is outside the slice"
@@ -1451,7 +1473,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
     (if notBoolTy a.ty then ok else
       reject "slice.expr" loc "'++' or '--' of a _Bool is outside the slice") ++ checkExpr a (floats := true)
   | .ptrIncDec _ _ a _, fl => checkNoVoidArith loc a ++ checkExpr a (floats := fl)
-  | .call fn args fty _, fl => checkCallee loc fn fty fl ++ checkArgs args fl
+  | .call fn args fty _, fl => checkCallee loc fn fty args fl ++ checkArgs args fl
   -- `__builtin_memcpy(d, s, n)`: two pointers converted to `void *` and
   -- `const void *` (the frontend's form), whose operands are checked, and
   -- a constant size (`memcpyLen?`).
@@ -1474,7 +1496,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
-  | .floatConst _, _ | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
+  | .floatConst _, _ | .complexConst .., _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
   | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
@@ -1489,11 +1511,41 @@ def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
 
+/-- The most arguments a call passes: all of them in the six integer
+argument registers (psABI §3.2.3; the emitter has no stack arguments
+yet). `Bounds` bounds by it the parameters of the unit's definitions,
+of the declarations it uses and of its calls' function types
+(`Bounds.maxParams`); a call of a variadic function, which
+can pass more than its type's parameters (or only them, C17 6.5.2.2p7),
+is bounded by it here (`checkVaArgs`, `Typed.callArity`), as a total
+count, though with the floats flag a floating fixed parameter would go
+in a vector register. -/
+def maxCallArgs : Nat := 6
+
+/-- The trailing arguments of a call through a variadic function type
+`fty` (those past its named parameters, `Slice.callType`): each has a
+scalar type of the slice after the default argument promotions (C17
+6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
+zero before a call, `Frame.alZero`), and not a structure or union
+(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
+all. -/
+def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
+  if fty.variadic then
+    (if args.size ≤ maxCallArgs then ok else
+      reject "slice.call" loc
+        s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}, all in registers") ++
+    (args.toList.drop fty.params.length).foldl
+      (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
+  else ok
+
 /-- The callee of a call: the decayed designator of a named function,
-called through a function type of the slice. -/
-def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (floats : Bool := false) : Result :=
+called through a function type of the slice, with its trailing
+arguments, if it is variadic, of the slice's scalar types
+(`checkVaArgs`). -/
+def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (floats : Bool := false) : Result :=
   match fn with
-  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => refer f ++ checkFunType loc f fty floats
+  | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ =>
+    refer f ++ checkFunType loc f fty floats ++ checkVaArgs loc f fty args
   | .mk (.conv .functionDecay (.mk (.var (.global _ (some n))) _ _ _) _ _) _ _ _ =>
     reject "slice.asm-shared" loc s!"a call through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
   | _ => reject "slice.expr" loc "only direct calls of a named function are in the slice"
@@ -2211,6 +2263,62 @@ def checkAttrs (loc : SrcPos) (what : String) (a : SymbolAttrs) : Result :=
     reject "slice.attribute" loc
       s!"{what} has symbol attributes (section, alias, weak, used, or a visibility other than default or hidden), outside the slice"
 
+/-- A string literal of the unit, at index `i` of its `strings`, as the
+compiler emits it (the read-only global `Compile.Lower.strGlobal`, of
+`C.StrBlock`'s size and contents): its symbol names nothing the unit
+declares (`C.Linked.resolve` would denote that symbol, not the literal)
+and no earlier literal of the unit (`C.Linked.strBlock` takes the first),
+it has a code unit (a block of the slice has a positive size; the
+frontend appends the terminating null), its element type is 1, 2 or 4
+bytes wide, and each code unit fits that width. The frontend gives every
+literal a fresh `.str.N`, which no C identifier spells, with its code
+units in range, so this refuses no unit it elaborates. When a
+declaration's assembler name is `.str.N` (GNU `__asm__`, as in
+`int x __asm__(".str.0");`), the frontend renames the literal
+(`.str.0.1`), which `litName` refuses; this check refuses an AST that
+keeps the clash. -/
+def strOk (p : Program) (i : Nat) (d : StringData) : Bool :=
+  let w := (Target.x86_64_linux.intLayout d.elem).size
+  (C.declLinkage p d.symbol).isNone && !((p.strings.toList.take i).any (·.symbol == d.symbol)) &&
+    d.units.size != 0 && (w == 1 || w == 2 || w == 4) && d.units.all (· < 2 ^ (8 * w))
+
+/-- The frontend's name of a string literal's object, `.str.N` with `N`
+decimal (`freshName ".str"`). It is no C identifier, and its label in
+the emitted assembly, `tag..str.N`, is no other symbol's: the part after
+its last `.` starts with a digit, as no identifier does. -/
+def litName (s : String) : Bool :=
+  match s.toList with
+  | '.' :: 's' :: 't' :: 'r' :: '.' :: ds => !ds.isEmpty && ds.all Char.isDigit
+  | _ => false
+
+/-- A literal has the frontend's name (`litName`) and fewer than `2 ^ 32`
+code units (so its object's size is far below `2 ^ 63`). -/
+def litOk (d : StringData) : Bool := litName d.symbol && d.units.size < 2 ^ 32
+
+/-- The unit's string literals are as the compiler emits them (`strOk`,
+`litOk`). -/
+def stringsOk (p : Program) : Bool :=
+  (p.strings.toList.zipIdx.all fun (d, i) => strOk p i d) && p.strings.toList.all litOk
+
+theorem strOk_of_stringsOk {p : Program} (h : stringsOk p = true) {i : Nat} {d : StringData}
+    (hd : p.strings.toList[i]? = some d) : strOk p i d = true := by
+  unfold stringsOk at h
+  rw [Bool.and_eq_true, List.all_eq_true] at h
+  exact h.1 (d, i) (List.mk_mem_zipIdx_iff_getElem?.2 hd)
+
+theorem litOk_of_stringsOk {p : Program} (h : stringsOk p = true) {d : StringData}
+    (hd : d ∈ p.strings.toList) : litOk d = true := by
+  unfold stringsOk at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  exact h.2 d hd
+
+/-- The unit's string literals are as the compiler emits them
+(`stringsOk`). -/
+def checkStrings (p : Program) : Array Rejection :=
+  if stringsOk p then #[] else
+    #[{ id := "slice.string", message :=
+      "a string literal object clashes with a name or another literal of the unit, is empty, has code units the compiler does not emit, is not named `.str.N`, or has `2 ^ 32` code units or more" }]
+
 /-- The data items of the slice's static initialisers. -/
 def DataItem.inSlice : DataItem → (floats : Bool := false) → Bool
   | .zeros _, _ | .addr _ _, _ => true
@@ -2361,6 +2469,12 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  -- A variadic definition (its own message, so that the software
+  -- tracker tells it from a call, #335): defining variadic functions,
+  -- `va_start` and `va_arg`, is a later slice; calling them is in.
+  (if f.type.variadic && (f.body.isSome || f.definition != .none) then
+    reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
+   else ok) ++
   (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice" else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.
@@ -3717,13 +3831,14 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
-  -- which the compiler does not emit yet, so a unit with any is refused,
-  -- also when no definition it keeps evaluates one (`sizeof "abc"`, whose
-  -- literal the frontend records though it folds the `sizeof`; `prune`
-  -- keeps only the literal objects its kept definitions designate, so it
-  -- also removes those the frontend recorded unreferenced, of a folded
-  -- `sizeof` or of brace elision). For a literal as an expression see
-  -- `checkExpr`, `prune` and `InSlice.strings`. An array
+  -- which the compiler emits as a read-only global of the unit
+  -- (`Compile.Lower.strGlobal`), so each must be as it emits them
+  -- (`checkStrings`). `prune` keeps only the literal objects its kept
+  -- definitions designate, so it removes those the frontend recorded
+  -- unreferenced, of a folded `sizeof "abc"` or of brace elision. For a
+  -- literal as an expression see `checkExpr` and `InSlice.strings`; one
+  -- whose address a static initialiser takes is refused by
+  -- `Names.check` (`names.symbol`). An array
   -- initialised from one references no literal object (`prune` removes
   -- any entry left unreferenced): automatic, it is a
   -- string step (`InitStep.string`); static, a `StaticInit.string` with
@@ -3731,8 +3846,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- element (`{ .a = "ab", .a[2] = 'x' }`), see
   -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
-  let strs : Array Rejection := if p.strings.isEmpty then #[] else
-    #[{ id := "slice.string", message := "string literals are outside the slice" }]
+  let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
@@ -3755,17 +3869,19 @@ def InSlice (p : Program) : Prop := (check p).isEmpty = true
 
 instance (p : Program) : Decidable (InSlice p) := inferInstanceAs (Decidable (_ = true))
 
-/-- A unit of the first slice has no string literals (`check`'s
-`slice.string`), so its startup memory has no blocks of them
-(`C.InitMem.strs`). -/
-theorem InSlice.strings {p : Program} (h : InSlice p) : p.strings = #[] := by
-  cases hp : p.strings.isEmpty
-  · unfold InSlice check checkAt at h
+/-- The string literals of a unit of the slice, with or without floats,
+are as the compiler emits them (`checkAt`'s `slice.string`, `strOk`). -/
+theorem InSliceAt.strings {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) : stringsOk p = true := by
+  cases hp : stringsOk p
+  · unfold checkAt checkStrings at h
     simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
     have := congrArg Array.size (Array.isEmpty_iff.1 h)
     simp only [Array.size_append, List.size_toArray, List.length_singleton, List.length_nil] at this
     omega
-  · exact Array.isEmpty_iff.1 hp
+  · rfl
+
+/-- `InSliceAt.strings` for the first slice. -/
+theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := false) h
 
 /-! ## Unused header definitions
 
@@ -3976,9 +4092,8 @@ def prune (sys : String → Bool) (p : Program) : Program :=
   let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
   let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
   -- The literals a kept definition designates (not computed for a unit
-  -- with none), a kept other name's inline body included. A list: the
-  -- unit is refused anyway if any is left (`slice.string`), so the
-  -- lookup's cost is that of a rejected unit.
+  -- with none), a kept other name's inline body included; the others
+  -- would be objects no code reaches.
   let strs := if p.strings.isEmpty then [] else
     fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
   { p with

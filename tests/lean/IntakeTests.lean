@@ -237,11 +237,12 @@ private def intake? (src : String) : Option (List String × List String) :=
 -- Brace elision through a nested structure: the frontend records an
 -- unreferenced literal while probing the enclosing structure, which
 -- `prune` removes (docs/design/SLICES.md), automatic and static: the
--- raw unit is refused (`slice.string`), the pruned one accepted.
+-- raw unit's literal is as the compiler emits it (`Slice.strOk`), so
+-- neither is refused, and the pruned one has no literal left.
 #guard (intake? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; int n; }; int f(void) { struct S s = { \"a\", 3 }; return s.inner.a[0] + s.n; }").map (·.contains "slice.string") == some false
 #guard (intake? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.1) == some []
-#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some true
+#guard (ids? "struct S { struct { char a[2]; } inner; }; struct S g = { \"a\" }; int f(void) { return g.inner.a[0]; }").map (·.contains "slice.string") == some false
 
 /-- A header with a helper outside the slice (a `double` parameter), one
 calling it, and a static object outside the slice. -/
@@ -375,7 +376,7 @@ frontend's `checkWellTyped`, which the driver runs on it). -/
 theorem prune_shared_names : True := by
   run_tac do
     let r := [intakeWT? sharedObjSrc, intakeWT? sharedStrSrc, intakeWT? sharedCallSrc]
-    unless r == [some ([], true), some (["slice.string"], true), some ([], true)] do
+    unless r == [some ([], true), some ([], true), some ([], true)] do
       throwError m!"got {repr r}"
     -- The other names themselves: removed with an unused object, kept
     -- with a used one and with a kept function.
@@ -606,30 +607,67 @@ private def ids23? (src : String) : Option (List String) :=
   some ["slice.expr"]
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 
-/-! String literals (the strings slice) are outside the slice: a unit
-with any is refused (`slice.string`), since the semantics gives each its
-startup block (`C.InitMem.strs`) and the compiler emits none yet. `check`
-refuses a literal no definition evaluates too (the literal of `sizeof
-"abc"` is still an object of the elaborated unit, `Program.strings`);
-`prune` removes the literals no kept definition designates, so the
-intake accepts that unit, and one whose only literal is in an unused
-header helper. -/
+/-! String literals (the strings slice) are in the slice as expressions: a
+literal designates its array object, which the compiler emits as a
+read-only global of the unit (`Compile.Lower.strGlobal`), so `check`
+asks only that each literal be as it emits them (`slice.string`,
+`Slice.stringsOk`: by `Slice.strOk`, a code unit, of a width of 1, 2 or
+4 bytes, in range, its symbol no name of the unit nor an earlier
+literal's; by `Slice.litOk`, named `.str.N` with `N` decimal, fewer than
+`2 ^ 32` code units). `prune` still
+removes the literals no kept definition designates (the literal of
+`sizeof "abc"`, an object of the elaborated unit, `Program.strings`). A
+literal whose address a static initialiser takes is refused by
+`Names.check`: its relocation names `.str.N`, no identifier. -/
 
-theorem string_unit_rejected :
+theorem string_unit_checked :
     (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }),
-      idsOf (check (inBody #[]))) = (["slice.string"], []) := by
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[256] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .char, units := #[0] },
+        { symbol := ".str.0", elem := .char, units := #[0] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"]) := by
   decide +kernel
 
-#guard ids? "int f(void) { return sizeof \"abc\"; }" == some ["slice.string"]
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some true
+/-- The literals' names and element types: `.str.N` with `N` decimal
+(`Slice.litName`), and 1, 2 or 4 bytes wide with every code unit in
+range. -/
+theorem string_unit_names :
+    (idsOf (check { inBody #[] with strings := #[{ symbol := ".str.17", elem := .ushort, units := #[65535, 0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.x", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := "s", elem := .char, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .long, units := #[0] }] }),
+      idsOf (check { inBody #[] with strings := #[{ symbol := ".str.0", elem := .ushort, units := #[65536] }] })) =
+      ([], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"], ["slice.string"]) := by
+  decide +kernel
+
+/-- A literal's symbol is no name the unit declares (here a function
+`.str.0`, as an `__asm__` label could name one). -/
+theorem string_unit_decl :
+    idsOf (check { unit #[mkFn ".str.0" "t.c" .external [] #[] (.block #[] #[.ret (some i0)])] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[0] }] }) = ["slice.string"] := by
+  decide +kernel
+
+-- On source, a declaration whose assembler name is a literal's makes the
+-- frontend rename the literal (`.str.0.1`), which `litName` refuses.
+#guard (ids? "int x __asm__(\".str.0\"); int f(void) { return \"hi\"[0]; }").map
+  (·.contains "slice.string") == some true
+-- A literal reads nothing (`ExprNode.readsNothing`): a designated or a
+-- GNU range initialiser of literals is in the slice.
+#guard ids? "int f(void) { struct S { char *p; int n; } s = {.n = 1, .p = \"hi\"}; return s.p[0] + s.n; }" == some []
+#guard ids? "int f(void) { char *p[2] = {[0 ... 1] = \"hi\"}; return p[0][0] + p[1][0]; }" == some []
+
+#guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
+#guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
+#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol"]
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
-#guard (intake? "const char *s = \"hi\";").map (·.1.contains "slice.string") == some true
-#guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic const char *h_p = \"ab\";\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_p != 0; }\n")).map (·.1.contains "slice.string") == some true
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
-  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some true
+  "# 2 \"t.c\" 2\nint f(void) { return h_s(); }\n")).map (·.1.contains "slice.string") == some false
 
 /-! Arrays initialised from string literals (the strings slice, C17
 6.7.9p14, p15) are in: a string step of an automatic array
@@ -721,8 +759,8 @@ unit's verdict see `Slice.intake`. For an automatic array's `InitStep.string` se
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
 #guard (ids? "struct S { char s[3]; }; volatile struct S x = {\"ab\"};").map
   (fun l => l.contains "slice.type" && !l.contains "slice.init") == some true
--- A retained pointer initialiser from a literal stays outside.
-#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some ["slice.expr", "slice.string"]
+-- A pointer initialised from a literal designates the literal's object.
+#guard ids? "int f(void) { char *p = \"ab\"; return p[0]; }" == some []
 
 private def chQ : QualType := .mk (.int .char) {} none
 private def arrOf (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
@@ -1226,7 +1264,7 @@ theorem unused_helper_string_pruned :
 theorem used_helper_string_kept :
     ((intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).1.strings.size,
       (idsOf (intake sysM (strUnit (mkFn "f" "t.c" .external [] #[] (retCall "h")))).2).contains
-        "slice.string") = (1, true) := by
+        "slice.string") = (1, false) := by
   decide +kernel
 
 theorem used_helper_kept :
@@ -1773,7 +1811,7 @@ theorem asm_shared_rejected :
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
       idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
-        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true)).rejections) =
+        (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
   decide +kernel
 private def ipQ : QualType := .mk (.pointer intQ) {} none
@@ -2221,12 +2259,14 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
      labelMsg])]
 
 -- A computed goto's operand is walked: its string literal survives
--- `prune` (`stmtStrs`), so the unit gets `slice.string` too, and
--- `Stmt.anyNode` sees it; a system header's static object named only
--- there is kept with the function (`C.stmtRefs`), so the kept unit
--- passes the frontend's checker.
+-- `prune` (`stmtStrs`; the literal is as the compiler emits it, so no
+-- `slice.string`), and `Stmt.anyNode` sees it; a system header's static
+-- object named only there is kept with the function (`C.stmtRefs`), so
+-- the kept unit passes the frontend's checker.
 #guard (intake? "void f(int n) { goto *(\"ab\" + n % 2); }").map (fun r =>
-  (r.1.contains "slice.string", r.1.contains "slice.computed-goto")) == some (true, true)
+  (r.1.contains "slice.string", r.1.contains "slice.computed-goto")) == some (false, true)
+#guard (elab? "void f(int n) { goto *(\"ab\" + n % 2); }").map (fun p =>
+  (prune (fun _ => false) p).strings.size) == some 1
 #guard Stmt.anyNode (fun | .stringLit _ => true | _ => false)
   (.computedGoto (.mk (.stringLit "s") (.mk (.pointer intQ) {} none) .rvalue (at_ "t.c")))
 #guard (intakeWT? ("# 1 \"/usr/include/h.h\" 1 3\nstatic void *hp;\n# 2 \"t.c\" 2\nvoid f(void) { goto *hp; }\n")).map
@@ -2330,3 +2370,77 @@ theorem visibility_attrs : True := by
         some ["slice.attribute"]] do
       throwError m!"got {repr r}"
   trivial
+
+/-! Calls of variadic functions (issue #687): a call is typed at its own
+signature, `callType` (the fixed parameters, then the promoted trailing
+arguments' types), with at most `maxCallArgs` arguments in all, each
+trailing one of the slice's integer or pointer types; a variadic
+definition is refused with its own message (#335). -/
+
+/-- `int g(int, ...)`, the callee of the tests below. -/
+private def vaTy : FunType := .mk intQ [intQ] true true
+private def vaFn : Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c")) false false) intQ .rvalue (at_ "t.c")
+private def lQ : QualType := .mk (.int .long) {} none
+private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
+
+/-- Six arguments in all are accepted, seven are `slice.call`; a
+trailing `double` is `slice.type`, with floats on too, and so is a
+trailing structure (its type only is read); the same seven
+through a non-variadic type are not `checkVaArgs`' to refuse. -/
+theorem variadic_call_checked :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+    ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
+  decide +kernel
+
+/-- Six fixed parameters and six arguments (none trailing) are accepted;
+a seventh, trailing, is `slice.call`. -/
+theorem variadic_six_fixed :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+  decide +kernel
+
+/-- With floats on, a floating *named* argument of a variadic call is not
+`checkVaArgs`' to refuse (its type is `checkFunType`'s, at the flag); a
+trailing one is. -/
+theorem variadic_named_double :
+    (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, i0] true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [dblQ] true true) #[d0, d0] true).rejections) =
+    ([], ["slice.type"]) := by
+  decide +kernel
+
+/-- Seven arguments with a trailing `double` (floats on) get both
+refusals, the count's first, so neither hides the other. -/
+theorem variadic_call_both_refusals :
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+      ["slice.call", "slice.type"] := by
+  decide +kernel
+
+/-- `callType` appends the trailing arguments' types and is not
+variadic; a non-variadic type is its own (`Typed.callArity`'s tests are
+`IR/Lc/LowerTests`' `typed_callArity`). -/
+theorem variadic_callType :
+    (callType vaTy #[i0, l0, i0] == .mk intQ [intQ, lQ, intQ] false true,
+      callType (.mk intQ [intQ] false true) #[i0, l0] == .mk intQ [intQ] false true) = (true, true) := by
+  decide +kernel
+
+/-- `int f(int n, ...) { return 0; }` is refused as a variadic
+definition (`slice.function`, with its own message; also `slice.abi`,
+since `C.DefCovered` excludes it), and a declaration `int g(int, ...);`
+called as `g(0, 0L)` is not refused. -/
+theorem variadic_definition_refused :
+    (idsOf (check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])),
+      idsOf (check (unit #[{ mkFn "g" "t.c" .external [intQ] #[] ret0 with
+          type := vaTy, body := none, definition := .none },
+        mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call vaFn #[i0, l0] vaTy false) intQ .rvalue (at_ "t.c")))])])),
+      ((check (unit #[{ mkFn "f" "t.c" .external [intQ] #[] ret0 with type := vaTy }])).toList.map (·.message)).contains
+        "the function 'f' has a variadic definition; variadic definitions are a later slice") =
+    (["slice.function", "slice.abi"], [], true) := by
+  decide +kernel

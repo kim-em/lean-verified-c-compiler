@@ -10,8 +10,7 @@
  * definition with a va_list parameter, outside the domain of the ABI
  * relation (decision 50). It defines no variadic function and reads no
  * va_list (no va_start or va_arg), so it does not also need the
- * varargs-defs unblocker, and it calls no variadic function, so not
- * varargs-calls either.
+ * varargs-defs unblocker.
  *
  * The filter takes no options here: main passes 0 for the parameter, and
  * the filter only discards that pointer value, accessing no va_list
