@@ -56,12 +56,17 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   `FrameLayout.WF`), every call agreeing with its signature, every
   returned value of the function's result type. Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
-  totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes,
-  and `ShapeExtra` from the lowering (`Main.total_of_passes`); SSA
+  totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes
+  and alignments (each parameter's and local's alignment positive and dividing 16, from
+  `Typed`: `Proof.Lower.var_facts`, `CStep.localAlign_ok`; a slot of the
+  right size with alignment 32 fails, PipelineTests.lean), and
+  `ShapeExtra` from the lowering (`Main.total_of_passes`); SSA
   construction keeps both (`Proof.Ssa.ssa_shapeExtra`,
   `Proof.Ssa.ssa_progExtra`);
-* emission's internal error branch (for x86-64, the asm library's
-  checker, proved to pass). Milestones 7 and 8 insert `Cfg.Unit → Cfg.Unit`
+* emission's internal error branches (for x86-64: the unit checks,
+  `unitChecks`, the asm library's checker, `Program.check`, and the
+  defensive duplicate-definition guard, `nodupB`; all proved to pass,
+  docs/COMPLETENESS.md, rows 4, 5 and 5a). Milestones 7 and 8 insert `Cfg.Unit → Cfg.Unit`
 passes between `linearise` and `B.select` (SSA construction, here, and
 optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
@@ -143,10 +148,6 @@ def compileUnit (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError
 /-- The middle end at options `o`: linearisation, SSA construction, and
 the passes of `o`'s level (`Opt.run`, docs/design/OPT.md, section 2). -/
 def middleAt (o : Opts) (lc : IR.Lc.Unit) : IR.Cfg.Unit := (Opt.run o (middle lc)).1
-
-/-- With today's empty schedule (`Opt.schedule`), the middle end at
-every level is `middle`. -/
-theorem middleAt_eq (o : Opts) (lc : IR.Lc.Unit) : middleAt o lc = middle lc := rfl
 
 /-- `compileUnit` with the middle end's outcome counts dropped
 (`X64.Obj.strip`): emission's output (`compileBare_ok`), the objects the
