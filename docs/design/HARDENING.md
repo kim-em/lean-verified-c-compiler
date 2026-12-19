@@ -397,7 +397,10 @@ metadata that assumption does not cover.
     cannot wrap, at equality too.) The whole-execution form: on a covered
     execution, whose related states keep `%rsp` in the modelled stack,
     compiled code never moves `%rsp` below the guard without faulting in
-    it. Proved: `StackProbed` code satisfies `StackFrontier` (with a
+    it. S1b2 (#854) proves the state-local form (`StackFrontierStatement`,
+    with CodeAt and the unmapped guard as premises). The whole-execution
+    form, with those derived from LinkedFrom/LinkLoaded, is deferred to
+    S2b's reachability work. Proved: `StackProbed` code satisfies `StackFrontier` (with a
     proof that the register classifier `StackProbed` uses agrees with
     Kraken's semantics), hence so does every code section `compileObj`
     produces, and every one `emit` produces under the placement premise. It makes no claim
@@ -494,7 +497,10 @@ metadata that assumption does not cover.
   inside the intact frame (as GCC does), so the canary slot, the return
   address and the CFI rows are untouched; the call either enters the
   library or, when the stack is exhausted, faults in the guard (the
-  finite stack's ordinary outcome). Outcome: the call's only
+  finite stack's ordinary outcome; `.fault`, not `.failHw`, needs the
+  guard outside the image's read-only ranges, `Loaded.readOnly`, which
+  a loaded image supplies and the arrival statement takes as a
+  premise). Outcome: the call's only
   permitted responses are those Q1 fixes, and the process ends that way
   under the environment's progress premise (the environment answers the
   call; an environment that idles forever after it, `Open.Step.envIdle`,
@@ -805,9 +811,10 @@ design note before its first PR*.
   bound to adjacency of the placed instructions (`ObjSection.Models`,
   with the placement and runnable hypotheses, `PlacedAt` and
   `ORunnable`, and `ExeGood`, as in `grow_fault`, to identify the
-  instruction fetched after the step; for the linked corollary,
-  `ExeGood` is derived from the link's image as the existing simulation
-  derives it for `grow_fault`'s uses);
+  instruction fetched after the step; these, the code-at premise and
+  the unmapped guard are premises of the state-local form, and their
+  derivation from `LinkedFrom`/`LinkLoaded` belongs to the
+  whole-execution form, which S2b's reachability work proves, section 3);
   the proof for `compileObj`. Tests: a state at the top of the address
   space outside the domain; a successful in-domain step from
   `%rsp = top = 2 ^ 47` by a nonnegative `add` (the bound's equality); a `call` from `%rsp = stackLo` faulting on
@@ -893,6 +900,9 @@ and mixed units (section 2).
   mode-conditioned premise of section 3 in `Open.LinkLoaded`'s family,
   the reserved span in the common memory-operation and allocation
   premises and in the machine data `extRet` and `callIn` supply; the
+  mode set explicitly to `.off` at every existing construction of
+  `Compile.Opts` (the frozen-image certificate's reconstruction
+  included, section 6) until P3 records it; the
   synthesized `__stack_chk_fail` (its definition in the image, its arity
   and contract, the run-time resource premise, the boundary of the
   call, and what is refused when it is supplied by something other than
@@ -963,7 +973,10 @@ and mixed units (section 2).
   (checked in the model here; the end-to-end fixture with the
   protector, stack-clash protection and SHSTK together belongs to the
   last of P3, S1b2 and C2b to merge). At an exact fit the call's push
-  faults in the guard, which is the finite stack's ordinary outcome.
+  faults in the guard, which is the finite stack's ordinary outcome
+  (the fixture's state keeps the guard out of `Image.readOnly`, the
+  `Loaded.readOnly` premise, as a hand-built state otherwise gets
+  `.failHw`).
 - **P2b3. The failure-edge theorem.** Needs P2b2. Section 3's three
   statements: arrival and the outcome under the progress premise, from a
   well-formed activation at the mismatch edge; and the edge-specific
@@ -974,7 +987,10 @@ and mixed units (section 2).
   its UB class as Q2 rules). Tests in
   the model: the exact-fit boundary (the guard fault at the call).
 - **P3. TRUSTED: the driver setting and the tests.** Needs P2b3. Flag
-  parsing into the mode, the records and replay (section 6).
+  parsing into the mode, the records and replay (section 6), the
+  frozen-image certificate's reconstruction of `Compile.Opts` included
+  (replacing P1's explicit `.off` with the recorded mode, with its
+  frozen-image fixture).
   `-fstack-protector-strong` protects every function with an array (or
   an object containing one at any depth of members) or an address-taken
   object, or a call of a function named `alloca` (an ordinary external
@@ -1150,7 +1166,7 @@ sketched:
 | F2a | the wrapper inventory against glibc 2.34, per configuration Q9 allows (including `-fno-inline`, which defines `__NO_INLINE__`) and per call form, with the calls C17 defines whose outcome each checked route changes (Q12's list): those it aborts, and those it gives another return or writes, such as the `fgets`/`fgetws` routes at `n == 1` | not trusted (a document) | nothing |
 | F2b | exact checking contracts replacing `Contract.chk` for the admitted functions, with the `%n` domain restriction as Q12 rules (section 3: a format glibc accepts never given an abort-permitting contract by the writable-format check, the other checks, such as `__snprintf_chk`'s bound against the object size, which aborts `snprintf(buf, 8, "%n", &n)` into `char buf[4]` before the format is read, deciding the outcome in their actual order, subject to Q12; a writable `%n` format glibc aborts on refused, or under Q12(a) admitted with that exact abort in its contract) and the provider premise | TRUSTED | F2a (Q12) |
 | F2c | the wrappers through the intake; its first slice is the source-side change for inline-only bodies whose external definition is foreign (section 3), and a gate refusing any `__*_chk` call without an installed exact contract | TRUSTED; may change `Correctness.lean`'s text (Kim) | F1, F2b |
-| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it, C17 6.10.3.5): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning; with `__GNUC__` at 12, `sys/cdefs.h` defines `__va_arg_pack`, so `bits/stdio2.h` selects its inline `printf` body, not the macro form of the frontend's usual GCC 4.2.1 advertisement, and the fixture asserts the level gate's refusal independently of the wrapper form a call takes); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
+| F3 | activation (Q9's predefined macros, recorded and replayed, with the accepted flags that change them, such as `-fno-inline` giving `__NO_INLINE__`, in the preprocessing identity) and the end-to-end matrix tests, for `_FORTIFY_SOURCE=1` and `=2` only. One rule for level 3 from F3 until Q13 is ruled and F4 lands, checked on the macro state where `<features.h>` is processed (not the command line's: a source may `#undef` and redefine `_FORTIFY_SOURCE` or `__OPTIMIZE__` before including it: both names are reserved, so under ISO C this is undefined, C17 7.1.3p1–3, and the fixture exercises the GNU/glibc extension that gives it meaning): the effective level glibc selects (`__USE_FORTIFY_LEVEL` as `<features.h>` computes it) must be in F3's domain, 0 to 2, so a level 3 selected directly is refused (as with `-U__GNUC__ -D__GNUC__=12 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`, where the pinned headers select level 3 with no warning; with `__GNUC__` at 12, `sys/cdefs.h` defines `__va_arg_pack`, so `bits/stdio2.h` selects its inline `printf` body, not the macro form of the frontend's usual GCC 4.2.1 advertisement, and the fixture asserts the level gate's refusal independently of the wrapper form a call takes); and, separately, glibc's downgrade of a request above 2 to level 2 is refused, however the gate was opened (F3's macros, or an explicit `-D__OPTIMIZE__=1`, as at `-O0 -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=3`): glibc signals exactly that downgrade with its own `#warning _FORTIFY_SOURCE > 2 is treated like 2 on this platform` (which `-w` suppresses), so F3 makes that diagnostic from a system header an error whatever `-w` says. Source-note replay re-runs the preprocessing and so re-derives both verdicts; the AST-based paths (`--check-ast-record`, frozen compiles) start after preprocessing, so the record carries the effective level and the downgrade verdict as part of the preprocessing identity, and an AST-based check without them refuses a `_FORTIFY_SOURCE` setting | TRUSTED | F2c (Q9) |
 | F4 | level 3, or level 3 documented as giving level 2 where glibc selects level 2 (F4's own diagnostic, distinct from glibc's `#warning`, and docs/DRIVER.md stating the gate as glibc's `__OPTIMIZE__ > 0` test with its separate GCC/Clang version check); under (b), a macro state in which glibc selects level 3 directly (F3's `-D__GNUC__=12` example) stays refused by F3's effective-level rule | TRUSTED either way: (a) changes the advertised version and the contracts; (b) lifts F3's refusal of the downgrade only, so that the invocation succeeds with F4's diagnostic, which changes acceptance on the replayed path (docs/TRUST.md) | F3 (Q13) |
 
 ### D: debug information
@@ -1411,12 +1427,12 @@ sketched:
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
 | S2a | milestone 9's VLA and `alloca` semantics, IR and lowering (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED admission PR needs S2a and S1b2, makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements, records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged) |
-| S2b | S2a, S1b2, milestone 9's admission PR |
+| S2b | S2a, S1b2, milestone 9's admission PR (which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
 | P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); P3 installs the protector's refusal of dynamic allocations whichever of it and milestone 9's admission PR lands first |
-| P4 | P3, milestone 9's VLA and `alloca` slice |
+| P4 | P3, milestone 9's VLA and `alloca` slice (its admission PR after the frontend's `__builtin_alloca` registration and repin, section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
 | C2a | C1c, the companion's SHSTK shapes (filed and repinned first) |
@@ -1516,11 +1532,13 @@ how its formats encode it:
 The frozen-image certificate path (`--check-image --ast-record=…
 --certificate=…`) is a third consumer: `sidecarOf` builds an
 `ImageCert.Replay` and `ImageCert.check` reconstructs `Compile.Opts`
-for the `LinkedFrom` handoff on its own, so each PR that adds a
-code-generation field to `Compile.Opts` (P1's mode first) carries the
-replayed value into that reconstruction too, never a default, with a
-frozen-image fixture whose mode is observable in the resulting
-identity.
+for the `LinkedFrom` handoff on its own. The PR that adds a
+code-generation field to `Compile.Opts` sets it explicitly at every
+existing entry point, that reconstruction included (P1: the mode
+`.off`, the only value before a record carries one); the PR that adds
+the field to the records (P3 for the mode) carries the replayed value
+into the reconstruction, never a default, with a frozen-image fixture
+whose mode is observable in the resulting identity.
 
 A record made before a field existed has an older format version and is
 refused by the dispatcher once the writers produce the new one (R2b's
@@ -1656,6 +1674,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   one presumed name are not told apart. Needed by R2b.
 - **lean-c-frontend, statement positions:** positions for statements
   without an expression. Needed by D1b4.
+- **lean-c-frontend, `__builtin_alloca`:** the builtin's registration
+  (glibc's `alloca` macro expands to it, and the pinned frontend
+  refuses it in elaboration, section 2), and its repin. Milestone 9's
+  request; a predecessor of its admission PR, and so of S2b and P4.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
@@ -1817,9 +1839,10 @@ scheduled; the repin is that PR's predecessor (section 5,
   `SIZE_MAX / sizeof(wchar_t)` into an unknown-size object, `mbsrtowcs`,
   `mbstowcs` (C17) and `mbsnrtowcs` (POSIX, XSH `mbsnrtowcs`, under its POSIX contract)
   with a request above the bound their checked arm derives the same
-  way, `poll` and `ppoll` with a count above the checker's bound (POSIX
-  specifies `EINVAL` above `{OPEN_MAX}`; the observed Linux syscalls use
-  the low 32 bits of the count), the checked `fgets` and `fgetws`
+  way, `poll` with a count above the checker's bound (POSIX.1-2017 specifies
+  `EINVAL` above `{OPEN_MAX}`) and `ppoll` likewise (not in POSIX.1-2017:
+  its contract is Linux's, `EINVAL` above `RLIMIT_NOFILE`, docs/SOURCES.md);
+  the observed Linux syscalls use the low 32 bits of the count, the checked `fgets` and `fgetws`
   routes, whose changed return and writes at `n == 1` replace a defined
   result rather than abort, and `%n`
   through a format glibc judges writable, at level 2); F2a lists them all, per wrapper, and the question is put with
