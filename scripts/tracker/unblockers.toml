@@ -242,7 +242,7 @@ title = "Size, alignment, parameter and argument-count bounds of the intake"
 order = 31
 plan = "the-compiler"
 milestone = ""
-prs = [776]
+prs = [776, 843]
 issues = [361]
 
 # --- Code models and later language slices ----------------------------------
@@ -578,18 +578,12 @@ code = "slice.pun"
 unblocker = "provenance"
 
 # A conversion the intake refuses for a reason it names (provenance, a
-# larger pointee, a stricter alignment), whatever its operand types: these
+# stricter alignment), whatever its operand types: these
 # come first, as a separate diagnostic from the conversion's own.
 [[rule]]
 code = "slice.conv"
 match = "until subobject provenance"
 unblocker = "provenance"
-alone = true
-
-[[rule]]
-code = "slice.conv"
-match = "to a pointee the intake's size check takes as larger"
-unblocker = "bounds"
 alone = true
 
 [[rule]]
