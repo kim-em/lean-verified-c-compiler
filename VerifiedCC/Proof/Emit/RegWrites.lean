@@ -34,10 +34,12 @@ against Kraken's semantics, and states how the `StackProbed` forms move
   `ret` continues with it 8 higher. All of these are equalities of
   64-bit values, modulo `2^64`; `GrowStep` and `RspSafe` impose their
   further conditions on the forms, not these theorems.
-* `call_push`: a direct or register `call` stores its return address as
-  eight bytes at the old `%rsp` less 8, then jumps to its target.
-* `probe_access`: the probe makes one logical data access, the load of
-  its operand at `%rsp`, and continues with the registers unchanged.
+* `call_push`: a direct or register `call` requests the fetch, then the
+  write of its return address as eight bytes at the old `%rsp` less 8;
+  only if both are granted does it store and jump to its target.
+* `probe_access`: after the fetch check, the probe requests one logical
+  data access, the load of its operand at `%rsp`; only if it is granted
+  does it continue, with the general-purpose registers unchanged.
   The load's bytes are one span unless they wrap past `2^64 - 1`.
 
 Not TRUSTED: the theorems are about Kraken's semantics as pinned, and the
@@ -1212,10 +1214,11 @@ theorem call_rsp_moves (t : RelRegOrMem) (ht : ∀ a, t ≠ .mem a) (s : Machine
     refine good_store (r := .rsp) (v := s.regs.get64 .rsp - 8) ?_ (fun d hd => hj _ _ hd)
     simp only [Inv, get64_set64_same]; rfl
 
-/-- **A call's push.** A direct or register `call` first passes the fetch
-check, then stores its return address (the end of the instruction,
+/-- **A call's push.** A direct or register `call` first requests the
+fetch, then, if that is granted, requests the write of and stores its
+return address (the end of the instruction,
 `p.upper`) as eight bytes at the old `%rsp` less 8, with `%rsp` already
-set there, and jumps to its target: for `call` of a label, the end of the
+set there, and, if the write is granted, jumps to its target: for `call` of a label, the end of the
 instruction plus the displacement; for `call` of a register, the register's
 value before the decrement. -/
 theorem call_push (t : RelRegOrMem) (ht : ∀ a, t ≠ .mem a) (s : MachineData) (p : Std.Rco Int64)
@@ -1259,10 +1262,10 @@ theorem eaddr_rspTop (s : MachineData) (p : Std.Rco Int64) : eaddr s rspTop p = 
   simp [Int64.toInt]
 
 /-- **The probe's one data access is its load at `%rsp`.** A `Probe`
-(`cmp [rsp], imm`, of any operand width) first passes the fetch check,
-then loads its operand's bytes at `%rsp` (`MachineData.load`, one logical
+(`cmp [rsp], imm`, of any operand width) first requests the fetch, then,
+if that is granted, requests the load of its operand's bytes at `%rsp` (`MachineData.load`, one logical
 load: a single span of reads unless the bytes wrap past `2^64 - 1`), and
-continues to `next` with the registers and the
+only if the read is granted continues to `next` with the registers and the
 memory the load left, only the status flags changed. -/
 theorem probe_access {w : Width} (imm : ConstExpr) (s : MachineData) (p : Std.Rco Int64)
     (next : MachineData → Effects) (jmp : Int64 → MachineData → Effects) :

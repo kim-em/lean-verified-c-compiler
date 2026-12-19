@@ -18,7 +18,7 @@ Hand-built instruction witnesses for `VerifiedCC/Proof/Emit/RegWrites.lean`:
   different from `%rsp`) do not keep `%rsp`, and the classifier lists it
   for them and for `pop`;
 * `mov_load_keeps`, `probe_keeps`, `xchg_keeps_rsp`: `mov rax, [rsp]`
-  keeps `%rsp`, the probe `cmp qword [rsp], 0` keeps every register, and
+  keeps `%rsp`, the probe `cmp qword [rsp], 0` keeps every general-purpose register, and
   `xchg [rsp], rbx` keeps `%rsp` (it writes `%rbx` and memory);
 * `call_push_r10`: `call r10` stores the end of the instruction at the
   old `%rsp` less 8 and jumps to `%r10`'s old value;
@@ -26,7 +26,9 @@ Hand-built instruction witnesses for `VerifiedCC/Proof/Emit/RegWrites.lean`:
   the load at `%rsp`, at a byte and a quadword width.
 
 The `Good` witnesses constrain every successor, so they hold vacuously of
-a tree with none. `RegWritesTests.Run` runs the same instructions from a
+a tree with none. `RegWritesTests.Run` runs most of the same instructions (all but the
+register-to-register `mov rsp, rax`, whose `¬ Good` is already
+non-vacuous), and the byte probe with exactly one mapped byte at `%rsp`, from a
 concrete state with mapped stack (`Effects.run`, which grants every
 access check) and checks that each reaches a successor with the stated
 registers, memory and program counter, and adds the register-write paths
@@ -216,23 +218,33 @@ private def runs (i : Instr) (g : MachineState → Bool) (s : MachineData := s0)
     Mem.loadInt st.data.dmem 0x10000 8 == some 0x1111
 -- `mov esp, eax` clears the upper half of `%rsp`.
 #guard runs (.regular .W64 .W32 (.mov (.reg (.low .rsp .W32)) (.regOrMem (.reg (.low .rax .W32)))) false)
-  (s := { s0 with regs := (s0.regs.set64 .rsp 0xFFFF000000010000).set64 .rax 0x123 })
+  (s := { s0 with regs := (s0.regs.set64 .rsp 0xFFFF000000010000).set64 .rax 0xCCCC000000000123 })
   (fun st => st.data.regs.get64 .rsp == 0x123)
 -- `mov bh, 0x22` keeps the rest of `%rbx`.
 #guard runs (.regular .W64 .W8 (.mov (.reg .bh) (.imm (.int64 0x22))) false)
-  fun st => st.data.regs.get64 .rbx == 0x2211
--- `movq rax, xmm0` writes `%rax`.
+  (s := { s0 with regs := s0.regs.set64 .rbx 0xDEADBEEF12341111 })
+  (fun st => st.data.regs.get64 .rbx == 0xDEADBEEF12342211)
+-- `movq rax, xmm0` writes the low half of `%xmm0` to `%rax`.
 #guard runs (.avx .W64 .W128 (.movOut .W64 (.reg (.low .rax .W64)) (.xmm .mm0)))
-  (s := { s0 with regs := s0.regs.set64 .rax 0x99 }) (fun st => st.data.regs.get64 .rax == 0)
+  (s := { s0 with regs := s0.regs.set64 .rax 0x99,
+                  zmms := s0.zmms.set (.xmm .mm0) 0x1122334455667788_99AABBCCDDEEFF00 })
+  (fun st => st.data.regs.get64 .rax == 0x99AABBCCDDEEFF00)
 -- A 32-bit `rep movsb` with `%ecx = 0`: one choice keeps the registers, the
 -- other clears the upper halves of `%rsi`, `%rdi` and `%rcx`.
-#guard runs (.regular .W32 .W8 (.movs true) false)
-  (s := { s0 with regs := (s0.regs.set64 .rsi 0xAAAA00000000FFF0).set64 .rcx 0xBBBB000000000000 })
-  (h := 0) (fun st => st.data.regs.get64 .rsi == 0xAAAA00000000FFF0 &&
-    st.data.regs.get64 .rcx == 0xBBBB000000000000)
-#guard runs (.regular .W32 .W8 (.movs true) false)
-  (s := { s0 with regs := (s0.regs.set64 .rsi 0xAAAA00000000FFF0).set64 .rcx 0xBBBB000000000000 })
-  (h := 1) (fun st => st.data.regs.get64 .rsi == 0xFFF0 && st.data.regs.get64 .rcx == 0)
+private def repRegs : Reg64s :=
+  ((s0.regs.set64 .rsi 0xAAAA00000000FFF0).set64 .rdi 0xDDDD000000001000).set64 .rcx 0xBBBB000000000000
+
+#guard runs (.regular .W32 .W8 (.movs true) false) (s := { s0 with regs := repRegs })
+  (h := 0) (fun st => st.data.regs == repRegs)
+#guard runs (.regular .W32 .W8 (.movs true) false) (s := { s0 with regs := repRegs })
+  (h := 1) (fun st => st.data.regs.get64 .rsi == 0xFFF0 && st.data.regs.get64 .rdi == 0x1000 &&
+    st.data.regs.get64 .rcx == 0 && st.data.regs.get64 .rsp == 0x10000)
+-- The byte probe with exactly one mapped byte at `%rsp` succeeds (a wider
+-- read would reach unmapped memory).
+#guard runs (.regular .W64 .W8 (.cmp (.mem rspTop) (.imm (.int64 0))) false)
+  (s := { s0 with dmem := (List.replicate 1 0).At 0x10000 }) (fun st => st.data.regs == s0.regs)
+#guard !runs (.regular .W64 .W16 (.cmp (.mem rspTop) (.imm (.int64 0))) false)
+  (s := { s0 with dmem := (List.replicate 1 0).At 0x10000 }) (fun _ => true)
 
 /-- A label and a taken `jmp` at the start address; the `add rsp, 8` after
 the jump does not run. -/
