@@ -53,15 +53,16 @@ AAELF64 texts were not consulted for this plan, so it records no
 revision of either: S3 records the Arm ARM revision and the pseudocode
 section behind each architectural claim it relies on (FEAT_AFP, FPCR,
 single-copy atomicity), and S4 the AAELF64 edition, separately from what
-the asm pin and binutils show.
+the asm pin and binutils show. AAPCS64 and SYSVABI64 2026Q3, which this
+plan already uses, are recorded in docs/SOURCES.md by this PR.
 
 PLAN.md's provenance rules apply unchanged: no other verified compiler,
 formal C semantics, or paper about either is consulted. The pinned
 `Kraken.AArch64` model is this project's target semantics: it is to
 AArch64 what `Kraken.X64` is to x86-64, not a source to copy a design
 from. No other formalisation of the Arm architecture is read. Each S PR
-records the versions of the documents it uses in docs/SOURCES.md (Kraken
-cites AAPCS64 2026Q3, for example).
+records in docs/SOURCES.md the further editions and sections it uses
+(Kraken cites AAPCS64 2026Q3, for example).
 
 ## 0. Summary
 
@@ -308,9 +309,13 @@ construct must be refused on AArch64:
   - the foreign access to the 32-byte record and its save areas
     (section 4).
 
-  They must keep C17's argument promotions (6.5.2.2p7), `va_arg`'s
-  compatible-type exceptions (7.16.1.1p2) and the lifetime rules of
-  7.16.1. This is phase F's (F3), not S1's. Until
+  They must keep C17's argument promotions (6.5.2.2p7) and `va_arg`'s
+  compatible-type exceptions (7.16.1.1p2), the save areas' lifetime
+  and the checks on a later `va_arg`, and the repository's lifecycle
+  policy, which defines several cases 7.16.1 leaves undefined (a
+  return without `va_end`, `va_end` in another function, a repeated
+  `va_start` or `va_copy`; docs/C-SEMANTICS.md, *Model choices*;
+  section 4's F3). This is phase F's (F3), not S1's. Until
   then the AArch64 intake refuses variadic definitions, as the x86-64
   intake does today (`checkFunction`).
 - **Complex division** (`C/Complex.lean`, `CplxOpOk`). A quotient
@@ -356,8 +361,8 @@ construct must be refused on AArch64:
   a direct dispatch control, plus, if it admits `DN = 1`, a signed NaN
   with a nonzero payload. A same-format conversion keeps a signalling
   NaN's bits (`C.FltConv` and the floating-point profile,
-  docs/PROFILE.md; C17 6.5.4p5 governs the cast and its removal of
-  extra range and precision), with a bit-identity control.
+  docs/PROFILE.md; C17 6.5.4p5 for the cast, and 6.5.4p6 for the
+  conversion of an operand with extra range and precision), with a bit-identity control.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
@@ -458,7 +463,10 @@ Compile and link options are also crossed in both directions:
 and the phase-B fixtures assert the link-profile verdict separately
 from the unit's compile verdict; `-fPIE -no-pie` gives a `.pie` unit
 with a non-PIE link, and the fixture asserts the compile-option
-refusal before any linked image is delivered.
+refusal before any linked image is delivered. PIC and shared links are
+crossed independently of PIE: `-fPIC -no-pie` (a `.pic` unit) and a
+non-PIC unit with a `-shared` request, each asserting the applicable
+compile-option and link-profile verdicts separately.
 The source-profile row has a source-level neighbour instead.
 
 | Option | First AArch64 phase | Reason |
@@ -557,7 +565,10 @@ gets it wrong, not because the plan prescribes an answer.
   - two load segments that are each congruent modulo 64 KiB but share
     one 64 KiB page with different permissions;
   - `ADRP`'s architectural 4 KiB pages, which are independent of `P`;
-  - ELF `p_align`, which is validated separately.
+  - ELF `p_align`, which is validated separately from congruence
+    modulo `P`: `p_align = 2P` with `p_vaddr − p_offset = P` (congruent
+    modulo `P`, not modulo `p_align`) against an otherwise identical
+    segment whose difference is `2P`.
 - **The stack and its guard.** `sp` alignment: Kraken's `unaligned_sp`
   effect is a fault. The exhaustion premise must be stated for a fixed
   guard, as x86-64's is (docs/TRUST.md). Cases:
@@ -621,10 +632,10 @@ gets it wrong, not because the plan prescribes an answer.
     at callback entry, against a neighbour that restores it before the
     call;
   - the rounding mode, traps, `FZ` and `DN`;
-  - a callback entered with a nonzero `FIZ` (or `AH`, `NEP`), whose
-    verdict is the selected premise's refusal or the modelled
-    behaviour, not the default input behaviour that `Env.ofFPCR`'s
-    dropping of those bits would give;
+  - three model-level callback entries, one each with only `FIZ`,
+    only `AH` and only `NEP` set, each asserting the selected
+    premise's refusal or the modelled behaviour, not the default input
+    behaviour that `Env.ofFPCR`'s dropping of those bits would give;
   - where FEAT_AFP is implemented, `AH`, `FIZ` and `NEP`: with `NEP`
     set, the scalar arithmetic and conversion instructions that NEP
     affects merge the upper lanes of the result instead of clearing
@@ -750,7 +761,11 @@ gets it wrong, not because the plan prescribes an answer.
   access that relies on a copy relocation, which needs the asm library's
   opt-in (`assumeCopyRelocs`) and a checked `COPY` binding. S4 chooses
   the binding paths the link model admits, and B4 emits one of them. If
-  both are admitted, each has its own fixture.
+  both are admitted, each has its own fixture. If `COPY` is admitted,
+  its extent is tested separately from the symbol binding: a four-byte
+  `counter` copied into a destination with two bytes available, with
+  the binding otherwise valid, against a correctly sized neighbour,
+  both carried through B5a's reader-to-verdict path.
 - **Veneers.** A veneer is code no unit of ours contains. Phase B keeps a
   no-veneer profile: each of our branches must reach its permitted
   first hop directly (its target, or the PLT entry of an imported
@@ -793,8 +808,12 @@ gets it wrong, not because the plan prescribes an answer.
   be an unexpected fault, not the source trap, and a second control with
   the selected trap word at a PC not marked as a source trap, which must
   also be an unexpected fault or an image rejection.
-- **Variadic calls.** On Linux there is no `%al`, and a variadic call
-  passes its named and unnamed arguments by the same rules.
+- **Variadic calls.** On Linux there is no `%al`, and for the
+  hard-float scalars and ordinary composites this plan covers (after
+  C17's default argument promotions) a variadic call passes its named
+  and unnamed arguments by the same rules. AAPCS64's stage C.7
+  scalable-register path applies only to named Pure Scalable Types,
+  which no phase admits.
 - **Data accesses.** Kraken models `ldp`/`stp` as two accesses in a
   fixed order, lower address first (a model limitation, #803). Volatile accesses must be emitted one by one, at their
   own width, under the implementation's volatile policy (C17 5.1.2.3p6,
@@ -913,7 +932,10 @@ integer function.
   initial bytes, its lifetime and the ownership of callee writes stated,
   in both directions. The tests compare member values and callee-write
   isolation, not padding (C17 6.2.6.1p6, p8), and use explicitly
-  initialised bytes where an operation owes a byte-for-byte copy.
+  initialised bytes where an operation owes a byte-for-byte copy. A
+  call `f(s, s)` with a non-HFA larger than 16 bytes, where `f` changes
+  its first parameter and reads the same member of its second, checks
+  that the two copies are separate (the second keeps its value).
 - **Indirect results.** `x8` is an additional argument, not one of
   `x0`–`x7`. Cases:
   - the callee changes `x8` before returning;
@@ -937,12 +959,21 @@ integer function.
   caller's own record, which the caller may use afterwards (7.16p3's
   footnote). A by-value helper that leaves the list untouched
   (`peek(ap); va_arg(ap, int)`) is a positive case against one that
-  consumes an argument. A list made by `va_copy` is a third case.
+  consumes an argument. A list made by `va_copy` is a third case. The
+  consuming case asserts the source verdict for the caller's
+  indeterminate list (C17 7.16p3): on AArch64 the helper advances its
+  own copy and the caller's bytes stay unchanged, so a native fetch
+  from the caller's record could appear to work; `peek(ap)` and
+  `advance(&ap)` stay the positive controls.
   Lifecycle controls, each asserting the repository's verdict
   (docs/C-SEMANTICS.md, *Model choices*, which defines cases C17
   leaves undefined): `va_start` twice on a live list and `va_copy`
   onto a live destination (undefined in C17 7.16.1.2p2, 7.16.1.4p3;
-  defined here, the structure set again, so the cursor restarts),
+  defined here, the structure set again: a second `va_start` restarts
+  the cursor, and `va_copy(dst, src)` gives `dst` the source's current
+  cursor, so with unnamed `11, 22`, a source that has consumed `11` and
+  a destination still at the start, the next `va_arg(dst, int)` is
+  `22`),
   against `va_end` then reinitialisation and two live copies that
   advance independently. A helper that advances the caller's list
   through `&ap` while the caller ends it, a helper's `va_end(*p)` on
@@ -995,7 +1026,10 @@ integer function.
   against `int tag`); making them rejections would be a source-policy
   change, outside milestone 13. The checks are the default argument
   promotions (C17 6.5.2.2p7), and `va_arg`'s type match with its exceptions (7.16.1.1p2:
-  signed and unsigned versions of a type for representable values,
+  signed and unsigned versions of a type for values representable in
+  both types (a `UINT_MAX` read as `int` is the negative, and an
+  `unsigned int` `INT_MAX` read as `int` the positive, so a rule that
+  checks only the supplied type is caught),
   character pointers and `void *`). The machine payload has no C type
   tag, so the steps are: access and validate the list record; identify
   the next argument from the record's current offsets (which a callee
@@ -1092,8 +1126,12 @@ integer function.
   position and for the existing shared-pointer commitment case
   (docs/C-SEMANTICS.md), judged by the semantic verdict, since a zero
   count still needs valid arguments (C17 7.1.4p1, 7.24.1p2); and a copy
-  of a pointer object, whose bytes
-  must keep their pointer representation.
+  of a pointer object, whose bytes must keep their pointer
+  representation and provenance: an unexposed `int *` copied into a
+  second pointer object with `__builtin_memcpy` and dereferenced, with
+  the semantic verdict that the decoded pointer designates the original
+  live object (the repository's byte-copy rule; C17 6.2.6.1p4,
+  7.24.2.1).
 - **Allocation, destruction and placement** use R5's generic passes
   *(pending Q2)*. Placement uses the callee-saved `x19`–`x28` and spill
   slots. It never uses `x18`, and never keeps a value in `x16` or `x17`
@@ -1214,8 +1252,9 @@ integer function.
     nonzero exit, accepts the path silently. Each becomes target-aware,
     with tests of a matching architecture flag, a mismatched one and a
     forwarded query, where the query control asserts a clean standard
-    error or captures the forwarded arguments, and the CRT lookup is
-    covered when its profile is enabled. The plain-`char` switches
+    error or captures the forwarded arguments, and the CRT lookup's
+    arguments are asserted when its profile is enabled (it drops
+    standard error on success, so a path-only test cannot see `-m64`). The plain-`char` switches
     too: `classifyF` accepts `-fsigned-char` as a no-op and refuses
     `-funsigned-char`, which is x86-64's verdict; on AArch64 both
     spellings and their negations get the target's verdict, tested with
@@ -1417,8 +1456,11 @@ integer function.
       from GCC, a variadic call with an indirect result (a large
       structure result with named and unnamed arguments, in both
       mixed-compiler directions, checking the returned members and the
-      consumed arguments, so that a clobbered `x8` or a named argument
-      shifted out of `x0` is caught; PLAN.md's ABI item) once both are
+      consumed arguments, so that a wrong buffer address in `x8` at
+      entry or a named argument shifted out of `x0` is caught, while a
+      callee that saves the address, writes the result and then
+      overwrites `x8` before returning is a positive control; PLAN.md's
+      ABI item) once both are
       admitted, and, in F3, a generated call that passes an unnamed
       `float` (promoted to `double`) to a GCC variadic callee.
 
@@ -1596,10 +1638,12 @@ goldens stay unchanged, apart from moved modules.
   flat-only: they bind a parameter and access a local above `2 ^ 47`
   under a larger layout profile, assert `FlatLayout.WF` of that high
   layout (the flat call step does not require it, so the access alone
-  cannot show `WF.top` changed), and access a private environment
-  address above `2 ^ 47` outside the stack and the symbols (the bound
-  in `FlatLayout.Private`), with the same address under the x86-64
-  profile as the negative control. The C-to-flat integration control,
+  cannot show `WF.top` changed), and exercise `FlatLayout.Private`
+  above `2 ^ 47` through an unlisted environment change (a `Scribble`
+  that maps or changes a byte outside the stack, the symbols and the
+  live allocations; a listed `.read` does not use the predicate), or
+  assert the predicate directly, with the same address under the
+  x86-64 profile as the negative control. The C-to-flat integration control,
   which also establishes `MemInv.placed`, comes after S1 and R6 (in
   B1). The return slot's removal is exercised by a flat slot directly
   against the frame base in the zero-return-slot profile, bound and
@@ -1703,10 +1747,18 @@ larger domain.
   float-to-integer conversions at the truncated range's edges, with
   runtime operands (`(unsigned int)-0.5` is defined and gives 0;
   `-1.0`, for which `FCVTZU` also gives 0, is undefined and asserted at
-  the source or IR boundary, C17 6.3.1.4p1), integer-to-float
-  conversion against AArch64 under the rounding premise (a runtime
-  `16777217` to `float`, which tells round-to-nearest-even from round-up;
-  C17 6.3.1.4p2), `d8`–`d15` preservation, and the FP
+  the source or IR boundary, and at the upper edge runtime binary64
+  `4294967295.5` gives `UINT_MAX` while `4294967296.0` is undefined and
+  asserted the same way, C17 6.3.1.4p1), integer-to-float
+  conversion against AArch64 under the rounding premise (runtime
+  `16777217` and `16777219` to `float`: the first tells
+  round-to-nearest-even from round-up, the second, for which
+  nearest-even gives `16777220` and round-down and round-toward-zero
+  give `16777218`, tells it from those; C17 6.3.1.4p2), a scalar
+  contraction control (runtime binary64 `1 + 2^-27`, `1 - 2^-27` and
+  `-1`, for which separate multiply and add give zero and a fused one
+  gives `-2^-54`, asserting zero under the profile's choice, C17
+  6.5p8), `d8`–`d15` preservation, and the FP
   part of `AbiMatch` for scalars.
 - **F2. Aggregates and complex values**, as the target-neutral intake
   and IR admit composite parameters and results: HFAs, composites
