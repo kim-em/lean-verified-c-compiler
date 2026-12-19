@@ -706,8 +706,8 @@ fi
 # (d) after calls host_announce, which passes its local buffer to put
 # and returns; after then calls deep, whose recursion runs over that
 # buffer's addresses: host_note sees each frame's array, with its depth
-# and values, and the host checks that one overlaps the old buffer and
-# one lies below it. The fixtures show machine behaviour only: their
+# and values, and the host checks that the live arrays are disjoint,
+# that one overlaps the old buffer and that one lies below it. The fixtures show machine behaviour only: their
 # coverage by the theorem is #645's PR C.
 cat > "$shd/stk.c" <<'EOF'
 int host_cb(int *q, int x);
@@ -756,53 +756,71 @@ cat > "$shd/stkhost.c" <<'EOF'
 #include <stdio.h>
 int fill(int *, int); void put(int *, int, int); int scale(int *, int);
 int inner(int *, int, int); int outer(int); int after(int);
+/* pr: N ints of P, after a label. The buffers the host passes are the
+   interior of arrays with a sentinel -7 at each end, printed too. */
+static void pr(const char *l, const int *p, int n) {
+  printf("%s", l);
+  for (int i = 0; i < n; i++) printf(" %d", p[i]);
+  printf("\n");
+}
 static int seen[2];
 int host_cb(int *q, int x) {
-  int hb[3] = { 4, 5, 6 };
+  int hb[5] = { -7, 400, 5, 6, -7 };
+  if (!q) { printf("null\n"); return 0; }
   seen[0] = q[0]; seen[1] = q[1];
-  q[0] = q[0] + 3;
-  int s = inner(hb, 3, q[0]);
-  printf("inner %d %d %d %d\n", s, hb[0], hb[1], hb[2]);
-  return s + x;
+  if (q[0] != 5) return 0;
+  q[0] = q[0] + 70000;
+  int s = inner(hb + 1, 3, q[0]);
+  printf("inner %d", s);
+  pr("", hb, 5);
+  return s == 411 ? s + x : 0;
 }
 static uintptr_t ann_lo, ann_hi;
 static int below, over, notes, bad;
+static int *arr[8];
 int host_announce(int n) {
   int hb[8];
   for (int i = 0; i < 8; i++) hb[i] = -1;
   put(hb, 8, n);
   ann_lo = (uintptr_t)hb; ann_hi = (uintptr_t)(hb + 8);
-  printf("put");
-  for (int i = 0; i < 8; i++) printf(" %d", hb[i]);
-  printf("\n");
+  pr("put", hb, 8);
+  for (int i = 0; i < 8; i++) if (hb[i] != n + i) return 0;
   return hb[0] + hb[7];
 }
-/* deep's array at p, at depth d: the calls come at d = 7, 6, ..., 0,
-   each array holds 64 d + i, and the host records whether one lies
-   wholly below host_announce's buffer and whether one overlaps it. */
+/* deep's array at p, at depth d. The calls come at d = 7, 6, ..., 0;
+   each array holds 64 d + i and is disjoint from the arrays of the
+   activations still live above it, and at depth 0 all eight still hold
+   their values. The host records whether one array lies wholly below
+   host_announce's buffer and whether one overlaps it. */
 void host_note(int *p, int d) {
+  if (!p || notes >= 8 || d != 7 - notes) { bad = 1; return; }
   uintptr_t lo = (uintptr_t)p, hi = (uintptr_t)(p + 64);
-  if (d != 7 - notes) bad = 1;
-  notes++;
-  for (int i = 0; i < 64; i++) if (p[i] != 64 * d + i) bad = 1;
+  for (int k = 0; k < notes; k++)
+    if (lo < (uintptr_t)(arr[k] + 64) && (uintptr_t)arr[k] < hi) bad = 1;
+  arr[notes++] = p;
   if (hi <= ann_lo) below = 1;
   if (lo < ann_hi && ann_lo < hi) over = 1;
+  if (d == 0)
+    for (int k = 0; k < 8; k++)
+      for (int i = 0; i < 64; i++) if (arr[k][i] != 64 * (7 - k) + i) bad = 1;
 }
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
   int r;
   switch (argv[1][0]) {
   case 'a': {
-    int a[4] = { 1, 2, 3, 4 };
-    r = fill(a, 4);
-    printf("%d %d %d %d %d\n", r, a[0], a[1], a[2], a[3]);
+    int a[6] = { -7, 1000, 2, 70000, 4, -7 };
+    r = fill(a + 1, 4);
+    printf("%d", r);
+    pr("", a, 6);
     return 0; }
   case 'b': {
-    int b[4] = { 9, 9, 9, 9 };
-    put(b, 4, 100);
-    printf("%d %d %d %d\n", b[0], b[1], b[2], b[3]);
-    r = scale(b, 4);
-    printf("%d %d %d %d %d\n", r, b[0], b[1], b[2], b[3]);
+    int b[6] = { -7, 9, 9, 9, 9, -7 };
+    put(b + 1, 4, 70000);
+    pr("put", b, 6);
+    r = scale(b + 1, 4);
+    printf("%d", r);
+    pr("", b, 6);
     return 0; }
   case 'c':
     r = outer(5);
@@ -826,18 +844,19 @@ if shared_ok "stack-buffer fixtures" "$shd/libstk.so" -fPIC -shared "$shd/stk.c"
       if [ "$rc" = 0 ] && [ "$r" = "$2" ]; then pass "shared: stack buffers ($1): $3"
       else fail "shared: stack buffers ($1): exit $rc, got '$r', not '$2'"; fi
     }
-    # fill returns 1+2+3+4 and leaves a[i] = 2 a[i] + i.
-    stkrun a "10 2 5 8 11" "a caller's buffer passed to an export: the export reads the caller's bytes, and the caller sees its writes"
-    # put writes 100..103; scale returns their sum and triples them.
-    stkrun b $'100 101 102 103\n406 300 303 306 309' "one caller buffer passed to two exports in turn: the second sees the first's writes"
-    # host_cb sees loc = {5, 6} and makes loc[0] 8; inner returns 4+5+6
-    # and writes 8, 9, 10; host_cb returns 15 + 5; outer adds 800, 60
-    # and its kept k = 35.
-    stkrun c $'inner 15 8 9 10\n915 5 6' "a reentrant callback: the export's local reaches the host, whose local buffer reaches a second export; the first export's frame and the host's update survive"
+    # fill returns 1000+2+70000+4 and leaves p[i] = 2 p[i] + i, the
+    # sentinels untouched.
+    stkrun a "71006 -7 2000 5 140002 11 -7" "a caller's buffer passed to an export: the export reads the caller's bytes, and the caller sees its writes"
+    # put writes 70000..70003; scale returns their sum and triples them.
+    stkrun b $'put -7 70000 70001 70002 70003 -7\n280006 -7 210000 210003 210006 210009 -7' "one caller buffer passed to two exports in turn: the second sees the first's writes"
+    # host_cb sees loc = {5, 6} and makes loc[0] 70005; inner returns
+    # 400+5+6 and writes 70005..70007; host_cb returns 411 + 5; outer
+    # adds 7000500, 60 and its kept k = 35.
+    stkrun c $'inner 411 -7 70005 70006 70007 -7\n7001011 5 6' "a reentrant callback: the export's local reaches the host, whose local buffer reaches a second export; the first export's frame and the host's update survive"
     # put writes 20..27 and host_announce returns 20 + 27; deep(7) sums
     # 64 d + i over d = 0..7 and i = 0..63 (130816); the host gets the 8
-    # arrays in order, each with its values, and one overlaps the buffer
-    # host_announce passed and one lies below it.
+    # arrays in order, disjoint and each with its values, and one
+    # overlaps the buffer host_announce passed and one lies below it.
     stkrun d $'put 20 21 22 23 24 25 26 27\n177816 8 0 1 1' "a callback whose host function passes a local buffer and returns: the resumed export's deeper calls run over those addresses"
   else fail "shared: stack-buffer fixtures: link the host: $(head -3 "$shd/err")"; fi
 fi
