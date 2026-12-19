@@ -94,8 +94,8 @@ def ItemOK (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : Li
   SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
   ∃ ρs ms C, code = stut opt k body fterm ++ C ∧
     execs (selUnits O gs) FL (rsv a stk) a m (stut opt k body fterm) = .ok (ρs, ms) ∧
-    (∃ l t', Step (selUnits O gs) FL (.run { a with regs := ρs } C term stk ms) l t') ∧
-    ∀ l t', Step (selUnits O gs) FL (.run { a with regs := ρs } C term stk ms) l t' →
+    (∃ l t', Step (selUnits O gs) FL (.below FL) (.run { a with regs := ρs } C term stk ms) l t') ∧
+    ∀ l t', Step (selUnits O gs) FL (.below FL) (.run { a with regs := ρs } C term stk ms) l t' →
       ∃ i s', Plus (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) l.toList s' ∧ RS gs O FL i t' s'
 
 end
@@ -148,7 +148,7 @@ theorem execs_cons_inv {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {
 /-- An instruction other than a call that runs has exactly one step. -/
 theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Instr} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {ρ : Regs} {m' : Mx.FMem} {l : Option C.Event} {t' : Mx.State}
-    (he : exec P FL (rsv a stk) a m i = .ok (ρ, m')) (hs : Step P FL (.run a (i :: is) t stk m) l t') :
+    (he : exec P FL (rsv a stk) a m i = .ok (ρ, m')) (hs : Step P FL (.below FL) (.run a (i :: is) t stk m) l t') :
     l = none ∧ t' = .run { a with regs := ρ } is t stk m' := by
   cases hs with
   | exec h =>

@@ -441,10 +441,10 @@ theorem declFits_unit : declFits (P.map Destruct.unit) = declFits P := by
   rw [List.all_map]
   rfl
 
-theorem EnvResp_unit : EnvResp (P.map Destruct.unit) FL = EnvResp P FL := by
+theorem EnvResp_unit : EnvResp (P.map Destruct.unit) FL (.below FL) = EnvResp P FL (.below FL) := by
   unfold EnvResp; rw [symsOf_unit, readOnly_unit]
 
-theorem EnvRespBad_unit : EnvRespBad (P.map Destruct.unit) FL = EnvRespBad P FL := by
+theorem EnvRespBad_unit : EnvRespBad (P.map Destruct.unit) FL (.below FL) = EnvRespBad P FL (.below FL) := by
   unfold EnvRespBad; rw [symsOf_unit, readOnly_unit]
 
 theorem exec_unit : exec (P.map Destruct.unit) FL = exec P FL := by

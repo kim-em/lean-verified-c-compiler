@@ -427,12 +427,12 @@ stack and its private bytes, its operations, and its unlisted changes
 again, private as the operations left its allocations (`heapAfter h ops`;
 as `Target.Open.EnvMem`). -/
 def EnvResp (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) (m' : FMem) : Prop :=
-  ∃ m₁ m₂, Scribble (FL.Private (symsOf gs) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁ m₂, Scribble (FL.Private (symsOf gs) h) (below FL.stackLo sp) m m₁ ∧
     EnvOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops m₂ ∧
-    Scribble (FL.Private (symsOf gs) (heapAfter h ops)) FL.stackLo sp m₂ m'
+    Scribble (FL.Private (symsOf gs) (heapAfter h ops)) (below FL.stackLo sp) m₂ m'
 
 def EnvRespBad (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) (ops : List C.EnvOp) : Prop :=
-  ∃ m₁, Scribble (FL.Private (symsOf gs) h) FL.stackLo sp m m₁ ∧
+  ∃ m₁, Scribble (FL.Private (symsOf gs) h) (below FL.stackLo sp) m m₁ ∧
     EnvBadOps (fun x => stackReserved stk x = true) (Owned gs FL) (fun x => readOnlyB gs FL x = true) m₁ ops
 
 /-- A call instruction whose operands are evaluated: into a function the

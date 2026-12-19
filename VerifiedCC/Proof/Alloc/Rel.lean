@@ -97,8 +97,8 @@ theorem envTop_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (sp : Nat) : 
   | cons hf _ => cases hf <;> rfl
 
 theorem EnvSP_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvSP FL stk' = EnvSP FL stk := by
-  funext sp sp'; unfold EnvSP; rw [envTop_rel h]
+    EnvSP FL (.below FL) stk' = EnvSP FL (.below FL) stk := by
+  funext sp hp sp'; unfold EnvSP; simp only [EnvStack.below_top]; rw [envTop_rel h]
 
 theorem notInternal_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
     (∀ c ret is t stk'', stk' ≠ .internal c ret is t :: stk'') ↔ (∀ c ret is t stk'', stk ≠ .internal c ret is t :: stk'') := by
@@ -112,12 +112,12 @@ theorem notInternal_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
 variable (P : List Mx.Unit) (FL : Bridge.FlatLayout)
 
 theorem envResp_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvResp (P.map (renU S)) FL stk' = EnvResp P FL stk := by
-  rw [EnvResp_renU]; funext sp m hp ops m'; unfold EnvResp; rw [stkReserved_rel h]
+    EnvResp (P.map (renU S)) FL (.below FL) stk' = EnvResp P FL (.below FL) stk := by
+  rw [EnvResp_renU]; funext sp m hp ops m'; unfold EnvResp; rw [stkReserved_rel h]; rfl
 
 theorem envRespBad_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
-    EnvRespBad (P.map (renU S)) FL stk' = EnvRespBad P FL stk := by
-  rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]
+    EnvRespBad (P.map (renU S)) FL (.below FL) stk' = EnvRespBad P FL (.below FL) stk := by
+  rw [EnvRespBad_renU]; funext sp m hp ops; unfold EnvRespBad; rw [stkReserved_rel h]; rfl
 
 theorem resultFits_rename (σ : VReg → VReg) (ret : Option (Bits × Option VReg)) (v : Option C.AbiVal) :
     resultFits (ret.map fun p => (p.1, p.2.map σ)) v = resultFits ret v := by
@@ -128,7 +128,7 @@ theorem argsShape_rename (σ : VReg → VReg) (ps : List (Bits × VReg)) (args :
   simp [ArgsShape, Function.comp_def]
 
 theorem envWrong_rel {stk' stk : List Frame} (h : StkRel S stk' stk) (m : FMem) (sp : Nat) (hp : Bridge.Flat.Heap)
-    (ev : C.Event) : EnvWrong (P.map (renU S)) FL stk' m sp hp ev ↔ EnvWrong P FL stk m sp hp ev := by
+    (ev : C.Event) : EnvWrong (P.map (renU S)) FL (.below FL) stk' m sp hp ev ↔ EnvWrong P FL (.below FL) stk m sp hp ev := by
   cases ev with
   | extRet v ops =>
     simp only [EnvWrong]
