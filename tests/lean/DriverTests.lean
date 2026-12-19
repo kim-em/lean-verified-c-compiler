@@ -289,8 +289,8 @@ def rejectionLines (pre post : String) : Nat :=
 own line. -/
 theorem rejection_reported : True := by
   run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
-    rejectionLines ":1:5: error: the function 'f' has 23 parameters; the slice passes at most 22" "[bounds.params]",
-    rejectionLines ":2:23: error: a call has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":1:5: error: the function 'f' has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":2:23: error: a call has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22" "[bounds.params]",
     rejectionLines "" "[bounds.params]",
     rejectionLines "lean-cc: s.c: outside the slice (2 reasons above)" "") (3, 1, 1, 2, 1)
   trivial

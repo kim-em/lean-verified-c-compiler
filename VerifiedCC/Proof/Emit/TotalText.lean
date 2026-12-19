@@ -195,15 +195,6 @@ theorem shrink_ok (n : Nat) : ICode R (shrink n) := by
 theorem loadAt_ok (w : Bits) (A : Reg64) : ICode R (loadAt w A) := by
   cases w <;> simp only [loadAt, ICode_cons, ICode_nil, and_true] <;> dir_ok
 
-theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) : ICode R (prologue c ps) := by
-  simp only [prologue, ICode_append]
-  refine ⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩,
-    ICode_flatMap fun x _ => ?_⟩
-  · simp only [ICode_cons, ICode_append]
-    exact ⟨⟨movReg_ok _ _, zext_ok _ _⟩, stV_ok _ _⟩
-  · simp only [stackParamMove, ICode_append]
-    exact ⟨⟨leaRsp_ok, loadAt_ok _ _⟩, stV_ok _ _⟩
-
 theorem epilogue_ok {c : FCtx} : ICode R (epilogue c) := by
   simp only [epilogue, ICode_append, ICode_cons, ICode_nil, and_true]
   exact ⟨⟨ICode_flatMap fun x _ => ldRsp_ok, shrink_ok _⟩, by dir_ok⟩
@@ -217,22 +208,6 @@ theorem argMoves_ok {c : FCtx} (args : List Mx.Arg) : ICode R (argMoves c args) 
 
 theorem stackArgs_ok {c : FCtx} (args : List Mx.Arg) : ICode R (stackArgs c args) :=
   ICode_flatMap fun _ _ => ICode_append.mpr ⟨ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩, stRsp_ok⟩
-
-theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet c r) := by
-  unfold callRet
-  split
-  · exact ICode_append.mpr ⟨zext_ok _ _, stV_ok _ _⟩
-  · exact ICode_nil
-
-theorem callIndSeq_ok {c : FCtx} (f : Mx.VReg) (args : List Mx.Arg)
-    (r : Option (Bits × Mx.VReg)) : ICode R (callIndSeq c f args r) := by
-  simp only [callIndSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, ldV_ok _ _⟩, by unfold alZero; dir_ok, by dir_ok⟩, callRet_ok _⟩
-
-theorem callSeq_ok {c : FCtx} {l : String} (hl : R l) (args : List Mx.Arg)
-    (r : Option (Bits × Mx.VReg)) : ICode R (callSeq c l args r) := by
-  simp only [callSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, by unfold alZero; dir_ok, by dir_ok; exact hl⟩, callRet_ok _⟩
 
 theorem addr_ok {c : SCtx} {a : Mx.Addr}
     (hs : ∀ g ∈ addrSyms a, R (symLabel c.o g)) : ICode R (c.addr a) := by
@@ -302,6 +277,72 @@ theorem dOk_of_eval {i : _root_.Instr}
 
 /-- The floating cores' instructions (`Seq.lean`, *Floating point*). -/
 macro "fdir_ok" : tactic => `(tactic| first | exact dOk_of_eval (by decide +kernel) | (dir_ok; done))
+
+theorem toX_ok (x : AvxReg .W128) (A : Reg64) : DOk R (toX x A) := by
+  cases x with
+  | xmm r => cases r <;> cases A <;> exact dOk_of_eval (by decide +kernel)
+
+theorem fromX_ok (A : Reg64) (x : AvxReg .W128) : DOk R (fromX A x) := by
+  cases x with
+  | xmm r => cases r <;> cases A <;> exact dOk_of_eval (by decide +kernel)
+
+theorem srcMove_ok (q : ArgSrc) : DOk R (srcMove q) := by
+  cases q
+  · exact movReg_ok _ _
+  · exact fromX_ok _ _
+
+theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) (fl : List Bool) :
+    ICode R (prologue c ps fl) := by
+  simp only [prologue, ICode_append]
+  refine ⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩,
+    ICode_flatMap fun x _ => ?_⟩
+  · exact ICode_append.mpr ⟨ICode_cons.mpr ⟨srcMove_ok _, zext_ok _ _⟩, stV_ok _ _⟩
+  · simp only [stackParamMove, ICode_append]
+    exact ⟨⟨leaRsp_ok, loadAt_ok _ _⟩, stV_ok _ _⟩
+
+theorem sseMoves_ok {c : FCtx} (args : List Mx.Arg) : ICode R (sseMoves c args) :=
+  ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok _ _, ICode_cons.mpr ⟨toX_ok _ _, ICode_nil⟩⟩
+
+theorem alSet_ok (n : Nat) : DOk R (alSet n) := by
+  unfold alSet
+  split
+  · unfold alZero; dir_ok
+  · exact movImm_ok (ofBitVec_ofNat_ne (by omega))
+
+theorem callRet_ok {c : FCtx} (fl : Bool) (r : Option (Bits × Mx.VReg)) : ICode R (callRet c fl r) := by
+  unfold callRet
+  split
+  · refine ICode_append.mpr ⟨ICode_append.mpr ⟨?_, zext_ok _ _⟩, stV_ok _ _⟩
+    cases fl
+    · exact ICode_nil
+    · exact ICode_cons.mpr ⟨fromX_ok _ _, ICode_nil⟩
+  · exact ICode_nil
+
+theorem retLd_ok {c : FCtx} (fl : Bool) (v : Option (Bits × Mx.VReg)) : ICode R (retLd c fl v) := by
+  unfold retLd
+  split
+  · refine ICode_append.mpr ⟨ldV_ok _ _, ?_⟩
+    cases fl
+    · exact ICode_nil
+    · exact ICode_cons.mpr ⟨toX_ok _ _, ICode_nil⟩
+  · exact ICode_nil
+
+theorem callIndSeq_ok {c : FCtx} (f : Mx.VReg) (args : List Mx.Arg)
+    (r : Option (Bits × Bool × Option Mx.VReg)) :
+    ICode R (callIndSeq c f args r) := by
+  unfold callIndSeq
+  refine ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr
+    ⟨stackArgs_ok _, argMoves_ok _⟩, ldV_ok _ _⟩, sseMoves_ok _⟩,
+    ICode_cons.mpr ⟨alSet_ok _, ICode_cons.mpr ⟨by dir_ok, ICode_nil⟩⟩⟩, callRet_ok _ _⟩
+
+theorem callSeq_ok {c : FCtx} {l : String} (hl : R l) (args : List Mx.Arg)
+    (r : Option (Bits × Bool × Option Mx.VReg)) :
+    ICode R (callSeq c l args r) := by
+  unfold callSeq
+  refine ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr
+    ⟨stackArgs_ok _, argMoves_ok _⟩, sseMoves_ok _⟩,
+    ICode_cons.mpr ⟨alSet_ok _, ICode_cons.mpr ⟨by dir_ok; exact hl, ICode_nil⟩⟩⟩, callRet_ok _ _⟩
+
 
 theorem fbinCore_text (f : C.FFmt) (op : FBin) : ICode R (fbinCore f op) := by
   cases f <;> cases op <;> simp only [fbinCore, fbinOp, toX, ofX, ICode_cons, ICode_nil, and_true] <;>
@@ -441,10 +482,7 @@ theorem term_ok {c : SCtx} (n : Nat) {t : Mx.Term}
   cases t with
   | jmp e => exact ⟨edge_ok (he e (by simp [Mx.Term.edges])), CodeOk_nil⟩
   | ret v =>
-    refine ⟨ICode_append.mpr ⟨?_, epilogue_ok (c := c.toFCtx)⟩, CodeOk_nil⟩
-    cases v
-    · exact ICode_nil
-    · exact ldV_ok (c := c.toFCtx) _ _
+    exact ⟨ICode_append.mpr ⟨retLd_ok (c := c.toFCtx) _ _, epilogue_ok (c := c.toFCtx)⟩, CodeOk_nil⟩
   | trap => exact ⟨by simp only [SCtx.term, ICode_cons, ICode_nil, and_true]; dir_ok, CodeOk_nil⟩
   | br w cc a b tt ff =>
     have htr : ∀ (e : Mx.Edge) (k : Nat), e ∈ [tt, ff] →
@@ -497,7 +535,7 @@ theorem foldl_blocks (c : SCtx) (F : Code × Code × Nat → IR.Label × Mx.Bloc
     omega
 
 theorem emitFunc_eq_text (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
-    emitFunc o fns fi f a = entryLabels o fi f ++ prologue (emitCtx o fns fi f a).toFCtx f.params ++
+    emitFunc o fns fi f a = entryLabels o fi f ++ prologue (emitCtx o fns fi f a).toFCtx f.params f.pflt ++
       jumpTo (blockLabel o fi f.entry) ++ (blocksOf (emitCtx o fns fi f a) 0 f.blocks).1 ++
       (blocksOf (emitCtx o fns fi f a) 0 f.blocks).2 ++ [.label (endLabel o fi)] := by
   unfold emitFunc entryLabels
@@ -599,7 +637,7 @@ theorem emitFunc_ok {o : Opts} {m : Mx.Unit} {fi : Nat} {f : Mx.Func} {a : Assig
     (fun l hl => hR l (by rw [emitFunc_eq_text]; simp only [List.mem_append]; exact .inl (.inr hl)))
   rw [emitFunc_eq_text]
   simp only [CodeOk_append, CodeOk_cons, CodeOk_nil, and_true]
-  exact ⟨⟨⟨⟨⟨entryLabels_ok o fi f, (prologue_ok (c := (emitCtx o (funcNames m) fi f a).toFCtx) _).codeOk⟩,
+  exact ⟨⟨⟨⟨⟨entryLabels_ok o fi f, (prologue_ok (c := (emitCtx o (funcNames m) fi f a).toFCtx) _ _).codeOk⟩,
     (jumpTo_ok (hblk _ (block_entry hok))).codeOk⟩, hb.1⟩, hb.2⟩, trivial⟩
 
 /-! ## Label strings -/
@@ -1186,7 +1224,7 @@ def fullLoc (fi : Nat) (f : Mx.Func) : List LocalLbl :=
 
 /-- A function's code after its symbol label. -/
 def funcRest (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : Code :=
-  prologue (emitCtx o fns fi f a).toFCtx f.params ++ jumpTo (blockLabel o fi f.entry) ++
+  prologue (emitCtx o fns fi f a).toFCtx f.params f.pflt ++ jumpTo (blockLabel o fi f.entry) ++
     (blocksOf (emitCtx o fns fi f a) 0 f.blocks).1 ++ (blocksOf (emitCtx o fns fi f a) 0 f.blocks).2 ++
     [.label (endLabel o fi)]
 
@@ -1205,7 +1243,7 @@ theorem labs_emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
 theorem emitFunc_labs (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
     ∃ L, List.Sublist L (fullLoc fi f) ∧ locLabs o fns fi f a = L.map (·.str o) := by
   obtain ⟨hb1, T, hT, hb2⟩ := blocksOf_labs (c := emitCtx o fns fi f a) 0 f.blocks
-  have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fns fi f a).toFCtx) f.params).labs_nil
+  have hp := (prologue_ok (R := fun _ => True) (c := (emitCtx o fns fi f a).toFCtx) f.params f.pflt).labs_nil
   have hj := (jumpTo_ok (R := fun _ => True) (l := blockLabel o fi f.entry) trivial).labs_nil
   have hA : List.Sublist (if hasAlias o f.name then [LocalLbl.alias fi] else []) [.alias fi] := by
     split
@@ -1938,12 +1976,12 @@ theorem text_section {p : Mx.Func × Nat}
     (List.mem_map_of_mem (f := fun (x : Mx.Func × Nat) => (x.1, emitFunc o (funcNames m) x.2 x.1 (a x.1))) hp)
   have hT : uText o m a = X ++ EItem.ofCode (emitFunc o (funcNames m) p.2 p.1 (a p.1)) ++ Y := hXY
   have hE : emitFunc o (funcNames m) p.2 p.1 (a p.1) = aliasCode o p.2 p.1 ++ .label (symLabel o p.1.name) ::
-      ((prologue (emitCtx o (funcNames m) p.2 p.1 (a p.1)).toFCtx p.1.params ++
+      ((prologue (emitCtx o (funcNames m) p.2 p.1 (a p.1)).toFCtx p.1.params p.1.pflt ++
         jumpTo (blockLabel o p.2 p.1.entry) ++
         (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).1 ++ (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).2)
         ++ [.label (endLabel o p.2)]) := by
     rw [emitFunc_split]; simp [funcRest]
-  generalize (prologue (emitCtx o (funcNames m) p.2 p.1 (a p.1)).toFCtx p.1.params ++ jumpTo (blockLabel o p.2 p.1.entry) ++
+  generalize (prologue (emitCtx o (funcNames m) p.2 p.1 (a p.1)).toFCtx p.1.params p.1.pflt ++ jumpTo (blockLabel o p.2 p.1.entry) ++
         (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).1 ++
         (blocksOf (emitCtx o (funcNames m) p.2 p.1 (a p.1)) 0 p.1.blocks).2) = M at hE
   have hmem : (Target.Link.SecKind.text, uText o m a) ∈ uParts o m a :=
