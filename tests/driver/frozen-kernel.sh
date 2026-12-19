@@ -10,6 +10,7 @@
 #
 # Usage: tests/driver/frozen-kernel.sh LEAN-CC FIXTURE-TOOL OUTDIR
 set -uo pipefail
+unset CDPATH
 fx=$2; out=$3
 root=$(cd "$(dirname "$0")/../.." && pwd)
 case $fx in */*) ;; *) fx=$(command -v "$fx") || { echo "frozen-kernel.sh: no command $2" >&2; exit 2; } ;; esac
@@ -20,6 +21,13 @@ pass() { passes=$((passes+1)); echo "PASS $1"; }
 fail() { fails=$((fails+1)); echo "FAIL $1"; }
 dir=$root/tests/lean/frozen-kernel
 mod=$root/tests/lean/FrozenKernelTests.lean
+# The fixture's root must be the directory itself: through a symbolic link,
+# the controls' copies would be links to the original, and their changes
+# would change it.
+if [ -L "$dir" ] || [ ! -d "$dir" ]; then
+  fail "frozen-kernel: tests/lean/frozen-kernel is not a directory (a symbolic link is refused)"
+  echo "frozen-kernel: $passes passed, $fails failed"; exit 1
+fi
 
 # The listed digests, "PATH HEX" per line, from `fixtureDigests`. The
 # whole list is parsed: every entry must be a pair of a relative path and

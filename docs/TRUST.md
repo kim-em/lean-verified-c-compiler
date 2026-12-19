@@ -315,7 +315,11 @@ which state its rules).
 Two things rely on it. A consumer can state a property of a frozen
 unit's intake (lean-ffi-proofs' `LeanCImplements`). And the driver's
 frozen path runs this definition as it is (`Driver.FrozenIntake.pruned`),
-so the two prune by the same files. A frozen unit's AST record stores
+so the two prune by the same files, given the same manifest, record and
+AST. The driver accepts only a manifest whose digest is the one the
+record names (`Frozen.compile`). A consumer pairs them the same way, as
+tests/lean/FrozenKernelTests.lean does (`manifest.digest ==
+k.record.manifest`). A frozen unit's AST record stores
 the manifest and the pinned record (`intakeInputs.kind` is
 `pinned-record`), not the list, and its replay computes the
 classification again. `FrozenIntake.systemFiles` is only the sorted view
@@ -324,9 +328,12 @@ of the computed list, which tests/lean/FrozenTests.lean checks.
 Its inputs are lean-c-frontend's pinned records, so
 `LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
 `InternalCpp.FileQuery` are frontend types the specification now depends
-on, and it uses the frontend's `InternalCpp.joinPath`. The module imports
-`LeanCFrontend.Pinned`, the only module that defines the record types,
-whose import closure includes the elaborator and its dependencies. The
+on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+`Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
+module that defines them. `FileQuery` is a type that `Event` refers to,
+defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
+`LeanCFrontend.Pinned`, whose import closure includes the elaborator and
+its dependencies. The
 definitions reached are those types, the types of their fields and
 `joinPath`, not the elaborator. A later repin can narrow the import to a
 light module of the record types, once lean-c-frontend has one

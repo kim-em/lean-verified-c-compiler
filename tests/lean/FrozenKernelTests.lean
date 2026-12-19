@@ -69,6 +69,9 @@ theorem kernel_system_files :
 example : SystemFiles.isSystem manifest k.record "src/local.h" = false := by decide +kernel
 example : SystemFiles.isSystem manifest k.record "src/k.c" = false := by decide +kernel
 example : SystemFiles.isSystem manifest k.record "sys/unrecorded.h" = false := by decide +kernel
+-- ... and the system headers are.
+example : SystemFiles.isSystem manifest k.record "sys/sh.h" = true := by decide +kernel
+example : SystemFiles.isSystem manifest k.record "sys/inner.h" = true := by decide +kernel
 
 -- The intake itself (`Slice.intake`: the pruning and the slice's
 -- rejections), by the kernel. The system headers' unused helpers (`spare`,
@@ -111,10 +114,20 @@ def classifierDefs (env : Lean.Environment) : List Lean.Name :=
       if env.getModuleIdxFor? n == some i then some n else none)
   | none => []
 
+/-- Whether the constant `n` has another executable implementation than its
+kernel body (`@[implemented_by]`, `@[extern]`), or no body the kernel can
+unfold (an `opaque` or an axiom). -/
+def overridden (env : Lean.Environment) (n : Lean.Name) : Bool :=
+  (Lean.Compiler.getImplementedBy? env n).isSome || Lean.isExtern env n ||
+    match env.find? n with
+    | some (.opaqueInfo _) | some (.axiomInfo _) => true
+    | _ => false
+
 -- The classifier's own definitions use structural recursion only (none is
--- defined by well-founded recursion), and there are some. The control:
--- `Slice.reachable` is defined by well-founded recursion, and the check
--- sees it.
+-- defined by well-founded recursion), and none has another executable
+-- implementation or an opaque body; there are some. The controls:
+-- `Slice.reachable` is defined by well-founded recursion, and
+-- `Array.size` has another implementation, and the checks see both.
 open Lean in
 #eval show CoreM Unit from do
   let env ← getEnv
@@ -122,7 +135,13 @@ open Lean in
   unless ds.length > 10 do throwError "SystemFiles: only {ds.length} definitions found"
   let wf := ds.filter (usesWF env)
   unless wf.isEmpty do throwError "SystemFiles: defined by well-founded recursion: {wf}"
+  -- `Role.ctorIdx` is Lean's generated constructor index, whose
+  -- implementation Lean supplies with its kernel body: not the module's own.
+  let ov := ds.filter fun d => overridden env d && d.getString! != "ctorIdx"
+  unless ov.isEmpty do throwError "SystemFiles: another implementation or no kernel body: {ov}"
   unless usesWF env ``VerifiedCC.Frontend.Slice.reachable do
     throwError "the control failed: Slice.reachable is not seen as well-founded"
+  unless overridden env ``Array.size do
+    throwError "the control failed: Array.size is not seen as overridden"
 
 end FrozenKernelTests

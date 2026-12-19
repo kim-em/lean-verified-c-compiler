@@ -7558,9 +7558,11 @@ command-defining module, as a named test's module must not).
 tests/lean/FrozenKernelTests.lean reduces the classification and the
 intake on an `include_c` literal; it imports `include_c`'s module, so it
 names no mutation's test, and `intake` (`Slice.intake` with `isSystem`)
-has no mutation here. tests/lean/FrozenTests.lean checks the same
-rules and more by evaluation (`#guard`), through the driver's sorted
-`FrozenIntake.systemFiles`.
+has no mutation here. tests/lean/FrozenTests.lean checks the rules by
+evaluation (`#guard`) on more records, through the driver's sorted
+`FrozenIntake.systemFiles`. The two are complementary: the
+first-observation precedence and the missing-identity veto are checked
+only in SystemFilesTests.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

@@ -6,8 +6,11 @@ import VerifiedCCSpec.Frontend.SystemFiles
 
 /-! The specification's classification of a frozen unit's files
 (`VerifiedCC.Frontend.SystemFiles`, issue #731) on records written by
-hand, as in tests/lean/FrozenTests.lean (which checks these rules and
-more by evaluation), reduced by the kernel (`decide +kernel`): the named
+hand, reduced by the kernel. tests/lean/FrozenTests.lean checks the
+rules by evaluation on more records, and is complementary: the
+first-observation precedence (`first_identity_counts`,
+`first_digest_counts`) and the missing-identity veto are checked only
+here. Both are reduced by the kernel (`decide +kernel`): the named
 tests of the mutations of `SystemFiles` (docs/design/MUTATIONS.md, *The
 classification of a frozen unit's files*). This module imports no
 command-defining module, as the mutation check requires of a named
@@ -80,8 +83,8 @@ theorem first_digest_counts :
                 .read "sys/m.h" (some "aa"), .read "sys/m.h" (some "bb")]) = [] := by
   decide +kernel
 
--- The controls: the header with only the second observation of each is
--- system.
+-- The controls: the header with only the second identity, or only the
+-- second available digest, is system.
 example :
     SystemFiles.systemFiles manifest
       (record #[find "h.h" false none "sys/h.h", .identity "sys/h.h" "sys/h.h"]) =
@@ -90,6 +93,19 @@ example :
     SystemFiles.systemFiles manifest
       (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "bb")]) =
       ["sys/m.h"] := by decide +kernel
+
+-- A user path with no identity observation is its own identity, so a
+-- system path the record maps to that spelling is vetoed. The control,
+-- without the user hit, is system.
+theorem missing_identity_veto :
+    SystemFiles.systemFiles manifest
+      (record #[find "x.h" true (some "src/") "src/x.h",
+                find "x.h" false none "sys/x.h", .identity "sys/x.h" "src/x.h"]) = [] := by
+  decide +kernel
+example :
+    SystemFiles.systemFiles manifest
+      (record #[find "x.h" false none "sys/x.h", .identity "sys/x.h" "src/x.h"]) = ["sys/x.h"] := by
+  decide +kernel
 
 -- `dirOf`, by the kernel (FrozenTests compares it with the frontend's).
 theorem dirOf_cases :

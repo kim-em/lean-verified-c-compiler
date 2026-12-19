@@ -7159,6 +7159,9 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
+    ("tests/lean/FrozenKernelTests.lean", 132, "#eval show CoreM Unit from do"):
+        "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
+        "and throws if one is; adds nothing",
 }
 
 
