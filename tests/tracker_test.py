@@ -32,6 +32,8 @@ import time
 from html.parser import HTMLParser
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(ROOT, "scripts", "tracker", "classics", "fib.c"), "rb") as _f:
+    FIB_SHA = hashlib.sha256(_f.read()).hexdigest()
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import collect  # noqa: E402
 import generate as gen  # noqa: E402
@@ -1539,6 +1541,7 @@ try:
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
             dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["scripts/tracker/classics/fib.c"],
+                 defs=["-DFIB_MAX=38"], unit_sha256=[FIB_SHA],
                  results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
                                       "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
@@ -2173,13 +2176,17 @@ try:
           " code is refused as ambiguous",
           gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
           and amb_ok_)
-    thf_ = {"fib": dict(bench=["fib"], src="f.c")}
-    check("theorem_of: a result built from the row's workloads and recorded source has its theorem; another program named alike, or another source, has none",
-          gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["f.c"])) is not None
-          and gen.theorem_of(thf_, dict(name="fib", bench=[], units=["f.c"])) is None
-          and gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["g.c"])) is None
-          and gen.theorem_of(thf_, dict(name="hanoi", bench=["fib"], units=["f.c"])) is None
-          and gen.theorem_of(thf_, dict(name="fib", bench=["fib"], units=["./f.c"])) is not None)
+    thf_ = {"fib": dict(bench=["fib"], src="f.c", src_sha="a" * 64, defs=["-DN=1"])}
+    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"])
+    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines has its theorem; another program named alike, another source or digest, other defines, or none recorded, has none",
+          gen.theorem_of(thf_, okp_) is not None
+          and gen.theorem_of(thf_, dict(okp_, bench=[])) is None
+          and gen.theorem_of(thf_, dict(okp_, units=["g.c"])) is None
+          and gen.theorem_of(thf_, dict(okp_, name="hanoi")) is None
+          and gen.theorem_of(thf_, dict(okp_, units=["./f.c"])) is not None
+          and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
+          and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))

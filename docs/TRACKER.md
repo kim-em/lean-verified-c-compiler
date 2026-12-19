@@ -647,8 +647,11 @@ page) shows the C statement's text, links each statement to its lines at
 the revision published (or, when the table was read at another revision
 than the published one, says so), and names the proofs `theorems.toml`
 lists for it, or says "no proof named yet"; a program with no row shows
-nothing. The page does
-not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+nothing. A row's theorem is shown only for a result built from what its
+program module records: the program's workloads, its one source path,
+that source's SHA-256 and the defines (`collect.py` records each
+program's `defs` and `unit_sha256`; a result without them shows none).
+The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
 
 *What a theorem is about.* Its subject is the unit recorded in the
 program's `Program.lean`, compiled with `-O1` on the host whose headers

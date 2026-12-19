@@ -24,6 +24,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1197,11 +1198,18 @@ def load_theorems(path=THEOREMS, root=REPO):
         # The source the program module records (`Source: SHA  PATH`, the
         # path all of the rest of the line), normalized as collect.py's
         # display_path normalizes a repository source.
-        srcm = re.search(r"^Source: [0-9a-f]{64}  (.+)$", ast_text, re.M) if ast_text is not None else None
-        src = os.path.normpath(srcm.group(1)) if srcm else None
+        srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
+        src = os.path.normpath(srcm.group(2)) if srcm else None
+        src_sha = srcm.group(1) if srcm else None
+        # The defines of the command it records (`    lean-cc ARGS`).
+        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
+        try:
+            defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
+        except ValueError:
+            defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev,
                      "statements": stmts, "fact": statement_body(text, spans[0][3], spans[0][2]),
-                     "bench": bench, "src": src}
+                     "bench": bench, "src": src, "src_sha": src_sha, "defs": defs}
     return out
 
 
@@ -1210,13 +1218,15 @@ def theorem_of(thms, p):
     built from that program's workloads (programs.toml's `bench`) and its
     one unit is the source the theorem's module records, not another
     program given the same name (`collect.py --programs`) or a build of
-    another source. The defines are not in the results: the page says the
-    theorem is about the recorded unit (theorem_cell)."""
+    another source: the result's source digest and defines (collect.py
+    records them) are the module's. A result without them shows none."""
     t = thms.get(p.get("name"))
     units = p.get("units")
     ok = (t is not None and t.get("bench") and p.get("bench") == t["bench"] and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
-          and os.path.normpath(units[0]) == t["src"])
+          and os.path.normpath(units[0]) == t["src"]
+          and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]
+          and t.get("defs") is not None and p.get("defs") == t["defs"])
     return t if ok else None
 
 

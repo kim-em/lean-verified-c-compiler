@@ -26,6 +26,7 @@ Run with python3 -I. Usage:
 import argparse
 import datetime
 import errno
+import hashlib
 import importlib.util
 import json
 import os
@@ -614,6 +615,14 @@ def parse_diagnostics(text, lean=False, lines=None):
         elif line.strip() and not SUMMARY.match(line):
             other.append(line)
     return diags, other
+
+
+def file_sha256(path):
+    """The SHA-256 of the file at `path`, or None if it is no file."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def display_path(path, roots):
@@ -1257,6 +1266,11 @@ def _collect(argv):
                          licence=rec.get("licence"),
                          units=[display_path(s, prog.roots) for s in prog.srcs],
                          results={}, diagnostics=[], other_errors=[])
+            # What the build was made from, beyond the names: the defines and
+            # each source's SHA-256 (the page attaches a sample theorem only to
+            # a build of the source and defines its program module records).
+            entry["defs"] = [redact_arg(d, prog.roots) for d in prog.defs]  # no host path published
+            entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
