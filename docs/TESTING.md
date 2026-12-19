@@ -95,7 +95,10 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCCSpec/Frontend/Slice.lean` and nothing else. The slice checker
+and `VerifiedCCSpec/Frontend/Slice.lean`, with the driver's own
+prechecks of the elaborated unit between them (`Driver/Frontend.lean`:
+the constant-overflow, folded-remainder, static-initialiser
+(`Driver/BoolInit.lean`) and attribute checks), and nothing else. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`
@@ -126,7 +129,8 @@ the driver does not print them as diagnostics:
   completed, located at the input's path;
 - a folded `%`, or a static initialiser's token that
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
-  to `_Bool`, or an identifier in a unit with a scope hazard), located
+  to `_Bool`, or an identifier or `__builtin_offsetof` in a unit with
+  a scope hazard), located
   at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any

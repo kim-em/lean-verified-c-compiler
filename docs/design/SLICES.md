@@ -544,10 +544,12 @@ type, tags and `offsetof` members, outside the operand of `sizeof` or an
 alignof, which it skips; a `_Generic` controlling expression is not
 skipped; in a unit with a scope hazard, `BoolInit.scopeHazard`, whose
 conditions docs/C-SEMANTICS.md lists, no identifier at all, in those
-operands too), before the intake. An operand that is not
+operands too), before the intake. Elsewhere, an operand that is not
 evaluated (of `sizeof`, or a `_Generic` controlling expression) is
-accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c),
-unless it contains a `%`: the driver refuses a `%` or `%=` whose node
+accepted (`sizeof(__builtin_clz(0))`, tests/intake/accept/builtins.c;
+in an integer object's static initialiser only a `sizeof` or alignof
+operand is: `int x = _Generic(__builtin_clz(1), default: 1);` is refused
+at the builtin's name), unless it contains a `%`: the driver refuses a `%` or `%=` whose node
 elaboration folded or discarded (`Driver/FoldedRem.lean`), which an
 operand of `sizeof` or a controlling expression is. A `%` kept but not
 evaluated (`0 && __builtin_popcount(7 % 3)`) is accepted.
