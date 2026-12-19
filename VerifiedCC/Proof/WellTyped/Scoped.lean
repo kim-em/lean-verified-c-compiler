@@ -53,7 +53,9 @@ theorem checkNode_of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
        · simp [reject_ne] at h)
     | (split at h
        · exact h
-       · unfold Slice.checkTy at h
+       · rw [rej_append, isEmpty_append] at h
+         replace h := h.1
+         unfold Slice.checkTy at h
          split at h
          · exfalso; simp_all
          · split at h <;> simp [reject_ne] at h)

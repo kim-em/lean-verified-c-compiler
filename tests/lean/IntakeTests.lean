@@ -2722,7 +2722,7 @@ private def anyMsg? (src pat : String) : Option Bool :=
 #guard anyMsg? "typedef int (*F)(int); int h(void) { F q = (F)(void *)0; return q != 0; }"
   "is outside the slice until lean-c-frontend#327" == some true
 #guard anyMsg? "typedef int (*F)(int); F p; int h(void) { return (void *)0 == p; }"
-  "J.5.7" == some true
+  "until lean-c-frontend#327" == some true
 #guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }" "no C17 conversion" == some true
 #guard anyMsg? "typedef int (*F)(int); void *out(F f) { return (void *)f; }"
   "is outside the slice until lean-c-frontend#327" == some false
@@ -2775,7 +2775,25 @@ F3b; only `(void *)0` against a function pointer names lean-c-frontend#327. -/
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { F q = (F)(void *)0; return q != 0; }").map
   (fun ms => ms.any (holds · "until lean-c-frontend#327") && !ms.any (holds · "J.5.7")) == some true
 #guard (msgs? "typedef int (*F)(int); F fp; int main(void) { unsigned char b[8]; __builtin_memcpy(b, fp, 8); return b[0]; }").map
-  (fun ms => ms.any (holds · "('&fp')") && !ms.any (holds · "F3b")) == some true
+  (fun ms => ms.any (fun m => holds m "('&fp')" && holds m "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return (void *)0 == fp; }").map
+  (fun ms => ms.any (holds · "until lean-c-frontend#327") && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(const void *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); int main(void) { F q = (F)(void *)(int *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+/-! A refused type does not hide its operation's reason (`refusedOpWhy`,
+`checkNoVoidArith` on the raw type), and every signature type at fault is
+named (`fnPtrTyMsg`). -/
+#guard (msgs? "int (*p)(int, ...); int main(void) { (void)(p + 1); p++; return 0; }").map
+  (fun ms => (ms.filter (holds · "arithmetic on a pointer to a function (a GNU extension)")).length == 2) == some true
+#guard (msgs? "typedef int (*F)(int); F p; int main(void) { __int128 c = (__int128)p; return 0; }").map
+  (fun ms => ms.any (holds · "until fn-ptr F5")) == some true
+#guard (msgs? "int f(int x, ...); typedef int (*V)(int, ...); int main(void) { V e = &f; return 0; }").map
+  (fun ms => (ms.filter (holds · "it points to a variadic function type")).length == 2) == some true
+#guard (msgs? "double (*p)(__int128, ...); int main(void) { return 0; }").map
+  (fun ms => ms.any fun m => holds m "variadic" && holds m "its result has type 'double'" &&
+    holds m "its parameter 1 has type '__int128'") == some true
 
 /-! A call through a pointer to a function type outside `Ty.fn` reports
 the pointer's type (`slice.type`, `fnPtrTyMsg`), not the generic callee

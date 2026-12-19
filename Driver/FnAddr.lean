@@ -29,10 +29,12 @@ compiler Theorem 1 covers (its totality gives `Accepted` the program for
 every `Opts`): lean-cc's driver makes it before that compiler runs, and
 docs/COMPLETENESS.md lists it as a driver refusal.
 
-Every path that compiles or checks C source applies it (`picRefusal`):
-the driver's compile (`compileToAsm`), `-fsyntax-only`, `--emit-c-unit`
-(`CUnit.compileC`) and the reconstruction of `--check-image --c-unit`
-(`CUnit.compileCSrc`).
+Four entry points apply it (`picRefusal`): the driver's compile
+(`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`)
+and the reconstruction of `--check-image --c-unit`
+(`CUnit.compileCSrc`). The replay of a recorded unit
+(`CUnit.compileRecorded`, `AstRecord.checkSource`) does not: it
+recompiles a record an earlier compile, which applied it, made.
 
 The scan reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of

@@ -280,8 +280,11 @@ and so is every PIE compile (`-fPIE`, or the host compiler's default where that 
 and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
-unit under every code model. The fix is the GOT slice (`pic`), which
-reaches exports through the GOT.
+unit under every code model. The fix needs the GOT slice (`pic`),
+which reaches exports through the GOT, and with it a decision on symbol
+identity: under D1 (CODE-MODELS §10) a locally bound call and a
+preemptible GOT lookup could select different definitions, which
+6.5.9p6's function identity forbids.
 
 **Failing at the link or the image check: the address of a shared
 library's function** (fn-ptr F3a; docs/design/CODE-MODELS.md §2). The
@@ -300,8 +303,11 @@ the function a PLT entry), the check refuses that. When a `-no-pie`
 link gives it a canonical PLT entry and resolves the word to it at link
 time (a body also taking its address PC-relatively), the check accepts
 the link, and both addresses are the canonical entry, so they compare
-equal (C17 6.5.9p6). The fix is the GOT slice (`pic`), which reaches such functions
-through the GOT (tests/run.sh, the `fa-dso` tests).
+equal (C17 6.5.9p6). A body's reference needs the GOT slice (`pic`),
+which reaches such functions through the GOT; an address word in our
+data, `static F p = putchar;`, needs the loader to write an image word
+as well, a decision on initialiser relocations that CODE-MODELS §10
+leaves separate (tests/run.sh, the `fa-dso` tests).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
@@ -575,11 +581,9 @@ while keeping the unit well typed (#368).
 
 **Refused until lean-c-frontend#327: `(void *)0` against a function pointer**
 (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 == p` (so `p == NULL`
-with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`; the
-first and third messages name lean-c-frontend#327, while the second, whose
-converted operand is the function pointer, not a null pointer constant,
-gets the J.5.7 message and the tracker's gnu-ext, an accepted routing
-exception until the pin bump): the frontend converts the null pointer constant,
+with glibc's `NULL`) and `(F)(void *)0` are refused (`slice.conv`, each
+message naming lean-c-frontend#327, the tracker's fn-ptr): the frontend
+converts the null pointer constant,
 or in the second the function pointer, by `pointerToPointer` between
 `void *` and the function pointer type, where C17 6.3.2.3p3 makes it a
 null pointer constant's conversion (`nullToPointer`). `F q = (void *)0;`

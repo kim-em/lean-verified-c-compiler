@@ -966,7 +966,7 @@ theorem res_conv' (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} 
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  have hn' : (Slice.checkConv loc k x.ty ty (nullSrc := Slice.nullConstVoid x)).rejections.isEmpty = true ∧
+  have hn' : (Slice.checkConv loc k x.ty ty (nullSrc := Slice.convNull x fc)).rejections.isEmpty = true ∧
       (checkExpr x (k == .toVoid)).rejections.isEmpty = true := by
     cases k <;> first
       | exact absurd rfl hk0

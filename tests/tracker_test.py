@@ -605,10 +605,25 @@ check("classify: a conversion between a function pointer and an object pointer (
       "operand so converted, are gnu-ext",
       ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
           "between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, "
-          "p8, but a common extension, J.5.7, which GCC and POSIX give), is outside the slice") == ["gnu-ext"]
+          "p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
       and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (no C17 "
               "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
               "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
+check("classify: the implicit conversion of a function pointer compared with (void *)0 is fn-ptr",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to void', an implicit conversion of a pointer to a function to 'void *', which the frontend gives when a "
+          "function pointer is compared with a 'void *' operand: against the null pointer constant '(void *)0' "
+          "(C17 6.3.2.3p3, 6.5.9p2) outside the slice until lean-c-frontend#327, against any other a constraint violation "
+          "(6.5.9p2)") == ["fn-ptr"])
+check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "
+      "the slice's is aggregates, not fn-ptr; an unprototyped one keeps its other blockers",
+      ca_("slice.type", "the global 'a' has type 'array of array of pointer to a function type', a pointer to a "
+          "function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to array of pointer to a function type', a pointer "
+              "to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the local 'p' has type 'volatile pointer to a function type', a pointer to a "
+              "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the "
+              "slice (unprototyped function types are the functions entry's)") == ["functions", "volatile"])
 check("classify: an unprototyped function pointer is functions alone; a fn-ptr whose function type is the "
       "slice's is not fn-ptr",
       ca_("slice.type", "the called pointer has type 'pointer to a function type () returning int', a pointer to a "

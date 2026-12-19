@@ -419,7 +419,6 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
 match = "^(?!.*until fn-ptr F3b-ii)(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
 unblocker = "functions"
-alone = true
 
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
@@ -447,12 +446,12 @@ unblocker = "fn-ptr"
 also = true
 
 # The null pointer constant '(void *)0' compared with a function pointer
-# or cast to one, which the frontend converts by pointerToPointer until
-# lean-c-frontend#327 (its pin bump is fn-ptr's), ahead of void-ptr's
-# rules.
+# (either operand first) or cast to one, which the frontend converts by
+# pointerToPointer until lean-c-frontend#327 (its pin bump is fn-ptr's),
+# ahead of void-ptr's and gnu-ext's rules.
 [[rule]]
 code = "slice.conv"
-match = "is outside the slice until lean-c-frontend#327"
+match = "outside the slice until lean-c-frontend#327"
 unblocker = "fn-ptr"
 alone = true
 
@@ -496,10 +495,7 @@ unblocker = "gnu-ext"
 # to void, other than of '(void *)0', and a __builtin_memcpy operand so
 # converted: no C17 conversion, but J.5.7's common extension (GCC's and
 # POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
-# the generic pointer-conversion rule. (A function pointer the frontend
-# converts to 'void *' for a comparison with '(void *)0' written first
-# gets this message too, its operand being no null pointer constant,
-# until lean-c-frontend#327's pin bump: an accepted residue.)
+# the generic pointer-conversion rule.
 [[rule]]
 code = "slice.conv"
 match = "a common extension, J\\.5\\.7"
@@ -576,11 +572,13 @@ also = true
 
 # Not where the function type is the slice's and something else about
 # the pointer (a qualifier, an alignment, an array of arrays) is refused
-# (Slice.fnPtrTyMsg): that has its own unblocker.
+# (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
+# unprototyped, the functions entry's (the other `also` rules still
+# add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
-match = "^(?!.*though its function type is the slice's)"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype))"
 unblocker = "fn-ptr"
 also = true
 
@@ -641,7 +639,8 @@ code = "slice.type"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
-# (Not where the function type is the slice's, as the also rule above.)
+# Not where the function type is the slice's (Slice.fnPtrTyMsg): the
+# rules below find what else is refused (an array of arrays, say).
 [[rule]]
 code = "slice.type"
 type = "function type"

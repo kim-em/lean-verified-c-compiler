@@ -79,6 +79,8 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : 
         · exact h hf
         · next hc =>
           intro hr
+          rw [rej_append, isEmpty_append] at hr
+          replace hr := hr.1
           unfold checkTy at hr
           split at hr
           · next t ht => simp [ht] at hc
