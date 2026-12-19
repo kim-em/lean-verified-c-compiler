@@ -307,7 +307,11 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
-memory of the statements' initial states (`ImageStart`). -/
+memory of the statements' initial states (`ImageStart`). For the
+compiler `Compile.compileObj`, under the statements' premises, it has a
+consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
+`Main.imageStart_consistent` for `ImageStart`'s initial states (issue
+#733). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
