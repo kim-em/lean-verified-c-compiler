@@ -221,6 +221,11 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), h₆⟩
+  | .assignAgg _ hl he _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowL_temps he
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .none⟩
   | .compound hl hr _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
     obtain ⟨h₄, h₅, -⟩ := lowR_temps hr

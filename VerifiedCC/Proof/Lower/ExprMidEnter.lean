@@ -84,7 +84,7 @@ theorem Ent.wrongs {k : C.RExpr} (h : Ent L a k m (fun _ => False)) : Wrongs L a
   · exact h.elim
 
 theorem Wrongs.of_redWrong {x : C.RExpr} (h : C.RedWrong ⟨L, a⟩ x m) : Wrongs L a x m :=
-  ⟨fun x => x, x, m, IsCtx.id, .refl, h⟩
+  ⟨fun x => x, x, m, IsCtx.id, .refl, .inl h⟩
 
 /-- What the load of a combined redex gives, at the redex with its
 operands' values. -/

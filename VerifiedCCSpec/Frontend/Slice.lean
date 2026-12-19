@@ -2833,10 +2833,13 @@ such elements, not volatile; or a complete structure (no union) without
 a flexible array member or bit-fields, whose members are of such types,
 not volatile, each with its storage size (`C.layoutSize`), and cover every
 byte of its size. `fuel` bounds the depth of structures within
-structures; `copyOk` gives it the number of entries of the table plus
-one, which no nesting in an acyclic table (every table the frontend
-builds: a structure cannot hold itself) exhausts. Floating, enumerated,
-complex and atomic members, and nested unions, are refused. -/
+structures: a structure met with no fuel left is refused (`false`), so
+running out narrows the slice and admits nothing. `copyOk` gives it
+`cs.size + 1`, the number of entries of the table plus one: a
+well-formed table (acyclic, as every table the frontend builds is: a
+structure cannot hold itself) nests structures at most `cs.size` deep,
+so no such table exhausts it. Floating, enumerated, complex and atomic
+members, and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) : Nat → CType → Bool
   | _, .int _ | _, .pointer _ => true
   | fuel, .array (.mk t q _) (.fixed _) => !q.volatile && copyTyOk cs fuel t

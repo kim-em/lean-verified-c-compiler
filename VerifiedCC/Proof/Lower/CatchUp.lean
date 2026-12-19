@@ -209,9 +209,10 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- C reaches an undefined redex by redex steps. -/
+/-- C reaches an undefined redex, or a stuck structure or union node
+(`AggStuck`), by redex steps. -/
 def Wrongs (L : C.Linked) (a : C.Act) (k : C.RExpr) (m : C.Mem) : Prop :=
-  ∃ K r m₁, IsCtx K ∧ RStar L a k m (K r) m₁ ∧ C.RedWrong ⟨L, a⟩ r m₁
+  ∃ K r m₁, IsCtx K ∧ RStar L a k m (K r) m₁ ∧ (C.RedWrong ⟨L, a⟩ r m₁ ∨ AggStuck ⟨L, a⟩ r m₁)
 
 /-- C evaluates `k` to a value of the lowered result `r`, with no change
 of memory, or goes wrong on the way. -/

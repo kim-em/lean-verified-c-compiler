@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Monad
 import VerifiedCCSpec.Frontend.Typed
+import VerifiedCC.Frontend.CopyFacts
 
 /-!
 # The lowering of expressions does not fail on `Typed` expressions
@@ -384,30 +385,6 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
   rw [rvalueNode]; split
   · rfl
   · rename_i hc; exact absurd h (hc k)
-
-/-- What `Typed` asks of a structure assignment (`Typed.aggAssignOk`). -/
-theorem aggAssignOk_spec {Y : Typed.Ctx} {l r : Ast.Expr} {ty : QualType} {fl : Bool}
-    (h : Typed.aggAssignOk Y l r ty fl = true) :
-    ∃ k e cf fe rty c lc, r = .mk (.conv .lvalue e cf fe) rty c lc ∧ l.ty.ty = .composite k ∧ ty.ty = .composite k ∧
-      e.ty.ty = .composite k ∧ rty.ty = .composite k ∧ l.ty.quals.volatile = false ∧
-      e.ty.quals.volatile = false ∧ Typed.lvalue Y e fl = true ∧ Slice.copyOk Y.P.composites k = true := by
-  unfold Typed.aggAssignOk at h
-  split at h
-  · rename_i e cf fe rty c lc
-    split at h
-    · rename_i k hk
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨he, hsh⟩, hok⟩ := h
-      unfold Slice.aggAssignShape at hsh
-      split at hsh
-      · rename_i c₀ c₁ c₂ c₃ h0 h1 h2 h3
-        simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hsh
-        obtain ⟨⟨⟨⟨e1, e2⟩, e3⟩, v1⟩, v2⟩ := hsh
-        rw [hk] at h1; cases h1; subst e1 e2 e3
-        exact ⟨_, e, cf, fe, rty, c, lc, rfl, hk, h0, h2, h3, v1, v2, he, hok⟩
-      · cases hsh
-    · cases h
-  · cases h
 
 /-- The left operand of a structure assignment has no lowered scalar type. -/
 theorem styOf?_comp {T : Target} {k : Nat} {fl : Bool} : styOf? T (.composite k) fl = none := by
