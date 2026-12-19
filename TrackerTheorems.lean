@@ -74,4 +74,5 @@ import TrackerTheorems.Rgb.PrintSpec
 import TrackerTheorems.Rgb.Program
 import TrackerTheorems.Rgb.Spec
 import TrackerTheorems.Rgb.Start
+import TrackerTheorems.Rgb.Whole
 import TrackerTheorems.Rgb.Output
