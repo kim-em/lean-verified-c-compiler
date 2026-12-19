@@ -607,7 +607,7 @@ chose** (a result `BinPermitted` allows; the conversions from `double`
 to `double` keep their operand, `cv64`): of a C redex that is not undefined, C's step is to
 `z`, the stored value and the lowered result. -/
 theorem fcomp_nan_path {z : BitVec 64}
-    (hz : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add 0 sNaN64 z)
+    (hz : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add (.ofBits 0) (.ofBits sNaN64) (.ofBits z))
     (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
     (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.flt .f64) .f64 .add) (hv : l.ty.quals.volatile = false)
     (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
@@ -655,8 +655,8 @@ theorem fcomp_nan_path {z : BitVec 64}
 /-- Both choices are permitted: the sum `+0.0` and the quiet NaN; so
 `fcomp_nan_path` applies to each, and the step it requires is to the sum
 chosen. -/
-example : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add 0 sNaN64 0 ∧
-    X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add 0 sNaN64 qNaN64 :=
+example : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add (.ofBits 0) (.ofBits sNaN64) (.ofBits 0) ∧
+    X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add (.ofBits 0) (.ofBits sNaN64) (.ofBits qNaN64) :=
   ⟨by decide +kernel, by decide +kernel⟩
 
 /-- **A lowered store that clashes with an unsettled write of an operand

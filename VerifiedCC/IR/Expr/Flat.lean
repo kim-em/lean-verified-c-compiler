@@ -91,8 +91,8 @@ identity to the same format (no instruction), else the x86 result
 def fconvBits : (f f' : C.FFmt) → BitVec f.bits → BitVec f'.bits
   | .f32, .f32, a => a
   | .f64, .f64, a => a
-  | .f32, .f64, a => X86Float.C.Single.toDouble a
-  | .f64, .f32, a => X86Float.C.Double.toFloat a
+  | .f32, .f64, a => (X86Float.C.Single.toDouble (IEEEFloat.F32.ofBits a)).toBits
+  | .f64, .f32, a => (X86Float.C.Double.toFloat (IEEEFloat.F64.ofBits a)).toBits
 
 /-- Flat evaluation. `none`: the C operator is undefined, or a symbol or
 slot has no address. -/

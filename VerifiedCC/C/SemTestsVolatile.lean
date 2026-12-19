@@ -1058,7 +1058,7 @@ def d2p24p1 : BitVec 64 := 0x4170000010000000
 /-- Binding `x` of `int g(x) float x; ...` to a `double` `a` stores any
 `float` `r` that `(float)a` may give (`BindParams.consFlt`), byte by byte. -/
 theorem knr_float_bind_of (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a : BitVec 64) (r : BitVec 32)
-    (hr : X86Float.C.Double.ToFloatPermitted a r) :
+    (hr : X86Float.C.Double.ToFloatPermitted (.ofBits a) (.ofBits r)) :
     ∃ a₁ m₁, BindParams L (Act.start u d body) Mem.empty [pKnrFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = (bytesOfInt 4 r.toNat).map .int := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl
@@ -1081,7 +1081,7 @@ def pKnrVFlt : Param :=
     incoming := dblTy }
 
 theorem knr_volatile_float_bind (d : FunctionDecl) (body : FunctionBody) (a : BitVec 64) (r : BitVec 32)
-    (hr : X86Float.C.Double.ToFloatPermitted a r) :
+    (hr : X86Float.C.Double.ToFloatPermitted (.ofBits a) (.ofBits r)) :
     ∃ a₁ m₁, BindParams L (Act.start 0 d body) Mem.empty [pKnrVFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → bk.volatile = [(0, 4)] := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨pl2, ?c1⟩ rfl rfl

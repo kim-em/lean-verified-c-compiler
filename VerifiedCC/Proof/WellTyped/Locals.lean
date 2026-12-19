@@ -183,7 +183,7 @@ theorem scoped_of : ∀ (s : Stmt) {Γ : Env} {loc : SrcPos} {inScope : List Str
     cases hw with
     | block _ h =>
       simp only [Typed.stmtScoped, Typed.stmtArrScoped]
-      simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
+      simp only [Slice.checkStmt, Slice.checkStmts] at hc
       refine (scopedList_of ss h (hvm.enterBlock _) (fun x hx => ?_) hc :)
       rcases List.mem_append.1 hx with hx | hx
       · exact List.mem_append_right _ hx

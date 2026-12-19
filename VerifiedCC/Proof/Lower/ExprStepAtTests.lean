@@ -824,7 +824,7 @@ example {G : Cfg.Ctx} {ρ : Cfg.Temps} (m : C.Mem) :
 a signalling NaN, the sum is no `fmin`/`fmax` tie, and the reference sum
 is not a NaN, so a permitted result is the reference exactly. -/
 theorem sum_half {r : BitVec 64}
-    (h : X86Float.C.Double.BinPermitted .add 0x3FE0000000000000 0x3FF0000000000000 r) : r = 0x3FF8000000000000 := by
+    (h : X86Float.C.Double.BinPermitted .add (.ofBits 0x3FE0000000000000) (.ofBits 0x3FF0000000000000) (.ofBits r)) : r = 0x3FF8000000000000 := by
   unfold X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.Permitted IEEEFloat.C.BinOp.PermittedBy at h
   split at h
   · rename_i hs; exact absurd hs (by decide +kernel)
@@ -833,7 +833,7 @@ theorem sum_half {r : BitVec 64}
   exact (h.1 (by decide +kernel)).trans (of_decide_eq_true (inst := instDecidableEqBitVec _ _) (by decide +kernel))
 
 theorem sum_threeHalves {r : BitVec 64}
-    (h : X86Float.C.Double.BinPermitted .add 0x3FF8000000000000 0x3FF0000000000000 r) : r = 0x4004000000000000 := by
+    (h : X86Float.C.Double.BinPermitted .add (.ofBits 0x3FF8000000000000) (.ofBits 0x3FF0000000000000) (.ofBits r)) : r = 0x4004000000000000 := by
   unfold X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.Permitted IEEEFloat.C.BinOp.PermittedBy at h
   split at h
   · rename_i hs; exact absurd hs (by decide +kernel)

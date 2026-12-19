@@ -128,7 +128,7 @@ below) are hypotheses of the C17 corollary, not source-check reasons. The list i
   included, and with one thread live an `asm` write-only memory operand over
   a location with an atomic history (N7). The static part of N7, an `asm` memory operand of
   `_Atomic` type, is an intake refusal;
-* for an initialised automatic aggregate whose address can escape or that has an `_Atomic` subobject at any depth, a `goto` after its declaration in its block, at any depth, to a label at or before it in that block, at any depth (N8(c)), which C17 defines and which intake refuses from PR C6 on, again after docs/design/C17-PROFILE.md's PR 3 lifts `slice.goto-reinit` and `slice.jump-init` (main refuses it today), and, for a direct AST client, a second or nested `.init` of it, or a naming of it before its `.init` other than in the run of hoisted single-store `__initv` address temporaries directly before it, named only by its `.init` (CONCURRENCY.md 1.4, N8's prefill invariant);
+* for an initialised automatic aggregate whose address can escape or that has an `_Atomic` subobject at any depth, a `goto` after its declaration in its block, at any depth, to a label at or before it in that block, at any depth (N8(c)), which C17 defines and which intake refuses from PR C6 on, again after docs/design/C17-PROFILE.md's PR 3 lifts `slice.goto-reinit` and `slice.jump-init` (main refuses it today), and, for a direct AST client, a second or nested `.init` of it, or a naming of it before its `.init` (CONCURRENCY.md 1.4, N8's prefill invariant);
 * `__atomic_always_lock_free` whose pointer argument is not a null
   pointer constant (CONCURRENCY.md 1.4), a GNU extension, the inline
   GNU `__atomic_test_and_set` (its result differs from GCC's for an old
@@ -601,45 +601,132 @@ structural comparison of `Ast.Program`).
   `docs/TOOLCHAIN.md`), so the intake
   refuses, by a conservative test, not a check of an observable
   difference, a list where some value may read or modify memory
-  (`Slice.Expr.initPure`), and either the stores are out of layout order
-  (`layoutDescentAt?`) or such a value names the object and there is a
+  (`Slice.Expr.initPure`), and either the stores (`.store` steps) are out
+  of layout order (`layoutDescentAt?`) or such a value names the object and there is a
   zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
   is refused though `n` is an ordinary local independent of `p`, and no
   observation changes.
   Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
-* **An initialiser that names the object it initialises, in a store
-  after the first elaborated step** (`slice.init-order`,
-  `Slice.checkHoisted`; the first step may be an implicit zero, so
-  `int a[2] = { [1] = a[0] };` hoists its only explicit initialiser, and
-  a GNU range's one written value gives several stores). The frontend
-  evaluates such a value into a temporary before every store of the
-  object (lean-c-frontend 63fa194, `hoistSelfReads`); GCC 11's order
-  among the stores can differ (`tests/intake/reject/init-hoisted.c`:
-  GCC's `a[1]` is 9, the frontend's order's 0; `init-hoisted-read.c`:
-  GCC reads `a[0]` after its store, the frontend's order before it). The
-  hoisting also puts the value before the initialisers before it: in
-  `struct S { int x; int *p; } s = {first(), &s.x + 32};` the
-  out-of-bounds addition comes before `first()`, which GCC calls first
-  (if it traps, GCC's execution is defined). So the intake refuses such a
-  value unless it is an address whose evaluation cannot be undefined
-  (`Slice.Expr.hoistSafe`: names, members, `&`, decays, and a literal
-  index (`constIdx?`) into a fixed-length array within its bounds, `&a[k]` and `a + k`
-  up to one past the end (6.5.6p8 for both spellings, with 6.5.3.2p3
-  making `&a[k]` the addition); a converted index only when the
-  constant is in 0..127, which the conversions `constIdx?` follows (not one to `_Bool`)
-  keep (6.3.1.3p1),
-  so `(unsigned int)(signed char)255` is refused; `.x = &s.y`, `&s.a[1]`
-  and `&s.a[2]` on an `int a[2]` are accepted; `hoisted_unsafe_rejected`).
-  This refuses programs main admitted before the frontend hoisted
-  (`int a[2] = {1, a[0]};`, whose steps then evaluated `a[0]` in place,
-  after the store of 1, and the trap example). Lifting it needs the frontend to keep the value
-  in place or to mark the hoisting (kim-em/lean-c-frontend#233), or the
-  semantics to give GCC's order (#368).
-  A C local named `__initv` that shadows another, which the frontend
-  renames `__initv.N`, the temporaries' form, is refused with it
-  (`Slice.isUserInitvName`, `user_initv_rejected`), so that its read does
-  not pass for a temporary's; the identifier is reserved (C17 7.1.3).
+* **An initialiser value that names its object and may read or modify
+  an object** (`slice.init-order`, `Slice.compSelfUseAt?`, `Slice.selfReadAt?`).
+  Four separate refusals, each with its own lift:
+  1. *An initialiser with a member step* (`compSelfUseAt?`: an object
+     with a structure or union in it, initialised member by member): any
+     such value is refused, the braced list included (`struct S s = {1,
+     (s.a = 9, 2)};`, `{1, s.a ? 2 : 3}`), because the pinned frontend
+     elaborates a compound literal of the structure's type as the list it
+     holds (GNU, `compoundAsList?`), and `struct S s = (struct S){1, (s.a
+     = 9, 2)};` gives `s.a == 1` in C17 (the literal is its own object,
+     6.5.2.5p4-p6, 6.7.9p13), 9 in the steps (GCC gives 9 too). Main
+     refused these too. Lifting it needs the frontend to keep the
+     literal's origin in the steps, and then the rules below for
+     structures.
+  2. *A read of a subobject no earlier step stored*, in an array of
+     scalars: `{a[1], 1}`, `{1, a[1]}` and a variable index (`{1, a[i]}`,
+     which may be `a[1]`) are refused; `int a[2] = {1, a[0]};` is
+     accepted. The read is of an indeterminate value (no prefill for an
+     array of scalars, `Step.initS`; a structure would read the
+     prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
+     possibly unspecified value). Lifting it needs the intake to rely on
+     the indeterminate-value rules (`c17-147`), and for structures a
+     prefill that keeps the indeterminate bytes of the subobjects the
+     initialiser stores. Passing the object's address on (`{1,
+     f(&a[1])}`) is refused too, and needs more than that: the callee may
+     write through the pointer, and `int a[12] = {1, put(&a[2]), 0, ...};`
+     with `put` storing 9 gives 9 under the pinned GCC (which zeroes the
+     array first and makes no store of the 0) and 0 in list order, so its
+     lift needs the escape analysis of refusal 4 and the store agreement
+     of refusal 3 as well.
+  3. *A write the pinned GCC may order differently*: a value may write,
+     by a simple assignment to a constant path, only elements earlier
+     steps stored or ones a later step stores a bare nonzero integer
+     constant into (an `.intConst` with no conversion, so `3U` into an
+     `int` element does not count, though its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
+     since GCC at `-O0` zeroes a large array first and leaves out its
+     explicit stores of 0: `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order
+     (tests/intake/reject/init-self-write-zero.c; on main refused for
+     the write in the second value, accepted in the first). This is a
+     GCC-agreement refusal (decision 43), independent of any prefill.
+     C17 fixes the 0 here (6.5.17p2 sequences the write before the
+     value 2, and 6.7.9p19 the initialisation of `a[2]` after `a[1]`'s),
+     so neither the lowering alone (the target would return 9 for a
+     source that returns 0) nor the semantics (it would lose the defined
+     execution, `1 / (a[2] == 0)`) can follow GCC's skipped store:
+     lifting it needs a proof that the skipped store is unobservable in
+     the admitted programs, or a baseline that agrees on the observable
+     case.
+  4. *A value naming the object that may read or modify an object, after
+     a stored value naming it that reads nothing, or after a write*
+     (`dirty`): a value reads or writes, not both (`{1, (a[0] = 9,
+     a[0])}`), and after any stored value naming the object that reads
+     nothing (an address, `{a, a[0]}`, and conservatively a value computed
+     from one, `{a != 0, 1, a[0]}`) or after a write, a later value naming
+     the object must itself read nothing (`{1, (a[0] = 9, 2), a[0]}` and
+     `{1, (a[0] = 9, 2), (a[1] = 5, 3)}` are refused, though list order
+     fixes their values; `{1, (a[0] = 9, 2), a != 0}` is accepted), since the slice tracks neither pointers stored in the
+     object nor which bytes a write to a union member leaves unspecified
+     (6.2.6.1p7). Lifting it needs that tracking.
+  A whole-object store (a scalar's initialiser, `int x = x + 1;`) is not
+  checked: it has no prefill.
+* **GNU range designators whose value reads an object**
+  (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
+  lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
+  a range's value in a `__range.N` temporary when it reads an object, not
+  only when it has side effects: the first surviving store of each
+  such leaf assigns its temporary and the leaf's later stores read it, so the value is evaluated
+  at most once. It does so only for a range of more than one element
+  (`[0 ... 0] = n` is one store, accepted), with one temporary for each
+  such expression leaf of the range's value (`[0 ... 1] = {n, m}` gets
+  two, each refused; `[0 ... 1] = s` with a structure `s` gets one of the
+  structure's type). The
+  pinned frontend mis-elaborates a range nested in such a range
+  (`struct R r[2] = {[0 ... 1] = {.v = {[0 ... 1] = n}}};` reads an
+  undeclared `__range.0`), which the driver reports as the frontend's
+  well-typedness failure before the slice check. The intake has no rule for that
+  temporary and refuses the range. So `int a[2] = {[0 ... 1] = n, [1] =
+  0};`, which the intake accepted while the frontend repeated such a
+  value at each element (one read survived the override), is now
+  refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
+  replicated reads (`checkReplicated`), is refused for the temporary too
+  (`tests/lean/IntakeTests.lean`, the range guards). A range with no
+  temporary repeats each leaf of its value at each element (an
+  expression as a store, a string as a string step, `{}` as a zero
+  step); the intake accepts the repeated expression stores only when
+  every evaluation gives one value (`Slice.checkReplicated`, for an
+  automatic object; a static one's typed initialiser is checked
+  recursively, `Slice.checkStaticInit`, and its flattened values by
+  `Slice.checkGlobal`, so `unsigned long p[2] = {[0 ... 1] = (unsigned
+  long)&x};` gets a `slice.init` for each retained pointer-to-integer
+  conversion): `[0 ... 1] = 7` is accepted, while `[0 ... 1] =
+  (int *)16` (each conversion takes the provenance exposed then) and,
+  with floats, a value of floating type other than a constant, or one
+  with a floating arithmetic or unary operation, a floating comparison
+  or a conversion from a floating operand in it (`[0 ... 1].x = 1.0 +
+  1.0`, `[0 ... 1] = (int)1.0`, `[0 ... 1] = (0.0 == 1.0)`, refused
+  conservatively, though these have one result; `0.0 / 0.0` may give
+  another quiet NaN at each evaluation; `[0 ... 1] = !1.5` is accepted)
+  are refused with no temporary. The pinned frontend also holds a range
+  of a block-scope `static` object in a temporary when its constant
+  value names an object it does not evaluate (`static int a[2] = {[0
+  ... 1] = 0 && n};`, and `1 ? 3 : n`, which GCC accepts): the frontend
+  refuses it (`initializer element is not constant`), and with both
+  elements overridden (`[0] = 1, [1] = 2`) the intake refuses the
+  leftover temporary (`slice.range`); `{0 && n, 0 && n}`, `[0 ... 0] = 0
+  && n` and the file-scope range elaborate and pass `Slice.check`. The source driver refuses all of these
+  earlier, `driver.bool-init` (an identifier in the static initialiser of
+  an integer object, `Driver.BoolInit`), the overridden range before its
+  `slice.range` and `unsigned long p[2] = {[0 ... 1] = (unsigned
+  long)&x};` before its `slice.init`s: the verdicts above are the
+  frontend's and `Slice.check`'s on the elaborated unit. Lifting the
+  frontend's refusal means the frontend introducing range temporaries
+  only for runtime initialisation, and admitting the programs means
+  lifting `driver.bool-init` as well. Lifting the refusal of the temporary means
+  admitting it: its assignment in the first store and its reads in the
+  later ones, with the temporary named by nothing else; lifting the
+  second needs the replicated value shared, or shown to have one
+  result.
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a source-path driver refusal outside `compileUnit`, which

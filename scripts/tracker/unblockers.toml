@@ -823,8 +823,8 @@ unblocker = "aggregates"
 # effects (Slice.lean, checkInitOrder): lean-c-frontend gives the list
 # order (lean-c-frontend#166), GCC the layout order; waits for the
 # semantics to adopt GCC's order (decision 43; docs/COMPLETENESS.md). Also
-# a value after the first naming the object, which the frontend evaluates
-# before the stores (checkHoisted, lean-c-frontend 63fa194).
+# a value with a side effect or read naming the object beside a zero or
+# string step.
 [[rule]]
 code = "slice.init-order"
 unblocker = "aggregates"

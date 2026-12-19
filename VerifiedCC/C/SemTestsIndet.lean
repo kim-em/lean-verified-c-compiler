@@ -903,10 +903,11 @@ theorem frontend_regLike_erased2 : True := by
 
 def erasedAsmSrc : String :=
   "int f(void) {\n" ++
-  "  unsigned char c, d;\n" ++
+  "  unsigned char c, d, e;\n" ++
   "  (void)sizeof ({ __asm__ (\"\" : \"=m\" (c)); 0; });\n" ++
   "  (void)_Generic(0, int: 0, default: ({ __asm__ (\"\" :: \"m\" (d)); 0; }));\n" ++
-  "  return c + d;\n" ++
+  "  (void)sizeof ({ __asm__ (\"\" :: \"rm\" (e)); 0; });\n" ++
+  "  return c + d + e;\n" ++
   "}\n"
 
 /-- The locals of `erasedAsmSrc`'s `f` by source name, with whether each
@@ -918,13 +919,14 @@ def erasedAsmLikes : Except String (List (String × Bool × Bool)) :=
     | some { body := some fb, .. } => .ok (fb.locals.toList.map fun lv => (lv.source, regLikeIn fb lv, lv.notRegisterable))
     | _ => .error "no function f with a body"
 
-/-- **Today's behaviour for an erased `asm` operand** (`c17-148`, less
-defined than GNU C): a memory operand of an `asm` in a statement
-expression that is not evaluated (`c` under `sizeof`, `d` in an
-unselected `_Generic` association) leaves no trace in the body, and the
-frontend does not mark its object, so both are taken as `register`-like,
-though GCC requires a memory operand's object to have an address.
-Pinned until the frontend marks them (lean-c-frontend#312). -/
+/-- **An erased `asm` operand** (`c17-148`): a memory-only operand of an
+`asm` in a statement expression that is not evaluated (`c` under
+`sizeof`, `d` in an unselected `_Generic` association) leaves no trace in
+the body, but the frontend marks its object `notRegisterable` (since
+lean-c-frontend#312, 4d074b96), so neither is taken as `register`-like,
+as GCC requires a memory operand's object to have an address. An erased
+operand that also allows a register (`e`, `"rm"`) sets no mark, so its
+object stays `register`-like (GCC accepts a `register` object there). -/
 theorem frontend_regLike_erased_asm : True := by
   run_tac do
     match erasedAsmLikes with
@@ -932,8 +934,20 @@ theorem frontend_regLike_erased_asm : True := by
     | .ok got =>
       for n in ["c", "d"] do
         match got.find? (·.1 == n) with
-        | some (_, r, mk) => unless r && !mk do throwError m!"{n}: register-like {r}, marked {mk}"
+        | some (_, r, mk) => unless !r && mk do throwError m!"{n}: register-like {r}, marked {mk}"
         | none => throwError m!"no local {n} in {got}"
+      match got.find? (·.1 == "e") with
+      | some (_, r, mk) => unless r && !mk do throwError m!"e: register-like {r}, marked {mk}"
+      | none => throwError m!"no local e in {got}"
+    -- The body walk alone, apart from the marks: no operand survives the
+    -- erasure (C17 6.5.3.4p2, 6.5.1.1p3), so no local's address is taken.
+    match parse erasedAsmSrc with
+    | .ok p => match p.functions.toList.find? (·.name == "f") with
+      | some { body := some fb, .. } =>
+        unless (Stmt.addrTaken fb.body).isEmpty do
+          throwError m!"an operand survives: {Stmt.addrTaken fb.body}"
+      | _ => throwError "no function f with a body"
+    | .error ids => throwError m!"rejected: {ids}"
   trivial
 
 end VerifiedCC.C.SemTestsIndet

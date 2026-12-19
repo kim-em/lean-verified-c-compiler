@@ -1158,8 +1158,9 @@ relocation label's (that the label has an address is the loaded image's,
   copied from `grw`), the loop's checked in place on each pass),
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
-  designated out of order, refused as a hoisted value, see
-  `Slice.checkHoisted`, `slice.init-order`), `tests/lean/IntakeTests.lean`
+  designated out of layout order, refused as a value naming a structure,
+  `Slice.compSelfUseAt?`, whose writes no store follows, and beside string steps, see
+  `Slice.checkInitOrder`, `slice.init-order`), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their
   mutations), `IR/Lc/LowerTests.lean` (`typed_string_step`,

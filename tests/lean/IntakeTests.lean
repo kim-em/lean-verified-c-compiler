@@ -79,8 +79,10 @@ private def initialised : String :=
 -- The mask does distinguish padding where there is some (outside the slice).
 #guard (masks? "struct s { char c; int i; } v = {1, 2};").map (·.all allDefined) == some false
 
--- A GNU range initialiser with a side effect goes through a `__range.N`
--- temporary of the enclosing block (an `int` local, assigned by the first
+-- A GNU range initialiser of more than one element with a side effect,
+-- or that reads an object (since lean-c-frontend's decision 56,
+-- lean-c-frontend#318), goes
+-- through a `__range.N` temporary of the enclosing block (an `int` local, assigned by the first
 -- store and read by the others). The semantics may perform the stores in
 -- any order, so a read could precede the assignment: outside the slice
 -- (Codex review of PR 15, round 1).
@@ -89,9 +91,11 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- (`checkReplicated`).
 #guard ids? range == some ["slice.range", "slice.range"]
 -- A user's shadowed `__range`, renamed `__range.N` but no temporary, read
--- by a replicated range value.
+-- by a range value: the value reads an object, so the frontend holds it
+-- in a temporary of its own, refused for the temporary and for its
+-- replicated read.
 #guard ids? "int f(void) { int __range = 0; { int __range = 0; int a[3] = {[0 ... 1] = __range, [2] = ++__range}; return a[0]; } }" ==
-  some ["slice.range"]
+  some ["slice.range", "slice.range"]
 #guard (elab? range).map (fun p => p.functions.any fun f =>
   f.body.any fun b => b.locals.any isRangeTemp) == some true
 -- A range without side effects is a store per element, with no temporary.
@@ -99,34 +103,59 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- A user's shadowed `__range` is renamed `__range.N` too, but keeps its
 -- source name: not a range temporary.
 #guard ids? "int f(void) { int __range = 1; { int __range = 2; return __range; } }" == some []
--- A range whose value has no side effect but reads an object: one store
--- per element, each evaluating the value, which the semantics may do on
--- either side of another initialiser's side effect (GCC evaluates it
--- once): outside the slice (`checkReplicated`), with or without such a
--- side effect, in an array or in a member of its elements.
+-- A range whose value has no side effect but reads an object: the
+-- frontend evaluates it once into a temporary (decision 56), which the
+-- first store assigns and the later ones read: outside the slice, for
+-- the temporary (`checkLocal`) and for its replicated read
+-- (`checkReplicated`), with or without another side effect, in an array
+-- or in a member of its elements.
 #guard ids? "int f(void) { int i = 0; int a[3] = {[0 ... 1] = i, [2] = ++i}; return 1 / (a[0] == a[1]); }" ==
-  some ["slice.range"]
+  some ["slice.range", "slice.range"]
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [1].y = ++i}; return p[0].x; }" ==
-  some ["slice.range"]
-#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range"]
+  some ["slice.range", "slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n + 1}; return a[0]; }" == some ["slice.range", "slice.range"]
 -- The side effect between the two reads in layout order, and a range
 -- whose elements are written out of order.
 #guard ids? "struct P { int x, y; }; int f(void) { int i = 0; struct P p[2] = {[0 ... 1].x = i, [0].y = ++i}; return p[0].x; }" ==
-  some ["slice.range", "slice.init-order"]
+  some ["slice.range", "slice.range", "slice.init-order"]
 #guard ids? "int f(int n) { int a[3] = {[2] = n + 1, [0 ... 1] = n}; return a[0]; }" ==
-  some ["slice.range", "slice.init-order"]
+  some ["slice.range", "slice.range", "slice.init-order"]
 #guard ids? "struct P { int x, y; }; int f(int n) { struct P p[2] = {[0 ... 1] = {n, 1}}; return p[0].x; }" ==
-  some ["slice.range", "slice.init-order"]
+  some ["slice.range", "slice.range", "slice.init-order"]
 -- A value that reads nothing (a constant expression, an address) is in,
--- as are the same object read by distinct initialisers, and a range with
--- one element left after the overrides.
+-- as are the same object read by distinct initialisers.
 #guard ids? "int f(void) { int a[3] = {[0 ... 1] = 2 * 3 + (int)sizeof(long), [2] = 1}; return a[0]; }" == some []
 #guard ids? "int f(void) { int x = 0; int *a[2] = {[0 ... 1] = &x}; return a[0] == a[1]; }" == some []
 #guard ids? "int f(void) { int i = 0; int a[3] = {i, i, ++i}; return a[0]; }" == some []
-#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some []
+-- A range with one element left after the overrides, whose value reads
+-- an object: held in a temporary all the same (decision 56), so refused
+-- for it (`checkLocal`); accepted before, while the frontend stored the
+-- value in place (docs/COMPLETENESS.md, *GNU range designators*).
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some ["slice.range"]
+-- The same with no store of the range left: refused for the temporary
+-- alone. A range of one element gets no temporary: one store, accepted.
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
+-- A block-scope static range whose constant value names an object it
+-- does not evaluate: the pinned frontend holds it in a temporary all the
+-- same and refuses it as not constant (GCC accepts it), and with both
+-- elements overridden the intake refuses the temporary; the list, the
+-- one-element range and the file-scope range pass `Slice.check` (the
+-- source driver refuses them first, `driver.bool-init`;
+-- docs/COMPLETENESS.md, *GNU range designators*).
+#guard
+  let (tu, ds, sys) := Syntax.parseTextFull Dialect.default "t.c"
+    "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n}; return a[0]; }"
+  !ds.any (·.severity == .error) &&
+    ((Elab.elaborate {} sys tu).2.filter (·.severity == .error)).map (·.message) ==
+      #["initializer element is not constant: an object's value"]
+#guard ids? "int f(int n) { static int a[2] = {[0 ... 1] = 0 && n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { static int a[2] = {0 && n, 0 && n}; return a[0]; }" == some []
+#guard ids? "int f(int n) { static int a[1] = {[0 ... 0] = 0 && n}; return a[0]; }" == some []
+#guard ids? "int n; int a[2] = {[0 ... 1] = 0 && n}; int f(void) { return a[0]; }" == some []
 -- A byte swap or bit count reads what its operand reads.
 #guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
-  some ["slice.range"]
+  some ["slice.range", "slice.range"]
 -- A byte swap or bit count of a constant reads nothing either.
 #guard ids? "int f(void) { unsigned a[2] = {[0 ... 1] = __builtin_bswap32(0x01020304U)}; return a[0] == a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[0 ... 1] = __builtin_popcount(7U) + __builtin_clz(1U)}; return a[0]; }" == some []
@@ -145,36 +174,134 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- comes before the initialisation of `a[0]` in list order (so `a[0] ==
 -- 1`), after it in layout order (GCC's 9).
 #guard ids? "int f(void) { int a[2] = {[1] = (a[0] = 9, 2), [0] = 1}; return a[0]; }" == some ["slice.init-order"]
--- A value after the object's first step that names the object, which the
--- frontend evaluates into a temporary before the object's stores (since
--- lean-c-frontend 63fa194), GCC here in layout order among them
--- (`checkHoisted`): a write (GCC 9, the frontend's order 0) and a read
--- (GCC 1, the frontend's order an indeterminate value); after an implicit
--- zero, the only value written.
+-- A value that names the object it initialises, which the frontend
+-- evaluates in place, at its own step (lean-c-frontend's decision 56,
+-- lean-c-frontend#318). Beside a zero step it is refused
+-- (`checkInitOrder`): the implicit zero's place among the stores is the
+-- frontend's choice (6.7.9p19 leaves it open), which the intake does not
+-- rely on, though here it gives GCC's results (a write, 9, and a read
+-- after the implicit zero, 0). With no zero or string step the value
+-- reads the object at its place in list order: `{1, a[0]}` reads `a[0]`
+-- after the store of 1 (GCC's 1), accepted (docs/C-SEMANTICS.md,
+-- c17-39: C17 6.7.9p23 also allows reading it first, an unspecified
+-- value).
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
-#guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some ["slice.init-order"]
+#guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
+-- A variable index may be an unstored element: refused.
+#guard ids? "int f(int i) { int a[2] = {1, a[i]}; return a[1]; }" == some ["slice.init-order"]
+-- An array compound literal of the array's type, which the frontend
+-- elaborates as the braced list (GNU, `compoundAsList?`): accepted as
+-- `{1, a[0]}`, though GCC 11.5 refuses a non-constant array expression
+-- for an automatic array (lvcc #829); a constant one for a block-scope
+-- static array GCC accepts.
+#guard ids? "int f(void) { int a[2] = (int[2]){1, a[0]}; return a[1]; }" == some []
+#guard ids? "int f(void) { static int a[2] = (int[2]){1, 2}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
--- No hoisting: another local's compound literal or statement expression
--- (which `Expr.namesLocal` counts as naming any object).
+/-- Refused: in an array of scalars (`selfReadAt?`), a read of an
+element no earlier step stored (an indeterminate value), a write no store
+of a nonzero constant follows, a read and a write in one value, and any
+use after an address or a write; in an object with a structure in it
+(`compSelfUseAt?`, first), every value naming it that may read or modify
+an object, the structure, union and call witnesses here. -/
+theorem self_read_rejected : True := by
+  run_tac do
+    let r := ["struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / *(&s.b)}; return s.b; }",
+      "struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / s.b}; return s.b; }",
+      "int f(void) { int a[2] = {a[1], 1}; return a[0]; }",
+      "int f(void) { int a[2] = {1, a[1]}; return a[0]; }",
+      "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
+      "int f(void) { unsigned char *q; struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, 1 / *q) }; return s.b; }",
+      "int g(void); unsigned char *q; int f(void) { struct S { unsigned char *p; unsigned char b; } s = { &s.b, (q = s.p, g()) }; return s.b; }",
+      "struct S { union U { unsigned i; unsigned char c; } u; unsigned char t; unsigned v; }; int f(void) { struct S s = {{.i = 0u}, s.u.c = 0, 1u / (s.u.i >> 8)}; return s.v; }",
+      "struct S { int a, b; }; int f(void) { struct S s = { &s.a != 0, s.a }; return s.b; }",
+      -- A write and a read of a stored subobject in one value.
+      "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+      -- A write to a subobject a later step stores 0 into: the pinned GCC
+      -- (`-O0`) zeroes the array first and skips the stores of 0, so it
+      -- returns 9, list order 0; in the first value too.
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      "int f(void) { int a[12] = {(a[2] = 9, 1), 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- A constant with a conversion, even one that keeps its value 3.
+      "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3U}; return a[2]; }",
+      -- A constant that converts to 0 (`nonzeroStored` takes no conversion).
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), 4294967296LL, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[2]; }",
+      -- An address stored, then a read of a stored element.
+      "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }",
+      "int f(void) { int a[12] = {1, (a[2] = 9, 2), [2 ... 11] = 0}; return a[2]; }",
+      -- After a write, a second value writing only is refused too.
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), (a[1] = 5, 3)}; return a[1]; }",
+      -- After a write, a later read of a stored subobject.
+      "int f(void) { int a[3] = {1, (a[0] = 9, 2), a[0]}; return a[2]; }",
+      -- A compound literal of the structure's type, which the frontend
+      -- elaborates as the braced list (GNU): C17 gives `s.a` the
+      -- literal's 1, the steps 9; refused for any structure, the braced
+      -- list included.
+      "struct S { int a, b; }; int f(void) { struct S s = (struct S){1, (s.a = 9, 2)}; return 1 / (s.a == 1); }",
+      "struct S { int a, b; }; int f(void) { struct S s[1] = {(struct S){1, (s[0].a = 9, 2)}}; return 1 / (s[0].a == 1); }",
+      "struct S { int a, b; }; int f(void) { struct S s = {1, (s.a = 9, 2)}; return s.a; }",
+      "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }"].map ids?
+    unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
+  trivial
+
+/-- The self-use refusals give their own reasons: after a stored value
+naming the object (a comparison of its address too), and for an
+increment or compound assignment of a stored element. -/
+theorem self_use_reasons : True := by
+  run_tac do
+    let msgs (src : String) : Option (List String) :=
+      (elab? src).map fun p => (check p).toList.map (·.message)
+    let has (src frag : String) : Bool :=
+      (msgs src).map (fun ms => ms.length == 1 && ms.all (fun m => (m.splitOn frag).length > 1)) == some true
+    unless has "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }" "while reading nothing" do
+      throwError m!"comparison: {repr (msgs "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }")}"
+    unless has "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }" "while reading nothing" do
+      throwError "stored address"
+    unless has "int f(void) { int a[2] = {1, ++a[0]}; return a[1]; }" "an increment, a compound assignment" do
+      throwError "increment"
+    unless has "int f(void) { int a[2] = {1, a[0] += 2}; return a[1]; }" "an increment, a compound assignment" do
+      throwError "compound assignment"
+    -- A destination computed from the object: another object modified.
+    unless has "int f(void) { int out[2]; int a[2] = {1, (out[a[0]] = 2, 1)}; return a[1] + out[1]; }" "an object it designates through an index or pointer computed from it" do
+      throwError "computed destination"
+  trivial
+
+/-- In an array of scalars, a read of a stored subobject, a write to a stored
+subobject or to one a later step stores a nonzero constant into, and a
+scalar's whole-object store, which has no prefill, are accepted. -/
+theorem self_read_stored_accepted : True := by
+  run_tac do
+    let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
+      "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
+      -- A write from a later value to an element a later step stores a
+      -- bare nonzero constant into.
+      "int f(void) { int a[3] = {1, (a[2] = 9, 2), 3}; return a[2]; }",
+      -- A write after the subobject's store, which GCC makes too (9).
+      "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
+      "int f(void) { int x = x + 1; return x; }"].map ids?
+    unless r.all (· == some []) do throwError m!"got {repr r}"
+  trivial
+-- Another local's compound literal or statement expression (which
+-- `Expr.namesLocal` counts as naming any object).
 #guard ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }" == some ["slice.expr"]
 #guard ids? "int f(void) { int x = ({ int t = 1; t; }); int y = 0; return x + y; }" == some ["slice.expr"]
 -- The first value is evaluated in place, before every store, in both orders.
 #guard ids? "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }" == some []
--- A hoisted value that only takes an address in the object, out of
--- layout order: accepted (`Expr.hoistSafe`, `Expr.initPure`), also within
--- the array or one past it (`&s.a[1]`, `s.a + 2`).
+-- A value that only takes an address in the object, out of layout
+-- order: accepted, as it reads nothing (`Expr.initPure`), also within the
+-- array or one past it (`&s.a[1]`, `s.a + 2`).
 #guard ids? "struct S { int *x; int y; }; int f(void) { struct S s = {.y = 0, .x = &s.y}; return *s.x; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, &s.a[1]}; return *s.p; }" == some []
 #guard ids? "struct S { int a[2]; int *p; }; int f(void) { struct S s = {{1, 2}, s.a + 2}; return s.p == s.a + 2; }" == some []
--- A hoisted address that may be undefined is refused: the frontend
--- evaluates it before `first()`, which GCC calls first and which may end
--- the execution (`__builtin_trap`), so the hoisting would make undefined
--- an execution that is not (C17 6.5.6p8, 5.1.2.3p4).
-#guard ids? "int first(void); struct S { int x; int *p; }; int f(void) { struct S s = {first(), &s.x + 32}; return s.x; }" == some ["slice.init-order"]
-#guard ids? "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, s.a + 3}; return s.a[0]; }" == some ["slice.init-order"]
--- ... also when a GNU range replicates it: each store reads its own
--- temporary, at the value's position (`replicatedAt?` takes the read for
--- the value, `Expr.initPure`), as the address alone was before hoisting.
+-- An address that may be undefined, after a call that may end the
+-- execution: the frontend evaluates it in place, after `first()` (decision
+-- 56), as GCC does, so accepted. If `first()` returns, the addition is
+-- undefined in every order C17 6.7.9p23 allows (6.5.6p8); if it ends the
+-- execution, list order is defined, where C17 also allows the addition
+-- first (more defined, docs/C-SEMANTICS.md c17-39).
+#guard ids? "int first(void); struct S { int x; int *p; }; int f(void) { struct S s = {first(), &s.x + 32}; return s.x; }" == some []
+#guard ids? "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, s.a + 3}; return s.a[0]; }" == some []
+-- A GNU range replicating an address in the object: it reads nothing, so
+-- no temporary, one store per element of the same value: accepted.
 #guard ids? "struct S { int x; int *p[2]; }; int f(void) { struct S s = { .x = 3, .p = { [0 ... 1] = &s.x } }; return *s.p[1]; }" == some []
 #guard ids? "struct P { int x, y; }; int g(void); int f(void) { struct P p = {.y = g(), .x = 1}; return p.x; }" ==
   some ["slice.init-order"]
@@ -188,10 +315,10 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- a later initialiser with a side effect (Codex round 3). Evaluated in
 -- place, in list order, the side effect's write of `p[1].x` would come
 -- after the range's store and survive, where GCC's order
--- overwrites it. In the pinned AST the value names `p` after the first,
--- so the frontend evaluates it before every store and the range's store
--- overwrites the 9 too; `checkHoisted` refuses it (`checkInitOrder` takes
--- the temporary's read for the value, `Expr.initPure`).
+-- overwrites it. The pinned frontend evaluates it in place (decision
+-- 56), so list order keeps the 9: refused (`checkInitOrder`, first as a
+-- value naming a structure, `compSelfUseAt?`; the stores are out of
+-- layout order with a side effect besides).
 #guard ids? "struct P { int x, y; }; int f(void) { struct P p[2] = {[0 ... 1].x = 1, [0].y = (p[1].x = 9, 2)}; return p[1].x; }" ==
   some ["slice.init-order"]
 -- A range of a structure's members repeats their positions: refused, as
@@ -1136,120 +1263,100 @@ private def callS : Expr :=
       (at_ "t.c")) #[.mk (.addrOf (.mk (.var (.local "s")) intQ .lvalue (at_ "t.c"))) intQ .rvalue (at_ "t.c")]
     (.mk intQ [] false true) false) intQ .rvalue { file := "t.c", line := 1, col := 5, offset := 5 }
 
-/-- A zero step (`.a = {}`) before a store whose value has a side effect
-naming `s` is refused (also when `s`'s address is a call's argument,
-`set(&s)`), as is a string step after it; the same value
-initialising another object `t`, or with no zero or string step, is
-accepted (`int a[4] = {f()};`: no value can reach the zero steps). -/
+/-- A value with a side effect naming the structure `s` is refused
+(`compSelfUseAt?`: a compound literal of its type looks the same), with
+or without a zero or string step, as is a call given `s`'s address; the
+same `setS` initialising another object `t` is accepted (`int a[4] =
+{f()};`: no value can reach the zero steps). The zero and string check
+alone is `init_order_steps_rejected`'s. -/
 theorem init_order_names_rejected :
-    (idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 0] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
+    (idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .zero #[.member 0 1], .store #[.member 0 2] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 2] setS, .string #[.member 0 1] #[97, 98] 2]).rejections,
       idsOf (checkInitOrder "t" #[.zero #[.member 0 0], .store #[.member 0 1] setS]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 1] setS]).rejections,
+      idsOf (checkInitOrder "s" #[.store #[.member 0 0] (oneAt 1), .store #[.member 0 1] setS]).rejections,
       idsOf (checkInitOrder "s" #[.zero #[.member 0 0], .store #[.member 0 1] callS]).rejections) =
-    (["slice.init-order"], ["slice.init-order"], [], [], ["slice.init-order"]) := by
+    (["slice.init-order"], ["slice.init-order"], [], ["slice.init-order"], ["slice.init-order"]) := by
   decide +kernel
 
-/-- `s` itself at byte offset 5, an lvalue: a value that names `s` and
-reads nothing (`Expr.readsNothing`). -/
-private def nameS : Expr := .mk (.var (.local "s")) intQ .lvalue { file := "t.c", line := 1, col := 5, offset := 5 }
-
-/-- A value the frontend evaluated into a temporary before the
-initialisation of the object it names (`hoistSelfReads`,
-lean-c-frontend 63fa194: `init __initv.0` right before `init s`, the
-value naming `s`) is refused when it may read or modify an object (`setS`), in the
-block too, and accepted when `Expr.hoistSafe` holds of it (`nameS`, a
-bare designator of `s`, which the classifier accepts; the address forms
-are checked from source by `hoisted_unsafe_rejected`); a value naming
-an object initialised before it, or the initialiser of a local that is
-not a temporary (`y`), is no hoisting. -/
-theorem init_hoisted_rejected :
-    (idsOf (checkHoisted #[.init "__initv.0" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      idsOf (checkHoisted #[.init "__initv.0" #[.store #[] nameS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      idsOf (checkHoisted #[.init "s" #[.store #[.member 0 0] (readAt 9)], .init "__initv.0" #[.store #[] setS]]).rejections,
-      idsOf (checkHoisted #[.init "__initv.1" #[.store #[] setS], .init "__initv.0" #[.store #[] setS],
-        .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections,
-      (idsOf (checkStmt (at_ "t.c") (.block #[] #[.init "__initv.0" #[.store #[] setS],
-        .init "s" #[.store #[.member 0 0] (readAt 9)]])).rejections).contains "slice.init-order",
-      idsOf (checkHoisted #[.init "y" #[.store #[] setS], .init "s" #[.store #[.member 0 0] (readAt 9)]]).rejections) =
-    (["slice.init-order"], [], [], ["slice.init-order"], true, []) := by
-  decide +kernel
-
-/-- The read of a temporary the frontend hoisted a value into
-(`__initv.N`), and the same read of a user's local `y`
-and of a volatile temporary; at byte offset 9, after a value at 5. -/
-private def tmpRead (n : String) (q : QualType := intQ) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local n)) q .lvalue (at_ "t.c")) false false) intQ .rvalue
-    { file := "t.c", line := 1, col := 9, offset := 9 }
-
-/-- A GNU range's value the frontend hoisted (two temporaries' reads at
-the value's position) is no replicated value: `replicatedAt?` takes the
-read for the value hoisted (`Expr.initPure`), which `checkHoisted`
-accepts only when it reads nothing; a user local of that position's read
-is still one. -/
-theorem range_hoisted_accepted :
-    (replicatedAt? [.store #[.element 0] (tmpRead "__initv.0"), .store #[.element 1] (tmpRead "__initv.1")],
-      (replicatedAt? [.store #[.element 0] (tmpRead "y"), .store #[.element 1] (tmpRead "y")]).isSome) =
-    (none, true) := by
-  have h₁ : replicatedAt? [.store #[.element 0] (tmpRead "__initv.0"), .store #[.element 1] (tmpRead "__initv.1")] = none := by
-    unfold replicatedAt?
-    rw [show List.filterMap _ _ = [] by simp [Expr.initPure, Expr.hoistedRead, tmpRead, intQ] <;> decide]
-    dsimp only; rw [List.mergeSort_nil]; rfl
-  have h₂ : (replicatedAt? [.store #[.element 0] (tmpRead "y"), .store #[.element 1] (tmpRead "y")]).isSome := by
-    unfold replicatedAt?
-    rw [show List.filterMap _ _ = [(tmpRead "y").loc, (tmpRead "y").loc] by
-      simp [Expr.initPure, Expr.hoistedRead, tmpRead, intQ] <;> decide]
-    dsimp only; rw [sort_two]; rfl
-  rw [h₁, h₂]
-
-/-- Out of layout order, a constant and the read of a hoisted temporary
-(`struct S s = {.y = 0, .x = &s.y};`, whose `&s.y` the frontend
-hoists): accepted, as the original value reads nothing and
-`checkHoisted` refuses any hoisted value that does (`Expr.initPure`).
-The read of a user's local, or of a volatile object, is a read. -/
-theorem init_order_hoisted_read : True := by
+/-- In an array of scalars, a value writing a stored element beside a
+zero step (an element left out) is refused by the zero and string check
+alone (`selfReadAt?` accepts the write), and a stored read beside a
+string step by the same check; with neither it is accepted. -/
+theorem init_order_steps_rejected : True := by
   run_tac do
-    let r := (idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5), .store #[.member 0 0] (tmpRead "__initv.3")]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5), .store #[.member 0 0] (tmpRead "y")]).rejections,
-      idsOf (checkInitOrder "s" #[.store #[.member 0 1] (zeroAt 5),
-        .store #[.member 0 0] (tmpRead "__initv.3" (.mk (.int .int) { volatile := true } none))]).rejections)
-    unless r == ([], ["slice.init-order"], ["slice.init-order"]) do throwError m!"got {repr r}"
+    let r := ["int f(void) { int a[3] = {1, (a[0] = 9, 2)}; return a[0]; }",
+      "int f(void) { int a[4] = {1, (a[0] = 9, 2), [3] = 4}; return a[0]; }"].map ids?
+    unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
+    let c := ids? "int f(void) { int a[2] = {1, (a[0] = 9, 2)}; return a[0]; }"
+    unless c == some [] do throwError m!"control: got {repr c}"
+    -- A string step, with element paths only (the array of arrays is
+    -- refused for its type too): the zero-or-string diagnostic.
+    let ms := (elab? "int f(void) { char m[2][2] = {{1, m[0][0]}, \"x\"}; return m[0][1]; }").map fun p =>
+      (check p).toList.filter (·.id == "slice.init-order") |>.map (·.message)
+    unless ms.map (fun l => l.length == 1 && l.all (fun m => (m.splitOn "zero or string step").length > 1)) == some true do
+      throwError m!"string step: got {repr ms}"
   trivial
 
-/-- A hoisted address is refused when it may be undefined (an addition,
-or `&` of a subscript, past one past the end of a fixed-length array, or
-an index whose conversions change it: `(unsigned int)(signed char)255`
-is 4294967295) and accepted within the array, one past the end included
-(`Expr.hoistSafe`): the frontend
-evaluates it before the initialisers before it, which may end the
-execution (`first()` trapping), as GCC's order would before it. -/
-theorem hoisted_unsafe_rejected : True := by
+/-- An address in the object that may be undefined (an addition, or `&`
+of a subscript, past one past the end of a fixed-length array, or an index
+whose conversions change it: `(unsigned int)(signed char)255` is
+4294967295), after a call that may end the execution (`first()`
+trapping): accepted, as within the array. Since lean-c-frontend's
+decision 56 (lean-c-frontend#318) the frontend evaluates it in place,
+after `first()`, as GCC (`-O0`) does: before, it hoisted the value before
+`first()`, and the intake refused the addresses that may be undefined.
+If `first()` returns, an out-of-bounds address (`s.a + 3`, `&s.a[3]`)
+is undefined in every order C17 6.7.9p23 allows (6.5.6p8; `s.a + 2`,
+`&s.a[2]` and `&s.a[1]` are defined controls); if it ends the execution, list order is
+defined where C17 also allows the addition first (docs/C-SEMANTICS.md,
+c17-39). The elaborated initialiser keeps each value in its own store:
+no local besides `s`. -/
+theorem inplace_address_accepted : True := by
   run_tac do
     let pre := "int first(void); struct S { int a[2]; int *p; }; int f(void) { struct S s = {{first(), 0}, "
-    -- 255 is within `int a[256]`; converted, it is not
     let pre256 := "int first(void); struct S { int a[256]; int *p; }; int f(void) { struct S s = {{first(), 0}, "
     let w := ["s.a + (unsigned int)(signed char)255", "&s.a[(unsigned int)(signed char)255]", "s.a + 255",
       "&s.a[255]"].map fun v => ids? (pre256 ++ v ++ "}; return s.a[0]; }")
-    unless w == [some ["slice.init-order"], some ["slice.init-order"], some [], some []] do
+    unless w == [some [], some [], some [], some []] do
       throwError m!"conversions: got {repr w}"
     let r := ["s.a + 3", "&s.a[3]", "s.a + 2", "&s.a[2]", "&s.a[1]",
       "s.a + (long)1"].map fun v => ids? (pre ++ v ++ "}; return s.a[0]; }")
-    unless r == [some ["slice.init-order"], some ["slice.init-order"], some [], some [], some [], some []] do
+    unless r == [some [], some [], some [], some [], some [], some []] do
       throwError m!"got {repr r}"
+    let locals := (elab? (pre ++ "s.a + 3}; return s.a[0]; }")).map fun p =>
+      p.functions.toList.flatMap fun f => match f.body with
+        | some b => b.locals.toList.map (·.name)
+        | none => []
+    unless locals == some ["s"] do throwError m!"locals: got {repr locals}"
+    -- The steps of `s`: `first()` is stored first, the address last.
+    let kinds := (elab? (pre ++ "s.a + 3}; return s.a[0]; }")).map fun p =>
+      p.functions.toList.flatMap fun f => match f.body with
+        | some { body := .block _ ss, .. } => ss.toList.flatMap fun
+            | .init "s" st => st.toList.filterMap fun
+                | .store _ (.mk (.call ..) _ _ _) => some "call"
+                | .store _ (.mk (.ptrAdd ..) _ _ _) => some "add"
+                | .store _ _ => some "other"
+                | _ => none
+            | _ => []
+        | _ => []
+    unless kinds == some ["call", "other", "add"] do throwError m!"store order: got {repr kinds}"
   trivial
 
 /-- A C local named `__initv` that shadows another, which the frontend
-renames `__initv.N`, the name of a hoisted temporary: refused, so that its
-read does not pass for a temporary's in `checkInitOrder` (the same
-initialiser with the locals named `normal` is refused as out of layout
-order; C17 7.1.3: the identifier is reserved). -/
-theorem user_initv_rejected : True := by
+renames `__initv.N`, the name its hoisted temporaries had before
+lean-c-frontend's decision 56: an ordinary local now, read as any other
+(the same initialiser with the locals named `normal` gets the same
+verdict, refused as out of layout order). -/
+theorem user_initv_ordinary : True := by
   run_tac do
     let a := ids? "int f(int __initv) { { int __initv = 7; int a[2] = {[1] = __initv, [0] = 0}; return a[1]; } }"
     let b := ids? "int f(int normal) { { int normal = 7; int a[2] = {[1] = normal, [0] = 0}; return a[1]; } }"
     let c := ids? "int f(int __initv) { return __initv; }"
-    unless (a, b, c) == (some ["slice.init-order"], some ["slice.init-order"], some []) do
-      throwError m!"got {repr (a, b, c)}"
+    -- A shadowed `__initv` with no other reason for refusal: main refused
+    -- it by its name (`isUserInitvName`).
+    let d := ids? "int f(int __initv) { { int __initv = 7; return __initv; } }"
+    unless (a, b, c, d) == (some ["slice.init-order"], some ["slice.init-order"], some [], some []) do
+      throwError m!"got {repr (a, b, c, d)}"
   trivial
 
 theorem fun_align_rejected :
@@ -2295,6 +2402,40 @@ private def floatsOnly (src : String) : Bool :=
   (fun ids => !ids.contains "slice.init-order") == some true
 #guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
   (fun ids => !ids.contains "slice.range") == some true
+/-- A replicated floating operation is refused (`Expr.floatValued`):
+each of its evaluations may give its own NaN. -/
+theorem range_float_op_rejected : True := by
+  run_tac do
+    -- Exactly the replication refusal: no range temporary.
+    let r := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }"
+    unless r == some ["slice.range"] do throwError m!"got {repr r}"
+    let r2 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)(0.0 + 1.0)}; return a[1]; }"
+    unless r2 == some ["slice.range"] do throwError m!"under a conversion: got {repr r2}"
+    let r3 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 1.5}; return a[1].x; }"
+    unless r3 == some [] do throwError m!"a constant: got {repr r3}"
+    let r4 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)((double)0 + (double)1)}; return a[1]; }"
+    unless r4 == some ["slice.range"] do throwError m!"no floating constant: got {repr r4}"
+    -- `!` takes its floating operand unconverted: the addition is found
+    -- as an operation.
+    let r5 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !((double)0 + (double)1)}; return a[1]; }"
+    unless r5 == some ["slice.range"] do throwError m!"under '!': got {repr r5}"
+    -- A conversion from a floating constant, and a floating comparison,
+    -- with no floating operation.
+    let r6 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (int)1.0}; return a[1]; }"
+    unless r6 == some ["slice.range"] do throwError m!"a conversion: got {repr r6}"
+    let r7 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = (0.0 == 1.0)}; return a[1]; }"
+    unless r7 == some ["slice.range"] do throwError m!"a comparison: got {repr r7}"
+    -- `!` of a floating constant: an integer result, accepted.
+    let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
+    unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
+    -- A floating result with no floating operation, comparison or
+    -- conversion in it: the result type alone.
+    let r10 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = (1 ? 1.5 : 2.5)}; return a[1].x; }"
+    unless r10 == some ["slice.range"] do throwError m!"a floating conditional: got {repr r10}"
+    -- A floating negation under `!`.
+    let r9 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !-1.5}; return a[1]; }"
+    unless r9 == some ["slice.range"] do throwError m!"'!' of a negation: got {repr r9}"
+  trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
 -- whose NaN's sign and payload are unspecified) is not.

@@ -292,7 +292,7 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     | string _ _ _ => rfl
   | .block xs ⟨ss⟩, _, _, _, h, hAB, hc => by
     simp only [Typed.stmtScoped, Typed.stmtArrScoped] at h
-    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
+    simp only [Slice.checkStmt, Slice.checkStmts] at hc
     simp only [scS, scSs]
     refine (scSL_of ss h (fun x hx => ?_) hc :)
     rcases List.mem_append.1 hx with hx | hx
