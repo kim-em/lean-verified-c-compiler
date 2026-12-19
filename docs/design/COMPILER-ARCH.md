@@ -918,7 +918,7 @@ With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
 (the middle end, `Compile.middle`), `gs₁ = middles os lcs` (the units
 after each unit's level's passes, `Compile.middleAt`; milestone 8, PR
 1b-ii-a: the selection, bridge and emission facts are stated over
-`gs₁`, and the diagram's `gs` below the bridge reads `gs₁`), `ms = selUnits (rulesOf os) gs₁`
+`gs₁`), `ms = selUnits (rulesOf os) gs₁`
 (each unit `u` selected with the rules of its own options, `rulesFor` of
 `os[u]`, `os = units.map (·.1)`; before milestone 8's PR 1a, `select <$> gs`), the allocated, destructed units `as = prepare <$> ms` (`prepare =
 Destruct.unit ∘ Regalloc.unit`), `objs = emit …` of `as` (the components
@@ -930,8 +930,9 @@ and destructing first), `FL = Emit.layout L objs st` and
 Open.lts (L.toImage st)         ⊑  Mx.lts as FL             Emit.correct     (E)
 Mx.lts as FL                    ⊑  Mx.lts ms FL             Destruct.correct, then
                                                             Alloc.correct    (milestone 7)
-Mx.lts ms FL                    ⊑  Cfg.flatLTS gs FL        Select.correct_units (D)
-Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct   (C), FL.WF from Emit.correct,
+Mx.lts ms FL                    ⊑  Cfg.flatLTS gs₁ FL       Select.correct_units (D)
+Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct   (C), FL.WF from Main.layout_wf
+                                                            (Proof.Emit.layout_wf_of_gaps),
                                                             InitRel and m₀ from Bridge.init
 Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
 Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
@@ -941,7 +942,11 @@ Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (
 
 each a `Refines` from the related initial states, chained by
 `Sem.Refines.trans`. Theorem 2' adds `C.progress` to the source end, as
-`spike_no_stuck` does. Totality chains `Lower.total`, `Linearise.ok`
+`spike_no_stuck` does; it and Theorem 2 are proved for any schedule
+whose passes meet the contract. Totality's proof (for the units `middle`
+gives, through `Main.middleAt_totality`, so only for a schedule where
+`middleAt_eq` holds, today's empty one: docs/design/OPT.md, section 2.4,
+issue #770) chains `Lower.total`, `Linearise.ok`
 (with `Ssa.ssa_ok`, and `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` for
 the checks after the middle end), `Select.ok` and `Emit.total` (of the allocated, destructed unit:
 allocation and destruction keep `Mx.Ok`, the names and emission's checks
@@ -1265,7 +1270,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   (`Main/DataImage.lean`, `dataImagePiece`), so `Main/Theorems.lean`
   proves `compile_refines : RefinesStatement`, `compile_no_stuck :
   NoStuckStatement` (with `C.progress_units`) and `compile_safe :
-  SafeStatement` with no hypothesis, from `Chain.ofPieces`. They are
+  SafeStatement` with no obligation left as a hypothesis, from
+  `Chain.ofPieces`, for any schedule whose passes meet the contract
+  (docs/design/OPT.md, section 2.1). They are
   listed in `scripts/main-proved.txt` (axioms, statement type, kernels);
   their statements stay tracked through `scripts/main-statements.txt`
   (docs/design/HYGIENE.md).
@@ -1274,7 +1281,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `FreshAllocs' gs E m₀` of the units after the passes `gs`
     (`middles`; see its statement): `layout_wf`, `bridge_init`,
     `Main.imageAreaOK_of_footprint`, `progOk_of_pipeline`,
-    `funcSymsUnique_of_pipeline` (`Proof/Lower/SymsUnique.lean`) and,
+    `Main.funcSymsUnique_of_pipeline` (`Main/Compose.lean`, from
+    `Proof.Lower.funcSymsUnique`, `Proof/Lower/SymsUnique.lean`) and,
     since milestone 8's PR 1b-ii-a, `Proof.Opt.freshAllocs_of_slotDisc`
     from `Opt.Pre.slots` (docs/design/OPT.md, section 2.2; the earlier
     route was `Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`, kept
@@ -1425,7 +1433,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `total_of_passes` takes it as `names_ok`.
   - **Totality is proved** (lane T): `Main.compile_total :
     TotalIntakeStatement` (`Main/Total.lean`, `Main/Theorems.lean`), no
-    hypothesis, standard axioms only. Its domain is `Intake p ∧
+    hypothesis, standard axioms only, for a schedule where `middleAt_eq`
+    holds (today's empty one; docs/design/OPT.md, section 2.4, issue
+    #770). Its domain is `Intake p ∧
     Bounds p ∧ Names p`, with `Opts.TagOk` of each unit's options
     (`VerifiedCCSpec/Correctness.lean`, trusted;
     docs/C-SEMANTICS.md, *Implementation limits of totality*). The

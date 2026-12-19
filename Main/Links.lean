@@ -1586,8 +1586,10 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
   have hb : bases[i]? = some (o'.sections.map fun _ => 0) := by simp [bases, List.getElem?_map, hi]
   exact hS.oursOk.defDefined _ (mem_placedComps hi hb) d hd
 
-/-- **Theorem 1 from its first conjunct**: units that each compile, with
-distinct tags, that link as C units, compile to objects that link.
+/-- **Theorem 1 from its first conjunct**: units that each compile
+(every accepted unit under options of an accepted tag, `Opts.TagOk`),
+with accepted, distinct tags, that link as C units, compile to objects
+that link.
 Proved only for a schedule where `middleAt_eq` holds (issue #770,
 docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}

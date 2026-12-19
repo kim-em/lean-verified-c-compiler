@@ -27,9 +27,10 @@ only for a schedule where `middleAt_eq` holds (today's, empty; issue
 #770, docs/design/OPT.md, section 2.4). Theorem 2' does not depend on
 totality's `middleAt_totality`.
 
-This file, as every file of the chain, makes the schedule irreducible:
-no proof here may unfold it. (A named rewrite such as `middleAt_eq` is
-still available; only totality uses it, through `middleAt_totality`.)
+This file, as every file of the chain, makes the schedule irreducible,
+so no proof here closes a goal by unfolding it implicitly. (A named
+rewrite such as `middleAt_eq`, or an explicit `unfold`, still would;
+only totality uses `middleAt_eq`, through `middleAt_totality`.)
 -/
 
 namespace VerifiedCC.Main
@@ -57,8 +58,9 @@ theorem compile_safe : SafeStatement Compile.compileObj := safe_of_refines compi
 within the first slice's implementation limits (`Bounds`, `Names`)
 compiles, for every unit tag the asm library accepts; the objects of
 linked such units link with any foreign components fit for them.
-Its proof reads the units `middle` gives (`middleAt_totality`), so
-it holds only for a schedule where `middleAt_eq` does (today's, empty);
+Its current proof reads the units `middle` gives (`middleAt_totality`),
+so uses `middleAt_eq`, which today's empty schedule discharges: it is
+proved only for a schedule where `middleAt_eq` holds;
 issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
 schedule before the first pass. -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake

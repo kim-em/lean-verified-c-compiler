@@ -26,7 +26,7 @@ them:
    static storage; a revealed address is the layout's; an object of the
    environment holds the loaded bytes as integers).
 2. `StartBlocksPiece`: such an `m₀` is a `Bridge.StartMem` of the
-   linearised units under the layout.
+   units after the passes (`middles`) under the layout.
 3. `DataImagePiece`: if its initialisers are defined, the loaded flat
    memory is its data image (`Bridge.DataImage`; lane E's `Emit.data`
    for the units' objects, `StartShape` for the environment's).

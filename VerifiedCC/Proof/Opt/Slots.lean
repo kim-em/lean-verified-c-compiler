@@ -25,8 +25,9 @@ block respects `A`, every slot outside `D` has no live instance; the
 live list has no duplicates, and its instances and the slots' current
 instances are below the memory's next block identifier, which
 allocation takes. So `alloc ss` with `ss` outside `D` finds none of
-`ss` live; `alloc` puts its new instances, which are new blocks, in
-`D`; `free ss` removes them from the live list; a jump to a label
+`ss` live; `alloc ss` adds the slots `ss` to `D` and their new
+instances, which are new blocks, to the live list; `free ss` removes
+the slots' instances from the live list (and `ss` from `D`); a jump to a label
 enters a set its annotation includes, and a call or a call in starts
 at the entry, whose set includes the parameter slots, the only slots
 `BindParams` gives an instance.

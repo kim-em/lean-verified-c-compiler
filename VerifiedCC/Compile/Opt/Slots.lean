@@ -112,23 +112,6 @@ theorem tailOk_anti {A : Label → List SlotId} {t : Term} :
 label; the empty set for a label with none). -/
 def annOf (ann : List (Label × List SlotId)) (l : Label) : List SlotId := (ann.lookup l).getD []
 
-/-- The labels of `f` not yet annotated by `ann`. -/
-def unannotated (f : Func) (ann : List (Label × List SlotId)) : List Label :=
-  (f.blocks.map (·.1)).filter fun x => (ann.lookup x).isNone
-
-theorem mem_of_lookup {β : Type} : ∀ {xs : List (Label × β)} {l : Label} {b : β},
-    xs.lookup l = some b → l ∈ xs.map (·.1)
-  | [], _, _, h => by simp [List.lookup] at h
-  | (k, v) :: xs, l, b, h => by
-    by_cases hk : l = k
-    · subst hk; simp
-    · have : (l == k) = false := by simpa using hk
-      simp only [List.lookup, this] at h
-      simp [mem_of_lookup h]
-
-theorem lookup_isSome_of_block {f : Func} {l : Label} {blk : Block} (h : f.block l = some blk) :
-    l ∈ f.blocks.map (·.1) := mem_of_lookup h
-
 theorem length_filter_le_of {α : Type} {p q : α → Bool} :
     ∀ (xs : List α), (∀ x ∈ xs, q x = true → p x = true) → (xs.filter q).length ≤ (xs.filter p).length
   | [], _ => by simp
@@ -151,47 +134,69 @@ theorem length_filter_lt {α : Type} {p q : α → Bool} :
     · have := length_filter_lt xs (fun w hw => hpq w (List.mem_cons_of_mem _ hw)) y hy hp hq
       cases hq' : q x <;> cases hp' : p x <;> simp_all <;> omega
 
-theorem unannotated_lt {f : Func} {ann : List (Label × List SlotId)} {l : Label} {D : List SlotId}
-    (hn : (ann.lookup l).isNone = true) (hl : l ∈ f.blocks.map (·.1)) :
-    (unannotated f ((l, D) :: ann)).length < (unannotated f ann).length := by
-  unfold unannotated
-  apply length_filter_lt _ _ l hl hn
-  · simp [List.lookup]
+/-- The blocks of `f` by label, built once per function (the first block
+of a label, as `Func.block`). -/
+def blockMap (f : Func) : Std.HashMap Label Block := f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
+
+/-- Annotating a label of the block map leaves fewer of its labels
+unannotated. -/
+theorem unannotated_lt {bm : Std.HashMap Label Block} {ann : Std.HashMap Label (List SlotId)} {l : Label}
+    {D : List SlotId} {blk : Block} (hn : ¬ ann.contains l = true) (hb : bm[l]? = some blk) :
+    (bm.keys.filter fun x => !(ann.insert l D).contains x).length < (bm.keys.filter fun x => !ann.contains x).length := by
+  apply length_filter_lt _ _ l (Std.HashMap.mem_keys.2 (Std.HashMap.mem_iff_isSome_getElem?.2 (by rw [hb]; rfl)))
+  · simpa using hn
+  · simp [Std.HashMap.contains_insert]
   · intro x _ hx
-    by_cases h : x = l
-    · subst h; simp [List.lookup] at hx
-    · have : (x == l) = false := by simpa using h
-      simpa [List.lookup, this] using hx
+    simp only [Std.HashMap.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+    exact hx.2
 
 /-- Propagate sets along the edges from the worklist `ws` (labels with
-the set reaching them): an unannotated label takes the set it is first
-reached with, and passes on its block's set at the end. It terminates
-by the pair of the number of unannotated labels and the worklist's
-length (no fuel). -/
-def inferFrom (f : Func) (ann : List (Label × List SlotId)) : List (Label × List SlotId) → List (Label × List SlotId)
+the set reaching them): an unannotated label of the block map `bm`
+takes the set it is first reached with, and passes on its block's set at
+the end. Each label is annotated once, so the work is linear in the
+function's blocks and edges (up to the set operations). It terminates by
+the pair of the number of unannotated labels and the worklist's length
+(no fuel). -/
+def inferFrom (bm : Std.HashMap Label Block) (ann : Std.HashMap Label (List SlotId)) :
+    List (Label × List SlotId) → Std.HashMap Label (List SlotId)
   | [] => ann
   | (l, D) :: ws =>
-    if h : (ann.lookup l).isNone = true then
-      match hb : f.block l with
+    if h : ann.contains l = true then inferFrom bm ann ws
+    else
+      match hb : bm[l]? with
       | some blk =>
-        have := unannotated_lt (D := D) h (lookup_isSome_of_block hb)
-        inferFrom f ((l, D) :: ann) (blk.term.edges.map (fun e => (e.target, bodyAfter D blk.body)) ++ ws)
-      | none => inferFrom f ann ws
-    else inferFrom f ann ws
-termination_by ws => ((unannotated f ann).length, ws.length)
+        have := unannotated_lt (D := D) h hb
+        inferFrom bm (ann.insert l D) (blk.term.edges.map (fun e => (e.target, bodyAfter D blk.body)) ++ ws)
+      | none => inferFrom bm ann ws
+termination_by ws => ((bm.keys.filter fun x => !ann.contains x).length, ws.length)
+decreasing_by
+  all_goals first
+    | exact Prod.Lex.left _ _ ‹_›
+    | (apply Prod.Lex.right; simp)
 
-/-- Some block of `f` has an edge to `l`. -/
-def isTarget (f : Func) (l : Label) : Bool := f.blocks.any fun lb => lb.2.term.edges.any (·.target == l)
+/-- The labels some edge of `f` reaches. -/
+def targets (f : Func) : Std.HashSet Label :=
+  f.blocks.foldl (fun s lb => lb.2.term.edges.foldl (fun s e => s.insert e.target) s) {}
 
-/-- **The inferred annotation**: propagated from the entry, seeded with
-the parameter slots, then from each block still unannotated, seeded
-with the empty set: first the blocks no edge reaches, so that a set
-reaching a block from an unreachable predecessor is found before the
-block is seeded itself, then the rest (blocks on unreachable cycles). -/
+/-- **The inferred annotation**, as a map: propagated from the entry,
+seeded with the parameter slots; then from each block no edge reaches,
+seeded with the empty set, so that a set reaching a block from such an
+unreachable predecessor is found before the block is seeded itself; then
+from every block still unannotated, in the order of the block list,
+seeded with the empty set. -/
+def inferAnn (f : Func) : Std.HashMap Label (List SlotId) :=
+  let bm := blockMap f
+  let ts := targets f
+  (f.blocks.filter (fun lb => !ts.contains lb.1) ++ f.blocks).foldl
+    (fun ann lb => inferFrom bm ann [(lb.1, [])])
+    (inferFrom bm {} [(f.entry, f.params.map (·.1))])
+
+/-- The inferred annotation (the empty set for a label with none),
+computed once per function: the map is built before the function reading
+it. -/
 def infer (f : Func) : Label → List SlotId :=
-  annOf <| (f.blocks.filter (fun lb => !isTarget f lb.1) ++ f.blocks).foldl
-    (fun ann lb => inferFrom f ann [(lb.1, [])])
-    (inferFrom f [] [(f.entry, f.params.map (·.1))])
+  let ann := inferAnn f
+  fun l => ann.getD l []
 
 /-- **The checker**: every function of `g` respects its inferred
 annotation. -/

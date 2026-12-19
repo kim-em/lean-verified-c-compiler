@@ -93,11 +93,11 @@ are `Mx.Ok` of each allocated unit (`Select.ok_of_cfgOk`, kept by
 allocation and destruction, `Destruct.prepare_ok`) and the
 interface (`iface_lower`).
 
-**Totality is proved for the empty schedule only.** `total_of_passes`,
+**Totality's proof uses `middleAt_eq`.** `total_of_passes`,
 `Main/Total.lean` and `Main/Links.lean` read the units `middle` gives,
-through one lemma, `middleAt_totality` (`middleAt_eq`), which holds
-while the schedule is empty: Theorem 1 holds only for a schedule where
-`middleAt_eq` does. docs/design/OPT.md, section 2.4, and issue #770
+through one lemma, `middleAt_totality` (`middleAt_eq`), which today's
+empty schedule discharges (by definition): Theorem 1 is proved only for a
+schedule where `middleAt_eq` holds. docs/design/OPT.md, section 2.4, and issue #770
 (PR 1b-ii-c) make it generic in the schedule, before the first pass.
 
 The intermediate semantics are fixed (`Lc.lts`, `Cfg.lts`, `Cfg.flatLTS`,

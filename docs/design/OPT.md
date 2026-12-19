@@ -219,7 +219,8 @@ violation, holds when no model-only failure is reachable.
   that it is unreachable, as PLAN.md asks, and that pass's PR adds the
   result to this contract.
 * **F7. Passes keep the units' headers, with one named exception.** The
-  headers are the target, the ordered symbol list, the globals and the
+  headers are the target, the ordered symbol list, the string records
+  (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
   parameters, in order. `Cfg.funcIn`, the bridge's `InitRel`,
   `FuncSymsUnique` and the layout, the interface and the data image
@@ -430,10 +431,12 @@ passes through the headers), `Opt.Start` is `Main.start_of_initRel`
 (from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
 `FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. Every file
 of the chain, `Main/Theorems.lean` included, sets
-`attribute [local irreducible] Compile.Opt.schedule`, an unfolding
-check: no proof there can unfold the schedule to the empty list (a named
-rewrite such as `middleAt_eq` would still pass it; only totality uses
-one). Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
+`attribute [local irreducible] Compile.Opt.schedule`, a check of
+ordinary definitional unfolding: no proof there can close a goal by
+unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
+`congr`). It does not stop a named rewrite such as `middleAt_eq` or an
+explicit `unfold Compile.Opt.schedule`; review catches those, and the
+refinement chain has neither (only totality uses `middleAt_eq`). Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
 `Main/Links.lean`) is not yet generic: it reads `middle`'s units through
 one lemma, `Main.middleAt_totality` (`middleAt_eq`), which is proved
 only for today's empty schedule (by definition), so totality is proved
@@ -569,8 +572,9 @@ The bridge's premises on `gs₁` come from the contract:
 Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and, in
 the refinement chain, the pipeline's `ShapeExtra` check of the output
 (`Main.shapeExtra_of_pipeline`); totality needs `Opt.X64Keeps` for it
-(section 2.4). **Selection per unit.** `Select.correct_with` today selects
-every unit of the link with one list of optional rules. With mixed
+(section 2.4). **Selection per unit.** `Select.correct_with` selected
+every unit of the link with one list of optional rules (before PR 1a;
+`Select.correct_units` now takes one rule list per unit). With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
 therefore generalises it to a rule list chosen per unit (B3 adds the
@@ -716,8 +720,7 @@ place the SSA construction's reachability lemma is no longer needed for
 
 *As implemented (PR 1b-ii-a, 2026-12-19).* `Compile/Opt/Slots.lean`
 checks an annotation `A : Label → List SlotId` (`funcOk`, `tailOk`)
-with inclusion where the description above has equality: the entry's
-set includes every parameter slot, and the set at the end of a block is
+by the inclusions above: the entry's set includes every parameter slot, and the set at the end of a block is
 included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
@@ -733,8 +736,8 @@ set, first those no edge reaches; each label takes the first set that
 reaches it; it terminates by a measure, no fuel), and
 `SlotDisc.check_sound` gives `SlotDisc` from a successful check. It does
 not decide `SlotDisc`: a join first reached with a smaller set than a
-later predecessor brings fails the check though a larger set would be a
-discipline. The inference is not proved complete (a unit it fails on is
+later predecessor brings fails the check though a larger set may be a
+discipline (`SlotsTests.joinFn`). The inference is not proved complete (a unit it fails on is
 refused, F6). `Proof/Opt/Slots.lean` proves
 `freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
 by an invariant of every reachable state (each activation's live slots

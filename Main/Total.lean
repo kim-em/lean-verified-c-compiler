@@ -28,8 +28,9 @@ link conjunct follows from the first (`Links.total_of_compiles`: the
 compiled objects of linked units link, `Main/Links.lean`).
 
 The proofs read the units `middle` gives, through
-`middleAt_totality` (`Main/Compose.lean`), so totality holds only for a
-schedule where `middleAt_eq` does (today's, empty). Issue #770 (PR
+`middleAt_totality` (`Main/Compose.lean`), so they use `middleAt_eq`,
+which today's empty schedule discharges: totality is proved only for a
+schedule where `middleAt_eq` holds. Issue #770 (PR
 1b-ii-c; docs/design/OPT.md, section 2.4) makes it generic in the
 schedule: `Opt.run_refs`, emission's facts over `Opt.Refs`, and
 placeability of the passes' output.
@@ -40,7 +41,9 @@ namespace VerifiedCC.Main
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's bounds and names compiles. Proved only for a
+within the first slice's bounds and names compiles, under options whose
+unit tag the asm library accepts (`Opts.TagOk`), and the objects of
+linked such units, of distinct tags, link. Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
@@ -79,7 +82,8 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
 the lowering refuses a unit `sourceCheck` does not accept, so a unit
 that compiles satisfies the totality premise, among it `Intake`, the
 premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
-schedule meeting the contract, unlike totality, issue #770).
+schedule meeting the contract, unlike totality: issue #770,
+docs/design/OPT.md, section 2.4).
 docs/LVCC-COMPILE.md cites it:
 the unit a `lean-cc -c` object was compiled from passed the intake. -/
 theorem sourceCheck_of_compileObj {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : Backend.X64.Object}

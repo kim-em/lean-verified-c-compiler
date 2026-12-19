@@ -74,6 +74,9 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 -- Allocated on each trip and never freed: the second `alloc` finds the
 -- slot live, so no annotation exists and the check rejects it.
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.alloc [1]], jmp 1⟩)]))
+-- The same with the loop header annotated with slot 1, so the back edge
+-- passes inclusion and the `alloc` check alone rejects it.
+#guard !funcOk (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.alloc [1]], jmp 1⟩)]) (fun l => if l = 1 then [1] else [])
 -- A parameter's slot allocated again.
 #guard !SlotDisc.check (unitOf (fn [(0, .cint)] [(0, ⟨[], [.alloc [0]], .ret none⟩)]))
 -- One `alloc` naming a slot twice.
@@ -89,25 +92,32 @@ def jmp (l : IR.Label) : Term := .jump ⟨l, []⟩
 
 /-! ### More lowered programs -/
 
-/-- Some function of `g` allocates a slot. -/
-def hasAlloc (g : Cfg.Unit) : Bool :=
-  g.funcs.any fun f => f.blocks.any fun lb => lb.2.body.any fun | .alloc (_ :: _) => true | _ => false
+/-- The number of `alloc`s of a nonempty scope in `g`. -/
+def allocCount (g : Cfg.Unit) : Nat :=
+  g.funcs.foldl (fun n f => f.blocks.foldl (fun n lb =>
+    n + (lb.2.body.filter fun | .alloc (_ :: _) => true | _ => false).length) n) 0
 
 -- An unreachable `goto` into a scope: its target block is reached only
 -- from an unreachable predecessor, which the inference visits first.
 #guard let g := mid "int f(void) { return 0; L1: goto L2; { int x; L2: return 1; } }\n"
   g.funcs.length == 1 && SlotDisc.check g
--- A `goto` into a scope with a slot: the jump path allocates it (no other
--- path enters the scope).
+-- In the next three, the scope is entered only by the jump or the
+-- dispatch, and linearisation allocates its slot on each path that enters
+-- it: the number of `alloc`s is the number of such paths, so a path that
+-- lost its allocation fails the test (the check itself is about
+-- freshness, and would accept it).
+-- A `goto` into a scope with a slot: one path (the jump) enters it.
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
-  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
--- A `switch` dispatching into the scope of a slot, at the switch body's
--- top level and in a nested compound statement.
+  g.funcs.length == 1 && allocCount g == 1 && SlotDisc.check g
+-- A `switch` dispatching into the scope of a slot at the switch body's
+-- top level: two paths (`case 1` and `default`) enter it.
 #guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: return 0; } return 1; }\n"
-  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 2 && SlotDisc.check g
+-- In a nested compound statement: one path (`case 1`'s dispatch; `case 0`
+-- returns before the compound).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
     "default: return 0; } return 1; }\n")
-  g.funcs.length == 1 && hasAlloc g && SlotDisc.check g
+  g.funcs.length == 1 && allocCount g == 1 && SlotDisc.check g
 
 /-! ### SSA's synthetic entry -/
 
@@ -134,6 +144,14 @@ def loopFn : Cfg.Func :=
 -- block 2 with slot 1 live, and block 2 allocates it.
 #guard !SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 2⟩), (2, ⟨[], [.alloc [1], .free [1]], .ret none⟩),
   (5, ⟨[], [.alloc [1]], jmp 2⟩)]))
+-- A join the inference fails on, though a discipline exists: block 1
+-- reaches block 3 first with the empty set, and block 2 later with slot
+-- 1, so the inferred set of block 3 misses it; annotating block 3 with
+-- slot 1 is a discipline (it only returns).
+def joinFn : Cfg.Func :=
+  fn [] [(0, ⟨[], [], .branch (Expr.const (w := .b32) (s := true) 1) ⟨1, []⟩ ⟨2, []⟩⟩),
+    (1, ⟨[], [], jmp 3⟩), (2, ⟨[], [.alloc [1]], jmp 3⟩), (3, ⟨[], [], .ret none⟩)]
+#guard !SlotDisc.check (unitOf joinFn) && funcOk joinFn (fun l => if l = 3 then [1] else [])
 -- Without block 5, accepted.
 #guard SlotDisc.check (unitOf (fn [] [(0, ⟨[], [], jmp 2⟩), (2, ⟨[], [.alloc [1], .free [1]], .ret none⟩)]))
 

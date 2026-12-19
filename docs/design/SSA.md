@@ -634,7 +634,10 @@ what the code does.
   linearise`, whose blocks have no parameters (`Compile.Linearise.noParams`).
   The middle end is `Compile.middle lc = ssa (linearise lc)`, and
   `Main/Compose.lean`, `Main/Start*.lean`, `Main/DataImage.lean`,
-  `Proof/Iface/*` and `Proof/Emit/Total*.lean` are stated for it.
+  `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
+  milestone 8's PR 1b-ii-a the first four are stated for the units after
+  the passes (`middles`, docs/design/OPT.md, section 2.1), and totality
+  still for `middle` (section 2.4 there, issue #770).
 * **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
@@ -1927,6 +1930,14 @@ the least solution (5.4), which the solver computes and PR 6b proves
 same theorem.
 
 ## 8. How the existing proofs compose with the new passes
+
+This section describes the composition as milestone 7 built it. Since
+milestone 8's PR 1b-ii-a the passes of each unit's level run between SSA
+construction and selection: selection, the bridge and emission are stated
+over the units after the passes (`middles`), and `Opt.run_refines` links
+them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
+`middle` and is proved only for a schedule where `middleAt_eq` holds
+(docs/design/OPT.md, section 2.4, issue #770).
 
 ### 8.1 The chain
 
