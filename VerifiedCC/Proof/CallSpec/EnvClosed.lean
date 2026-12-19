@@ -300,8 +300,8 @@ def Good : State → Prop
 `asmRespOK` refuses one. The converse is not claimed: the contract may
 refuse a particular callback at an `Admissible` stack. -/
 theorem admissible_of_contractOK {L : Linked} {E : EnvSpec} {log : List Event} {V : SharedView} {stk : List Frame}
-    {f : Nat} {args : List AbiVal} {ops : List EnvOp} (hs : CallerStack stk)
-    (h : ContractOK L E log V stk (.callIn f args ops)) :
+    {f : Nat} {args : List AbiVal} {ops : List EnvOp} {top : Nat} (hs : CallerStack stk)
+    (h : ContractOK L E log V stk (.callIn f args ops top)) :
     Admissible stk := by
   match stk, hs, h with
   | [], _, _ => trivial
@@ -478,7 +478,8 @@ theorem star_wait_first {stk : List Frame} {m : Mem} {log : List Event} {c : Sta
         simpa using star_trapped hr he
 
 theorem good_callIn {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {args : List AbiVal}
-    {ops : List EnvOp} {s' : State} (h : Step L E log (.wait stk m) (some (.callIn fa args ops)) s') : Good s' := by
+    {ops : List EnvOp} {top : Nat} {s' : State} (h : Step L E log (.wait stk m) (some (.callIn fa args ops top)) s') :
+    Good s' := by
   cases h <;> simp [Good]
 
 /-- For a trace `callIn :: t ++ [ev]` ending at a waiting state: the
@@ -486,8 +487,8 @@ step of `ev` starts from a `Good` state and reaches that waiting state
 directly; the silent steps after it, if any, are idle steps at that
 wait. -/
 theorem after_event {stk : List Frame} {m : Mem} {log : List Event} {fa : Nat} {args : List AbiVal}
-    {ops : List EnvOp} {t : List Event} {ev : Event} {c : State × List Event} {stk' : List Frame} {m' : Mem}
-    (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops :: t ++ [ev]) c) (hc : c.1 = .wait stk' m') :
+    {ops : List EnvOp} {top : Nat} {t : List Event} {ev : Event} {c : State × List Event} {stk' : List Frame}
+    {m' : Mem} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops top :: t ++ [ev]) c) (hc : c.1 = .wait stk' m') :
     ∃ s₁ : State × List Event, Good s₁.1 ∧ Step L E s₁.2 s₁.1 (some ev) (.wait stk' m') := by
   obtain ⟨c₁, h₁, h₂⟩ := star_wait_first (by simpa using h)
   obtain ⟨d₁, d₂, h₃, h₄, h₅⟩ := star_split_last h₂
@@ -512,7 +513,7 @@ it if it is still live (a return frees the blocks of the activation's scopes,
 `k.scopes`, before its closure, not a block-scope `static`, and the closure skips a block once its lifetime has
 ended). -/
 theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal)
-    (ops : List EnvOp) : KeepsInv L E Mem.EnvClosed stk m log fa args ops :=
+    (ops : List EnvOp) (top : Nat) : KeepsInv L E Mem.EnvClosed stk m log fa args ops top :=
   ⟨fun t ev c stk' m' h _ hy hc => by
     obtain ⟨s₁, hg, hs⟩ := after_event h hc
     exact good_step hs hg (yields_admissible hs hy),
@@ -524,13 +525,13 @@ theorem keepsInv_envClosed (stk : List Frame) (m : Mem) (log : List Event) (fa :
 entry premises: this supplies `KeepsInv`, since the baseline invariant
 is the semantics' own (`keepsInv_envClosed`). -/
 theorem cImplements_of_total {sym : Sym} {spec : CallSpec}
-    (h : ∀ stk m log fa args ops, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
+    (h : ∀ stk m log fa args ops top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) →
       SymAddr L E m ops sym fa →
-      (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops)) →
+      (∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁.sharedView stk (.callIn fa args ops top)) →
       spec.pre ⟨log, args, ops, m.sharedView⟩ →
-      CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops) :
+      CallAdmits L E m fa args ops → CallInTotal L E spec stk m log fa args ops top) :
     CImplements L E sym spec :=
-  fun stk m log fa args ops hs hw hi ha hc hp hd =>
-    ⟨h stk m log fa args ops hs hw hi ha hc hp hd, keepsInv_envClosed stk m log fa args ops⟩
+  fun stk m log fa args ops top hs hw hi ha hc hp hd =>
+    ⟨h stk m log fa args ops top hs hw hi ha hc hp hd, keepsInv_envClosed stk m log fa args ops top⟩
 
 end VerifiedCC.Proof.CallSpec

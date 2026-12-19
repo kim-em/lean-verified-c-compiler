@@ -85,11 +85,11 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
     | callBad h1 h3 =>
       have habi := regs_args hrun
       exact ⟨_, Step.callBad (findDirect_fwd P (by rw [hrun.same.unit]; exact h1)) (by rw [argsFit_renF, habi]; exact h3)⟩
-    | @callExt _ f args ret is _ _ _ h0 h1 =>
+    | @callExt _ f args ret is _ _ _ wit h0 h1 =>
       have habi := regs_args hrun
       have := Step.callExt (P := P.map (renU S)) (FL := FL) (O := .below FL) (a := a') (args := args.map (Arg.rename (S a.fn)))
         (ret := ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn))) (is := is.map (Mx.Instr.rename (S a.fn)))
-        (t := term.rename (S a.fn)) (stk := stk') (m := m) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
+        (t := term.rename (S a.fn)) (stk := stk') (m := m) (wit := wit) h0 (by rw [findDirect_renU, hrun.same.unit, h1]; rfl)
       rw [habi] at this
       exact ⟨_, this⟩
     | @callIndInt _ g args ret is _ _ _ sym u fn fr b ρ h0 h1 h2 h3 h4 h5 h6 =>
@@ -108,13 +108,13 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       exact ⟨_, Step.callIndBad (by rw [symAt_renU, hg]; exact h0) (findDef_fwd P h1)
         (by rw [argsFit_renF, habi]; exact h3)⟩
-    | @callIndExt _ g args ret is _ _ _ sym h0 h1 h2 h3 =>
+    | @callIndExt _ g args ret is _ _ _ sym wit h0 h1 h2 h3 =>
       have habi := regs_argsInd hrun
       have hg := regs_uses hrun g (by simp [Mx.Instr.uses])
       have := Step.callIndExt (P := P.map (renU S)) (FL := FL) (O := .below FL) (a := a') (g := S a.fn g)
         (args := args.map (Arg.rename (S a.fn))) (ret := ret.map fun p => (p.1, p.2.1, p.2.2.map (S a.fn)))
         (is := is.map (Mx.Instr.rename (S a.fn))) (t := term.rename (S a.fn)) (stk := stk') (m := m)
-        (by rw [symAt_renU, hg]; exact h0) (by rw [findDef_renU, h1]; rfl) h2 (by rw [declFits_renU]; exact h3)
+        (wit := wit) (by rw [symAt_renU, hg]; exact h0) (by rw [findDef_renU, h1]; rfl) h2 (by rw [declFits_renU]; exact h3)
       rw [habi] at this
       exact ⟨_, this⟩
     | @callIndWrong _ g args ret is _ _ _ h =>
