@@ -9,6 +9,7 @@ import VerifiedCCLogic.ExprStep
 import VerifiedCCLogic.Stmt
 import VerifiedCCLogic.Assign
 import VerifiedCCLogic.IncDec
+import VerifiedCCLogic.Compound
 import VerifiedCCLogic.Rules
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
@@ -29,6 +30,9 @@ only.
 * `exec_incDec`: prefix and postfix `++` and `--` on an integer
   variable (as above), signed overflow undefined (the rule's
   side condition).
+* `exec_compound`: compound assignment `x op= e` to an integer variable
+  (as above) of a pure value, with integer conversions and arithmetic,
+  signed overflow undefined (the rule's side condition).
 * `Rules`: the statement rules `c_exec` applies.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.

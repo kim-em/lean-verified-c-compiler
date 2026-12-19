@@ -13,8 +13,9 @@ of `s` by the rules of `VerifiedCCLogic.Rules`, one rule per step,
 until it reaches a state it has no rule for: a return (`.ret`), the
 test of a loop it has been given an invariant for, or a statement
 outside the rules. Each rule's side conditions (the value of a pure
-expression, the cell an assignment or a `++`/`--` writes, the absence
-of signed overflow in a `++`/`--`, the objects a block allocates) are
+expression, the cell an assignment, a `++`/`--` or a compound assignment
+writes, the absence of signed overflow in a `++`/`--` or a compound
+assignment, the objects a block allocates) are
 tried with the discharger, `c_disch` by default; those
 it does not prove are left as goals, after the main one.
 
@@ -210,8 +211,9 @@ def ifPure (e : Expr) (rule : Name) : MetaM (Option Name) := do
   return if ← pureShape e then some rule else none
 
 /-- The rule for an expression statement or a `for` step `e`
-(`stmtRule`/`forRule`): an assignment of a pure value, or `++`/`--`. -/
-def exprRule (e : Expr) (asg incDec : Name) : MetaM (Option Name) := do
+(`stmtRule`/`forRule`): an assignment of a pure value, `++`/`--`, or a
+compound assignment of a pure value. -/
+def exprRule (e : Expr) (asg incDec compound : Name) : MetaM (Option Name) := do
   let (eh, eargs) ← headOf e
   unless eh == ``LeanCFrontend.Ast.Expr.mk do return none
   let (nh, nargs) ← headOf (argN eargs 0)
@@ -221,6 +223,9 @@ def exprRule (e : Expr) (asg incDec : Name) : MetaM (Option Name) := do
   if nh == ``LeanCFrontend.Ast.ExprNode.incDec then
     unless ← varShape (argN nargs 2) do return none
     return some incDec
+  if nh == ``LeanCFrontend.Ast.ExprNode.compoundAssign then
+    unless ← varShape (argN nargs 2) do return none
+    return ← ifPure (argN nargs 3) compound
   return none
 
 /-- The rule for a state, if `c_exec` has one: the statement's head and
@@ -244,7 +249,7 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
       let (sh', sargs') ← headOf (argN kargs 1)
       if sh' == ``Option.none then return some ``exec_nullFor
       unless sh' == ``Option.some do return none
-      exprRule (argN sargs' 1) ``exec_nullForAssign_auto ``exec_nullForIncDec_auto
+      exprRule (argN sargs' 1) ``exec_nullForAssign_auto ``exec_nullForIncDec_auto ``exec_nullForCompound_auto
     | _ => return none
   | ``LeanCFrontend.Ast.Stmt.label => return some ``exec_label
   | ``LeanCFrontend.Ast.Stmt.block =>
@@ -253,7 +258,7 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
       let (lh, _) ← headOf (argN aargs 1)
       if lh == ``List.nil then return some ``exec_block_nil
     return some ``exec_block
-  | ``LeanCFrontend.Ast.Stmt.expr => exprRule (argN args 0) ``exec_assignStmt_auto ``exec_incDecStmt_auto
+  | ``LeanCFrontend.Ast.Stmt.expr => exprRule (argN args 0) ``exec_assignStmt_auto ``exec_incDecStmt_auto ``exec_compoundStmt_auto
   | ``LeanCFrontend.Ast.Stmt.init =>
     let (ah, aargs) ← headOf (argN args 1)
     unless ah == ``Array.mk do return none
