@@ -944,8 +944,9 @@ other spellings) where they appear, `--push-state` saving the state and
 `--pop-state` restoring it (PR 61's first review). What the scan cannot
 model (a `--pop-state` without a `--push-state`, a `-L` read against the
 sysroot, `=DIR` or `$SYSROOT…`) refuses a link with records. A shared
-library with a record is refused: a link against a lean-cc shared
-object (the consumer side, PIC PR 6c) is not yet in the profile. A file that cannot be found
+library's records, a checked library's included, are not the link's:
+the library is foreign, part of the link's environment (PIC PR 6c,
+#722; docs/design/CODE-MODELS.md section 10). A file that cannot be found
 or read has no records here; the link's own map then decides
 (`Driver/Main.lean`): every record in the output must be one this scan
 found, and every record of an input the link included must be in the
@@ -1048,10 +1049,16 @@ def prescan (o : Options) (static0 : Bool) : IO Prescan := do
         | throw (IO.userError s!"lean-cc: {f}: the assembly is not UTF-8 text")
       out := out ++ notesOfAsm text; continue
     if ← System.FilePath.isDir f then continue
-    let (k, ns, l) ← scanFile f o.shared
+    -- A shared library's records (a checked library's, or one `gcc
+    -- -shared` made of recorded objects) stay in it: the library is
+    -- foreign, part of this link's environment, its units neither
+    -- replayed nor trusted (PIC PR 6c, #722; docs/design/CODE-MODELS.md
+    -- section 10). Told from its ELF header (`ET_DYN`), before its notes
+    -- or section names are read.
+    let hd ← try (do (← IO.FS.Handle.mk f .read).read 64) catch _ => pure ByteArray.empty
+    if isElf hd && elfType hd == some 3 then continue
+    let (_, ns, l) ← scanFile f o.shared
     lto := lto || l
-    if k == .shared && !ns.isEmpty then
-      throw (IO.userError s!"lean-cc: {f}: a shared library with lean-cc's units: a link against a lean-cc shared object (the consumer side, PIC PR 6c) is not yet in the profile")
     out := out ++ ns
   if let some why := unmodelled then
     -- A `-shared` link is always checked, its units compiled here or not.
@@ -1258,16 +1265,6 @@ def isLtransTemp (tmp name : String) : Bool :=
     rest.startsWith ".ltrans" && rest.endsWith ".ltrans.o" &&
     (let n := (rest.drop 7).dropEnd 9 |>.toString
      !n.isEmpty && n.all Char.isDigit)
-
-/-- Whether the file `path` is a shared library (an ELF `ET_DYN`) with
-unit records, reading its header first (most loaded files are not). -/
-def sharedWithRecords (path : String) : IO Bool := do
-  let h ← IO.FS.Handle.mk path .read
-  let hd ← h.read 64
-  unless isElf hd && elfType hd == some 3 do return false
-  match notesOfElf (← IO.FS.readBinFile path) with
-  | .ok ns => return !ns.isEmpty
-  | .error e => throw (IO.userError s!"lean-cc: {path}: {e}")
 
 /-- An archive's members, in order, each with its unit records. -/
 abbrev ArchiveIndex := Array (String × List String)

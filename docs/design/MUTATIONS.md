@@ -1926,7 +1926,8 @@ code the checker accepts, and `NamesOk` bounds no frame and no immediate.
 `Main.TotalIntakeStatement` asks that every unit of the intake that is
 within the first slice's symbol names (`Frontend.Names`) and bounds
 (`Frontend.Bounds`) compiles. `Names` rejects a used symbol that is not
-an ASCII identifier, `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
+an ASCII identifier (or a block-scope static's `name.N`, `name` an
+ASCII identifier `Names.nameOk` takes, not `str`), `_GLOBAL_OFFSET_TABLE_` or `__vcc_…` (C17 7.1.3
 reserves both; an `__asm__` label is outside C17), and two entities of
 the unit with one symbol. `Bounds` rejects an object of the unit of
 `2 ^ 62` bytes or more, by type or by initialiser. Unused declarations
@@ -1943,6 +1944,13 @@ field says.
 | `names1-distinct` | Frontend/Names | check: no distinctness rejection | IntakeTests `names_distinct_rejected` | not measured |
 | `names1-init` | Frontend/Names | names: initialisers' address symbols not checked | IntakeTests `names_init_rejected` | not measured |
 | `names1-kept` | Frontend/Names | keptFunctions: every function checked | IntakeTests `names_unused_decl_accepted` | not measured |
+| `names2-str` | Frontend/Names | blockStatic: `str` taken | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-linkage` | Frontend/Names | blockStatic: any linkage | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-status` | Frontend/Names | blockStatic: any status | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-decl` | Frontend/Names | blockStatic: any declarations | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-number` | Frontend/Names | numbered: any suffix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-prefix` | Frontend/Names | numbered: any prefix | IntakeTests `names_block_static_rejected` | not measured |
+| `names2-symok` | Frontend/Names | symOk: statics refused | IntakeTests `names_block_static_accepted` | not measured |
 | `bounds1-size` | Frontend/Bounds | maxObjSize: `2 ^ 62 + 1` | IntakeTests `bounds_size_rejected` | not measured |
 | `bounds1-init` | Frontend/Bounds | checkGlobal: initialiser length not bounded | IntakeTests `bounds_init_rejected` | not measured |
 | `bounds1-kept` | Frontend/Bounds | checkGlobal: unused declarations bounded | IntakeTests `bounds_unused_decl_accepted` | not measured |

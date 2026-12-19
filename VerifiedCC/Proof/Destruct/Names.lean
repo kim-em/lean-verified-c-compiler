@@ -47,7 +47,11 @@ theorem namesOk'_destruct {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk'
         exact (h.refs f hf lb0 h0).2 g hg
       · simp [ht, termSyms] at hg
   dataRefs := h.dataRefs
-  dataNames := h.dataNames
+  dataNames := by
+    intro g hg items hi s off hs
+    rw [refInternal_congr (m := m) (m' := Destruct.unit m) (by simp) (by simp)
+      (by simp [List.map_map, Function.comp_def])]
+    exact h.dataNames g hg items hi s off hs
 
 /-- **`NamesOk'` of the allocated, destructed unit.** -/
 theorem namesOk'_prepare {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (prepare m) := by

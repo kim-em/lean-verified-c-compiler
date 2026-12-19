@@ -52,8 +52,8 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
     {stk' stk : List Frame} {m : FMem} (hs : Same a' a) (hfn : a'.fn = func a.fn) (hok : a.fn.Ok)
     (hrg : Agree a.fn a'.regs a.regs) (hpos : Pos a.fn code term l b) (hstk : StkRel stk' stk)
     (hal : code = [] ∨ ∃ i r, code = i :: r ∧ isSelf i = false)
-    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.run a code term stk m) lb s1) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t1 := by
+    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.below FL) (.run a code term stk m) lb s1) :
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.run a' (dropSelf code ++ tailF a.fn term) (dT a.fn l term) stk' m) l' t1 := by
   rcases hal with rfl | ⟨i, r, rfl, hi⟩
   · -- The terminator.
     simp only [dropSelf, List.filter_nil, List.nil_append]
@@ -112,13 +112,13 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
             refine ⟨_, _, Step.retInt (by rw [hs.sp, hs.base]; exact h1) (ρ := ρ') ?_⟩
             rw [hsus.eret]; exact h2'
       | retOut h0 h1 h2 h3 =>
-        have := Step.retOut (P := P.map Destruct.unit) (FL := FL) (a := a') (v := v) (stk := stk') (m := m)
+        have := Step.retOut (P := P.map Destruct.unit) (FL := FL) (O := .below FL) (a := a') (v := v) (stk := stk') (m := m)
           ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1) (by rw [hs.sp, hs.base]; exact h2)
-          (by rw [SnapAt, stkReserved_rel hstk, hs.outSP]; exact h3)
+          (by rw [SnapAt, stkReserved_rel hstk, hs.outSP, hs.heap]; exact h3)
         exact ⟨_, _, this⟩
       | @retOutMissing _ _ y _ _ _ _ h0 h1 h2 h3 =>
         exact ⟨_, _, Step.retOutMissing (y := y) ((notInternal_rel hstk).mpr h0) (by rw [hs.sig]; exact h1)
-          (by rw [hs.sp, hs.base]; exact h2) (by rw [SnapAt, stkReserved_rel hstk, hs.outSP]; exact h3)⟩
+          (by rw [hs.sp, hs.base]; exact h2) (by rw [SnapAt, stkReserved_rel hstk, hs.outSP, hs.heap]; exact h3)⟩
     | trap =>
       rw [tailF_ne_jmp a.fn (by intro e h; cases h), dT_trap]
       exact ⟨_, _, Step.trap⟩
@@ -182,8 +182,8 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
 /-- **In a waiting state, the destructed units step where the original
 does.** -/
 theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.Heap} (hstk : StkRel stk' stk)
-    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.wait stk m sp h) lb s1) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.wait stk' m sp h) l' t1 := by
+    {lb : Option C.Event} {s1 : State} (hst : Step P FL (.below FL) (.wait stk m sp h) lb s1) :
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.wait stk' m sp h) l' t1 := by
   cases hst with
   | extRet h1 h2 h3 =>
     have h2' := h2
@@ -215,7 +215,7 @@ theorem fwd_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat.
 /-- During an edge, the destructed units step. -/
 theorem fwd_edge {a' a : Act} {term : Term} {l : IR.Label} {b : Block} {e : Edge} {k : Nat} {stk' stk : List Frame}
     {m : FMem} (hfn : a'.fn = func a.fn) (hok : a.fn.Ok) (hpos : Pos a.fn [] term l b) (htk : Takes FL a stk m term e) :
-    ∃ l' t1, Step (P.map Destruct.unit) FL (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) l' t1 := by
+    ∃ l' t1, Step (P.map Destruct.unit) FL (.below FL) (.run a' ((emF a.fn e).drop k) (.jmp ⟨e.target, []⟩) stk' m) l' t1 := by
   rcases Nat.lt_or_ge k (seqF a.fn e).length with hlt | hge
   · rw [emF_drop hlt]
     exact ⟨_, _, Step.exec (exec_mv _ FL _ a' m _ _)⟩

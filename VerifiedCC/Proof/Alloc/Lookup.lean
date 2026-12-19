@@ -92,10 +92,10 @@ theorem declFits_renU (name : String) (args : List Arg) (ret : Option (Bits × O
   congr 1; funext u
   cases ret <;> simp [renU, List.map_map, Function.comp_def, Arg.rename]
 
-theorem EnvResp_renU : EnvResp (P.map (renU S)) FL = EnvResp P FL := by
+theorem EnvResp_renU : EnvResp (P.map (renU S)) FL (.below FL) = EnvResp P FL (.below FL) := by
   unfold EnvResp; rw [symsOf_renU, readOnly_renU]
 
-theorem EnvRespBad_renU : EnvRespBad (P.map (renU S)) FL = EnvRespBad P FL := by
+theorem EnvRespBad_renU : EnvRespBad (P.map (renU S)) FL (.below FL) = EnvRespBad P FL (.below FL) := by
   unfold EnvRespBad; rw [symsOf_renU, readOnly_renU]
 
 end VerifiedCC.Proof.Alloc
