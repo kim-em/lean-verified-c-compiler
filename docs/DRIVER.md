@@ -773,7 +773,8 @@ are declared. A contract
 `SIG` is `N` (`N` INTEGER arguments, an INTEGER or `void` result), `N+M`
 (and `M` SSE arguments, `float` or `double`), either followed by `:sse`
 for a `float` or `double` result, in `%xmm0`, or `:int`, the default
-(`CheckImage.parseForeign`, `ImageCheck.ForeignFn`).
+(`CheckImage.parseForeign`, `ImageCheck.ForeignFn`). The counts are of
+the named parameters: `printf` is `printf:1`, whatever a call passes.
 `--emit-c-unit=FILE.c [-o OUT]` takes no frontend option but the
 code-model flags, `-fvisibility=hidden` or `-fvisibility=default`, and
 an optimisation level (`-O`, `-O0` … `-Og`, the last of them applying;

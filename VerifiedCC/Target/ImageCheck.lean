@@ -39,8 +39,9 @@ units and the declared foreign components:
    past the end of a section, such as `_end`, label no byte and are left
    out) and, for the foreign functions
    the declarations name (`ForeignFn`: the name and the function's
-   contract, its numbers of INTEGER and SSE arguments and its result's
-   class), their arities (the INTEGER count). The
+   contract: its named parameters' numbers of INTEGER and SSE arguments,
+   all of them for a non-variadic prototype, and its result's class),
+   their arities (the INTEGER count). The
    environment's return label (`envRet`) is a symbol of the image in
    foreign code;
 4. the components are linked by the model's linker (`Link.link`, which
@@ -2459,8 +2460,9 @@ external linkage, no unit defining them and some unit using them (as
 variadic one, `printf`, its named parameters': a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
-source event's argument list, so this contract neither gives nor bounds
-that list): the prototypes `arityProblems` compares the contracts with.
+source event's argument list, so this contract gives the named
+parameters' counts, a lower bound of a call's, and leaves the call's
+whole list and its upper bound to the call path): the prototypes `arityProblems` compares the contracts with.
 C3: kept until PR C3 removes the arity-dependent checks. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
@@ -2478,7 +2480,8 @@ arguments, and the same result class (for a variadic prototype,
 `printf`, its fixed parameters' contract, metadata only: a call's actual
 arguments are the ABI relation's, `AbiMatch`). `--foreign=get:1` against the
 units' `int get(void);` is refused, and so is `--foreign=get:0` against
-`double get(void);`: the contract describes another calling convention
+the contract `protoOf` gives `double get(void);` (`get:0:sse`; the
+intake refuses such a unit until PR S2b2): the contract describes another calling convention
 than the one the units' calls follow. C3: kept until PR C3 removes the
 arity-dependent checks. -/
 def arityProblems (protos foreign : List ForeignFn) : List Problem :=

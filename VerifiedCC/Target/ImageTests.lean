@@ -2002,8 +2002,28 @@ def scaleUnit : LeanCFrontend.Ast.Program where
 def scaleLinked : C.Linked :=
   { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [scaleUnit] }
 
+/-- A variadic foreign `double mix(long, double, ...)`, used by `main`:
+its contract counts its named parameters only, whatever a call passes
+after them (`mix:1+1:sse`). -/
+def mixTy : LeanCFrontend.Ast.FunType :=
+  .mk (.ofType (.float .double)) [.ofType (.int .long), .ofType (.float .double)] true true
+
+def mixMain : LeanCFrontend.Ast.FunctionBody :=
+  let e (n : LeanCFrontend.Ast.ExprNode) (t : LeanCFrontend.Ast.CType) : LeanCFrontend.Ast.Expr :=
+    .mk n (.ofType t) .rvalue default
+  { params := #[], locals := #[],
+    body := .expr (e (.call (e (.var (.global "mix")) (.pointer (.ofType (.function mixTy))))
+      #[e (.intConst 1) (.int .long), e (.intConst 2) (.float .double), e (.intConst 3) (.float .double)]
+      mixTy false) (.float .double)) }
+
+def mixLinked : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ scaleUnit with
+      functions := #[scaleDecl "mix" mixTy none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some mixMain)] }] }
+
 theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf scaleLinked) [scaleProto]
+  run_tac expectEq (protosOf mixLinked) [{ name := "mix", arity := 1, sse := 1, sseRet := true }]
   trivial
 
 /-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the

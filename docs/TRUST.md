@@ -470,8 +470,8 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six parameters per function and per call's function
-type, a variadic call's arguments in all being bounded by the trusted
+`Frontend.Bounds` (six parameters per defined function, per declaration
+the unit uses and per call's function type, a variadic call's arguments in all being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
@@ -563,9 +563,12 @@ alignment specifiers across units). The premises:
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution and has arity metadata takes at
-  most six INTEGER arguments: its arity is its contract's INTEGER count,
-  `ImageCheck.ForeignFn`; one without metadata is unconstrained here) and
+  foreign function that wins resolution of a name the units do not
+  define has, if it has arity metadata, `SymDef.arity`, at most six; one
+  without metadata is unconstrained here. For a checked image
+  `ImageCheck.modelWith` sets that metadata to the declared contract's
+  INTEGER count, `ImageCheck.ForeignFn`, of a variadic prototype its
+  named parameters') and
   `noArity` (one that wins resolution of a name the units refer to gives
   its arity). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
@@ -2180,9 +2183,10 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
 their interface), that every declared foreign function with a
 prototype of its name in `protos` is declared
-(`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: its
-numbers of INTEGER and SSE arguments and its result's class, for a
-variadic one (`printf`) its fixed parameters' (`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
+(`--foreign=NAME:N[+M][:sse|:int]`) with that prototype's contract: the
+numbers of INTEGER and SSE arguments of its named parameters (all of
+them, unless it is variadic, `printf`), and its result's class
+(`ImageCheck.ForeignFn`, `protoOf`, `arityProblems`; PR 21's third
 review; it stays until PR C3 removes the arity-dependent checks). The
 link model's arity of a foreign function is its INTEGER count, which
 `LinkError.arity` bounds by six; the check refuses a contract with more
