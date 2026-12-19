@@ -2044,6 +2044,22 @@ theorem o_permit_one_outcome (log : List Event) :
   obtain _ | _ | _ | b := b <;>
     simp [Mem.shBlock?, oAt, oMemOf, oBlk, blk0, oBuf, SemTestsCallInVis.bufBlk, Block.shKind] at hb
 
+/-- **... and `CImplementsFrom` gives that call its guarantee** (round 2
+of the review): for any invariant, symbol and specification, a
+`CImplementsFrom` for `e68` applies to the call in after `.read 128 68`,
+with the outcome at 68 as the permission's witness, though `e68` refuses
+the one at 324. Requiring permission at every outcome would fail to
+elaborate here. -/
+theorem o_permit_applies {Inv : Mem → Prop} {sym : Sym} {spec : CallSpec} {log : List Event}
+    (hI : CImplementsFrom LP e68 Inv sym spec) (hmi : MInv (oMemOf oBlk [] fun _ => none))
+    (hinv : ∀ m₁, (oMemOf oBlk [] fun _ => none).EnvOps e68.imageArea [.read 128 68] m₁ → Inv m₁)
+    (hs : SymAddr LP e68 (oMemOf oBlk [] fun _ => none) [.read 128 68] sym 64)
+    (hpre : spec.pre ⟨log, [.mk 32 7], [.read 128 68], (oMemOf oBlk [] fun _ => none).envView⟩)
+    (hadm : CallAdmits LP e68 (oMemOf oBlk [] fun _ => none) 64 [.mk 32 7] [.read 128 68]) :
+    CallInTotal LP e68 spec [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] ∧
+      KeepsInv LP e68 Inv [] (oMemOf oBlk [] fun _ => none) log 64 [.mk 32 7] [.read 128 68] :=
+  hI [] _ log 64 _ _ trivial hmi hinv hs (o_permit_one_outcome log).1 hpre hadm
+
 end TwoOutcomes
 
 /-! ### Two targets, and two parameters -/

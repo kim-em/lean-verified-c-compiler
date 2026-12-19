@@ -340,9 +340,15 @@ structure ShBlock where
   kind : ShKind
   deriving DecidableEq, Repr
 
-/-- A pointer as a contract sees it: its address (`Mem.ptrAddr`: none
-for a pointer to a dead object), and the live shared blocks its
-provenance may designate. There is no block for a pointer with empty
+/-- A pointer as a contract sees it: its address, and the live shared
+blocks its provenance may designate. The address is there for a pointer
+with empty provenance (an integer converted to a pointer, the null
+pointer among them) and for one into a live shared block; it is none for
+a pointer into a dead or unshared block, so a pointer fragment in an
+argument's bytes (in a structure's padding, which the call need not pass,
+`PadStore`) does not disclose where a private object is. A pointer
+argument's own block, and a fragment's that the call exposes, are shared
+by the time `pre` sees them (`ExposeClosure`). There is no block for a pointer with empty
 provenance (the null pointer among them) or one into a dead or unshared
 block; one for a pointer into a block; two for an unresolved TS 6010
 pointer whose two candidates are both live and shared (`Ptr.amb`, which
@@ -425,9 +431,14 @@ def shBlock? (m : Mem) (b : BlockId) : Option ShBlock :=
     else none
   | none => none
 
-/-- A pointer as a contract sees it (`PtrView`), after `Mem.norm`. -/
+/-- A pointer as a contract sees it (`PtrView`), after `Mem.norm`: its
+address only through a live shared block (`shBlock?`), or with no
+provenance. -/
 def ptrView (m : Mem) (p : Ptr) : PtrView :=
-  { addr := m.ptrAddr (m.norm p),
+  { addr := match m.norm p with
+      | .blk b o => (m.shBlock? b).map (·.base + o)
+      | .amb _ b₂ _ => (m.shBlock? b₂).map (·.base)
+      | .addr a => some a.toNat,
     blocks := match m.norm p with
       | .blk b _ => (m.shBlock? b).toList
       | .amb b₁ b₂ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
@@ -677,7 +688,7 @@ structure EnvSpec where
   /-- **The top-level caller's contract** (PR 21's third review): which
   responses the environment may make while nothing is pending (no
   external call and no `asm` block: `ContractOK`'s case of the empty
-  stack; `topLevel log ev`, after the trace `log`): its calls into the units
+  stack; `topLevel log V ev`, after the trace `log`, with `V` the shared view): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a

@@ -2284,6 +2284,12 @@ MUTATIONS += [
          hunks=[("  byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v",
                  "  byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ (intByte m (blk.contents (a - base))).getD 0 = v")],
          test=(C_TESTS_ENVMEM, "view_masks_undef")),
+    dict(id="c-237-ptr-addr",
+         what="Mem.ptrView: a pointer into a private block discloses its address",
+         file=C_ENV,
+         hunks=[("      | .blk b o => (m.shBlock? b).map (·.base + o)",
+                 "      | .blk b o => m.ptrAddr (.blk b o)")],
+         test=(C_TESTS_ENVMEM, "view_frag_private_addr")),
 ]
 # --- Integration round 2: the loaded image's footprint (decision 12) ---
 MUTATIONS += [

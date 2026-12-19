@@ -11,9 +11,11 @@ import VerifiedCC.C.SemTestsCallInVis
 The contracts of external calls (`Contract.pre`, `Contract.allowed`) and
 of the top-level caller (`EnvSpec.topLevel`) see memory through the
 shared view (`Mem.sharedView`; docs/C-SEMANTICS.md, *External
-contracts*, *The shared view*). Definitions-only tests, like the earlier
-`SemTests*.lean`; `scripts/mutation_check.py` checks that they reject
-their mutations.
+contracts*, *The shared view*). Tests of the definitions, like the
+earlier `SemTests*.lean`, though this file also imports
+`SemTestsCallInVis` (and through it the proof module
+`VerifiedCC.Proof.CStep.CallInMono`) for two closure lemmas;
+`scripts/mutation_check.py` checks that they reject their mutations.
 
 * the view: it hides private blocks and their bytes (`view_hides_private`),
   masks indeterminate bytes (`view_masks_undef`), does not change when
@@ -237,6 +239,20 @@ theorem view_va_private_overflow :
     · cases hs
   · simp [vaMem2, h0] at hs
 
+/-- `x`, private, revealed at `0x5000`; block 1, shared at `0x6000`. -/
+abbrev fragMem : Mem :=
+  mem2 (blk0 8 8 (.object true) .unit (some 0x5000) false) (blk0 8 8 (.object true) .unit (some 0x6000) true)
+
+/-- **A pointer fragment does not disclose a private object's address**
+(round 2 of the review): a fragment of `&x` in an argument's bytes (a
+structure's padding, which the call need not pass) has no address and
+no block in the view, while a fragment of a pointer into the shared
+block 1 has both. -/
+theorem view_frag_private_addr :
+    fragMem.argView (.agg [.frag (.blk 0 0) 0, .frag (.blk 1 2) 0]) =
+      .agg [.frag ⟨none, []⟩ 0, .frag ⟨some 0x6002, [⟨0x6000, 8, .object true .unit⟩]⟩ 0] := by
+  simp [Mem.argView, Mem.byteView, Mem.ptrView, Mem.norm, Mem.shBlock?, mem2, blk0, Block.shKind]
+
 /-! ### `strlen`: a result read from memory -/
 
 /-- The string at `a` in the view `V` has length `n`: `n` nonzero bytes,
@@ -252,7 +268,11 @@ def StrIn (V : SharedView) (B : ShBlock) (a n : Nat) : Prop := B.base ≤ a ∧ 
 that lies within that block; the one response allowed, a return of its
 length, with no operations (no other event: the environment neither
 changes memory nor calls back during the call). The contract models
-whole buffers, not subobjects. -/
+whole buffers, not subobjects, and only strings whose bytes through the
+terminator are visible integer bytes in the view (`StrLenIn`): a byte
+that is a fragment of a pointer with no revealed address, or
+indeterminate, is masked, and a string with such a byte is outside this
+example's precondition, though C17 7.24.6.3 gives it a length. -/
 def strlenC : Contract where
   pre _ _ args V := ∃ p a n B, args = [.ptr p] ∧ p.addr = some a ∧ B ∈ p.blocks ∧ StrIn V B a n
   allowed _ _ args _ V ev := match ev with
@@ -376,7 +396,7 @@ theorem pre_sees_shared_buffer {L : Linked} {e e' : RExpr} {c : ExprCont} {k : C
       (.wait (.pending "strlen" abis [] fty.ret e' c k a :: stk) (m₂.bindExt "strlen" h t knr)) := by
   refine .external hp hv hnc hn hb hal hk hx hr hva ?_ hta hl hcl
   refine ⟨_, 0x1000, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ?_, ?_, by decide, by decide, strlen_two h7⟩
-  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.ptrAddr, h7, strBlk, bytesBlk, blk0]
+  · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.ptrAddr, Mem.shBlock?, Block.shKind, h7, strBlk, bytesBlk, blk0]
   · simp [Mem.argView, Mem.ptrView, Mem.norm, Mem.shBlock?, h7, strBlk, bytesBlk, blk0, Block.shKind]
 
 /-! ### The precondition sees a pointer passed only inside a structure

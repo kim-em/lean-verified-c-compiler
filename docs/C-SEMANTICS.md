@@ -8411,11 +8411,16 @@ every private block, is not this projection. `AsmContract.pre` keeps
 A precondition's arguments are presented the same way (`Mem.argView`,
 `ArgView`). Each pointer, including each pointer fragment in the bytes
 of a partly indeterminate value or of a structure or union
-(`ByteView`), is its address (`Mem.ptrAddr` after `Mem.norm`) together
-with the shared blocks its provenance may designate (`PtrView`). There
-are none for empty provenance (the null pointer) and none for a dead
-block, one for a pointer into a block, and two for an unresolved TS 6010
-pointer between two live shared objects, so provenance survives: a
+(`ByteView`), is its address together with the shared blocks its
+provenance may designate (`PtrView`). The address is there for empty
+provenance (an integer converted to a pointer, including the null
+pointer) and for a pointer into a live shared block, and is none for a
+pointer into a dead or private block: a fragment in a structure's
+padding, which the call need not pass (`PadStore`), does not disclose a
+private object's placement. There are no blocks for empty provenance and
+none for a dead or private block, one for a pointer into a live shared
+block, and two for an unresolved TS 6010 pointer between two live shared
+objects, so provenance survives: a
 pointer one past one object is not the start of the next object at the
 same address. `allowed` and `topLevel` receive the ABI values of the
 events (raw addresses).
@@ -8432,8 +8437,11 @@ When each check sees memory:
   because placements are not angelic (*Lazy addresses, exposure,
   placements*). The calls that `CallStep.external` cannot make but that
   are outside the domain rather than undefined (`FltCallOut`,
-  `CallReady`) ask for `pre` at every placement sharing may choose
-  (`ExtPreOK`). The `exit` call that returning from `main` is sees the
+  `CallReady`) ask for `pre` at every outcome of exposing the pointer
+  fragments in the aggregate arguments' bytes (`argFrags`, as `ToAbi.agg`
+  does, here padding included, which the conversion may discard) and then
+  sharing (`ExtPreOK`); where exposure has no outcome, that holds
+  vacuously. The `exit` call that returning from `main` is sees the
   memory of the waiting state its `retOut` reaches;
 * `allowed` and `topLevel`, for an `extRet`, `envStep`, `exit` or
   `abort`, see the memory just before the response: the waiting state's
@@ -11003,8 +11011,8 @@ are about the open semantics `openLTS` in an environment `E`.
   outcome of whose call operations
   satisfies `Inv`, whose response the contract permits at some outcome
   (`ContractOK` on that outcome's shared view, as the `callIn` steps
-  check it; the executions through the other outcomes are the
-  environment's violation), satisfying `pre` and the scalar admission condition
+  check it; the executions through the outcomes at which `ContractOK`
+  fails are the environment's violation), satisfying `pre` and the scalar admission condition
   `CallAdmits` (for a covered definition that is a target after the
   call operations, as the `callIn` steps judge it, every decoding of the
   arguments in the memory after the call operations, `m₁`, binds the
