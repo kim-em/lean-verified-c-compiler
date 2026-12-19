@@ -7489,3 +7489,15 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 | `va-def-accepted` | Frontend/Slice | checkFunction: a variadic definition is not refused as one | tests/lean/IntakeTests `variadic_definition_refused` | not measured |
 | `va-calltype-drop` | Frontend/Slice | callType: the first trailing argument is dropped | tests/lean/IntakeTests `variadic_callType` | not measured |
 | `va-callarity-bound` | Frontend/Typed | callArity: a variadic call may pass seven arguments | IR/Lc/LowerTests `typed_callArity` | not measured |
+
+## Literal addresses in static initialisers (strings PR 3)
+
+Registered, not run (the merge policy runs mutations weekly on the
+hosted runner, never on the merge path). `names1-init`'s hunk follows
+`Names.names`, whose initialiser symbols are now filtered by
+`Names.isLit`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `names-lit-any` | Frontend/Names | isLit: every initialiser symbol is taken as a literal's, so none is checked | tests/lean/IntakeTests `names_init_lit` | the `#guard` on `int y __asm__(".str.0"); int *p = &y;`; not measured |
+| `names-lit-none` | Frontend/Names | names: the unit's literals' symbols in initialisers are checked, so `.str.N` is refused | tests/lean/IntakeTests `names_init_lit` | the `#guard`s on `const char *s = "hi";`, tests/intake/accept/string-static-init.c; not measured |

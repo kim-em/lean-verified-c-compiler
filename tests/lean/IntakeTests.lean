@@ -660,9 +660,18 @@ theorem string_unit_decl :
 
 #guard ids? "int f(void) { return sizeof \"abc\"; }" == some []
 #guard ids? "int f(void) { const char *p = \"hi\"; return p[0]; }" == some []
-#guard (ids? "const char *s = \"hi\";").map (·.contains "slice.string") == some false
-#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
-  some ["names.symbol"]
+-- A literal's address in a static initialiser is in the slice: `Names`
+-- leaves the unit's literals' symbols (`.str.N`) to `Slice.stringsOk`.
+#guard ids? "const char *s = \"hi\";" == some []
+#guard ids? "static const char *w[] = {\"a\", \"bc\", 0}; const char *t = \"xyz\" + 1;" == some []
+#guard (elab? "const char *s = \"hi\";").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) == some []
+-- Only the unit's literals are left out: an object named `.str.0` is
+-- still refused, as a definition and as an initialiser's name.
+#guard (elab? "int y __asm__(\".str.0\"); int *p = &y;").map (fun p => idsOf (VerifiedCC.Frontend.Names.check p)) ==
+  some ["names.symbol", "names.symbol"]
+-- A literal the frontend renames past such a name (`.str.0.1`) is
+-- refused by the strings slice (`Slice.litName`), not admitted.
+#guard (ids? "int y __asm__(\".str.0\"); const char *s = \"hi\";").map (·.contains "slice.string") == some true
 #guard (intake? "int f(void) { return sizeof \"abc\"; }").map (·.1) == some []
 #guard (intake? ("# 1 \"/usr/include/h.h\" 1 3\nstatic inline char h_s(void) { return \"ab\"[0]; }\n" ++
   "# 2 \"t.c\" 2\nint f(void) { return 0; }\n")) == some ([], ["f"])
@@ -1392,6 +1401,15 @@ theorem names_distinct_rejected : namesOf (unit #[fnSym "f", fnSym "f"]) = ["nam
 -- The address an initialiser takes is a symbol of the unit too.
 theorem names_init_rejected :
     namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr "__vcc_x" 0] })]
+      #[]) = ["names.symbol"] := by
+  decide +kernel
+-- A string literal's address in a static initialiser: the unit's
+-- literal's symbol (`.str.0`) is left to `Slice.stringsOk`
+-- (`Names.isLit`); the same name with no such literal is checked.
+theorem names_init_lit :
+    namesOf { unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })] #[] with
+      strings := #[{ symbol := ".str.0", elem := .char, units := #[104, 0] }] } = [] ∧
+    namesOf (unitG #[mkGlob "p" intQ .definition (some { typed := .zero, flat := #[.addr ".str.0" 0] })]
       #[]) = ["names.symbol"] := by
   decide +kernel
 -- An unused declaration is no symbol of the unit: its name is not checked.

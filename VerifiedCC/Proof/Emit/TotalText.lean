@@ -1842,13 +1842,15 @@ variable {o : Opts} {m : Mx.Unit} {a : Mx.Func → Assignment}
 
 /-- **The names clause `NamesOk` lacks**: every name a defined object's
 initialiser refers to is as `NamesOk.plain` asks of the unit's own symbol
-names. Such a name that is not one of the unit's symbols becomes an
-undefined symbol of the emitted program, so it must be a valid, non-local
-name that is not a section's; `NamesOk.dataRefs` only excludes the
-reserved name. -/
+names (`RefOk`), with the linkage emission gives it (`refInternal`). Such
+a name that is not one of the unit's symbols becomes an undefined symbol
+of the emitted program, so it must be a valid, non-local name that is not
+a section's; one that is a string literal's (`LitName`) resolves to the
+unit's internal object of the literal. `NamesOk.dataRefs` only excludes
+the reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
-    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → NameOk s
+    LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal m s⟩
 
 theorem mem_labelsOf_of {p : Program x86_64} {s : Section x86_64} (hs : s ∈ p.sections) {l : String}
     (hi : (.kraken (.label l) : Item x86_64) ∈ s.items) : (l, s.name) ∈ labelsOf p := by
@@ -1885,7 +1887,7 @@ theorem refName_facts (hn : NamesOk' o m) {n : String} (h : n ∈ uRefNames o m)
     | addr s off =>
       simp only [Option.some.injEq] at he
       subst he
-      exact symLabel_facts' hn.tag (hn.dataNames _ hg _ hi s off hd)
+      exact symLabel_facts'' hn.tag (hn.dataNames _ hg _ hi s off hd)
     | _ => cases he
 
 theorem emitUnit_symbolsNodup (hn : NamesOk o m) : ((emitUnit o m a).asm.symbols.map (·.name)).Nodup := by

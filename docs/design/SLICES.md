@@ -1096,10 +1096,14 @@ units, 1, 2 or 4 bytes wide with every code unit in range, named
 entry, except that when a declaration's assembler name is a literal's
 (`extern int x __asm__(".str.0");`) it renames the literal (`.str.0.1`),
 which `Slice.litName` refuses. tests/intake/accept/string-expr.c and
-tests/intake/accept-libc/strings.c are in the slice. A literal's address
-in a static initialiser (`const char *s = "hi";` at file scope) stays
-refused, `names.symbol` (tests/intake/reject/string-static-init.c),
-until the compiler emits such relocations (the next PR).
+tests/intake/accept-libc/strings.c are in the slice. So is a literal's
+address in a static initialiser (`const char *s = "hi";` at file scope,
+tests/intake/accept/string-static-init.c): `Names.check` leaves the
+unit's literals' symbols to `Slice.stringsOk` (`Names.isLit`), and the
+compiler emits the address word as a relocation against the unit's
+internal object of the literal, `tag..str.N` (`Emit.refLabel`); the
+proof's `NamesOk'.dataNames` takes such a name as a literal's
+(`RefOk`), and `refLabel_addr` puts it at the literal's block.
 
 * The intake: for a static array's typed `StaticInit.string` see
   `Slice.checkStaticInit` and `Slice.checkGlobal`; for an automatic
@@ -1167,9 +1171,7 @@ constraint violation (6.7.9p16: the initialiser of an aggregate "shall
 be" a brace-enclosed list, outside a constraint), so no diagnostic is
 required and the meaning given is one C allows.
 
-Missing: a string literal's address in a static initialiser
-(`static const char *p = "hi";`, refused by `names.symbol` until the
-compiler emits its relocation); automatic initialisation of the rows of an array of
+Missing: automatic initialisation of the rows of an array of
 arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static

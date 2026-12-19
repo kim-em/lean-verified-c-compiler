@@ -4,11 +4,9 @@
  * scripts/tracker/classics/fizzbuzz.c: FizzBuzz, with fputs for the
  * words and putchar for the numbers (software tracker, docs/TRACKER.md).
  *
- * The strings demo: its only construct outside lean-cc's intake is a
- * string literal's address in a static initialiser (the table of
- * words; literals as expressions in function bodies are in the slice).
- * It calls no variadic function, so it does not also need the
- * varargs-calls unblocker.
+ * A static table of string literals' addresses (the words, C17 6.6p9),
+ * which lean-cc's intake now takes; it was the strings demo until then.
+ * It calls no variadic function.
  */
 #include <stdio.h>
 

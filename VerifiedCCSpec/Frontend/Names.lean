@@ -90,9 +90,17 @@ def initSyms (g : GlobalVar) : List String :=
       | _ => none
     | none => []
 
-/-- Every symbol name `Names` checks, with its position. -/
+/-- Whether `s` is the symbol of one of the unit's string literals, whose
+names (`.str.N`) the strings slice checks instead (`Slice.stringsOk`). -/
+def isLit (p : Program) (s : String) : Bool :=
+  p.strings.any (·.symbol == s)
+
+/-- Every symbol name `Names` checks, with its position: the unit's
+objects and functions, and the symbols their initialisers take the address
+of, other than the unit's string literals. -/
 def names (p : Program) : List (String × SrcPos) :=
-  (keptGlobals p).flatMap (fun g => (g.symbol, g.loc) :: (initSyms g).map (·, g.loc)) ++
+  (keptGlobals p).flatMap (fun g =>
+    (g.symbol, g.loc) :: ((initSyms g).filter (!isLit p ·)).map (·, g.loc)) ++
     (keptFunctions p).map fun f => (f.symbol, f.loc)
 
 /-- Every symbol of the unit's objects and functions. -/

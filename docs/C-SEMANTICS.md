@@ -265,10 +265,7 @@ variadic functions are in the slice, with at most six integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
-those with a floating computation type have none yet), a string
-literal's address in a static initialiser in the intake (`names.symbol`;
-literals as expressions in function bodies are in the intake: *String
-literals*, `Slice.intake`, `Slice.prune` and `InSlice.strings`), compound literals and
+those with a floating computation type have none yet), compound literals and
 statement expressions in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
@@ -9228,8 +9225,12 @@ startup memory holds them like any other static initialiser.
   (`extern int x __asm__(".str.0");`) it renames the literal
   (`.str.0.1`), which `Slice.litName` refuses. A
   literal's address in a static initialiser (`static char *p = "hi";`)
-  stays refused, `names.symbol` (`Frontend.Names`: `.str.N` is no
-  identifier), until the compiler emits such relocations. An array
+  is in the intake: `Frontend.Names` checks the symbols an initialiser
+  takes the address of other than the unit's literals' (`Names.isLit`),
+  whose names `Slice.stringsOk` checks instead, and the compiler emits
+  the address word as a relocation against the unit's internal object of
+  the literal, labelled `tag..str.N` (`Emit.refLabel`, `refInternal`;
+  `Main.DataImageProof.refLabel_addr`). An array
   initialised from a literal is in the intake (docs/design/SLICES.md,
   *Arrays initialised from string literals*), by two paths (a later
   designator overriding an element, `{ .a = "ab", .a[2] = 'x' }`,

@@ -534,10 +534,44 @@ theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
       rw [List.map_congr_left (fun d _ => itemLen_size d)]
       omega
 
+/-- The first of a lowered unit's objects named as one of its string
+literals is internal: no object of the source has the literal's symbol,
+and every literal's object is internal. -/
+theorem lit_find (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q)
+    {d : StringData} (hd : d ∈ p.strings.toList) :
+    ∃ y, q.globals.find? (·.name.name == d.symbol) = some y ∧ y.name.internal = true := by
+  cases hf : q.globals.find? (·.name.name == d.symbol) with
+  | some y =>
+    refine ⟨y, rfl, ?_⟩
+    have hy := List.mem_of_find?_eq_some hf
+    have he := List.find?_some hf
+    rcases global_of_mem hu hy with ⟨g, hg, -, hgy⟩ | ⟨d', -, rfl⟩
+    · rw [(global_ok hgy).1] at he
+      exact absurd (beq_iff_eq.1 (by simpa [Lower.refOf] using he))
+        (Proof.Lower.str_ne_global hS hd hg)
+    · rfl
+  | none =>
+    obtain ⟨gs, -, hgs⟩ := unit_globals hu
+    have hy : Lower.strGlobal Target.x86_64_linux d ∈ q.globals := by
+      rw [hgs]; exact List.mem_append_right _ (List.mem_map.2 ⟨d, hd, rfl⟩)
+    exact absurd (by rw [Proof.Lower.strGlobal_name]; exact beq_self_eq_true _)
+      (List.find?_eq_none.1 hf _ hy)
+
+/-- A string literal of a unit whose literals are `stringsOk` resolves, as
+an initialiser's name, to the unit's internal object of the literal
+(`refInternal`). -/
+theorem refInternal_lit (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q)
+    {d : StringData} (hd : d ∈ p.strings.toList) :
+    refInternal (selectWith opt (middle q)) d.symbol = true := by
+  obtain ⟨y, hf, hi⟩ := lit_find hS hu hd
+  unfold refInternal
+  rw [(select_linearise q).1, hf]
+  exact hi
+
 /-- **`NamesOk'.dataNames`.** -/
-theorem dataNames_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
-      DataItem.addr s off ∈ items.toList → NameOk s := by
+      DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal (selectWith opt (middle q)) s⟩ := by
   intro y hy items hi s off hs
   rcases mglobal_src hu hy hi with ⟨g, hg, hk, -, hd, hit⟩ | ⟨d, -, -, rfl⟩
   rotate_left
@@ -548,20 +582,38 @@ theorem dataNames_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok
   | some i =>
     rw [hgi] at hs
     simp only [Option.map_some, Option.getD_some] at hs
-    have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
-    have hm : (s, g.loc) ∈ Names.names p := by
-      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
-      refine List.mem_map.2 ⟨s, ?_, rfl⟩
-      unfold Names.initSyms
-      rw [hd', hgi]
-      exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
-    exact (names_sound hn).1 _ hm
+    cases hl : Names.isLit p s
+    · have hd' : (g.status == .declaration) = false := by revert hd; cases g.status <;> decide
+      have hm : (s, g.loc) ∈ Names.names p := by
+        refine List.mem_append_left _ (List.mem_flatMap.2 ⟨g, mem_keptGlobals hg hk, List.mem_cons_of_mem _ ?_⟩)
+        refine List.mem_map.2 ⟨s, List.mem_filter.2 ⟨?_, by simp [hl]⟩, rfl⟩
+        unfold Names.initSyms
+        rw [hd', hgi]
+        exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
+      exact .inl ((names_sound hn).1 _ hm)
+    · obtain ⟨j, hj, he⟩ : ∃ (j : Nat) (hj : j < p.strings.size), p.strings[j].symbol = s := by
+        simpa [Names.isLit] using hl
+      have hd := Array.getElem_mem_toList (xs := p.strings) hj
+      subst he
+      exact .inr ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩
+
+/-- A literal's name (`LitName`, `.str.N`) is not the reserved name. -/
+theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Check.reservedNames := by
+  obtain ⟨c, cs, hcs, -⟩ := h
+  intro hm
+  simp only [VerifiedAsm.Check.reservedNames, List.mem_cons, List.not_mem_nil, or_false] at hm
+  subst hm
+  have h2 : "_GLOBAL_OFFSET_TABLE_".toList.head? = some '_' := by decide
+  rw [hcs] at h2
+  cases h2
 
 /-- **`NamesOk.dataRefs`.** -/
-theorem dataRefs_of (hn : Names p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
+theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
-  fun g hg items hi s off hs => (dataNames_of hn hu g hg items hi s off hs).2.1
+  fun g hg items hi s off hs => match dataNames_of hn hS hu g hg items hi s off hs with
+    | .inl h => h.2.1
+    | .inr h => litName_not_reserved h.2
 
 /-! #### References -/
 
@@ -855,8 +907,8 @@ theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (
     refs := fun f hf lb hlb =>
       have h := select_good hq hf lb hlb
       ⟨fun i hi g hg => refs_of hty hu g ((h.1 i hi).1 g hg), fun g hg => refs_of hty hu g (h.2.1 g hg)⟩
-    dataRefs := dataRefs_of hn hu
-    dataNames := dataNames_of hn hu }
+    dataRefs := dataRefs_of hn hs.strings hu
+    dataNames := dataNames_of hn hs.strings hu }
 
 /-- **`unitChecks` of the selected unit of a lowered unit**, given that
 every directive of its model is placeable. -/
@@ -896,6 +948,12 @@ theorem termSyms_rename (σ : Mx.VReg → Mx.VReg) (t : Mx.Term) : termSyms (t.r
 theorem unitRefs_unit (o : Opts) (m : Mx.Unit) : unitRefs o (Regalloc.unit m) = unitRefs o m := by
   simp [unitRefs, List.map_map, Function.comp_def]
 
+theorem refInternal_unit (m : Mx.Unit) (s : String) : refInternal (Regalloc.unit m) s = refInternal m s := by
+  simp only [refInternal, Alloc.unit_globals, Alloc.unit_funcs, Alloc.unit_decls, List.find?_map, Function.comp_def,
+    Alloc.func_name]
+  split <;> try rfl
+  cases List.find? (fun x => x.name.name == s) m.funcs <;> rfl
+
 /-- **`NamesOk'` of the allocated unit.** -/
 theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (Regalloc.unit m) where
   tag := h.tag
@@ -919,6 +977,6 @@ theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (
       rw [termSyms_rename] at hg
       exact (h.refs f hf lb hlb).2 g hg
   dataRefs := h.dataRefs
-  dataNames := h.dataNames
+  dataNames := by simpa only [refInternal_unit, Alloc.unit_globals] using h.dataNames
 
 end VerifiedCC.Proof.Emit
