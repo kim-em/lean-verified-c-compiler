@@ -1,15 +1,28 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-19 15:25 AEDT, main at `d1139fb93` (#720, merged 15:24).
+As of 2026-12-19 23:30 AEDT, main at `baf4b28aa` (#701, merged 22:10).
 All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
 lean-c-frontend `92db4912` (Lake package `LeanCFrontend`), lean-verified-asm
-`d905d0e3`, Kraken `35c1bf14`, hardwarefloat `030807f8`.
+`d905d0e3`, Kraken `35c1bf14`, hardwarefloat `030807f8`. #749 (draft) moves
+all four.
 
-Hello world with `printf` compiles since #695 (string literals in function
-bodies) and #690 (calls of variadic functions, at most six arguments).
-hello, sieve and wc compile with output matching GCC's; collatz compiles.
+Since #741 (string literals' addresses in static initialisers) fizzbuzz
+compiles, and since #743 (calls of up to 22 arguments) `times` does; the
+`strings` and `varargs-calls` tracker unblockers are retired.
+
+## Hosted CI and the tracker page
+
+- CI on main went green at `81c398b41` (#745, 20:23) and stayed green at
+  `44c154502` (#726). The runs at `25f1bec67` and `539c960ba` were cancelled
+  by later pushes; `9e0dc14d5` (#747) is in progress and `baf4b28aa` (#701)
+  is queued.
+- The live page is generated from results of 21:12, at revision
+  `81c398b41`: 22 compile, 81 refused, 103 programs. It predates #743 and
+  #741, so `times` and fizzbuzz still show as refused there. The next
+  tracker run (off `9e0dc14d5`, 21:59) failed fetching the programs:
+  raw.githubusercontent.com answered 429.
 
 ## Milestones
 
@@ -23,53 +36,47 @@ assume the current pace on main holds and rest on the work in flight below.
 | 3 | First slice | done | |
 | 4 | Language slices | in progress | not estimated (its floats lane: about 1–2 days) |
 | 5 | Driver for real builds | in progress | not estimated |
-| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done) | about 1–2 days |
+| 6 | Code-model slices (PIE, then PIC) | in progress (PIE done) | about a day |
 | 7 | SSA and the proved allocator | done (#306) | |
-| 8 | Optimisation slices | in progress | 1b-i/1b-ii over the next day; full milestone several days |
+| 8 | Optimisation slices | in progress | 1b-i at its gate; 1b-ii over the next day; full milestone several days |
 | 9 | Further language slices | in progress (semantics) | not estimated |
-| 10 | Concurrency | in progress (design, #430) | not estimated |
+| 10 | Concurrency | in progress (stdio design merged, #430) | not estimated |
 | 11 | Hardening and debug information | not started | not estimated |
 | 12 | Real code at scale | not started | not estimated |
 | 13 | AArch64 | not started | not estimated |
-| 14 | C function specifications and Lean-toolchain interop (proposed, #236) | in progress | first exit: about a day, on #237 (#703) landing |
+| 14 | C function specifications and Lean-toolchain interop (proposed, #236) | in progress | not estimated: #237 is done (#703); #239 and #240 have no PRs |
 
-- **4.** Floats: S2b2a (selection of float calls, untrusted), then S2b2b
-  (xmm emission, TRUSTED), then S3 (floats switched on); about 1–2 days.
-- **6.** PIE and PIC PRs 5 and 6b are merged. Left: PIC PR 6c (#725,
-  issue #722), expected this evening, and #645 (D4 after the start: PR A
-  #732, proof prep, then TRUSTED PRs B and C), about 1–2 days.
-- **8.** PR 1a (#424) is merged. PR 1b-i (#713) is in review; 1b-ii
-  follows.
-- **Tracker unblockers.** Aggregates, names, fn-ptr, ptr-diff and stack
-  args: each about a day. bounds is unowned and not estimated.
+- **4.** Floats: S2b2a (#744) is merged. Left: S2b2b (xmm emission,
+  TRUSTED), then S3 (floats switched on); no PRs yet. About 1–2 days.
+- **6.** PIC PR 6c (#725) and #645's PR A (#732) are merged. Left: #645's
+  TRUSTED PRs B (#751, draft) and C; about a day.
+- **8.** PR 1b-i (#713) finished review (round 6, no P1 or P2) and is
+  merged with main; 1b-ii follows.
+- **Tracker unblockers.** aggregates (#718), ptr-diff (#706) and fn-ptr
+  (#752, F3a; F3b follows): each about a day. bounds is unowned and not
+  estimated.
 
 ## Work in flight
 
-- #430: stdio stream model design. Codex round 46; narrowed to literal or
-  const formats, with no foreign-installed stream storage.
-- #718: aggregates PR A (automatic structures without an initialiser).
-  Round 4 next; makes wjcrypt md5, rc4, sha256 and sha512 compile; adds
-  less-defined row c17-149 (#719).
-- #709: aggregates plan (draft; PRs A, B and C).
-- #703: #237, memory-aware environment contracts (TRUSTED). Past round 6.
-- Call-stack args PR 1 (branch `call-stack-args`, no PR yet): calls with up
-  to 22 integer arguments through a 128-byte stack window; target `times`.
-- #706: ptr-diff, pointer subtraction (TRUSTED, draft). Checkpoint before
-  round 6.
-- Floats S2b2a, S2b2b, S3 (#692): no PRs yet.
-- #713: milestone 8 PR 1b-i, the pass framework. Round 5.
-- #701: tracker runtimes link to what was measured. Round 10 next.
-- #725: PIC PR 6c, consumer link against a checked library (#722; draft).
-- #645: PIC D4 after the start. PR A is #732 (proof prep, draft); TRUSTED
-  PRs B and C follow.
-- Strings PR 3 (no PR yet): literal addresses in static initialisers;
-  makes fizzbuzz compile and retires the strings unblocker.
-- #714: fib sample theorems (#698), `c_spec` and `machine_spec` proved.
-  Round 4 next; hanoi follows.
-- #712: fn-ptr plan (draft). F2 is #726 (draft), round 3.
-- #711: names N1, block-scope statics (draft). At its gate.
-- #733: consistent placement for the pinned startup memory, a proof-only
-  lemma for `compileObj`; draft PR #735.
+Heads are the live PR heads at 23:30.
+
+- #718 (`1644a6025`): aggregates PR A, automatic structures without an
+  initialiser. Codex round 11 counted 2 P2, fixed in this head.
+- #709 (`592a36476`, draft): aggregates plan (PRs A, B and C).
+- #706 (`412e344c1`, draft): ptr-diff, pointer subtraction (TRUSTED). A
+  targeted round on its merge with #741 counted 0 P1, 0 P2.
+- #713 (`805e497e8`): milestone 8 PR 1b-i, the pass framework. Review
+  stopped at round 6; this head merges main.
+- #714 (`e9b7486f9`): fib sample theorems (#698), `c_spec` and
+  `machine_spec` proved; hanoi follows.
+- #752 (`f334357a1`): fn-ptr F3a, function pointers in the intake (TRUSTED);
+  makes rpn compile, and leaves qsort as the program only F3b blocks.
+- #712 (`ac5b62d62`, draft): fn-ptr plan. F2 is merged (#726); F3a is #752.
+- #751 (`26bbea78e`, draft, branch `d4b-stack-witness`): #645 PR B, the
+  layout witness on the boundary events (TRUSTED). Codex round 1 answered.
+- #749 (`0536e3d41`, draft): port to lean-hardware-float's value-type API,
+  and adopt lean-c-frontend decision 56 (new pins for all four
+  dependencies).
 
 ## Merged today
 
@@ -121,6 +128,20 @@ assume the current pace on main holds and rest on the work in flight below.
 | #690 | `4a0330415` | 14:07 | Calls of variadic functions, at most six arguments; collatz compiles |
 | #695 | `93af1345f` | 15:04 | String literals in function bodies; hello, sieve, wc compile |
 | #720 | `d1139fb93` | 15:24 | Floats S2b1: per-class foreign-function contracts in the image check |
+| #735 | `db4a75c51` | 15:33 | Proof: the pinned startup memory has a consistent placement (closes #733) |
+| #742 | `ae4de03ee` | 16:07 | PinConsistent covers the string-literal blocks of statics (fix main after #695) |
+| #703 | `790795e7c` | 16:41 | Memory-aware environment contracts, the shared view (closes #237) |
+| #732 | `59dc2c76e` | 17:08 | PIC D4 after the start, PR A: the stack nobody owns becomes a parameter |
+| #725 | `e7b13b511` | 17:08 | PIC PR 6c: a checked link against a checked library (#722) |
+| #711 | `a60567ac8` | 17:29 | names: block-scope static objects |
+| #430 | `2067a9814` | 17:36 | Design: the stdio stream model for the concurrency profile |
+| #744 | `f9a05dd9f` | 18:06 | Floats S2b2a: the Mx SSE class, and selection of floating signatures |
+| #745 | `81c398b41` | 20:23 | CI: fix the hosted test failures on main |
+| #726 | `44c154502` | 20:34 | fn-ptr F2: the IR marks function-pointer reads |
+| #743 | `25f1bec67` | 21:17 | Calls of up to 22 arguments: stack arguments for calls out |
+| #747 | `9e0dc14d5` | 21:39 | Tests: failure text survives `tests/run.sh`'s result-line filter |
+| #741 | `539c960ba` | 22:02 | Strings PR 3: string literals' addresses in static initialisers |
+| #701 | `baf4b28aa` | 22:10 | Tracker: every runtime links to what was measured |
 
 ## Issues of interest
 
@@ -129,19 +150,23 @@ All open.
 - **#290** (downstream request): the pieces a downstream verification
   project needs. Done: frozen-AST compile API (#483), foreign `PT_TLS`
   (#532), PIE linking (#244), the AST-only image check (#648, #662), the
-  `LinkedFrom` handoff (#680). Left: the fixture instantiating
-  `CImplements.toImage`, which waits on #36, #239 and #240 (open, no PRs).
-- **#733** (downstream request): consistent placement for the pinned
-  startup memory; draft PR #735.
+  `LinkedFrom` handoff (#680), consistent placement of the pinned startup
+  memory (#735). Left: the fixture instantiating `CImplements.toImage`,
+  which waits on #36, #239 and #240 (open, no PRs).
 - **#243**: lean-cc as Lake's C compiler. Closes when a pinned third-party
   Lake package's `extern_lib` C builds, links and passes its tests under
   an unmodified Lake; needs `lean.h`, so after milestone 9 (atomics).
 - **#245**: symbol visibility; parts a (#469) and b (#677) merged.
-- **Milestone 14:** #236 (PLAN), #237 (#703), #239 (no PR), #240 (no PR);
-  #241 closed by #704.
+- **#748**: three pre-existing test-harness defects found reviewing #745.
+- **#750**: external-contract view wording stale after #703.
+- **#716**: benchmark-protocol and tracker doc problems found reviewing
+  #701.
+- **#727**: fn-ptr documentation and raw-lowering items from #726's review.
+- **#739** (string-literal follow-ups) is closed.
+- **Milestone 14:** #236 (PLAN), #239 (no PR), #240 (no PR); #237 closed
+  by #703.
 - **#698**: tracker sample theorems; fib in #714, then hanoi.
 - **#719**: `Red.memcpy` picks `.undef` bytes at the copy (row c17-149).
-- **#559**: the frontend's header-cache symlink.
 
 ## Waiting for Kim
 
