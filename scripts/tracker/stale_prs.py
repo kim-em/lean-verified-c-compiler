@@ -7,12 +7,14 @@ an unblocker's work, and the tracker page links them as such.
 
 Usage: python3 -I scripts/tracker/stale_prs.py [--unblockers PATH] [--repo OWNER/REPO]
 
-Reads each listed PR's state with `gh pr view` (GH_TOKEN or gh's own
-login). Prints one GitHub Actions warning per PR that is not open (and one
-per PR whose state cannot be read), then a summary line. Exit status: 0
-every listed PR is open, 1 some are not (or could not be read), 2 a usage
-or data error. The tracker workflow runs it as a warning only: a stale
-entry does not stop the page from publishing."""
+Reads each listed PR's state once with `gh pr view` (GH_TOKEN or gh's own
+login; the token needs pull-request read access). Prints one GitHub
+Actions warning per `prs` entry whose PR is not open, or whose state
+cannot be read (a PR listed by two unblockers gives two), then a summary
+line. Exit status: 0 every listed PR is open, 1 some are not (or could not
+be read), 2 a usage or data error. The tracker workflow runs it in a job
+of its own, as a warning only: a stale entry does not stop the page from
+publishing."""
 import argparse
 import json
 import os
@@ -55,7 +57,8 @@ def stale(ubs, state_of):
     return out
 
 
-def main(argv=None):
+def main(argv=None, state_of=None):
+    """STATE_OF (number -> state or None) defaults to gh_state on --repo."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--unblockers", default=os.path.join(HERE, "unblockers.toml"))
     ap.add_argument("--repo", default=REPO)
@@ -65,13 +68,15 @@ def main(argv=None):
     except (OSError, generate.DataError, ValueError) as e:
         print(f"stale_prs: {e}", file=sys.stderr)
         return 2
-    bad = stale(ubs, lambda n: gh_state(a.repo, n))
+    bad = stale(ubs, state_of or (lambda n: gh_state(a.repo, n)))
     for uid, n, st in bad:
         what = f"is {st.lower()}" if st else "could not be read (gh pr view failed)"
-        print(f"::warning::scripts/tracker/unblockers.toml: unblocker {uid} lists PR #{n}, which {what}; "
+        print(f"::warning::{os.path.relpath(a.unblockers)}: unblocker {uid} lists PR #{n}, which {what}; "
               "`prs` lists open PRs only")
     total = sum(len(u.get("prs", [])) for u in ubs.values())
-    print(f"stale_prs: {len(bad)} of {total} listed PRs are not open")
+    unread = sum(1 for _, _, st in bad if st is None)
+    print(f"stale_prs: of {total} `prs` entries, {len(bad) - unread} name a PR that is not open "
+          f"and {unread} one whose state could not be read")
     return 1 if bad else 0
 
 

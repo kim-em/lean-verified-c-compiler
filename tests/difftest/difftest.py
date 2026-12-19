@@ -181,13 +181,14 @@ def defines_main(obj):
 
 
 def global_defs(obj):
-    """The external symbols an object defines: name -> (kind, binding,
-    size), from readelf's symbol table. kind is FUNC, OBJECT, ... ; the
-    size is kept for data objects only (a function's byte size, and any
-    symbol's section, are the compiler's choice)."""
-    st, out, _ = harness.run(["readelf", "-s", "-W", obj], timeout=60)
+    """(defs, None), defs the external symbols an object defines: name ->
+    (kind, binding, size), from readelf's symbol table. kind is FUNC,
+    OBJECT, ... ; the size is kept for data objects only (a function's
+    byte size, and any symbol's section, are the compiler's choice). Or
+    (None, why) if readelf fails, why with its status and diagnostic."""
+    st, out, err = harness.run(["readelf", "-s", "-W", obj], timeout=60)
     if st != 0:
-        return None
+        return None, f"readelf failed (status {st}): " + harness.decode(err, 600)
     defs = {}
     for ln in out.decode(errors="replace").splitlines():
         f = ln.split()
@@ -197,12 +198,13 @@ def global_defs(obj):
         kind = f[3]
         size = int(f[2], 0) if kind == "OBJECT" else None
         defs[f[7]] = (kind, f[4], size)
-    return defs
+    return defs, None
 
 
-def object_problem(obj, ref_obj):
+def object_problem(obj, want):
     """Why obj is not a usable x86-64 relocatable object defining the
-    same external symbols as the reference's object, or None."""
+    external symbols WANT (global_defs of the reference's object, read
+    once by the caller, never None), or None."""
     try:
         with open(obj, "rb") as f:
             h = f.read(20)
@@ -212,13 +214,9 @@ def object_problem(obj, ref_obj):
         return "the output is not a 64-bit little-endian ELF file"
     if int.from_bytes(h[16:18], "little") != 1 or int.from_bytes(h[18:20], "little") != 62:
         return "the output is not an x86-64 relocatable object"
-    got, want = global_defs(obj), global_defs(ref_obj)
+    got, why = global_defs(obj)
     if got is None:
-        return "readelf cannot read the output"
-    # (The caller checks the reference's object first; an unreadable one
-    # fails here too, never skipping the comparison.)
-    if want is None:
-        return "readelf cannot read the reference's object, so the external definitions cannot be compared"
+        return "cannot read the output's symbols: " + why
     if got != want:
         diff = sorted(n for n in set(got) | set(want) if got.get(n) != want.get(n))[:10]
         return ("the object's external definitions differ from the reference's (name: tested, reference): "
@@ -367,15 +365,22 @@ def classify(src, cfg, work, want=None, oracle=None):
         # with a run oracle (.expected) must be a whole program.
         if oracle:
             return {"class": "invalid", "why": "the file has an expected run output but defines no main", **res}
-        if "cut_compile" in res:
+        # The reference's symbols, read once, must be readable: otherwise
+        # there is nothing to compare the object with, a failure of the
+        # reference's (not the compiler under test's), never a pass. As
+        # when the reference does not compile (above), a refusal of the
+        # compiler under test is then not a result, but its crash, timeout
+        # or launch failure still fails regardless.
+        want_defs, ref_why = global_defs(ref_o)
+        cc = res.get("cut_compile")
+        if want_defs is None:
+            if cc and cc["status"] != harness.REFUSAL_EXIT:
+                return {"class": "cut-compile-fail", "why": f"compiler under test: status {cc['status']}", **res}
+            return {"class": "invalid", "why": "cannot read the reference's object's symbols, so the external "
+                    "definitions cannot be compared: " + ref_why, **res}
+        if cc:
             return {"class": "cut-compile-fail", **res}
-        # The reference's symbols must be readable: otherwise there is
-        # nothing to compare the object with, a failure of the reference's
-        # (not the compiler under test's), never a pass.
-        if global_defs(ref_o) is None:
-            return {"class": "invalid", "why": "readelf cannot read the reference's object, so the external "
-                    "definitions cannot be compared", **res}
-        bad = object_problem(cut_o, ref_o)
+        bad = object_problem(cut_o, want_defs)
         if bad:
             return {"class": "cut-compile-fail", "why": "compiler under test: " + bad, **res}
         return {"class": "compile-only", **res}

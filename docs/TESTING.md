@@ -102,7 +102,12 @@ first slice (`VerifiedCCSpec/Frontend/Slice.lean`), its bounds
 (`Bounds.check`, so a well-formed C17 definition can still be outside it,
 for example one with more parameters than the bound), its symbol names
 (`Names.check`) and the facts `Typed` and `Scoped` (Driver/Frontend.lean).
-`-fsyntax-only` accepts exactly what compilation does not reject. The slice checker
+`-fsyntax-only` and compilation share this source-intake decision
+(`sourceCheck_ok_iff` characterises the Lean intake predicate), but not
+every check compilation makes: a check of the output that follows
+intake (the `hiddenLibrarySymbol` refusal of a library symbol under
+`-fvisibility=hidden`, tests/visibility) can still refuse a source that
+`-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`
@@ -126,14 +131,18 @@ the frontend's warnings and notes, if any, then exactly one
 refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
 harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
-text in `Driver/Frontend.lean` (`harness.subset_reason`). These are
-refusals of units that lean-c-frontend accepted (`frontendSlice`), and
-the driver does not print them as diagnostics:
-- an overflowing constant, or an overflow check that could not be
-  completed, located at the input's path;
+text in `Driver/Frontend.lean` (`harness.subset_reason`). The driver
+does not print them as diagnostics. One comes before elaboration, and
+may follow a preprocessing error (an `#error` after the include, say),
+which then decides as the diagnostic rule below says:
 - a C99 unit that reads the system `<threads.h>` (C11's thread support
   library, which C99 does not have; decision 70(b)), located at the
-  input's path;
+  input's path.
+
+The others are refusals of units that lean-c-frontend accepted
+(`frontendSlice`):
+- an overflowing constant, or an overflow check that could not be
+  completed, located at the input's path;
 - a folded `%`, or a pointer that may be converted to `_Bool` in a
   static initialiser, located at `FILE:L` or `FILE:L:C`.
 
@@ -469,8 +478,9 @@ them, `sizeof`, integer suffixes).
    count. A clean run
    must also have a permitted observation. The builds are, in order of
    preference:
-   - gcc ASan+UBSan, or else clang ASan+UBSan: the first of the two whose
-     build passes both probes (below), so clang's is used when gcc's does
+   - gcc ASan+UBSan, or else clang ASan+UBSan: the first of the two
+     enabled (`DIFFTEST_SANITIZERS`, below) whose build passes both
+     probes (below), so clang's is used when gcc's does
      not build, does not run the clean probe cleanly, or does not report
      the deliberate error, not only when gcc's runtime is missing;
    - clang MSan, which catches uninitialised reads.
@@ -585,7 +595,11 @@ through the same steps as a generated program, with these differences:
   the same external symbols as the reference's, with the same kinds
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
-  differ), else `cut-compile-fail`.
+  differ), else `cut-compile-fail`. If readelf cannot read the
+  reference's object, the file is `invalid` (with readelf's diagnostic),
+  the reference's failure and never a pass, unless the compiler under
+  test crashed, timed out or could not be started, which is
+  `cut-compile-fail` regardless.
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
@@ -691,7 +705,14 @@ hold:
 - every sanitizer build runs without a report and with a permitted
   observation.
 
-So a reduction cannot drift out of the slice. The other checks are
+So a reduction under the real slice check cannot drift out of the
+slice. Under the lexical fallback (no real checker in the run), it can:
+`check_slice.py` approximates the slice by its tokens, and does not know
+the intake's bounds, so a candidate with more parameters than
+`Bounds.check` allows (`[bounds.params]`) passes it, and its
+`cut-compile-fail` may be that rightful refusal. Reduce a
+`cut-compile-fail` under the real check, or confirm the reduced file
+with it. The other checks are
 evidence against undefined behaviour, not a proof of its absence: a
 candidate can still have UB that neither the `-Werror` set nor the
 sanitizers catch, two unsequenced modifications of one scalar for
@@ -1225,8 +1246,8 @@ compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, in the same test program, automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too) and a flexible `double` array member; then structs, `const`, `for`, strings |
-| zlib | the build: 3 of the 15 library sources compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions and calls of eight parameters, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, in the same test program, automatic `va_list` objects with `va_copy` and `va_arg` (of a `double` too) and a flexible `double` array member |
+| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition |
 | inih | the build: `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b) and aggregates PR A |
 
 The lean-cc builds run with a `PATH` whose first directory holds only

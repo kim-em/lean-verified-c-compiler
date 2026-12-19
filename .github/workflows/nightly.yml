@@ -143,12 +143,15 @@ jobs:
       # fetch.sh re-verifies every checksum and every unpacked tree on a
       # cache hit: a fetched file that does not match is downloaded again,
       # and an unpacked tree that does not match its (verified) archives is
-      # re-extracted from them.
+      # re-extracted from them. The paths are the cache's entries, not the
+      # directory itself: the cache action hands the matched paths to tar,
+      # which archives a directory whole, so an exclusion only removes an
+      # entry the pattern matched (the records are its only entries kept).
       - name: Restore benchmark downloads
         uses: actions/cache@v4
         with:
           path: |
-            .cache/bench
+            .cache/bench/*
             !.cache/bench/build
             !.cache/bench/results
             !.cache/bench/.tmp.*

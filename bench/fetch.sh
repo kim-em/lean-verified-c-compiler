@@ -12,7 +12,9 @@
 #   tests/MANIFEST (the benchmark inputs). Records of kind "tool"
 #   (Cerberus's licence files, the c-testsuite corpus) are processed
 #   only when named.
-#   --verify-only: no network; only check what is already in the cache.
+#   --verify-only: no network, and nothing written in the cache (which may
+#   be read-only; scratch goes to $TMPDIR): only check what is already in
+#   it.
 #   --kind=K: refuse unless every named record is of kind K (bench/run.sh
 #   verifies the records its workloads use with --verify-only --kind=bench).
 #   With no records, --kind=bench is the default selection and --kind=tool
@@ -91,6 +93,11 @@ for a in "$@"; do
   fi
   want+=("$a")
 done
+# Tool records are processed only when named (checked before anything is
+# read or made).
+if ((${#want[@]} == 0)) && [[ "$need_kind" == tool ]]; then
+  echo "fetch.sh: error: --kind=tool needs the tool records named (refusing to select them all)" >&2; exit 1
+fi
 
 die() { echo "fetch.sh: error: $*" >&2; exit 1; }
 
@@ -235,7 +242,11 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   # lying inside the target of, such a link to the record, so using it is
   # refused here.
   [[ -L "$dir" ]] && die "$name: record directory $dir is a symlink (refusing; replace it with a real directory)"
-  mkdir -p -- "$dir"
+  if ((verify_only)); then
+    [[ -d "$dir" ]] || die "$name: not in the cache: $dir (run without --verify-only to fetch it)"
+  else
+    mkdir -p -- "$dir"
+  fi
   local f sha dest url
   for f in "${fetches[@]}"; do
     read -r sha dest url <<<"$f"
@@ -250,8 +261,13 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # is the reference: --verify-only refuses unless the cached tree is
     # identical to it (no file changed, added or removed); otherwise the
     # cached tree is replaced by the fresh one. Every extracted file a
-    # harness uses is therefore checked, not only the selected ones.
-    local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
+    # harness uses is therefore checked, not only the selected ones. With
+    # --verify-only the scratch is outside the cache, which is not written
+    # (it may be read-only); otherwise it is in the cache, so that the tree
+    # is moved into place within one file system.
+    local tmp
+    if ((verify_only)); then tmp=$(mktemp -d "${TMPDIR:-/tmp}/vcc-fetch.XXXXXX")
+    else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
       safe_rel "$f" || { rm -rf -- "$tmp"; die "$name: unsafe unpack '$f'"; }
@@ -314,7 +330,12 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
 }
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
-mkdir -p -- "$cache"
+# --verify-only writes nothing in the cache, so it must already exist.
+if ((verify_only)); then
+  [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
+else
+  mkdir -p -- "$cache"
+fi
 
 # Parse the manifest into records: "name<TAB>key<TAB>value" lines.
 parsed=$(awk '
@@ -344,15 +365,14 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  # Tool records are processed only when named.
-  [[ "$need_kind" != tool ]] || die "--kind=tool needs the tool records named (refusing to select them all)"
   mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' <<<"$parsed")
 fi
 
 # A fetch that may write a record holds that record's lock, the file
 # $BENCH_CACHE/.lock.<record>, for all of it: two fetches sharing a cache
 # do not download, replace or check one record at once. --verify-only
-# writes nothing and takes none (its cache may be read-only).
+# writes nothing in the cache (no lock, no directory, its scratch outside
+# it), so its cache may be read-only.
 for r in "${records[@]}"; do
   if ((verify_only)); then
     awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"

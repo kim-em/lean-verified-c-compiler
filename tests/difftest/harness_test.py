@@ -377,18 +377,54 @@ def run(d):
         t("corpus: " + what, difftest.classify(p, cfgc, os.path.join(d, "w-" + name), oracle=oracle)["class"] == want)
 
     # A reference object whose symbols readelf cannot read: the external
-    # definitions cannot be compared, which is a failure, never a skip.
+    # definitions cannot be compared, which is a failure, never a skip; a
+    # refusal of the compiler under test is then no result either, but its
+    # crash still fails it. The reference's symbols are read once: a read
+    # that would fail the second time changes nothing.
     p = os.path.join(d, "lib.c")
     real_defs = difftest.global_defs
-    difftest.global_defs = lambda obj: None if os.path.basename(obj) == "ref.o" else real_defs(obj)
+    ref_reads = []
+
+    def noref(obj):
+        return (None, "readelf failed (status 1): STAND-IN") if os.path.basename(obj) == "ref.o" else real_defs(obj)
+
+    def flaky(obj):
+        if os.path.basename(obj) != "ref.o":
+            return real_defs(obj)
+        ref_reads.append(obj)
+        return real_defs(obj) if len(ref_reads) == 1 else (None, "readelf failed (status 1): STAND-IN")
+
+    refuse = script(d, "cut-refuses", f"echo 'x.c: error: no [slice.x]' >&2; exit {harness.REFUSAL_EXIT}\n")
+    crash = script(d, "cut-crashes", "exit 134\n")
+    cfg_refuse = difftest.Config([refuse], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
+    cfg_crash = difftest.Config([crash], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
     try:
+        difftest.global_defs = noref
         c = difftest.classify(p, cfgc, os.path.join(d, "w-lib-noref"))
-        prob = difftest.object_problem(os.path.join(d, "w-lib-noref", "cut.o"), os.path.join(d, "w-lib-noref", "ref.o"))
+        c_refuse = difftest.classify(p, cfg_refuse, os.path.join(d, "w-lib-noref-refuse"))
+        c_crash = difftest.classify(p, cfg_crash, os.path.join(d, "w-lib-noref-crash"))
+        difftest.global_defs = flaky
+        c_once = difftest.classify(p, cfgc, os.path.join(d, "w-lib-once"))
     finally:
         difftest.global_defs = real_defs
     t("corpus: an unreadable reference object fails the definitions' comparison, not skips it",
-      c["class"] == "invalid" and "reference's object" in c.get("why", "") and prob is not None
-      and "reference's object" in prob)
+      c["class"] == "invalid" and "reference's object" in c.get("why", "")
+      and c.get("why", "").endswith("readelf failed (status 1): STAND-IN"))
+    # An output readelf cannot read: the reason names readelf, with its
+    # status and diagnostic.
+    junk = os.path.join(d, "junk.o")
+    with open(junk, "wb") as f:
+        # An x86-64 relocatable object's first 20 bytes, and no more.
+        f.write(b"\x7fELF\x02\x01\x01" + bytes(9) + (1).to_bytes(2, "little") + (62).to_bytes(2, "little"))
+    jw = difftest.object_problem(junk, {})
+    t("object_problem: an output readelf cannot read is reported with readelf's status and diagnostic",
+      jw is not None and jw.startswith("cannot read the output's symbols: readelf failed (status ")
+      and "readelf:" in jw and "nm" not in jw)
+    t("corpus: with an unreadable reference object, a refusal is invalid and a crash of the compiler under test fails",
+      c_refuse["class"] == "invalid" and "reference's object" in c_refuse.get("why", "")
+      and c_crash["class"] == "cut-compile-fail" and "status 134" in c_crash.get("why", ""))
+    t("corpus: the reference object's symbols are read once",
+      c_once["class"] == "compile-only" and len(ref_reads) == 1)
 
     # --- An inconclusive verdict on a corpus program leaves gcc no oracle.
     unsup = script(d, "interp-unsup", 'echo \'{"status": "unsupported"}\'\n')

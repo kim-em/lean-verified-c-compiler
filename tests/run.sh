@@ -3259,13 +3259,22 @@ reproducible_s() {
 }
 reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
 # A compile that fails is no reproducibility, even when it leaves the
-# same bytes twice: a stand-in compiler writes its -o file and exits 1.
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second).
 mkdir -p "$out/repro-fail"
-printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo same > "$2"; shift; done\nexit 1\n' > "$out/repro-fail/cc"
-chmod +x "$out/repro-fail/cc"
-reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail" \
-  && fail "reproducible assembly output: a failing compile must not pass" \
-  || pass "reproducible assembly output: a failing compile fails the check"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo same > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1"; do
+  rm -f "$out/repro-fail/count"
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT=$at reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails") pass "reproducible assembly output: stand-in compiles with statuses $at: $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles with statuses $at must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
 rm -f "$out/time.jsonl"

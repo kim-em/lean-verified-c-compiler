@@ -5350,7 +5350,7 @@ check("tracker.yml: triggered only by CI's completion on main and by hand, on no
       and "schedule" not in re.sub(r"(?m)#.*$", "", wf)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
@@ -5366,7 +5366,7 @@ check("tracker.yml: one `newer` check, the same in the current, build, ready and
 # Each check reads the revision collected (the CI run's, or a manual run's
 # own), as checkout builds and the deploy job's URL records.
 REV_ = "${{ github.event.workflow_run.head_sha || github.sha }}"
-check("tracker.yml: checkout, every `newer` check and the deploy job's URL use the collected revision",
+check("tracker.yml: both checkouts, every `newer` check and the deploy job's URL use the collected revision",
       all(f"          SHA: {REV_}\n" in newer_steps[k][0] and len(re.findall(r"(?m)^ +SHA:", newer_steps[k][0])) == 1
           and "          GH_TOKEN: ${{ github.token }}\n" in newer_steps[k][0]
           and "          REPO: ${{ github.repository }}\n" in newer_steps[k][0]
@@ -5374,9 +5374,10 @@ check("tracker.yml: checkout, every `newer` check and the deploy job's URL use t
           # No condition of its own: it runs whenever its job does.
           and not re.search(r"(?m)^ +if:", newer_steps[k][0])
           for k in ("current", "build", "ready", "deploy") if newer_steps.get(k))
-      and re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
-                    rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get("build", ""))
-      and wf.count("ref: ") == 1
+      and all(re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
+                        rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get(k, ""))
+              for k in ("build", "stale-prs"))
+      and wf.count("ref: ") == 2
       and "github.event.workflow_run.head_sha || github.sha) || '' }}" in job_text.get("deploy", ""))
 check("tracker.yml: only an eligible run that the `newer` check passes builds",
       cond == ("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
@@ -5402,7 +5403,7 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       # A re-run of the deploy job alone reuses an earlier attempt's
       # verdict: deploy runs only in the attempt in which ready ran.
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
-      and list(job_text) == ["current", "build", "ready", "deploy"])
+      and list(job_text) == ["current", "build", "stale-prs", "ready", "deploy"])
 
 
 def job_perms(text):
@@ -5807,13 +5808,15 @@ check("tracker.yml: workflow permissions are contents: read only",
                if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "
-      "id-token write); the others have the workflow's contents: read, all their newer check needs",
+check("tracker.yml: only the deploy job (contents and deployments read, pages and id-token write) and the "
+      "stale-prs job (contents and pull-requests read) have permissions of their own; the others have the "
+      "workflow's contents: read, all their newer check needs",
       all(k in job_text and not re.search(r"""(?m)^ +["']?permissions["']?[ \t]*:""", job_text[k])
           for k in ("current", "build", "ready"))
       and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
                                    ("id-token", "write")]
-      and wf.count("deployments: read") == 1 and "actions: read" not in wf)
+      and perms_.get("stale-prs") == [("contents", "read"), ("pull-requests", "read")]
+      and wf.count("deployments: read") == 1 and wf.count("pull-requests:") == 1 and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
@@ -6223,21 +6226,82 @@ check("tracker.yml: only the generated site and results.json are published (no p
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
-# scripts/tracker/stale_prs.py: every listed PR's state read once; each one
-# not open (merged, closed, or unreadable) flagged, in the file's order.
+# scripts/tracker/stale_prs.py: every listed PR's state read once; each
+# entry whose PR is not open (merged, closed, or unreadable) flagged, in
+# the file's order.
 import stale_prs  # noqa: E402
-sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3]}, "c": {}}
+sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3, 4]}, "c": {}}
 sp_calls_ = []
-sp_states_ = {1: "OPEN", 2: "MERGED", 3: None}
+sp_states_ = {1: "OPEN", 2: "MERGED", 3: None, 4: "CLOSED"}
 sp_got_ = stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n])
-check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, each PR read once",
-      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None)] and sorted(sp_calls_) == [1, 2, 3]
+check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, per entry, each PR read once",
+      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None), ("b", 4, "CLOSED")]
+      and sorted(sp_calls_) == [1, 2, 3, 4]
       and stale_prs.stale(sp_ubs_, lambda n: "OPEN") == [])
+
+
+def sp_main_(toml, states):
+    """stale_prs.main on the unblockers file TOML (a string), PR states
+    from STATES: (exit status, stdout lines, PRs queried)."""
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        path_ = os.path.join(d_, "ub.toml")
+        with open(path_, "w", encoding="utf-8") as f:
+            f.write(toml)
+        asked_, buf_ = [], io.StringIO()
+        with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(io.StringIO()):
+            rc_ = stale_prs.main(["--unblockers", path_], lambda n: asked_.append(n) or states.get(n))
+        return rc_, [ln.replace(os.path.relpath(path_), "UB") for ln in buf_.getvalue().splitlines()], asked_
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+
+
+SP_TOML_ = ('[[unblocker]]\nid = "unclassified"\norder = 0\n\n'
+            '[[unblocker]]\nid = "x"\norder = 1\nprs = [5, 6]\n\n'
+            '[[unblocker]]\nid = "y"\norder = 2\nprs = [6, 7]\n')
+sp_rc_, sp_out_, sp_asked_ = sp_main_(SP_TOML_, {5: "OPEN", 6: "MERGED"})
+check("stale_prs: the CLI reads the file it is given, queries each PR once, warns per entry naming that file, "
+      "and exits 1",
+      sp_rc_ == 1 and sorted(sp_asked_) == [5, 6, 7]
+      and sp_out_ == ["::warning::UB: unblocker x lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #7, which could not be read (gh pr view failed); "
+                      "`prs` lists open PRs only",
+                      "stale_prs: of 4 `prs` entries, 2 name a PR that is not open and 1 one whose state "
+                      "could not be read"])
+check("stale_prs: every PR open exits 0, with no warning",
+      sp_main_(SP_TOML_, {5: "OPEN", 6: "OPEN", 7: "OPEN"})[:2]
+      == (0, ["stale_prs: of 4 `prs` entries, 0 name a PR that is not open and 0 one whose state could not be read"]))
+SP_BAD_ = {"prs a number": SP_TOML_.replace("prs = [5, 6]", "prs = 7"),
+           "prs a string": SP_TOML_.replace("prs = [5, 6]", 'prs = ""'),
+           "a bad rule pattern": SP_TOML_ + '\n[[rule]]\ncode = "x.y"\nmatch = "("\nunblocker = "x"\n'}
+sp_bad_ = {k_: sp_main_(v_, {})[0] for k_, v_ in SP_BAD_.items()}
+check("stale_prs: a malformed `prs` field or rule pattern is a data error (exit 2)",
+      sp_bad_ == {k_: 2 for k_ in SP_BAD_})
 sp_ubs_real_, _ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
-check("stale_prs: reads unblockers.toml as the generator does",
-      isinstance(stale_prs.stale(sp_ubs_real_, lambda n: "OPEN"), list))
-check("tracker.yml: the unblockers' PRs are checked with the workflow's token, as a warning only",
-      "python3 -I scripts/tracker/stale_prs.py || echo \"::warning::" in wf
-      and re.search(r"(?m)^      - name: Check that the unblockers' PRs are open\n        env:\n          GH_TOKEN: \$\{\{ github\.token \}\}\n", wf))
+sp_real_ = []
+check("stale_prs: the CLI's default file is unblockers.toml, every `prs` entry of it queried",
+      stale_prs.main([], lambda n: sp_real_.append(n) or "OPEN") == 0
+      and sorted(sp_real_) == sorted({n_ for u_ in sp_ubs_real_.values() for n_ in u_.get("prs", [])}))
+# The workflow step itself, run with the script replaced by a stub that
+# exits 0, 1 or 2: the step never fails, and warns when the script does.
+sp_job_ = job_text.get("stale-prs", "")
+sp_step_ = re.search(r"(?ms)^      - name: Check that the unblockers' PRs are open\n(.*?)(?=^      - |\Z)", sp_job_)
+sp_run_ = re.search(r"(?m)^        run: (.*)$", sp_step_.group(1)).group(1) if sp_step_ else ""
+sp_stubbed_ = sp_run_.replace("python3 -I scripts/tracker/stale_prs.py", "sp_stub", 1)
+sp_res_ = {}
+for rc_ in ("0", "1", "2"):
+    r_ = subprocess.run(["bash", "-e", "-c", f"sp_stub() {{ return {rc_}; }}\n" + sp_stubbed_],
+                        capture_output=True, text=True, timeout=60)
+    sp_res_[rc_] = (r_.returncode, r_.stdout.strip())
+check("tracker.yml: the stale-prs job runs the check with the workflow's token, and its step never fails "
+      "(a nonzero exit is a warning)",
+      sp_step_ is not None and sp_stubbed_.startswith("sp_stub || ") and "python3" not in sp_stubbed_
+      and "        env:\n          GH_TOKEN: ${{ github.token }}\n" in sp_step_.group(1)
+      and sp_res_ == {"0": (0, ""), "1": (0, "::warning::scripts/tracker/stale_prs.py exited 1"),
+                      "2": (0, "::warning::scripts/tracker/stale_prs.py exited 2")})
+check("tracker.yml: no job needs stale-prs, which cannot fail the run",
+      not re.search(r"(?m)^    needs:.*stale-prs", wf) and "    continue-on-error: true\n" in sp_job_
+      and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
 sys.exit(1 if fails else 0)

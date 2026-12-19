@@ -111,10 +111,12 @@ recognisable.
 ## Workloads
 
 Third-party inputs are pinned in `tests/MANIFEST` (revision, files, sha256,
-licence and its evidence). The sizes are chosen so that each workload runs
-for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine, except CoreMark,
-whose target-mode run takes about 13.9 s there: its run rules require at
-least 10 s (*CoreMark and its run rules*).
+licence and its evidence). The sizes are chosen so that most workloads run
+for roughly 0.3-1.5 s at `gcc -O1` on the pinned machine (in
+`bench/results/gcc-O1.json`, 0.17 s for `bg-fannkuchredux` to 0.67 s for
+`lua-objects`), except CoreMark, whose target-mode run takes about 13.9 s
+there: its run rules require at least 10 s (*CoreMark and its run
+rules*).
 
 | Workload | Source (pinned in `tests/MANIFEST`, except the classics: repository files, fingerprinted) | Licence | Build | Run | Output check |
 |---|---|---|---|---|---|
@@ -348,11 +350,14 @@ little-endian ELF section and program headers):
 - **Total loadable size** (`size.exe.load_memsz`): the sum of `MemSiz` of
   the `PT_LOAD` program headers of the linked executable, i.e. the `LOAD`
   rows of `readelf -lW`. `load_filesz` sums `FileSiz` likewise. This is the
-  target metric. It includes the C runtime start files, which are the same
-  for every compiler, and the dynamic-linking tables, which are much the
-  same but not identical (a build that calls glibc's `memcpy` where another
-  inlines a copy has one more dynamic symbol and relocation), so ratios on
-  small programs are diluted; the object metrics below are not.
+  target metric. It includes the C runtime start files the link driver
+  selects (which can differ between compilers: on the pinned machine
+  clang links GCC 14's, while `lean-cc` links with the host's GCC 11
+  toolchain) and the dynamic-linking tables, which are much the same but
+  not identical (when inlining a copy removes a build's last call to
+  glibc's `memcpy`, it can also remove a dynamic symbol and a relocation),
+  so ratios on small programs are diluted; the object metrics below are
+  not.
 - **`.text`** (`size.exe.text`, `size.obj.text`): the sum of the sizes of
   allocated, executable sections (`SHF_ALLOC` and `SHF_EXECINSTR`; in
   `readelf -SW`, flags `AX`), in the executable and summed over the
@@ -371,9 +376,11 @@ Code size has one entry per distinct build: `lua-tables` and
 `run.sh` compiles `sqlite3.c` (SQLite 3.55.0 amalgamation, with the same
 defines as the speedtest1 build) to an object with the compiler under test
 and its flags, **3 times**, and reports the median wall-clock time and the
-peak RSS from `wait4` (`ru_maxrss`): the largest peak resident set of any
-one process of the compiler's tree, the driver or a subprocess it reaped
-such as `cc1` or `as`, not the sum of processes resident at once. The stage timed is
+peak RSS from `wait4` (`ru_maxrss`): the largest peak resident set of one
+process among the compiler and the descendants waited for in its tree
+(the driver, or `cc1` or `as` through the driver's own waits), not the sum
+of processes resident at once; the result (`max_rss_kib`) is the largest
+of the 3 runs' readings. The stage timed is
 "C source to object file", which is equivalent for `gcc -c` and
 `lean-cc -c`. Per-pass time inside `lean-cc` is reported by `lean-cc`
 itself: when the compiler accepts `--time-report=FILE` (probed with

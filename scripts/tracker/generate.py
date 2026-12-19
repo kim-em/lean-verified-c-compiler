@@ -103,8 +103,9 @@ def load_unblockers(path):
         if not isinstance(uid, str) or uid in ubs:
             raise DataError(f"{path}: bad or repeated unblocker id {uid!r}")
         for k in ("prs", "issues", "frontend_issues"):
-            if not all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in u.get(k, [])):
-                raise DataError(f"{path}: {uid}: {k} must be positive integers")
+            v = u.get(k, [])
+            if not (isinstance(v, list) and all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in v)):
+                raise DataError(f"{path}: {uid}: {k} must be a list of positive integers")
         if not isinstance(u.get("order"), int):
             raise DataError(f"{path}: {uid}: order must be an integer")
         if "no_demo" in u and not (isinstance(u["no_demo"], str) and u["no_demo"].strip()):
@@ -126,9 +127,11 @@ def load_unblockers(path):
             raise DataError(f"{path}: rule for {code!r}: code must be a code or a nonempty list of them")
         if r.get("also") and any(c == "*" or c.endswith(".*") for c in codes):
             raise DataError(f"{path}: rule for {code!r}: an also rule names its codes exactly")
-        rules.append(dict(code=code, match=re.compile(r["match"]) if r.get("match") else None,
-                          quoted=re.compile(r["quoted"]) if r.get("quoted") else None,
-                          type=re.compile(r["type"]) if r.get("type") else None,
+        try:
+            pats = {k: re.compile(r[k]) if r.get(k) else None for k in ("match", "quoted", "type")}
+        except (re.error, TypeError) as e:
+            raise DataError(f"{path}: rule for {code!r}: bad pattern: {e}") from None
+        rules.append(dict(code=code, **pats,
                           unblocker=r["unblocker"], also=r.get("also") is True,
                           alone=r.get("alone") is True))
     if "unclassified" not in ubs:
