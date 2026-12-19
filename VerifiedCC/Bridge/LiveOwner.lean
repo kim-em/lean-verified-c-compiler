@@ -179,6 +179,12 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | farith => exact refl _
   | fconv => exact refl _
 
+theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : VolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by
+  cases h with
+  | load _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
   exact ofGrow ((exposeFrags_grow he).trans (exposeClosure_grow hc))
@@ -305,8 +311,14 @@ def LO (s : Cfg.State) : Prop := Good (memOf s) (liveOf s)
 theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Step instrSem gs E log s l s')
     (h : LO s) : LO s' := by
   cases hs with
-  | op _ hx => exact Good.mono (OwnK.instr hx) h
+  | op _ _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
+  | vol _ _ hx =>
+    have h' := Good.mono (OwnK.vinstr hx) h
+    show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
+    rw [stkLive_recordEv]
+    exact h'
+  | volUB => exact good_nil _
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp _ =>
