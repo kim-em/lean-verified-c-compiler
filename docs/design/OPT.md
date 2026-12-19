@@ -1441,7 +1441,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   change of signedness; `SelectTests.set64_narrow_types_baseline` pins
   their baseline code at `-O1`. What remains of the pattern is
   emission's: the zero-extension after a 32-bit load from memory and
-  after a 32-bit parameter or call result, outside selection. Tests:
+  after a 32-bit parameter or call result, outside selection (#894). Tests:
   `Backend/X64/Mx/SelectTests.lean` (`set64_copy`, `set64_conv`,
   `set64_computed`, `set64_narrow`, `set64_widen`, `set64_const`,
   `set64_copy_baseline`, and the `optU` and `incU` fixtures at `-O0`
