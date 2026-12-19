@@ -1892,14 +1892,16 @@ have its other member read `.undef` bytes (`c17-147`'s general
 integer case). So does a scalar store of an indeterminate value through
 a character view (`p[1] = x` with `p` viewing an initialised structure
 and `x` an uninitialised `unsigned char`: `Red.assign` stores the
-`.undef` it reads). Among declared objects, nothing else leaves an
-object's padding indeterminate in the intake (allocated storage starts
-`.undef`, `EnvOps.alloc`): static objects' padding starts zero, whole-object
+`.undef` it reads). A byte copy of a pointer's fragment into the padding
+makes it read as `undef` once the pointee dies (`c17-143`), without
+holding `.undef`. Among declared objects, nothing else makes an object's
+padding hold `.undef` in the intake (allocated storage starts `.undef`,
+`EnvOps.alloc`): static objects' padding starts zero, whole-object
 assignment, copies, arguments and results are outside the step, and the
 intake refuses a jump past an initialiser (`slice.jump-init`, which C17
 permits, leaving the object indeterminate, 6.2.4p6, 6.8p3; 6.8.4.2 and
 6.8.6.1 constrain only jumps into a variably modified object's scope; a
-block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c), for the other-member reads of a union declared without an initialiser (a union declared with an initialiser and then filled by a byte copy from such a structure is admitted, above); a structure's plain integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
+block entered again runs its initialisers again). *Less defined than C17 (6.2.6.1p6, p7): kept out by* `slice.init` (`Slice.checkCompInit`, for an object holding a union by value declared without an initialiser, whether or not a jump skips the declaration; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`) and `slice.jump-init` (tests/intake/reject/goto.c, for a jump past a declaration with an initialiser, which would leave the object as allocated), for the other-member reads of a union whose bytes hold `.undef` (a union declared with an initialiser and then filled by a byte copy from such a structure is admitted, above); a structure's plain integer reads are `c17-147`'s, its pointer reads under *Using an indeterminate value*. An uninitialised scalar
 is still indeterminate, and a use of
 its value that needs a determinate value undefined (a copy into a
 non-volatile object of the same type, or a discard, is not), the
@@ -11800,7 +11802,7 @@ that direction are under *Restrictions of the supported domain* and
 | Section | C17 | Kept out by (refusal and test), or blocking follow-up |
 |---|---|---|
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
-| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`; a structure's plain integer reads of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` (tests/intake/reject/goto.c); a union declared with an initialiser and filled by a byte copy from an uninitialised structure is admitted (`c17-147`, `c17-149`) |
+| Structures and unions (a non-character read, a `_Bool` one included, of a union's other-member bytes; a character read picks, outside a `register`-like object, `c17-146`; a structure's plain integer reads of members with a byte holding `.undef` are `c17-147`'s, its pointer reads under *Using an indeterminate value*) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`, for an object declared without an initialiser that holds a union by value, a jump past the declaration included; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.type` for `_Bool` members, and `slice.jump-init` for a jump past a declaration with an initialiser (tests/intake/reject/goto.c); a union declared with an initialiser and filled by a byte copy from an uninitialised structure is admitted (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
 | Known imprecisions (initialiser values the frontend hoists) | 6.7.9p23, 6.7.9p10, 6.5.6p8 | `slice.init-order` (`Slice.checkHoisted`, which admits only an address that cannot be undefined, `Slice.Expr.hoistSafe`: `a + k` and `&a[k]` with a literal `k` (`constIdx?`) up to one past the end, 6.5.3.2p3, a converted one only in 0..127, 6.3.1.3p1; tests/intake/reject/init-hoisted-read.c; against GCC's order, decision 43, the lost side effect, init-hoisted.c, and the trapping call first, `init_hoisted_rejected`, `hoisted_unsafe_rejected`) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |

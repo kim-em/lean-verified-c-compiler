@@ -84,9 +84,10 @@ def accepted (src : String) : Bool :=
 #guard ids? "struct s { _Alignas(32) int x; }; int f(struct s *p) { return p->x; }" == some ["slice.member"]
 -- A local holding a union, never initialised.
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.i; }" == some ["slice.init"]
--- A local structure never initialised, whose members are assigned, and an
--- array of them (admitted since the aggregates unblocker's PR A; their
--- padding a character read picks, `c17-13`).
+-- Intake only: a local structure never initialised, whose members are
+-- assigned, and an array of them (admitted since the aggregates
+-- unblocker's PR A; in the semantics a character read of their padding
+-- picks, `c17-13`).
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s v; v.c = 1; v.i = 2; return v.c; }" ==
   some []
 #guard ids? "struct s { char c; int i; }; int f(void) { struct s a[2]; a[0].c = 1; return a[0].c; }" ==
@@ -384,12 +385,18 @@ theorem comp_init :
 #guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
 -- A union held through a member array is held by value.
 #guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
--- A character view of the padding (a read the semantics picks, `c17-13`).
+-- Intake only: a character view of the padding (in the semantics, a read
+-- that picks, `c17-13`).
 #guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); unsigned char *p = (unsigned char *)&v; return p[1]; }" == some []
 -- A jump past the declaration is admitted; one back to before it, which
 -- would reach it again (C17 6.8p3), is `slice.goto-back`.
 #guard ids? "struct s { int a; }; int f(void) { goto set; struct s v; set: v.a = 7; return v.a; }" == some []
 #guard ids? "struct s { int a; }; int f(int n) { again: ; struct s v; v.a = n; if (n-- > 0) goto again; return v.a; }" == some ["slice.goto-back"]
+-- A `case` label past the declaration (C17 6.8p3, 6.8.4.2p7): admitted
+-- without an initialiser, `slice.jump-init` with one.
+#guard ids? "struct s { int a; }; int f(int k) { switch (k) { struct s v; case 1: v.a = k; return v.a; } return 0; }" == some []
+#guard (ids? "struct s { int a; }; int f(int k) { switch (k) { struct s v = {0}; case 1: v.a = k; return v.a; } return 0; }").map
+  (·.contains "slice.jump-init") == some true
 -- An alignment specifier takes the enclosing object's block out of the
 -- model's `register`-like case (C17 6.7.5p2: no `register` object has one): one
 -- the frontend keeps (`explicitAlign`), and `_Alignas(0)`, which it marks

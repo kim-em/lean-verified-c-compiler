@@ -3064,8 +3064,9 @@ takes) or makes every byte indeterminate (`C.Step.initIndet`, C17
 6.7.9p10). On the second path, its bytes hold `.undef` until a store
 writes them or a character read picks them (`C.Mem.LoadChar.pick`
 installs the byte it picks). While a byte still holds `.undef`:
-* a character read of it picks an unspecified one, as C17 6.2.6.1p6 has
-  it, except in a `register`-like object (`C.regLikeIn`, of the
+* a character read of it picks an unspecified one, as C17 has it (a
+  member never stored: 6.7.9p10, 3.19.2, 3.19.3, 6.2.6.1p4, p5; padding
+  after a store: 6.2.6.1p6), except in a `register`-like object (`C.regLikeIn`, of the
   enclosing object's block), whose character member read loads
   `.undef` (docs/C-SEMANTICS.md, `c17-146`): such an object is refused
   here;
@@ -3086,8 +3087,10 @@ installs the byte it picks). While a byte still holds `.undef`:
   indeterminate value*), as for a pointer scalar.
 Member stores write only their member's bytes (`C.Mem.Store`). An object
 initialised by a list is zeroed first (`C.Step.initAgg`), so its padding
-is determinate after that zeroing, until a store of `.undef` bytes into
-it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
+is determinate after that zeroing. It can read as indeterminate again
+through a byte copy of a pointer's fragment into it, once the pointee
+dies (docs/C-SEMANTICS.md, `c17-143`), or through a store of `.undef`
+bytes into it (a byte copy, `__builtin_memcpy`, from an uninitialised object, also
 from one of the list's own expressions, or a scalar store of an
 indeterminate value through a character view) brings them back
 (docs/C-SEMANTICS.md, `c17-149`). One initialised by a single expression
