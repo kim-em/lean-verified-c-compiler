@@ -69,7 +69,7 @@ The proved theorems are about `Compile.compileObj`
 (`compile_refines : RefinesStatement Compile.compileObj`, and so on;
 `scripts/main-compiler.txt`), which is `Compile.compileUnit`, the driver's
 entry point, with the compiler-side fields of its output (`Obj.frames`,
-`Obj.tag`) forgotten (`Obj.toObject`).
+`Obj.tag`, `Obj.passes`) forgotten (`Obj.toObject`).
 `scripts/check-axioms.sh` checks the link from the theorems to the
 executable (`scripts/CheckStatementType.lean`, self-tested, PR #96's
 first review):
@@ -252,6 +252,25 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The middle end's outcome counts.** `X64.Obj.passes` holds, for each
+middle-end pass a unit's level ran, how many of its functions the pass
+changed, left unchanged and refused (docs/design/OPT.md, section 2.3,
+*Reporting*), and `--time-report` prints them under `outcomes`. They are
+test instrumentation, trusted and not proved: no theorem says they tally
+the outcomes of the runs that produced the bodies (`Opt.Pass.apply`
+computes both from one run), and `Obj.toObject` forgets them, so no
+statement reads them. The audit equations tie them to the object
+`compileProgram` returns, not to the report: that the driver writes each
+unit's counts, compiled or replayed (a frozen replay even when its
+record is refused after the compilation, `CheckImage.replaySidecar`),
+with that unit's source, tag and compilation ordinal, and counts the
+compilations (`Driver.recordOutcomes`, `Timing.outcomes`,
+`Timing.compilations`), is
+trusted driver behaviour, like writing the assembly. `opt-timer` (`lake
+exe opt-timer`), which times the pipeline's stages one by one, is a
+measurement tool outside the driver; it resolves `lean-cc`'s options as
+`lean-cc` does and checks that its assembly is `compileUnit`'s.
 
 **The external dependencies of the statements.** The statements, and
 the definitions they depend on (`tests/statement-deps/`), use these
