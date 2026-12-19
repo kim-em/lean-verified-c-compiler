@@ -17,8 +17,9 @@ What milestone 7 leaves open, and where each item now lives:
   (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
   floating temporary with no definition is allowed);
   `Ssa.construct_ssa` is stated under
-  `FloatSsa` for that reason, until floats are renamed once selection
-  takes them (3.4). That was separate from emptying the refused list:
+  `FloatSsa` for that reason. Selection takes floating block parameters
+  since #692's S3a; `FloatSsa` stays until a later change renames
+  floats (3.4). That was separate from emptying the refused list:
   the empty list did not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
@@ -571,16 +572,16 @@ what the code does.
   gets a parameter for each temporary live at its start that is not one
   of its own parameters.
 * **Floating temporaries are not renamed** (`Env.get` reads version 0
-  for them, and no join gets a parameter for one): selection refuses a
-  floating block parameter or edge argument (`FuncExtra.fltFree`), so
-  renaming them would make the pipeline refuse units it accepts. A
-  floating temporary keeps its definitions and uses as they are, so the
+  for them, and no join gets a parameter for one). Selection refused a
+  floating block parameter or edge argument when construction was
+  written; it takes them since #692's S3a, and renaming floating
+  temporaries is a later change. A floating temporary keeps its definitions and uses as they are, so the
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
   so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
-  floating temporaries satisfy that (`FloatSsa`), until floats are
-  renamed once selection takes them.
+  floating temporaries satisfy that (`FloatSsa`), until a later change
+  renames floats (selection takes them since #692's S3a).
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -1650,21 +1651,16 @@ section 9), and S2b2a made the calls and returns fixed signatures at
 every scalar result type, whose rules record the SSE class of a
 floating argument and result (`Mx.Arg.flt`, the call's result class)
 and whose return's class is the function's result type's; so every
-signature is lowered. The pipeline still refuses, before selection, a
-unit with a floating operation, or a floating type in a call's
-signature, an edge's arguments or a returned value
-(`FuncExtra.fltFree`, part of `ShapeExtra`; `checkLinearised`), and
-`Select.correct` assumes it, until #692's S3. The floating operations'
-table signatures (`OpSig.isFltOp`) and those recorded types are exactly
-what that check refuses: `fltFree_expr`, `fltFree_instr` and
-`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
-`termFltFree` as "no node has a floating operation's signature" and no
-floating type in a call's signature, an edge's argument types or a
-returned value; `funcFltFree` adds the function's signature (its
-parameter and result types), its parameters' types and its blocks'
-parameter types. A floating temporary, `set`, `load`, `store`
-or `init` is a table signature: `fltFree` admits it, and its baseline
-tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+signature is lowered. Since #692's S3a the pipeline's check before
+selection (`ShapeExtra`, `checkLinearised`) has no floating condition,
+and `Select.correct` covers floating code. The lowering at the flag off
+still has no floating operation and no floating type in a call's
+signature (`exprFltFree`, `instrFltFree`, `sigFltFree`, until S3b):
+`fltFree_expr` and `fltFree_instr` in the tests state the first two as
+"no node has a floating operation's signature" (`OpSig.isFltOp`) and no
+floating type in a call's signature. A floating temporary, `set`,
+`load`, `store` or `init` is a table signature: `exprFltFree` and
+`instrFltFree` admit it, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
 the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
 node and then on every type it records (`table_complete`, and
@@ -1851,8 +1847,7 @@ optional rules, in list order:
   integer type) for a literal constant `c`: `b op' c` with `op'` the
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
   and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
-  (`ptrCmp`) and floating operations (refused before selection) match
-  neither swap rule.
+  (`ptrCmp`) and floating operations match neither swap rule.
 
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
