@@ -1212,7 +1212,7 @@ ruling on decision 50's PR C2, docs/design/ABI-MATCH.md, *Open for PR
 C*). Since every argument shape fits there (`CallInShape`), every such
 call in whose operations are admissible (`Mem.EnvBadOps` or
 `Mem.EnvOps`) is the violation; a machine call there is matched by
-`callIn fa [] ops lo top`, for one (issue #518). A read that disagrees with
+`callIn fa [] ops stackLo (Abi.inWitness d)`, for one (issue #518). A read that disagrees with
 memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a

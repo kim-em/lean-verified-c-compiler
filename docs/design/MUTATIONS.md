@@ -7555,7 +7555,7 @@ startup step at `main`'s address.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `open-callin-lo` | Target/X64/Open | Step.callIn: the event's stack bottom is 0, not `I.base.stackLo` | Target/OpenTests `callIn_lo` | not measured |
-| `open-freestack-heap` | Target/X64/Open | FreeStack: a live allocation in the stack is free stack | Target/OpenTests `scribble_keeps_heap` | Target/OpenTests `scribble_changes_free_stack`; not measured |
+| `open-freestack-heap` | Target/X64/Open | FreeStack: a live allocation in the stack is free stack | Target/OpenTests `scribble_keeps_heap` | not measured |
 | `open-envmem-heap-before` | Target/X64/Open | EnvMem: the first Scribble sees the heap after the operations | Target/OpenTests `envMem_read_before_free` | not measured |
 | `open-envmem-heap-after` | Target/X64/Open | EnvMem: the final Scribble sees the heap before the operations | Target/OpenTests `envMem_alloc_write_keeps` | Target/OpenTests `envMem_free_then_change`; not measured |
 | `m50-callin-lo` | Target/X64/Abi | AbiMatch: a call in's stack bottom need not be the machine's | Target/AbiTests `not_abiMatch_callIn_lo` | Target/AbiTests `not_abiMatch_callIn_lo_below`; not measured |

@@ -1281,7 +1281,8 @@ theorem abiMatch_callIn_unread : AbiMatch X (.callIn 0x2000 sevenU [] 0 (inWitne
   ⟨rfl, rfl, argsInAt_unread_top, rfl, rfl⟩
 
 /-- ... and at an aligned entry, the return address mapped at `0x1008`
-and the free stack ending at `0x1010`, where the seventh slot starts. -/
+and the geometric stack window ending at `0x1010` (`Open.bound`), where
+the seventh slot starts. -/
 theorem abiMatch_callIn_unread_aligned : AbiMatch X (.callIn 0x2000 sevenU [] 0 (inWitness entryMd)) (.callIn 0x2000 entryMd 0 0x1010 []) := by
   refine ⟨rfl, rfl, ⟨_, rfl, by decide, ?_⟩, rfl, rfl⟩
   intro i v a hv ha

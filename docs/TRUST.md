@@ -1376,7 +1376,8 @@ assumes of the other code in the process:
   relation has cases for all three since PR C2a: `ArgsInAt` matches an
   `unread` argument exactly to a stack slot that is not readable (a
   slot is readable when every value byte, not counting the slot's
-  padding, is mapped and inside the free stack), the
+  padding, is mapped and inside the geometric stack window below
+  `Open.bound`, which does not consult the live recorded allocations), the
   `callInUncovered` case a machine call in at the same address with the
   same operations, and `AccsMatch.forbidden` an unmatched access that
   touches a range of `Ctx.volRanges` (the static volatile ranges
@@ -1449,9 +1450,11 @@ assumes of the other code in the process:
   link address, the guarantee for an unshared static volatile object is
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack, a
-  pending call out's argument window (the stack bytes above its return
-  slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
+- **Memory.** Unlisted, the environment changes only the free stack and a
+  pending call out's argument window outside the live recorded
+  allocations (`Open.FreeStack`, over the heap before the operations for
+  the first `Scribble` and after them for the second; the window is the
+  stack bytes above its return slot up to `Open.envBound`, at most `Open.argWindow` = 128 of them and
   never past the top of the stack: the callee owns its stack
   arguments, psABI §3.2.3, and the target, which has no signatures,
   gives every call out the same window; a function of ours that may
@@ -1460,20 +1463,35 @@ assumes of the other code in the process:
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A
-  foreign object no unit declares (a GCC unit's own `count`, which its
-  `next()` increments) is private, so the environment changes it
-  unlisted (PR 21's sixth review); it stays in the loaded image's
-  footprint (`Open.footprint`, every object symbol's extent), which the
-  environment never allocates over, so the environment cannot announce
-  it to the units either: a foreign function returning the address of
-  such a global (one with a symbol that no unit declares) hands out a
-  pointer with no provenance in the source, and the guarantee ends after
-  that return (PR 21's seventh review; docs/C-SEMANTICS.md,
-  *Restrictions*, 8 (d); declaring it in a unit avoids this). Every other change is
+  foreign object no unit declares under any of its names (a GCC unit's
+  own `count`, which its `next()` increments) has private bytes where
+  they satisfy `Private` (outside the `.text` hull and the other
+  ranges above, and no live allocation of the environment covers
+  them), so the environment changes them unlisted (PR 21's sixth review). Where the
+  linked model keeps its symbol, its modelled extent is in the loaded
+  image's footprint (`Open.footprint`, `Open.objRanges`: half-open, so
+  a symbol of modelled size 0 reserves no byte; the kept symbols and
+  their sizes come from the ELF reader, `ImageCheck.modelWith`,
+  `Elf.File.dsoHandleSize`), and under the theorems' premise that
+  `E.imageArea` covers the footprint, an allocation over that extent
+  is a bad operation (`EnvBadOps.allocBad`), even where the target's
+  `Open.Ops.alloc` would take it, so the environment cannot announce
+  the object to the units where the announcement's span meets it. A foreign function returning its address then hands
+  out a pointer rebuilt from the candidate blocks at the return
+  (`C.OfAbi.ptr`, `C.Mem.IntToPtr`), which can lack the object's
+  provenance, so a later use that needs it can fail, where the
+  guarantee ends (a return with no announcement can continue, its
+  pointer with empty provenance, where the contract allows it); a
+  response that fails is classified by `C.EnvViolation` (of which
+  `C.Mem.EnvBadOps` is one premise) or `C.Step.envPlaceUB` under
+  `C.Mem.EnvPlaceFail`'s guards (PR 21's seventh review; docs/C-SEMANTICS.md, *Restrictions*,
+  8 (d); declaring and using it, or another name for it, in a unit
+  avoids this). Every other change is
   a listed operation, so in particular its writes to memory our units can
   see (their objects, the objects it allocated with `alloc` and has not
   freed, the foreign objects they declare). Allocations are of mapped
-  bytes; freeing one removes the first record at its address, and the
+  bytes; freeing one removes the first record at its address, if there
+  is one, and the
   later unlisted changes classify each of its bytes by the resulting heap,
   the image and the current bound: private (`Open.Private`), free stack
   (`Open.FreeStack`), or neither and so kept (a stack byte above the
@@ -1605,22 +1623,49 @@ assumes of the other code in the process:
   by the placement facts the initial memory records, `Main.pin`, ledger
   decision 49:d; a foreign object's bytes the loaded bytes as integers),
   and the safe-program corollary asks safety
-  of these only. Excluded from the guarantee: **a pointer that a foreign
-  component stores in its data at startup** (a relocated `int *p = &x;`
-  of a foreign `static int x`) is an integer there, with no provenance,
-  and the foreign private storage it points to has no block, so a
-  dereference of it in our units is undefined in the source and the
-  guarantee ends there (docs/C-SEMANTICS.md, *Restrictions*, 7).
+  of these only. Excluded from the guarantee: **the uses of a pointer
+  that a foreign component stores in its data at startup that need
+  provenance its load does not rebuild** (a relocated `int *p = &x;` of a foreign
+  `static int x`). Such a pointer is integer bytes in the initial
+  memory, and a unit's load of it (an object or `void *` pointer)
+  rebuilds it from the candidate blocks live
+  and exposed at the load (`C.Mem.Decode.ptrInts`, `C.Mem.IntToPtr`;
+  docs/C-SEMANTICS.md, *Restrictions*, 7, gives the cases), which need
+  not include the original object, so a later use that needs its
+  provenance can fail where C17 defines it, and the guarantee ends
+  there. A foreign object that the linked units declare and one of
+  them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
+  `C.InitBlock.objEnv`, under the conditions given there), so it is
+  among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  declared and used in our units, gives `*p` the current value of
+  `a[1]` where the load of `p` still reads the startup address.
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
   whether its static initialisers are defined (`C.StartupOK`) is decided
-  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). Foreign
-  pointers in foreign data are outside the slice-1 guarantee. A
-  foreign function that hands out a pointer to its own storage must
-  announce the object in that response (`EnvOp.alloc` and `EnvOp.write`
-  of its bytes), and its contract should require it; otherwise the
-  pointer has no provenance and the guarantee ends after that return.
+  under the image's placement (docs/C-SEMANTICS.md, *Restrictions*, 9). A
+  foreign function that hands out a pointer to its own storage with no
+  block (no linked unit declares and uses it under any name, and no
+  earlier announcement gave it a block still live) must announce the
+  storage by an allocation (`EnvOp.alloc`, in that response or an
+  earlier one) for the units to recover its provenance, with writes of
+  its bytes (`EnvOp.write`) where a later read needs their values (the
+  return's contract sees the shared view from before the response's
+  operations, `C.Step.extRet`, so it checks a write of the same
+  response through the event's operation list): the returned pointer is rebuilt from the candidate
+  blocks live and exposed after the response's operations
+  (`C.Step.extRet`, `C.OfAbi.ptr`, `C.Mem.IntToPtr`), so it recovers the
+  storage only where the storage's block is among them, and otherwise
+  a later use that needs that provenance can fail, where the guarantee
+  ends. Whether the contract requires the announcement is the
+  contract's own choice (in VerifiedCC/Target/ForeignStaticTests.lean,
+  `unannounced_envBad`, `announce_allowed` and `second_get_unannounced`:
+  a first `get` without the announcement is not allowed, one with it
+  is, and a later one is without it). A permitted return that decodes continues (`C.Step.extRet`,
+  `announce_step`); among the other responses, `C.EnvViolation` gives
+  an `envBad` step (`C.Mem.EnvBadOps` is one of its premises) and
+  `C.Step.envPlaceUB` a `wrong` one under `C.Mem.EnvPlaceFail`'s
+  guards (`env_ret_place_ub`); the exact cases are those definitions'.
   Read-only foreign storage cannot be announced (docs/C-SEMANTICS.md,
   *External contracts*; *Restrictions*, 8; PR 21's third review).
   A pointer from the environment is not checked for alignment

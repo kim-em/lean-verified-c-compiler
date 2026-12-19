@@ -3849,7 +3849,7 @@ MUTATIONS += [
                  "    InRanges (image L st _F).visible x\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
     dict(id="r6-exit-frame-rsp",
-         what="exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes)",
+         what="exitCtl: the synthetic exit frame records the post-main rsp (the geometric window where a call in's return slot may lie grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes)",
          file=OPEN,
          hunks=[("def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn",
                  "def exitCtl (s : MachineState) : Ctl := .ext (Saved.of s.data.regs) 0 .noReturn")],
@@ -7165,7 +7165,7 @@ EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
     ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
-    ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
+    ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/IR/Lc/LowerTests.lean", 707, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
