@@ -53,7 +53,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "collatz": ("collatz.c", "varargs-calls"),
+    "times": ("times.c", "varargs-calls"),
     "fizzbuzz": ("fizzbuzz.c", "strings"),
     "mandel": ("mandel.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
@@ -173,7 +173,8 @@ def raises(f, exc=gen.DataError):
 
 
 # --- collect.py: diagnostics ------------------------------------------------
-err = ("hello.c:2:24: error: function 'printf' is variadic; varargs are a later slice [slice.function]\n"
+err = ("times.c:19:11: error: a call of the variadic function 'printf' passes 9 arguments; the slice passes at most 6, "
+       "all in registers [slice.call]\n"
        "/usr/include/stdio.h:350:12: error: a parameter of 'printf' has type 'pointer to const char', "
        "outside the slice [slice.type]\n"
        "error: string literals are outside the slice [slice.string]\n"
@@ -185,10 +186,10 @@ err = ("hello.c:2:24: error: function 'printf' is variadic; varargs are a later 
        "lean-cc: DEPENDENCIES_OUTPUT is set; unset it\n")
 d, o = collect.parse_diagnostics(err)
 check("parse_diagnostics: four coded diagnostics",
-      [x["code"] for x in d] == ["slice.function", "slice.type", "slice.string", "profile.atomics"])
+      [x["code"] for x in d] == ["slice.call", "slice.type", "slice.string", "profile.atomics"])
 check("parse_diagnostics: location and message",
-      d[0] == dict(code="slice.function", message="function 'printf' is variadic; varargs are a later slice",
-                   file="hello.c", line=2, col=24))
+      d[0] == dict(code="slice.call", message="a call of the variadic function 'printf' passes 9 arguments; the "
+                   "slice passes at most 6, all in registers", file="times.c", line=19, col=11))
 check("parse_diagnostics: a diagnostic without a location", "file" not in d[2])
 check("parse_diagnostics: an uncoded error and a standalone driver error are kept, the summaries dropped",
       o == ["x.c:3:1: error: something without a code", "lean-cc: DEPENDENCIES_OUTPUT is set; unset it"])
@@ -258,9 +259,12 @@ ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblo
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: variadic slice.function is varargs-calls",
-      gen.classify("slice.function", "function 'printf' is variadic; varargs are a later slice", rules)
-      == "varargs-calls")
+check("classify: a variadic call passing more than six arguments is varargs-calls, a variadic definition "
+      "varargs-defs",
+      gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments; the slice passes "
+                   "at most 6, all in registers", rules) == "varargs-calls"
+      and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
+                       "later slice", rules) == "varargs-defs")
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
 # const and restrict are in the intake (#222): a refused type that quotes
@@ -359,13 +363,13 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
                        rules) == "unsupported"
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
-      and gen.classify("slice.function", "function 'f' is variadic; varargs are a later slice",
-                       rules) == "varargs-calls")
+      and gen.classify("slice.call", "a call of the variadic function 'f' passes 7 arguments; the slice passes "
+                       "at most 6, all in registers", rules) == "varargs-calls")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
-VF0_ = "function '{}' is variadic; varargs are a later slice"
+VF0_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
 alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
 with open(alone_bad_, "w") as f:
     f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
@@ -382,7 +386,8 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
-      and ca_("slice.function", "function 'volatile_x' is variadic; varargs are a later slice") == ["varargs-calls"]
+      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 7 arguments; the slice passes at "
+              "most 6, all in registers") == ["varargs-calls"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
@@ -411,8 +416,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
-      and ca_("slice.function", "function 'my_Complex_log' is variadic; varargs are a later slice")
-      == ["varargs-calls"]
+      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 7 arguments; the slice "
+              "passes at most 6, all in registers") == ["varargs-calls"]
+      and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
+              "are a later slice") == ["varargs-defs"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
@@ -448,11 +455,11 @@ p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                file="a.c", line=1, col=1)])
 check("reasons: a diagnostic needing two unblockers is under both",
       sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
-# A variadic definition's two refusals at its location (#335): the
-# slice.function one is the definition's, varargs-defs, not a call's; a
-# call's, elsewhere, or the same message with no slice.abi beside it, or
-# beside another function's, stays varargs-calls.
-VF_ = "function '{}' is variadic; varargs are a later slice"
+# A variadic definition's two refusals at its location, slice.function's
+# "has a variadic definition" and slice.abi's (#335: each says it is a
+# definition), are both varargs-defs; a floating trailing argument of a
+# variadic call is floats, a structure or union one aggregates.
+VF_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
        "the slice")
 
@@ -461,47 +468,29 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-check("reasons: a variadic definition's slice.function refusal at its slice.abi refusal's location is "
-      "varargs-defs; a call's is varargs-calls",
+check("reasons: a variadic definition's slice.function and slice.abi refusals are varargs-defs alone",
       vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
       == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5),
-               ("slice.function", VF_.format("t"), "a.c", 9, 2)) == ["varargs-calls", "varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("u"), "a.c", 3, 5))
-      == ["varargs-calls", "varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "b.c", 3, 5))
-      == ["varargs-calls", "varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-calls"]
-      and vrs_(("slice.function", VF_.format("t"), None, None, None),
-               ("slice.abi", VD_.format("t"), None, None, None)) == ["varargs-calls", "varargs-defs"])
+      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
+      and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
+# Codex #690 round 4: a call passing seven arguments with a trailing
+# double has both refusals at the call, at the same position (the Lean test
+# variadic_call_both_refusals), so neither is the program's only blocker.
+check("reasons: a seven-argument call with a trailing double is varargs-calls and floats",
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 7 arguments; the slice passes at most 6, all "
+            "in registers", "a.c", 4, 10),
+           ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
+            "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 10))
+      == ["floats", "varargs-calls"])
+check("classify: a floating trailing argument of a variadic call is floats, a structure one aggregates",
+      gen.classify("slice.type", "a variadic argument of 'printf' has type 'a structure or union type', outside "
+                   "the slice (only the integer types other than __int128, and pointers to slice types, const or "
+                   "not, not volatile)", rules) == "aggregates"
+      and gen.classify("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice (only "
+                       "the integer types other than __int128, and pointers to slice types, const or not, not "
+                       "volatile)", rules) == "floats")
 check("classify: a prefix rule (names.*)", gen.classify("names.symbol", "x", rules) == "names")
 check("classify: an unknown frontend code falls to '*'", gen.classify("expr.cast", "x", rules) == "frontend")
-# With a table that sends the slice.abi refusal elsewhere (a custom
-# --unblockers), the definition's slice.function goes with it, and no
-# unblocker the table lacks is made up.
-cru_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="frontend", also=False),
-        dict(code="slice.function", match=None, quoted=None, unblocker="frontend", also=False)]
-check("reasons: the variadic definition's slice.function goes where the table sends its slice.abi",
-      sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
-                              diagnostics=[dict(code="slice.function", message=VF_.format("t"), file="a.c", line=3,
-                                                col=5),
-                                           dict(code="slice.abi", message=VD_.format("t"), file="a.c", line=3,
-                                                col=5)]), cru_)) == ["frontend"])
-# Codex #642 rounds 3 and 4: distinct primaries, so that skipping the
-# co-location is caught (the definition's slice.function moves to the
-# ABI category, a call's stays), and an `also` rule matching the
-# replaced primary is kept.
-cru2_ = [dict(code="slice.abi", match=None, quoted=None, unblocker="definitions", also=False),
-         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=False),
-         dict(code="slice.function", match=None, quoted=None, unblocker="calls", also=True)]
-vr2_ = lambda *ds: {u_: sorted((d_["line"] for g_ in v_.values() for d_ in g_))
-                    for u_, v_ in gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
-                                                   diagnostics=[dict(code=c_, message=m_, file="a.c", line=l_, col=5)
-                                                                for c_, m_, l_ in ds]), cru2_).items()}
-check("reasons: in a custom table the co-located definition moves to the ABI category, a call stays, and an "
-      "also rule matching the replaced primary is kept",
-      vr2_(("slice.function", VF_.format("t"), 3), ("slice.abi", VD_.format("t"), 3),
-           ("slice.function", VF_.format("t"), 9)) == {"definitions": [3, 3], "calls": [3, 9]})
 # lean-c-frontend's own refusals, each in its named unblocker with its
 # issue there (ledger decision 76); any other code stays in the catch-all.
 fe_ = [("unsupported.computed-goto", "computed 'goto *' is not supported", "computed-goto"),
@@ -1511,7 +1500,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -1542,7 +1531,7 @@ try:
                  results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
                           "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
                                   "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
-                 diagnostics=[dict(code="slice.function", message="function " + evil + " is variadic",
+                 diagnostics=[dict(code="slice.call", message="a call of the variadic function " + evil + " passes 7 arguments",
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
@@ -1665,7 +1654,8 @@ try:
     G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
           "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
     demo_diags_ = {
-        "collatz": [("slice.function", "function 'printf' is variadic; varargs are a later slice")],
+        "times": [("slice.call", "a call of the variadic function 'printf' passes 9 arguments; the slice "
+                             "passes at most 6, all in registers")],
         "fizzbuzz": [("slice.string", "string literals are outside the slice"),
                      ("slice.expr", "string literals are outside the slice")],
         "listsort": [("slice.type", f"a call has type 'pointer to void', outside the slice ({V_})"),
@@ -1701,7 +1691,7 @@ try:
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
     # Their witnesses (listsort was void-ptr's demo before #221 let it
     # compile; its old refusals still classify so).
-    fix_wit_ = dict(collatz="varargs-calls", fizzbuzz="strings", listsort="void-ptr", ticks="volatile",
+    fix_wit_ = dict(times="varargs-calls", fizzbuzz="strings", listsort="void-ptr", ticks="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
@@ -2192,7 +2182,7 @@ try:
           prog("b-ok", "classic", "ok", []),
           prog("c-soon", "software", "refused", [("slice.string", "x")]),
           prog("d-ok", "benchmark", "ok", []),
-          prog("e-soon2", "benchmark", "refused", [("slice.string", "x"), ("slice.function", "f is variadic")]),
+          prog("e-soon2", "benchmark", "refused", [("slice.string", "x"), ("slice.call", "a call of f passes 7 arguments")]),
           prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
     pp = {p["name"]: gen.reasons(p, rules) for p in ps}
     order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]

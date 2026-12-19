@@ -149,7 +149,9 @@ structure CompiledUnit where
   hidden : List Label := []
 
 /-- A declared foreign function: its name and its number of integer
-arguments (its contract). -/
+arguments (its contract; for a variadic function, its fixed parameters'
+count, metadata the arity checks compare, until PR C3 removes them: a
+call's actual arguments are the ABI relation's, `AbiMatch`). -/
 structure ForeignFn where
   name : Label
   arity : Nat
@@ -2386,14 +2388,17 @@ theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start :
   simp only [imageProblemsFast, imageProblems, boundaryProblems, exportProblems, dynamicProblems, labelMap_get,
     callTargetProblemsFast_eq]
 
-/-- The foreign functions linked C units declare with a prototype and
-not variadic, with external linkage, no unit defining them and some unit
-using them (as `Open.extNamesOf`), with their numbers of parameters: the
-prototypes `arityProblems` compares the contracts with. C3: kept until
-PR C3 removes the arity-dependent checks. -/
+/-- The foreign functions linked C units declare with a prototype, with
+external linkage, no unit defining them and some unit using them (as
+`Open.extNamesOf`), with their numbers of parameters (of a variadic one,
+`printf`, its named parameters': a call passes them and its trailing
+arguments, `Slice.callType`; the open semantics' event is the machine
+state at the call, which `Abi.AbiMatch` relates to the source event's
+argument list, so this number neither gives nor bounds that list): the prototypes `arityProblems` compares the contracts with. C3:
+kept until PR C3 removes the arity-dependent checks. -/
 def protosOf (S : C.Linked) : List (Label × Nat) :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && !f.type.variadic && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (f.symbol, f.type.params.length)
     else none
@@ -2402,7 +2407,10 @@ def protosOf (S : C.Linked) : List (Label × Nat) :=
 third review): every foreign function of the units' prototypes (`protos`,
 `protosOf`, by label with its number of parameters) that is declared
 (`ForeignFn`, the arity of its contract, which the link model's externals
-carry) is declared with as many arguments as the prototype has.
+carry) is declared with as many arguments as the prototype has
+parameters; for a variadic prototype (`printf`) that is its fixed
+parameters' count, metadata only: a call's actual arguments are the
+ABI relation's (`AbiMatch`, the event's values).
 `--foreign=get:1` against the units' `int get(void);` is refused: the
 contract describes another calling convention than the one the units'
 calls follow. C3: kept until PR C3 removes the arity-dependent checks. -/

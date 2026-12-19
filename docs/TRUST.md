@@ -470,7 +470,9 @@ proved form is `TotalIntakeStatement compileObj`, with
 ∧ Bounds p ∧ Names p)`: the frontend intake, plus two decidable source predicates
 that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
-`Frontend.Bounds` (six parameters per function and call, objects below
+`Frontend.Bounds` (six parameters per function and per call's function
+type, a variadic call's arguments in all being bounded by the trusted
+slice check instead, `Slice.checkVaArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
 entities of a unit share a symbol). Both are trusted: a weaker
@@ -2175,7 +2177,8 @@ half of `Link.LinkLoaded.pieces` (no piece at address 0,
 `zeroPieceProblems`), and, with the prototypes it is given (`protos`,
 `ImageCheck.protosOf` of the C units; whether or not it is also given
 their interface), that every declared foreign function is declared
-(`--foreign=NAME:ARITY`) with the arity of its prototype
+(`--foreign=NAME:ARITY`) with the arity of its prototype, for a
+variadic one (`printf`) its count of fixed parameters
 (`arityProblems`; PR 21's third review; it stays until PR C3 removes the
 arity-dependent checks); with the interface `F` it is given, that
 `Open.objsFit` and `Open.declsFit` hold (`ifaceProblems`, through the

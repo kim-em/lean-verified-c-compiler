@@ -510,15 +510,21 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
 
 /-- A direct call of a function with external linkage the unit does not
 define calls one it declares, with the declaration's widths: its
-arguments' widths are the declaration's parameters', and its result's
-the declaration's result's (`IfaceMx.callDecl`). The
-lowering gives a direct call the signature of its function type
-(`Lower.sigOf?`), which `Typed.calleeCompat` makes compatible with the
-callee's declaration in the unit, and so of its lowered declaration's
-signature; that every direct call passes is owed by `Emit.total`. -/
+arguments' widths are the declaration's parameters' (for a variadic
+declaration, they start with them: the trailing arguments follow), and
+its result's the declaration's result's (`IfaceMx.callDecl`). The
+lowering gives a direct call the signature of its call type
+(`Lower.sigOf?` of `Slice.callType`: its function type's, extended by
+the trailing arguments' types for a variadic one); the function type is
+compatible with the callee's declaration in the unit
+(`Typed.calleeCompat`), so the call's signature is its lowered
+declaration's or, for a variadic one, extends its parameters with the
+same result; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
-      u.decls.any fun d => d.name == f && d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n) &&
+      u.decls.any fun d => d.name == f &&
+        (if d.variadic then (d.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (args.map (·.w.n))
+         else d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n)) &&
         d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
   | _ => true
 
@@ -532,9 +538,11 @@ def callArgsOk : Mx.Instr → Bool
 parameters (the argument registers; the source's `Bounds`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most six arguments (`callArgsOk`; `Bounds` bounds every call),
+passes at most six arguments (`callArgsOk`; `Bounds` bounds every
+non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
-its declaration's widths (`callDeclared`), and every entry of
+its declaration's widths, or, for a variadic declaration, starts with
+its parameters' widths and has its result's (`callDeclared`), and every entry of
 `u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
 keeps the declarations the unit uses, and `Bounds.check` bounds each)
 and no

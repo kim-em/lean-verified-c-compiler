@@ -451,6 +451,16 @@ root = "scripts/tracker/classics"
 srcs = ["collatz.c"]
 link = true
 run = true
+
+[[program]]
+name = "times"
+title = "The times table, a row per printf call (nine arguments)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["times.c"]
+link = true
+run = true
 witness = "varargs-calls"
 
 [[program]]
