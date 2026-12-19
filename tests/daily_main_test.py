@@ -557,7 +557,7 @@ try:
     # still run, from the run's own snapshot (#675). Then main's version
     # differs from the installed one: it runs as a candidate and, once it
     # reports, is installed and the older version removed.
-    def e2e_run(name, main_scripts):
+    def e2e_run(name, main_scripts, remove_early):
         e2e = os.path.join(work, name)
         sbin, bindir, est = (os.path.join(e2e, d) for d in ("sbin", "bin", "state"))
         inst = os.path.join(bindir, "v-test")
@@ -567,7 +567,7 @@ try:
             os.makedirs(d)
         for n, body in (("lake", "exit 0"),
                         ("systemctl", 'case " $* " in *" show "*) echo inactive ;; esac; exit 0'),
-                        ("systemd-run", 'rm -rf -- "$E2E_INSTALLED"\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+                        ("systemd-run", '[ -z "$E2E_INSTALLED" ] || rm -rf -- "$E2E_INSTALLED"\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
                                         'shift; exec "$@"')):
             with open(os.path.join(sbin, n), "w") as f:
                 f.write("#!/bin/bash\n" + body + "\n")
@@ -600,7 +600,7 @@ try:
                 break
         denv = dict(genv, PATH=sbin + os.pathsep + os.environ.get("PATH", ""), DAILY_MAIN_REPO=repo,
                     DAILY_MAIN_STATE=est, DAILY_MAIN_BIN=bindir, VCC_WARM=os.path.join(e2e, "nowarm"),
-                    ELAN_HOME=os.path.join(e2e, "elan"), E2E_INSTALLED=inst)
+                    ELAN_HOME=os.path.join(e2e, "elan"), E2E_INSTALLED=inst if remove_early else "")
         for k in ("DAILY_MAIN_LOCKED", "DAILY_MAIN_FROM_MAIN", "DAILY_MAIN_REV", "DAILY_MAIN_PROOF",
                   "DAILY_MAIN_RUNFILE", "DAILY_MAIN_ERRS"):
             denv.pop(k, None)
@@ -608,44 +608,57 @@ try:
         if not setup:
             # On a timeout, a TERM to the entry point, whose trap stops the
             # run's process group, before the fixture is removed.
-            pr = subprocess.Popen(["bash", os.path.join(bindir, "daily-main.sh"), "--no-issue"], env=denv,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            try:
-                out, _ = pr.communicate(timeout=300)
-                rc = pr.returncode
-            except subprocess.TimeoutExpired:
-                pr.terminate()
+            # Output to a file, so that no descendant holding it open can
+            # hold the test up.
+            with open(os.path.join(e2e, "out.log"), "w") as lf:
+                pr = subprocess.Popen(["bash", os.path.join(bindir, "daily-main.sh"), "--no-issue"], env=denv,
+                                      stdout=lf, stderr=subprocess.STDOUT)
                 try:
-                    out, _ = pr.communicate(timeout=120)
+                    rc = pr.wait(timeout=300)
                 except subprocess.TimeoutExpired:
-                    pr.kill()
-                    out, _ = pr.communicate()
-                rc = "timed out"
+                    pr.terminate()
+                    try:
+                        pr.wait(timeout=120)
+                    except subprocess.TimeoutExpired:
+                        pr.kill()
+                        pr.wait()
+                    rc = "timed out"
+            out = open(os.path.join(e2e, "out.log"), errors="replace").read()
         runs = sorted(os.listdir(os.path.join(est, "runs"))) if os.path.isdir(os.path.join(est, "runs")) else []
         rd = [os.path.join(est, "runs", r) for r in runs]
         def rows(d):
             try:
-                return [l.split("\t")[0] for l in open(os.path.join(d, "checks.tsv")).read().splitlines()]
+                return {l.split("\t")[0]: l.split("\t")[1] for l in open(os.path.join(d, "checks.tsv")).read().splitlines()}
+            except (OSError, IndexError):
+                return {}
+        def tlog(d):
+            try:
+                return open(os.path.join(d, "logs", "tests.log")).read()
             except OSError:
-                return []
+                return ""
         snaps = [d for d in os.listdir(est) if d.startswith(".self.")] if os.path.isdir(est) else []
-        return dict(rc=rc, runs=rd, rows=[rows(d) for d in rd], inst=inst, bindir=bindir, snaps=snaps,
+        return dict(rc=rc, runs=rd, rows=[rows(d) for d in rd], tlogs=[tlog(d) for d in rd], inst=inst, bindir=bindir, snaps=snaps,
                     reported=[os.path.isfile(os.path.join(d, "report.json")) for d in rd],
                     why=(setup, rc, runs, out[-3000:]))
-    e = e2e_run("e2e", False)
+    # The suite ran: the build and the scratch tests/run.sh passed, and the
+    # latter's output is in its log.
+    ran = lambda e: (len(e["runs"]) == 1 and e["reported"] == [True] and e["rows"][0].get("build") == "0"
+                     and e["rows"][0].get("tests") == "0" and "1 passed, 0 failed" in e["tlogs"][0])
+    e = e2e_run("e2e", False, True)
     check("daily-main.sh: a run whose installed directory is removed part way runs the suite and reports, "
           "from its own snapshot, which goes at exit",
-          e["rc"] in (0, 1) and not os.path.exists(e["inst"]) and len(e["runs"]) == 1 and e["reported"] == [True]
-          and e["rows"][0][-1:] == ["tests"] and "build" in e["rows"][0] and not e["snaps"], e["why"])
-    e = e2e_run("e2e-cand", True)
+          e["rc"] in (0, 1) and not os.path.exists(e["inst"]) and ran(e) and not e["snaps"], e["why"])
+    e = e2e_run("e2e-cand", True, False)
     link = os.path.realpath(os.path.join(e["bindir"], "daily-main.sh"))
     vers = sorted(d for d in os.listdir(e["bindir"]) if d.startswith("v-")) if os.path.isdir(e["bindir"]) else []
-    same = os.path.isfile(link) and open(link, "rb").read() == open(os.path.join(ROOT, "scripts", "daily-main.sh"), "rb").read()
+    same = all(os.path.isfile(os.path.join(os.path.dirname(link), n_))
+               and open(os.path.join(os.path.dirname(link), n_), "rb").read()
+               == open(os.path.join(ROOT, "scripts", n_), "rb").read() for n_ in ("daily-main.sh", "daily_main.py"))
     check("daily-main.sh: main's differing version runs as a candidate from a snapshot, reports, and is installed "
-          "(the link switched to it, the older version removed)",
-          e["rc"] in (0, 1) and len(e["runs"]) == 1 and e["reported"] == [True] and e["rows"][0][-1:] == ["tests"]
-          and same and len(vers) == 1 and vers[0] != "v-test" and os.path.dirname(link) == os.path.join(e["bindir"], vers[0])
-          and not e["snaps"] and not [d for d in os.listdir(e["bindir"]) if d.startswith("daily-main.sh.new")],
+          "(both files; the link switched to it; the older version, still there until then, removed)",
+          e["rc"] in (0, 1) and ran(e) and same and len(vers) == 1 and vers[0] != "v-test"
+          and os.path.dirname(link) == os.path.join(e["bindir"], vers[0]) and not e["snaps"]
+          and not [d for d in os.listdir(e["bindir"]) if d.startswith(("daily-main.sh.new", ".stage"))],
           (vers, link, e["why"]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
