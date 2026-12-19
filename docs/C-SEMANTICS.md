@@ -190,8 +190,8 @@ branch), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
-initialiser), function pointers, pointer–integer casts and pointer
-subtraction). The semantics is deliberately the larger of the two, so
+initialiser), function pointers, pointer–integer casts and
+subtraction of `void *` pointers). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
 
@@ -1018,6 +1018,33 @@ modification (`const_local_init_ok`).
   difference, the byte delta must be a multiple of the element size and
   the quotient representable in `ptrdiff_t`, the element size positive
   (6.5.6p9), else undefined.
+* **Subtraction in the intake** (#706). The intake admits `p - q` of two
+  pointers of the slice, of type `ptrdiff_t` (`long`), with these
+  refusals: `void *` operands (`slice.expr`, `Slice.checkNoVoidArith`: a
+  constraint violation, 6.5.6p3, which GNU C defines with an element
+  size of 1; tests/intake/reject/ptrdiff-void.c), an element size of
+  `2 ^ 63` or more (`slice.expr`, `Slice.ptrDiffScaleOk`: selection's
+  `ptrDiff` rule divides by a positive signed 64-bit value; no array
+  object of such an element type fits on the target, so the subtraction
+  is undefined in C17, and the frontend's declarators refuse such types;
+  `IntakeTests.ptr_diff_intake`), and a variably modified pointee behind
+  a pointer (`slice.vla`, *Intake refusals for VLAs*). Against C17
+  6.5.6p9, each guard of `Red.ptrDiff` is as defined as C17 or more:
+  the one block of `Mem.SameObj` is more defined than one array object
+  (c17-14, c17-17), and its ambiguous-pointer rules are relational
+  comparison's (restriction 3); `0 < sz` holds of every `WellTyped`
+  subtraction (the frontend's `PtrDiffOK`); two elements of one array
+  are a whole number of elements apart at any offset, packed or member
+  arrays included, so the divisibility guard holds of every subtraction
+  C17 defines; the range guard is C17's; the operands are unsequenced
+  as any binary operator's (6.5p2). Its one less defined case is a
+  pointer with empty provenance (foreign startup data or foreign storage
+  no announcement describes: restrictions 7 and 8), the *Restrictions on
+  the environment* entry of *Not yet kept out*, which pointer arithmetic
+  and relational comparison already reach. No other entry is added.
+  Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
+  one past the end, an array member, a `const` pointee), and
+  VerifiedCC/IR/Lc/LowerTests.lean (one `ptrDiff`, scaled).
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
 
@@ -5061,8 +5088,9 @@ operand or the intake to refuse it (lean-c-frontend
   `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
   **p, **q` (`typedef int Row[n]`) is the ordinary `ptrDiff`, which does
   not compare the rows' lengths (C17 6.5.6p3, 6.7.6.2p6; *Known
-  imprecisions*). Refused as `slice.vla` (any pointer subtraction is
-  refused too, as `slice.expr`).
+  imprecisions*). Refused as `slice.vla` (any other pointer subtraction
+  is in the slice since #706: *Pointer operations*, *Subtraction in the
+  intake*).
 * **Packed and under-aligned members** (mutant
   `vla-decay-packed-refused`). A decay asks the
   designator type's natural alignment whatever the structure's layout,
@@ -11748,10 +11776,11 @@ justified*):
    VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
    `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel`, `lc_amb_alias`).
    *Not less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6
-   leaves the mapping implementation-defined)*; subtraction is refused
-   anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
-   refuses every pointer subtraction; `slice.vla` for variably modified
-   pointees); the integer-to-pointer refusal of `slice.conv`
+   leaves the mapping implementation-defined)*; subtraction is in the
+   intake since #706 and takes the same `Mem.SameObj` rules, with the
+   subtraction guards above, so the same holds for it (*Pointer
+   operations*, *Subtraction in the intake*; `slice.vla` still refuses
+   a variably modified pointee); the integer-to-pointer refusal of `slice.conv`
    (`(int *)n`, `Slice.checkConv`) stays until #440 PR 3b, while
    `slice.ptr-bytes` (member accesses to a union with at least two
    members that contains a pointer at any depth, and guarded copies to
@@ -11792,7 +11821,7 @@ justified*):
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
    guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where a use that needs its provenance (a dereference, arithmetic on the pointer, a same-object comparison, a contract's validation of or read through it) would fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
+   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where a use that needs its provenance (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) would fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting

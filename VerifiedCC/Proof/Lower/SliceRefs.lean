@@ -125,10 +125,7 @@ theorem node_rc : ∀ (n : ExprNode) (ty : QualType) (c : ValueCat) (loc : SrcPo
   | .arith _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .cmp _ k a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .ptrAdd a b _ _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
-  | .ptrDiff a b k, _, _, _, _ => by
-    unfold checkExpr
-    cases h : ExprNode.vmPtrDiffFixed (.ptrDiff a b k) <;>
-      simp only [ExprNode.forbidden?, h, if_true, if_false, Bool.false_eq_true] <;> exact RC.reject _
+  | .ptrDiff a b _, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)
   | .logAnd a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .logOr a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (expr_rc a) (expr_rc b)
   | .comma a b, _, _, _, _ => rc_mk (by simp) fun _ => RC.app (RC.skip (expr_rc a)) (expr_rc b)

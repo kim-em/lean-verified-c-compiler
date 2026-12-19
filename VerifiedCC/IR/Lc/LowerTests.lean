@@ -76,7 +76,7 @@ def Instr.tag : Instr → String
   | .init (t := t) _ _ _ => s!"init {reprStr t}"
   | .ptrAdd _ _ _ sc _ => s!"ptrAdd {sc}"
   | .ptrCmp _ op _ _ => s!"ptrCmp {reprStr op}"
-  | .ptrDiff .. => "ptrDiff"
+  | .ptrDiff _ _ _ sc => s!"ptrDiff {sc}"
   | .ptrToInt .. => "ptrToInt"
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
@@ -242,6 +242,16 @@ call's result is returned. -/
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "set VerifiedCC.IR.IntBin.sub",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "call g/2", "ret value", "end"]
+
+/- `a - b` of two pointers (C17 6.5.6p9): both operands, then one
+`ptrDiff` scaled by the element size, of type `ptrdiff_t` (`Sty.offset`);
+for a 12-byte structure the scale is 12, and the result converts to `int`
+by a separate conversion. -/
+#guard bodyTags "long f(int *a, int *b) { return a - b; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 4", "ret value", "end"]
+#guard bodyTags "struct t { int a, b, c; }; int f(struct t *a, struct t *b) { return b - a; }" "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.ptr", "load VerifiedCC.IR.Sty.ptr", "ptrDiff 12", "set conv", "ret value",
+   "end"]
 
 /- `a && b`: the second operand only if the first is true, normalised to
 0 or 1; `a || b` symmetrically. -/

@@ -9,6 +9,7 @@ import LeanCFrontend.Check.Checker
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCCSpec.Frontend.Typed
 import Lean.Elab.Tactic
 
 /-! Unit tests for the first-slice intake (`VerifiedCC.Frontend.Slice`),
@@ -1765,8 +1766,8 @@ theorem vla_ret_stmt_expr_rejected :
 /-- `p - q` for `Row **p, **q` (`typedef int Row[n]`; the stride is a
 pointer's, so the frontend gives the ordinary `ptrDiff`): refused for
 itself (`vmPtrDiffFixed`), as the semantics does not compare the rows'
-lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is the
-ordinary refusal of pointer subtraction. -/
+lengths (C17 6.5.6p3, 6.7.6.2p6); `p - q` for `int **` is an
+ordinary pointer subtraction, in the slice. -/
 def rowQ : QualType := .mk (.array intQ (.variable "n.0")) {} none
 def rowPPQ : QualType := .mk (.pointer (.mk (.pointer rowQ) {} none)) {} none
 def ppQ : QualType := .mk (.pointer ipQ) {} none
@@ -1776,7 +1777,31 @@ theorem vm_ptr_diff_fixed_rejected :
         (.mk (.int .long) {} none))])),
       idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) ppQ) (ex (.intConst 0) ppQ) 8)
         (.mk (.int .long) {} none))]))) =
-      (["slice.vla"], ["slice.expr"]) := by
+      (["slice.vla"], []) := by
+  decide +kernel
+
+private def longQ : QualType := .mk (.int .long) {} none
+
+/-- Pointer subtraction (C17 6.5.6p9, `C.Red.ptrDiff`) is in the slice
+and `Typed`: `p - p` for `int *p`, of type `ptrdiff_t` (`long`). Not of
+`void *` operands (6.5.6p3; GNU's element size 1), refused at each
+operand; nor with an element size of `2 ^ 63` or more
+(`Slice.ptrDiffScaleOk`), the largest size below it being admitted. -/
+theorem ptr_diff_intake :
+    (idsOf (check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff (ex (.intConst 0) vpQ) (ex (.intConst 0) vpQ) 1) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)])),
+      idsOf (check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63 - 1)) longQ)]))) =
+      ([], ["slice.expr", "slice.expr"], ["slice.expr"], []) := by
+  decide +kernel
+
+/-- `Typed` takes the admitted subtraction, and only at `ptrdiff_t`
+(`long`), with a positive element size below `2 ^ 63`. -/
+theorem ptr_diff_typed :
+    (VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 4) intQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV 0) longQ)]),
+      VerifiedCC.Frontend.Typed.check (withP #[.expr (ex (.ptrDiff pV pV (2 ^ 63)) longQ)])) = (true, false, false, false) := by
   decide +kernel
 
 /-- An lvalue whose value is discarded without its lvalue conversion (an

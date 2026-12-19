@@ -419,7 +419,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
     have h2 := ihi ht.1.1.1.1.2 (fun s hs => hr s (.inr hs))
     have h3 := ptrAddR_good hX h1.2.get h2.2.get
     exact ⟨(h1.1.append h2.1).append h3.1, RGood.of h3.2⟩
-  case ptrDiff => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ht _; simp [Typed.expr, Typed.node'] at ht
+  case ptrDiff =>
+    intro _ a b sz ty c l n ca pa n₁ cb pb n₂ hA hB _ iha ihb ht hr
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    obtain ⟨⟨⟨⟨⟨⟨hta, htb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := ht
+    have h1 := iha hta (fun s hs => hr s (.inl hs))
+    have h2 := ihb htb (fun s hs => hr s (.inr hs))
+    exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case logAnd =>
     intro _ a b ty c l n ca va n₁ cc cv n₂ cb vb n₃ sb hA hC hB hT iha ihb ht hr
     simp only [Typed.expr, Typed.node', Bool.and_eq_true] at ht

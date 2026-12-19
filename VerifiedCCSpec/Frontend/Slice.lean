@@ -112,7 +112,8 @@ docs/design/SLICES.md).
   type, signed or unsigned, of 32 or 64 bits (all arithmetic,
   bitwise and shift operators, negation, `~`, `!`, comparisons), pointer
   comparison, pointer plus or minus an integer (scaled by the element
-  size), `&&`, `||`, `?:`, the
+  size), pointer subtraction (C17 6.5.6p9, of type `ptrdiff_t`),
+  `&&`, `||`, `?:`, the
   comma operator (its left operand an rvalue, as an expression statement
   and a `for` loop's third clause are: `checkDiscarded`), `*` and `&`, simple and compound
   assignment (converting as C17 6.5.16.2p3 does, `compoundConvOk`), `++` and
@@ -124,9 +125,10 @@ docs/design/SLICES.md).
   `__builtin_add_overflow`, `__builtin_sub_overflow` and
   `__builtin_mul_overflow`.
   Not: an assignment or lvalue conversion of a structure or union (a
-  copy), floating, string or compound literals, bit-fields, pointer
-  subtraction (its type is `ptrdiff_t`), pointer–integer conversions,
-  arithmetic on `void *` (`checkNoVoidArith`, a GNU extension),
+  copy), floating, string or compound literals, bit-fields, pointer–integer conversions,
+  arithmetic on `void *` and subtraction of `void *` operands
+  (`checkNoVoidArith`, a GNU extension), pointer subtraction of an
+  element size of `2 ^ 63` or more (`ptrDiffScaleOk`),
   compound assignment or `++`/`--` of a `_Bool` (whose conversion back
   is to `_Bool`, not by `convInt` truncation; a later step), the other
   builtins, `va_arg`, statement expressions, complex constants,
@@ -847,7 +849,7 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
     some ("slice.expr", "string literals are outside the slice")
   | n@(.ptrDiff _ _ _) => if ExprNode.vmPtrDiffFixed n then
       some ("slice.vla", "a pointer subtraction whose pointee type is variably modified behind a pointer is outside the slice: the lengths are not compared (C17 6.5.6p3, 6.7.6.2p6)")
-    else some ("slice.expr", "pointer subtraction (of type ptrdiff_t) is outside the slice")
+    else none
   | .bitField _ _ _ => some ("slice.expr", "bit-fields are outside the slice")
   | .builtin .vaStart .. | .builtin .vaEnd .. | .builtin .vaCopy .. =>
     some ("slice.expr", "the varargs builtins are outside the slice")
@@ -915,8 +917,17 @@ def checkDiscarded (e : Expr) : Result :=
   | _ => reject "slice.discarded-lvalue" e.loc
       "an lvalue whose value is discarded, without its lvalue conversion, is outside the slice"
 
+/-- The element size of a pointer subtraction is below `2 ^ 63`, as
+selection's `ptrDiff` rule needs (its divisor is a positive signed 64-bit
+value). The frontend's `WellTyped` gives only a positive size, and
+`Bounds` bounds objects, not pointee types; no array object of a larger
+element type fits on the target, so such a subtraction is undefined in
+C17 (6.5.6p9), and the frontend's declarators already refuse such types.
+The bound is a stated intake fact all the same (`Typed.node'`). -/
+def ptrDiffScaleOk (sz : Nat) : Bool := decide (sz < 2 ^ 63)
+
 /-- The pointer operand of pointer arithmetic (`p + i`, `p - i`, `p += i`,
-`++p`) does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`),
+`++p`), and each operand of a pointer subtraction (`p - q`), does not have type `void *`: C17 6.5.6p2 (`p + i`), p3 (`p - i`, `p - q`),
 6.5.16.2p1 (`p += i`) and 6.5.3.1p2 (`++p`, as `p += 1`) ask a pointer to
 a complete object type, and GCC's arithmetic on `void *` (as on `char *`, GCC's
 manual, *Pointer Arith*) is an extension the slice refuses. -/
@@ -1325,6 +1336,15 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
       reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
+  -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
+  -- operands: a constraint violation (6.5.6p3 asks pointers to complete
+  -- object types), which GNU C defines with an element size of 1. Not
+  -- with an element size of `2 ^ 63` or more (`ptrDiffScaleOk`).
+  | .ptrDiff a b sz, fl =>
+    checkNoVoidArith loc a ++ checkNoVoidArith loc b ++
+      (if ptrDiffScaleOk sz then ok else
+        reject "slice.expr" loc "a pointer subtraction whose element size is 2^63 bytes or more is outside the slice") ++
+      checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
   | .comma a b, fl =>
     checkDiscarded a ++ checkExpr a (discarded := true) (floats := fl) ++ checkExpr b (floats := fl)
   | .logAnd a b, fl | .logOr a b, fl | .assign a b, fl => checkExpr a (floats := fl) ++ checkExpr b (floats := fl)
@@ -1388,7 +1408,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   | .builtin b args _ _, fl => checkBuiltinTy loc b args ty ++ checkArgs args fl
   -- Rejected by `checkExpr` (`ExprNode.forbidden?`; a floating constant
   -- with `floats` is checked there).
-  | .floatConst _, _ | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .ptrDiff _ _ _, _
+  | .floatConst _, _ | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _
   | .vmPtrAdd .., _ | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
   | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _ | .atomicStore .., _
   | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _ | .atomicFence _, _
