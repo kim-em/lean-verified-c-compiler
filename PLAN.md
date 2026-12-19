@@ -1281,10 +1281,12 @@ frontend, report it to `lean-c-frontend` as an issue.
       in #261; `C.CallInTotal`, `C.CImplementsFrom`, `C.CImplements` and
       `StartupEstablishes` have landed in `VerifiedCCSpec/C/CallSpec.lean`,
       #495, #496 and #519; #241's internal-steps part has landed in #704,
-      `VerifiedCCLogic` with a minimal `c_exec`, function specifications
-      and the scalar-loop witness, while its call and return rules,
-      boundary steps against contracts, the checked admission tool and
-      the memory-aware fixture have not). These are statements
+      `VerifiedCCLogic` with a minimal `c_exec` (which evaluates supported
+      `return` expressions up to `State.ret`), function specifications
+      and the scalar-loop witness, while the rules for entering a callee
+      and for transferring control from the return state to the caller
+      or the environment, boundary steps against contracts, the checked
+      admission tool and the memory-aware fixture have not). These are statements
       and proof tools about C units in
       the C semantics, and nothing in them mentions an image, so this
       exit depends on none of the image work: not `toImage`, the
@@ -2060,13 +2062,13 @@ frontend, report it to `lean-c-frontend` as an issue.
         the library profile's start (`Link.Profile.lib`), and #667 (PIC
         PR 6b) adds `lean-cc`'s own checked `-shared` link and
         `LibLink.link_lib_of_ok`, which turns the checker's successful
-        executable-style link (with `_fini` as its placeholder) into a
-        `.lib` link of the same pieces. What PIC still owes is the
-        library statement after the start (#645), so a passing check does
-        not by itself supply the library profile's post-start guarantee;
-        it and the Lake handoff are prerequisites of both PIC's exit and this
-        milestone's `.so` exits, and PIC cannot close waiting on this
-        milestone. This milestone adds only the Lake-specific
+        executable-style link (whatever return label it was given) into a
+        `.lib` link of the same pieces. What PIC still owes for the
+        post-start guarantee is the library statement after the start
+        (#645), so a passing check does not by itself supply it; #645 is
+        a prerequisite of both PIC's exit and this milestone's `.so`
+        exits, the Lake handoff of this milestone's only, and PIC cannot
+        close waiting on this milestone. This milestone adds only the Lake-specific
         integration and compatibility. The executable exit needs no
         RELRO change: the default Lake executable link puts the Lean
         runtime's vtables in `.data.rel.ro`, inside `PT_GNU_RELRO`, and
@@ -2161,9 +2163,9 @@ frontend, report it to `lean-c-frontend` as an issue.
       library, the `lvcc` check treats the clang-built objects as foreign;
       the standalone check already accepts an externally linked `.so`
       with foreign objects (`tests/link-image.sh`'s `-nostartfiles`
-      case), while the driver-managed `-shared` link (#667) refuses
-      every foreign input object but the authenticated CRT
-      (`link.shared.foreign`), so the follow-up binding profile above, tied to
+      case), while the driver-managed `-shared` link (#667) refuses a
+      link in which a foreign object contributes an input section, other
+      than the authenticated CRT (`link.shared.foreign`), so the follow-up binding profile above, tied to
       the guarantees the mixed exit claims, is a further prerequisite
       of the mixed `.so` exit, separate from the
       audit hook and the load-scope handoff. A module library's
