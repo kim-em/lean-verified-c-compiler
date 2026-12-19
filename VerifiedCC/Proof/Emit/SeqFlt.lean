@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SeqInstr
 import VerifiedCC.Backend.X64.Mx.Sem
 
+set_option linter.unusedSimpArgs false
+
 namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
 
@@ -90,7 +92,8 @@ macro "fregs" : tactic => `(tactic|
     AvxWidth.bits, Width.bits, take64_zext128, take32_zext128, take64_replaceLow, take32_replaceLow, r64, r32,
     Reg64s.set, get_low', get64_set64_same, get64_set64, reduceCtorEq, ↓reduceIte, BitVec.setWidth_eq] at *)
 
-/-- After a sequence: `rax` is `v`, and only `rax` changed. -/
+/-- After a sequence: `rax` is `v`, no other general register changed, and memory and
+the direction flag are kept (the vector registers and the status flags are any). -/
 theorem regEffect_rax {s : MachineData} {v : BitVec 64} {z : RegZmms} {st : StatusFlags} :
     RegEffect s { s with regs := s.regs.set64 .rax v, zmms := z, status := st } [.rax] :=
   ⟨fun r hr => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hr; simp [get64_set64, hr], rfl, rfl⟩

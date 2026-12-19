@@ -289,12 +289,16 @@ def cmpCore (w : Bits) : Code := [i64 (w := kw w) (.cmp (.reg (rw (kw w) .rax)) 
 
 A floating value lives in a 64-bit home like any other (binary32
 zero-extended, docs/design/FLOATS.md, section 9). A floating instruction
-moves its operands from `rax` and `rcx` into `%xmm14` and `%xmm15`
-(`movq`), computes there, and moves the result back to `rax` (`movd`,
-which zero-extends a binary32 result, or `movq`). `%xmm13`-`%xmm15` are
-the only vector registers emission writes, and none is live after its
-instruction's sequence; every sequence is register-to-register, so no
-SSE memory operand, and no alignment, arises. -/
+loads its operands into `rax` and `rcx` and stores its result from `rax`,
+as every instruction does; its core leaves the result in `rax`. The SSE
+cores move the operands into `%xmm14` and `%xmm15` (`movq`), compute
+there, and move the result back (`movd`, which zero-extends a binary32
+result, or `movq`); a comparison's result comes from the flags, and
+`fneg` and a same-format `fcvt` use general registers only.
+`%xmm13`-`%xmm15` are the only vector registers emission writes, and
+none is live after its instruction's sequence; every SSE instruction has
+register operands only, so no SSE memory operand, and no alignment,
+arises. -/
 
 /-- An SSE instruction, at 64-bit address size. -/
 def isse (op : AvxOperation .W128) : Directive := .instr (.avx .W64 .W128 op)

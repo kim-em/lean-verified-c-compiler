@@ -30,7 +30,9 @@ floating part:
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
   comparison, integer width and signedness), integer signatures
-  throughout: emission has a sequence for each (`SCtx.instr`).
+  throughout: emission has a sequence for each (`SCtx.instr`). The list
+  has all 60 forms, each once; each emits code, and the SSE ones SSE
+  instructions.
 
 Ordinary regression tests: the compiler is outside the mutation scope
 (docs/design/MUTATIONS.md).
@@ -123,6 +125,34 @@ def fltInstrs : List Mx.Instr :=
   (fs.map fun f => .ftest f ⟨0⟩ ⟨0⟩)
 
 theorem fltInstrs_length : fltInstrs.length = 60 := by decide
+
+theorem fltInstrs_nodup : fltInstrs.Nodup := by decide
+
+/-- The unit of `instrUnit` with an empty second block. -/
+def emptyUnit : Mx.Unit :=
+  { target := "x86_64-linux", globals := [], decls := [],
+    funcs := [{ mxId L L with
+      blocks := [(0, { params := [], body := [], term := .jmp ⟨1, []⟩ }),
+        (1, { params := [], body := [], term := .ret (some (.b64, ⟨0⟩)) })] }] }
+
+/-- The emitted directives of a unit (`spillAll`), and its SSE instructions. -/
+def emittedDirs (u : Mx.Unit) : List Directive :=
+  (emitUnit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
+    fun s => s.dirs.map (·.directive)
+
+def isSseDir : Directive → Bool
+  | .instr (.avx ..) => true
+  | _ => false
+
+-- Every floating instruction emits code, and every one but a sign flip and a
+-- same-format conversion emits SSE instructions.
+#guard fltInstrs.all fun i => (emittedDirs emptyUnit).length < (emittedDirs (instrUnit i)).length
+#guard fltInstrs.all fun i =>
+  match i with
+  | .fneg .. => true
+  | .fcvt f f' .. => (f == f') || (emittedDirs (instrUnit i)).any isSseDir
+  | _ => (emittedDirs (instrUnit i)).any isSseDir
+#guard !(emittedDirs (instrUnit (.fneg .f64 ⟨0⟩ ⟨0⟩))).any isSseDir
 
 theorem mx_flt_instr_accepted :
     unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧

@@ -532,7 +532,7 @@ sequence.
 | F → `uint64` | `toUInt64?` | outside `(-1, 2^64)` | `Builtin.floatToU64`, or its port |
 | `float` → `double` | source: `ToDoublePermitted`: exact for numbers, any quiet NaN for a quiet NaN, **anything** for a signalling NaN | never | `cvtss2sd`, which returns the operand's NaN quieted (deterministic; within the permitted set) |
 | `double` → `float` | source: `ToFloatPermitted`: round to nearest for numbers, overflow gives ±∞; any quiet NaN for a quiet NaN, **anything** for a signalling NaN | **never** (F7: F.3 gives the IEEE conversion, so the UB in 6.3.1.5p1 for out-of-range values does not apply) | `cvtsd2ss`, which is `Double.toFloat` (deterministic; within the permitted set) |
-| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | no instruction |
+| F → the same F (`cast`, `assign`) | the identity, bit for bit | never | `Mx.fcvt` with the same format: the home's bits, a binary32 normalised by a 32-bit `mov` |
 | pointer ↔ F | a constraint violation (6.5.4p4) | — | rejected by the frontend |
 
 `(unsigned)-0.5` is `0` and defined: the truncated value is `0`
@@ -1591,40 +1591,49 @@ baseline needs none.
 There is one register bank. A floating vreg is an ordinary 64-bit vreg,
 binary32 zero-extended, so register allocation and the frame are
 unchanged: floating values spill to the same 8-byte slots, which need no
-16-byte alignment (every sequence below is register to register, so no
-SSE memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
+16-byte alignment (homes are read and written by general-register `mov`,
+and every SSE instruction emitted has register operands only, so no SSE
+memory operand arises). `%xmm13`–`%xmm15` are emission scratch, live
 only within one instruction's sequence, never across instructions or
 calls. The pipeline's `funcFltFree` keeps the floating instructions out
 of the selected code until S3, which drops it.
 
 **As built: emission (#692, S2a).** Each floating instruction has a
-sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*): its
-operands are loaded into `%rax` and `%rcx` as every instruction's are,
-moved into `%xmm14` and `%xmm15` (`movq`), computed there, and the result
-moved back to `%rax` (`movd`, which zero-extends a binary32 result, or
-`movq`) and stored to the destination's home. Where they differ from the
-table of section 5, the sequences are:
-- an integer of any width is extended to 64 bits (`movsx`/`cbw`, or
-  `movzx`/a 32-bit `mov`) and converted with the 64-bit `cvtsi2s{s,d}q`;
-  that is one rounding of the exact value, and an unsigned one below
-  `2^64` is below `2^63` once extended unless it is `uint64`;
+sequence (`SCtx.instr`, `Backend/X64/Seq.lean`, *Floating point*). Its
+operands are loaded into `%rax` and `%rcx`, and its result is stored
+from `%rax` to the destination's home, as for every instruction; a core
+in between computes the result in `%rax`, zero-extended for binary32.
+The SSE cores move their operands into `%xmm14` and `%xmm15` (`movq`),
+compute there, and move the result back (`movd`, which zero-extends a
+binary32 result, or `movq`); a comparison's result comes from the flags
+(`setcc`), and `-x` and a same-format conversion use general registers
+only. Where they differ from the table of section 5, the sequences are:
+- an integer narrower than 64 bits is extended to 64 bits (`movsx` or
+  `cdqe`, Kraken's `cbw` at 64 bits; or `movzx` or a 32-bit `mov`) and
+  converted with the 64-bit `cvtsi2s{s,d}q`; that is one rounding of
+  the exact value, and an unsigned one is below `2^63` once extended;
 - `uint64` → F is `Builtin.u64ToFloat` with `cmov` in place of its
   branch (`u64ToFltCore`): the conversion of `(n >> 1) | (n & 1)`,
   doubled, selected when the top bit is set;
-- F → any integer type but `uint64` is the 64-bit `cvtts{s,d}2si`, whose
-  low bits are the result wherever the conversion is defined (the
-  defined range lies within `int64`); F → `uint64` is
-  `Builtin.floatToU64` with `cmov` (`fltToU64Core`);
-- `-x` flips the sign bit with a general-register `xor`;
+- `Mx.ftoi` to any integer type but `uint64` is the 64-bit
+  `cvtts{s,d}2si`, whose low bits are the result wherever the conversion
+  is defined (the defined range lies within `int64`); to `uint64` it is
+  `Builtin.floatToU64` with `cmov` (`fltToU64Core`). A conversion to
+  `_Bool` is not `ftoi` but the truth test (`ftest`, C17 6.3.1.2p1);
+- `-x` flips the sign bit with a general-register `xor`, and a
+  same-format conversion is the identity on the bits (a 32-bit `mov`
+  clears the high half of a binary32);
 - a comparison is one `ucomis{s,d}` (operands swapped for `<` and `<=`)
   and `seta`/`setae`, or for `==` and `!=` also the parity flag
   (`sete` and `setnp`, `setne` or `setp`); the truth value is `!=`
   against `+0.0` loaded by `movq` from a zeroed general register.
 
-The stepping proofs are `Proof/Emit/SeqFlt.lean` (`instr_fbin` …
-`instr_ftest`), against the C view: `F32`/`F64`'s operations,
-`cmpPred`, and the `Consumer` facts `u64ToF64_eq`,
-`toU64Seq_of_toInt?` and `Spec.cvtt_of_toInt?_some`. `simAt_flt`
+The stepping proofs are local (`Proof/Emit/SeqFlt.lean`: `seq_sse`
+steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
+the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
+`X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
+`X86Float.Consumer.toU64Seq_of_toInt?` and
+`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.

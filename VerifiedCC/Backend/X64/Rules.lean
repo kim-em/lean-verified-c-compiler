@@ -229,9 +229,10 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
 /-! ### No floating point (the floats slice)
 
 Selection lowers the floating operations (the table's floating rules,
-`Rules/Baseline.lean`), correctly; emission does not take their `Mx`
-instructions yet, nor the ABI of floating values at calls and returns
-(docs/design/FLOATS.md, section 16, step 6). Until it does, the pipeline
+`Rules/Baseline.lean`), correctly, and emission takes their `Mx`
+instructions; the selection simulation does not carry the floating rules
+yet, and emission does not take the ABI of floating values at calls and
+returns (docs/design/FLOATS.md, section 16, step 6). Until then, the pipeline
 keeps floating point out of the functions it selects (`funcFltFree`): no
 floating type in their signatures, parameters, block parameters, call
 signatures, edge arguments or returned values, and no floating operation
