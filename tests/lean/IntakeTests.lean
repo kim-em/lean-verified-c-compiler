@@ -302,6 +302,14 @@ theorem self_use_reasons : True := by
     -- read before a store.
     unless has "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }" "a form the slice does not look into" do
       throwError "by-value call"
+    -- An admitted simple assignment inside a form not looked into, or
+    -- beside a use that is not a read: the write is not blamed.
+    for src in ["int id(int); int f(void) { int a[2] = {1, id(a[0] = 9)}; return a[1]; }",
+        "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }"] do
+      unless has src "a form the slice does not look into" && !has src "an initialiser has a write" do
+        throwError m!"admitted write blamed: {repr (msgs src)}"
+    unless has "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }" "reads and writes the object in one value" do
+      throwError "read and write"
     -- No diagnostic names a compiler-internal temporary.
     let rs := (elab? "struct P { int x; }; int f(int n) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; int b[2] = {[0 ... 1] = n}; return a[0].x + b[0]; }").map
       fun p => (check p).toList.map (·.message)

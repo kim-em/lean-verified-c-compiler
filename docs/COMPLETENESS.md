@@ -632,7 +632,9 @@ structural comparison of `Ast.Program`).
      gives 0 in the steps (C17 6.7.9p19 does not fix when the implicit
      zero is made relative to the evaluation, 6.7.9p23), and `{1, a[i]}`
      with `i == 0` reads the stored 1. Where no step has stored the
-     subobject the read is of an indeterminate value (no prefill for an
+     subobject, and no earlier value has written it (`{(a[2] = 9, 1),
+     a[2], 3}` reads 9, refused for the read after a write), the read is
+     of an indeterminate value (no prefill for an
      array of scalars, `Step.initS`; a structure would read the
      prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
      possibly unspecified value). Lifting it needs three things: the

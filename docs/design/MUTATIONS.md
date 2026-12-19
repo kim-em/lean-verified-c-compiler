@@ -7583,7 +7583,7 @@ the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `s1-self-read-leak` | Frontend/Slice | Slice.selfReadAt?: after an address of the object is stored, a read of a stored subobject is still accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
-| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and is accepted), so the test it removed is gone | — | — |
+| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and passes the replication check), so the test it removed is gone | — | — |
 
 Codex round 4 of #749: a write to a narrower union member leaves a wider
 one's bytes unspecified in C17, and a floating operation needs no
@@ -7612,9 +7612,10 @@ subobject, were rerun (10/10 killed).
 | `s1-self-write-zero` | Frontend/Slice | Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write | tests/lean/IntakeTests `self_read_rejected` | not measured |
 
 Codex round 6 of #749: the frontend elaborates a compound literal of a
-structure's type that initialises it as the braced list it holds, so a
-value naming an object with a structure or union in it is refused
-(`Slice.compSelfUseAt?`). `s1-self-comp` was added and run once, killed
+structure's type that initialises it as the braced list it holds, so,
+when a step has a member path, a value naming the object that may read
+or modify an object (not `Expr.initPure`) is refused
+(`Slice.compSelfUseAt?`; `{1, &s.x}` passes). `s1-self-comp` was added and run once, killed
 by its named test; `s1-init-order-steps` now names
 `init_order_steps_rejected`, whose array witnesses reach the zero-step
 check, and the round-2 to round-5 mutations were rerun (11/11 killed).

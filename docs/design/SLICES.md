@@ -1159,7 +1159,9 @@ relocation label's (that the label has an address is the loaded image's,
   `tests/intake/reject/string-init-volatile.c`
   and `string-init-order.c` (an initialiser writing into string members
   designated out of layout order, refused as a value naming a structure,
-  `Slice.compSelfUseAt?`, whose writes no store follows, and beside string steps, see
+  `Slice.compSelfUseAt?`, whose writes are to character elements no
+  earlier step stores and no later step stores a nonzero constant into,
+  and beside string steps, see
   `Slice.checkInitOrder`, `slice.init-order`), `tests/lean/IntakeTests.lean`
   (`string_init_accepted`, `string_init_counts`, `string_arr_volatile`,
   `string_arr_kind`, `static_string_init_accepted`, with their

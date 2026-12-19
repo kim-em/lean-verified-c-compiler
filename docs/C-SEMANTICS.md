@@ -14297,7 +14297,9 @@ refusal.
   (C17 6.7.9p19) since lean-c-frontend 63fa194 (kim-em/lean-c-frontend#166):
   each explicit step at its initialiser's place in the flattened list
   (an explicit `{}`, GNU and C23, and a string included), the elements
-  of a GNU range at the range's place in layout order, an implicit zero
+  of a GNU range at the place of each leaf of its value, in layout order
+  among the copies of that leaf (`struct S a[2] = {[0 ... 1] = {1, 2}};`
+  gives `[0].x`, `[1].x`, `[0].y`, `[1].y`), an implicit zero
   step right after the explicit step that precedes it in layout (first
   if none does), equal places in layout order. The frontend before it
   gave layout order. GCC 11 at `-O0` can use
@@ -14722,7 +14724,9 @@ refusal.
   comparison or a conversion from a floating operand anywhere in it, so
   `(int)1.0`, `0.0 == 1.0` and `(int)(0.0 + 1.0)` are refused too, though
   they have one result, while `!1.5`, an integer test of a constant
-  against 0 (6.5.3.3p5) with none of those nodes, is accepted; each
+  against 0 (6.5.3.3p5) with none of those nodes, passes this check (and
+  is accepted with floating types in the slice, `Slice.checkAt true`;
+  the shipped `Slice.check` refuses its floating constant, `slice.expr`); each
   evaluation of `0.0 / 0.0` may give its own quiet NaN); lifting that refusal needs
   the value shared or shown to have one result, not the temporary's
   lift. A compound literal evaluates a repeated store expression once
@@ -14735,15 +14739,15 @@ refusal.
   the two reads, a result GCC's single evaluation excludes, which can
   lead to undefined behaviour the program does not have under GCC (`1 /
   (a[0].x == a[1].x)`). The intake refuses that too (`slice.range`,
-  `Slice.checkReplicated`): of the stores of one initialiser whose
-  values are not built so that they can read no object and have no side
-  effect, nor are floating-valued, two whose values have the same byte
-  offset in the preprocessed text are refused (distinct expressions
-  differ in it even where `#line` repeats a file, line and column, and
-  two positions the frontend made up, offset 0, are conservatively taken
-  as one; a pure value at the same offset as an impure one does not
-  count). A value is exempt when it is built so that it can read no
-  object and have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
+  `Slice.checkReplicated`): a store of one initialiser counts when its
+  value may read an object or have a side effect, or computes with
+  floating values (the floating test above), and two counted stores
+  whose values have the same byte offset in the preprocessed text are
+  refused (distinct expressions differ in it even where `#line` repeats
+  a file, line and column, and two positions the frontend made up,
+  offset 0, are conservatively taken as one; an uncounted value at the
+  same offset as a counted one does not count). A value is not counted
+  when it is built so that it can read no object and have no side effect (`Slice.Expr.readsNothing`: constants, addresses,
   the byte swap and bit counts, and operators over them; a syntactic
   check, so `0 && i` is refused too) and passes the floating test
   above. *Less defined than GNU C (C17
