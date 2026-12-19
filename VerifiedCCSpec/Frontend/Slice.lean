@@ -74,7 +74,8 @@ docs/design/SLICES.md).
   in them (docs/C-SEMANTICS.md, *Structures and unions*). A 16-byte
   integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
-  symbol attributes other than a visibility alone (`checkAttrs`);
+  symbol attributes other than a `default` or `hidden` visibility alone
+  (`checkAttrs`);
   `_Noreturn` (or GNU `noreturn`) only on a function
   whose C name is its symbol, neither being `main`, and whose symbol no
   other C name of the unit shares (`checkNoreturn`). A definition is external or

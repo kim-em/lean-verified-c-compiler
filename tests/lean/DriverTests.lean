@@ -1301,6 +1301,9 @@ _Noreturn int h(void) __attribute__((const));" []) [1, 2]
 struct S *f(void) __attribute__((noreturn));
 __attribute__((const)) __typeof__(struct T { int y; } *) g(void);
 typedef struct U { int z; } T2 __attribute__((noreturn));" ["f", "g"]) [1, 3, 4]
+  -- A union body and an enumeration body, likewise.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) union U { int x; } *f(void);
+__attribute__((pure)) enum E { A } *g(void);" ["f", "g"]) [1, 2]
   -- An initialiser's braces, and a compound literal in one, do not end
   -- the declaration either.
   run_tac expectEq (noreturnLines "void b(void) { __attribute__((pure)) int x[1] = {0}, f(void); }
@@ -1314,6 +1317,10 @@ void c(void) { __attribute__((pure)) int n = (int){0}, f(void); }" ["f"]) [1, 2]
   int k(__typeof__(({ 0; })) a) __attribute__((pure));
   return f(0);
 }" ["f", "h", "k"]) [2, 3, 4]
+  -- A compound literal in an array bound, inside brackets only.
+  run_tac expectEq (noreturnLines "int g(void) {
+  __attribute__((pure)) int a[sizeof (int){0}], f(void);
+  return f(); }" ["f"]) [2]
   -- `copy` (which can copy a conflicting attribute), either order.
   run_tac expectEq (noreturnLines "int g(void) __attribute__((copy(h), noreturn));
 int k(void) __attribute__((noreturn, __copy__(h)));" []) [1, 2]

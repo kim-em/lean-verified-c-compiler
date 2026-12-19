@@ -8,9 +8,11 @@ import Driver.NoreturnBuiltins
 /-!
 # `noreturn` promises GCC ignores
 
-The pinned lean-c-frontend sets `FunctionDecl.noreturn` from every
-`_Noreturn`, `[[noreturn]]` and GNU `noreturn` attribute it sees on a
-function's declarations. GCC (11.5, 14) can ignore such a promise and
+The pinned lean-c-frontend sets `FunctionDecl.noreturn` from the
+`_Noreturn`, `[[noreturn]]` and GNU `noreturn` attributes it records on a
+function's declarations (not one inside a pointer declarator,
+`int *__attribute__((noreturn)) f(void);`, which leaves the flag
+clear). GCC (11.5, 14) can ignore such a promise and
 compile the function's return:
 
 * with one of the attributes that conflict with it on the function
@@ -36,10 +38,11 @@ this module and `NoreturnBuiltins` are deleted).
 
 The scan reads the tokens as `Driver.PlacementAttr` does (after
 `Syntax.liftPragmas`), and cuts them into pieces at every `;`, `{` and
-`}` at depth zero (`pieces`: outside parentheses and brackets, the
-braces of a structure, union or enumeration body, and an initialiser):
-a declaration, or the part of a definition before its body, is in one
-piece, which may hold more. A conflicting attribute (any
+`}` at depth zero (`pieces`: outside parentheses and brackets and the
+braces of a structure, union or enumeration body; an initialiser's `{`,
+after an `=`, does not cut): a declaration, or the part of a
+prototype-form definition before its body, is in one piece, which may
+hold more. A conflicting attribute (any
 spelling, `pure` or `__pure__`, in a GNU group or under `gnu::`; `copy`
 too, which can copy one) is refused in a piece that also has a
 `noreturn` attribute, a `_Noreturn`, or an identifier that names a
@@ -140,17 +143,20 @@ def cutStep (opens : List Nat) (st : CutState) (i : Nat) (k : TokKind) : CutStat
   | .punct .assign => if top then { st with eq := true } else st
   | _ => st
 
-/-- The pieces of `toks`, as half-open index ranges, cut at every `;`,
-`{` and `}` at depth zero: outside parentheses and brackets (a statement
-expression or a compound literal in `sizeof`, `__typeof__` or an array
-bound), outside the braces of a structure, union or enumeration body
-(`innerOpens`), and with no `=` before it in the piece (an initialiser,
-or a compound literal in one, `int n = (int){0}, f(void);`), all of
-which a declaration can hold (`__attribute__((pure)) struct S { int x; }
-*f(void);` is one piece). A declaration, or the part of a definition
-before its body, is so in one piece; a piece may hold more (the header
-of a `for`, a statement expression's statements), which can only add
-refusals. -/
+/-- The pieces of `toks`, as half-open index ranges, cut at every `;`
+and `}` at depth zero, and at every `{` at depth zero with no `=` at
+depth zero before it in the piece (an initialiser's brace, or a compound
+literal's in one, `int n = (int){0}, f(void);`, does not cut). Depth
+zero is outside parentheses and brackets (a statement expression or a
+compound literal in `sizeof`, `__typeof__` or an array bound) and
+outside the braces of a structure, union or enumeration body
+(`innerOpens`), all of which a declaration can hold
+(`__attribute__((pure)) struct S { int x; } *f(void);` is one piece). A
+declaration, or the part of a prototype-form definition before its
+body, is so in one piece (an old-style definition's parameter
+declarations, C17 6.9.1, are pieces of their own); a piece may hold
+more (the header of a `for`, a statement expression's statements),
+which can only add refusals. -/
 def pieces (toks : Array Token) : List (Nat × Nat) :=
   let opens := innerOpens toks
   let st := (List.range toks.size).foldl (fun st i => cutStep opens st i toks[i]!.kind) ({} : CutState)

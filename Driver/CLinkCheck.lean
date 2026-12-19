@@ -1054,9 +1054,11 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
   | none, none => none
 
-/-- The first external function entry of `L` declared `_Noreturn` whose
-symbol another entry has under another C name: the symbol and the two
-names (`Linked.noreturnNamesOK` fails exactly when there is one). -/
+/-- The first external function declaration of `L` (an entry or another
+C name of its symbol, `functions` or `sharedFunctions`) declared
+`_Noreturn` whose symbol another such declaration has under another C
+name: the symbol and the two names (`Linked.noreturnNamesOK` fails
+exactly when there is one). -/
 def noreturnNamePair (L : Linked) : Option (String × String × String) :=
   let ext := L.units.flatMap fun P =>
     (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
@@ -1108,8 +1110,9 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
-first symbol at fault where its check has one (a target mismatch, a
-thread-local initialiser and the generic fallback name none). It is `none`
+first symbol at fault where its check has one (a target mismatch and
+the generic fallback name none; a thread-local initialiser's names the
+initialised object and the thread-local one). It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }

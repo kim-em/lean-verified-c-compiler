@@ -1312,11 +1312,18 @@ succeed and the contract refuses it or its result does not decode. An
 allowed, well-shaped return whose result decodes in the memory before
 its operations, and whose operations fail only at placement with no
 successful outcome, is `Step.envPlaceUB` (`EnvRespOK`). A return of the
-wrong shape, or one whose operations read a byte other than memory's
-before any environment violation (neither `EnvOps` nor `EnvBadOps`;
-`EnvBadOps` takes the first bad operation, so a write to an unshared
-address before such a read makes the return the environment's
-violation), has no step.
+wrong shape has no step. So has one whose operations read a byte other
+than memory's before any environment violation (neither `EnvOps` nor
+`EnvBadOps`; `EnvBadOps` takes the first bad operation, so a write to an
+unshared address before such a read makes the return the environment's
+violation), unless a placement fails before that read
+(`Mem.EnvPlaceFail` stops at the first operation whose placement fails):
+then it is `Step.envPlaceUB` when the contract allows it and its result
+decodes in the memory before its operations, and otherwise has a step
+only when `envBad`'s own premises hold. A return whose operations fail
+only at placement, but which the contract refuses or whose result does
+not decode before them, likewise has no `envPlaceUB` step, and is
+`envBad` only under that rule's premises.
 See docs/C-SEMANTICS.md, *Returning from a `_Noreturn` function*. The
 proofs already cover those steps (`Proof/Lower/Progress.lean`, and the
 preservation proofs), and the lowering compiles the calls and returns of
@@ -1364,10 +1371,12 @@ compile the function's return. Three rules, over the preprocessed
 tokens cut into pieces at `;`, `{` and `}` at depth zero: outside
 parentheses and brackets (a statement expression, or a compound literal
 under `sizeof` or `__typeof__` or in an array bound), a structure,
-union or enumeration body, and an initialiser, compound literals in it
-included (a declaration, or a definition's part before its body, is in
-one piece, which may hold more, as a `for` header does, so adding only
-refusals):
+union or enumeration body, and, for a `{`, after an `=` in the piece
+(an initialiser, compound literals in it included); a declaration, or a
+prototype-form definition's part before its body, is in one piece (an
+old-style definition's parameter declarations, C17 6.9.1, are pieces of
+their own), which may hold more, as a `for` header does, so adding only
+refusals:
 
 * a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
   `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
@@ -1421,19 +1430,27 @@ examples (the promise on the assembler-named `r`, and a mark only on a
 object's definition has no C name and is not checked.
 
 An alias is not a second C name: resolution redirects an alias's
-declarations to its target (`Linked.resolveFun`): the alias's own, and
-every other declaration of its identifier in any unit (one whose C name
-is its symbol, `void stop_alias(void);` in another unit, C17 6.2.2p2),
-taking the C name of the target's definition (`Linked.defCName`, which
-is not its symbol for `_Noreturn void stop(void) __asm__("t")` with an
-alias of `"t"`). So `_Noreturn void stop(void)` with `void
-stop_alias(void) __attribute__((alias("stop")));` links, also with a
-prototype of `stop_alias` in another unit
-(`SemTestsLinkAttrs.noreturn_alias_resolved`,
-`noreturn_alias_decls_resolved`; mutations `la-alias-name`,
-`la-alias-decls`, `la-alias-defname`). Another identifier declared with
-the alias's symbol as its assembler name (`void r(void)
-__asm__("stop_alias");`) keeps its own C name, and is a second one.
+declarations to its target (`Linked.resolveFun`): every declaration of
+the identifier of an alias definition of the symbol
+(`Linked.aliasCName`), in any unit and under any assembler name
+(`void stop_alias(void);` in another unit, C17 6.2.2p2), takes the C
+name of the target's definition (`Linked.defCName`, which is not its
+symbol for `_Noreturn void stop(void) __asm__("t")` with an alias of
+`"t"`). So `_Noreturn void stop(void)` with `void stop_alias(void)
+__attribute__((alias("stop")));` links, also with a prototype of
+`stop_alias` in another unit, and with `void a(void) __asm__("b")
+__attribute__((alias("stop")));` and another unit's `void a(void)
+__asm__("b");` (`SemTestsLinkAttrs.noreturn_alias_resolved`,
+`noreturn_alias_decls_resolved`, `noreturn_alias_identifier`; mutations
+`la-alias-name`, `la-alias-decls`, `la-alias-identifier`,
+`la-alias-defname`). Any other identifier declared with the alias's
+symbol keeps its own C name, and is a second one: one with it as its
+assembler name (`void r(void) __asm__("stop_alias");`, or `void
+b(void) __asm__("b");` beside the alias `a` above), the C name of a
+second alias definition of the symbol (a weak one another overrides,
+`noreturn_alias_overridden`), and one of the unit's other C names of the
+symbol, which resolution redirects too (`Linked.resolveShared`,
+`noreturn_alias_shared`, `la-alias-shared`).
 Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
 not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
 the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and

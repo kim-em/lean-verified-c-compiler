@@ -12223,12 +12223,15 @@ marked *(choice)*.
   declaration of `f` with a definition of `f` in another unit
   (`noreturn_names_admitted`). A foreign definition of the symbol has no
   C name, and is not checked. An alias is not a second C name:
-  resolution gives a redirected alias's declarations, its own and every
-  other declaration of its identifier in any unit, the C name of the
-  target's definition (`Linked.resolveFun`, `Linked.defCName`,
-  `noreturn_alias_resolved`, `noreturn_alias_decls_resolved`); another
-  identifier with the alias's symbol as its assembler name keeps its
-  own. A
+  resolution gives every declaration of the identifier of an alias
+  definition of the symbol, in any unit and under any assembler name, the C
+  name of the target's definition (`Linked.resolveFun`,
+  `Linked.aliasCName`, `Linked.defCName`, `noreturn_alias_resolved`,
+  `noreturn_alias_decls_resolved`, `noreturn_alias_identifier`); any
+  other identifier with the alias's symbol (an assembler name, a second
+  alias definition, a weak one overridden, another C name of the symbol in a unit, which
+  resolution redirects too) keeps its own (`noreturn_alias_overridden`,
+  `noreturn_alias_shared`). A
   `noreturn` that GCC can ignore (with a possibly conflicting attribute,
   `pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
   `alloc_size` or `alloc_align`, in the same declaration or one naming

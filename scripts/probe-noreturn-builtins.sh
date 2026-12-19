@@ -17,10 +17,15 @@
 # default gcc14-gcc, GCC 14, the frontend's reference compiler) and
 # refuses the union of their lists. Candidates: every built-in the
 # compiler proper knows, `__builtin_X`, probed under that explicit
-# spelling and as `X` (a library built-in), at the built-in's type; and
-# every function the C17 headers and the POSIX headers listed below
-# (`headers`) declare, probed at its declared type. A candidate is in
-# the table when the compiler warns that it ignores `noreturn` on it.
+# spelling, and as `X` (a library built-in) when `X` does not begin with
+# `_` (`__builtin___memcpy_chk` gives no `__memcpy_chk` probe there), at
+# the built-in's type; and every function the C17 headers and the POSIX
+# headers listed below (`headers`) declare, probed at its declared type.
+# A candidate is in the table when the compiler gives the built-in
+# warning, "ignoring attribute 'noreturn' in declaration of a built-in
+# function"; another warning (a conflict with an attribute of a header's
+# declaration) adds no name, the declaration being in the source the
+# driver scans.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
