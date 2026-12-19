@@ -403,6 +403,26 @@ def bound (I : Image) : List Ctl → Nat
   | .ext sv _ _ :: _ => sv.rsp.toNat + 8
   | _ => I.base.top
 
+/-- The bytes above a call out's return slot that the environment may
+change, unlisted, while the call is pending: the callee owns its stack
+arguments (psABI §3.2.3: a conforming callee may overwrite its
+stack-argument area `[rsp + 8, rsp + 8 + stackSize)`), and the target,
+which has no signatures, does not know `stackSize`. So it lets the
+environment change a fixed window of 128 bytes above the slot, at least
+the area of every call the compiler makes (at most 16 stack arguments,
+`Slice.maxCallArgs`), and the compiled code keeps nothing there across a
+call out (docs/design/ABI-MATCH.md §4). -/
+def argWindow : Nat := 128
+
+/-- The end of the bytes the environment may change, unlisted, while it
+has control (`Scribble`): the pending call out's return slot and its
+argument window (`argWindow`), or the top of the stack. `bound`, the end
+of the free stack where the environment may place a call in's return
+slot, stays at the return slot's end. -/
+def envBound (I : Image) : List Ctl → Nat
+  | .ext sv _ _ :: _ => sv.rsp.toNat + 8 + argWindow
+  | _ => I.base.top
+
 /-- The address `a` is the environment's code outside the image
 (`ForeignRet`, lane D): canonical (below `2 ^ 47`), outside the code
 range, the guard and the stack, and the bytes the units' objects may
