@@ -35,7 +35,11 @@ B - size                   rsp during the body; size is a multiple of 16
 
 So `rsp` is 16-byte aligned at every `call` in the body. Every byte below
 the return address that is not a slot is emission's own (the flat
-semantics treats it as reserved), the canary's included.
+semantics treats it as reserved). In a protected frame the canary's
+bytes are emission's own too; the flat semantics' projection (`frameOf`)
+is of the unprotected frame today, so the flat model's slot offsets are
+those of the unprotected layout until protection is wired into emission
+(P2b1).
 
 A protected function's frame (`Frame.ofFunc f a true`, milestone 11's
 stack protector, docs/design/HARDENING.md, P2a) has the canary's 8 bytes
@@ -44,8 +48,9 @@ proceeds upward from inside a slot past its end reaches the canary
 before the return address (nothing else is claimed: an out-of-bounds
 write may skip it, C17 6.5.6p8). The slots are laid out from offset 16
 instead of 8; the rest of the layout follows as before. An unprotected
-frame (`Frame.ofFunc f a`, `prot = false`, what emission builds until
-the protection mode exists) is today's, byte for byte.
+frame (`Frame.ofFunc f a`, `prot = false`) is today's, byte for byte;
+emission builds only unprotected frames today, and protection is wired
+into it with P2b1 (the mode itself comes with P1).
 
 ## Code
 

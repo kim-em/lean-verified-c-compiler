@@ -11,7 +11,7 @@ The units whose printed assembly `FrameGoldenTests.lean` compares with a
 golden copy taken before the canary slot existed: an unprotected frame is
 byte-identical to that one. Besides the emission tests' units, three with
 frames the others lack: slots of every alignment emission gives
-(`slotsFn`: 1, 2, 4, 8 and 16), a frame of several guard pages (`bigFn`)
+(`slotsFn`: 1, 2, 4, 8 and 16), a frame grown in three probed steps (`bigFn`)
 and the smallest frame (`leafFn`).
 -/
 
@@ -21,15 +21,16 @@ open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Em
 
 /-- Slots aligned to 1, 2, 8, 16, 4 and 32 (the last given 16,
 `slotAlign`), each stored to and read back. The sizes are chosen so that
-each alignment shows in the offsets: the 2-aligned slot ends at 14, where
-alignment 1 would give 13 and 4 would give 16, and the 32-aligned one at
-80, where alignment 32 would give 96. -/
+each alignment shows in the offsets (`FrameGoldenTests.lean` lists
+them): the 2-aligned slot is at 14, where alignment 1 would give 13 and 4
+would give 16, the 8-aligned one at 32 (4: 28), the 4-aligned one at 56
+(2: 54) and the 32-aligned one at 80, where alignment 32 would give 96. -/
 def slotsFn : Mx.Func where
   name := { name := "slots" }
   sig := { params := [.cint], ret := some .cint }
   slots := [{ id := 0, size := 1, align := 1, volatile := [] }, { id := 5, size := 4, align := 2, volatile := [] },
-    { id := 1, size := 8, align := 8, volatile := [] },
-    { id := 2, size := 16, align := 16, volatile := [] }, { id := 3, size := 4, align := 4, volatile := [] },
+    { id := 1, size := 11, align := 8, volatile := [] },
+    { id := 2, size := 16, align := 16, volatile := [] }, { id := 3, size := 5, align := 4, volatile := [] },
     { id := 4, size := 13, align := 32, volatile := [] }]
   params := [(.b32, v 0)]
   entry := 0

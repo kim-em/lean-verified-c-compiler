@@ -19,7 +19,8 @@ below the frame base `B`. An object at offset `o` of `n` bytes occupies
 [saveBase + 8 i, saveBase + 8 (i + 1))     save i, i < (usedSaved f a).length
 [spillBase + 8 k, spillBase + 8 (k + 1))   spill k, k < spills
 [edgeBase + 8 j, edgeBase + 8 (j + 1))     edge entry j, j < edgeCount f
-edgeBase + 8 edgeCount f ≤ size, size % 16 = 0
+[size - outAreaOf f, size)                 the outgoing argument area
+edgeBase + 8 edgeCount f + outAreaOf f ≤ size, size % 16 = 0
 ```
 
 with `saveBase = Frame.saveBase f p`, `slotStart p` 8, or 16 when
@@ -28,8 +29,10 @@ and `edgeBase = spillBase + 8 · spills` (`ofFunc_layout`). Disjointness
 of any two kinds of object follows by arithmetic from these; the common
 ones are stated (`slot_disjoint`, `spill_disjoint_*`, …).
 
-Each fact holds of the protected frame `Frame.ofFunc f a p` for either
-`p` (milestone 11, P2a; most state the weaker bound `8 ≤ o - s.size`,
+Each fact about the backend's frame holds of `Frame.ofFunc f a p` for
+either `p` (milestone 11, P2a; the two about the flat semantics'
+projection, `slotOff_at` and `frameOf_size`, are of the unprotected
+frame, which `frameOf` projects; most state the weaker bound `8 ≤ o - s.size`,
 which holds of both): with `p = true` the slots start at offset 16
 (`slotStart`), after the canary's `[8, 16)`, and the slots, saves,
 spills, edge buffer and outgoing area all lie below the canary (*The

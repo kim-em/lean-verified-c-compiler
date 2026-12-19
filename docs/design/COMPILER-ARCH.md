@@ -655,9 +655,9 @@ the target of its simulation).
   restored by each return, the rest in spill slots): the frame
   (`Frame.ofFunc`, the backend's layout: slots at their offsets, spill
   slots, the return address at `B - 8`, `B` being the caller's `rsp` at
-  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`,
-  which emission does not build until milestone 11's protection mode
-  exists), the stack protector's canary at `[B - 16, B - 8)`, above
+  its `call`, and, in a protected frame only (`Frame.ofFunc f a true`;
+  emission builds only unprotected frames today, and milestone 11's P2b1
+  wires protection into it), the stack protector's canary at `[B - 16, B - 8)`, above
   every slot; `frameOf`, the flat semantics' view of its size and slot
   offsets, projects the unprotected frame; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`

@@ -824,13 +824,13 @@ slots:
 	lea 130(%rsp), %rcx
 	movl %eax, (%rcx)
 	movq 56(%rsp), %rax
-	lea 120(%rsp), %rcx
+	lea 112(%rsp), %rcx
 	movq %rax, (%rcx)
 	movq 56(%rsp), %rax
 	lea 96(%rsp), %rcx
 	movl %eax, (%rcx)
 	movq 56(%rsp), %rax
-	lea 92(%rsp), %rcx
+	lea 88(%rsp), %rcx
 	movl %eax, (%rcx)
 	movq 56(%rsp), %rax
 	lea 64(%rsp), %rcx
@@ -843,14 +843,14 @@ slots:
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 40(%rsp)
-	lea 120(%rsp), %rcx
+	lea 112(%rsp), %rcx
 	movq (%rcx), %rax
 	movq %rax, 32(%rsp)
 	lea 96(%rsp), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 24(%rsp)
-	lea 92(%rsp), %rcx
+	lea 88(%rsp), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 16(%rsp)
@@ -936,13 +936,16 @@ def slotsBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
     | some o => decide (16 + s.size ≤ o ∧ o ≤ fr.size)
     | none => false
 
-/-- The rest of a protected frame below the canary: the canary at 16,
-each save's 8 bytes at offsets 16 or more, the spills and the edge
-buffer after them, and the outgoing area at the bottom, inside the
-frame. -/
-def restBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
+/-- The rest of a protected frame below the canary: the canary at 16; the
+saves exactly the registers `a` uses, each 8 bytes inside the save area
+`[saveBase, spillBase)`, at offsets 16 or more; as many spills as `a`
+needs, after them; the edge buffer; and the outgoing area at the bottom,
+inside the frame. -/
+def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
   fr.canary == some 16 && 16 ≤ fr.size &&
-  fr.saves.all (fun (_, o) => 16 + 8 ≤ o) && 16 ≤ fr.spillBase &&
+  fr.saves.map (·.1) == usedSaved f a &&
+  fr.saves.all (fun (_, o) => 16 + 8 ≤ o && 8 + fr.spillBase - 8 * (usedSaved f a).length ≤ o && o ≤ fr.spillBase) &&
+  16 ≤ fr.spillBase && fr.spills == spillCount f a &&
   fr.spillBase + 8 * fr.spills ≤ fr.edgeBase &&
   fr.edgeBase + 8 * edgeCount f + outAreaOf f ≤ fr.size
 
@@ -950,14 +953,16 @@ def restBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
 -- slot offsets.
 #guard (frameOf slotsFn (spillAll slotsFn)).size = 144
 #guard [0, 5, 1, 2, 3, 4].map (frameOf slotsFn (spillAll slotsFn)).slotOff =
-  [some 9, some 14, some 24, some 48, some 52, some 80]
+  [some 9, some 14, some 32, some 48, some 56, some 80]
 
--- `slotsFn`: the 1-byte slot moves from offset 9 to 17, the 2-aligned one
--- from 14 to 22 and the 8-byte one from 24 to 32; the 16-aligned ones keep
--- their offsets, as does the size.
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn)).slots = [(0, 9), (5, 14), (1, 24), (2, 48), (3, 52), (4, 80)]
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).slots = [(0, 17), (5, 22), (1, 32), (2, 48), (3, 52), (4, 80)]
-#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).size = 144
+-- `slotsFn`, every offset determined by its slot's alignment in both
+-- frames: unprotected, the 8-aligned slot at 32 (4 would give 28), the
+-- 4-aligned one at 56 (2 would give 54); protected, everything moves down,
+-- the 16-aligned slot from 48 to 64 (8 would give 56), and the size from
+-- 144 to 160.
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn)).slots = [(0, 9), (5, 14), (1, 32), (2, 48), (3, 56), (4, 80)]
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).slots = [(0, 17), (5, 22), (1, 40), (2, 64), (3, 72), (4, 96)]
+#guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).size = 160
 #guard (Frame.ofFunc slotsFn (spillAll slotsFn)).canary = none
 #guard slotsBelowCanary slotsFn (Frame.ofFunc slotsFn (spillAll slotsFn) true)
 #guard !slotsBelowCanary slotsFn (Frame.ofFunc slotsFn (spillAll slotsFn))
@@ -966,10 +971,13 @@ def restBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
 #guard slotsBelowCanary sumto (Frame.ofFunc sumto (spillAll sumto) true)
 
 -- The rest of the frame, on every function of the units above, protected.
-#guard (unit1.funcs ++ frameUnit.funcs ++ mixUnit.funcs ++ unit3.funcs).all fun f =>
-  slotsBelowCanary f (Frame.ofFunc f (spillAll f) true) && restBelowCanary f (Frame.ofFunc f (spillAll f) true)
+#guard (unit1.funcs ++ frameUnit.funcs ++ mixUnit.funcs ++ unit3.funcs ++ (manyParams 8).funcs).all fun f =>
+  slotsBelowCanary f (Frame.ofFunc f (spillAll f) true) &&
+    restBelowCanary f (spillAll f) (Frame.ofFunc f (spillAll f) true)
 #guard regsUnit.funcs.all fun f =>
-  slotsBelowCanary f (Frame.ofFunc f (regsAl f) true) && restBelowCanary f (Frame.ofFunc f (regsAl f) true)
+  slotsBelowCanary f (Frame.ofFunc f (regsAl f) true) && restBelowCanary f (regsAl f) (Frame.ofFunc f (regsAl f) true)
+-- `regsInner` saves registers too.
+#guard !(Frame.ofFunc regsInner (regsAl regsInner) true).saves.isEmpty
 -- `ops` calls out, so its frame has the outgoing area.
 #guard outAreaOf ops = 128
 
@@ -993,5 +1001,15 @@ def restBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
 #guard (Frame.ofFunc leafFn (spillAll leafFn) true).size = 16
 #guard (Frame.ofFunc leafFn (spillAll leafFn) true).rspOff 16 = 0
 #guard (Frame.ofFunc leafFn (spillAll leafFn)).size = 16
+
+-- The canary's displacement from `rsp` at the signed 32-bit boundary
+-- (layout only; P2b1 addresses it): with a 16-aligned slot of
+-- `2 ^ 31 - 16` bytes it is `2 ^ 31 - 16`, which fits, and with one of
+-- `2 ^ 31` bytes it is `2 ^ 31`, which does not.
+def hugeFn (n : Nat) : Mx.Func :=
+  { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [] }] }
+#guard (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true).rspOff 16 = 2 ^ 31 - 16
+#guard (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true).rspOff 16 = 2 ^ 31
+#guard (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true).size = 2 ^ 31 + 16
 
 end VerifiedCC.Proof.Emit.FrameGoldenTests
