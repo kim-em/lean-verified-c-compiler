@@ -1,6 +1,6 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-19 23:30 AEDT, main at `baf4b28aa` (#701, merged 22:10).
+As of 2026-12-19 23:30 AEDT, main at `cbb4f2813` (#236, merged 22:34).
 All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
@@ -16,8 +16,8 @@ compiles, and since #743 (calls of up to 22 arguments) `times` does; the
 
 - CI on main went green at `81c398b41` (#745, 20:23) and stayed green at
   `44c154502` (#726). The runs at `25f1bec67` and `539c960ba` were cancelled
-  by later pushes; `9e0dc14d5` (#747) is in progress and `baf4b28aa` (#701)
-  is queued.
+  by later pushes; `9e0dc14d5` (#747) is in progress, and `baf4b28aa`
+  (#701) and `cbb4f2813` (#236) are queued.
 - The live page is generated from results of 21:12, at revision
   `81c398b41`: 22 compile, 81 refused, 103 programs. It predates #743 and
   #741, so `times` and fizzbuzz still show as refused there. The next
@@ -44,7 +44,7 @@ assume the current pace on main holds and rest on the work in flight below.
 | 11 | Hardening and debug information | not started | not estimated |
 | 12 | Real code at scale | not started | not estimated |
 | 13 | AArch64 | not started | not estimated |
-| 14 | C function specifications and Lean-toolchain interop (proposed, #236) | in progress | not estimated: #237 is done (#703); #239 and #240 have no PRs |
+| 14 | C function specifications and Lean-toolchain interop (PLAN, #236) | in progress | not estimated: #237 is done (#703); #239 and #240 have no PRs |
 
 - **4.** Floats: S2b2a (#744) is merged. Left: S2b2b (xmm emission,
   TRUSTED), then S3 (floats switched on); no PRs yet. About 1–2 days.
@@ -142,6 +142,7 @@ Heads are the live PR heads at 23:30.
 | #747 | `9e0dc14d5` | 21:39 | Tests: failure text survives `tests/run.sh`'s result-line filter |
 | #741 | `539c960ba` | 22:02 | Strings PR 3: string literals' addresses in static initialisers |
 | #701 | `baf4b28aa` | 22:10 | Tracker: every runtime links to what was measured |
+| #236 | `cbb4f2813` | 22:34 | PLAN: milestone 14, C function specifications and Lean-toolchain interop |
 
 ## Issues of interest
 
@@ -163,12 +164,11 @@ All open.
   #701.
 - **#727**: fn-ptr documentation and raw-lowering items from #726's review.
 - **#739** (string-literal follow-ups) is closed.
-- **Milestone 14:** #236 (PLAN), #239 (no PR), #240 (no PR); #237 closed
+- **Milestone 14:** PLAN merged (#236); #239 (no PR), #240 (no PR); #237 closed
   by #703.
 - **#698**: tracker sample theorems; fib in #714, then hanoi.
 - **#719**: `Red.memcpy` picks `.undef` bytes at the copy (row c17-149).
 
 ## Waiting for Kim
 
-- #236 (PLAN, milestone 14): ready at `101e5f73f`.
 - #684 (this STATUS PR).
