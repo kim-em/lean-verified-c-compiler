@@ -694,7 +694,7 @@ whole pointer `&g`. -/
 theorem LV_initMem : InitMem LV mV := by
   have hstr : LV.strs = [] := by decide
   refine ⟨(by decide), rfl, ?_, (fun i x h => by rw [hstr] at h; cases h), ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
     ⟨fun b => 16 * (b + 1), ?_, ?_, ?_⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mV, mV₀]; intro hb; repeat' split at hb
@@ -1307,6 +1307,10 @@ def xBlk7 : Block := Mem.setBytes xBlk 0 bytes7
 /-- The memory after `x = 7;` (the store, `Mem.Store`). -/
 def mH7 : Mem := mH3.update 0 xBlk7
 
+/-- `mH7` after `main`'s return calls `exit` (`CStep.mainRet`): the call
+pushes the memory's view as `exit`'s own. -/
+def mH7x : Mem := { mH7 with handoffViews := mH7.sharedView :: mH7.sharedView :: mH7.handoffViews.tail }
+
 /-- A snapshot for `mH7` at `main`'s return (a witness of `Mem.SnapOK`):
 `x`'s instance, `7, 0, 0, 0` at 16, and nothing elsewhere, in particular
 at 64, `h`'s function block, shared but no object. -/
@@ -1390,18 +1394,18 @@ theorem atexit_reads_main_tls :
     Red ⟨LH, aMain⟩ (.op (.assign xVar (ex (.intConst 7))) intTy [.loc (.blk 0 0) [], .val (.int 7) []]) mH3
         (.val (.int 7) [⟨true, 0, 0, 4, false, false, false, .plain⟩]) mH7 ∧
       CStep LH exitE (.run (.ret (.int 0) .stop aMain [] mH7) logH) (some (.extCall "exit" [.mk 32 0] 0))
-        (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
-      (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7) (logH ++ [.extCall "exit" [.mk 32 0] 0]))
+        (.run (.wait [exitFrame (.mk 32 0) aMain] mH7x) (logH ++ [.extCall "exit" [.mk 32 0] 0])) ∧
+      (∃ a', CStep LH exitE (.run (.wait [exitFrame (.mk 32 0) aMain] mH7x) (logH ++ [.extCall "exit" [.mk 32 0] 0]))
           (some (.callIn 64 [] [] 0 0))
-          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7)
+          (.run (.stmt hBody.body (.endBlock [] .stop) a' (recordEv [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0)) mH7x)
             (logH ++ [.extCall "exit" [.mk 32 0] 0] ++ [.callIn 64 [] [] 0 0])) ∧
-        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7
-          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7) ∧
-      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
+        Red ⟨LH, a'⟩ (.op (.conv .lvalue xVar false false) intTy [.loc (.blk 0 0) []]) mH7x
+          (.val (.int 7) [⟨false, 0, 0, 4, false, false, false, .plain⟩]) mH7x) ∧
+      ¬ ContractOK LH exitE [.extCall "exit" [.mk 32 0] 0] mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) ∧
       ¬ ContractOK LH exitE [.extCall "atexit" [.mk 64 64] 0, .extRet (some (.mk 32 1)) [], .extCall "exit" [.mk 32 0] 0]
-        mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) := by
-  have hb : mH7.blocks 0 = some xBlk7 := rfl
-  have hh : mH7.blocks 3 = some hBlk := rfl
+        mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) := by
+  have hb : mH7x.blocks 0 = some xBlk7 := rfl
+  have hh : mH7x.blocks 3 = some hBlk := rfl
   have hnc : NoConflict [([] : Footprint), []] := by
     rintro i j f g - hf - ⟨x, hx, -⟩
     have : f = [] := by
@@ -1411,7 +1415,7 @@ theorem atexit_reads_main_tls :
       (.mk (.blk rfl rfl rfl (by decide) fun pl hc => ?_) rfl rfl rfl)
       ?_, .mainRet (main_ret_step7 _ _) trivial,
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
-        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7 [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
+        (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
         ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil .nil rfl .nil)
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
@@ -2015,7 +2019,7 @@ environment's executions being labelled faithfully. -/
 theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
     (k : Cont) (a : Act) (m : Mem) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
-      (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m) :=
+      (some (.extRet (some (.mk 32 0)) [])) (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k a [] m.popView) :=
   .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
 
 /-- **Ending the main thread before the process** (`thrd_exit` from

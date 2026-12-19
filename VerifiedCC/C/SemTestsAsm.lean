@@ -265,7 +265,7 @@ theorem asm_rw_enter (log : List Event) (k : Cont) (a : Act) (f : String) (args 
         [.pending f args [] rt e c k' a'] mem)
       (some (.asm addInfo [some (.mk 32 7), some (.mk 32 5)]))
       (.wait [.asm addInfo [some (.mk 32 7), some (.mk 32 5)] [] [] [(.blk 0 0, intTy)] k a,
-        .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] (asmKill [] mem)) :=
+        .pending f args [.asm addInfo [some (.mk 32 7), some (.mk 32 5)]] rt e c k' a'] (asmKill [] mem).pushView) :=
   .asmEnter (rs := [.loc (.blk 0 0) [], .val (.int 5) []]) rfl rfl (addInfo_ok _ _ _ _) .refl (mem_placed _ _)
     (.outRW rfl rfl rfl rfl rfl loadX (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (nc_reads (by simp [asmFootprints, asmItems, addInfo, mkInfo, RExpr.touched]))
@@ -702,7 +702,7 @@ theorem asm_mem_in_enter (log : List Event) (k : Cont) (a : Act) :
 received, and the environment has control. -/
 theorem asm_s0_event (log : List Event) (k : Cont) (a : Act) :
     Step L .any log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] mem) (some (.asm (mkInfo #[] #[]) []))
-      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] mem) :=
+      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] mem.pushView) :=
   .asmS0 rfl .refl (mem_placed _ _) (share_none (by simp [asmMemory, mkInfo])) trivial
 
 /-- **`asm volatile ("" ::: "memory")`**: what the environment can reach
@@ -710,7 +710,7 @@ is shared first (here, `g`, already). -/
 theorem asm_s0_memory (log : List Event) (k : Cont) (a : Act) :
     Step L .any log (.stmt (.asm (mkInfo #[] #[] #["memory"]) #[] #[]) k a [] mem)
       (some (.asm (mkInfo #[] #[] #["memory"]) []))
-      (.wait [.asm (mkInfo #[] #[] #["memory"]) [] [] [] [] k a] mem) :=
+      (.wait [.asm (mkInfo #[] #[] #["memory"]) [] [] [] [] k a] mem.pushView) :=
   .asmS0 rfl .refl (mem_placed _ _) ((show asmMemory (mkInfo #[] #[] #["memory"]) = true by simp [asmMemory, mkInfo]) ▸
     .memory closure_mem) trivial
 
@@ -1311,7 +1311,7 @@ yet, so the block may start, but in the executions that place `z` at
 theorem asm_pre_placement (log : List Event) (k : Cont) (a : Act) :
     Step L notAtSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) (some (.asm (mkInfo #[] #[]) []))
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
-        (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1010 })) ∧
+        (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1010 }).pushView) ∧
     Step L notAtSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) none .wrong := by
   have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
   refine ⟨.asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid2) .refl) (pmem_placed _) (share_none h0) fun blk hb => ?_,
@@ -1326,12 +1326,16 @@ block's address first, `Mem.AllPlaced`), so no later reveal can falsify
 its precondition. -/
 theorem asm_s0_needs_placement (log : List Event) (k : Cont) (a : Act) :
     ¬ Step L .any log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) (some (.asm (mkInfo #[] #[]) []))
-      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] pmem) := by
+      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] pmem.pushView) := by
   have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
   intro h
+  generalize hM : pmem.pushView = M at h
   cases h with
   | asmS0 _ _ hpl hsh _ =>
     rw [h0] at hsh; cases hsh
+    have hm := congrArg Mem.popView hM
+    simp only [Mem.popView_pushView] at hm
+    subst hm
     exact absurd (hpl 0 _ rfl rfl) (by decide)
 
 /-- A block whose contract asks `z` to be at `0x1008`. -/
@@ -1395,7 +1399,7 @@ and the executions that place it at `0x1008` may start the block
 theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
     Step L atSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] pmem) (some (.asm (mkInfo #[] #[]) []))
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
-        (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 })) :=
+        (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 }).pushView) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
     ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008 }, by simp [Mem.envView, Mem.update], rfl⟩
 

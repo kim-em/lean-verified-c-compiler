@@ -144,7 +144,7 @@ theorem main_return_c99_no_exit (sp : Nat) (s' : CState) :
 /-- In the C17 unit, the same return calls `exit`. -/
 theorem main_return_c17_calls_exit :
     CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+      (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
@@ -225,7 +225,7 @@ def Lrev17 : Linked :=
 
 theorem main_return_unit1_c17_calls_exit :
     CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+      (.run (.wait [exitFrame (.mk 32 0) actMain1] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb))
