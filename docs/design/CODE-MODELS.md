@@ -1137,7 +1137,7 @@ names another, and that PR may refine, merge or replace them.
   export. So ownership is per call. The footprint's stack is, for each
   active call into our units, the range from that call's top down to
   its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8`, below) while it is
+  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, below) while it is
   suspended. Space that a completed internal helper used below that
   point is dead and is not ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
@@ -1213,7 +1213,11 @@ names another, and that PR may refine, merge or replace them.
   `Mem.envView`, and a contract may tell two such addresses apart, as
   it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
-  call's `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  call's `rsp + 8 + Open.argWindow`, the end of its argument window
+  (since stack arguments, `Open.envBound`: the environment may change
+  the 128 bytes above the return slot, where our suspended frame keeps
+  only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
+  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
   outgoing return slot stays free stack: the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not

@@ -855,14 +855,21 @@ and `_Bool` among them, promoted to `int`, and a null pointer); each
 call goes through `al.S`'s `vmix_al`, which records `%al` and counts its
 entries; a call of the `void` `vput` (through `vput_al`, with its own
 slot and count) stores the same fold in a global; and a last call of
-`vmix2` passes an `int` to a named `short` before the format. The caller
+`vmix2` passes an `int` to a named `short` before the format. Calls 10
+and 11 pass 22 and 8 arguments in all through `vmix_al`, the seventh on
+on the stack (narrow ones and pointers among them), and call 12, of
+`vclob`, passes 12, which the callee folds and then overwrites in its
+stack argument area (through GCC's `va_list`); the caller then rereads
+the values it passed (check 13): the area is the callee's (psABI
+3.2.3), and the caller's frame is above it. The caller
 checks each value (the fold is a polynomial in unsigned arithmetic, so
 a wrong register or wrong bits almost surely change it; a pointer is
 observed by its target, or by whether it is null), that `%al` is at
 most 8 (psABI 3.5.7), and that each call entered its own shim once and
 the other not at all, exiting for the failing call `n` with `n` for a
 wrong value, `100 + n` for a `%al` above 8 and `200 + n` for a call
-that missed its shim. That the frontend promotes a narrow trailing
+that missed its shim (and 13 if a value passed to `vclob` changed).
+That the frontend promotes a narrow trailing
 argument is not observable there (the emitter extends narrow arguments
 anyway). `abi.py varargs` builds and runs it with the harness's compiler command
 line and code model, and tells a build failure or a crash (exit 2) from
@@ -871,10 +878,10 @@ command. The quick mode runs it with gcc -O0 (the reference), with the
 compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
-Floats, aggregates, unions, packed types, the rest of varargs (stack
-arguments of variadic calls, floating and mixed-class arguments, and
-variadic definitions; the varargs test above covers integer and pointer
-arguments in registers only) and function pointers
+Floats, aggregates, unions, packed types, the rest of varargs
+(floating and mixed-class arguments, calls of more than 22 arguments,
+and variadic definitions; the varargs test above covers integer and
+pointer arguments, in registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
 `gen_abi.py` gains those parameter kinds with them, and bumps
 `GENERATOR_VERSION`.

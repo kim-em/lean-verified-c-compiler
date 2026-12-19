@@ -1017,7 +1017,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
   pass runs on such a function), its `-Wl,-E` dynamic exports, and its
   `_setjmp`/`_longjmp` coroutines (outside the theorem, documented; no
   pass in a function that calls a returns-twice function);
-  `bg-fannkuchredux`'s strings and variadic calls. How the exit builds'
+  `bg-fannkuchredux`'s strings. How the exit builds'
   outcome reports are collected without changing the benchmark's
   recorded flags is deferred to the exit work's PR.
 
@@ -1027,7 +1027,7 @@ M9's header and slot-reference generalisation (F7, section 2.1).
 
 `lean-cc` compiles none of the thirteen protocol workloads today. The
 software tracker lists their blockers: string literals, `void *`
-conversions, calls of variadic functions, floats, aggregates as values,
+conversions, variadic definitions, floats, aggregates as values,
 function pointers, further function forms, VLAs (the two Benchmarks Game
 programs that need them, milestone 9), atomics (SQLite), `volatile` and
 attributes (Lua), and the intake's name and bound restrictions. So each

@@ -293,9 +293,10 @@ the target of its simulation).
   slice's implementation limits, among them at most six parameters of
   the function types it checks (the first slice passes arguments in the
   six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to six arguments
-  in all by `Slice.checkVaArgs` and `Typed.callArity` instead; the
-  stack-argument slice is planned to remove both), size limits on the globals it checks, and
+  them; a direct call of a variadic function is bounded to 22 arguments
+  in all, the seventh on in the stack, by `Slice.checkVaArgs` and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
+  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -681,7 +682,8 @@ placement of each of our sections is read from its start label
 (`ObjSection.start`, a local symbol kept in the symbol table); the
 foreign components are the image's other sections and symbols, opaque
 (`Link.opaquePiece`), with the arity of each foreign function our units
-call taken from our declarations; `Link.link` gives `L`, and
+call taken from our declarations (for a variadic prototype, its count of
+fixed parameters, not a call's arguments); `Link.link` gives `L`, and
 `LinkCheck.check L R` must pass, or `lean-cc` fails (PLAN.md, *Testing*,
 item 6). An independent disassembler (`objdump`) is compared with the
 asm library's decoder on our code. `check_initMem` and the code checks
@@ -1341,7 +1343,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     type `t` whether or not a contract gives `t` (6.2.7p2), and
     `ExtTypeOK` the call's type against `t` (6.5.2.2p9); compatible
     prototyped types lower to one signature
-    (`Proof.Common.sigOf?_compat`). The intermediate languages now go
+    (`Proof.Common.sigOf?_compat`; since issue #687 a variadic
+    declaration's signature need only be a prefix of a call's, its result
+    the call's, `Lc.DeclSigOK`). The intermediate languages now go
     wrong on it: `Lc.ExtSigOK` is a premise of `Lc`'s and `Cfg`'s
     (block and flat) external call (`extSigOK_of_extCallOK` gives it
     from C's check, for lane A), `Mx.callIndExt` asks `Mx.declFits`.
@@ -1353,8 +1357,9 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     an unused declaration has no block, so no pointer to it is called),
     and `Open.extOf` filters likewise and to at most six arguments, so an
     unused or uncalled seven-parameter prototype does not falsify
-    `Boundary.arity`. The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call), and `unitChecks` also bounds every
+    `Boundary.arity` (historical: `extOf` went with PR C2c, and an
+    arity is a prototype's fixed-parameter count, #707). The call's own bound is emission's `callArgsOk`
+    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
     declaration to six parameters; both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the

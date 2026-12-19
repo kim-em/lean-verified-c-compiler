@@ -99,12 +99,13 @@ issues = [361]
 
 [[unblocker]]
 id = "varargs-calls"
-title = "Calls of variadic functions passing more than six arguments (printf and friends, stack arguments)"
+title = "Calls of variadic functions passing more than 22 arguments (printf and friends)"
 order = 13
 plan = "milestones"
 milestone = "4 (varargs)"
 prs = []
 issues = []
+no_demo = "a call of more than 22 arguments, the slice's bound (Slice.maxCallArgs): no tracked program makes one, and a demo would only show the bound"
 
 [[unblocker]]
 id = "floats"

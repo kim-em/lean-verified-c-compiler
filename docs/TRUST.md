@@ -472,7 +472,8 @@ that are implementation limits, stated without the compiler
 (`docs/C-SEMANTICS.md`, *Implementation limits of totality*):
 `Frontend.Bounds` (six parameters per function and per call's function
 type, a variadic call's arguments in all being bounded by the trusted
-slice check instead, `Slice.checkVaArgs`; objects below
+slice check instead, `Slice.checkVaArgs`, at most 22, six in
+registers and 16 on the stack, `Slice.maxCallArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3; no two
 entities of a unit share a symbol). Both are trusted: a weaker
@@ -563,9 +564,12 @@ alignment specifiers across units). The premises:
   (`notOpaque`, and so `content` and `modifier`); surviving labels of
   objects the units may modify (`writableNames`) in `.data` or `.bss`
   (`readOnlyObject`); and two of the link model's own checks, `arity` (a
-  foreign function that wins resolution takes at most six arguments) and
+  foreign function that wins resolution has an arity of at most six) and
   `noArity` (one that wins resolution of a name the units refer to gives
-  its arity). The open boundary (`Open.Boundary`) no longer reads
+  its arity). A function's arity is metadata: its prototype's count of
+  parameters, for a variadic one (`printf`) its fixed parameters, not the
+  arguments a call passes (since issue #687, `Abi.AbiMatch` relates those;
+  a call of `printf` may pass 22). The open boundary (`Open.Boundary`) no longer reads
   arities since PR C2c (decision 50: calls are matched through
   `Abi.AbiMatch`). The loader assumption still does, through
   `Open.LinkLoaded.link`'s `X64.Loaded`: `X64.Boundary`'s `arity` (at most
@@ -1344,7 +1348,13 @@ assumes of the other code in the process:
   link address, the guarantee for an unshared static volatile object is
   per address, not per object. The slice refuses `volatile`, so no
   compiled unit has one yet.
-- **Memory.** Unlisted, the environment changes only the free stack and
+- **Memory.** Unlisted, the environment changes only the free stack, a
+  pending call out's argument window (the `Open.argWindow` = 128 bytes
+  above its return slot, to `Open.envBound`: the callee owns its stack
+  arguments, psABI §3.2.3, and the target, which has no signatures,
+  gives every call out the same window; a function of ours that may
+  call out keeps its outgoing argument area there and nothing else,
+  docs/design/ABI-MATCH.md §4), and
   bytes private to it (`Private`: outside the code, the guard, the stack,
   our units' pieces, the extent of every object symbol our units declare,
   and its live allocations); it may map and unmap private bytes. A

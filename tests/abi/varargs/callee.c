@@ -9,7 +9,12 @@
    value (a polynomial in unsigned arithmetic); vput stores the same
    fold of its arguments in vput_seen, for a call of a void function.
    vmix_al and vput_al (al.S) count their entries and record the %al
-   the callee is entered with first. vmix2 takes a named short first. */
+   the callee is entered with first. vmix2 takes a named short first.
+   vclob folds as vmix does, then overwrites with 0xa5 every byte of the
+   stack argument area it read (from the va_list's overflow_arg_area at
+   va_start to where va_arg left it; GCC's x86-64 va_list, psABI 3.5.7):
+   the callee owns its stack arguments (psABI 3.2.3), so a caller must
+   not rely on them after the call. */
 #include <stdarg.h>
 
 unsigned char vmix_al_seen;
@@ -56,6 +61,18 @@ unsigned long vmix2(short h, const char *kinds, ...) {
   va_list ap;
   va_start(ap, kinds);
   unsigned long acc = (unsigned long)h * 1000003UL + vfold(kinds, ap);
+  va_end(ap);
+  return acc;
+}
+
+/* vmix's fold, then the stack arguments it read are scribbled over. */
+unsigned long vclob(const char *kinds, ...) {
+  va_list ap;
+  va_start(ap, kinds);
+  unsigned char *lo = ap->overflow_arg_area;
+  unsigned long acc = vfold(kinds, ap);
+  unsigned char *hi = ap->overflow_arg_area;
+  for (unsigned char *q = lo; q < hi; q++) *q = 0xa5;
   va_end(ap);
   return acc;
 }

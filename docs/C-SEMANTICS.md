@@ -244,8 +244,9 @@ this implementation, not of C:
   the unit defines, or declares and uses, and no call's function type,
   has more than six parameters (all in registers, until the ABI slice;
   a direct call of a variadic function, which may pass more than its
-  type's parameters, is bounded to six arguments in all by the slice
-  check, `Slice.checkVaArgs`, and `Typed.callArity`), and no object the unit defines, or
+  type's parameters, is bounded to 22 arguments in all, six in registers
+  and 16 on the stack, by the slice check, `Slice.checkVaArgs`, and
+  `Typed.callArity`), and no object the unit defines, or
   declares and uses, nor its initialiser, is of `2 ^ 62` bytes or more.
   5.2.4.1 only bounds what an implementation must support (65535 bytes
   in an object), and no such object fits the `2 ^ 47` user address space
@@ -261,7 +262,7 @@ for volatile ones),
 floating point in the intake (the semantics has its rules: *Floating
 point*; the intake refuses it), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
-variadic functions are in the slice, with at most six integer or
+variadic functions are in the slice, with at most 22 integer or
 pointer arguments in all, `slice.call`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
@@ -6111,8 +6112,9 @@ definitions: the intake refuses a variadic definition
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
-not variadic), with at most six integer or pointer arguments in all
-(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`),
+not variadic), with at most 22 integer or pointer arguments in all
+(`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`:
+six in registers, the rest on the stack, docs/design/ABI-MATCH.md 4),
 and is an ordinary external call (`CallStep.external`) of those
 arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 

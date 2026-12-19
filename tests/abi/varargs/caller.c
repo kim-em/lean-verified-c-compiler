@@ -21,13 +21,21 @@
    shim counts its entries, and a call must enter its own shim once and
    the other not at all. A last call of vmix2, with a named short before
    the format (6.5.2.2p7: converted as if by assignment), checks a narrow
-   named argument. It exits 0 on success, and for the failing call n (1
-   to 9): n for a wrong value, 100 + n for a %al above 8, 200 + n for a
-   call that did not enter its own shim exactly once, or entered the
-   other one. */
+   named argument. Calls 10 and 11 pass 22 and 8 arguments in all
+   through vmix_al, so that the seventh on are on the stack (psABI 3.2.3:
+   eightbytes in order from the lowest address, a narrow one in the low
+   bytes of its eightbyte). Call 12, of vclob, passes 12, which the
+   callee folds and then overwrites in place; check 13 then rereads the
+   values the caller passed, which must be intact (the area is the
+   callee's, psABI 3.2.3; the caller's own frame is above it). It exits
+   0 on success, and for the failing call n (1 to 12): n for a wrong
+   value, 100 + n for a %al above 8, 200 + n for a call that did not
+   enter its own shim exactly once, or entered the other one; and 13 if
+   a value the caller passed to vclob changed. */
 unsigned long vmix_al(const char *kinds, ...);
 void vput_al(const char *kinds, ...);
 unsigned long vmix2(short h, const char *kinds, ...);
+unsigned long vclob(const char *kinds, ...);
 extern unsigned char vmix_al_seen;
 extern unsigned char vput_al_seen;
 extern unsigned vmix_al_entries;
@@ -61,6 +69,10 @@ int main(void) {
   char ilm[] = "ilm";
   char ipii[] = "ipii";
   char five[] = "iiiil";
+  char k21[] = "iiiiiiiulmpniiiiiiulp";
+  char k7[] = "ilimnii";
+  char k11[] = "iiiiiilimip";
+  unsigned long w = 0;
   char c = 65;
   char c2 = 90;
   signed char sc = -7;
@@ -103,5 +115,49 @@ int main(void) {
   if ((r = check(vput_seen, fold(fold(17, 0 - 7UL), 4000000000UL), pv, mv, &vput_al_seen, 8))) return r;
   /* 70000 converted to short is 4464 (C17 6.3.1.3p3, GCC's modulo). */
   if (vmix2(big, i1, -1) != fold(4464, fold(17, 0 - 1UL))) return 9;
+  w = 17;
+  w = fold(w, 65);
+  w = fold(w, 0 - 7UL);
+  w = fold(w, 200);
+  w = fold(w, 0 - 30000UL);
+  w = fold(w, 60000);
+  w = fold(w, 1);
+  w = fold(w, 123456);
+  w = fold(w, 4000000000UL);
+  w = fold(w, ml);
+  w = fold(w, m);
+  w = fold(w, 123456);
+  w = fold(w, 1);
+  w = fold(w, 90);
+  w = fold(w, 0 - 30000UL);
+  w = fold(w, 0 - 7UL);
+  w = fold(w, 200);
+  w = fold(w, 60000);
+  w = fold(w, 70000);
+  w = fold(w, 4000000000UL);
+  w = fold(w, ml);
+  w = fold(w, 123456);
+  reset();
+  if ((r = check(vmix_al(k21, c, sc, uc, sh, us, b, x, u, l, m, &x, np, c2, sh, sc, uc, us, big, u, l, &x), w, mv, pv,
+                 &vmix_al_seen, 10)))
+    return r;
+  w = fold(fold(fold(fold(fold(fold(fold(17, 0 - 30000UL), ml), 200), m), 1), 65), 60000);
+  reset();
+  if ((r = check(vmix_al(k7, sh, l, uc, m, np, c, us), w, mv, pv, &vmix_al_seen, 11))) return r;
+  w = 17;
+  w = fold(w, 1);
+  w = fold(w, 2);
+  w = fold(w, 3);
+  w = fold(w, 4);
+  w = fold(w, 5);
+  w = fold(w, 0 - 7UL);
+  w = fold(w, ml);
+  w = fold(w, 200);
+  w = fold(w, m);
+  w = fold(w, 0 - 30000UL);
+  w = fold(w, 123456);
+  if (vclob(k11, 1, 2, 3, 4, 5, sc, l, uc, m, sh, &x) != w) return 12;
+  if (sc != -7 || l != -5000000000L || uc != 200 || m != 18000000000000000000UL || sh != -30000 || x != 123456)
+    return 13;
   return 0;
 }

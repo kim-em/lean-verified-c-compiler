@@ -103,7 +103,10 @@ touch no memory: they put what the process observably does into the
 trace. Besides its listed operations, while it has control the
 environment may (`Scribble`):
 
-* change any byte of the free stack below the bound (as in `X64.EnvMem`);
+* change any byte of the free stack below the bound (as in `X64.EnvMem`)
+  and, while a call out is pending, of the 128 bytes above its return
+  slot, its argument window (`envBound`, `argWindow`: the callee owns
+  its stack arguments, psABI §3.2.3);
 * change, map or unmap any byte that is *private* to it (`Private`): below
   `2 ^ 47` (the canonical lower half, `X64.Canonical`, which is also the
   bound of the C semantics' placements, `C.Mem.addrBound`), outside the code, the guard and the stack, outside the bytes
@@ -539,7 +542,9 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
   at the call, with the callee-saved registers preserved, `rsp` just
   above the return slot and the direction flag clear (as
   `X64.Step.extRet`). The `%xmm` registers, all caller-saved (psABI
-  §3.2.1), and every other register not in `Saved` hold anything. -/
+  §3.2.1), and every other register not in `Saved` hold anything. The
+  environment may have changed the free stack and the call's argument
+  window (`envBound`). -/
   | extRet {s sv ra dest ctl h ops m' h' d'} :
       EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       d'.dmem = m' → sv.Holds { d'.regs with rsp := sv.rsp } → d'.regs.rsp = sv.rsp + 8 → d'.df = false →
@@ -578,7 +583,8 @@ inductive Step (I : Image) : OState → Option X64Event → OState → Prop
       Step I (.wait s ctl h) (some (.abort ops)) .halted
   /-- During an external call, the environment makes memory operations
   and observable I/O and keeps control: the call stays pending, and the
-  memory is as they leave it. -/
+  memory is as they leave it (with the free stack and the call's argument
+  window changed as `envBound` allows). -/
   | envStep {s sv ra dest ctl h ops m' h'} : EnvMem I (envBound I (.ext sv ra dest :: ctl)) s.data.dmem h ops m' h' →
       Step I (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops))
         (.wait { s with data := { s.data with dmem := m' } } (.ext sv ra dest :: ctl) h')
@@ -919,8 +925,11 @@ the call never returns (`Dest.noReturn`). `sv` is as at the return of
 synthetic call, `rsp - 8` (where a `call exit` would have pushed its
 return address), as the pending frame of every call out records it
 (`Step.callOut`), so the free stack during `exit` (`bound`: `sv.rsp + 8`)
-ends at the startup code's `rsp`, and exit processing cannot change the
-startup code's live stack at and above it (PR 21's sixth review). The
+ends at the startup code's `rsp`, and exit processing can change the
+startup code's stack at and above it only in the argument window, the
+`argWindow` bytes above that `rsp`, as during every call out
+(`envBound`; PR 21's sixth review; the startup code's own stack, which
+holds nothing of our units once `main` has returned). The
 startup code's `rsp` is at least `stackLo + 8` (`Step.callIn`), so
 `rsp - 8` does not wrap. -/
 def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn

@@ -552,7 +552,7 @@ blocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than six arguments is `slice.call`, under `varargs-calls` (the slice passes every argument in a register); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic") is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `varargs-calls` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic") is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -570,7 +570,7 @@ own intake reasons for it are hidden, and may appear once the frontend
 accepts it, and the index says so.
 
 The *only-blocker demos* among the classics give every unblocker without
-a `no_demo` (all but `unclassified`, below) at least one such program: small programs of our own (Apache-2.0), each written to be
+a `no_demo` (all but `unclassified` and `varargs-calls`, below) at least one such program: small programs of our own (Apache-2.0), each written to be
 refused for one unblocker alone (its `witness` in `programs.toml`, an
 unblocker id other than `unclassified`; its leading comment names it
 too), so that a change that removes its refusal can turn a row green whatever
@@ -596,7 +596,10 @@ GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 stage; the structure type with a flexible array member that it needs
 would be refused by the intake under `aggregates` too, hidden behind the
 frontend's refusal (as above). An unblocker with no possible demo says
-why in its `no_demo` (in `unblockers.toml`): only `unclassified`.
+why in its `no_demo` (in `unblockers.toml`): `unclassified`, and
+`varargs-calls`, whose only refusal left is a call of more than 22
+arguments, a bound no tracked program reaches (`times.c`, its demo
+until calls passed stack arguments, compiles now).
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its

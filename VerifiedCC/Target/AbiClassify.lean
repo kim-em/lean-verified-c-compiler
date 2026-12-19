@@ -10,16 +10,20 @@ import VerifiedCCSpec.Target.X64.Abi
 Decision 50 (docs/design/ABI-MATCH.md, section 4), groundwork for PR C2c's
 emission proof. The trusted ABI relation (`Target.Abi.AbiMatch`) reads a
 call's arguments through the shared classifier (`X86Asm.Call.classify`).
-For the slice's calls, at most six INTEGER scalars of 1, 2, 4 or 8 bytes
+For the slice's calls, INTEGER scalars of 1, 2, 4 or 8 bytes
 (`IntArg`), this file computes that layout and states the relation's
-parts from register facts:
+parts from register and stack facts:
 
-* `classify_ints`: the classifier puts the `i`-th argument whole in the
-  `i`-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9` (one piece, at offset 0, of
-  the value's bytes), uses no vector register (`sseUsed = 0`), and places
-  every argument;
+* `classify_ints`: for at most six, the classifier puts the `i`-th
+  argument whole in the `i`-th of `%rdi, %rsi, %rdx, %rcx, %r8, %r9`
+  (one piece, at offset 0, of the value's bytes), uses no vector
+  register (`sseUsed = 0`), and places every argument; `classify_ints'`,
+  for any number, puts the seventh on in the stack's eightbyte slots
+  (`intLoc`: `.stack (8 * (i - 6))`, which is the INTEGER overflow index
+  only because every argument is INTEGER);
 * `argsAt_of_regs`: `ArgsAt vs d top` when the low `w` bits of each
-  argument register are the argument's value (`argGpr`);
+  argument register, and of each stack slot `rsp + 8 + 8 * (i - 6)`, are
+  the argument's value (`argGpr`);
 * `argsInAt_of_regs`: likewise `ArgsInAt vs d top`, for a call in;
 * `alOk_of_al_zero`: `AlOk vs d` when `%al` is `0` (as the emitter's
   `alZero` leaves it before every call, `Proof.Emit.al_zero_of_rax`);

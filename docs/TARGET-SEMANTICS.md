@@ -1463,8 +1463,12 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   moves): `AccsMatch.vol` takes one access of the value's width.
 - No scalar SSE in Kraken, so no floating point at the target yet
   (decision 4 in the ledger; `lean-verified-asm` milestone 3).
-- The compiler passes at most six INTEGER arguments, all in registers
-  (`Bounds`); `AbiMatch` covers stack arguments, but no aggregate
+- The compiler's functions and declarations have at most six INTEGER
+  parameters, all in registers (`Bounds`); only a call of a variadic
+  function passes more, up to 22 (`Slice.maxCallArgs`), the seventh on
+  in the caller's outgoing argument area at the bottom of its frame
+  (`Frame.outArea`, which the environment may change during the call,
+  `Open.argWindow`); `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
 - Linked programs: the model has no GOT, TLS, common symbols, undefined
   weak references, and no PLT or RELRO as

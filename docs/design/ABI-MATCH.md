@@ -509,15 +509,31 @@ Notes:
   fifteenth review of PR #230). A conforming callee may overwrite its
   stack-argument area `[rsp + 8, rsp + 8 + stackSize)`, by the call's
   layout, and nothing else of our frame. So our code must not rely on
-  that area after the call. The target must let the environment change
-  those bytes without a listed write, while still protecting the rest of
-  the frame. The target has no signatures, so how it bounds the area is
-  open for PR C. One option is the pending-call data on events that §8
-  needs; another is a canonical violation for changes beyond it. Until
-  the compiler emits stack arguments (`Bounds`: at most 6 INTEGER
-  parameters; for a variadic call, at most 6 INTEGER arguments in all,
-  `Slice.checkVaArgs` and `Typed.callArity`, since PR D), `stackSize = 0` and today's protection is
-  exact.
+  that area after the call. *Settled with stack arguments (issue #687's
+  next step, branch `call-stack-args`):* the target has no signatures,
+  and no exact bound is possible. A target that chose the area per call
+  would have traces with too large an area, in which the environment
+  overwrites live bytes of our frame, and no source trace matches them.
+  So the target lets the environment change a fixed **argument window**
+  of `Open.argWindow` = 128 bytes above a pending call out's return slot
+  (`Open.envBound`, `sv.rsp + 8 + argWindow`, the bound of `Scribble` in
+  `extRet`, `envStep`, and in `callIn`, `exit` and `abort` while a call
+  out is pending). `Open.bound`, the end of the free stack where a call
+  in's return slot may lie and the `bound` its event carries, is
+  unchanged. The window gives the environment more freedom than the
+  psABI does, which only strengthens the theorem, provided our code keeps
+  nothing there across a call. A function that may call out
+  (`Frame.callsOut`: an indirect call, or a direct call of an
+  external-linkage symbol other than itself) has its outgoing argument
+  area, `Frame.outArea` = 128 bytes, at the bottom of its frame,
+  `[rsp, rsp + 128)` during the body, below the edge buffer. Those bytes
+  are emission's own (`Mx.Act.reserved`), so the simulation relation
+  asks nothing of them (`Proof/Emit/ArgWindow.lean`:
+  `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
+  `envBound_window`, `Pend.congrRW`). The compiler's bound follows: at
+  most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
+  (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` still bounds
+  declared parameters by 6).
 - Stack arguments are covered as soon as the classifier places one on the
   stack. More than 6 INTEGER or 8 SSE arguments stop being a boundary
   exclusion and become a compiler limit (`Bounds`) only. For that, PR C also
@@ -1158,8 +1174,9 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 `/var/tmp/varargs-handoff.md`):
 
 - **Intake.** `Slice.callType`, `Lc.FuncDecl.variadic`, `DeclSigOK`, the
-  prefix-aware `declFits`, and at most 6 arguments for now (the
-  emitter has no stack arguments). As built (issue #687), the bound is
+  prefix-aware `declFits`, and at most 6 arguments at first (the
+  emitter had no stack arguments; since `call-stack-args`, 22, §4's
+  argument window). As built (issue #687), the bound is
   the intake's (`Slice.checkVaArgs`, `slice.call`) and `Typed`'s
   (`Typed.callArity`), not `Bounds`', since the emission proof reads it
   through `Typed`; the trailing arguments are the slice's integer and
@@ -1179,7 +1196,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
     away with C2c, which removed `extOf`.
 - **Tests.**
   - The `variadic.c` reject test becomes a definition.
-  - A reject test for more than 6 arguments (`variadic-seven.c`, `slice.call`).
+  - A reject test for more than 6 arguments (`variadic-seven.c`, `slice.call`; since stack arguments, `variadic-many.c`, 23 arguments).
   - Accept fixtures, difftests against GCC, and the `tests/abi` interop
     calling GCC variadic code.
   - Hello world with `printf`.
@@ -1199,6 +1216,7 @@ takes over the varargs-calls WIP (branch `intake-varargs-calls`, `ec65c9bab`,
 | C3 | After C2c: `Link.link`'s `noArity` and `Linked.wfErrors`' arity gates, the placement check's reading of `externs`, and the Theorem 1 fields that mirror them (`ForeignFor.arity`, `hasArity`), with their own statement diff. | yes | **yes** |
 | C2′ | The rest of the emitter's part: the emission-proof migration (`callOut`'s `ArgsAt` and `AlOk` from C2b's lemmas, with its address, alignment and `df` obligations as today's `extCall`'s; `AlOk` is checked on every call out from the switch on, Codex's fifth review of PR #230) and the Compose/Start migration. C2 and C2′ land together (Codex's ninth review of PR #230), as C2c in the coordinator's split. | no | no |
 | D | `printf` calls (§9). Depends on C only. Done (issue #687). | intake text | no |
+| D2 | Stack arguments for calls out (`call-stack-args`): §4's argument window (`Open.argWindow`, `Open.envBound`), the outgoing argument area at the frame's bottom, the stores of arguments 7 to 22, `Slice.maxCallArgs` = 22. A callee's fixed parameters stay at most 6 (`Bounds`, the link's arity gate, `ForeignFor.arity`); more than 6 fixed parameters, and definitions taking stack parameters (#724), are a later PR. | yes | no |
 | E | Volatile table out of the spec into `Backend.X64.Obj` and checked by `ImageCheck` (§7). Depends on C. | yes (removal) | no |
 | F | Abstract `va_list` (§8): Varargs.lean, the Mem field, `internalVa`/`va*` rules, `AbiVal.vaList`, the `VaListAt` case of `AbiMatch`, C-SEMANTICS *Variadic functions*. The intake keeps refusing `va_start`. TRUST.md documents the reads projected out of the environment's operations and the consumption restriction. Depends on C, which switches `Open.lts` to the machine events whose pending `Ctl.ext` frames F's projection reads (Codex's eighth review of PR #230), and on coordination with c17-profile for the Mem field. | yes | no |
 
