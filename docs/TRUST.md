@@ -1068,8 +1068,11 @@ are written to be read.
     `startupEstablishes_envClosed`); `CImplementsFrom` is for
     invariants of the user's (the contents of a `static` the function
     reads, which the precondition may instead describe);
-  - the call's response is permitted by the environment's contract
-    (`ContractOK`, the same check the `callIn` steps make); the
+  - the call's response is permitted by the environment's contract at
+    some outcome of its operations (`ContractOK` on the shared view of
+    that outcome, the same check the `callIn` steps make on the outcome
+    they take; an execution through an outcome it does not permit is the
+    environment's violation, #237); the
     precondition and the scalar admission condition `CallAdmits` (for a
     covered definition, every decoding of the arguments binds the
     parameter list, so the entry is no `callInUB`) are hypotheses of
