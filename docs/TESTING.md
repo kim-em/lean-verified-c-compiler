@@ -130,8 +130,8 @@ the driver does not print them as diagnostics:
   completed, located at the input's path;
 - a folded `%`, or a static initialiser's token that
   `Driver.BoolInit` refuses (one that may form a pointer or convert one
-  to `_Bool`, or an identifier or `__builtin_offsetof` in a unit with
-  a scope hazard), located
+  to `_Bool`, an identifier it does not admit, or any identifier or
+  `__builtin_offsetof` in a unit with a scope hazard), located
   at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
