@@ -323,10 +323,15 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
 
 /-- The environment's share of the stack in the source semantics
 (`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
-wait state's bound (`Mx.EnvStack.below`). The open process's
-`Open.Scribble` has `[E.I.base.stackLo, Open.bound)`; the two coincide
-when the bottoms agree (`EnvAgree.stackLo`) and so do the bounds
-(`Match`). -/
+wait state's bound (`Mx.EnvStack.below`), the geometric interval. The
+open process's `Open.Scribble` has `Open.FreeStack`, the bytes of
+`[E.I.base.stackLo, Open.envBound)` outside the live recorded
+allocations. The bottoms agree (`EnvAgree.stackLo`), but the target's
+`envBound` may pass the wait state's bound (a pending call out's argument
+window); outside the reserved bytes, `envMirror_below` gets the target's
+free stack inside this interval from the argument-window premise
+(`hwin`, the window's bytes reserved), and the bytes of the interval it
+leaves out are not private to the target's environment. -/
 def ECtx.O (E : ECtx) : Mx.EnvStack := .below E.FL
 
 /-- The source semantics. -/
@@ -684,10 +689,10 @@ will zero-extend them), to the continuation (`ContAt`). -/
     ∃ b s', LblBy E.EM (some (.extRet d ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
   /-- The environment calls in: the source's `callIn` (or its contract
   violation `envBad`), to the function's label (`EntryAt`). -/
-  callIn : ∀ s ctl h stk m sp hp f d top ops t',
+  callIn : ∀ s ctl h stk m sp hp f d lo top ops t',
     OInv E.I (.wait s ctl h) → Match E (.wait s ctl h) (.wait stk m sp hp) →
-    E.tgt.step (.wait s ctl h) (some (.callIn f d top ops)) t' →
-    ∃ b s', LblBy E.EM (some (.callIn f d top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
+    E.tgt.step (.wait s ctl h) (some (.callIn f d lo top ops)) t' →
+    ∃ b s', LblBy E.EM (some (.callIn f d lo top ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s'
   /-- The environment makes operations during a pending external call
   (`envStep`): the source's `envStep` (or `envBad`), the call still
   pending. -/
@@ -746,7 +751,7 @@ theorem simAt_wait {E : ECtx} (hs : EmitSim E) {s ctl h stk m sp hp} (hi : OInv 
     have hst' := hst
     cases hst with
     | extRet => exact .inl (hs.extRet _ _ _ _ _ _ _ _ _ _ _ _ _ hm hst')
-    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
+    | callIn => exact .inl (hs.callIn _ _ _ _ _ _ _ _ _ _ _ _ _ hi hm hst')
     | exit => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | abort => exact .inl (hs.envEnd _ _ _ _ _ _ _ _ hm hst')
     | envStep => exact .inl (hs.envStep _ _ _ _ _ _ _ _ _ _ _ _ hm hst')

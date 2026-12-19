@@ -599,7 +599,7 @@ end
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
-theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {V : C.SharedView} {stk stk'}
+theorem StkRAt.contractOK {E : C.EnvSpec} {log : List C.Event} {V : C.Mem} {stk stk'}
     (h : StkRAt EM ps us fl stk stk') (ev : C.Event) :
     C.ContractOK (srcL ps) E log V stk ev → Lc.ContractOK E log V stk' ev := by
   cases h with
