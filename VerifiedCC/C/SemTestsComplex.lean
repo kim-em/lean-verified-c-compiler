@@ -1098,10 +1098,20 @@ of either sign, and no number. -/
 theorem results_nan :
     (FComp.op .f64 .mul inf64 z64).Results qnan64 ∧ (FComp.op .f64 .mul inf64 z64).Results negQnan64 ∧
       ¬ (FComp.op .f64 .mul inf64 z64).Results z64 := by
-  refine ⟨⟨_, show X86Float.C.Double.BinPermitted .mul inf64 z64 qnan64 by decide +kernel, rfl⟩,
-    ⟨_, show X86Float.C.Double.BinPermitted .mul inf64 z64 negQnan64 by decide +kernel, rfl⟩, ?_⟩
+  refine ⟨⟨_, show X86Float.C.Double.BinPermitted .mul (.ofBits inf64) (.ofBits z64) (.ofBits qnan64) by decide +kernel, rfl⟩,
+    ⟨_, show X86Float.C.Double.BinPermitted .mul (.ofBits inf64) (.ofBits z64) (.ofBits negQnan64) by decide +kernel, rfl⟩, ?_⟩
   rintro ⟨x, hx, rfl⟩
-  exact absurd (show X86Float.C.Double.BinPermitted .mul inf64 z64 z64 from hx) (by decide +kernel)
+  exact absurd (show X86Float.C.Double.BinPermitted .mul (.ofBits inf64) (.ofBits z64) (.ofBits z64) from hx) (by decide +kernel)
+
+/-- The conversions' permitted results are decidable on register bit patterns
+(the library's instances are stated on `Bits f`, which a `BitVec` literal
+does not unify with at instance transparency). -/
+private instance decConvert32to64 (a : BitVec 32) (r : BitVec 64) :
+    Decidable (IEEEFloat.C.ConvertPermitted .binary32 .binary64 a r) :=
+  IEEEFloat.C.decConvertPermitted _ _ _ _
+private instance decConvert64to32 (a : BitVec 64) (r : BitVec 32) :
+    Decidable (IEEEFloat.C.ConvertPermitted .binary64 .binary32 a r) :=
+  IEEEFloat.C.decConvertPermitted _ _ _ _
 
 /-- A widening of a quiet NaN may give a quiet NaN of either sign. -/
 theorem results_widen :

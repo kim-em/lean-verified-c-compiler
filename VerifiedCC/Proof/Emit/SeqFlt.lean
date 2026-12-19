@@ -132,13 +132,13 @@ theorem fnegCore_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int64)
 
 /-- The 64-bit integer to format `f` (`cvtsi2ss`/`cvtsi2sd` from 64 bits). -/
 def cvtsiK : C.FFmt → BitVec 64 → BitVec 64
-  | .f32, x => Mx.fput (f := .f32) (X86Float.F32.ofInt64 x)
-  | .f64, x => Mx.fput (f := .f64) (X86Float.F64.ofInt64 x)
+  | .f32, x => Mx.fput (f := .f32) (X86Float.F32.ofInt64 (.ofBitVec x)).toBits
+  | .f64, x => Mx.fput (f := .f64) (X86Float.F64.ofInt64 (.ofBitVec x)).toBits
 
 /-- Format `f` truncated to a 64-bit integer (`cvttss2si`/`cvttsd2si`). -/
 def cvttK : (f : C.FFmt) → BitVec f.bits → BitVec 64
-  | .f32, x => X86Float.F32.cvtt64 x
-  | .f64, x => X86Float.F64.cvtt64 x
+  | .f32, x => (X86Float.F32.cvtt64 (.ofBits x)).toBitVec
+  | .f64, x => (X86Float.F64.cvtt64 (.ofBits x)).toBitVec
 
 /-- The conversion and the move back. -/
 theorem cvtsiTail_ok (f : C.FFmt) (x : BitVec 64) (s : MachineData) (pc : Int64)
@@ -162,15 +162,15 @@ def cmpPredOf : IR.Cmp → IEEEFloat.CmpPred
 /-- The comparison `x op y` in format `f` (one `ucomis*`, then the
 predicate's truth table). -/
 def fcmpK : (f : C.FFmt) → IR.Cmp → BitVec f.bits → BitVec f.bits → Bool
-  | .f32, op, x, y => X86Float.F32.cmpPred (cmpPredOf op) x y
-  | .f64, op, x, y => X86Float.F64.cmpPred (cmpPredOf op) x y
+  | .f32, op, x, y => X86Float.F32.cmpPred (cmpPredOf op) (.ofBits x) (.ofBits y)
+  | .f64, op, x, y => X86Float.F64.cmpPred (cmpPredOf op) (.ofBits x) (.ofBits y)
 
 /-- The flag tests after `ucomis*`, for each outcome of the comparison. -/
 macro "fcmp_fin" : tactic => `(tactic|
   (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
    · generalize X86Float.F64.cmp _ _ = c
      cases c <;> simp [get64_set64, setWidth_replaceLow, CondCode.interp, StatusFlags.ofRflags,
-       X86Float.Spec.Cmp.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
+       X86Float.SSE.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
        IEEEFloat.CmpPred.onGt, IEEEFloat.CmpPred.onUnordered]
    · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]))
 
@@ -178,7 +178,7 @@ macro "fcmp_fin32" : tactic => `(tactic|
   (refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
    · generalize X86Float.F32.cmp _ _ = c
      cases c <;> simp [get64_set64, setWidth_replaceLow, CondCode.interp, StatusFlags.ofRflags,
-       X86Float.Spec.Cmp.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
+       X86Float.SSE.rflags, IEEEFloat.CmpPred.holds, IEEEFloat.CmpPred.onLt, IEEEFloat.CmpPred.onEq,
        IEEEFloat.CmpPred.onGt, IEEEFloat.CmpPred.onUnordered]
    · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]))
 
@@ -205,8 +205,8 @@ theorem fsetccCore_ok (f : C.FFmt) (op : IR.Cmp) (a b : BitVec 64) (s : MachineD
 
 /-- The unsigned 64-bit integer to format `f`. -/
 def cvtuK : C.FFmt → BitVec 64 → BitVec 64
-  | .f32, x => Mx.fput (f := .f32) (X86Float.F32.ofUInt64 x)
-  | .f64, x => Mx.fput (f := .f64) (X86Float.F64.ofUInt64 x)
+  | .f32, x => Mx.fput (f := .f32) (X86Float.F32.ofUInt64 (.ofBitVec x)).toBits
+  | .f64, x => Mx.fput (f := .f64) (X86Float.F64.ofUInt64 (.ofBitVec x)).toBits
 
 theorem add_self_shl (x : BitVec 64) : x + x = x <<< 1 := by
   apply BitVec.eq_of_toNat_eq
@@ -232,6 +232,14 @@ theorem halve_eq (a : BitVec 64) :
     · simp [h0, h1, show ¬ (1 + i < 1) by omega, h63, show 1 + i - 1 ≠ 0 by omega]
     · simp [h1, h63, show 1 + i ≥ 64 by omega]
 
+/-- The sign test of the library's `uint64` sequences (`0x8000000000000000 ≤ n`) is the
+most significant bit of the register. -/
+theorem u64_le_iff_msb (a : BitVec 64) : ((0x8000000000000000 : UInt64) ≤ ⟨a⟩) ↔ a.msb = true := by
+  rw [BitVec.msb_eq_decide]
+  simp only [UInt64.le_iff_toNat_le, decide_eq_true_eq]
+  show 2 ^ 63 ≤ a.toNat ↔ _
+  simp
+
 /-- The unsigned 64-bit integer to format `f` (`u64ToFltCore`). -/
 theorem u64ToFltCore_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int64)
     (ha : s.regs.get64 .rax = a) (hp : Spans I pc (sized (u64ToFltCore f))) :
@@ -245,21 +253,32 @@ theorem u64ToFltCore_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int
   simp only [ha, StatusFlags.from_result, CondCode.interp, Int64.toBitVec_one, BitVec.and_self, halve_eq] at * <;>
   refine ⟨?_, ⟨fun r hr => ?_, rfl, rfl⟩⟩
   · rw [cvtuK, ← X86Float.Consumer.u64ToF32_eq]
-    cases hm : a.msb <;> simp [X86Float.Consumer.u64ToF32With, hm, Width.cvtsi2ss, Mx.fput] <;> rfl
+    cases hm : a.msb <;> simp [X86Float.Consumer.u64ToF32With, hm, u64_le_iff_msb, Width.cvtsi2ss, Mx.fput] <;> rfl
   · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]
   · rw [cvtuK, ← X86Float.Consumer.u64ToF64_eq]
-    cases hm : a.msb <;> simp [X86Float.Consumer.u64ToF64With, hm, Width.cvtsi2sd, Mx.fput] <;> rfl
+    cases hm : a.msb <;> simp [X86Float.Consumer.u64ToF64With, hm, u64_le_iff_msb, Width.cvtsi2sd, Mx.fput] <;> rfl
   · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]
 
 theorem nc_ofRflags (c : IEEEFloat.Spec.Cmp) :
-    CondCode.nc.interp (StatusFlags.ofRflags (BitVec.ofNat 64 (X86Float.Spec.Cmp.rflags c))) =
+    CondCode.nc.interp (StatusFlags.ofRflags (UInt64.ofNat (X86Float.SSE.rflags c)).toBitVec) =
       !(c == .lt || c == .unordered) := by
-  cases c <;> simp [CondCode.interp, StatusFlags.ofRflags, X86Float.Spec.Cmp.rflags]
+  cases c <;> simp [CondCode.interp, StatusFlags.ofRflags, X86Float.SSE.rflags]
+
+/-- The library's comparisons on the values of register lanes, as the
+specification's on the lanes. -/
+theorem cmp_ofBits32 (x y : BitVec 32) :
+    X86Float.F32.cmp (.ofBits x) (.ofBits y) = IEEEFloat.Spec.cmp X86Float.F32.fmt x y := rfl
+theorem cmp_ofBits64 (x y : BitVec 64) :
+    X86Float.F64.cmp (.ofBits x) (.ofBits y) = IEEEFloat.Spec.cmp X86Float.F64.fmt x y := rfl
+theorem comi_ofBits32 (x y : BitVec 32) :
+    (X86Float.F32.comi (.ofBits x) (.ofBits y)).1 = IEEEFloat.Spec.cmp X86Float.F32.fmt x y := rfl
+theorem comi_ofBits64 (x y : BitVec 64) :
+    (X86Float.F64.comi (.ofBits x) (.ofBits y)).1 = IEEEFloat.Spec.cmp X86Float.F64.fmt x y := rfl
 
 /-- Format `f` truncated to an unsigned 64-bit integer (`fltToU64Core`). -/
 def toU64K : (f : C.FFmt) → BitVec f.bits → BitVec 64
-  | .f32, x => (X86Float.Consumer.f32ToU64With .nearestEven x).1
-  | .f64, x => (X86Float.Consumer.f64ToU64With .nearestEven x).1
+  | .f32, x => (X86Float.Consumer.f32ToU64With .nearestEven (.ofBits x)).1.toBitVec
+  | .f64, x => (X86Float.Consumer.f64ToU64With .nearestEven (.ofBits x)).1.toBitVec
 
 theorem fltToU64Core_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int64)
     (ha : s.regs.get64 .rax = a) (hp : Spans I pc (sized (fltToU64Core f))) :
@@ -275,8 +294,8 @@ theorem fltToU64Core_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int
   · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr; simp [get64_set64, hr]
   · have h2 : BitVec.setWidth 32 (Int64.ofBitVec 1593835520).toBitVec = X86Float.Consumer.F32two63 := by decide
     have h3 : ~~~(Int64.ofBitVec (~~~BitVec.ofNat 64 (2 ^ 63))).toBitVec = X86Float.Consumer.signBit64 := by decide
-    simp only [ha, h2, h3, toU64K, Mx.fget, C.FFmt.bits, X86Float.Consumer.f32ToU64With, X86Float.F32.comi,
-      X86Float.Spec.comi, X86Float.F32.cmpRflags, X86Float.F32.cmp]
+    simp only [ha, h2, h3, toU64K, Mx.fget, C.FFmt.bits, X86Float.Consumer.f32ToU64With, comi_ofBits32,
+      X86Float.F32.cmpRflags, cmp_ofBits32]
     simp only [nc_ofRflags]
     by_cases hP : (IEEEFloat.Spec.cmp X86Float.F32.fmt (BitVec.setWidth 32 a) X86Float.Consumer.F32two63 == .lt ||
       IEEEFloat.Spec.cmp X86Float.F32.fmt (BitVec.setWidth 32 a) X86Float.Consumer.F32two63 == .unordered) = true <;>
@@ -284,7 +303,8 @@ theorem fltToU64Core_ok (f : C.FFmt) (a : BitVec 64) (s : MachineData) (pc : Int
   · have h2 : (Int64.ofBitVec 4890909195324358656).toBitVec = X86Float.Consumer.F64two63 := by decide
     have h3 : ~~~(Int64.ofBitVec (~~~BitVec.ofNat 64 (2 ^ 63))).toBitVec = X86Float.Consumer.signBit64 := by decide
     simp only [ha, h2, h3, toU64K, Mx.fget, C.FFmt.bits, BitVec.setWidth_eq, X86Float.Consumer.f64ToU64With,
-      X86Float.F64.comi, X86Float.Spec.comi, X86Float.F64.cmpRflags, X86Float.F64.cmp]
+      comi_ofBits64,
+      X86Float.F64.cmpRflags, cmp_ofBits64]
     simp only [nc_ofRflags]
     by_cases hP : (IEEEFloat.Spec.cmp X86Float.F64.fmt a X86Float.Consumer.F64two63 == .lt ||
       IEEEFloat.Spec.cmp X86Float.F64.fmt a X86Float.Consumer.F64two63 == .unordered) = true <;>
@@ -321,13 +341,17 @@ theorem ofInt_setWidth (w : IR.Bits) (t : Int) :
   apply BitVec.eq_of_toNat_eq
   cases w <;> simp only [BitVec.toNat_setWidth, BitVec.toNat_ofInt, IR.Bits.n] <;> omega
 
-theorem f32_ofUInt64_lt (n : BitVec 64) (h : n.toNat < 2 ^ 63) : X86Float.F32.ofUInt64 n = X86Float.F32.ofInt64 n := by
-  have hm : n.msb = false := by simp [BitVec.msb_eq_decide]; omega
-  rw [← X86Float.Consumer.u64ToF32_eq]; simp [X86Float.Consumer.u64ToF32With, hm]; rfl
+theorem f32_ofUInt64_lt (n : BitVec 64) (h : n.toNat < 2 ^ 63) :
+    X86Float.F32.ofUInt64 (.ofBitVec n) = X86Float.F32.ofInt64 (.ofBitVec n) := by
+  have hm : ¬ ((0x8000000000000000 : UInt64) ≤ ⟨n⟩) := by
+    rw [u64_le_iff_msb, BitVec.msb_eq_decide]; simp; lia
+  rw [← X86Float.Consumer.u64ToF32_eq]; simp only [X86Float.Consumer.u64ToF32With, hm, ite_false]; rfl
 
-theorem f64_ofUInt64_lt (n : BitVec 64) (h : n.toNat < 2 ^ 63) : X86Float.F64.ofUInt64 n = X86Float.F64.ofInt64 n := by
-  have hm : n.msb = false := by simp [BitVec.msb_eq_decide]; omega
-  rw [← X86Float.Consumer.u64ToF64_eq]; simp [X86Float.Consumer.u64ToF64With, hm]; rfl
+theorem f64_ofUInt64_lt (n : BitVec 64) (h : n.toNat < 2 ^ 63) :
+    X86Float.F64.ofUInt64 (.ofBitVec n) = X86Float.F64.ofInt64 (.ofBitVec n) := by
+  have hm : ¬ ((0x8000000000000000 : UInt64) ≤ ⟨n⟩) := by
+    rw [u64_le_iff_msb, BitVec.msb_eq_decide]; simp; lia
+  rw [← X86Float.Consumer.u64ToF64_eq]; simp only [X86Float.Consumer.u64ToF64With, hm, ite_false]; rfl
 
 theorem itof_s_val (w : IR.Bits) (f : C.FFmt) (x : BitVec 64) {v : BitVec f.bits}
     (hv : IR.fltBits f (IR.intToFltS true f (IR.ival true (Mx.low w x))) = some v) :
@@ -348,9 +372,11 @@ theorem itof_u_val (w : IR.Bits) (hw : w ≠ .b64) (f : C.FFmt) (x : BitVec 64) 
   rw [zext_ofNat] at hlt ⊢
   cases f <;> simp only [IR.intToFltS, IR.fltBits, IR.ival, Bool.false_eq_true, ite_false, Option.some.injEq] at hv <;>
     subst hv
-  · show Mx.fput (f := .f32) (X86Float.F32.ofInt64 _) = Mx.fput (f := .f32) (X86Float.F32.ofUInt64 _)
+  · show Mx.fput (f := .f32) (X86Float.F32.ofInt64 _).toBits =
+      Mx.fput (f := .f32) (X86Float.F32.ofUInt64 _).toBits
     rw [f32_ofUInt64_lt _ hlt]
-  · show Mx.fput (f := .f64) (X86Float.F64.ofInt64 _) = Mx.fput (f := .f64) (X86Float.F64.ofUInt64 _)
+  · show Mx.fput (f := .f64) (X86Float.F64.ofInt64 _).toBits =
+      Mx.fput (f := .f64) (X86Float.F64.ofUInt64 _).toBits
     rw [f64_ofUInt64_lt _ hlt]
 
 theorem itof_u64_val (f : C.FFmt) (x : BitVec 64) {v : BitVec f.bits}
@@ -365,31 +391,33 @@ theorem cvtt_val (f : C.FFmt) (w : IR.Bits) (s : Bool) (hu : ¬(s = false ∧ w 
     (ht : IR.fltToIntS w s f (IR.fltVal f x) = some t) : cvttK f x = BitVec.ofInt 64 t := by
   have hb : ∀ lo hi : Int, -(2 ^ 63 : Int) ≤ lo → hi ≤ 2 ^ 63 - 1 → ∀ (F : IEEEFloat.Format) (y : IEEEFloat.Bits F),
       IEEEFloat.Spec.toInt? F lo hi y = some t →
-      IEEEFloat.Spec.toInt? F (X86Float.Spec.cvttLo 64) (X86Float.Spec.cvttHi 64) y = some t := by
+      IEEEFloat.Spec.toInt? F (X86Float.SSE.cvttLo 64) (X86Float.SSE.cvttHi 64) y = some t := by
     intro lo hi hlo hhi F y h
-    obtain ⟨h1, h2, h3, h4⟩ := (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).mp h
-    exact (X86Float.Spec.toInt?_eq_some_iff _ _ _ _).mpr ⟨h1, h2, by unfold X86Float.Spec.cvttLo; omega,
-      by unfold X86Float.Spec.cvttHi; omega⟩
+    obtain ⟨h1, h2, h3, h4⟩ := (X86Float.SSE.toInt?_eq_some_iff _ _ _ _).mp h
+    exact (X86Float.SSE.toInt?_eq_some_iff _ _ _ _).mpr ⟨h1, h2, by unfold X86Float.SSE.cvttLo; lia,
+      by unfold X86Float.SSE.cvttHi; lia⟩
   have hr : -(2 ^ 63 : Int) ≤ w.min s ∧ ((w.max s : Nat) : Int) ≤ 2 ^ 63 - 1 := by
     cases w <;> cases s <;> simp_all [IR.Bits.min, IR.Bits.max, IR.Bits.n]
   cases f <;> simp only [IR.fltToIntS, IR.fltVal] at ht
-  · show (X86Float.Spec.cvtt IEEEFloat.Format.binary32 64 x).1 = _
-    rw [X86Float.Spec.cvtt_of_toInt?_some 64 (hb _ _ hr.1 hr.2 _ _ ht)]
-  · show (X86Float.Spec.cvtt IEEEFloat.Format.binary64 64 x).1 = _
-    rw [X86Float.Spec.cvtt_of_toInt?_some 64 (hb _ _ hr.1 hr.2 _ _ ht)]
+  · show (IEEEFloat.Spec.toInt X86Float.x86Policy IEEEFloat.Format.binary32 .towardZero true 64 x).1 = _
+    rw [X86Float.SSE.cvtt_of_toInt?_some 64 (hb _ _ hr.1 hr.2 _ _ ht)]
+  · show (IEEEFloat.Spec.toInt X86Float.x86Policy IEEEFloat.Format.binary64 .towardZero true 64 x).1 = _
+    rw [X86Float.SSE.cvtt_of_toInt?_some 64 (hb _ _ hr.1 hr.2 _ _ ht)]
 
 theorem toU64_val (f : C.FFmt) (x : BitVec f.bits) {t : Int}
     (ht : IR.fltToIntS .b64 false f (IR.fltVal f x) = some t) : toU64K f x = BitVec.ofInt 64 t := by
   have hr : IR.Bits.min .b64 false = 0 ∧ ((IR.Bits.max .b64 false : Nat) : Int) = 2 ^ 64 - 1 := by
     simp [IR.Bits.min, IR.Bits.max, IR.Bits.n]
   cases f <;> simp only [IR.fltToIntS, IR.fltVal, hr.1, hr.2] at ht <;>
-    have h0 := ((X86Float.Spec.toInt?_eq_some_iff _ _ _ _).mp ht).2.2.1
-  · show (X86Float.Consumer.f32ToU64With .nearestEven x).1 = _
-    rw [X86Float.Consumer.f32ToU64With_eq, (X86Float.Consumer.toU64Seq_of_toInt? IEEEFloat.Format.binary32_wf
+    have h0 := ((X86Float.SSE.toInt?_eq_some_iff _ _ _ _).mp ht).2.2.1
+  · rw [toU64K, X86Float.Consumer.f32ToU64With_eq]
+    show (X86Float.Consumer.toU64Seq IEEEFloat.Format.binary32 .nearestEven X86Float.Consumer.F32two63 x).1 = _
+    rw [(X86Float.Consumer.toU64Seq_of_toInt? IEEEFloat.Format.binary32_wf
       (by decide) X86Float.Consumer.F32two63_toRat _ ht).1, ← Int.toNat_of_nonneg h0, BitVec.ofInt_natCast,
       Int.toNat_natCast]
-  · show (X86Float.Consumer.f64ToU64With .nearestEven x).1 = _
-    rw [X86Float.Consumer.f64ToU64With_eq, (X86Float.Consumer.toU64Seq_of_toInt? IEEEFloat.Format.binary64_wf
+  · rw [toU64K, X86Float.Consumer.f64ToU64With_eq]
+    show (X86Float.Consumer.toU64Seq IEEEFloat.Format.binary64 .nearestEven X86Float.Consumer.F64two63 x).1 = _
+    rw [(X86Float.Consumer.toU64Seq_of_toInt? IEEEFloat.Format.binary64_wf
       (by decide) X86Float.Consumer.F64two63_toRat _ ht).1, ← Int.toNat_of_nonneg h0, BitVec.ofInt_natCast,
       Int.toNat_natCast]
 

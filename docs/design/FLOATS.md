@@ -1683,7 +1683,7 @@ steps one `AvxOperation.interp`; `instr_fbin` … `instr_ftest`), against
 the C view: `F32`/`F64`'s operations, `cmpPred`, and the facts
 `X86Float.Consumer.u64ToF32_eq`, `X86Float.Consumer.u64ToF64_eq`,
 `X86Float.Consumer.toU64Seq_of_toInt?` and
-`X86Float.Spec.cvtt_of_toInt?_some`. `simAt_flt`
+`X86Float.SSE.cvtt_of_toInt?_some`. `simAt_flt`
 (`Proof/Emit/SimFlt.lean`) puts them in the instruction simulation, so
 `unitChecks` no longer refuses a floating instruction. Floating
 parameters, arguments and results (the ABI) are S2b's.
@@ -2120,7 +2120,7 @@ gets stuck on finite rational arithmetic).
    agrees with it.
 9. **`lean-hardware-float` provides everything for `float` and
    `double`** except 128-bit integer conversions (R4; the C semantics
-   now has them: to a floating type through `X86Float.Spec.ofInt`). The C view,
+   now has them: to a floating type through `IEEEFloat.Spec.ofInt X86Float.x86Policy`). The C view,
    `Permitted` with its evaluation and congruence theorems, the
    comparison-flag theory, the truncation theorems and the consumer
    sequences are all at `6e4f0bc5`, the commit Kraken pins.

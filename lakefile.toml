@@ -5,12 +5,12 @@ defaultTargets = ["VerifiedCCSpec", "VerifiedCCLogic", "VerifiedCC", "Main", "Dr
 [[require]]
 name = "Kraken"
 git = "https://github.com/kim-em/kraken"
-rev = "35c1bf141c01885dcd01135abf90a5be1a7cf003"
+rev = "ced3a53db983040c1c1d5966c343cbd983cd133a"
 
 [[require]]
 name = "LeanCFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "92db491270f571a8bc5233977e9f75b820f65cca"
+rev = "14f507a321c5b77718490b21f949d89c6c419f59"
 
 # The floating-point model: the C view (C11 Annex F) of binary32 and
 # binary64 that the C semantics uses (docs/C-SEMANTICS.md, *Floating
@@ -18,12 +18,12 @@ rev = "92db491270f571a8bc5233977e9f75b820f65cca"
 [[require]]
 name = "hardwarefloat"
 git = "https://github.com/kim-em/lean-hardware-float"
-rev = "030807f8bd929ce34eda7fadeb0fca2bf5cbc990"
+rev = "cc7213acfc97b9856cadf2565183914a0026baf9"
 
 [[require]]
 name = "lean-verified-asm"
 git = "https://github.com/kim-em/lean-verified-asm"
-rev = "d905d0e3c61994d2a693204e69b1d17f2bb3a4be"
+rev = "4bd7a3c3a465d01d36b28b89a52d3391216a5658"
 
 [leanOptions]
 autoImplicit = false

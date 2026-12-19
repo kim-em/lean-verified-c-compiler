@@ -1278,8 +1278,8 @@ theorem rmw_one_no_ubsome :
           BitVec.eq_of_toNat_eq (by decide +kernel)
         revert hp
         generalize hz : (if ctxA.L.target.isSigned IntKind.int = true then
-          X86Float.C.Double.ofInt64 (BitVec.ofInt 64 (intOfBytes true (bytesOfInt 4 0)))
-          else X86Float.C.Double.ofUInt64 (BitVec.ofInt 64 (intOfBytes true (bytesOfInt 4 0)))) = a0
+          (X86Float.C.Double.ofInt64 (.ofBitVec (BitVec.ofInt 64 (intOfBytes true (bytesOfInt 4 0))))).toBits
+          else (X86Float.C.Double.ofUInt64 (.ofBitVec (BitVec.ofInt 64 (intOfBytes true (bytesOfInt 4 0))))).toBits) = a0
         obtain rfl : a0 = (0 : BitVec 64) := hz ▸ by decide +kernel
         intro hp
         rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
@@ -2571,7 +2571,7 @@ def pKnrAFlt : Param :=
 (`BindParams.consFlt`, 6.5.16.1p2: the conversion is to the non-atomic
 type), as a `float` one is (`SemTestsVolatile.knr_float_bind_of`). -/
 theorem knr_atomic_float_bind (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a : BitVec 64) (r : BitVec 32)
-    (hr : X86Float.C.Double.ToFloatPermitted a r) :
+    (hr : X86Float.C.Double.ToFloatPermitted (.ofBits a) (.ofBits r)) :
     ∃ a₁ m₁, BindParams SemTestsVolatile.L (Act.start u d body) Mem.empty [pKnrAFlt] [.f64 a] a₁ m₁ [0] ∧
       ∀ bk, m₁.blocks 0 = some bk → Mem.getBytes bk 0 4 = (bytesOfInt 4 r.toNat).map .int := by
   refine ⟨_, _, .consFlt (fk₁ := .double) (fk₂ := .float) (v' := .f32 r) rfl rfl ⟨SemTestsVolatile.pl2, ?c1⟩ rfl rfl
