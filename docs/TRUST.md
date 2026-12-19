@@ -1444,8 +1444,10 @@ assumes of the other code in the process:
     with the event, so the closed trace keeps one mask per `retOut`.
   - **One mask per `retOut`** (`RetAligned`,
     `VerifiedCC/Proof/CStep/RetAligned.lean`): in every state reachable
-    from startup, a state's `retMasks` has one entry per `retOut` of the
-    trace, in order. `C.CallInTotal` and `C.CImplementsFrom` quantify
+    from startup, a state's `retMasks` has as many entries as the trace
+    has `retOut`s (`retAligned_reachable` for the open semantics,
+    `cRetAligned_reachable` for the closed one; every rule but
+    `Step.retOut` keeps the masks, `retAligned_step`). `C.CallInTotal` and `C.CImplementsFrom` quantify
     over arbitrary waiting configurations, so they include ones whose
     masks and log disagree (a log with a `retOut` and no mask, where
     that snapshot is seen as `none` everywhere, or a spare mask). Those
