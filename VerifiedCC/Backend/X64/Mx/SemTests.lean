@@ -571,10 +571,12 @@ against `int h(int)` a 32-bit SSE argument or result does not. -/
 theorem declFits_classes :
     declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
     declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, true, none)) = true ∧
+    declFits [UHD] "hd" [⟨.b64, false, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
     declFits [UHD] "hd" [⟨.b64, true, r 0, false⟩] (some (.b64, true, r 1)) = false ∧
+    declFits [UHD] "hd" [⟨.b64, true, r 0, true⟩] (some (.b64, true, r 1)) = true ∧
     declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, r 1)) = false ∧
     declFits [UHD] "hd" [⟨.b64, false, r 0, true⟩] (some (.b64, false, none)) = false ∧
-    declFits [UH] "h" [⟨.b32, false, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UH] "h" [⟨.b32, true, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
     declFits [UH] "h" [⟨.b32, true, r 0, false⟩] (some (.b32, true, none)) = false := by
   decide
 
@@ -595,6 +597,21 @@ theorem declFits_variadic :
     declFits [UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b64, false, r 1)) = false ∧
     declFits [UHV, UHV] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = true ∧
     declFits [UHV, UH] "h" [⟨.b32, true, r 0, false⟩, ⟨.b64, true, r 0, false⟩] (some (.b32, false, r 1)) = false := by
+  decide
+
+/-- A unit declaring `int hf(float, ...)`. -/
+def UHF : Unit :=
+  { target := "x86_64-linux", globals := [], decls := [⟨{ name := "hf" }, ⟨[.flt .f32], some .cint⟩, true⟩],
+    funcs := [] }
+
+/-- Against a variadic declaration the fixed arguments' classes are
+compared too: `hf(x, d)` with a `float` `x` and a trailing `double` fits;
+the same call with `x` an INTEGER of its width does not; the trailing
+argument's class is not constrained. -/
+theorem declFits_variadic_classes :
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = true ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, false⟩, ⟨.b64, false, r 0, true⟩] (some (.b32, false, r 1)) = false ∧
+    declFits [UHF] "hf" [⟨.b32, false, r 0, true⟩, ⟨.b64, false, r 0, false⟩] (some (.b32, false, r 1)) = true := by
   decide
 
 /-- A unit declaring `int h2(int, long, ...)`: both fixed widths are

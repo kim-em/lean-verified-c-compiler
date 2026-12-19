@@ -21,10 +21,11 @@ selector.
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `fltFree_expr`, `fltFree_instr`, `fltFree_term`: the floating
-  operations' table signatures, and the floating types a node records,
-  are exactly what the pipeline's floating-point check (`funcFltFree`)
-  refuses;
+* `fltFree_expr`, `fltFree_instr`, `fltFree_term`: the pipeline's
+  floating-point check refuses exactly the floating operations' table
+  signatures and a floating type in a call's signature, an edge's
+  argument types or a returned value (a floating `load`, `store` or
+  `set` passes);
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -35,10 +36,10 @@ selector.
   leaves the memory the flat semantics' `Cfg.copyBytes` does;
 * `aliased_inc`: `i := i + 1` twice, in a hand-built `Cfg` function,
   selected and run, adds 2 (the destination is also an operand);
-* `call_flt_selected`, `call_flt_discarded`: a call with floating
-  arguments and result, direct or indirect, with its result taken or
-  discarded, is selected with the SSE class (`Mx.Arg.flt`, the call's
-  result class); `ret_flt_selected`: the return of a floating value is
+* `call_flt_selected` (direct and indirect, result taken, `double` and
+  `float`), `call_flt_discarded` (direct and indirect, result
+  discarded): a call with floating arguments and result is selected
+  with the SSE class (`Mx.Arg.flt`, the call's result class); `ret_flt_selected`: the return of a floating value is
   selected to its register and width (the return carries no class);
   `flt_func_selected`: a selected function keeps its floating signature,
   so its classes (`Mx.Func.pflt`, `Mx.Func.rflt`) are SSE where the
@@ -603,7 +604,11 @@ theorem call_flt_selected :
     selInstr [] (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) ⟨[.flt .f32, .cint], some (.flt .f64)⟩
         [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
       ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
-        (some (.b64, true, some (tempReg (fd 1))))], 0) := by
+        (some (.b64, true, some (tempReg (fd 1))))], 0) ∧
+    selInstr [] (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) ⟨[.cint, .flt .f64], some (.flt .f32)⟩
+        [⟨.cint, .temp (ti 3)⟩, ⟨.flt .f64, .temp (fd 2)⟩]) 0 =
+      ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, true, tempReg (ti 3), false⟩, ⟨.b64, false, tempReg (fd 2), true⟩]
+        (some (.b32, true, some (tempReg (fs 1))))], 0) := by
   decide +kernel
 
 /-- `return d` with a `double` `d`: the value's register, at 64 bits (its
@@ -625,16 +630,27 @@ theorem call_flt_discarded :
         (some (.b64, true, none))], 0) := by
   decide +kernel
 
-/-- `double h(float x, int n) { return d; }`, selected whole. -/
-def fltB : Cfg.Block := { params := [], body := [], term := .ret (some ⟨.flt .f64, .temp (fd 1)⟩) }
+/-- `float h(float x, int n) { return x; }`, selected whole: the
+parameters in slots 0 and 1, `x` loaded into temporary 1. -/
+def fltB : Cfg.Block :=
+  { params := [], body := [.op (.load (fs 1) (.slot 0) 4 false)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
 
 def fltF : Cfg.Func :=
-  { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f64) }, slots := [],
+  { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }],
     params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
 
+-- The selected function passes `Mx.Func.check` (evaluated: its entry
+-- block's zeroing does not reduce in the kernel) ...
+#guard (selFunc [] fltF).check
+
+/-- ... keeps the signature, so its classes are `[true, false]` and an
+SSE result, has 32-bit parameters, and returns the loaded register at
+32 bits. -/
 theorem flt_func_selected :
-    (selFunc [] fltF).sig = fltF.sig ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
-      ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b64, tempReg (fd 1)))) := by
+      (selFunc [] fltF).sig = fltF.sig ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
+      (selFunc [] fltF).params.map (·.1) = [.b32, .b32] ∧
+      ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b32, tempReg (fs 1)))) := by
   decide +kernel
 
 /-! ### Optional rules: maximal munch

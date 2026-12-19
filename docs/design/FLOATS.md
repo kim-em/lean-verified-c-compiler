@@ -1622,9 +1622,11 @@ through `exprTile` and `selInstr_flat`); `Select.correct` still takes
 floating operation, and lifting it (S3) has to carry the rules through
 that simulation. Each floating operation's table signature has a baseline
 rule (`Rules/Baseline.lean`). Since S2b2a there are no refused
-signatures: a call's floating result and a floating return are fixed
-signatures, selected with their SSE class (`Mx.Arg.flt`, the call's
-result class, the function's `Mx.Func.rflt`). `Term.fbr` is a later optional rule: `Cfg` has no floating
+signatures: a call's floating arguments and result and a floating
+return are fixed signatures. A selected call records its arguments' and
+result's classes (`Mx.Arg.flt`, the call's result class); a selected
+return records a width and a register, and takes its class from the
+function's signature when it steps (`Mx.Func.rflt`). `Term.fbr` is a later optional rule: `Cfg` has no floating
 branch (a branch tests an integer value, which a floating comparison or
 truth test, possibly negated or otherwise combined, produces), so the
 baseline needs none.

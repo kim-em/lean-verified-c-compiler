@@ -1626,8 +1626,8 @@ sequence, for the table's operations or for the fixed ones. Selection's totality
 **As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
 `s : TSig` (expressions and straight-line instructions), `.fixed s`
 with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
-the terminators); `sigOf` is a class
-(`HasSig`) with an instance for each of `Expr t`, `IR.Instr`,
+the terminators); `sigOf` is the method of a class
+(`HasSig`), with an instance for each of `Expr t`, `IR.Instr`,
 `Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
 (`FixedRule s`, whose lowering takes the signature's node type
 `FSig.Node s`), and `Rules.fixed` lists them as `Σ s, FixedRule s`

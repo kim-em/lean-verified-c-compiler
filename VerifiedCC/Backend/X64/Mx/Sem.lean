@@ -502,10 +502,11 @@ def findDirect (u : Nat) (f : SymRef) : Option (Nat × Func) := findDef P (Cfg.s
 fits every declaration of `name` with external linkage in the units: the
 arguments have the widths and classes of its parameters (for a variadic
 declaration, they start with them: `Lc.DeclSigOK`), and the call's
-result, whether its destination is taken or discarded, has the width and
-class of its result (`Lc.ExtSigOK` of the call's signature, after
-selection; a call with no result, `ret = none`, may call a non-`void`
-function). -/
+result has the width and class of its result (`Lc.ExtSigOK` of the
+call's signature, after selection). A call's result records the
+signature's result type whether its value is taken or discarded: a
+discarded `double` result is `some (.b64, true, none)`, and `ret = none`
+is a `void` result, which fits only a `void` declaration. -/
 def declFits (name : String) (args : List Arg) (ret : Option (Bits × Bool × Option VReg)) : Bool :=
   P.all fun u => u.decls.all fun d => d.name != { name, internal := false } ||
     ((if d.variadic then (d.sig.params.map (fun t => ((width t).n, t.isFlt))).isPrefixOf (args.map fun a => (a.w.n, a.flt))

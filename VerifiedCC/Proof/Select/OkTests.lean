@@ -109,9 +109,10 @@ def callUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx.VR
 /-- A call passing an SSE argument, or with an SSE result, is refused;
 the same call of INTEGER class passes. -/
 theorem mx_flt_call_refused :
-    unitChecks (callUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
+    unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, some ⟨0⟩))) [] = true ∧
       unitChecks (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, some ⟨0⟩))) [] = false ∧
-      unitChecks (callUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false := by decide
+      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
 
 /-- `mxId L L` with an indirect call through register 0, in a second
 block reached from the entry block. -/
@@ -125,10 +126,25 @@ def callIndUnit (args : List Mx.Arg) (ret : Option (IR.Bits × Bool × Option Mx
 SSE result taken, or an SSE result discarded, each alone; the INTEGER
 call passes. -/
 theorem mx_flt_callInd_refused :
-    unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
+    unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) [] = true ∧
       unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) [] = false ∧
-      unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
-      unitChecks (callIndUnit [⟨.b64, true, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, some ⟨0⟩))) [] = false ∧
+      unitChecks (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) [] = false := by decide
+
+-- `emit` itself refuses them: an INTEGER-only unit whose call alone has an
+-- SSE argument or a discarded SSE result.
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isNone
+#guard (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  (callUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isNone
 
 /-- A function's classes are its signature's, in order (`double h(float,
 int)` gives `[true, false]` and an SSE result). -/
