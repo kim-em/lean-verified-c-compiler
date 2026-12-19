@@ -818,7 +818,9 @@ premises (`ForeignFor`: what each check of `Link.link` asks of foreign
 code; `Placed`: the layout).
 
 The artifact is `Obj`, which carries `obj.asm.check.isEmpty = true`: the
-asm library's checker accepts it, so the assembler does not reject it.
+asm library's checker accepts the in-memory program. That the printed
+text assembles, to that program, is trusted (the printer and the host
+assembler, docs/TRUST.md).
 The other toolchain failures are at their own boundaries (PLAN.md):
 driver I/O, unresolved foreign symbols (`Link.link`'s `undefinedRef`,
 which the second conjunct excludes under `ForeignFor.defines`),

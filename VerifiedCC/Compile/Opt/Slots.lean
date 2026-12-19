@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Check
 import VerifiedCC.IR.Cfg.Sem
+import VerifiedCC.IR.Live
 
 /-!
 # The slot discipline
@@ -118,43 +119,16 @@ theorem tailOk_anti {A : Label → List SlotId} {t : Term} :
 label; the empty set for a label with none). -/
 def annOf (ann : List (Label × List SlotId)) (l : Label) : List SlotId := (ann.lookup l).getD []
 
-theorem length_filter_le_of {α : Type} {p q : α → Bool} :
-    ∀ (xs : List α), (∀ x ∈ xs, q x = true → p x = true) → (xs.filter q).length ≤ (xs.filter p).length
-  | [], _ => by simp
-  | x :: xs, h => by
-    have ih := length_filter_le_of xs fun w hw => h w (List.mem_cons_of_mem _ hw)
-    have hx := h x (List.mem_cons_self ..)
-    rw [List.filter_cons, List.filter_cons]
-    cases hq : q x <;> cases hp : p x <;> simp_all <;> omega
-
-theorem length_filter_lt {α : Type} {p q : α → Bool} :
-    ∀ (xs : List α), (∀ x ∈ xs, q x = true → p x = true) → ∀ y ∈ xs, p y = true → q y = false →
-      (xs.filter q).length < (xs.filter p).length
-  | [], _, _, h, _, _ => by cases h
-  | x :: xs, hpq, y, hy, hp, hq => by
-    have hle := length_filter_le_of xs fun w hw => hpq w (List.mem_cons_of_mem _ hw)
-    have hx := hpq x (List.mem_cons_self ..)
-    rw [List.filter_cons, List.filter_cons]
-    rcases List.mem_cons.1 hy with rfl | hy
-    · simp [hp, hq]; omega
-    · have := length_filter_lt xs (fun w hw => hpq w (List.mem_cons_of_mem _ hw)) y hy hp hq
-      cases hq' : q x <;> cases hp' : p x <;> simp_all <;> omega
-
-/-- The blocks of `f` by label, built once per function (the first block
-of a label, as `Func.block`). -/
-def blockMap (f : Func) : Std.HashMap Label Block := f.blocks.foldr (fun lb m => m.insert lb.1 lb.2) {}
-
 /-- Annotating a label of the block map leaves fewer of its labels
 unannotated. -/
 theorem unannotated_lt {bm : Std.HashMap Label Block} {ann : Std.HashMap Label (List SlotId)} {l : Label}
     {D : List SlotId} {blk : Block} (hn : ¬ ann.contains l = true) (hb : bm[l]? = some blk) :
     (bm.keys.filter fun x => !(ann.insert l D).contains x).length < (bm.keys.filter fun x => !ann.contains x).length := by
-  apply length_filter_lt _ _ l (Std.HashMap.mem_keys.2 (Std.HashMap.mem_iff_isSome_getElem?.2 (by rw [hb]; rfl)))
-  · simpa using hn
-  · simp [Std.HashMap.contains_insert]
-  · intro x _ hx
-    simp only [Std.HashMap.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
-    exact hx.2
+  refine IR.Live.length_filter_lt_of (fun x _ hx => ?_)
+    (Std.HashMap.mem_keys.2 (Std.HashMap.mem_iff_isSome_getElem?.2 (by rw [hb]; rfl))) (by simpa using hn)
+    (by simp [Std.HashMap.contains_insert])
+  simp only [Std.HashMap.contains_insert, Bool.not_or, Bool.and_eq_true] at hx
+  exact hx.2
 
 /-- Propagate sets along the edges from the worklist `ws` (labels with
 the set reaching them): an unannotated label of the block map `bm`
@@ -192,7 +166,7 @@ unreachable predecessor is found before the block is seeded itself; then
 from every block still unannotated, in the order of the block list,
 seeded with the empty set. -/
 def inferAnn (f : Func) : Std.HashMap Label (List SlotId) :=
-  let bm := blockMap f
+  let bm := f.index
   let ts := targets f
   (f.blocks.filter (fun lb => !ts.contains lb.1) ++ f.blocks).foldl
     (fun ann lb => inferFrom bm ann [(lb.1, [])])

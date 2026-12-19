@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Proof.Emit.Correct
 
 /-!
 # The middle end's output after the passes, through its headers
@@ -152,9 +153,10 @@ theorem mem_middleAt_of {o : Opts} {lc : Lc.Unit} {fn : Lc.Func} (h : fn ∈ lc.
 @[simp] theorem middleAt_visAttrs (o : Opts) (lc : Lc.Unit) : (middleAt o lc).visAttrs = lc.visAttrs := by
   rw [middleAt_unit]
 
-/-- The options of unit `u` of a link with options `os` (the default past
-the end, as `Proof.Emit.optsOf`). -/
-def optsAt (os : List Opts) (u : Nat) : Opts := os[u]?.getD default
+/-- The options of unit `u` of a link with options `os`: emission's
+lookup, `Proof.Emit.optsOf` (the default past the end), so the two
+cannot disagree. -/
+abbrev optsAt (os : List Opts) (u : Nat) : Opts := Proof.Emit.optsOf os u
 
 /-- **The middle end's units of a link after the passes**: unit `u` at
 its own options. -/

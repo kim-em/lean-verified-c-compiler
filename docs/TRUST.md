@@ -483,7 +483,7 @@ the same semantics.
 `middleAt_eq` holds, today's empty one: docs/design/OPT.md, section
 2.4, issue #770.) `TotalStatement compile Accepted`
 (`VerifiedCCSpec/Correctness.lean`) says that `compile` succeeds on every
-unit satisfying `Accepted`, under a unit tag the asm library accepts, and
+unit satisfying `Accepted`, under options satisfying `Opts.TagOk`, and
 that the objects of linked such units link (*Totality's link conjunct*,
 below). The
 proved form is `TotalIntakeStatement compileObj`, with
@@ -514,8 +514,7 @@ calls too and which accepts exactly the units of
 `TotalIntakeStatement` (`Main.sourceCheck_ok_iff`).
 
 **Totality's link conjunct** (decision 53, item 2). `TotalStatement`'s
-second conjunct says that units each satisfying `Accepted`, with unit
-tags the asm library accepts (`Opts.TagOk`) and distinct from each
+second conjunct says that units each satisfying `Accepted`, with unit tags satisfying `Opts.TagOk` and distinct from each
 other, that link as C units (`C.Linked.WF`), compile together
 (`units.mapM compile = .ok objs`) to objects that the model's linker
 links, for either link profile `prof` (`Link.Profile`, an executable or

@@ -541,8 +541,9 @@ theorem iface_lower : ∀ (units : List (Opts × Ast.Program)) lcs objs, Pipelin
   exact h
 
 /-- **`Lower.correct`, proved** (lane A, `Proof.Lower.correct`, with no
-hypothesis): the `lower_correct` field of a chain whose `Lc` is `Lc.lts`
-started in `(.wait [] m₀, [])`. -/
+hypothesis), for `Lc.lts` started in `(.wait [] m₀, [])`: a theorem,
+not a `Chain` field (whose only field is `bridge_init`), which
+`Chain.refines'` uses. -/
 theorem lower_correct_proved : ∀ (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (E : C.EnvSpec)
     (m₀ : C.Mem), units.mapM (fun u => lower u.2) = .ok lcs →
     (∀ u ∈ units, Frontend.Typed u.2 ∧ Proof.Progress.Scoped u.2) →

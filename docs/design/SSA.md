@@ -1933,10 +1933,11 @@ same theorem.
 ## 8. How the existing proofs compose with the new passes
 
 This section describes the composition as milestone 7 built it. Since
-milestone 8's PR 1b-ii-a the passes of each unit's level run between SSA
-construction and selection: selection, the bridge and emission are stated
-over the units after the passes (`middles`), and `Opt.run_refines` links
-them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
+milestone 8's PR 1b-i the pipeline runs the passes of each unit's level
+between SSA construction and selection (`compileWith`). Since PR 1b-ii-a
+the proof composition follows it: selection, the bridge and emission are
+stated over the units after the passes (`middles`), and `Opt.run_refines`
+links them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
 `middle` and is proved only for a schedule where `middleAt_eq` holds
 (docs/design/OPT.md, section 2.4, issue #770).
 

@@ -767,8 +767,7 @@ stated in `VerifiedCCSpec/Correctness.lean`.
 All three hold for every environment `E : C.EnvSpec`.
 They are proved for any optimisation schedule whose passes meet the
 pass contract. Totality (Theorem 1; its single-unit conjunct: every
-accepted unit compiles under options whose unit tag is accepted,
-`Opts.TagOk`) is proved only for the schedule where `middleAt_eq` holds, today's empty
+accepted unit compiles under options satisfying `Opts.TagOk`) is proved only for the schedule where `middleAt_eq` holds, today's empty
 one (docs/design/OPT.md, section 2.4; issue #770).
 
 ### The assumptions a consumer must meet

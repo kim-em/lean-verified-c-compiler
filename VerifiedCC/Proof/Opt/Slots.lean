@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Slots
-import VerifiedCC.Proof.Linearise.SV
+import VerifiedCC.Proof.Linearise.Goto
 
 /-!
 # A slot discipline gives fresh allocations
@@ -46,23 +46,12 @@ open VerifiedCC.Bridge.LiveOwner (OwnK)
 
 /-! ## Facts about allocation -/
 
-theorem eraseEach_nodup' : ∀ {l : List BlockId} (r : List BlockId), l.Nodup → Cfg.eraseEach l r = l.filter (· ∉ r)
-  | l, [], _ => by simp only [Cfg.eraseEach]; exact (List.filter_eq_self.2 fun x _ => by simp).symm
-  | l, b :: bs, hn => by
-    simp only [Cfg.eraseEach]
-    rw [eraseEach_nodup' bs (hn.erase b), List.Nodup.erase_eq_filter hn, List.filter_filter]
-    apply List.filter_congr
-    intro x _
-    by_cases h1 : x = b <;> by_cases h2 : x ∈ bs <;> simp [h1, h2]
-
-theorem setSlot_ne {σ : SlotId → Option BlockId} {s x : SlotId} {b : BlockId} (h : x ≠ s) :
-    Cfg.setSlot σ s b x = σ x := by
-  simp [Cfg.setSlot, h]
-
 /-- `AllocSlots`: the blocks it takes are distinct and at or above the
-memory's `next` (not otherwise known to be absent from `m`: that is the
-activation invariant's job, from `next` bounding the live blocks); the
-other slots keep their instances. -/
+memory's `next`, so distinct from the identifiers the activation
+invariant tracks (the slots' current instances and the live list, which
+it bounds below `next`). Absence from the memory's block table is not
+claimed here, and the invariant does not give it; the other slots keep
+their instances. -/
 theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
     (∀ b ∈ bs, m.next ≤ b) ∧ bs.Nodup ∧ ∀ x, x ∉ ss → σ' x = σ x := by
@@ -76,7 +65,7 @@ theorem allocSlots_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
       · exact Nat.le_trans (Nat.le_succ _) (hge b hb)
     · exact List.nodup_cons.2 ⟨fun hm => Nat.not_succ_le_self _ (hge _ hm), hnd⟩
     · simp only [List.mem_cons, not_or] at hx
-      rw [hsl x hx.2, setSlot_ne hx.1]
+      rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
 /-- `BindParams`: as `allocSlots_fresh`, for the parameter slots. -/
 theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
@@ -94,7 +83,7 @@ theorem bindParams_fresh {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {
       · exact Nat.le_trans (Nat.le_succ _) (Nat.le_trans hn (hge b hb))
     · exact List.nodup_cons.2 ⟨fun hm => Nat.not_succ_le_self _ (Nat.le_trans hn (hge _ hm)), hnd⟩
     · simp only [List.map_cons, List.mem_cons, not_or] at hx
-      rw [hsl x hx.2, setSlot_ne hx.1]
+      rw [hsl x hx.2, Bridge.WaitStep.setSlot_ne hx.1]
 
 theorem allocSlots_bound {f : Func} {σ : SlotId → Option BlockId} {m : Mem} {ss : List SlotId}
     {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId} (h : Cfg.AllocSlots f σ m ss σ' m' bs) :
@@ -174,20 +163,10 @@ theorem ActDisc.op {n : Nat} {a : Act} {i : Instr} {body term} (h : ActDisc n a 
   obtain ⟨⟨A, hA, D, hD, hi⟩, h2⟩ := h
   exact ⟨⟨A, hA, D, by simpa [tailOk] using hD, hi⟩, h2⟩
 
-theorem mem_of_lookup' {β : Type} : ∀ {xs : List (Label × β)} {l : Label} {b : β},
-    xs.lookup l = some b → (l, b) ∈ xs
-  | [], _, _, h => by simp [List.lookup] at h
-  | (k, v) :: xs, l, b, h => by
-    by_cases hk : l = k
-    · subst hk; simp only [List.lookup, beq_self_eq_true, Option.some.injEq] at h; subst h; simp
-    · have : (l == k) = false := by simpa using hk
-      simp only [List.lookup, this] at h
-      exact List.mem_cons_of_mem _ (mem_of_lookup' h)
-
 theorem funcOk_block {f : Func} {A : Label → List SlotId} (h : funcOk f A = true) {l : Label} {blk : Block}
     (hb : f.block l = some blk) : tailOk A (A l) blk.body blk.term = true := by
   simp only [funcOk, Bool.and_eq_true, List.all_eq_true] at h
-  exact h.2 _ (mem_of_lookup' hb)
+  exact h.2 _ (Bridge.CallStep.lookup_mem' hb)
 
 theorem funcOk_params {f : Func} {A : Label → List SlotId} (h : funcOk f A = true) :
     ∀ x ∈ f.params.map (·.1), x ∈ A f.entry := by
@@ -307,7 +286,7 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
     have hn := (OwnK.freeAll m (a.instances ss)).next
     obtain ⟨⟨A, hA, D, hD, hi⟩, h2, h3, h4⟩ := h.1
     have hlive : Cfg.eraseEach a.live (a.instances ss) = a.live.filter (· ∉ a.instances ss) :=
-      eraseEach_nodup' _ h4
+      Compile.Linearise.eraseEach_nodup _ h4
     refine ⟨⟨⟨A, hA, D.filter (· ∉ ss), by simpa [tailOk] using hD, fun x hx => ?_⟩, ?_, ?_, ?_⟩, stk_mono h.2 hn⟩
     · cases hσ : a.slots x with
       | none => simp [Act.instances, hσ]

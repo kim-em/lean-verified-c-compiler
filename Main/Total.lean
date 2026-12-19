@@ -43,11 +43,11 @@ namespace VerifiedCC.Main
 open VerifiedCC.Compile VerifiedCC.Backend VerifiedCC.Proof.Emit
 
 /-- **Theorem 1 (totality) for the intake**: every unit of the intake
-within the first slice's bounds and names compiles, under options whose
-unit tag the asm library accepts (`Opts.TagOk`), and the objects of
+within the first slice's bounds and names compiles, under options satisfying `Opts.TagOk`, and the objects of
 such units, of distinct tags, that link as C units, link with any
 foreign components fit for them (`ForeignFor`) at any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart, ending at most at `2 ^ 47`). Proved only for a
+apart and in section order by address, `.text` and `.rodata`, then
+`.data`, then `.bss`, ending at most at `2 ^ 47`). Proved only for a
 schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem total_intake : TotalIntakeStatement compileObj :=
@@ -84,7 +84,8 @@ theorem sourceCheck_ok_iff (p : LeanCFrontend.Ast.Program) :
 
 /-- **A compiled unit passed the intake**: `compileObj` lowers first, and
 the lowering refuses a unit `sourceCheck` does not accept, so a unit
-that compiles satisfies the totality premise, among it `Intake`, the
+that compiles satisfies the totality premise's source predicates,
+`Intake ∧ Bounds ∧ Names` (not the tag premise), among them `Intake`, the
 premise of Theorem 2' (`NoStuckStatement`; Theorem 2' is proved for any
 schedule meeting the contract, unlike totality: issue #770,
 docs/design/OPT.md, section 2.4).

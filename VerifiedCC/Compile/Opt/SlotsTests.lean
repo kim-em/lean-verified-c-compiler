@@ -126,6 +126,15 @@ def allocCount (g : Cfg.Unit) : Nat :=
   g.funcs.foldl (fun n f => (reach f).foldl (fun n l =>
     n + ((f.blocks.lookup l).map fun b => allocsIn b.body).getD 0) n) 0
 
+/-- No label reachable from the entry of `g`'s functions is reachable
+from its own successors: the paths of `retPaths` are all the walks to a
+return. -/
+def acyclic (g : Cfg.Unit) : Bool :=
+  g.funcs.all fun f => (reach f).all fun l => !(reachN f f.blocks.length (succs f l)).contains l
+
+#guard !acyclic (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [], jmp 0⟩)]))
+#guard acyclic (unitOf (fn [] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [], .ret none⟩), (2, ⟨[], [], jmp 2⟩)]))
+
 /-- The paths from `l` to a return without repeating a label (at most
 `n` blocks), each as the list of its blocks. -/
 def retPathsN (f : Func) : Nat → List IR.Label → IR.Label → List (List Cfg.Block)
@@ -226,11 +235,12 @@ def stored (g : Cfg.Unit) (s : SlotId) (v : Nat) : Bool :=
     ((f.blocks.lookup l).map fun b => b.body.any fun
       | .op (.store (.slot s') e _) => s' == s && constVal e == some v | _ => false).getD false
 
-/-- For each path from the entry to a return, the constants it stores to
-slot `s` directly, in order. -/
-def retStores (g : Cfg.Unit) (s : SlotId) : List (List Nat) :=
+/-- For each path from the entry to a return, every direct store to slot
+`s` on it, in order: its constant, or `none` if the value is not a
+constant. -/
+def retStores (g : Cfg.Unit) (s : SlotId) : List (List (Option Nat)) :=
   (retPaths g).map fun bs => bs.flatMap fun b => b.body.filterMap fun
-    | .op (.store (.slot s') e _) => if s' == s then constVal e else none | _ => none
+    | .op (.store (.slot s') e _) => if s' == s then some (constVal e) else none | _ => none
 
 /-- The slot of the scope (the one slot of `g`'s only function that is
 not a parameter's). -/
@@ -242,30 +252,32 @@ def localSlot (g : Cfg.Unit) : SlotId :=
 -- the entry (`stored`), every direct store to and load from a slot that
 -- is reachable finds the slot definitely allocated on every path from the
 -- entry (`storesAllocated`), the number of nonempty `alloc`s reachable
--- from the entry and on each path to a return (`retAllocs`), and the
--- checker's verdict. So a store or load whose allocation is lost,
+-- from the entry and on each path to a return (`retAllocs`, with no
+-- cycle reachable from the entry, `acyclic`, so those paths are all the
+-- walks), and the checker's verdict. So a store or load whose allocation is lost,
 -- placed after it, freed before it, or bypassed fails the test (the
 -- check itself is about freshness, and would accept it). Which dispatch
 -- value reaches which store is linearisation's correctness
 -- (`Linearise.correct`), proved, and not checked here.
 -- A `goto` into a scope with a slot (one `alloc`, on the jump).
 #guard let g := mid "int f(void) { goto L; { int x; L: x = 7; return x; } }\n"
-  g.funcs.length == 1 && allocCount g == 1 && !(retAllocs g).isEmpty && (retAllocs g).all (· == 1) &&
+  g.funcs.length == 1 && acyclic g && allocCount g == 1 && !(retAllocs g).isEmpty && (retAllocs g).all (· == 1) &&
     stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
 -- A `switch` dispatching into the scope of a slot at the switch body's
 -- top level (two `alloc`s, one on each dispatch path), both arms storing
 -- to it: each path to a return stores exactly one of 7 and 8 to it, and
 -- each value is stored on some path.
 #guard let g := mid "int s(int x) { switch (x) { int y; case 1: y = 7; return y; default: y = 8; return y; } return 1; }\n"
-  g.funcs.length == 1 && allocCount g == 2 && (retAllocs g).length ≥ 2 && (retAllocs g).all (· ≤ 1) &&
-    (retStores g (localSlot g)).all (fun vs => vs == [7] || vs == [8]) &&
-    (retStores g (localSlot g)).contains [7] && (retStores g (localSlot g)).contains [8] &&
+  g.funcs.length == 1 && acyclic g && allocCount g == 2 && (retAllocs g).length ≥ 2 && (retAllocs g).all (· ≤ 1) &&
+    (retStores g (localSlot g)).all (fun vs => vs == [some 7] || vs == [some 8]) &&
+    (retStores g (localSlot g)).contains [some 7] && (retStores g (localSlot g)).contains [some 8] &&
     storesAllocated g && SlotDisc.check g
 -- In a nested compound statement (one `alloc`, on `case 1`'s dispatch;
 -- `case 0` returns before the compound).
 #guard let g := mid ("int s(int x) { switch (x) { case 0: return 2; { int y; case 1: y = 7; return y; } " ++
     "default: return 0; } return 1; }\n")
-  g.funcs.length == 1 && allocCount g == 1 && (retAllocs g).all (· ≤ 1) && (retAllocs g).contains 0 &&
+  g.funcs.length == 1 && acyclic g && allocCount g == 1 && (retAllocs g).all (· ≤ 1) &&
+    (retAllocs g).contains 0 &&
     stored g (localSlot g) 7 && storesAllocated g && SlotDisc.check g
 -- `storesAllocated` rejects a store whose block is reached from a block
 -- that does not allocate the slot (the allocation misplaced), a store

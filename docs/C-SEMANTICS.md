@@ -220,8 +220,7 @@ entity with a body (`tests/intake/accept/staticfwd.c`).
 (`Main.TotalIntakeStatement`; proved only for a schedule where
 `middleAt_eq` holds, today's empty one, docs/design/OPT.md, section 2.4,
 issue #770) asks that every unit within the intake
-and two further decidable source predicates compiles, under options whose
-unit tag the asm library accepts (`Opts.TagOk`). Both are limits of
+and two further decidable source predicates compiles, under options satisfying `Opts.TagOk`. Both are limits of
 this implementation, not of C:
 
 * `Frontend.Names` (`VerifiedCCSpec/Frontend/Names.lean`): every symbol of

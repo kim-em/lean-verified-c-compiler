@@ -1517,11 +1517,11 @@ theorem mapM_ok_of {α β ε : Type} {f : α → Except ε β} :
     obtain ⟨bs, hbs⟩ := mapM_ok_of (l := l) fun a ha => h a (List.mem_cons_of_mem _ ha)
     exact ⟨b :: bs, by simp [List.mapM_cons, hb, hbs, bind, Except.bind, pure, Except.pure]⟩
 
-/-- **The compiled objects link**: units compiled under accepted tags
-(`Opts.TagOk`), distinct, that link as C units (`C.Linked.WF`), compile
+/-- **The compiled objects link**: units compiled under tags satisfying `Opts.TagOk`, distinct, that link as C units (`C.Linked.WF`), compile
 to objects that link with any foreign components fit for the
 units (`ForeignFor`), at any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart, ending at most at `2 ^ 47`). As all of totality, proved only
+apart and in section order by address, `.text` and `.rodata`, then
+`.data`, then `.bss`, ending at most at `2 ^ 47`). As all of totality, proved only
 for a schedule where `middleAt_eq` holds (issue #770, docs/design/OPT.md,
 section 2.4). -/
 theorem link_of_compile {units : List (Opts × Ast.Program)} {objs : List Object}
@@ -1590,11 +1590,12 @@ theorem defs_only_of_compile {units : List (Opts × Ast.Program)} {objs : List O
   exact hS.oursOk.defDefined _ (mem_placedComps hi hb) d hd
 
 /-- **Theorem 1 from its first conjunct**: units that each compile
-(every accepted unit under options of an accepted tag, `Opts.TagOk`),
-with accepted, distinct tags, that link as C units, compile to objects
+(every accepted unit under options satisfying `Opts.TagOk`),
+with distinct tags satisfying `Opts.TagOk`, that link as C units, compile to objects
 that link with any foreign components fit for them (`ForeignFor`), at
 any placement satisfying `Placed` (one base per object and per section, every two pieces
-apart, ending at most at `2 ^ 47`).
+apart and in section order by address, `.text` and `.rodata`, then
+`.data`, then `.bss`, ending at most at `2 ^ 47`).
 Proved only for a schedule where `middleAt_eq` holds (issue #770,
 docs/design/OPT.md, section 2.4). -/
 theorem total_of_compiles {Accepted : Ast.Program → Prop}

@@ -259,7 +259,7 @@ totality need. -/
 structure Opt.Pre (g : Cfg.Unit) : Prop where
   ok     : Cfg.Ok g                                    -- selection, the bridge
   nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- a shared IR invariant selection requires
-  prog   : Opt.ProgCommon g                            -- Bridge.ProgOk, without alignments
+  prog   : Opt.ProgCommon g                            -- slot sizes, calls, returns (Bridge.ProgOk's; progExtra adds the x86-64 alignments)
   slots  : Opt.SlotDisc g                              -- section 2.2
 
 /-- A pass applied to some of the units of a link: each unit is either
@@ -692,11 +692,13 @@ reach, an `alloc` names distinct slots and finds the current binding of
 none of them live (in the activation's live list). SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
-(a synthetic entry jump), so a related reachable input state is kept. That argument fails for any pass that
+(a synthetic entry jump), so a related reachable input state is kept. That argument can fail for a pass that
 removes undefined behaviour, such as dropping a dead integer
 `x := a / b` (a zero divisor), or evaluating a substituted
-expression later than the source did. After such a change the output
-can run past the point where the input went wrong. `BSim` is still sound
+expression later than the source did: it fails when an output state
+continues to a state for which the argument supplies no related
+reachable input state, as when the output runs past the point where
+the input went wrong. `BSim` is still sound
 there (its `SilentBad` escape), but the output's later states have no
 reachable input state to inherit freshness from.
 
