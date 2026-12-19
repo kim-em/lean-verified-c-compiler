@@ -216,7 +216,7 @@ theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → 
     · exact hMA.mapped x h1 h2
 
 /-- **`ret` at the terminator's body position.** -/
-theorem simAt_ret_body {E : ECtx} (hP : Placed E)
+theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {v : Option (Bits × Mx.VReg)}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block}
     (hhp : a.heap = h) (hdf : s.data.df = false)
@@ -427,9 +427,10 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E)
       rw [hdrsp, ← hsp']; rfl
     have hpcra : (Int64.ofBitVec (ofBytes bs)).toBitVec = ra' := by rw [Int64.toBitVec_ofBitVec, hra0]
     have hdfd : d.df = false := hd2.trans hdf
-    have hwa : WaitAgree E (Mx.stkReserved stk) (E.O.free stk a.outSP a.heap) d.dmem (retMem a s.data.dmem m) := by
+    have hwa : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo a.outSP) d.dmem
+        (retMem a s.data.dmem m) := by
       rw [hd1]; exact (memAgree_retMem (h' := h) hMA hmap).wait _
-    have hsn := hwa.snapAt
+    have hsn := hwa.snapAt_below (h := a.heap) hlo
     -- the source's return, whose value `rax` holds (`RetAt`)
     obtain ⟨v', hsrc, hret⟩ : ∃ v', Plus E.src (.run a [] (.ret v) stk m) [.retOut v' (byte d.dmem)]
         (.wait stk (retMem a s.data.dmem m) a.outSP a.heap) ∧ Abi.RetAt v' d := by
@@ -471,7 +472,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E)
 
 /-- **The `ret` field of `EmitSim`**, with the positions after a call in
 or a call (`EntryContSim`) as for `jmp`. -/
-theorem emitSim_ret {E : ECtx} (hP : Placed E)
+theorem emitSim_ret {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base.stackLo)
     (hEC : ∀ v, EntryContSim E (.ret v)) :
     ∀ s ctl h a v stk m,
       OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a [] (.ret v) stk m) →
@@ -481,7 +482,7 @@ theorem emitSim_ret {E : ECtx} (hP : Placed E)
   rcases hpos with hbody | hec
   · have hkl := drop_eq_nil_len hcode.symm hk
     subst hkl
-    exact (simAt_ret_body hP hhp hdf hMA hi hb hterm.symm hbody).toI
+    exact (simAt_ret_body hP hlo hhp hdf hMA hi hb hterm.symm hbody).toI
   · exact hEC v s ctl h a stk m l b k hb hterm.symm hcode.symm hk hhp hdf hMA hi hec
 
 end VerifiedCC.Proof.Emit

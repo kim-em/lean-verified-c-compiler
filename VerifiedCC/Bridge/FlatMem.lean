@@ -113,8 +113,8 @@ instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidab
 /-- What the environment may do to memory unlisted while it has control
 (`Target.Open.Scribble`): the free stack `F`, the stack nobody else owns,
 may hold anything, with the mapping unchanged; the bytes private to it
-(`Pv`) may hold anything and be mapped or unmapped; every other byte is
-as before. Each semantics says which bytes `F` holds (today the fixed
+(`Pv`) outside `F` may hold anything and be mapped or unmapped; every
+other byte is as before. Each semantics says which bytes `F` holds (today the fixed
 range `below stackLo sp`). -/
 def Scribble (Pv F : Nat → Prop) (m m' : FMem) : Prop :=
   ∀ a, (F a → (m' a).isSome = (m a).isSome) ∧ (¬ F a → ¬ Pv a → m' a = m a)

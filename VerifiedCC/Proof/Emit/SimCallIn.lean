@@ -445,11 +445,11 @@ theorem pend_envTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
     show Bridge.Flat.frameBase _ = _
     rw [bound_ext, hsp]; exact sp_aligned hok
 
-/-- **A call in's stack top is one the source's environment may call in
-with**: a top at or below the open process's bound (`Open.Step.callIn`)
-is where the source's share of the stack (`ECtx.O`) lets the environment
-call in, at the wait state of the same bound, whatever its live
-allocations. -/
+/-- **A call in's stack top meets the source's share of the stack**: a
+top at or below the open process's bound (`Open.Step.callIn`) meets
+`ECtx.O.top` at the wait state of the same bound, whatever the live
+allocations (the `top` part of `Mx.EnvSP`; its alignment and room above
+the guard are separate). -/
 theorem pend_callTop {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
     (h : Pend E M stk ctl) (hp : Bridge.Flat.Heap) {r : Nat} (hr : r ≤ Open.bound E.I ctl) :
     E.O.top stk (Open.bound E.I ctl) hp r := by

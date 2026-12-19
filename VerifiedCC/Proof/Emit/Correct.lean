@@ -494,6 +494,21 @@ theorem WaitAgree.snapAt {E : ECtx} {O : Mx.EnvStack} {stk : List Mx.Frame} {sp 
     Mx.SnapAt O stk sp h m (byte M) :=
   fun x hr hfs => (hA x hr).2 hfs
 
+/-- Agreement over one free stack is agreement over another that is the
+same outside the reserved bytes. -/
+theorem WaitAgree.congr {E : ECtx} {R : Nat → Bool} {F F' : Nat → Prop} {M : DataMem} {m : Mx.FMem}
+    (hA : WaitAgree E R F M m) (hF : ∀ x, R x = false → (F x ↔ F' x)) : WaitAgree E R F' M m :=
+  ⟨fun x hx => ⟨fun h => (hA x hx).1 ((hF x hx).2 h), fun h => (hA x hx).2 fun h' => h ((hF x hx).1 h')⟩,
+    hA.mapped⟩
+
+/-- `WaitAgree.snapAt` at today's free stacks: the target's below `sp`
+(as `Match` has it) and the source's (`ECtx.O`), with the same bottom. -/
+theorem WaitAgree.snapAt_below {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
+    {M : DataMem} {m : Mx.FMem}
+    (hA : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) M m)
+    (hlo : E.FL.stackLo = E.I.base.stackLo) : Mx.SnapAt E.O stk sp h m (byte M) :=
+  WaitAgree.snapAt (hA.congr fun x _ => by simp [ECtx.O, hlo])
+
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hA : MemAgree E h R M m) (F : Nat → Prop) : WaitAgree E R F M m :=
   ⟨fun x hx => ⟨fun _ => by rw [hA x hx], fun _ => hA x hx⟩, hA.mapped⟩
@@ -583,7 +598,8 @@ def Match (E : ECtx) : Open.OState → Mx.State → Prop
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp hp =>
-      Pend E s.data.dmem stk ctl ∧ WaitAgree E (Mx.stkReserved stk) (E.O.free stk sp hp) s.data.dmem m ∧
+      Pend E s.data.dmem stk ctl ∧
+        WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) s.data.dmem m ∧
         sp = Open.bound E.I ctl ∧
         hp = h
   | .run s ctl _, .fault => PFault E s ctl

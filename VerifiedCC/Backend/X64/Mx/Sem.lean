@@ -160,9 +160,10 @@ def stkReserved : List Frame → Nat → Bool
   | .pending a _ _ _ :: stk, x =>
       a.reserved x || (decide (frameBase a.sp ≤ x) && decide (x < a.sp)) || stkReserved stk x
 
-/-- The highest stack pointer the environment may call in with: at a
-pending external call, the aligned stack pointer of the call; otherwise
-its own. -/
+/-- The highest stack pointer today's share of the stack
+(`EnvStack.below`) lets the environment call in with: at a pending
+external call, the aligned stack pointer of the call; otherwise its
+own. -/
 def envTop : List Frame → Nat → Nat
   | .pending .. :: _, sp => frameBase sp
   | _, sp => sp

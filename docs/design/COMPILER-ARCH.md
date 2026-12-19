@@ -574,7 +574,8 @@ the target of its simulation).
   bytes (`Mx.writable`, equal to `Cfg.writableB` for selected units).
   The stack the environment owns while it has control is a parameter,
   `Mx.EnvStack`: the bytes it may change unlisted and where it may call
-  in. Every proof instantiates it with `Mx.EnvStack.below FL`, the free
+  in. Every refinement of the compiler chain (selection, allocation,
+  destruction, emission) instantiates it with `Mx.EnvStack.below FL`, the free
   stack below the wait state's bound, as the flat semantics has it; the
   schematic `Mx.lts ms FL` in this document means that instance (#645
   plans another for the library profile).

@@ -680,7 +680,7 @@ theorem savedView_of (r : Reg64s) : ∀ R ∈ allocatable, savedView (Saved.of r
 
 /-- **The pending foreign call matches**: after the push of `RA` at a
 call of a foreign function, the environment has control. -/
-theorem pend_match {E : ECtx} (hV : AlValid E) (hFL : E.FL.stackLo = E.I.base.stackLo) {d : MachineData}
+theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {RA : BitVec 64} {T : Int64}
@@ -708,7 +708,7 @@ theorem pend_match {E : ECtx} (hV : AlValid E) (hFL : E.FL.stackLo = E.I.base.st
     simp only [Mx.stkReserved, Bool.or_eq_false_iff] at hx
     have hm : byte d.dmem x = m x := hMA x (by simp [hx.1.1, hx.2])
     by_cases hxr : a.sp - 8 ≤ x ∧ x < a.sp
-    · refine ⟨fun _ => ?_, fun hn => absurd (by simp only [ECtx.O, Mx.EnvStack.below_free]; omega) hn⟩
+    · refine ⟨fun _ => ?_, fun hn => absurd ⟨by omega, hxr.2⟩ hn⟩
       have h1 := hshape.2.1 x (by omega) (by omega)
       rw [pushed_isSome d RA hsp8 h1, ← hm, h1]
     · have := pushed_out d RA hsp8 (x := x) (by omega)
@@ -1062,7 +1062,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
     · exact plus_one (L := E.src) (l := some _) (Mx.Step.callExt hint hfd)
-    · exact pend_match hP.valid hC.stackLo hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
   · -- internal
     refine ev_jumpAt (k := 1) (F := fun _ => False) hP.good hk hc rfl hpc (fun _ h => h.elim)
       (hw (fun t' => t' = ⟨pushed t.data RA, @Kraken.label! E.I.base.exe.labels L⟩) rfl) (fun h => ECtx.quiet h) ?_
@@ -1278,7 +1278,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     · show _ ≤ ((pushed t.data RA).regs.get64 .rsp).toNat; rw [hrsp']; omega
     · show ((pushed t.data RA).regs.get64 .rsp).toNat + 8 ≤ _; rw [hrsp']; omega
     · exact plus_one (L := E.src) (l := some _) (Mx.Step.callIndExt hsym hfd hun hdf)
-    · exact pend_match hP.valid hC.stackLo hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
+    · exact pend_match hP.valid hst.shape hhp hst.agree hst.rsp hlo hst.homes hst.rest hcs hRA
 
 /-- **An indirect call at its body position.** -/
 theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtIntercepted E)

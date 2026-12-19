@@ -37,7 +37,8 @@ What it assumes (`EnvAgree`):
   its declared size (a foreign object with a smaller `.size` in the
   symbol table than the units' declaration is not covered).
 
-And of the state (premises): the reserved bytes lie above the free stack
+And of the state (premises): the reserved bytes lie outside the
+target's free stack (today: above it)
 and below the top, and are mapped in the source's memory.
 -/
 
@@ -214,7 +215,8 @@ theorem ops_mirror {I : Open.Image} (R W : Nat → Bool) :
 /-- The open process's unlisted changes while the environment has
 control, over a free stack `F` (the stack nobody else owns): `F`'s bytes
 may hold anything, with the mapping unchanged; the environment's private
-bytes (`Open.Private`) anything; every other byte is unchanged.
+bytes (`Open.Private`) outside `F` anything, and may be mapped or
+unmapped; every other byte is unchanged.
 `Open.Scribble` is this over the fixed range `[stackLo, bound)`
 (`scribble_below`); the mirror below is stated for any `F`. -/
 def TScribble (I : Open.Image) (h : Open.Heap) (F : Nat → Prop) (M M' : DataMem) : Prop :=
@@ -310,13 +312,15 @@ theorem envMirror_below {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m :
     {M : DataMem} {h : Open.Heap} {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.stkReserved stk y = true → sp ≤ y ∧ E.I.base.guardLo ≤ y ∧ y < E.I.base.top)
     (hmap : ∀ y, Mx.stkReserved stk y = true → (m y).isSome)
-    (hMA : WaitAgree E (Mx.stkReserved stk) (E.O.free stk sp h) M m) (hEnv : Open.EnvMem E.I sp M h ops M' h') :
+    (hMA : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) M m)
+    (hEnv : Open.EnvMem E.I sp M h ops M' h') :
     h' = Bridge.Flat.heapAfter h ops ∧
       ((∃ m', Mx.EnvResp E.P E.FL E.O stk sp m h ops m' ∧
           (∀ y, Mx.stkReserved stk y = true → byte M' y = byte M y) ∧
           MemAgree E h' (Mx.stkReserved stk) M' m' ∧ (∀ y, Mx.stkReserved stk y = true → (m' y).isSome)) ∨
         Mx.EnvRespBad E.P E.FL E.O stk sp m h ops) :=
   envMirror hEA (fun _ y hy => ⟨fun hb => by have := (hres y hy).1; simp at hb; omega, (hres y hy).2⟩)
-    (fun _ x _ => by simp [ECtx.O, hEA.stackLo]) hmap hMA (envMem_below.1 hEnv)
+    (fun _ x _ => by simp [ECtx.O, hEA.stackLo]) hmap (hMA.congr fun x _ => by simp [ECtx.O, hEA.stackLo])
+    (envMem_below.1 hEnv)
 
 end VerifiedCC.Proof.Emit
