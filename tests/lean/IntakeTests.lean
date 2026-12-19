@@ -1440,8 +1440,9 @@ theorem names_block_static_rejected :
       namesOf (unitG #[bstat "x" "x.0" .none .definition #[blockDecl, blockDecl]] #[]),
       namesOf (unitG #[bstat "_GLOBAL_OFFSET_TABLE_" "_GLOBAL_OFFSET_TABLE_.0"] #[]),
       namesOf (unitG #[bstat "__vcc_x" "__vcc_x.0"] #[]),
-      namesOf (unitG #[bstat "x" "x.s0"] #[])] =
-      List.replicate 16 ["names.symbol"] := by
+      namesOf (unitG #[bstat "x" "x.s0"] #[]),
+      namesOf (unitG #[bstat "x" "x-0"] #[])] =
+      List.replicate 17 ["names.symbol"] := by
   decide +kernel
 -- The address of a dotted name that is no block-scope static's is
 -- refused; a static's symbol on two entities (two objects, or an object
@@ -1454,6 +1455,9 @@ theorem names_block_static_addr_rejected :
 #guard (elab? "int f(void) { static int n = 1; return n++; }").map namesOf == some []
 #guard (elab? "int f(void) { static int a; static int *p = &a; return *p; } int g(void) { static int a; return a; }").map namesOf == some []
 #guard (elab? "int f(void) { static int str; return str; }").map namesOf == some ["names.symbol"]
+#guard (elab? "static int str; int f(void) { return str; }").map namesOf == some []
+#guard (elab? "int f(void) { static int next = 1; return next; } int g(void) { static int next = 2; return next; }").map
+  (fun p => p.globals.toList.map (·.symbol)) == some ["next.0", "next.1"]
 #guard (elab? "int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
 #guard (elab? "static int g __asm__(\"x.0\"); int f(void) { return g; }").map namesOf == some ["names.symbol"]
 #guard (elab? "int *p = (int[]){1, 2}; int f(void) { return p[1]; }").map namesOf == some ["names.symbol", "names.symbol"]

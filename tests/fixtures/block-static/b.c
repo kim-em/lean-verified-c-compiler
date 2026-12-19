@@ -5,7 +5,8 @@
    Compiled by lean-cc through the verified pipeline (tests/run.sh). */
 static int step(void) {
   static int next = 70;
-  next = next + 5;
+  static int *p = &next;
+  *p = *p + 5;
   return next;
 }
 

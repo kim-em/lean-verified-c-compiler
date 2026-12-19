@@ -4,7 +4,8 @@
    `next` in a function of the same name `step` (internal linkage), and
    the frontend names both `next.0`: two objects (C17 6.2.2p6, 6.2.4p3),
    labelled with their units' tags (`tag.next.0`), so that the linked
-   image keeps them apart. Compiled by lean-cc through the verified
+   image keeps them apart, in code and in each unit's data relocation
+   `static int *p = &next;` (`p.1`). Compiled by lean-cc through the verified
    pipeline (tests/run.sh). */
 int putchar(int c);
 int step_b(void);
@@ -16,7 +17,8 @@ static void print_int(int n) {
 
 static int step(void) {
   static int next = 10;
-  return next++;
+  static int *p = &next;
+  return (*p)++;
 }
 
 int main(void) {

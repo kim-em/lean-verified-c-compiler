@@ -1045,7 +1045,8 @@ initialisation is no modification, 6.7.3p6) and at file scope
 apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
 (`slice.member`). A block-scope `static` array is in with block-scope
-statics (`static char text[] = "ok";`, below), but for one named `str`. The pinned frontend
+statics (`static char text[] = "ok";`, below), but for one named `str`
+or with an identifier `Names.nameOk` refuses. The pinned frontend
 rejects a definition whose bound comes from an earlier declaration
 with a different fixed bound from the literal's,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with

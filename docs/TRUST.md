@@ -475,7 +475,8 @@ type, a variadic call's arguments in all being bounded by the trusted
 slice check instead, `Slice.checkVaArgs`; objects below
 `2 ^ 62` bytes, every global's alignment a positive power of two) and `Frontend.Names` (symbols are ASCII identifiers,
 neither `_GLOBAL_OFFSET_TABLE_` nor `__vcc_…`, C17 7.1.3, or a
-block-scope static object's `name.N`, its identifier not `str`; no two
+block-scope static object's `name.N`, its identifier taken by
+`Names.nameOk` and not `str`; no two
 entities of a unit share a symbol). The `str` exclusion is a limit of
 the labels, not of C: a static `str.N` of a unit whose tag is `t.`
 would have the label `t..str.N` of a string literal of the unit tagged

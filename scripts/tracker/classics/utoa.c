@@ -9,8 +9,9 @@
  * block-scope static object (C17 6.2.4p3) whose identifier is `str`.
  * The frontend names it `str.N`, whose label `tag.str.N` could be a
  * string literal's (`tag..str.N`) of a unit whose tag is one `.` shorter,
- * so the slice refuses it (Names.blockStatic); renamed to `buf` (any
- * identifier `Names.nameOk` takes, other than `str`) it compiles. It
+ * so the slice refuses it (Names.blockStatic); renamed to `buf` (or to
+ * any other fresh identifier of the block that `Names.nameOk` takes) it
+ * compiles. It
  * prints with putchar.
  */
 int putchar(int c);
