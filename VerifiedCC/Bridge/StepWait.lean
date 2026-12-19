@@ -1004,13 +1004,13 @@ operations to be permitted or rejected first, as the source's
 disagrees with memory, neither has a step). Holds by `EnvWrong`'s
 definition (`callInUnknownChecked`). -/
 def CallInUnknownChecked (gs : List Cfg.Unit) (FL : FlatLayout) : Prop :=
-  ∀ stk m sp H f args ops, findByAddr gs FL f = none → EnvWrong gs FL stk m sp H (.callIn f args ops) →
+  ∀ stk m sp H f args ops top, findByAddr gs FL f = none → EnvWrong gs FL stk m sp H (.callIn f args ops top) →
     (∃ m', EnvResp gs FL stk sp m H ops m') ∨ EnvRespBad gs FL stk sp m H ops
 
 theorem haltedMapped : HaltedMapped FL := fun _ _ _ => rfl
 
 theorem callInUnknownChecked : CallInUnknownChecked gs FL := by
-  intro stk m sp H f args ops hf hw
+  intro stk m sp H f args ops top hf hw
   obtain ⟨-, -, hb | ⟨m', hr, -⟩ | ⟨u, fn, m', hs, -⟩⟩ := hw
   · exact .inr hb
   · exact .inl ⟨m', hr⟩
@@ -1111,7 +1111,7 @@ theorem wrong_case (hwf : FL.WF gs) (hlu : LiveNotEnv gs E m₀) (hn : FuncSymsU
       · exact .inl hb
       · refine .inr ⟨m', hops, .inr (.inr ⟨_, _, _, _, _, _, _, _, _, rfl, fun ⟨m₂, v, h⟩ => ?_⟩)⟩
         have := ofAbiRet_some h; rw [hret] at this; cases this
-  | callIn fname args ops =>
+  | callIn fname args ops _ =>
     obtain ⟨-, hsh, h⟩ := id hw
     rcases h with h | h | ⟨u, fn, f', hf, hR, hargs⟩
     · exact .inl ⟨callInShape_of hwf hn hmi hI.fn hsh, bad _ h⟩
@@ -1223,18 +1223,19 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
 /-- The environment calls in with too little stack. -/
 theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs) {ta : TA}
     {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
-    {args : List AbiVal} {ops : List EnvOp} {f₁ : FMem} {H : Heap} {log : List Event} {u : Nat} {fn : Func}
+    {args : List AbiVal} {ops : List EnvOp} {top : Nat} {f₁ : FMem} {H : Heap} {log : List Event} {u : Nat}
+    {fn : Func}
     {fvs : List FVal}
     (hn : FuncSymsUnique gs) (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log)
     (hfind : findByAddr gs FL fname = some (u, fn))
     (hR : EnvResp gs FL fstk sp f H ops f₁) (hargs : ofAbiList (fn.params.map (·.2)) args = some fvs)
-    (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
-    StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops)) .fault := by
+    (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops top)) :
+    StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops top)) .fault := by
   have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hmi₁, -, -, -, -, hfn₁, -⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hmi₁ hfn₁ hfind hfit
-  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops top) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u, fn, hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
@@ -1264,21 +1265,22 @@ theorem envTop_reserved {fstk : List FFrame} {sp : Nat} (hni : NotInternal fstk)
 theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEnv gs E m₀) (hok : ProgOk gs)
     (hn : FuncSymsUnique gs)
     {ta : TA} {fstk : List FFrame} {f : FMem} {sp : Nat} {stk : List Cfg.Frame} {m : Mem} {fname : Nat}
-    {args : List AbiVal} {ops : List EnvOp} {u : Nat} {fn : Func} {f₁ : FMem} {vs : List FVal} {sp' : Nat}
+    {args : List AbiVal} {ops : List EnvOp} {top : Nat} {u : Nat} {fn : Func} {f₁ : FMem} {vs : List FVal}
+    {sp' : Nat}
     {fl : FrameLayout} {f' : FMem} {blk : Cfg.Block} {H : Heap} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hni : NotInternal fstk)
     (hfind : findByAddr gs FL fname = some (u, fn)) (hR : EnvResp gs FL fstk sp f H ops f₁)
     (hargs : ofAbiList (fn.params.map (·.2)) args = some vs) (hsp : EnvSP FL fstk sp sp')
     (hfr : FL.frame (symOfRef u fn.name) = some fl) (hlo : FL.stackLo + fl.size ≤ sp')
     (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params vs = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
-    (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops)) :
-    StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops))
+    (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops top)) :
+    StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops top))
       (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
   have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
   have hsh := callInShape_found hwf hn hI₁ hfn₁ hfind hfit
-  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops) :=
+  have hc : ContractOK E log m₁.sharedView stk (.callIn fname args ops top) :=
     Classical.byContradiction fun hc => hv (.inr ⟨m₁, hops, hsh, .inl hc⟩)
   obtain ⟨u', fn', hct⟩ : ∃ u fn, CallInTarget gs m₁ fname u fn :=
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inl h)⟩)
@@ -1313,8 +1315,8 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   obtain ⟨ta₃, hI₃, he₃, hk₃, hmap₃, hσ₃, -, hnew, -, hnd, hns, hσo⟩ :=
     bindParams_sim hflwf hposd hlo hsp.1 (by omega) hwf.top.2.2 hlo16 hB hI₂ hmap₁ hfok.paramsNodup hcl
       (fun _ _ h => by cases h) hvr hbp
-  have hs : Step instrSem gs E log (.wait stk m) (some (.callIn fname args ops))
-      (.run blk.body blk.term (Act.start u fn σ bs) (recordEv stk (.callIn fname args ops)) m₃) :=
+  have hs : Step instrSem gs E log (.wait stk m) (some (.callIn fname args ops top))
+      (.run blk.body blk.term (Act.start u fn σ bs) (recordEv stk (.callIn fname args ops top)) m₃) :=
     .callIn hc hct hops hoal hB hblk
   have he₁₃ : MemExt ta₁ ta₃ m₁ m₃ := (MemExt.ofBlocks hb₂).trans he₃
   have hk₁₃ : Kept m₁ m₃ := (Kept.ofBlocks hb₂).trans hk₃

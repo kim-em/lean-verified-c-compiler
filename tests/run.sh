@@ -22,8 +22,9 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
   "tracker: tests/tracker_test.py"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -693,6 +694,193 @@ if shared_ok "initialiser fixture" "$shd/libctr.so" -fPIC -shared "$shd/ctr.c" \
      && r=$("$shd/host" "$shd/libctor.so" "$shd/libctr.so") && [ "$r" = "1" ]; then
     pass "shared: a foreign constructor of the dlopen root calls a checked export of its dependency, after the dependency's relocation; a later call sees the update"
   else fail "shared: initialiser fixture: got '${r:-}', not '1'"; fi
+fi
+# The caller's objects on the same stack (CODE-MODELS section 10, #645):
+# run tests of the four fixtures there, a gcc host whose automatic
+# buffers reach a checked library's exports by pointer. (a) A caller's
+# buffer passed to an export, which reads and rewrites it. (b) One
+# caller buffer passed to two exports in turn; the second sees the
+# first's writes alone. (c) outer calls the host's host_cb with its own
+# local loc; host_cb updates loc[0], passes its own local buffer to the
+# export inner, and returns; outer then passes loc and a scalar it kept
+# back to the host.
+# (d) after calls host_announce, which passes its local buffer to put
+# and returns; after then calls deep, whose recursion runs over that
+# buffer's addresses: host_note sees each frame's array twice, around
+# its recursive call where there is one, with its depth and values, and
+# the host checks that the live arrays are disjoint, that one overlaps
+# the old buffer and that one lies below it. The fixtures show machine
+# behaviour only: their coverage by the theorem is #645's PR C.
+cat > "$shd/stk.c" <<'EOF'
+int host_cb(int *q, int x);
+void host_resumed(int a, int b, int k);
+int host_announce(int n);
+void host_note(int *p, int d, int up);
+int fill(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 2 + i; }
+  return s;
+}
+void put(int *p, int n, int v) { for (int i = 0; i < n; i++) p[i] = v + i; }
+int scale(int *p, int n) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = p[i] * 3; }
+  return s;
+}
+int inner(int *p, int n, int v) {
+  int s = 0;
+  for (int i = 0; i < n; i++) { s = s + p[i]; p[i] = v + i; }
+  return s;
+}
+int outer(int x) {
+  int loc[2];
+  int k = x * 7;
+  loc[0] = x;
+  loc[1] = x + 1;
+  int r = host_cb(loc, x);
+  host_resumed(loc[0], loc[1], k);
+  return r;
+}
+int deep(int d) {
+  int a[64];
+  for (int i = 0; i < 64; i++) a[i] = d * 64 + i;
+  host_note(a, d, 0);
+  int s = 0;
+  if (d > 0) s = deep(d - 1);
+  host_note(a, d, 1);
+  for (int i = 0; i < 64; i++) s = s + a[i];
+  return s;
+}
+int after(int n) {
+  int r = host_announce(n);
+  return deep(7) - r;
+}
+EOF
+cat > "$shd/stkhost.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+int fill(int *, int); void put(int *, int, int); int scale(int *, int);
+int inner(int *, int, int); int outer(int); int after(int);
+/* pr: N ints of P, after a label. The buffers the host passes are the
+   interior of arrays with a sentinel -7 at each end, printed too. */
+static void pr(const char *l, const int *p, int n) {
+  printf("%s", l);
+  for (int i = 0; i < n; i++) printf(" %d", p[i]);
+  printf("\n");
+}
+static int seen[2];
+int host_cb(int *q, int x) {
+  int hb[5] = { -7, 400, 5, 6, -7 };
+  if (!q || x != 5 || q[0] != 5) { printf("bad call\n"); return 0; }
+  seen[0] = q[0]; seen[1] = q[1];
+  q[0] = q[0] + 70000;
+  int s = inner(hb + 1, 3, q[0]);
+  printf("inner %d", s);
+  pr("", hb, 5);
+  return s == 411 ? s + x : 0;
+}
+void host_resumed(int a, int b, int k) { printf("resumed %d %d %d\n", a, b, k); }
+static uintptr_t ann_lo, ann_hi;
+static int below, over, down, up, bad;
+static int *arr[8];
+int host_announce(int n) {
+  int hb[10] = { -7, -1, -1, -1, -1, -1, -1, -1, -1, -7 };
+  if (n != 20) return 0;
+  put(hb + 1, 8, n);
+  ann_lo = (uintptr_t)(hb + 1); ann_hi = (uintptr_t)(hb + 9);
+  pr("put", hb, 10);
+  for (int i = 0; i < 8; i++) if (hb[i + 1] != n + i) return 0;
+  return hb[1] + hb[8];
+}
+static void values(const int *p, int d) {
+  for (int i = 0; i < 64; i++) if (p[i] != 64 * d + i) bad = 1;
+}
+/* deep's array at p, at depth d: first with UP = 0, in the order
+   d = 7, 6, ..., 0, and then with UP = 1, in the order d = 0, ..., 7,
+   the same array (at d > 0 after the child call returns, at the leaf
+   d = 0 right after its first note). Each time the array holds 64 d + i; it is disjoint
+   from the arrays of the activations still live above it, and at depth
+   0 all eight still hold their values. The host records whether one
+   array lies wholly below host_announce's buffer and whether one
+   overlaps it. */
+void host_note(int *p, int d, int u) {
+  if (!p || (u != 0 && u != 1)) { bad = 1; return; }
+  if (u) {
+    if (down != 8 || up >= 8 || d != up || p != arr[7 - d]) { bad = 1; return; }
+    up++;
+    values(p, d);
+    return;
+  }
+  if (down >= 8 || d != 7 - down) { bad = 1; return; }
+  uintptr_t lo = (uintptr_t)p, hi = lo + 64 * sizeof(int);
+  for (int k = 0; k < down; k++)
+    if (lo < (uintptr_t)arr[k] + 64 * sizeof(int) && (uintptr_t)arr[k] < hi) bad = 1;
+  arr[down++] = p;
+  values(p, d);
+  if (hi <= ann_lo) below = 1;
+  if (lo < ann_hi && ann_lo < hi) over = 1;
+  if (d == 0)
+    for (int k = 0; k < 8; k++) values(arr[k], 7 - k);
+}
+int main(int argc, char **argv) {
+  if (argc != 2) return 2;
+  int r;
+  switch (argv[1][0]) {
+  case 'a': {
+    int a[6] = { -7, 1000, 2, 70000, 4, -7 };
+    r = fill(a + 1, 4);
+    printf("%d", r);
+    pr("", a, 6);
+    return 0; }
+  case 'b': {
+    int b[6] = { -7, 9, 9, 9, 9, -7 };
+    put(b + 1, 4, 70000);
+    pr("put", b, 6);
+    r = scale(b + 1, 4);
+    printf("%d", r);
+    pr("", b, 6);
+    return 0; }
+  case 'c':
+    r = outer(5);
+    printf("%d %d %d\n", r, seen[0], seen[1]);
+    return 0;
+  case 'd':
+    r = after(20);
+    printf("%d %d %d %d %d %d\n", r, down, up, bad, below, over);
+    return 0;
+  }
+  return 2;
+}
+EOF
+if shared_ok "stack-buffer fixtures" "$shd/libstk.so" -fPIC -shared "$shd/stk.c"; then
+  rm -f "$shd/stkhost"
+  if gcc "$shd/stkhost.c" "$shd/libstk.so" -Wl,-rpath,"$shd" -o "$shd/stkhost" 2>"$shd/err"; then
+    # stkrun FIXTURE WANT WHAT: the host's output for FIXTURE is the
+    # lines of WANT, each ended by a line break, and it exits 0.
+    stkrun() {
+      local rc
+      rm -f "$shd/stk-$1.out" "$shd/stk-$1.want"
+      timeout --kill-after=10 60 "$shd/stkhost" "$1" > "$shd/stk-$1.out" 2>&1; rc=$?
+      printf '%s\n' "$2" > "$shd/stk-$1.want"
+      if [ "$rc" = 0 ] && cmp -s "$shd/stk-$1.out" "$shd/stk-$1.want"; then pass "shared: stack buffers ($1): $3"
+      else fail "shared: stack buffers ($1): exit $rc, got '$(cat "$shd/stk-$1.out")', not '$2'"; fi
+    }
+    # fill returns 1000+2+70000+4 and leaves p[i] = 2 p[i] + i, the
+    # sentinels untouched.
+    stkrun a "71006 -7 2000 5 140002 11 -7" "a caller's buffer passed to an export: the export reads the caller's bytes, and the caller sees its writes"
+    # put writes 70000..70003; scale returns their sum and triples them.
+    stkrun b $'put -7 70000 70001 70002 70003 -7\n280006 -7 210000 210003 210006 210009 -7' "one caller buffer passed to two exports in turn: the second sees the first's writes"
+    # host_cb sees loc = {5, 6} and makes loc[0] 70005; inner returns
+    # 400+5+6 and writes 70005..70007; host_cb returns 411 + 5; resumed,
+    # outer passes loc and its kept k = 35 back to the host.
+    stkrun c $'inner 411 -7 70005 70006 70007 -7\nresumed 70005 6 35\n416 5 6' "a reentrant callback: the export's local reaches the host, whose local buffer reaches a second export; the first export's frame and the host's update survive"
+    # put writes 20..27 and host_announce returns 20 + 27; deep(7) sums
+    # 64 d + i over d = 0..7 and i = 0..63 (130816), less 47; the host
+    # gets the 8 arrays in order on the way down and back up, disjoint
+    # and each with its values, and one overlaps the buffer
+    # host_announce passed and one lies below it.
+    stkrun d $'put -7 20 21 22 23 24 25 26 27 -7\n130769 8 8 0 1 1' "a callback whose host function passes a local buffer and returns: the resumed export's deeper calls run over those addresses"
+  else fail "shared: stack-buffer fixtures: link the host: $(head -3 "$shd/err")"; fi
 fi
 # Refusals: each names its cause and leaves no output.
 gcc -fPIC -c -x c - -o "$shd/foreign.o" <<<'int z(void) { return 3; }'
@@ -3263,6 +3451,113 @@ rm -f "$out/time.jsonl"
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert "host:assemble" in n and "host:link" in n and any(x.startswith("compileUnit:") for x in n), n' \
   "$out/time.jsonl" && pass "time report covers delegated stages" || fail "time report: delegated stages"
 
+# --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
+# *Reporting*): one entry per pass per compiled unit, at the level the
+# unit ran. The schedule is empty until M1, so every level reports none;
+# each pass's PR adds its counts here.
+for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
+  rm -f "$out/time.jsonl"
+  "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
+done
+# A checked separate link of the two objects recompiles both for the image
+# check: each replay is recorded too.
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
+  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
+    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
+# A replay whose source changed since its object was compiled is refused,
+# and recorded before the refusal.
+cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
+  printf '%s\n' 'int bump2(int x) { return x + 1; }' >> "$out/stale.c" && rm -f "$out/time.jsonl" && \
+  ! "$cc" "$out/oa.o" "$out/ostale.o" -o "$out/tls" --time-report="$out/time.jsonl" 2>"$out/tls.err" && \
+  has -F "recompiles to other assembly than its object's" < "$out/tls.err" && \
+  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["compilations"] == 2, r' "$out/time.jsonl" \
+  && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
+rm -f "$out/time.jsonl"
+# The stage-by-stage timer runs the compiler's stages: its assembly is
+# `compileUnit`'s, at each level, with the schedule's counts.
+opt_timer="$root/.lake/build/bin/opt-timer"
+if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
+  for lvl in -O0 -O1; do
+    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+  done
+  # It resolves lean-cc's options as lean-cc does (the host's PIE default,
+  # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
+  # before the unit note, for a source whose code depends on `__PIE__`.
+  printf '#ifdef __PIE__\nint datum = 2;\n#else\nint datum = 1;\n#endif\nint get(void) { return datum; }\n' > "$out/opt-pie.c"
+  for f in "" -fno-pie -fPIE -fPIC "-O0 -fPIE"; do
+    "$opt_timer" --asm="$out/opt-pie-t.s" -O1 $f "$out/opt-pie.c" > /dev/null 2>"$out/opt-timer.err" && \
+      "$cc" -O1 $f -S "$out/opt-pie.c" -o "$out/opt-pie-d.s" && \
+      python3 -I -c 'import sys; d=open(sys.argv[1]).read(); t=open(sys.argv[2]).read(); k=d.rfind("\n\t.section .note.vcc.unit,"); assert t and k > 0 and d[:k] == t' \
+        "$out/opt-pie-d.s" "$out/opt-pie-t.s" && \
+      pass "opt-timer ${f:-(default)}: lean-cc's assembly" || fail "opt-timer ${f:-(default)}: not lean-cc's assembly $(head -c 300 "$out/opt-timer.err")"
+  done
+  # The last of repeated levels wins, as lean-cc's (the JSON's level).
+  "$opt_timer" -O1 -O0 -fPIE "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["level"] == "O0", r' "$out/opt-timer.jsonl" \
+    && pass "opt-timer: the last -O wins" || fail "opt-timer: repeated -O: $(head -c 300 "$out/opt-timer.err")"
+  # It refuses every option it does not take (another mode, a dependency
+  # file, a host side pass, an output, a timer option after a compiler
+  # word), what lean-cc -S refuses before compiling (an unhonoured
+  # setting) and after (a hidden library name), two inputs, its input or
+  # its standard output as --asm (by path or by a hard link), and a full
+  # device for either output: each with exit 1 and the diagnostic named.
+  # The words are passed one by one (`"$@"`), so that no path is split.
+  cp "$fx/b.c" "$out/opt-src.c"; rm -f "$out/opt-hl.s"; ln "$out/opt-src.c" "$out/opt-hl.s"
+  printf '%s\n' "int fwrite_unlocked(void) { return 0; }" > "$out/opt-ul.c"
+  timer_refuses() { local why=$1; shift
+    "$opt_timer" "$@" > /dev/null 2>"$out/opt-timer.err"; local r=$?
+    [ $r -eq 1 ] && has -F -- "$why" < "$out/opt-timer.err" && pass "opt-timer refuses: $*" \
+      || fail "opt-timer: $* (exit $r): $(head -c 300 "$out/opt-timer.err")"; }
+  timer_refuses "not an option opt-timer takes" -fno-plt "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -E "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -fsyntax-only "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -MD -MF "$out/opt.d" "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -H "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" "-fvcc-frozen-record=$out/x.json" "$fx/b.c"
+  timer_refuses "not an option opt-timer takes" -o "$out/opt-o.s" "$fx/b.c"
+  timer_refuses "--runs=2: not an option opt-timer takes" -O1 --runs=2 "$fx/b.c"
+  timer_refuses "a.c: not an option opt-timer takes" "$fx/a.c" "$fx/b.c"
+  timer_refuses "the verified backend that compiles" -fvisibility=protected "$fx/b.c"
+  timer_refuses "fwrite_unlocked would be hidden" -fvisibility=hidden "$out/opt-ul.c"
+  timer_refuses "is the same file" "--asm=$out/opt-src.c" "$out/opt-src.c"
+  timer_refuses "is the same file" "--asm=$out/opt-hl.s" "$out/opt-src.c"
+  timer_refuses "standard output, where the timings go, is the same file" --asm=/dev/stdout "$fx/b.c"
+  # In lean-cc's order: with the PIE probe needed, the frontend's option
+  # mapping before the backend's refusal; with an explicit code model, a
+  # missing input before the frontend's.
+  timer_refuses "__STDC_NO_THREADS__" -fvisibility=protected -D__STDC_NO_THREADS__=1 "$fx/b.c"
+  timer_refuses "No such file or directory" -fno-pie -D__STDC_NO_THREADS__=1 "$out/opt-missing.c"
+  # The streams as the timer resolves them: standard input and standard
+  # error naming the input or the file.
+  : > "$out/opt-io.txt"
+  "$opt_timer" --asm=/dev/stdin "$fx/b.c" < "$out/opt-io.txt" > "$out/opt-io.txt" 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has -F "is the same file" < "$out/opt-timer.err" \
+    && pass "opt-timer refuses --asm=/dev/stdin naming its standard output's file" || fail "opt-timer: --asm=/dev/stdin (exit $r)"
+  cp "$fx/b.c" "$out/opt-src2.c"; rm -f "$out/opt-al.c"; ln "$out/opt-src2.c" "$out/opt-al.c"
+  "$opt_timer" --asm=/dev/stderr "$out/opt-src2.c" > /dev/null 2>>"$out/opt-al.c"; r=$?
+  [ $r -eq 1 ] && cmp -s "$fx/b.c" <(head -c "$(wc -c < "$fx/b.c")" "$out/opt-src2.c") \
+    && has -F "is the same file" < "$out/opt-al.c" \
+    && pass "opt-timer refuses --asm=/dev/stderr linked to its input" || fail "opt-timer: --asm=/dev/stderr (exit $r)"
+  : > "$out/opt-so.txt"
+  "$opt_timer" "--asm=$out/opt-so.txt" "$fx/b.c" > "$out/opt-so.txt" 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && has -F "standard output, where the timings go" < "$out/opt-timer.err" \
+    && pass "opt-timer refuses --asm naming the file standard output goes to" || fail "opt-timer: --asm = stdout's file (exit $r)"
+  timer_refuses "no space left on device" --asm=/dev/full "$fx/b.c"
+  "$opt_timer" "$fx/b.c" > /dev/full 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer: standard output on a full device is an error" \
+    || fail "opt-timer: stdout on /dev/full (exit $r)"
+  cmp -s "$fx/b.c" "$out/opt-src.c" && pass "opt-timer leaves its input" || fail "opt-timer overwrote its input"
+  "$opt_timer" -Ox "$fx/b.c" > /dev/null 2>"$out/opt-timer.err"; r=$?
+  [ $r -eq 1 ] && [ -s "$out/opt-timer.err" ] && pass "opt-timer refuses an option lean-cc refuses" || fail "opt-timer: unknown level (exit $r)"
+else
+  fail "lake build opt-timer failed: $(tail -3 "$out/opt-timer-build.log")"
+fi
+
 # --- Driver behaviour.
 "$cc" --version | has "^lean-cc " && pass "driver: --version" || fail "driver: --version"
 [ "$("$cc" -dumpmachine)" == "x86_64-pc-linux-gnu" ] && pass "driver: -dumpmachine" || fail "driver: -dumpmachine"
@@ -3671,7 +3966,7 @@ else fail "intake: label-address-static.c: expected the owner and item refusals 
 # loop's run.
 for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 'double', outside the slice" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments; the slice passes at most 22" \
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
          "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
@@ -3679,15 +3974,38 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Seven fixed parameters of a variadic prototype: both parameter bounds
-# (bounds.params, at the declaration and at the call), in that order;
-# the call's seven arguments are within the call's bound (Slice.checkVaArgs,
-# 22), so no slice.call.
-printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
-if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ]; then
-  pass "intake: a call through a seven-fixed-parameter variadic prototype gets both bounds.params, and no slice.call"
+# Seven fixed parameters of a variadic prototype, the seventh on the
+# stack, are within both parameter bounds (Bounds.maxParams, 22), and the
+# call's eight arguments within the call's (Slice.checkVaArgs, 22).
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype is accepted"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
+# Its foreign callee keeps the link's arity gate (six fixed parameters,
+# LinkError.arity, until abi-match PR C3): linked with a gcc definition,
+# the checked link refuses it and writes nothing.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\nint main(void) { return f() != 0; }\n' \
+  > "$out/va-seven-main.c"
+printf 'int v(int a, int b, int c, int d, int e, int f, int g, ...) { return a + g; }\n' > "$out/va-seven-def.c"
+rm -f "$out/va-seven"
+if ! gcc -c "$out/va-seven-def.c" -o "$out/va-seven-def.o" 2>"$out/s1.err"; then fail "intake: va-seven-def.c: gcc: $(head -2 "$out/s1.err")"
+elif "$cc" "$out/va-seven-main.c" "$out/va-seven-def.o" -o "$out/va-seven" 2>"$out/s1.err"; then
+  fail "link: a foreign callee with seven fixed parameters must be refused by the arity gate"
+elif grep -q 'LinkError.arity "v"' "$out/s1.err" && [ ! -e "$out/va-seven" ]; then
+  pass "link: a foreign variadic callee with seven fixed parameters is refused by the arity gate, no image"
+else fail "link: va-seven: $(head -4 "$out/s1.err")"; fi
+# 23 fixed parameters: the call's bound (slice.call, at the call on line
+# 2), then both parameter bounds (bounds.params, at the declaration on
+# line 1 and at the call on line 2), in that order.
+printf 'int v(%s...);\nint f(void) { return v(%s22); }\n' "$(printf 'int, %.0s' $(seq 23))" "$(printf '%s, ' $(seq 0 21))" \
+  > "$out/va-many-fixed.c"
+if "$cc" -fsyntax-only "$out/va-many-fixed.c" 2>"$out/s1.err"; then fail "intake: va-many-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call of the variadic function .v. passes 23 arguments.*\[slice\.call\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:1:5: error: the function .v. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
+  pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
@@ -4531,17 +4849,18 @@ else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every inp
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
-# A unit outside Bounds (more than six parameters, which `lower` rejects,
+# A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
-# from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
+# from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
 # object is written.
-printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a; }\n' > "$out/seven.c"
-if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a seven-parameter function must be rejected"
-else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the slice (1 reason above)" "$out/s1.err" \
-  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
-  || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
-"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
-  || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+printf 'int f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22) { return a0; }\n' > "$out/many23.c"
+if "$cc" -c "$out/many23.c" -o "$out/many23.o" 2>"$out/s1.err"; then fail "compile: a 23-parameter function must be rejected"
+else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*many23.c: outside the slice (1 reason above)" "$out/s1.err" \
+  && [ ! -e "$out/many23.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
+  || fail "compile: bounds.params rejection: $(head -3 "$out/s1.err")"; fi
+rm -f "$out/many23.s"
+"$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
+  || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),
@@ -4862,6 +5181,18 @@ elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "
      || [ "$dn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
+# The compile-time cap calculator (scripts/compile_caps.py, docs/OPTIMISATIONS.md).
+python3 -I "$root/tests/compile_caps_test.py" > "$out/compile-caps-test.log" 2>&1; ccrc=$?
+grep -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/compile-caps-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/compile-caps-test.log")))
+if { [ "$ccrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/compile-caps-test.log"; } || [ "$ccrc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "compile-caps unit tests exited $ccrc: $(tail -3 "$out/compile-caps-test.log")"
+elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1 "$out/compile-caps-test.log")" != "compile-caps: $cn tests" ] \
+     || [ "$cn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 fi # scripts
 
 if area tracker; then
@@ -4873,6 +5204,149 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
 if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
   fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
 fi # tracker
+
+if area theorems; then
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
+# program module is the unit lean-cc compiles now (SKIP on a host whose
+# system headers are not those the module lists), and each proof that
+# scripts/tracker/theorems.toml names proves its statement with the
+# standard axioms only; with each row's proofs rotated (swapped, for
+# two), each is refused, for the reason that its type is another
+# statement.
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
+  passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
+    fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+done
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
+  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
+  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+out, expect = [], []
+for r in rows:
+    ps = r.get("proofs", [])
+    if len(ps) < 2:
+        continue
+    r = dict(r, proofs=ps[1:] + ps[:1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      "the proof's declared type is not the statement\n")
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# Each row with proofs, its program said to be in another module (one of
+# the library's shared modules, a different one for each row, so the
+# rows stay distinct): each proof is refused, as about another module's
+# program.
+taken = {r.get(k) for r in rows for k in ("ast", "file")}
+others = [m for m in ("Common", "Statements", "Run", "Writes", "Says", "Embed", "Place")
+          if f"TrackerTheorems/{m}.lean" not in taken]
+out, expect = [], []
+for r in rows:
+    if not r.get("proofs"):
+        continue
+    if not others:
+        sys.exit("theorems: more proved rows than shared modules to misname as their ast")
+    m = others.pop(0)
+    r = dict(r, ast=f"TrackerTheorems/{m}.lean")
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns, mod = r["namespace"], f"TrackerTheorems.{m}"
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"{ns}.program is not declared in {mod}\n")
+with open(sys.argv[5], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[6], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# Each row with proofs, its statements (and proofs) in the other order:
+# each statement is refused, as not the generic statement of its place.
+templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
+out, expect = [], []
+for r in rows:
+    if len(r.get("proofs", [])) != 2:
+        continue
+    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p, t in zip(r["statements"], r["proofs"], templates):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      f"the statement is not {t} {ns}.program FACT\n")
+with open(sys.argv[7], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[8], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+# The verdicts each checker owes: one per row (theorem-ast.py), one per
+# statement (theorem-proofs.py).
+with open(sys.argv[9], "w", encoding="utf-8") as f:
+    f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
+PY
+read -r want_ast want_proofs < "$out/theorems-counts"
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
+  if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
+done
+for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
+    otherstmt:"a statement other than its place's generic statement is refused"; do
+  nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    # No proved row to perturb (a table of draft rows only): nothing to refuse.
+    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
+    pass "theorems: $nd"
+  else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
+# theorem-ast.py's header list takes absolute paths only: a header line
+# whose path has lost its leading slash makes the list malformed (a FAIL),
+# not a header this host lacks (a SKIP).
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$root/TrackerTheorems/Fib/Program.lean" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+h = "0" * 64
+good = f"System headers: 1\n    {h}  /usr/include/stdio.h\n\n"
+bad = f"System headers: 1\n    {h}  usr/include/stdio.h\n\n"
+ok = ta.listed_headers(good) == [(h, "/usr/include/stdio.h")] and ta.listed_headers(bad) is None
+# The document line: one generated literal, of the recorded digest.
+with open(sys.argv[2], encoding="utf-8") as f:
+    mod = f.read()
+i = mod.index("  ast_document% ") + len("  ast_document% ") + 1
+other = mod[:i] + ("a" if mod[i] != "a" else "b") + mod[i + 1:]
+ok = ok and ta.document_ok(mod) is None and ta.document_ok(other) is not None \
+    and ta.document_ok(mod.replace("  ast_document% ", "  ast_document% \"\" ++ ", 1)) is not None
+# Regeneration overwrites only the row's generated module: one whose
+# document changed is that, a hand-written one quoting its title is not.
+hand = "/-\n# fib: the program (generated; do not edit)\n-/\ndef program := 1\n"
+ok = ok and ta.wrapper(other) == ta.wrapper(mod) and ta.wrapper(hand) != ta.wrapper(mod)
+# ... and one whose header list grew from none, or shrank to none, is too.
+row = {"program": "fib", "namespace": "N", "src": "s.c"}
+none_ = ta.module_text(row, "d", [], "lean-cc x", "0" * 64)
+some_ = ta.module_text(row, "d", [("1" * 64, "/usr/include/a.h"), ("2" * 64, "/usr/include/b.h")], "lean-cc x", "0" * 64)
+ok = ok and ta.wrapper(none_) == ta.wrapper(some_)
+sys.exit(0 if ok else 1)
+PY
+then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
+else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
+fi # theorems
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).

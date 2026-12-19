@@ -19,13 +19,17 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
-| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
+| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
+| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
+| `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
+| `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
@@ -703,7 +707,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `bounds` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack, an implementation limit as the parameter bounds are; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones, is `slice.call`, under `bounds` (the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` is refused by its type alone, apart from the counts, so 22 INTEGER arguments and a trailing `double` get `slice.type` and no `slice.call`; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -752,7 +756,10 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`.
+arguments, going to `bounds`. A demo that compiles is replaced if its
+unblocker still blocks programs: `rgb.c`, `bounds`' demo until
+definitions took stack parameters, by `words.c`, a byte pointer
+converted back to a word pointer.
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
@@ -781,6 +788,137 @@ alone, that every unblocker without a `no_demo` is the only blocker of
 some program, and that `generate.py --check-witnesses` exits 0 on that
 collection. So an unblocker left with no only-blocker program fails the
 tests, not just the page's annotation.
+
+## Theorems
+
+Some programs have a sample theorem (ledger 156, issue #698): one
+interesting fact about what the program prints, such as the value of a
+line (fib's line 38 is `39088169`), not an exhaustive description of its
+output, proved in Lean of the C semantics of the unit lean-cc compiles
+for it, and carried to its machine code by the compiler's safe-program
+corollary. The fact is short to state and hard to get without the whole
+package: the C semantics of every statement the program runs, and the
+compiler's correctness (Kim's preference, relayed by the coordinator,
+2026-12-19). The page's Theorem column (and a row of the program's own
+page) shows the C statement's text, links each statement to its lines at
+the revision published (or, when the table was read at another revision
+than the published one, says so), and names the proofs `theorems.toml`
+lists for it, or says "no proof named yet"; a program with no row shows
+nothing. A row's theorem is shown only for a result built from what its
+program module records: the program's workloads, its one source path,
+that source's SHA-256 and the defines (`collect.py` records each
+program's `defs` and `unit_sha256`; a result without them shows none).
+The digest is the source's before the program's first build, and is
+recorded only if the source has it again immediately before and after
+every compiler invocation (each compile, each repetition of one, and
+each link), so an edit between invocations drops the theorem; an edit
+made and reverted within a single compiler invocation is not detected
+(the digests bound what was on disk between invocations, not what one
+compiler read).
+The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+
+*What a theorem is about.* Its subject is the unit recorded in the
+program's `Program.lean`, compiled with `-O1` on the host whose headers
+that module lists, not the runner's binary whose results the row shows:
+the runner compiles the same source, but with its own headers and by
+another path, and at every level, so its unit and object need not be
+the recorded ones byte for byte.
+
+The theorems are the `TrackerTheorems` library, one directory per program
+(`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
+or its correctness theorems import depends on it
+(`scripts/spec-imports.sh`). Each program has:
+
+* **its program** (`Program.lean`, generated: do not edit), the
+  post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
+  canonical document of its AST record (`-fvcc-ast-record`), embedded by
+  `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
+  elaboration: that the term is the document's program rests on that
+  elaborator, the frontend's decoder and the freezer, which the kernel
+  does not check. `scripts/tracker/theorem-ast.py` writes it, with the
+  defines of the program's `bench/run.py` workload (for fib,
+  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  its document, which the check compares on every host, and lists the SHA-256 of the system
+  headers the record names (the presumed names of the system files the
+  unit's tokens come from, each refused unless an existing absolute file;
+  the unit also depends on headers of macros only, which it does not
+  name);
+* **its statements** (`Spec.lean`): the C theorem, that in the open
+  semantics of the unit (`C.openLTS`), from every initial state, in the
+  environment `Common.env` (`putchar`'s contract and a hosted program's
+  top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
+  has undefined behaviour and every behaviour `Common.Says` the fact: the
+  characters the program passes to `putchar` (`Common.text`, the bytes
+  the calls attempt) have the property (for fib, `Common.Piece '\n' 38
+  "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
+  built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
+  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
+  environment broke its contract, or idled for ever in a call of
+  `putchar`, those passed before are a prefix of characters that have
+  it, or the environment stopped before calling the program in (nothing
+  else: in particular no divergence of the program's own); and the
+  machine-code corollary, that every behaviour of the linked, loaded
+  machine code is, through the boundary relation, a source behaviour that
+  says the fact, or extends a prefix after which the environment broke
+  its contract, or is a stack-exhaustion fault after a prefix of one.
+  Each is `Common.CSpecOf program FACT` or `Common.MachineSpecOf program
+  FACT` (`TrackerTheorems/Statements.lean`). The fact is about the
+  characters the program passes to `putchar`, not that each was written:
+  `putchar` may fail (`EOF`), and what startup and `exit` write is not
+  constrained. The output on descriptor 1 that `putchar`'s responses
+  record is the stream `stdout`'s (the contract's reading, so a buffered
+  C library keeps it: call by call, the bytes each call wrote to the
+  stream, not what reaches the file, which a later write error may
+  lose); startup and `exit` list no reads of modeled memory, `stdout` is
+  open and of byte or no orientation, as at startup, its buffer is the
+  library's own, no foreign code runs inside the library's startup,
+  `putchar` or `exit` (a constructor or `atexit` handler, a signal
+  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
+  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
+  called with `main`'s value; whether it then ends the process, or blocks
+  in its flush, the theorems do not say), all the state of the library that `putchar`
+  touches (the stream's control object, buffer and error indicator) is
+  outside the memory the operations model, and no signal ends the process during a call, at
+  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  contract asks each call to return, while the open semantics also lets
+  the environment idle in one for ever, a behaviour the fact allows); the program is called
+  in as a function the startup can call with no arguments, which for each
+  program its proof shows is `main` (fib's `callIn_main`);
+* **its proofs**: the full description first, `Common.Outcome` of the
+  program's whole output (fib's `c_run` and `machine_run`: the run, the
+  call in, exactly the calls of `putchar` with the output's characters,
+  in order, each returning as its contract allows, then the return of 0
+  and the `.exit 0` response; the environment stopping at the top level; or a breach,
+  whose trace ends with the breaching event, or an idle call of
+  `putchar`, after a prefix of the run), from which the fact follows
+  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
+  description by a derivation of `Run.Reach` (every
+  execution reaches a final state through states of an invariant, but for
+  the environment's waits), composed one function at a time, with the
+  program logic (`VerifiedCCLogic`) and the library's own lemmas
+  (`TrackerTheorems/Logic`); the corollary from it and
+  `Main.compile_safe`, with the image's placement of the startup blocks
+  consistent (`Main.pin_consistent`) and the C theorem's start
+  (`reach_init`) taken from a startup memory with the image's placement
+  facts recorded.
+
+`tests/run.sh`'s `theorems` area checks that each program module is the
+unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
+system headers are not those the module lists; once they match, any
+other unit fails; a module or source that changed during the check, from
+the bytes it validated, fails instead of either verdict), and that each statement is a definition of a
+proposition in the row's `file` whose value is, as written, the generic
+statement of its place applied to the row's program and a fact, the
+same for both (`Common.CSpecOf program FACT`, then
+`Common.MachineSpecOf program FACT`, `TrackerTheorems/Statements.lean`:
+those, `Common`, the contracts and the fact are what a reader trusts),
+with `program` the row's `ast` module's (checked
+for a row with no proofs named too), and each proof a theorem whose declared type is that
+statement, with the standard axioms only (`theorem-proofs.py`, which
+also refuses each row's proofs swapped, for that reason); the audit
+(`scripts/audit.sh`) covers the library as it covers every Lean file.
+When lean-cc's unit for a program changes, regenerate its module with
+`theorem-ast.py` and fix the proofs.
 
 ## Deployment and security
 

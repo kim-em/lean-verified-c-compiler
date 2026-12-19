@@ -127,7 +127,8 @@ def entryLabels (o : Opts) (fi : Nat) (f : Mx.Func) : Code :=
 /-- The context function `fi`, `f`, of a unit whose functions' symbol references are
 `fns` is emitted in, under the assignment `a`. -/
 def SCtx.ofFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
-  { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [] }
+  { fr := Frame.ofFunc f a, a, o, fi, fns, params := fun l => ((f.blocks.lookup l).map (·.params)).getD [],
+    rflt := f.rflt }
 
 /-- The code of one function of a unit whose functions' symbol references are `fns`
 (`funcNames`): its
@@ -139,7 +140,7 @@ def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assign
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term
     (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
-  entryLabels o fi f ++ (prologue c.toFCtx f.params ++
+  entryLabels o fi f ++ (prologue c.toFCtx f.params f.pflt ++
     jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
 
 /-! ### Call frame information
@@ -213,10 +214,11 @@ termination_by n
 decreasing_by unfold shrinkMax at *; omega
 
 /-- The prologue with its CFI. -/
-def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) : List (Item X86Asm.x86_64) :=
+def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
-  krItems ((params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax)
+  krItems ((paramSrcs params fl).flatMap (paramMove c)) ++
+  krItems ((stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 
 /-- The epilogue with its CFI, bracketed by `.cfi_remember_state` and
 `.cfi_restore_state`. -/
@@ -256,9 +258,9 @@ def funcItems (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assig
   let code := emitFunc o fns fi f a
   let c := (SCtx.ofFunc o fns fi f a).toFCtx
   let pre := entryLabels o fi f
-  let pro := prologue c f.params
+  let pro := prologue c f.params f.pflt
   if cfiFits c code then
-    krItems pre ++ [.cfi .startproc] ++ prologueCfi c f.params ++
+    krItems pre ++ [.cfi .startproc] ++ prologueCfi c f.params f.pflt ++
       withEpilogues (epilogue c) (epilogueCfi c) (code.drop (pre.length + pro.length)) ++ [.cfi .endproc]
   else krItems code
 
@@ -509,10 +511,14 @@ def callResolved (u : Mx.Unit) : Mx.Instr → Bool
   | _ => true
 
 /-- A direct call of a function with external linkage the unit does not
-define calls one it declares, with the declaration's widths: its
-arguments' widths are the declaration's parameters' (for a variadic
+define calls one it declares, with the declaration's widths and register
+classes (as `Mx.declFits` for an indirect call): its arguments' widths
+and classes are the declaration's parameters' (for a variadic
 declaration, they start with them: the trailing arguments follow), and
-its result's the declaration's result's (`IfaceMx.callDecl`). The
+its result's the declaration's result's (`IfaceMx.callDecl`). A class
+mismatch would pass an argument in `%xmm` that the callee reads from an
+INTEGER register (C17 6.5.2.2p9 makes such a call undefined; the lowering
+never makes one). The
 lowering gives a direct call the signature of its call type
 (`Lower.sigOf?` of `Slice.callType`: its function type's, extended by
 the trailing arguments' types for a variadic one); the function type is
@@ -523,65 +529,79 @@ same result; that every direct call passes is owed by `Emit.total`. -/
 def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
   | .call f args ret => f.internal || u.funcs.any (·.name == f) ||
       u.decls.any fun d => d.name == f &&
-        (if d.variadic then (d.sig.params.map (fun t => (Mx.width t).n)).isPrefixOf (args.map (·.w.n))
-         else d.sig.params.map (fun t => (Mx.width t).n) == args.map (·.w.n)) &&
-        d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
+        (if d.variadic then (d.sig.params.map Mx.styKey).isPrefixOf (args.map Mx.argKey)
+         else d.sig.params.map Mx.styKey == args.map Mx.argKey) &&
+        d.sig.ret.map Mx.styKey == ret.map Mx.retKey
   | _ => true
 
-/-- A call passes at most `maxArgs` arguments: six in the argument
-registers and sixteen in the outgoing argument area (`stackArgs`,
-`outArea`). -/
+/-- A call passes at most `maxArgs` INTEGER arguments: six in the
+argument registers and sixteen in the outgoing argument area
+(`stackArgs`, `outArea`). -/
 def maxArgs : Nat := argRegs.length + outArea / 8
 
-/-- A call passes at most `maxArgs` arguments, none of them and not its
-result of class SSE (`Mx.Arg.flt`, the result's class: emission passes
-everything in the INTEGER registers and the outgoing stack slots until
-#692's S2b2b passes SSE arguments in `%xmm0`-`%xmm7` and an SSE result
-in `%xmm0`). The count check is on the count only: a call of one of the
-unit's own functions passing more arguments than it has parameters (at
-most six) goes wrong in `Mx` (`Mx.Step.callBad`), so emission's proof,
-whose simulation ends at a wrong source state, needs nothing of it after
-the call, though such a call in a function with no outgoing area
-(`Frame.callsOut` is false) would store its stack arguments over the
-frame; a caller of the raw API is to exclude it, as lowering does
-(`Bounds`, `Typed.callArity`). -/
+/-- A call passes at most `maxSse` SSE arguments, all in `%xmm0`-`%xmm7`
+(none on the stack). -/
+def maxSse : Nat := xmmRegs.length
+
+/-- Parameters of the classes `fl` (`true`: SSE) fit, counted per bank
+(psABI §3.2.3): at most `maxArgs` (22) INTEGER ones, six in the argument
+registers (`argRegs`) and the rest on the stack (`stackParams`), and
+at most eight SSE ones, all in `%xmm0`-`%xmm7` (`xmmRegs`). -/
+def regsFit (fl : List Bool) : Bool :=
+  decide (fl.count false ≤ maxArgs) && decide (fl.count true ≤ maxSse)
+
+/-- A value of class `fl` and width `w` has an ABI type: an SSE one is
+32 or 64 bits (`float`, `double`); every INTEGER width is one. -/
+def sseWidthOk (fl : Bool) (w : Bits) : Bool := !fl || w == .b32 || w == .b64
+
+/-- A call passes at most `maxArgs` (22) INTEGER arguments and at most
+`maxSse` (8) SSE ones (`intArgs`, `sseArgs`, by `Mx.Arg.flt`): the
+INTEGER ones past the sixth on the stack, every SSE one in a register.
+Its SSE arguments and result are 32 or 64 bits (`sseWidthOk`): the
+ABI relation's scalar SSE values (`Abi.abiTy`) have no other width, so
+no such value crosses the ABI (`Abi.ArgsAt`, `Abi.RetAt`); selection makes none. Beyond that
+the check is on the counts only: a call of one of the unit's own
+functions passing more arguments than it has parameters goes wrong in `Mx` (`Mx.Step.callBad`), so
+emission's proof, whose simulation ends at a wrong source state, needs
+nothing of it after the call. A direct call passing more than six
+INTEGER arguments makes its function keep an outgoing area
+(`Frame.callsOut`), whatever its callee. -/
 def callArgsOk : Mx.Instr → Bool
   | .call _ args ret | .callInd _ args ret =>
-      decide (args.length ≤ maxArgs) && args.all (!·.flt) && ret.all (!·.2.1)
+      decide ((intArgs args).length ≤ maxArgs) && decide ((sseArgs args).length ≤ maxSse) &&
+        args.all (fun x => sseWidthOk x.flt x.w) && ret.all (fun p => sseWidthOk p.2.1 p.1)
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
-(`Proof/Emit/EmitChecks.lean`): every function has at most six
-parameters (the argument registers; the source's `Bounds`), returns
-values of its result width and calls only internal functions it defines,
-every directive of the model is placeable (`dirPlaceable`), every call
-passes at most `maxArgs` (22) arguments, none of class SSE and with no
-result of class SSE (`callArgsOk`; `Bounds` bounds every
-non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
-every direct call of an external function the unit does not define has
-its declaration's widths, or, for a variadic declaration, starts with
-its parameters' widths and has its result's (`callDeclared`), and every entry of
-`u.decls` has at most six parameters (for a compiled unit, `Lower.unit`
-keeps the declarations the unit uses, and `Bounds.check` bounds each)
-and no
-floating type (emission passes everything in the INTEGER registers and
-the outgoing stack slots, so
-a call of a floating external function would break the ABI), every
-defined object's alignment is a power of two (`globalAlignOk`), and no defined function has a
-floating type in its signature (for the same reason). Each
+(`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
+registers, the rest on the stack) and eight SSE ones, in registers
+(`regsFit`; the source's `Bounds`; `Emit.total` discharges it, and the
+entry simulation also uses it, `EntryIface.regsFit` and `ParamsFit`: the
+eight-SSE bound gives every SSE parameter its register, while the
+INTEGER ones past the sixth are read from the stack, any number), every function returns values of its result
+width and calls only internal functions it defines, every directive of
+the model is placeable (`dirPlaceable`), every call passes at most
+`maxArgs` (22) INTEGER and `maxSse` (8) SSE arguments (`callArgsOk`;
+`Bounds` bounds every non-variadic call, `Slice.checkVaArgs` and
+`Typed.callArity` the variadic ones), every direct call of an external
+function the unit does not define has its declaration's widths and
+register classes, or, for a variadic declaration, starts with its
+parameters' widths and classes and has its result's width and class
+(`callDeclared`, by `Mx.argKey`, `Mx.styKey`, `Mx.retKey`), every entry of `u.decls` has parameters that
+fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
+declarations the unit uses, and `Bounds.check` bounds each), and every
+defined object's alignment is a power of two (`globalAlignOk`). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
-  u.funcs.all (fun f => decide (f.params.length ≤ argRegs.length) &&
+  u.funcs.all (fun f => regsFit f.pflt &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
-  u.decls.all (fun d => decide (d.sig.params.length ≤ argRegs.length) &&
-    (d.sig.params.all (!·.isFlt) && d.sig.ret.all (!·.isFlt))) &&
+  u.decls.all (fun d => regsFit (d.sig.params.map Sty.isFlt)) &&
   u.globals.all globalAlignOk &&
-  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u)) &&
-  u.funcs.all (fun f => f.sig.params.all (!·.isFlt) && f.sig.ret.all (!·.isFlt))
+  u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all (callDeclared u))
 
 /-! ### The model is the program's (`Object.Models`)
 
@@ -648,8 +668,8 @@ theorem krItems_flatMap {α : Type} (l : List α) (F : α → Code) :
 
 theorem eraseCfi_nil : eraseCfi [] = [] := rfl
 
-theorem eraseCfi_prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) :
-    eraseCfi (prologueCfi c params) = krItems (prologue c params) := by
+theorem eraseCfi_prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) :
+    eraseCfi (prologueCfi c params fl) = krItems (prologue c params fl) := by
   unfold prologueCfi prologue
   simp only [eraseCfi_append, eraseCfi_growCfi, eraseCfi_krItems, eraseCfi_flatMap, eraseCfi_cfi, eraseCfi_nil,
     List.append_nil, krItems_append, krItems_flatMap]
@@ -681,7 +701,7 @@ decreasing_by
   · simp
 
 theorem emitFunc_pro_split (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
-    ∃ rest, emitFunc o fns fi f a = entryLabels o fi f ++ prologue (SCtx.ofFunc o fns fi f a).toFCtx f.params ++ rest := by
+    ∃ rest, emitFunc o fns fi f a = entryLabels o fi f ++ prologue (SCtx.ofFunc o fns fi f a).toFCtx f.params f.pflt ++ rest := by
   unfold emitFunc; dsimp only
   generalize List.foldl _ _ _ = r
   obtain ⟨b, t, n⟩ := r
@@ -922,7 +942,7 @@ theorem emitUnit_secs (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true) :
     ∀ p ∈ (emitUnit o u alloc).sections.zip (emitUnit o u alloc).asm.sections, ObjSection.Models p.1 p.2 := by
   simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, hb⟩, -⟩, -⟩, -⟩, -⟩ := h
   intro p hp
   simp only [emitUnit, List.map_map] at hp hb
   obtain ⟨x, hx, rfl⟩ := mem_zip_map _ _ _ p hp
@@ -1133,9 +1153,23 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most 22 arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, SSE argument and result widths of 32 or 64 bits, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, calls of their declarations' widths and classes)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
+
+/-- Emission leaves the outcome counts empty: the pipeline attaches them
+(`Backend.report`). -/
+theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.passes = [] := by
+  unfold emit at h
+  simp only at h
+  split at h
+  · split at h
+    · split at h
+      · cases h; rfl
+      · cases h
+    · cases h
+  · cases h
 
 /-- The labels an emitted unit's sections define. -/
 def Obj.labels (o : Obj) : List String :=

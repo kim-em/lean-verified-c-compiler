@@ -71,6 +71,7 @@ import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.AbiTests
@@ -97,6 +98,27 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Opt.Plan
+import VerifiedCC.Compile.Opt.Refs
+import VerifiedCC.Compile.Opt.Slots
+import VerifiedCC.Compile.Opt.SlotsTests
+import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.ModelOnly
+import VerifiedCC.Proof.Opt.BSim
+import VerifiedCC.Proof.Opt.TEq
+import VerifiedCC.Proof.Opt.Plan
+import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.SlotsLinearise
+import VerifiedCC.Proof.Opt.Middle
+import VerifiedCC.Proof.Opt.Post
+import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.PassTests
+import VerifiedCC.Proof.Opt.ModelOnlyTests
+import VerifiedCC.Proof.Opt.PlanTests
+import VerifiedCC.Proof.Opt.SimTests
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
@@ -125,6 +147,7 @@ import VerifiedCC.Compile.OpenLoadedTests
 import VerifiedCC.Backend.X64.Frame
 import VerifiedCC.Backend.X64.Seq
 import VerifiedCC.Proof.Emit.Tests
+import VerifiedCC.Proof.Emit.CallInTests
 import VerifiedCC.Proof.Emit.Instr
 import VerifiedCC.Proof.Emit.Total
 import VerifiedCC.Proof.Emit.Data
@@ -237,6 +260,10 @@ import VerifiedCC.Proof.Emit.Gaps
 import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
+import VerifiedCC.Proof.Emit.StackClash
+import VerifiedCC.Proof.Emit.StackClashTests
+import VerifiedCC.Proof.Emit.RegWrites
+import VerifiedCC.Proof.Emit.RegWritesTests
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Emit.Placeable
 import VerifiedCC.Proof.Emit.TotalUnit
@@ -444,6 +471,7 @@ import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
 import VerifiedCC.C.SemTestsTls
+import VerifiedCC.C.SemTestsRebuiltNull
 import VerifiedCC.C.SemTestsSnap
 import VerifiedCC.Sem.MatchTests
 -- Linkage attributes and inline-only definitions (semantics first).

@@ -529,15 +529,21 @@ recorded one differ (a source, header or option changed since the
 compile, say, or the note itself was altered), the callers refuse the unit as stale before
 comparing any image (`staleMessage`: the delivery link and
 `--check-image`). -/
-def compileRecorded (scratch : IO String) (r : UnitRecord.Record) :
+def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
+    (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
       -- The profile of its dialect (as `compileCSrc`), at its level.
-      return (compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p).map fun ob =>
-        (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
+      match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p with
+      | .error e => return .error e
+      | .ok ob =>
+        -- Told of the object inside the replay's scope, so that a failure
+        -- removing its scratch directory does not lose it (`--time-report`).
+        onCompiled ob
+        return .ok (p, ob, UnitRecord.hex16 (UnitRecord.fnv1a64 ob.asm.print) == r.hash)
 
 /-- The refusal of the image `out` for the recorded unit `d` whose
 recompiled assembly does not hash as its record says: the image holds the
