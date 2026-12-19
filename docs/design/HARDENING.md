@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics, the IR, the lowering of VLAs and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; source `alloca` lowering comes later, 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the vacuous gate) in progress (#879) |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the vacuous gate) in progress (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -826,8 +826,9 @@ design note before its first PR*.
   (every frame is probed).
 - **S2a. Dynamic allocations, the code.** Part of milestone 9's VLA and
   `alloca` compiler slice (its allocation sequence), after their C
-  semantics, the IR, VLA lowering and the backend's allocation forms
-  (not the source `alloca` lowering of 7c-2); not TRUSTED. Its allocation sequence probes every page,
+  semantics, the IR and the backend's allocation forms (VLA.md PRs 1,
+  4a, 4b and 5; not the lowering, since S2a works on hand-built `Mx`);
+  not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
   arithmetic, exact-page boundaries, an allocation that does not fit
   reaching the witnessed guard fault, and restoration on the scope exits
@@ -1485,7 +1486,7 @@ sketched:
 | S1a (landed, #792), P1, P2a, C1a, F0, F2a, D1a, D1b1, D2a, D2b1, R1 | nothing |
 | S1b1 (landed, #834) | S1a |
 | S1b2 | S1b1 |
-| S2a | milestone 9's VLA and `alloca` semantics, IR, VLA lowering and the backend's allocation forms, not the source `alloca` lowering of 7c-2 (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; its earlier TRUSTED 7a records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous until 7b |
+| S2a | milestone 9's PRs 1, 4a, 4b and 5 (the IR, the flat semantics and the bridge, the `Mx` forms and selection), not the lowering (PRs 2, 3, 7c-2): S2a works on hand-built `Mx` (S2a is the allocation sequence of milestone 9's compiler slice, emission and proofs only, behind an entry point `emit` does not call); milestone 9's TRUSTED VLA admission PR (7b in docs/design/VLA.md) needs S2a and S1b2, and makes the sequences reachable from `emit` with the no-dynamic-allocation premise on `emit_stackProbed`, `compileObj_stackProbed` and S1b2's statements; its earlier TRUSTED 7a records the flag in the notes and installs the refusal under `-fstack-clash-protection` as a driver gate (re-run on replay; not a `compileObj` refusal, so totality is unchanged), vacuous until 7b |
 | S2b | S2a, S1b2, milestone 9's VLA admission PR (7b in docs/design/VLA.md); it covers every dynamic `Mx` form, the `alloca` ones included, so it does not wait for the `alloca` admission (7c, which needs the frontend's registration of `__builtin_alloca` and its repin, section 8) |
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
@@ -1746,11 +1747,12 @@ scheduled; the repin is that PR's predecessor (section 5,
   only, not of the VLA admission (7b), S2b or P4; if the same repin is
   the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
   depends on that repin through #219.
-- **lean-c-frontend, an erased `sizeof` operand bound:** a profile
-  class (or a retained marker) for a variably modified type name inside
-  a `sizeof` operand whose own type is not variably modified, which the
-  frontend erases with the operand; a predecessor of milestone 9's 7b
-  (docs/design/VLA.md section 3.4). Not yet filed.
+- **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
+  survives elaboration and serialisation, recording that a variably
+  modified type name was erased from a `sizeof` operand whose own type
+  is not variably modified, so the slice can refuse it on the source
+  and frozen paths; with its consumer repin, a predecessor of milestone
+  9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
