@@ -53,4 +53,6 @@ import TrackerTheorems.Hanoi.PBody
 import TrackerTheorems.Hanoi.Facts
 import TrackerTheorems.Hanoi.PFacts
 import TrackerTheorems.Hanoi.Print
+import TrackerTheorems.Hanoi.Frame
+import TrackerTheorems.Hanoi.Call
 import TrackerTheorems.Hanoi.Start

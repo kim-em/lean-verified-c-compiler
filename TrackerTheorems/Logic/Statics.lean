@@ -355,6 +355,41 @@ theorem keeps {m₂ M m₃ : Mem} (hk : Keeps m₂ M) (hs : Stores S M m₃) (hS
     refine ⟨_, .store hs'' hb, hk''.storeMem ?_ n v⟩
     rw [hs''.next]; exact hS b hb
 
+theorem blocks_notMem {m m' : Mem} (h : Stores S m m') {b : BlockId} (hb : b ∉ S) : m'.blocks b = m.blocks b := by
+  induction h with
+  | refl => rfl
+  | @store m' b' n v _ hb' ih =>
+    rw [storeMem_blocks_ne (fun e => hb (by rw [e]; exact hb')), ih]
+
+theorem cellVal_notMem {m m' : Mem} (h : Stores S m m') {b : BlockId} (hb : b ∉ S) (n : Nat) (s : Bool) (al : Nat) :
+    cellVal m' b n s al = cellVal m b n s al := by
+  simp only [cellVal, h.blocks_notMem hb]
+
+theorem fresh {m m' : Mem} (h : Stores S m m') (hf : Mem.Fresh m) : Mem.Fresh m' := by
+  induction h with
+  | refl => exact hf
+  | store _ _ ih => exact fresh_storeMem ih _ _ _
+
+theorem clocked {m m' : Mem} (h : Stores S m m') (hc : Clocked m) : Clocked m' := by
+  induction h with
+  | refl => exact hc
+  | store _ _ ih => exact clocked_storeMem ih _ _ _
+
+theorem consBelow {m m' : Mem} {N : Nat} (h : Stores S m m') (hc : ConsBelow m N) : ConsBelow m' N := by
+  induction h with
+  | refl => exact hc
+  | store _ _ ih => exact consBelow_storeMem ih _ _ _
+
+theorem consistent {m m' : Mem} {pl : BlockId → Nat} (h : Stores S m m') (hc : Consistent m pl) : Consistent m' pl := by
+  induction h with
+  | refl => exact hc
+  | store _ _ ih => exact consistent_storeMem ih _ _ _
+
+theorem placedBelow {m m' : Mem} {pl : BlockId → Nat} {X : Nat} (h : Stores S m m') (hb : Below m pl X) : Below m' pl X := by
+  induction h with
+  | refl => exact hb
+  | store _ _ ih => exact below_storeMem ih _ _ _
+
 end Stores
 
 theorem Pushed.storeMem {m E : Mem} {k : Nat} (h : Pushed m E k) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) :
