@@ -201,10 +201,11 @@ literal, and stores of structure and union values), `block`, `ite`,
 and `goto`*), and `asm` (*Inline assembly*, outside the intake).
 
 A construct outside this set has no rule; an execution that reaches one
-is stuck (`Beh.stuck`). This is not undefined behaviour: the theorems
-will restrict their domain by the compiler's slice predicate
-(`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean` on the frontend-intake
-branch), which accepts a subset of what the semantics covers (it rejects,
+is stuck (`Beh.stuck`). This is not undefined behaviour: Theorem 2' (no
+unexpected stuck states, `Main.NoStuckStatement`; refinement,
+`Main.RefinesAt`, has no such premise) restricts its domain by the compiler's slice
+predicate (`InSlice`, `VerifiedCCSpec/Frontend/Slice.lean`, part of
+`Main.Intake`), which accepts a subset of what the semantics covers (it rejects,
 for example, a `switch` or `goto` whose jump would skip an
 initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
@@ -1976,8 +1977,17 @@ or from the width of its bit-field. Nothing is stored.
 - **Model choice: a check decided by memory is not credited.** For
   `strcpy`, `stpcpy`, `strcat`, `strncat`, `sprintf` and `vsprintf`, the
   bytes needed depend on the contents of memory: the lengths of strings,
-  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`). A
-  contract does not see the memory when it judges a response.
+  or of the formatted output (`ChkNeed.content`, `ChkNeed.zeroFirst`).
+  What the check may do is decided from the arguments alone, not from
+  the lengths in memory: `ChkSpec.FiresV` and `ChkSpec.Fires` decide
+  when it surely fires (the call's precondition holds and its only
+  response is the abort), and `ChkSpec.MayFire` only permits a late
+  abort beside the unchecked function's responses, so for the same
+  arguments and memory a call may either return as the unchecked
+  function does or abort late. The contract a checking function is built from
+  (`Contract.chk`) still gets the shared view of memory
+  (`Mem.sharedView`) in its `pre` and `allowed`, so the base function's
+  own rule (`strcpy`'s copy of the source string, say) can read it.
   - `strcat`, `strncat`, `sprintf` and `vsprintf` (`ChkNeed.zeroFirst`):
     glibc's checking functions refuse an `os` of 0 before they read
     either string or the format, even for `strncat` with `n` 0. This is
@@ -3175,10 +3185,13 @@ undefined cases above) is undefined.
 
 `float` and `double` are IEEE 754 binary32 and binary64 (C17 6.2.5p10,
 F.2; docs/PROFILE.md, *Floating point*), of 4 and 8 bytes, aligned to
-their size; `long double` has no values on the default target (no
-chunk: the frontend refuses it as a value there); on
-`x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the ABI excludes it
-on every target (`abiFmt`). The operations are those of
+their size. In the model, `long double` has no values on the default
+target (`fltFmt` gives no x87 format, so no chunk), also in an AST given
+directly; on `x86_64_linux_ldbl64` it is binary64 (`fltFmt`), and the
+ABI excludes it
+on every target (`abiFmt`). The verified intake refuses `long double`
+values on every target, though the pinned frontend elaborates
+`long double x = 1.0L;`. The operations are those of
 `lean-hardware-float`'s C view (`X86Float.C`, `IEEEFloat.C`), which
 models the profile's dialect: `FLT_EVAL_METHOD == 0`, round to nearest,
 ties to even, no `FENV_ACCESS`. The control modes are fixed: they are
@@ -6213,7 +6226,7 @@ environment's variadic functions are by the abstract arguments
 Only the representation is observable to the program and to the
 environment's operations (`EnvOp`), and only through memory: the
 program may pass `ap` to an external function such as `vprintf`
-(7.21.6.8), which reads the structure and the areas as the psABI lays
+(7.21.6.10), which reads the structure and the areas as the psABI lays
 them out, or read the structure's bytes itself. So the representation is
 in ordinary memory, with exactly that layout: the structure is the
 program's own object (the frontend's composite entry 0, whose layout
@@ -13705,8 +13718,16 @@ And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
 5.1.2.2.1p1; the closed program is stuck at startup); a definition
-less aligned than a declaration of its object in another unit (6.7.5p8
-makes it undefined; `Linked.WF.alignDef`, `def_align_unlinkable`). The
+less aligned than a declaration of its object in another unit
+(`Linked.WF.alignDef`, `def_align_unlinkable`), a comparison of
+effective alignments, not of specifiers. 6.7.5p8 asks of an object's
+other declarations an alignment specifier that specifies equivalent
+alignment, or none, where the definition has one (`_Alignas(long)` and
+`_Alignas(8)` specify equivalent alignment here), and none where it has
+none (its violation is
+undefined, 4p2), so a declaration with no specifier may stand beside a
+definition with one, and `extern _Alignas(16) int g;` beside a plain
+`int g = 1;` is undefined. The
 declaration's alignment is the one the frontend gives it, the ABI's 16
 for an array (of any rank) of at least 16 bytes, so `_Alignas(4) int
 g[2][3] = {{1}};` (or `int g[6]`) with a plain declaration of `g` in

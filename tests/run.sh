@@ -2026,6 +2026,40 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
+#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
+#     __TIMESTAMP__, which follows the modification time of the file it is
+#     expanded in. Unchanged, the link is checked; after the header is
+#     touched, with its bytes and the epoch the same, the replay is stale
+#     and the link is refused, publishing nothing.
+mkdir -p "$sl/ts/inc"
+printf 'const char *vcc_ts(void) { return __TIMESTAMP__; }\n' > "$sl/ts/inc/ts.h"
+printf '#include "ts.h"\n' > "$sl/ts/c.c"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app" "$sl/ts/app2"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -c -Iinc c.c -o c.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app) 2>>"$out/stage.err" \
+   && touch -d '2021-06-01 12:00:00 UTC' "$sl/ts/inc/ts.h" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZ=UTC "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c.o -o app2) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app2" ]; then
+  pass "separate link: SOURCE_DATE_EPOCH does not fix __TIMESTAMP__: a header touched after the compile makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ in a touched header: $(head -3 "$out/stage.err")"; fi
+#     The same header with its bytes and modification time fixed, under a
+#     zone found only through the caller-relative TZDIR: the replay reads
+#     the zone there even with SOURCE_DATE_EPOCH set (the link is checked;
+#     a replay that ignored TZDIR would expand the placeholder), and after
+#     the zone's offset changes the replay is stale and the link refused.
+mkdir -p "$sl/ts/tz/Vcc"
+cp /usr/share/zoneinfo/Etc/GMT-5 "$sl/ts/tz/Vcc/Zone"
+touch -d '2020-01-01 00:00:00 UTC' "$sl/ts/inc/ts.h"
+rm -f "$sl/ts/app3" "$sl/ts/app4"
+if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -o c2.o) 2>"$out/stage.err" \
+   && (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app3) 2>>"$out/stage.err" \
+   && cp /usr/share/zoneinfo/Etc/GMT+3 "$sl/ts/tz/Vcc/Zone" \
+   && { (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" c2.o -o app4) 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
+  pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
+else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
