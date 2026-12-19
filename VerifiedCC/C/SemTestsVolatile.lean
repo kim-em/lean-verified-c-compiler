@@ -1171,8 +1171,8 @@ theorem knr_float_bind_linked :
 /-- **The environment's call of `g` with the SSE `double` `16777217.0`
 enters its body** (`Step.callIn`), `x` holding `16777216.0f`. -/
 theorem knr_float_callIn_linked (log : List Event) :
-    ∃ a₁ m₁, Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [] 0))
-        (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0)) m₁) ∧
+    ∃ a₁ m₁, Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [] 0 0))
+        (.stmt knrBody.body (.endBlock [1] .stop) a₁ (recordEv [] (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) m₁) ∧
       ∀ bk, m₁.blocks 1 = some bk → Mem.getBytes bk 0 4 = ([0, 0, 0x80, 0x4B] : List (BitVec 8)).map .int := by
   obtain ⟨a₁, m₁, hb, hm⟩ := knr_float_bind_linked
   refine ⟨a₁, m₁, .callIn trivial ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil ?_ rfl hb, hm⟩
@@ -1185,7 +1185,7 @@ read as `16777217.0`, and that binding exists (`knr_float_bind_linked`),
 so `Step.callInUB`'s last premise fails. A spurious `.wrong` here would
 excuse any target behaviour after a valid callback. -/
 theorem knr_float_callIn_linked_no_ub (log : List Event) :
-    ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [] 0)) .wrong := by
+    ¬ Step LK EnvSpec.any log (.wait [] mK) (some (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) .wrong := by
   intro h
   cases h with
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
@@ -1224,8 +1224,8 @@ environment's violation**: the shape rule reads `g`'s parameter with the
 type it receives, the promoted `double` (C17 6.5.2.2p6), so the SSE64
 argument has the right shape and the forbidding contract decides. -/
 theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
-    (hc : ¬ E.topLevel (Event.eraseLog log) mK.sharedView (.callIn 64 [.sse 64 d2p24p1] [] 0)) :
-    EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] [] 0) :=
+    (hc : ¬ E.topLevel (Event.eraseLog log) mK.sharedView (.callIn 64 [.sse 64 d2p24p1] [] 0 0)) :
+    EnvViolation LK E log [] mK (.callIn 64 [.sse 64 d2p24p1] [] 0 0) :=
   .inr ⟨mK, .nil, .inr ⟨0, knrDecl, knrBody, ⟨0, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide +kernel, rfl⟩,
     .inl hc⟩
 
@@ -1233,7 +1233,7 @@ theorem knr_float_callIn_forbidden (E : EnvSpec) (log : List Event)
 violation, whatever the contract: `g`'s `float` parameter is received as
 a `double`, so a 32-bit SSE argument has the wrong shape. -/
 theorem knr_float_callIn_sse32_impossible (E : EnvSpec) (log : List Event) (x : BitVec 32) :
-    ¬ EnvViolation LK E log [] mK (.callIn 64 [.sse 32 x] [] 0) := by
+    ¬ EnvViolation LK E log [] mK (.callIn 64 [.sse 32 x] [] 0 0) := by
   intro hv
   have hsh : CallInShape LK mK 64 [.sse 32 x] := by
     rcases hv with ⟨hsh, -⟩ | ⟨m₁, hops, hsh, -⟩
@@ -1295,8 +1295,8 @@ theorem call_vol_param_entry {L' : Linked} {E : EnvSpec} {log e c k a stk m s k'
     cases hasVolParam _ <;> simp
 
 /-- **So does a callback** (`Step.callInVol`). -/
-theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops top s k' a' stk' m'}
-    (h : Step L' E log (.wait stk m) (some (.callIn f args ops top)) (.stmt s k' a' stk' m')) :
+theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops lo top s k' a' stk' m'}
+    (h : Step L' E log (.wait stk m) (some (.callIn f args ops lo top)) (.stmt s k' a' stk' m')) :
     (hasVolParam a'.body = false ∧ s = a'.body.body) ∨ (hasVolParam a'.body = true ∧ s = volEntry a'.body) := by
   cases h
   case callIn => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
