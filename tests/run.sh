@@ -3601,23 +3601,84 @@ timed_pair "time report covers delegated stages" "$delegated" "the linked image 
 
 # --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
 # *Reporting*): one entry per pass per compiled unit, at the level the
-# unit ran. The schedule is empty until M1, so every level reports none;
-# each pass's PR adds its counts here.
-for lvl in -O0 -O1 -O2 -O3 -Os -Og; do
-  rm -f "$out/time.jsonl"
+# unit ran. The schedule is constant folding (M1), at every level but
+# -O0. Each pass's PR adds its counts here.
+#   outcome_rows REPORT...: the outcome rows of each report, by unit, the
+#   compilation ordinal dropped (so that a unit's rows in a two-unit
+#   invocation compare with its own compilation's).
+outcome_rows='import json, sys
+def rows(f):
+    r = json.loads(open(f).readline())
+    d = {}
+    for o in r["outcomes"]:
+        d.setdefault(o["unit"], []).append({k: v for k, v in o.items() if k != "compilation"})
+    return r, d
+'
+#   At -O0 nothing runs: two units recorded, no rows.
+rm -f "$out/time.jsonl"
+"$cc" -O0 "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
+python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
+  "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
+#   At every other level, one fold row per unit, each the unit's own
+#   compilation's (a.c's folds -7 / 2's negation, so its counts differ
+#   from b.c's, which has nothing to fold).
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
-    "$out/time.jsonl" && pass "time report: outcome counts at $lvl (two units recorded, none scheduled)" || fail "time report: outcome counts at $lvl"
+  "$cc" $lvl -S "$fx/a.c" -o "$out/tla.s" --time-report="$out/ta.jsonl" && "$cc" $lvl -S "$fx/b.c" -o "$out/tlb.s" --time-report="$out/tb.jsonl" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ub, 1)], r
+assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 1, 0)] and c(b[ub]) == [("fold", 0, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$fx/a.c" "$fx/b.c" \
+    && pass "time report: outcome counts at $lvl (a fold row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
 done
-# A checked separate link of the two objects recompiles both for the image
-# check: each replay is recorded too.
-"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && "$cc" -c "$fx/b.c" -o "$out/ob.o" && rm -f "$out/time.jsonl" && \
-  "$cc" "$out/oa.o" "$out/ob.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
-  python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); n=[p["pass"] for p in r["passes"]]; assert r["compilations"] == 2 and r["outcomes"] == [] and sum(x.startswith("replay:") for x in n) == 2, r' \
-    "$out/time.jsonl" && pass "time report: replayed units recorded" || fail "time report: replayed units recorded"
+#   The fold in the emitted code: 6 * 7 is an imul at -O0, the constant
+#   42 at every other level.
+printf 'int f(void) { return 6 * 7; }\n' > "$out/fold.c"
+fok=1
+"$cc" -O0 -S "$out/fold.c" -o "$out/fold-O0.s" && grep -q imul "$out/fold-O0.s" && ! grep -q '\$42\b' "$out/fold-O0.s" || fok=0
+for lvl in -O1 -O2 -O3 -Os -Og; do
+  "$cc" $lvl -S "$out/fold.c" -o "$out/fold$lvl.s" && grep -q '\$42\b' "$out/fold$lvl.s" && ! grep -q imul "$out/fold$lvl.s" || fok=0
+done
+[ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
+  || fail "constant folding: 6 * 7 not folded as expected"
+# A checked separate link of two objects recompiles both for the image
+# check: each replay is recorded too, with its unit's own counts. Both
+# units are compiled at -O1, and each has code that depends on the level
+# (a fold: an imul at -O0, the constant 42 at -O1), so that a replay at
+# -O0 would fail the check (-O1 and -O2 give the same code here).
+printf 'int g(void);\nint main(void) { return g() - 6 * 7; }\n' > "$out/ra.c"
+printf 'int g(void) { return 2 * 21; }\nint h(int x) { return x; }\n' > "$out/rb.c"
+rok=1
+for u in ra rb; do
+  "$cc" -O0 -S "$out/$u.c" -o "$out/$u-0.s" && "$cc" -O1 -S "$out/$u.c" -o "$out/$u-1.s" && \
+    grep -q imul "$out/$u-0.s" && ! grep -q '\$42\b' "$out/$u-0.s" && grep -q '\$42\b' "$out/$u-1.s" && ! grep -q imul "$out/$u-1.s" || rok=0
+done
+rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
+[ $rok = 1 ] && "$cc" -O1 -c "$out/ra.c" -o "$out/ora.o" --time-report="$out/ta.jsonl" && "$cc" -O1 -c "$out/rb.c" -o "$out/orb.o" --time-report="$out/tb.jsonl" && \
+  "$cc" -fvcc-require-image-check "$out/ora.o" "$out/orb.o" -o "$out/tlr" --time-report="$out/time.jsonl" 2>/dev/null && \
+  timeout --kill-after=10 60 "$out/tlr" && \
+  python3 -I -c "$outcome_rows"'
+r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
+ua, ub = sys.argv[4], sys.argv[5]
+n = [p["pass"] for p in r["passes"]]
+assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
+assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
+assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ub]), r
+strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
+assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
+c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
+assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, b)' \
+    "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$out/ra.c" "$out/rb.c" \
+    && pass "time report: a checked separate link of two -O1 units with level-dependent code, the image checked, each replay recorded with its unit's own counts" \
+    || fail "time report: replayed units recorded"
 # A replay whose source changed since its object was compiled is refused,
 # and recorded before the refusal.
-cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
+"$cc" -O1 -c "$fx/a.c" -o "$out/oa.o" && cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   printf '%s\n' 'int bump2(int x) { return x + 1; }' >> "$out/stale.c" && rm -f "$out/time.jsonl" && \
   ! "$cc" "$out/oa.o" "$out/ostale.o" -o "$out/tls" --time-report="$out/time.jsonl" 2>"$out/tls.err" && \
   has -F "recompiles to other assembly than its object's" < "$out/tls.err" && \
@@ -3625,13 +3686,23 @@ cp "$fx/b.c" "$out/stale.c" && "$cc" -c "$out/stale.c" -o "$out/ostale.o" && \
   && pass "time report: a stale replay recorded before its refusal" || fail "time report: stale replay: $(tail -1 "$out/tls.err")"
 rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages: its assembly is
-# `compileUnit`'s, at each level, with the schedule's counts.
+# `compileUnit`'s, at each level, with the schedule's counts (at -O1,
+# constant folding's, timed as its own stage, with a.c's counts in its
+# own lean-cc report; none at -O0).
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
-    "$opt_timer" --runs=2 $lvl "$fx/b.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
-    python3 -I -c 'import json,sys; rs=[json.loads(l) for l in open(sys.argv[1])]; assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==[] and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==["lower","checkLowered","linearise","ssa","checkLinearised","select","prepare","place","emit"] and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
-      "$out/opt-timer.jsonl" "${lvl#-}" && pass "opt-timer $lvl: the compiler's stages, timed" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
+    rm -f "$out/ta.jsonl"
+    "$opt_timer" --runs=2 $lvl "$fx/a.c" > "$out/opt-timer.jsonl" 2>"$out/opt-timer.err" && \
+    "$cc" $lvl -S "$fx/a.c" -o "$out/ot.s" --time-report="$out/ta.jsonl" && \
+    python3 -I -c 'import json,sys
+rs = [json.loads(l) for l in open(sys.argv[1])]
+own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
+mid = ["pass:fold"] if sys.argv[2] != "O0" else []
+want = ["lower","checkLowered","linearise","ssa"] + mid + ["checkLinearised","select","prepare","place","emit"]
+assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
+assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
+      "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done
   # It resolves lean-cc's options as lean-cc does (the host's PIE default,
   # the code-model flags, the unit's tag): its assembly is `lean-cc -S`'s
