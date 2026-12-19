@@ -2634,3 +2634,36 @@ theorem fnptr_call_bounds :
         (.call (fnPtrE (fnTy (List.replicate 23 intQ))) (Array.replicate 23 i0) (fnTy (List.replicate 23 intQ)) false))) =
     ([], ["bounds.params"], [], ["bounds.params"]) := by
   decide +kernel
+
+/-- The messages of `check`, or `none` if elaboration failed. -/
+private def msgs? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (check p).toList.map (·.message)
+
+private def holds (m s : String) : Bool := (m.splitOn s).length > 1
+
+/-! The messages of fn-ptr F3a's refusals name the unblocker that lifts
+them (scripts/tracker/unblockers.toml routes by them): a conversion
+between a pointer to a function and one to an object or `void`, and a
+`__builtin_memcpy` operand so converted, give J.5.7's extension and not
+F3b; only `(void *)0` against a function pointer names F3b. -/
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { void *v = (void *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { int *v = (int *)fp; return v != 0; }").map
+  (fun ms => ms.any (holds · "J.5.7") && !ms.any (holds · "F3b")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { return fp == (void *)0; }").map
+  (fun ms => ms.any (holds · "null pointer constant '(void *)0'") && ms.any (holds · "until fn-ptr F3b")
+    && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { F q = (F)(void *)0; return q != 0; }").map
+  (fun ms => ms.any (holds · "until fn-ptr F3b") && !ms.any (holds · "J.5.7")) == some true
+#guard (msgs? "typedef int (*F)(int); F fp; int main(void) { unsigned char b[8]; __builtin_memcpy(b, fp, 8); return b[0]; }").map
+  (fun ms => ms.any (holds · "('&fp')") && !ms.any (holds · "F3b")) == some true
+
+/-! A call through a pointer to a function type outside `Ty.fn` reports
+the pointer's type (`slice.type`, `fnPtrTyMsg`), not the generic callee
+message: unprototyped (the functions entry's alone). A pointer whose
+function type is the slice's, refused for another reason (here
+`volatile`, at its declaration), says so. -/
+#guard (msgs? "int (*p)(); int main(void) { return p(1); }").map
+  (fun ms => ms.any fun m => m.startsWith "the called pointer has type" && holds m "without a prototype") == some true
+#guard (msgs? "int (* volatile p)(int); int main(void) { return p(1); }").map
+  (fun ms => ms.any (holds · "though its function type is the slice's")) == some true

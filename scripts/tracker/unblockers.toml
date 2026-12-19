@@ -410,8 +410,9 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 # --- Rules ------------------------------------------------------------------
 
 # fn-ptr F3b's refusals name it ("... outside the slice until fn-ptr
-# F3b"): function-pointer parameters and results, variadic arguments and
-# memcpy operands holding one, conversions between function pointers,
+# F3b"): function-pointer parameters and results, variadic arguments
+# holding one, conversions between function pointers, '(void *)0'
+# against one,
 # '&f', and structures or unions whose only reason is a member holding
 # one (Slice.compFnPtrHeld).
 [[rule]]
@@ -436,6 +437,7 @@ also = true
 code = "slice.type"
 match = "points to a function type without a prototype"
 unblocker = "functions"
+alone = true
 
 [[rule]]
 code = "slice.type"
@@ -448,6 +450,17 @@ unblocker = "fn-ptr"
 code = "slice.expr"
 match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
 unblocker = "gnu-ext"
+
+# A conversion between a pointer to a function and one to an object or
+# to void, other than of '(void *)0', and a __builtin_memcpy operand so
+# converted: no C17 conversion, but J.5.7's common extension (GCC's and
+# POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
+# the generic pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "a common extension, J\\.5\\.7"
+unblocker = "gnu-ext"
+alone = true
 
 # The conversions between integers and pointers to functions name fn-ptr
 # F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
@@ -517,9 +530,13 @@ type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
+# Not where the function type is the slice's and something else about
+# the pointer (a qualifier, an alignment, an array of arrays) is refused
+# (Slice.fnPtrTyMsg): that has its own unblocker.
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
+match = "^(?!.*though its function type is the slice's)"
 unblocker = "fn-ptr"
 also = true
 

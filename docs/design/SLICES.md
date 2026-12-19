@@ -1274,13 +1274,16 @@ Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
 `slice.expr`, each message naming F3b): a function-pointer parameter or
 result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
-union member holding one (`Slice.memberOk`), every pointer conversion
-from or to a function pointer (`Slice.ptrToPtrConv`; a
-`__builtin_memcpy` operand converted from one, `Slice.checkMemcpyPtr`,
-which F3b's C17 conversions, between function pointer types, do not
-lift: C17 converts no non-null function pointer to `void *`, and a copy
-of a function pointer object's bytes takes `&fp`, an object pointer),
-and `&f` (a designator decays without it). Also refused until F3b: the
+union member holding one (`Slice.memberOk`), a pointer conversion
+between function pointer types (`Slice.ptrToPtrConv`), and `&f` (a
+designator decays without it). Refused, and not lifted by F3b
+(`slice.conv`, routed to gnu-ext): a conversion between a function
+pointer and an object pointer or `void *`, other than of `(void *)0`
+below, which C17 does not define (6.3.2.3p1, p8) and J.5.7 lists as a
+common extension, and with it a `__builtin_memcpy` operand converted
+from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
+`&fp`: a copy of a function pointer object's bytes passes its address,
+an object pointer, which F3a admits). Also refused until F3b: the
 null pointer constant `(void *)0` compared with a function pointer, in
 either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
 `p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3), which

@@ -1,6 +1,8 @@
-/* Outside the slice until fn-ptr F3b (original work, Apache-2.0): a
-   pointer to a function as an operand of __builtin_memcpy, converted to
-   'const void *'.
+/* Outside the slice, and still after fn-ptr F3b (original work,
+   Apache-2.0): a pointer to a function as an operand of __builtin_memcpy,
+   converted to 'const void *', a conversion C17 does not define
+   (6.3.2.3p1, p8; J.5.7's common extension). A copy of the pointer's
+   bytes passes '&f'.
    expect: slice.conv */
 static int inc(int x) { return x + 1; }
 int main(void) {

@@ -797,9 +797,12 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # The address of a shared library's function (CODE-MODELS section 2): in
 # a function body, ld refuses its PC-relative reference in a PIE, and a
 # -no-pie link takes it through a canonical PLT entry, checked; as an
-# address word in our data, the check refuses the link, PIE or not:
-# with no direct call, the model's link has no definition of it, and
-# with one, the loader writes our word.
+# address word in our data, what the link makes of the function
+# decides: given no address in the image (the word alone), the model's
+# link has no definition of it; given a PLT entry by a direct call, the
+# loader writes our word, a dynamic relocation the check refuses (both
+# models); given a canonical PLT entry at -no-pie by a body taking its
+# address too, the word is resolved at link time and the check accepts.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"

@@ -521,7 +521,7 @@ def fnPtrTyMsg (what : String) (q : QualType) : String :=
       else match (sigTyWhy "result" ret).orElse fun _ =>
           (ps.zipIdx.filterMap fun (p, i) => sigTyWhy s!"parameter {i + 1}" p).head? with
         | some w => w
-        | none => "outside the slice"
+        | none => "outside the slice, though its function type is the slice's"
     | none => "outside the slice"
   s!"{what} has type '{QualType.show q}', a pointer to a function type: {why}"
 
@@ -806,6 +806,16 @@ def ExprNode.fenvAccess : ExprNode → Bool
   | .atomicRMW (.arith _ _ _ _ _ f) .. => f
   | _ => false
 
+/-- Whether `q` is a null pointer constant converted to a pointer
+(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
+conversions and identity casts: a pointer that points to no object. -/
+def nullStart : Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
+  | .mk (.conv .cast x _ _) .. => nullStart x
+  | .mk (.conv .nullToPointer _ _ _) .. => true
+  | _ => false
+termination_by structural q => q
+
 /-- Why a cast of a pointer to its own type is refused (`checkConv`): a
 pointer to a function's is fn-ptr F3b's, with its other conversions. -/
 def identityMsg (src : QualType) : String :=
@@ -820,8 +830,10 @@ pointer constants, casts to `void`, conversions between integer types
 slice, either way (`ptrToIntConv`, `intToPtrConv`), and conversions of
 a scalar to `_Bool`. A function designator's decay (C17 6.3.2.1p4) is
 admitted to a pointer to its own function type of the slice (`Ty.fn`,
-fn-ptr F3a), as a callee (`checkCallee`) or as a value. -/
-def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false) : Result :=
+fn-ptr F3a), as a callee (`checkCallee`) or as a value. `nullSrc` says
+the operand is a null pointer constant (`nullStart`), for the messages. -/
+def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool := false)
+    (nullSrc : Bool := false) : Result :=
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
@@ -851,15 +863,15 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between two pointers to function types, is outside the slice until fn-ptr F3b"
     | true, _ | _, true =>
       -- The frontend converts a null pointer constant `(void *)0` compared
-      -- with a function pointer, or cast to one, by `pointerToPointer`
-      -- (or converts the function pointer to `void *`), not by
-      -- `nullToPointer` (C17 6.3.2.3p3): fn-ptr F3b's, with the frontend's fix.
-      if CType.isVoidPtr src.ty || CType.isVoidPtr dst.ty then
-        reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and 'void *' (no C17 conversion, 6.3.2.3p1, p8, but for a null pointer constant '(void *)0', which the frontend converts so when it is compared with a function pointer or cast to one), is outside the slice until fn-ptr F3b"
+      -- with a function pointer, or cast to one, by `pointerToPointer`, not
+      -- by `nullToPointer` (C17 6.3.2.3p3): fn-ptr F3b's, with the
+      -- frontend's fix. Any other conversion between a pointer to a
+      -- function and one to an object or `void` is no C17 conversion
+      -- (6.3.2.3p1, p8) but a common extension (J.5.7).
+      reject "slice.conv" loc (if nullSrc && CType.isVoidPtr src.ty then
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place of a null pointer constant's conversion when the constant is compared with a function pointer or cast to one, is outside the slice until fn-ptr F3b"
       else
-      reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or 'void *' (no C17 conversion, 6.3.2.3p8), is outside the slice"
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give), is outside the slice")
     | _, _ =>
       reject "slice.conv" loc
         s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only between pointer types of the slice, 'void *' included)"
@@ -1465,16 +1477,6 @@ def checkMemberCondArms (loc : SrcPos) : Expr → Result
   | .mk (.deref q _) .. => checkCondArms .base loc q
   | _ => ok
 
-/-- Whether `q` is a null pointer constant converted to a pointer
-(`(void *)0`, C17 6.3.2.3p3), possibly through a chain of pointer
-conversions and identity casts: a pointer that points to no object. -/
-def nullStart : Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x
-  | .mk (.conv .cast x _ _) .. => nullStart x
-  | .mk (.conv .nullToPointer _ _ _) .. => true
-  | _ => false
-termination_by structural q => q
-
 /-- Interim refusal (#221, Codex rounds 13 to 16; decision 72): a
 conversion to a pointer to a structure or union (`dst`) is accepted only
 in recognised forms: a null pointer constant (`nullStart`: the frontend
@@ -1607,7 +1609,7 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- A function designator's decay (C17 6.3.2.1p4): its operand is no
   -- object, so it is checked as a designator, not as an expression.
   | .conv .functionDecay e _ _, fl => checkConv loc .functionDecay e.ty ty fl ++ checkFnDesignator loc e fl
-  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl ++ checkExpr e (floats := fl)
+  | .conv k e _ _, fl => checkBackCast loc k e ty ++ checkConv loc k e.ty ty fl (nullStart e) ++ checkExpr e (floats := fl)
   | .unary _ k e, false =>
     (if intKind k then ok else reject "slice.expr" loc "a unary operator outside integer arithmetic") ++
       checkExpr e
@@ -1739,7 +1741,7 @@ until fn-ptr F3b, as any conversion from one is (`ptrToPtrConv`). -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
-      reject "slice.conv" loc "a __builtin_memcpy operand converted from a pointer to a function is outside the slice until fn-ptr F3b"
+      reject "slice.conv" loc "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -1796,7 +1798,9 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
       (if fty.params.length ≤ maxCallArgs then ok else
         reject "slice.call" loc
           s!"a call through a pointer to a function with {fty.params.length} parameters; the slice passes at most {maxCallArgs}")
-    | _ => reject "slice.expr" loc "only calls of a named function or through a pointer to a function of the slice are in the slice"
+    | _ =>
+      if CType.isFnPtr fn.ty.ty then reject "slice.type" loc (fnPtrTyMsg "the called pointer" fn.ty) else
+      reject "slice.expr" loc "only calls of a named function or through a pointer to a function of the slice are in the slice"
 
 /-- A function designator as a decay's operand (C17 6.3.2.1p4): a named
 function, or the dereference of a pointer to a function (`*fp`,

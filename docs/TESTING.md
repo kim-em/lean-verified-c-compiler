@@ -200,8 +200,14 @@ slice's parameter bound (`Bounds`, `[bounds.params]`): it was on by
 default until generator version 3, when lean-cc began compiling C. The opt-in feature `+fnptr` adds
 function pointers (`int (*)(int, int)` locals, indirect calls,
 `dt_apply`), whose function-pointer parameters are outside the slice
-until fn-ptr F3b; it is kept for that slice, and both slice checks reject its output (the lexical fallback
-checks the first slice whatever features were generated). The opt-in
+until fn-ptr F3b; it is kept for that slice. The lexical fallback, which
+checks the first slice whatever features were generated, rejects every
+`+fnptr` program. The real intake (since fn-ptr F3a) rejects one that
+calls `dt_apply`, whose prototype takes a function pointer, but accepts
+one whose function pointers are locals only, with `dt_apply` uncalled:
+medium seed 3 calls it, and is the rejected example of the driver tests
+(tests/difftest/quick.sh); medium seeds 7 and 10 and small seed 3 do
+not. The opt-in
 feature `+loops` adds `do`-`while` and `for` loops (with and without a
 step, and `for (;;)` left by `break`) and guarded `break` and `continue`
 inside loop bodies, all in the first slice since milestone 4; every loop

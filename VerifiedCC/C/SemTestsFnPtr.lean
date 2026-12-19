@@ -26,7 +26,8 @@ yet kept out until milestone 14's callback registration, #236):
 
 A function pointer rebuilt from bytes that are not its eight intact
 fragments in order, for instance after `__builtin_memcpy` writes one
-byte of its representation with the value it already had, is the
+byte of its representation with the value it already had, is, when
+every byte is determinate (else `mixed`, `Mem.Decode.fnIndet`), the
 integer-to-pointer conversion of the address they spell
 (`Mem.Decode.fnInts`, `Mem.IntToFunPtr`). Its fragments are revealed,
 not exposed, so where no function block is exposed it has empty
@@ -38,7 +39,10 @@ out; the object-pointer case is TS 6010's, `Mem.Decode.ptrInts`):
   pointer is an address with empty provenance;
 * `overwrite_not_whole`: seven fragments of a pointer and one integer
   byte, as the memcpy witness leaves them, are not one pointer's
-  fragments in order.
+  fragments in order;
+* `witness_load` and `witness_call`: concretely, in a memory whose `f`
+  is live at `0x1000` and unexposed, those bytes load as `.addr 0x1000`,
+  and `p(43)` through it goes `wrong`.
 
 fn-ptr F5's exposure rule for function pointers (#754) flips
 `rebuilt_unexposed` for that witness.
@@ -160,5 +164,93 @@ not its eight fragments in order. -/
 theorem overwrite_not_whole (q : Ptr) (z : BitVec 8) :
     Mem.wholePtr ((List.range 7).map (fun i => (.frag q i : AByte)) ++ [.int z]) = none := by
   simp [Mem.wholePtr, List.range_succ]
+
+/-! ### The `c17-152` witness, concretely
+
+A memory with one live function block `f`, placed at `0x1000` and not
+exposed. `p`'s eight bytes after the one-byte write of the witness
+(`__builtin_memcpy((unsigned char *)&p + sizeof p - 1, &zero, 1)`): its
+first seven fragments, then the integer byte 0, which is the address's
+own last byte. They load at `Chunk.fnPtr` as the address `0x1000` with
+empty provenance (`Mem.Decode.fnInts`, `Mem.IntToFunPtr.none`), and a
+call through it, its argument evaluated, goes `wrong` (`witness_call`). -/
+
+/-- `f`'s block: live, at `0x1000`, not exposed. -/
+def wBlk : Block :=
+  { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x1000,
+    exposed := false, born := 0, died := none, kind := .function (some 0) "f", volatile := [] }
+
+/-- The memory of the witness: `f`'s block alone. -/
+def wMem : Mem :=
+  { blocks := fun b => if b = 0 then some wBlk else none, next := 1, clock := 1, ambRep := id,
+    vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+
+/-- `p`'s bytes after the write: seven fragments of `f`'s pointer and the
+byte 0. -/
+def wBytes : List AByte :=
+  (List.range 7).map (fun i => (.frag (.blk 0 0) i : AByte)) ++ [.int 0]
+
+theorem wMem_noFunExposed : NoFunExposed wMem := by
+  intro b blk hb _
+  simp only [wMem] at hb
+  split at hb
+  · cases hb; rfl
+  · cases hb
+
+theorem wReveal : Mem.RevealFrags wMem wBytes wMem := by
+  have hl : Mem.LivePtr wMem (wMem.norm (.blk 0 0)) := ⟨wBlk, by simp [wMem], rfl⟩
+  have hr : Mem.RevealPtr wMem (wMem.norm (.blk 0 0)) wMem :=
+    .blk (.known (blk := wBlk) (by simp [wMem]) rfl rfl)
+  simp only [wBytes, List.range, List.range.loop, List.map, List.cons_append, List.nil_append]
+  exact .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+    .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .other (by intro p i h; cases h) .nil
+
+theorem wInts : Mem.intBytes wMem wBytes = some (bytesOfInt 8 0x1000) := by
+  decide
+
+/-- **The witness's bytes load as `f`'s address with empty provenance.** -/
+theorem witness_load : Mem.Decode wMem .fnPtr wBytes wMem (.ptr (.addr 0x1000)) := by
+  have hv : (BitVec.ofNat 64 (natOfBytes (bytesOfInt 8 0x1000)) : BitVec 64) = 0x1000 := by decide
+  have h := Mem.Decode.fnInts (m := wMem) (bs := wBytes) (by decide) wReveal wInts
+    (p := .addr (BitVec.ofNat 64 (natOfBytes (bytesOfInt 8 0x1000))))
+    (.none fun b ⟨blk, hb, _, ho, he, _⟩ => by
+      simp [wMem_noFunExposed b blk hb ho] at he)
+  rw [hv] at h
+  exact h
+
+/-- **And a call through it goes `wrong`**, its argument evaluated, as
+`p(43)` (`Step.callUB`). -/
+theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont} {k : Cont}
+    {act : Act} {stk : List Frame} {m : Mem} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen}
+    {ty : QualType} {fp fa : Footprint} :
+    Step L E log (.expr (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])
+      c k act stk m) none .wrong := by
+  have hn : ∀ b, m.norm (.addr 0x1000) ≠ .blk b 0 := by intro b; simp [Mem.norm]
+  have hv : ∀ p vs fps, valsOf [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa] = some (.ptr p :: vs, fps) →
+      p = .addr 0x1000 := by
+    intro p vs fps h
+    simp only [valsOf, Option.map_some, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at h
+    exact h.1.1.symm
+  have hcs : ¬ ∃ l s, CallStep L E log (.op (.call fn args fty gen) ty [.val (.ptr (.addr 0x1000)) fp,
+      .val (.int 43) fa]) c k act stk m l s := by
+    rintro ⟨l, s, h⟩
+    obtain ⟨_, _, _, _, _, kids, _, _, p, vs, fps, b, hp, hk, hb⟩ := callStep_blk h
+    cases hp with
+    | here => exact hn b (hv p vs fps hk ▸ hb)
+    | kid hi hk' =>
+      have hm := List.mem_of_getElem? hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+      rcases hm with rfl | rfl <;> cases hk'
+  refine Step.callUB (@Plug.here _ (.op (.call fn args fty gen) ty
+      [.val (.ptr (.addr 0x1000)) fp, .val (.int 43) fa])) ?_ ?_ ?_ ?_ hcs
+    (by simp [RExpr.rmwOpen, heldRead, rmwOpenList])
+  · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · refine ⟨Or.inr ?_, ?_⟩
+    · rintro ⟨p, vs, fps, b, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+    · rintro ⟨p, vs, fps, b, _, _, _, _, _, h1, -, h2, -⟩; exact hn b (hv p vs fps h1 ▸ h2)
+  · intro x hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl <;> rfl
 
 end VerifiedCC.C.SemTestsFnPtr

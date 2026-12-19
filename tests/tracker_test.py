@@ -578,14 +578,31 @@ check("classify: fn-ptr F3a's refusals (F3b, F5, a second blocker) are fn-ptr",
       ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
           "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
           "the slice until fn-ptr F5") == ["fn-ptr"]
-      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type', "
-              "between a pointer to a function and 'void *' (as the frontend converts a null pointer constant "
-              "'(void *)0' compared with a function pointer or cast to one), is outside the slice until fn-ptr F3b") == ["fn-ptr"]
+      and ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to void' to 'pointer to a function type' "
+              "of a null pointer constant '(void *)0' to a pointer to a function, which the frontend gives in place "
+              "of a null pointer constant's conversion when the constant is compared with a function pointer or cast "
+              "to one, is outside the slice until fn-ptr F3b") == ["fn-ptr"]
       and ca_("slice.member", "a member of a structure or union outside the slice (incomplete, ...) is outside the "
               "slice; it also has a member holding a pointer to a function, a second blocker, fn-ptr F3b's")
       == ["aggregates", "fn-ptr"]
       and ca_("slice.type", "pointer arithmetic on a pointer to a structure or union with a member holding a pointer "
               "to a function is outside the slice until fn-ptr F3b") == ["fn-ptr"])
+check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
+      "operand so converted, are gnu-ext",
+      ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
+          "between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, "
+          "p8, but a common extension, J.5.7, which GCC and POSIX give), is outside the slice") == ["gnu-ext"]
+      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (no C17 "
+              "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
+              "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
+check("classify: an unprototyped function pointer is functions alone; a fn-ptr whose function type is the "
+      "slice's is not fn-ptr",
+      ca_("slice.type", "the called pointer has type 'pointer to a function type () returning int', a pointer to a "
+          "function type: it points to a function type without a prototype (C17 6.7.6.3p14), outside the slice "
+          "(unprototyped function types are the functions entry's)") == ["functions"]
+      and "fn-ptr" not in ca_("slice.type", "the called pointer has type 'volatile pointer to a function type "
+                              "(int) returning int', a pointer to a function type: outside the slice, though its "
+                              "function type is the slice's"))
 check("classify: va_arg and the varargs builtins are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
