@@ -337,12 +337,15 @@ def sArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 0) (.fixed 2
 def iLv : LocalVar := { name := "i", type := intTy, align := 4, loc := pos0 }
 
 /-- A body with no statement: it takes no address and assigns nothing,
-so a named local without an initialiser is `register`-like
-(`C.regLikeIn`). -/
+so a named local without an initialiser and with no alignment specifier
+is `register`-like (`C.regLikeIn`). -/
 def fb0 : FunctionBody := { params := #[], locals := #[], body := .null }
 /-- `sLv` named in the source, so `register`-like in `fb0`; `sLv`
 itself, unnamed, is not. -/
 def sRegLv : LocalVar := { sLv with source := "s" }
+/-- `sRegLv` with an alignment specifier, which no `register` object has
+(C17 6.7.5p2): not `register`-like. -/
+def sAlignLv : LocalVar := { sRegLv with explicitAlign := some 4 }
 def s13Lv : LocalVar := { name := "s", type := compTy 13, align := 4, loc := pos0 }
 def u11Lv : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
 def u12ArrLv : LocalVar := { name := "a", type := .mk (.array (compTy 12) (.fixed 2)) {} none, align := 4, loc := pos0 }
@@ -362,6 +365,7 @@ theorem comp_init :
       (Slice.checkCompInit cs fb0 [] "f" sArrLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit cs fb0 [] "f" sRegLv).rejections.isEmpty = false ∧
       (Slice.checkCompInit cs fb0 ["s"] "f" sRegLv).rejections.isEmpty = true ∧
+      (Slice.checkCompInit cs fb0 [] "f" sAlignLv).rejections.isEmpty = true ∧
       (Slice.checkCompInit #[] fb0 [] "f" sLv).rejections.isEmpty = false ∧
       (Slice.checkCompInit cs fb0 [] "f" iLv).rejections.isEmpty = true := by
   decide +kernel
@@ -378,6 +382,16 @@ theorem comp_init :
 #guard ids? "struct t { int k; union { int i; char c; } u; }; void g(struct t *); int f(void) { struct t v; g(&v); return v.k; }" == some ["slice.init"]
 #guard ids? "union u { int i; char c; }; int f(void) { union u v; v.c = 1; return v.c; }" == some ["slice.init"]
 #guard ids? "struct s { unsigned char c; }; int f(void) { struct s v; return v.c + 1; }" == some ["slice.init"]
+-- A union held through a member array is held by value.
+#guard ids? "union u { int i; char c; }; struct o { union u a[2]; int k; }; void g(struct o *); int f(void) { struct o v; g(&v); return v.k; }" == some ["slice.init"]
+-- A character view of the padding (a read the semantics picks, `c17-13`).
+#guard ids? "struct s { char c; int i; }; void g(struct s *); int f(void) { struct s v; g(&v); unsigned char *p = (unsigned char *)&v; return p[1]; }" == some []
+-- A jump past the declaration is admitted; one back to before it, which
+-- would reach it again (C17 6.8p3), is `slice.goto-back`.
+#guard ids? "struct s { int a; }; int f(void) { goto set; struct s v; set: v.a = 7; return v.a; }" == some []
+#guard ids? "struct s { int a; }; int f(int n) { again: ; struct s v; v.a = n; if (n-- > 0) goto again; return v.a; }" == some ["slice.goto-back"]
+-- An alignment specifier takes the object out of 6.3.2.1p2's case.
+#guard ids? "struct s { int a; }; int f(void) { _Alignas(4) struct s v; return v.a; }" == some []
 
 def volLv : LocalVar := { name := "s", type := compTy 0, align := 4, loc := pos0 }
 /-- The initialisation of `s`'s `volatile` member, which the intake refuses. -/

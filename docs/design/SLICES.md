@@ -308,11 +308,13 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   automatic, `C.localAlign`), never more than 16 (`checkCompObj`,
   `checkAlign`); an automatic object of structure or union type, or an
   array of them, declared with an initialiser is zeroed first
-  (`Step.initAgg`, `C.initPre`), so its padding is never indeterminate;
-  one without an initialiser is admitted unless it holds a union by value
-  at any depth or is `register`-like (`checkCompInit`; since the
-  aggregates unblocker's PR A, docs/C-SEMANTICS.md `c17-13`, `c17-146`,
-  and `c17-147` for the non-character reads of its unstored members);
+  (`Step.initAgg`, `C.initPre`), so its padding is determinate after
+  the initialiser (a later byte copy from an uninitialised structure can
+  bring `.undef` bytes into it); one without an initialiser is admitted
+  unless it holds a union by value at any depth or is `register`-like
+  (`checkCompInit`; since the aggregates unblocker's PR A,
+  docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
+  integer reads of its unstored members);
   no structure or union reachable from the type of a
   global or function the unit defines or uses, through pointer members
   too, has an enumerated member or a member holding a complex or

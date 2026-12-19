@@ -1,7 +1,8 @@
 /* In the slice: automatic structures and arrays of structures declared
    without an initialiser, every member read stored first: filled through
    a pointer by another function (a hash context, as WjCryptLib's), by
-   member assignments, element by element, and a structure holding a
+   member assignments, element by element, a structure declared in a loop
+   body (reached again on each iteration), and a structure holding a
    union only through a pointer (original work, Apache-2.0). */
 int putchar(int c);
 
@@ -58,6 +59,16 @@ int main(void) {
     a[i].y = -i;
   }
   hex((unsigned)(a[0].c + a[1].x + a[2].y + a[2].c));
+
+  unsigned t = 0;
+  for (int i = 0; i < 3; i++) {
+    struct pt q;
+    q.c = (char)i;
+    q.x = i + 1;
+    q.y = 2 * i;
+    t += (unsigned)(q.c + q.x * q.y);
+  }
+  hex(t);
 
   union u v = { 0x11223344u };
   struct ref r;

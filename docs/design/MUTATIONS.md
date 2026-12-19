@@ -5971,7 +5971,9 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 them, declared without an initialiser, unless it holds a union by value
 at any depth or is `register`-like (`C.regLikeIn`; docs/C-SEMANTICS.md,
 `c17-146`). `m4s-r1-union-init` was updated for the changed text (`some
-c`), and `m4s-r3-comp-init-struct` now refuses what the change admits.
+c`), and `m4s-r3-comp-init-struct` now refuses a local of entry 0
+alone (a structure holding no union) without an initialiser, which the
+change admits.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
