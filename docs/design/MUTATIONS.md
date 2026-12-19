@@ -7516,8 +7516,8 @@ follows the declaration conjunct, which lost its `!f.type.variadic`.
 The frontend evaluates every initialiser value in place, at its own step
 (lean-c-frontend's decision 56, lean-c-frontend#318), so it no longer
 hoists a value naming the object into an `__initv.N` temporary, and holds
-a GNU range's value in a `__range.N` temporary when it reads an object as
-well as when it has side effects. `Slice.checkHoisted`, `Expr.hoistSafe`,
+the value of a GNU range of more than one element in a `__range.N`
+temporary when it reads an object as well as when it has side effects. `Slice.checkHoisted`, `Expr.hoistSafe`,
 `Expr.hoistedRead`, `hoistedSelfRef?` and `isUserInitvName` are deleted,
 and `Expr.initPure` is `Expr.readsNothing`. The eleven mutations of that
 code are retired (their rows above say so): `s1-range-hoisted`,

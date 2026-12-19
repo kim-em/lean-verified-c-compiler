@@ -78,8 +78,9 @@ private def initialised : String :=
 -- The mask does distinguish padding where there is some (outside the slice).
 #guard (masks? "struct s { char c; int i; } v = {1, 2};").map (·.all allDefined) == some false
 
--- A GNU range initialiser with a side effect, or that reads an object
--- (since lean-c-frontend's decision 56, lean-c-frontend#318), goes
+-- A GNU range initialiser of more than one element with a side effect,
+-- or that reads an object (since lean-c-frontend's decision 56,
+-- lean-c-frontend#318), goes
 -- through a `__range.N` temporary of the enclosing block (an `int` local, assigned by the first
 -- store and read by the others). The semantics may perform the stores in
 -- any order, so a read could precede the assignment: outside the slice
@@ -130,6 +131,10 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 -- for it (`checkLocal`); accepted before, while the frontend stored the
 -- value in place (docs/COMPLETENESS.md, *GNU range designators*).
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [1] = 0}; return a[0]; }" == some ["slice.range"]
+-- The same with no store of the range left: refused for the temporary
+-- alone. A range of one element gets no temporary: one store, accepted.
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
 -- A byte swap or bit count reads what its operand reads.
 #guard ids? "int f(void) { unsigned i = 0; unsigned a[3] = {[0 ... 1] = __builtin_bswap32(i), [2] = ++i}; return a[0] == a[1]; }" ==
   some ["slice.range", "slice.range"]
@@ -1151,8 +1156,9 @@ trapping): accepted, as within the array. Since lean-c-frontend's
 decision 56 (lean-c-frontend#318) the frontend evaluates it in place,
 after `first()`, as GCC (`-O0`) does: before, it hoisted the value before
 `first()`, and the intake refused the addresses that may be undefined.
-If `first()` returns, the addition is undefined in every order C17
-6.7.9p23 allows (6.5.6p8); if it ends the execution, list order is
+If `first()` returns, an out-of-bounds address (`s.a + 3`, `&s.a[3]`)
+is undefined in every order C17 6.7.9p23 allows (6.5.6p8; `s.a + 2`,
+`&s.a[2]` and `&s.a[1]` are defined controls); if it ends the execution, list order is
 defined where C17 also allows the addition first (docs/C-SEMANTICS.md,
 c17-39). The elaborated initialiser keeps each value in its own store:
 no local besides `s`. -/
@@ -1173,6 +1179,18 @@ theorem inplace_address_accepted : True := by
         | some b => b.locals.toList.map (·.name)
         | none => []
     unless locals == some ["s"] do throwError m!"locals: got {repr locals}"
+    -- The steps of `s`: `first()` is stored first, the address last.
+    let kinds := (elab? (pre ++ "s.a + 3}; return s.a[0]; }")).map fun p =>
+      p.functions.toList.flatMap fun f => match f.body with
+        | some { body := .block _ ss, .. } => ss.toList.flatMap fun
+            | .init "s" st => st.toList.filterMap fun
+                | .store _ (.mk (.call ..) _ _ _) => some "call"
+                | .store _ (.mk (.ptrAdd ..) _ _ _) => some "add"
+                | .store _ _ => some "other"
+                | _ => none
+            | _ => []
+        | _ => []
+    unless kinds == some ["call", "other", "add"] do throwError m!"store order: got {repr kinds}"
   trivial
 
 /-- A C local named `__initv` that shadows another, which the frontend

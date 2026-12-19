@@ -903,10 +903,11 @@ theorem frontend_regLike_erased2 : True := by
 
 def erasedAsmSrc : String :=
   "int f(void) {\n" ++
-  "  unsigned char c, d;\n" ++
+  "  unsigned char c, d, e;\n" ++
   "  (void)sizeof ({ __asm__ (\"\" : \"=m\" (c)); 0; });\n" ++
   "  (void)_Generic(0, int: 0, default: ({ __asm__ (\"\" :: \"m\" (d)); 0; }));\n" ++
-  "  return c + d;\n" ++
+  "  (void)sizeof ({ __asm__ (\"\" :: \"rm\" (e)); 0; });\n" ++
+  "  return c + d + e;\n" ++
   "}\n"
 
 /-- The locals of `erasedAsmSrc`'s `f` by source name, with whether each
@@ -923,7 +924,9 @@ def erasedAsmLikes : Except String (List (String × Bool × Bool)) :=
 `sizeof`, `d` in an unselected `_Generic` association) leaves no trace in
 the body, but the frontend marks its object `notRegisterable` (since
 lean-c-frontend#312, 4d074b96), so neither is taken as `register`-like,
-as GCC requires a memory operand's object to have an address. -/
+as GCC requires a memory operand's object to have an address. An erased
+operand that also allows a register (`e`, `"rm"`) sets no mark, so its
+object stays `register`-like (GCC accepts a `register` object there). -/
 theorem frontend_regLike_erased_asm : True := by
   run_tac do
     match erasedAsmLikes with
@@ -933,6 +936,9 @@ theorem frontend_regLike_erased_asm : True := by
         match got.find? (·.1 == n) with
         | some (_, r, mk) => unless !r && mk do throwError m!"{n}: register-like {r}, marked {mk}"
         | none => throwError m!"no local {n} in {got}"
+      match got.find? (·.1 == "e") with
+      | some (_, r, mk) => unless r && !mk do throwError m!"e: register-like {r}, marked {mk}"
+      | none => throwError m!"no local e in {got}"
   trivial
 
 end VerifiedCC.C.SemTestsIndet

@@ -576,8 +576,8 @@ structural comparison of `Ast.Program`).
   `docs/TOOLCHAIN.md`), so the intake
   refuses, by a conservative test, not a check of an observable
   difference, a list where some value may read or modify memory
-  (`Slice.Expr.initPure`), and either the stores are out of layout order
-  (`layoutDescentAt?`) or such a value names the object and there is a
+  (`Slice.Expr.initPure`), and either the stores (`.store` steps) are out
+  of layout order (`layoutDescentAt?`) or such a value names the object and there is a
   zero or string step (`Slice.checkInitOrder`). So `struct P p = {.y = n, .x = 0};`
   is refused though `n` is an ordinary local independent of `p`, and no
   observation changes.
@@ -589,10 +589,13 @@ structural comparison of `Ast.Program`).
   a range's value in a `__range.N` temporary when it reads an object, not
   only when it has side effects: the range's first store assigns the
   temporary and its later stores read it, so the value is evaluated
-  once. The intake has no rule for that temporary and refuses the range,
-  so `int a[2] = {[0 ... 1] = n, [1] = 0};` and `int a[4] = {[0 ... 3] =
-  n};`, which the intake accepted while the frontend repeated such a
-  value at each element, are now refused
+  once. It does so only for a range of more than one element (`[0 ... 0]
+  = n` is one store, accepted). The intake has no rule for that
+  temporary and refuses the range. So `int a[2] = {[0 ... 1] = n, [1] =
+  0};`, which the intake accepted while the frontend repeated such a
+  value at each element (one read survived the override), is now
+  refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
+  replicated reads (`checkReplicated`), is refused for the temporary too
   (`tests/lean/IntakeTests.lean`, the range guards). A range of values
   that read nothing (`[0 ... 1] = 7`) stays accepted. Lifting the
   refusal means admitting the temporary: its assignment in the first

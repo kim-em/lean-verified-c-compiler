@@ -1,8 +1,9 @@
 /* Outside the slice (original work, Apache-2.0): an initialiser that
    writes into the object being initialised, around string members
    designated out of layout order (C17 6.7.9p19, p23): refused by
-   Slice.checkInitOrder (out of layout order with a side effect, and a
-   value naming x beside string steps).
+   Slice.checkInitOrder for a value naming x beside string steps (its
+   layout-descent test looks only at .store steps, and the list has
+   one).
    expect: slice.init-order */
 struct S { char a[2]; int i; char b[2]; };
 int main(void) {
