@@ -929,22 +929,25 @@ Its canary is at offset 16, `[B - 16, B - 8)`, and every slot, save,
 spill and edge entry lies below it; the unprotected frame of the same
 function is the one above, unchanged. -/
 
-/-- Every declared slot of `f` is laid out in `fr`, at an offset `o`
-with `16 + size ≤ o ≤ size`: below the canary and inside the frame. -/
+/-- Every declared slot `s` of `f` is laid out in `fr`, at an offset `o`
+with `16 + s.size ≤ o`, below the canary, and `o` at most the save
+area's start, `fr.spillBase - 8 · #saves`, so before the saves, spills
+and edge buffer. -/
 def slotsBelowCanary (f : Mx.Func) (fr : Frame) : Bool :=
   f.slots.all fun s => match fr.slots.lookup s.id with
-    | some o => decide (16 + s.size ≤ o ∧ o ≤ fr.size)
+    | some o => decide (16 + s.size ≤ o ∧ o ≤ fr.spillBase - 8 * fr.saves.length)
     | none => false
 
 /-- The rest of a protected frame below the canary: the canary at 16; the
 saves exactly the registers `a` uses, each 8 bytes inside the save area
 `[saveBase, spillBase)`, at offsets 16 or more; as many spills as `a`
 needs, after them; the edge buffer; and the outgoing area at the bottom,
-inside the frame. -/
+inside the frame, whose size is a multiple of 16. -/
 def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
   fr.canary == some 16 && 16 ≤ fr.size &&
   fr.saves.map (·.1) == usedSaved f a &&
   fr.saves.all (fun (_, o) => 16 + 8 ≤ o && 8 + fr.spillBase - 8 * (usedSaved f a).length ≤ o && o ≤ fr.spillBase) &&
+  (fr.saves.map (·.2)).Nodup && fr.size % 16 == 0 &&
   16 ≤ fr.spillBase && fr.spills == spillCount f a &&
   fr.spillBase + 8 * fr.spills ≤ fr.edgeBase &&
   fr.edgeBase + 8 * edgeCount f + outAreaOf f ≤ fr.size
@@ -955,11 +958,13 @@ def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
 #guard [0, 5, 1, 2, 3, 4].map (frameOf slotsFn (spillAll slotsFn)).slotOff =
   [some 9, some 14, some 32, some 48, some 56, some 80]
 
--- `slotsFn`, every offset determined by its slot's alignment in both
--- frames: unprotected, the 8-aligned slot at 32 (4 would give 28), the
--- 4-aligned one at 56 (2 would give 54); protected, everything moves down,
--- the 16-aligned slot from 48 to 64 (8 would give 56), and the size from
--- 144 to 160.
+-- `slotsFn`: unprotected, the 2-aligned slot at 14 (1 would give 13, 4
+-- 16), the 8-aligned one at 32 (4 would give 28), the 4-aligned one at 56
+-- (2 would give 54) and the 32-requested one at 80 (32 unclamped would
+-- give 96); protected, everything moves down, the 16-aligned slot from 48
+-- to 64 (8 would give 56), and the size from 144 to 160. (A larger
+-- alignment than declared does not always show: 16 for the 8-aligned slot
+-- would also give 32.)
 #guard (Frame.ofFunc slotsFn (spillAll slotsFn)).slots = [(0, 9), (5, 14), (1, 32), (2, 48), (3, 56), (4, 80)]
 #guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).slots = [(0, 17), (5, 22), (1, 40), (2, 64), (3, 72), (4, 96)]
 #guard (Frame.ofFunc slotsFn (spillAll slotsFn) true).size = 160
@@ -982,8 +987,9 @@ def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
 #guard outAreaOf ops = 128
 
 -- `sumto`'s spills and edge entries, protected: spill 0 at `rsp + 112`
--- and spill 11 at `rsp + 24`; edge entries 0 and 1 at `rsp + 16` and
--- `rsp + 8`, the last 8 bytes above the bottom.
+-- and spill 11 at `rsp + 24`; edge entry 0 at `[rsp + 16, rsp + 24)` and
+-- entry 1 at `[rsp + 8, rsp + 16)`; `[rsp, rsp + 8)` is padding (the size
+-- rounded to 16).
 #guard (Frame.ofFunc sumto (spillAll sumto) true).spillOff 0 = 112
 #guard (Frame.ofFunc sumto (spillAll sumto) true).spillOff 11 = 24
 #guard (Frame.ofFunc sumto (spillAll sumto) true).edgeOff 0 = 16
@@ -1008,8 +1014,15 @@ def restBelowCanary (f : Mx.Func) (a : Assignment) (fr : Frame) : Bool :=
 -- `2 ^ 31` bytes it is `2 ^ 31`, which does not.
 def hugeFn (n : Nat) : Mx.Func :=
   { leafFn with name := { name := "huge" }, slots := [{ id := 0, size := n, align := 16, volatile := [] }] }
-#guard (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true).rspOff 16 = 2 ^ 31 - 16
-#guard (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true).rspOff 16 = 2 ^ 31
+#guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31 - 16)) (spillAll (hugeFn (2 ^ 31 - 16))) true)
+  = some (2 ^ 31 - 16)
+#guard (fun fr => fr.canary.map fr.rspOff) (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true)
+  = some (2 ^ 31)
+
+-- No unprotected frame has a canary.
+#guard (unit1.funcs ++ frameUnit.funcs ++ mixUnit.funcs ++ unit3.funcs ++ (manyParams 8).funcs).all fun f =>
+  (Frame.ofFunc f (spillAll f)).canary.isNone
+#guard regsUnit.funcs.all fun f => (Frame.ofFunc f (regsAl f)).canary.isNone
 #guard (Frame.ofFunc (hugeFn (2 ^ 31)) (spillAll (hugeFn (2 ^ 31))) true).size = 2 ^ 31 + 16
 
 end VerifiedCC.Proof.Emit.FrameGoldenTests

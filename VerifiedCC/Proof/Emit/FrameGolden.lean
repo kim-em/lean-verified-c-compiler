@@ -21,8 +21,8 @@ open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Em
 
 /-- Slots aligned to 1, 2, 8, 16, 4 and 32 (the last given 16,
 `slotAlign`), each stored to and read back. The sizes are chosen so that
-each alignment shows in the offsets (`FrameGoldenTests.lean` lists
-them): the 2-aligned slot is at 14, where alignment 1 would give 13 and 4
+a smaller alignment than each slot's shows in the offsets, in the frame
+`FrameGoldenTests.lean` names for each: the 2-aligned slot is at 14, where alignment 1 would give 13 and 4
 would give 16, the 8-aligned one at 32 (4: 28), the 4-aligned one at 56
 (2: 54) and the 32-aligned one at 80, where alignment 32 would give 96. -/
 def slotsFn : Mx.Func where

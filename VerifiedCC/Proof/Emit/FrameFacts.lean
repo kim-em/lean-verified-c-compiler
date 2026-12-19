@@ -7,7 +7,8 @@ import VerifiedCC.Backend.X64.Frame
 /-!
 # Emission proof toolkit: facts about frames
 
-The shape of `Frame.ofFunc f a` (`Backend/X64/Frame.lean`), as offsets
+The shape of `Frame.ofFunc f a p` (`Backend/X64/Frame.lean`; `p = true`
+for a protected frame), as offsets
 below the frame base `B`. An object at offset `o` of `n` bytes occupies
 `[B - o, B - o + n)`, so it is described by the offset interval
 `[o - n, o)`:
@@ -29,8 +30,9 @@ and `edgeBase = spillBase + 8 · spills` (`ofFunc_layout`). Disjointness
 of any two kinds of object follows by arithmetic from these; the common
 ones are stated (`slot_disjoint`, `spill_disjoint_*`, …).
 
-Each fact about the backend's frame holds of `Frame.ofFunc f a p` for
-either `p` (milestone 11, P2a; the two about the flat semantics'
+Each layout fact about the backend's frame holds of `Frame.ofFunc f a p`
+for either `p`, and the canary facts (*The canary*, below) of `p = true`
+(milestone 11, P2a; the two about the flat semantics'
 projection, `slotOff_at` and `frameOf_size`, are of the unprotected
 frame, which `frameOf` projects; most state the weaker bound `8 ≤ o - s.size`,
 which holds of both): with `p = true` the slots start at offset 16
