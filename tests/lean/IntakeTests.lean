@@ -170,6 +170,30 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(void) { int a[3] = {[0] = 1, [2] = (a[1] = 9, 2)}; return a[1]; }" == some ["slice.init-order"]
 #guard ids? "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some []
 #guard ids? "int f(void) { int a[2] = {[1] = a[0]}; return a[1]; }" == some ["slice.init-order"]
+/-- A read of a subobject no earlier step stored would see the
+semantics' zero prefill, where C17 gives an indeterminate value
+(`selfReadAt?`): refused, as is passing an address of the object to a
+call. -/
+theorem self_read_rejected : True := by
+  run_tac do
+    let r := ["struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / *(&s.b)}; return s.b; }",
+      "struct S { unsigned char a, b; }; int f(void) { struct S s = {1, 1 / s.b}; return s.b; }",
+      "int f(void) { int a[2] = {a[1], 1}; return a[0]; }",
+      "int f(void) { int a[2] = {1, a[1]}; return a[0]; }",
+      "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }"].map ids?
+    unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
+  trivial
+
+/-- A read of a stored subobject, a member included, a write, and a
+scalar's whole-object store, which has no prefill, are accepted. -/
+theorem self_read_stored_accepted : True := by
+  run_tac do
+    let r := ["int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
+      "struct S { int a, b; }; int f(void) { struct S s = {1, s.a ? 2 : 3}; return s.b; }",
+      "int f(void) { int a[2] = {(a[1] = 9, 1), 2}; return a[1]; }",
+      "int f(void) { int x = x + 1; return x; }"].map ids?
+    unless r.all (· == some []) do throwError m!"got {repr r}"
+  trivial
 -- Another local's compound literal or statement expression (which
 -- `Expr.namesLocal` counts as naming any object).
 #guard ids? "int f(void) { int *x = (int[2]){1, 2}; int y = 0; return y; }" == some ["slice.expr"]
@@ -2166,6 +2190,14 @@ private def floatsOnly (src : String) : Bool :=
   (fun ids => !ids.contains "slice.init-order") == some true
 #guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
   (fun ids => !ids.contains "slice.range") == some true
+/-- A replicated floating operation is refused (`Expr.floatValued`):
+each of its evaluations may give its own NaN. -/
+theorem range_float_op_rejected : True := by
+  run_tac do
+    let r := (idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = 0.0 / 0.0}; return a[1].x; }").map
+      (·.contains "slice.range")
+    unless r == some true do throwError m!"got {repr r}"
+  trivial
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
 -- whose NaN's sign and payload are unspecified) is not.

@@ -7525,3 +7525,15 @@ code are retired (their rows above say so): `s1-range-hoisted`,
 `s1-hoisted-idx-conv`, `s1-hoisted-addr-one-past`, `s1-hoisted-names`,
 `s1-hoisted-temp-only`, `s1-init-pure-hoisted`,
 `s1-hoisted-read-volatile` and `s1-user-initv`. No mutation is added.
+
+Codex round 2 of #749 found that a value reading a subobject before any
+step stores it sees the zero prefill, and that a replicated floating
+operation may choose another NaN at each store. Four mutations were
+added, run once and killed by their named tests:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read` | Frontend/Slice | Slice.selfReadAt?: a value reading a subobject no earlier step stored is in the slice | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-read-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a read of any constant path of the object counts as stored | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-read-whole` | Frontend/Slice | Slice.checkInitOrder: a whole-object store is checked for self-reads too | tests/lean/IntakeTests `self_read_stored_accepted` | not measured |
+| `s1-range-float` | Frontend/Slice | Slice.replicatedAt?: a replicated floating operation is in the slice | tests/lean/IntakeTests `range_float_op_rejected` | not measured |

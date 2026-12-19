@@ -583,14 +583,36 @@ structural comparison of `Ast.Program`).
   observation changes.
   Lifting the refusal means the semantics adopting the pinned GCC's order for
   these initialisers, and the intake rule then going.
+* **An initialiser value that may read a subobject of its object that
+  no earlier step stored** (`slice.init-order`, `Slice.selfReadAt?`).
+  The semantics fills the object with zeros first (`Step.initAgg`), so
+  such a read gives 0 where C17 gives an indeterminate value, which for
+  a character subobject whose address is taken is an unspecified one
+  (`struct S { unsigned char a, b; } s = {1, 1 / *(&s.b)};`). The intake
+  refuses a value naming the object unless it reads nothing (an address
+  computation) or only reads, by a constant path, subobjects earlier
+  steps stored, and writes by one: `int a[2] = {1, a[0]};` and `{(a[1]
+  = 9, 1), 2}` are accepted, `{a[1], 1}`, `{1, a[1]}`, `struct S s = {
+  s.x + 1 }` and a value passing the object's address to a call (`{1,
+  f(&s.b)}`) are refused, an array of scalars included (no prefill there,
+  but the read is of an indeterminate value). A whole-object store (a
+  scalar's initialiser, `int x = x + 1;`) is not checked: it has no
+  prefill. Some of these main accepted (a first value, evaluated in
+  place there too). Lifting it needs a prefill that keeps
+  the indeterminate bytes of the subobjects the initialiser stores.
 * **GNU range designators whose value reads an object**
   (`slice.range`, `Slice.checkLocal`, `Slice.checkReplicated`). Since
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
   a range's value in a `__range.N` temporary when it reads an object, not
   only when it has side effects: the range's first store assigns the
   temporary and its later stores read it, so the value is evaluated
-  once. It does so only for a range of more than one element (`[0 ... 0]
-  = n` is one store, accepted). The intake has no rule for that
+  at most once. It does so only for a range of more than one element
+  (`[0 ... 0] = n` is one store, accepted), with one temporary for each
+  such scalar value (`[0 ... 1] = {n, m}` gets two, each refused). The
+  pinned frontend mis-elaborates a range nested in such a range
+  (`struct R r[2] = {[0 ... 1] = {.v = {[0 ... 1] = n}}};` reads an
+  undeclared `__range.0`), which the driver reports as the frontend's
+  well-typedness failure before the slice check. The intake has no rule for that
   temporary and refuses the range. So `int a[2] = {[0 ... 1] = n, [1] =
   0};`, which the intake accepted while the frontend repeated such a
   value at each element (one read survived the override), is now

@@ -1980,6 +1980,32 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("      | some o => ((p.functions.toList ++ p.sharedFunctions.toList).filter (·.name == o)).map (·.symbol)\n", "      | some o => (p.functions.toList.filter (·.name == o)).map (·.symbol)\n")],
          test=(INTAKE_TESTS, "prune_keeps_label_owner")),
+    # Codex round 2 of PR #749: a read of a subobject before its store
+    # sees the zero prefill (`selfReadAt?`), and a replicated floating
+    # operation may choose another NaN at each store (`Expr.floatValued`).
+    dict(id="s1-self-read",
+         what="Slice.selfReadAt?: a value reading a subobject no earlier step stored is in the slice",
+         file=SLICE,
+         hunks=[("    if Expr.initPure v || Expr.selfUsesStored x stored v then selfReadAt? x (path.toList :: stored) rest\n",
+                 "    if true then selfReadAt? x (path.toList :: stored) rest\n")],
+         test=(INTAKE_TESTS, "self_read_rejected")),
+    dict(id="s1-self-read-any",
+         what="Slice.Expr.selfUsesStored: a read of any constant path of the object counts as stored",
+         file=SLICE,
+         hunks=[("      | some p => stored.contains p\n", "      | some _ => true\n")],
+         test=(INTAKE_TESTS, "self_read_rejected")),
+    dict(id="s1-self-read-whole",
+         what="Slice.checkInitOrder: a whole-object store is checked for self-reads too",
+         file=SLICE,
+         hunks=[("  match (if C.wholeInit steps then none else selfReadAt? x [] steps.toList) with\n",
+                 "  match selfReadAt? x [] steps.toList with\n")],
+         test=(INTAKE_TESTS, "self_read_stored_accepted")),
+    dict(id="s1-range-float",
+         what="Slice.replicatedAt?: a replicated floating operation is in the slice",
+         file=SLICE,
+         hunks=[("    | .store _ v => if Expr.initPure v && !Expr.floatValued v then none else some v.loc\n",
+                 "    | .store _ v => if Expr.initPure v then none else some v.loc\n")],
+         test=(INTAKE_TESTS, "range_float_op_rejected")),
     dict(id="s1-init-order-steps",
          what="Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice",
          file=SLICE,
@@ -7055,7 +7081,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 62, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 698, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 700, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
