@@ -80,27 +80,33 @@ in the stack, the invariant holds of the same heap. -/
 theorem HeapInv.step {ta ta' : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m H)
     (hn : ∀ b blk', m'.blocks b = some blk' → blk'.alive = true →
       (∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk'.size = blk.size ∧ blk'.owner = blk.owner ∧
-        blk'.kind = blk.kind ∧ ta' b = ta b) ∨
+        blk'.kind = blk.kind ∧ ta' b = ta b ∧ (blk'.addr = none → blk.addr = none)) ∨
       (blk'.owner ≠ .envHeap ∧ ∀ x, ta' b = some x → FL.stackLo ≤ x ∧ x + blk'.size ≤ FL.top)) :
     HeapInv gs FL ta' m' H where
   recorded b blk' x hb hal hown hta := by
-    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, -, e4⟩ | ⟨hne, -⟩
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, -, e4, -⟩ | ⟨hne, -⟩
     · rw [e1]; exact h.recorded b blk x hb₀ hal₀ (e2 ▸ hown) (e4 ▸ hta)
     · exact absurd hown hne
   home b blk' x hb hal ho hown hta i hi := by
-    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, e3, e4⟩ | ⟨-, hst⟩
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, e3, e4, -⟩ | ⟨-, hst⟩
     · refine h.home b blk x hb₀ hal₀ ?_ (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
       unfold Block.isObject at ho ⊢; rw [← e3]; exact ho
     · have := hst x hta; exact .inl ⟨by omega, by omega⟩
   homeW b blk' x hb hal ho hw hown hta i hi := by
-    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, e3, e4⟩ | ⟨-, hst⟩
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, e3, e4, -⟩ | ⟨-, hst⟩
     · refine h.homeW b blk x hb₀ hal₀ ?_ (e3 ▸ hw) (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
       unfold Block.isObject at ho ⊢; rw [← e3]; exact ho
     · have := hst x hta
       exact writableB_stack (by omega) (by omega)
   apart b blk' x hb hal hown hta i hi := by
-    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, -, e4⟩ | ⟨hne, -⟩
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, e1, e2, -, e4, -⟩ | ⟨hne, -⟩
     · exact h.apart b blk x hb₀ hal₀ (e2 ▸ hown) (e4 ▸ hta) i (e1 ▸ hi)
+    · exact absurd hown hne
+  revealed b blk' hb hal hown := by
+    rcases hn b blk' hb hal with ⟨blk, hb₀, hal₀, -, e2, -, -, e5⟩ | ⟨hne, -⟩
+    · cases h' : blk'.addr with
+      | some _ => rfl
+      | none => have := h.revealed b blk hb₀ hal₀ (e2 ▸ hown); rw [e5 h'] at this; cases this
     · exact absurd hown hne
 
 /-- Instructions keep the blocks. -/
@@ -110,21 +116,22 @@ theorem HeapInv.keeps {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m 
     cases hb₀ : m.blocks b with
     | none => rw [hk.gone b hb₀] at hb; cases hb
     | some blk =>
-      obtain ⟨blk₁, h₁, e1, -, e3, e4, e5, -⟩ := hk.kept b blk hb₀
+      obtain ⟨blk₁, h₁, e1, -, e3, e4, e5, e6⟩ := hk.kept b blk hb₀
       rw [hb] at h₁; cases h₁
-      exact .inl ⟨blk, rfl, e3 ▸ hal, e1, e5, e4, rfl⟩
+      exact .inl ⟨blk, rfl, e3 ▸ hal, e1, e5, e4, rfl, e6⟩
 
 /-- Only the heap's record matters. -/
 theorem HeapInv.heap {ta : TA} {m : Mem} {H H' : Heap} (h : HeapInv gs FL ta m H) (hH : ∀ r ∈ H, r ∈ H') :
     HeapInv gs FL ta m H' :=
-  ⟨fun b blk x hb hal ho hta => hH _ (h.recorded b blk x hb hal ho hta), h.home, h.homeW, h.apart⟩
+  ⟨fun b blk x hb hal ho hta => hH _ (h.recorded b blk x hb hal ho hta), h.home, h.homeW, h.apart, h.revealed⟩
 
 /-- The same blocks, in a memory differing only in what the invariant
 does not see. -/
 theorem HeapInv.blocks {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (hb : m'.blocks = m.blocks) :
     HeapInv gs FL ta m' H :=
   ⟨fun b blk x h' => h.recorded b blk x (hb ▸ h'), fun b blk x h' => h.home b blk x (hb ▸ h'),
-    fun b blk x h' => h.homeW b blk x (hb ▸ h'), fun b blk x h' => h.apart b blk x (hb ▸ h')⟩
+    fun b blk x h' => h.homeW b blk x (hb ▸ h'), fun b blk x h' => h.apart b blk x (hb ▸ h'),
+    fun b blk h' => h.revealed b blk (hb ▸ h')⟩
 
 /-! ### The environment's operations -/
 

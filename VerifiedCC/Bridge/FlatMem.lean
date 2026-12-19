@@ -114,6 +114,37 @@ emission proof covers the difference (`Proof.Emit.EnvMirror`,
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
 
+/-- The capacity of a pending call out's argument window: the bytes
+above the call's return slot that the environment may use while the
+call is pending (`Target.Open.argWindow`; the emission proof checks the
+two agree). -/
+def argWindow : Nat := 128
+
+/-- `x` lies in the argument window of a pending call out made with
+stack pointer `sp`, with its alignment pad: `[frameBase sp, sp +
+argWindow)`, cut at the top of the stack `top`. It ends at the call's
+layout witness (`C.Event.extCall`'s `sp`, `Abi.outWitness`): the units'
+suspended frames hold the stack above it, the environment the window
+(docs/design/CODE-MODELS.md, section 10). -/
+def inWindow (top sp x : Nat) : Bool := decide (frameBase sp ≤ x) && decide (x < min (sp + argWindow) top)
+
+/-- `x` lies in the argument window of one of the pending call outs
+made with stack pointers `sps` (`inWindow`). -/
+def inWindows (top : Nat) (sps : List Nat) (x : Nat) : Bool := sps.any fun sp => inWindow top sp x
+
+/-- **The environment's share of the stack** while it has control, at
+a wait state with bound `sp`, pending call outs made with stack
+pointers `sps` and live allocations `h`: the free stack `[lo, sp)` and
+every pending call's argument window (`inWindows`), outside the live
+allocations. The bytes it may change unlisted (`Scribble`): a stack
+buffer the environment announced keeps its contents but for listed
+writes, as `Target.Open.FreeStack` asks. -/
+def EnvFree (lo top sp : Nat) (sps : List Nat) (h : Heap) (x : Nat) : Prop :=
+  (below lo sp x ∨ inWindows top sps x = true) ∧ inHeap h x = false
+
+instance (lo top sp : Nat) (sps : List Nat) (h : Heap) (x : Nat) : Decidable (EnvFree lo top sp sps h x) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
 /-- What the environment may do to memory unlisted while it has control
 (`Target.Open.Scribble`): the free stack `F`, the bytes the semantics
 lets the environment change unlisted (any disjointness is its own),

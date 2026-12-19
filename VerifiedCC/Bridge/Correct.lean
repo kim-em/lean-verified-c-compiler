@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.Heap
+import VerifiedCC.Bridge.Held
 
 /-!
 # The memory bridge: the backward simulation
@@ -111,7 +111,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callWrong h⟩
     · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
-      cases h : a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
+      cases h : a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
       | none => exact ⟨_, _, .instrWrong hc' h⟩
       | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
@@ -219,7 +219,7 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
     have h1 := h.stack b blk x hb hal hta
     have := hwf.stackLo.1
     unfold OutStack
-    omega
+    exact .inl (by omega)
   fn := h.funcs
   code := trivial
   mapped := h.stackMapped
@@ -231,7 +231,10 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩,
       fun b blk x hb hal ho hw _ hta i hi =>
         h.writableW b blk x hb hal ho (by rw [isWritable_eq]; exact hw) hta i hi,
-      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
+      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb),
+      fun b blk hb _ hown => absurd hown (h.notHeap b blk hb)⟩
+  calls := rfl
+  room := ⟨trivial, fun _ _ _ _ _ h => by cases h⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, in
