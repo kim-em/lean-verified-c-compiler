@@ -21,7 +21,8 @@ recorded placement is consistent.
 
 `pin_consistent` proves it is, for every link of the compiled objects
 (`Main.LinkedFrom` with `Compile.compileObj`) that is loaded
-(`Open.LinkLoaded`), and every such `m`: each static block goes at its
+(`Open.LinkLoaded`), of units whose source links
+(`(srcOf … units).WF`), and every such `m`: each static block goes at its
 symbol's address in the compiler's layout (`X64.Emit.layout`), which is
 its label's address in the link (`Main.symAddr_label`); the layout is
 well formed (`Main.StartBuild.premises_facts`), so the addresses are

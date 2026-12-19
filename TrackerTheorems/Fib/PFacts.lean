@@ -10,7 +10,8 @@ import TrackerTheorems.Common
 # Facts about `print_ulong`'s definition
 
 Its parameter, its activation and its entry memory, the x86-64 layout of
-`unsigned long`, and the decimal digits it writes.
+`unsigned long`, and the decimal digits it passes to `putchar` (`digits`,
+the characters it attempts, whatever the calls return).
 -/
 
 namespace TrackerTheorems.Fib
@@ -36,7 +37,8 @@ theorem puDecl_noreturn (L : Linked) : ¬ L.NoreturnFn puDecl := by
 abbrev puAct (u : Nat) (b : BlockId) : Act := (Act.start u puDecl puBody).bind "v" b
 
 /-- The memory at `print_ulong`'s entry from `m`: its parameter allocated
-and holding `v`. -/
+and holding the bytes of `v` (which read back as `v` for `v` an
+`unsigned long`, `pu_cell`). -/
 abbrev puEntry (L : Linked) (u : Nat) (m : Mem) (v : Int) : Mem :=
   storeMem (paramAlloc L (Act.start u puDecl puBody) m puParam 8).1 m.next 8 v
 

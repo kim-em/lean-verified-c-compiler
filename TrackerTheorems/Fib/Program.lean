@@ -17,8 +17,11 @@ compiles, run from the repository's root: the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
 Until milestone 14's frozen-AST compile is what the tracker uses, it is
 the program at the pinned frontend revision on a host with these system
-headers (the record's system files), which the document depends on:
+headers (the record's system files, those the unit's declarations come
+from), which the document depends on, as it does on headers of macros
+only, which the record does not name:
 
+System headers: 11
     fc3d99a8e2469c0a83a888092f7ea3539150020ef7ee85fd4896a7b81e8d564b  /usr/include/bits/floatn-common.h
     536ec41325b1e96b17c4b897d148495d19387334460179f84446896a3fb5e47c  /usr/include/bits/types.h
     37515f78be386f2edad4746f2947c928f480728c56d9a94e25302ebbdaef3c96  /usr/include/bits/types/FILE.h

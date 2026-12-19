@@ -16,11 +16,12 @@
 #               corollary's
 #   proofs      the theorems in `namespace` that prove them, one per
 #               statement, in order; omitted until they are proved (the page
-#               marks the row not yet proved). tests/run.sh's theorems area
+#               says no proof is named yet). tests/run.sh's theorems area
 #               checks each (scripts/tracker/theorem-proofs.py)
 #
 # The page's Theorem column links each name to its lines of `file` at
-# the revision published; a program with no row shows nothing.
+# the revision published (when the checkout generating it is that
+# revision, with `file` as committed); a program with no row shows nothing.
 
 [[theorem]]
 program = "fib"

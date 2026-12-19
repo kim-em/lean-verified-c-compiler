@@ -18,13 +18,17 @@ document is in the Lean source (`TrackerTheorems/*/Program.lean`, which
 `scripts/tracker/theorem-ast.py` writes), so Lake rebuilds what depends
 on it when it changes.
 
-Nothing here is trusted: the elaborated term is checked by the kernel,
-and what it is the program of (the unit `lean-cc -c` compiled, whose
-AST record holds the document) is checked by the `theorems` area of
-`tests/run.sh` (docs/TRACKER.md, *Theorems*). The decoder is the
-frontend's, the one `Driver.Frozen.roundTrip` checks a recorded
-program's document against: a document `lean-cc` records decodes to the
-program itself.
+*What is trusted.* The kernel checks that the elaborated term is a
+well-typed program, not that it is the decoding of `DOC`: that it is
+rests on this elaborator, the frontend's decoder
+(`Ast.JsonCodec.decodeString`) and the freezer (`Embed.freezeLit`,
+`ToExpr`), which a reader of the sample theorems trusts as the bridge
+from the recorded document to the term the theorems are about. The
+decoder is the one `Driver.Frozen.roundTrip` checks a recorded
+program's document against (a document `lean-cc` records decodes to the
+program itself), and the freezer is the one `include_c` uses; the
+`theorems` area of `tests/run.sh` checks that the document is the one
+`lean-cc -c` records for the unit now (docs/TRACKER.md, *Theorems*).
 -/
 
 namespace TrackerTheorems

@@ -5,11 +5,15 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Fib.MainFacts
 
 /-!
-# `main` writes `output`
+# `main` makes the calls of `putchar` for `output`
 
-From its entry, every execution of `main`'s body makes the calls of
-`putchar` that write `output` (`fib 0`, …, `fib 38` in decimal, one per
-line) and reaches its `return 0` (`main_spec`). Its loop runs by
+"Writes `s`" in this library means makes the calls of `putchar` for the
+characters of `s`, in order, each answered as the contract allows
+(`Common.Writes`: the character written, or `EOF`). From its entry,
+every execution of `main`'s body makes the calls of `putchar` for
+`output` (`fib 0`, …, `fib 38` in decimal, one per line) and reaches its
+`return 0`, or the environment, in control during each call, idles
+there for ever or breaks its contract (`main_spec`). Its loop runs by
 induction on the iterations left (`loop_spec`); each iteration is the
 call `print_ulong((unsigned long)fib(i))` (`exec_puCall`, `pu_spec`),
 then `putchar('\n')`, then `i++`.
@@ -29,7 +33,9 @@ variable {L : Linked} {E : EnvSpec} {u bf bp bc N : Nat} {bi : BlockId}
 abbrev forS (fnT pT gnT gT hnT hT' : QualType) (l lc : List SrcPos) (a b c d e f g s t : SrcPos) : Stmt :=
   .for (some (condI lc)) (some (stepI s t)) (loopBody fnT pT gnT gT hnT hT' l a b c d e f g) .expr
 
-/-- **`main`'s loop**, from `i = j`, writes the lines `j` to 38. -/
+/-- **`main`'s loop**, from `i = j`, makes the calls of `putchar` for
+the lines `j` to 38 (each answered as the contract allows), or the
+environment idles or breaks its contract during one. -/
 theorem loop_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (log₀ : List Event)
     (hP : ∀ p, WritesPre (outL 39) p → P (log₀ ++ p))
     (hk : ∀ evs m, Writes (outL 39) evs → LInv L E u bf bp bc N bi 39 m →
@@ -117,10 +123,12 @@ theorem exec_initNone' {L : Linked} {E : EnvSpec} {log : List Event} {x : String
 section
 variable {L : Linked} {E : EnvSpec} {u bf bp bc N : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
-/-- **`main` writes `output`** (module documentation): from its entry in
-`m₀`, with the traces of the write in progress allowed (`P`) and every
-state waiting in a call of `putchar` allowed (`W`), every execution
-reaches its `return 0`, `output` written, or ends allowed. -/
+/-- **`main` makes the calls of `putchar` for `output`** (module
+documentation): from its entry in `m₀`, with the traces of those calls
+in progress allowed (`P`) and every state waiting in a call of `putchar`
+allowed (`W`), every execution reaches its `return 0` with the calls
+made (`Writes output.toList`), or ends allowed: the environment idling
+in a call, or breaking its contract. -/
 theorem main_spec (hL : Link L u bf N) (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (log₀ : List Event)
     (m₀ : Mem) (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀) (hpb₀ : PBlocks u bp bc m₀)
     (hfb₀ : FibBlock u bf m₀) (hN₀ : N ≤ m₀.next)

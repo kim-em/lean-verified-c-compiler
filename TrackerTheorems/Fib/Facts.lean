@@ -45,7 +45,8 @@ theorem fibDecl_noreturn (L : Linked) : ¬ L.NoreturnFn fibDecl := by
 abbrev actOf (u : Nat) (b : BlockId) : Act := (Act.start u fibDecl fibBody).bind "n" b
 
 /-- The memory at `fib`'s entry from `m`: its parameter allocated and
-holding `v`. -/
+holding the bytes of `v` (which read back as `v` for `v` an `int`,
+`entry_cell`). -/
 abbrev entryMem (L : Linked) (u : Nat) (m : Mem) (v : Int) : Mem :=
   storeMem (paramAlloc L (Act.start u fibDecl fibBody) m fibParam 4).1 m.next 4 v
 

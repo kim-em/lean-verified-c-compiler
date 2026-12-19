@@ -625,8 +625,16 @@ program does, proved in Lean of the C semantics of the unit lean-cc
 compiles for it, and carried to its machine code by the compiler's
 safe-program corollary. The page's Theorem column (and a row of the
 program's own page) links each statement to its lines at the revision
-published, and marks a row whose proofs `theorems.toml` does not name yet
-"not yet proved"; a program with no row shows nothing.
+published, and names the proofs `theorems.toml` lists for it, or says
+"no proof named yet"; a program with no row shows nothing. The page does
+not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+
+*What a theorem is about.* Its subject is the unit recorded in the
+program's `Program.lean`, compiled with `-O1` on the host whose headers
+that module lists, not the runner's binary whose results the row shows:
+the runner compiles the same source, but with its own headers and by
+another path, and at every level, so its unit and object need not be
+the recorded ones byte for byte.
 
 The theorems are the `TrackerTheorems` library, one directory per program
 (`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
@@ -637,35 +645,49 @@ or its correctness theorems import depends on it
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c SRC` compiles, as the
   canonical document of its AST record (`-fvcc-ast-record`), embedded by
   `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
-  elaboration. `scripts/tracker/theorem-ast.py` writes it, with the
+  elaboration: that the term is the document's program rests on that
+  elaborator, the frontend's decoder and the freezer, which the kernel
+  does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module lists the SHA-256 of each system header the
-  elaboration read, since the unit depends on them;
+  `-DFIB_MAX=38`); the module lists the SHA-256 of the system headers the
+  record names (those the unit's declarations come from; the unit also
+  depends on headers of macros only, which it does not name);
 * **its statements** (`Spec.lean`): the C theorem, that in the open
   semantics of the unit (`C.openLTS`), from every initial state, in the
   environment `Common.env` (`putchar`'s contract and a hosted program's
   top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
   has undefined behaviour and every behaviour has the outcome
-  `Common.Outcome` of the program's output: the run, or the environment
-  breaking its contract, stopping while in control, or idling for ever in
-  a `putchar`, after a prefix of it; and the machine-code corollary, that
-  every behaviour of the linked, loaded machine code is, through the
-  boundary relation, such a source behaviour, or extends a prefix after
-  which the environment broke its contract, or is a stack-exhaustion
-  fault after a prefix of one;
+  `Common.Outcome` of the program's output: the run (the call in, then
+  exactly the calls of `putchar` with the output's characters, in order,
+  each returning as its contract allows, the character written to
+  `stdout` or `EOF`, then the return of 0 and `exit 0`), or the
+  environment breaking its contract, stopping while in control, or idling
+  for ever in a `putchar`, after a prefix of it; and the machine-code
+  corollary, that every behaviour of the linked, loaded machine code is,
+  through the boundary relation, such a source behaviour, or extends a
+  prefix after which the environment broke its contract, or is a
+  stack-exhaustion fault after a prefix of one. A run says which
+  characters the program passes to `putchar`, not that each was written:
+  `putchar` may fail (`EOF`), and what startup and `exit` write is not
+  constrained. The output on descriptor 1 a trace records is the stream
+  `stdout`'s (the contract's reading, so a buffered C library keeps it);
 * **its proofs**: the C theorem by a derivation of `Run.Reach` (every
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
   (`TrackerTheorems/Logic`); the corollary from it and
-  `Main.compile_safe` alone, with the image's placement of the startup
-  blocks consistent (`TrackerTheorems/Image.lean`).
+  `Main.compile_safe`, with the image's placement of the startup blocks
+  consistent (`TrackerTheorems/Image.lean`) and the C theorem's start
+  (`reach_init`) taken from a startup memory with the image's placement
+  facts recorded.
 
 `tests/run.sh`'s `theorems` area checks that each program module is the
 unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
-system headers are not those the module lists), and that each proof
-proves its statement with the standard axioms only
-(`theorem-proofs.py`, which also refuses the proofs swapped); the audit
+system headers are not those the module lists, or where lean-cc selects
+others), and that each statement is a definition of a proposition in
+the row's `file` and each proof a theorem whose declared type is that
+statement, with the standard axioms only (`theorem-proofs.py`, which
+also refuses each row's proofs swapped, for that reason); the audit
 (`scripts/audit.sh`) covers the library as it covers every Lean file.
 When lean-cc's unit for a program changes, regenerate its module with
 `theorem-ast.py` and fix the proofs.

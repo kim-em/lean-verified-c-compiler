@@ -12,7 +12,9 @@ import Main.Theorems
 The tracker's `fib` (`scripts/tracker/classics/fib.c`, built with
 `-DFIB_MAX=38` as its bench workload is, docs/TRACKER.md, *Theorems*)
 prints `fib 0`, …, `fib 38` in decimal, one per line, with `putchar`,
-and returns 0. `program` is the unit lean-cc compiles for it
+and returns 0: it passes those characters to `putchar`, in order, and
+the theorem says that it does, whatever each call returns (a call may
+fail with `EOF`, `Common.Run`). `program` is the unit lean-cc compiles for it
 (`TrackerTheorems/Fib/Program.lean`).
 
 * **The C theorem** (`c_spec`): in the open semantics of the unit, in
@@ -20,7 +22,8 @@ and returns 0. `program` is the unit lean-cc compiles for it
   top-level caller (`env`, `TrackerTheorems.Common`), from every initial
   state, no execution has undefined behaviour (`Safe`), and every
   behaviour is the run (`call in`, then exactly the `putchar` calls
-  writing `output`, then `main` returning 0 and `exit 0`) or one in
+  for the characters of `output`, each answered as `putchar`'s contract
+  allows, then `main` returning 0 and `exit 0`) or one in
   which the environment broke its contract, stopped while in control, or
   idled for ever in a `putchar`, after a prefix of the run (`Outcome`).
 * **The machine-code corollary** (`machine_spec`): for every link of
@@ -29,7 +32,9 @@ and returns 0. `program` is the unit lean-cc compiles for it
   machine is, through the boundary relation, a source behaviour with
   that outcome, or extends a prefix after which the environment broke
   its contract, or is a stack-exhaustion fault after a prefix of one.
-  It follows from `c_spec` and `Main.compile_safe` alone.
+  It follows from `c_spec`'s proof and `Main.compile_safe`: the start
+  of the image is a startup memory with the image's placement facts
+  recorded (`Machine.lean`).
 
 The statements are definitions here (`CSpec`, `MachineSpec`); the
 theorems are `c_spec` (`TrackerTheorems/Fib/Theorem.lean`) and
@@ -49,8 +54,9 @@ def fib : Nat → Nat
 /-- `FIB_MAX`, as the tracker builds the program. -/
 def fibMax : Nat := 38
 
-/-- What the program writes: `fib 0`, …, `fib fibMax` in decimal, each
-followed by a newline. -/
+/-- The output the program is meant to write, the characters it passes
+to `putchar`: `fib 0`, …, `fib fibMax` in decimal, each followed by a
+newline. -/
 def output : String := String.join ((List.range (fibMax + 1)).map fun i => toString (fib i) ++ "\n")
 
 /-- The linked program of the unit, compiled with options `o`. -/

@@ -10,8 +10,9 @@ import TrackerTheorems.Logic.Open
 
 What the proofs of the sample theorems need of the environment's turns
 at the top level, where nothing is pending: its operations that read
-nothing (`Libc.NoReads`, as `Libc.hostedTop` asks) keep the units' own
-blocks, never fail at placement (`not_envPlaceFail`), and keep the
+nothing (`Libc.NoReads`, as `Libc.hostedTop` asks) keep the units'
+blocks they may not write (the functions', not writable) and that are
+not on its heap, never fail at placement (`not_envPlaceFail`), and keep the
 definitions external calls fixed (`envOps_keep`); and of the executions
 of the open semantics, that each step adds its event to the trace
 (`star_log`), so a step back to the same state is silent

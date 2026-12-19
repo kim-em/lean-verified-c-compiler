@@ -2126,6 +2126,25 @@ try:
           and "<h2>Host runtime</h2>" in text["p/fib.html"] and "300 ms" in text["p/fib.html"]
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
+    fibrow_ = re.search(r'(?s)<a href="p/fib.html">.*?</tr>', text["index.html"])
+    check("generate: the Theorem column: fib's statements and the proofs named, on the index and its page,"
+          " the page saying what the theorem is about; no theorem cell content for a program with no row",
+          fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
+          and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
+          and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
+          and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
+          and "<th>Theorem</th>" not in text["p/coremark.html"])
+    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
+    cell_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r")
+    cell2_ = gen.theorem_cell(thm_, {"commit": "def5678"}, "https://github.com/o/r")
+    check("theorem_cell: a row with no proof named says so; a link only at the revision the lines were read at",
+          "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
+          and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>")
+    src_ = "\n".join(["/- a plain comment -/", "def S : Prop :=", "  True ∧", "", "    True", "", "/-- doc", "-/",
+                       "def T : Prop :=", "  True", "theorem t : T := trivial"])
+    check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
+          " the next top-level item does",
+          gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
     check("generate: an unstable gcc reference shows why",
           "unstable (timed run crashed)" in gen.program_html(
               dict(name="u", title="U", kind="classic", record="repo", units=[], diagnostics=[], other_errors=[],

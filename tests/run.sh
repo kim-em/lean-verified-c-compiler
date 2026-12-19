@@ -4117,25 +4117,51 @@ if area theorems; then
 # program module is the unit lean-cc compiles now (SKIP on a host whose
 # system headers are not those the module lists), and each proof that
 # scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only; with the proofs swapped, each is refused.
-for t in "theorem-ast:--lean-cc $cc --check" "theorem-proofs:"; do
-  tn=${t%%:*}; ta=${t#*:}
-  # shellcheck disable=SC2086 # the arguments are words
-  TMPDIR=${TMPDIR:-/var/tmp} python3 -I "$root/scripts/tracker/$tn.py" $ta > "$out/$tn.log" 2>&1; trc=$?
+# standard axioms only; with each row's proofs rotated (swapped, for
+# two), each is refused, for the reason that its type is another
+# statement.
+for tn in theorem-ast theorem-proofs; do
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
 done
-sed 's/^proofs = \["\([A-Za-z_]*\)", "\([A-Za-z_]*\)"\]$/proofs = ["\2", "\1"]/' \
-  "$root/scripts/tracker/theorems.toml" > "$out/theorems-swapped.toml"
-if cmp -s "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml"; then
+python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
+  "$out/theorems-swapped.expect" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+out, expect = [], []
+for r in rows:
+    ps = r.get("proofs", [])
+    if len(ps) < 2:
+        continue
+    r = dict(r, proofs=ps[1:] + ps[:1])
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    ns = r["namespace"]
+    for st, p in zip(r["statements"], r["proofs"]):
+        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
+                      "the proof's declared type is not the statement\n")
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join(out))
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    f.write("".join(expect))
+PY
+if [ ! -s "$out/theorems-swapped.expect" ]; then
   fail "theorems: no row of theorems.toml names two proofs to swap"
 else
-  TMPDIR=${TMPDIR:-/var/tmp} python3 -I "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-swapped.toml" \
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-swapped.toml" \
     > "$out/theorem-proofs-swapped.log" 2>&1; src=$?
-  if [ "$src" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-swapped.log" && grep -q '^FAIL ' "$out/theorem-proofs-swapped.log"; then
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-swapped.log" || sok=0; done \
+    < "$out/theorems-swapped.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-swapped.log" \
+      && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-swapped.log")" = "$(wc -l < "$out/theorems-swapped.expect")" ]; then
     pass "theorems: a proof of another statement is refused"
   else fail "theorems: a proof of another statement is refused (exit $src: $(tail -2 "$out/theorem-proofs-swapped.log"))"; fi
 fi

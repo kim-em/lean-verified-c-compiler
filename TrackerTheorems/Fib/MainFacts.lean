@@ -5,11 +5,12 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Fib.MainCall
 
 /-!
-# Facts about `main`'s definition and what it writes
+# Facts about `main`'s definition and the lines it attempts
 
 Its local `i`, its block's allocation and initialisation, the memory
-facts its loop keeps, and the lines it writes (`outL`): `output` is the
-write of the 39 lines.
+facts its loop keeps, and the lines it passes to `putchar` (`outL`, the
+characters it attempts, whatever the calls return): `output` is the 39
+lines.
 -/
 
 namespace TrackerTheorems.Fib
@@ -164,9 +165,9 @@ theorem LInv.incr (h : LInv L E u bf bp bc N bi j m) (hj : j ≤ 38) :
     exact ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 end
 
-/-! ### What `main` writes -/
+/-! ### The lines `main` attempts -/
 
-/-- The line `main` writes for `i`. -/
+/-- The line `main` passes to `putchar` for `i`. -/
 def lineL (i : Nat) : List Char := digits (fib i) ++ ['\n']
 
 /-- The first `j` lines. -/

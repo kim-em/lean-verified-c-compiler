@@ -15,22 +15,30 @@ unit document (the canonical encoding of the post-intake unit, the
 program `Compile.compileObj` is given; lean-cc records it only when it
 decodes back to the program itself) into the row's `ast` file, a Lean
 module whose `program` is `ast_document% "DOC"` (TrackerTheorems/Embed.lean).
-The module also lists the SHA-256 of every system header the elaboration
-read (the record's intakeInputs.systemFiles), since the document depends
-on them: the host's headers are an input that the repository does not pin.
+The module also lists the SHA-256 of the system headers the record names
+(its intakeInputs.systemFiles: the system files the unit's declarations
+come from), since the document depends on them: the host's headers are
+an input that the repository does not pin. That is not every header the
+preprocessor read (a header of macros only, as glibc's features.h, is
+not among them), so a host can match the list and still give another
+unit: the check then fails, and names this as a possible cause.
 
   theorem-ast.py [--lean-cc PATH] [--check] [PROGRAM...]
 
 With --check, nothing is written: each module is compared with what
 would be written, and the result is one line per row, PASS, FAIL (the
 module is not what lean-cc gives now: regenerate it, then fix the
-proofs) or SKIP (this host's system headers are not those the module
-lists, so its program cannot be reproduced here; the reason is printed).
+proofs; or lean-cc failed, a panic or bug line counting as a failure
+whatever its exit status, as collect.py counts it) or SKIP (this host's
+system headers are not those the module lists, or lean-cc selects
+others, so its program cannot be reproduced here; the reason is
+printed). A module whose list of headers is missing or malformed fails.
 Exit status 1 if any row fails, 2 on a usage or input error. Without
 --check, the modules are written (exit status 1 if lean-cc fails).
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -38,41 +46,56 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True  # read-only in --check: no caches in the checkout
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "scripts", "tracker"))
 import tomlsubset  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 PROGRAMS = os.path.join(REPO, "scripts", "tracker", "programs.toml")
-# The level and dialect of the compile; the unit does not depend on the
-# level (the tracker compiles every level from one elaboration), and the
+# The level and dialect of the compile: the level is the one the proofs
+# use (the intake, and so the unit, does not depend on it), and the
 # dialect is collect.py's STD.
 LEVEL = "-O1"
 STD = "-std=gnu17"
 HEADER_LINE = re.compile(r"^    ([0-9a-f]{64})  (\S.*)$")
+HEADER_COUNT = re.compile(r"^System headers: (\d+)$")
+
+
+class InputError(Exception):
+    """A malformed table, row or argument: exit status 2."""
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def load_rows():
     """The rows of theorems.toml, each with its program's source and
     defines from its bench/run.py workload."""
-    with open(THEOREMS, encoding="utf-8") as f:
-        rows = tomlsubset.loads(f.read()).get("theorem", [])
-    with open(PROGRAMS, encoding="utf-8") as f:
-        progs = {p["name"]: p for p in tomlsubset.loads(f.read()).get("program", [])}
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("bench_run", os.path.join(REPO, "bench", "run.py"))
-    br = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(br)
+    try:
+        with open(THEOREMS, encoding="utf-8") as f:
+            rows = tomlsubset.loads(f.read()).get("theorem", [])
+        with open(PROGRAMS, encoding="utf-8") as f:
+            progs = {p.get("name"): p for p in tomlsubset.loads(f.read()).get("program", [])}
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError) as e:
+        raise InputError(str(e)) from e
+    br = load_module("bench_run", os.path.join(REPO, "bench", "run.py"))
     ws = {w["name"]: w for w in br.WORKLOADS}
     out = []
     for r in rows:
+        if not all(isinstance(r.get(k), str) for k in ("program", "namespace", "ast")):
+            raise InputError(f"{r.get('program')!r}: a row needs a program, namespace and ast")
         p = progs.get(r["program"])
-        if p is None or len(p.get("bench", [])) != 1:
-            raise SystemExit(f"theorem-ast: {r['program']}: not a program of programs.toml built from one bench workload")
+        if p is None or len(p.get("bench", [])) != 1 or p["bench"][0] not in ws:
+            raise InputError(f"{r['program']}: not a program of programs.toml built from one bench workload")
         w = ws[p["bench"][0]]
         srcs = w["srcs"]
         if len(srcs) != 1 or srcs[0][0] != "repo" or w.get("incs") or w.get("flags_str"):
-            raise SystemExit(f"theorem-ast: {r['program']}: its workload is not one source of this repository with defines only")
+            raise InputError(f"{r['program']}: its workload is not one source of this repository with defines only")
         out.append(dict(r, src=srcs[0][1], defs=list(w.get("defs", []))))
     return out
 
@@ -111,6 +134,11 @@ def elaborate(row, lean_cc):
         p = subprocess.run(cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if p.returncode != 0:
             raise RuntimeError(f"lean-cc failed (exit status {p.returncode}):\n{p.stdout}")
+        # A bug line or a panic is a failure whatever the exit status, as
+        # the tracker counts it (collect.py).
+        co = load_module("tracker_collect", os.path.join(REPO, "scripts", "tracker", "collect.py"))
+        if co.failure_in(co.join_refusals(co.lines_of(p.stdout), row["src"])):
+            raise RuntimeError(f"lean-cc failed (a bug line or panic, exit status 0):\n{p.stdout}")
         with open(rec, encoding="utf-8") as f:
             r = json.load(f)
     doc = r["unit"]["document"]
@@ -146,8 +174,11 @@ compiles, run from the repository's root: the unit document of its AST
 record (`-fvcc-ast-record`), the program `Compile.compileObj` is given.
 Until milestone 14's frozen-AST compile is what the tracker uses, it is
 the program at the pinned frontend revision on a host with these system
-headers (the record's system files), which the document depends on:
+headers (the record's system files, those the unit's declarations come
+from), which the document depends on, as it does on headers of macros
+only, which the record does not name:
 
+System headers: {len(headers)}
 {hl}
 
 The tracker's own compile reads its runner's headers, and names the
@@ -166,7 +197,19 @@ end {row["namespace"]}
 
 
 def listed_headers(text):
-    return [(m.group(1), m.group(2)) for m in map(HEADER_LINE.match, text.splitlines()) if m]
+    """The headers the module lists, or None if its list is missing or
+    malformed (no single count line, or a count other than the header
+    lines that follow it)."""
+    lines = text.splitlines()
+    counts = [i for i, x in enumerate(lines) if HEADER_COUNT.match(x)]
+    if len(counts) != 1:
+        return None
+    i = counts[0] + 1
+    n = int(HEADER_COUNT.match(lines[i - 1]).group(1))
+    got = [HEADER_LINE.match(x) for x in lines[i: i + n]]
+    if len(got) != n or not all(got) or (i + n < len(lines) and HEADER_LINE.match(lines[i + n])):
+        return None
+    return [(m.group(1), m.group(2)) for m in got]
 
 
 def main(argv):
@@ -175,7 +218,11 @@ def main(argv):
     ap.add_argument("--check", action="store_true")
     ap.add_argument("programs", nargs="*")
     a = ap.parse_args(argv)
-    rows = load_rows()
+    try:
+        rows = load_rows()
+    except InputError as e:
+        print(f"theorem-ast: {e}", file=sys.stderr)
+        return 2
     names = [r["program"] for r in rows]
     for n in a.programs:
         if n not in names:
@@ -194,16 +241,21 @@ def main(argv):
                 status = 1
                 continue
             listed = listed_headers(old)
+            if listed is None:
+                print(f"FAIL {r['program']}: {r['ast']} has no well-formed list of system headers"
+                      f" (regenerate it with scripts/tracker/theorem-ast.py)")
+                status = 1
+                continue
             here = []
             for h, p in listed:
                 try:
                     here.append((sha256_file(p), p))
                 except OSError:
                     here.append(("missing", p))
-            if not listed or here != listed:
+            if here != listed:
                 diff = [p for (h, p), (g, _) in zip(listed, here) if h != g]
                 print(f"SKIP {r['program']}: this host's system headers are not those {r['ast']} lists"
-                      f" ({', '.join(diff) or 'none listed'}), so its program cannot be reproduced here")
+                      f" ({', '.join(diff)}), so its program cannot be reproduced here")
                 continue
         try:
             doc, headers, command = elaborate(r, a.lean_cc)
@@ -213,11 +265,16 @@ def main(argv):
             continue
         text = module_text(r, doc, headers, command)
         if a.check:
+            if sorted(headers) != sorted(listed):
+                print(f"SKIP {r['program']}: lean-cc selects other system headers on this host than those"
+                      f" {r['ast']} lists, so its program cannot be reproduced here")
+                continue
             if text == old:
                 print(f"PASS {r['program']}: {r['ast']} is the unit lean-cc compiles")
             else:
                 print(f"FAIL {r['program']}: {r['ast']} is not the unit lean-cc compiles now"
-                      f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs)")
+                      f" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host"
+                      f" header outside the list, one of macros only, can also cause this)")
                 status = 1
         else:
             os.makedirs(os.path.dirname(path), exist_ok=True)

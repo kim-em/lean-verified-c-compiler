@@ -6,11 +6,14 @@ theorems (docs/TRACKER.md, Theorems; issue #698).
 For each row of scripts/tracker/theorems.toml that names its proofs
 (`proofs`, one per statement, in the row's `namespace`), this script
 checks with Lean, in a tree where `lake build TrackerTheorems` has run,
-that each proof proves its statement (`example : NS.STATEMENT :=
-NS.PROOF`) and that it depends on the standard axioms only (`propext`,
-`Classical.choice`, `Quot.sound`; `#print axioms`). The result is one line
-per statement: PASS, FAIL (the reason is printed), or SKIP for a row
-whose proofs are not named yet (the page marks it not yet proved).
+that each statement is a definition of a proposition (of type `Prop`)
+declared in the row's `file`, that each proof is a theorem whose own
+declared type is exactly its statement (the constant itself, not a term
+that elaborates against it), and that the proof depends on the standard
+axioms only (`propext`, `Classical.choice`, `Quot.sound`; `#print
+axioms`). The result is one line per statement: PASS, FAIL (the reason
+is printed), or SKIP for a row whose proofs are not named yet (the page
+says no proof is named yet).
 
   theorem-proofs.py [--toml PATH]
 
@@ -29,43 +32,85 @@ import tomlsubset  # noqa: E402
 
 THEOREMS = os.path.join(REPO, "scripts", "tracker", "theorems.toml")
 LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+LEAN_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*\.lean")
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 
 
+class InputError(Exception):
+    """A malformed table or row: exit status 2."""
+
+
 def load_rows(path):
-    with open(path, encoding="utf-8") as f:
-        rows = tomlsubset.loads(f.read()).get("theorem", [])
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = tomlsubset.loads(f.read()).get("theorem", [])
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise InputError(f"{path}: {e}") from e
+    if not isinstance(rows, list):
+        raise InputError(f"{path}: `theorem` is not an array of tables")
     for r in rows:
         ns, names, proofs = r.get("namespace"), r.get("statements"), r.get("proofs", [])
+        file = r.get("file")
         ok = (isinstance(ns, str) and LEAN_NAME.fullmatch(ns) and isinstance(names, list) and names
               and isinstance(proofs, list) and len(proofs) in (0, len(names))
-              and all(isinstance(n, str) and LEAN_NAME.fullmatch(n) for n in names + proofs))
+              and all(isinstance(n, str) and LEAN_NAME.fullmatch(n) for n in names + proofs)
+              and isinstance(file, str) and LEAN_FILE.fullmatch(file))
         if not ok:
-            raise SystemExit(f"theorem-proofs: {path}: {r.get('program')!r}: bad namespace, statements or proofs")
+            raise InputError(f"{path}: {r.get('program')!r}: bad namespace, file, statements or proofs")
     return rows
 
 
-def check(ns, stmt, proof):
-    """None if `ns.proof` proves `ns.stmt` with the standard axioms only,
-    else the reason it does not."""
-    text = f"import TrackerTheorems\nexample : {ns}.{stmt} := {ns}.{proof}\n#print axioms {ns}.{proof}\n"
+def module_of(file):
+    """The Lean module a repository-relative `.lean` path is."""
+    return file[: -len(".lean")].replace("/", ".")
+
+
+def probe_text(ns, stmt, proof, module):
+    s, p = f"{ns}.{stmt}", f"{ns}.{proof}"
+    return f"""import TrackerTheorems
+open Lean Elab Command in
+run_cmd do
+  let env ← getEnv
+  let s := "{s}".toName
+  let p := "{p}".toName
+  let some (.defnInfo d) := env.find? s | throwError "PROBE-FAIL the statement is not a definition"
+  unless d.type == .sort .zero do throwError "PROBE-FAIL the statement is not a proposition"
+  let some (.thmInfo t) := env.find? p | throwError "PROBE-FAIL the proof is not a theorem"
+  unless t.type == .const s [] do throwError "PROBE-FAIL the proof's declared type is not the statement"
+  let some idx := env.getModuleIdxFor? s | throwError "PROBE-FAIL the statement has no module"
+  let mod := env.header.moduleNames[idx.toNat]!
+  unless mod == "{module}".toName do throwError m!"PROBE-FAIL the statement is declared in {{mod}}, not {module}"
+  logInfo "PROBE-OK"
+#print axioms {p}
+"""
+
+
+def check(ns, stmt, proof, file):
+    """None if `ns.proof` is a theorem of type `ns.stmt`, a proposition
+    defined in `file`, with the standard axioms only, else the reason it
+    is not."""
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as d:
         probe = os.path.join(d, "Probe.lean")
         with open(probe, "w", encoding="utf-8") as f:
-            f.write(text)
+            f.write(probe_text(ns, stmt, proof, module_of(file)))
         # `lake lean` finds the imports' build outputs in Lake's artifact
         # cache too; its scratch files go to the private TMPDIR, removed here.
         p = subprocess.run(["lake", "lean", probe], cwd=REPO, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, text=True, env=dict(os.environ, TMPDIR=d))
-    if p.returncode != 0 or "error" in p.stdout:
-        return "Lean does not accept it: " + " ".join(p.stdout.split())[:400]
-    m = re.search(rf"'{re.escape(ns)}\.{re.escape(proof)}' depends on axioms: \[([^\]]*)\]", p.stdout)
+    out = " ".join(p.stdout.split())
+    m = re.search(r"PROBE-FAIL ([^\n]*)", p.stdout)
+    if m:
+        return m.group(1).strip()
+    if p.returncode != 0 or not re.search(r"^PROBE-OK$", p.stdout, re.M):
+        return "Lean does not accept it: " + out[:400]
+    name = re.escape(f"{ns}.{proof}")
+    m = re.search(rf"^'{name}' depends on axioms: \[([^\]]*)\]$", p.stdout, re.M)
     if m:
         extra = {a.strip() for a in m.group(1).split(",")} - STANDARD
         if extra:
             return f"it depends on axioms beyond the standard ones: {', '.join(sorted(extra))}"
-    elif f"'{ns}.{proof}' does not depend on any axioms" not in p.stdout:
-        return "no axiom report: " + " ".join(p.stdout.split())[:400]
+    elif not re.search(rf"^'{name}' does not depend on any axioms$", p.stdout, re.M):
+        return "no axiom report: " + out[:400]
     return None
 
 
@@ -73,14 +118,19 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="theorem-proofs.py")
     ap.add_argument("--toml", default=THEOREMS)
     a = ap.parse_args(argv)
+    try:
+        rows = load_rows(a.toml)
+    except InputError as e:
+        print(f"theorem-proofs: {e}", file=sys.stderr)
+        return 2
     status = 0
-    for r in load_rows(a.toml):
+    for r in rows:
         prog, ns = r.get("program"), r["namespace"]
         if not r.get("proofs"):
             print(f"SKIP {prog}: no proofs named yet")
             continue
         for stmt, proof in zip(r["statements"], r["proofs"]):
-            why = check(ns, stmt, proof)
+            why = check(ns, stmt, proof, r["file"])
             if why is None:
                 print(f"PASS {prog}: {ns}.{proof} proves {ns}.{stmt}, with the standard axioms only")
             else:

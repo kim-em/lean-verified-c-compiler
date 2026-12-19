@@ -7,10 +7,11 @@ import TrackerTheorems.Logic.Call
 /-!
 # The redexes of an expression, by its parts
 
-`Good L a m r`: every redex of `r` (at a `Plug` or `PlugRet` position) is
-inert or a call. It follows from the parts of `r` (`Good.op`,
-`Good.seqd`), with the leaves: partly evaluated pure expressions
-(`Good.pe`), values (`Good.val`) and calls in progress (`Good.hole`). An
+`Redexes L a m r`: every redex of `r` (at a `Plug` or `PlugRet` position)
+is inert or a call. It follows from the parts of `r` (`Redexes.op`,
+`Redexes.seqd`), with the leaves: partly evaluated pure expressions
+(`Redexes.pe`), values (`Redexes.val`) and calls in progress
+(`Redexes.hole`). An
 expression whose accesses are all reads has no conflict
 (`not_exprConflict_of_reads`).
 -/

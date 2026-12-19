@@ -10,10 +10,11 @@ import TrackerTheorems.Logic.MemOK
 import TrackerTheorems.Writes
 
 /-!
-# `print_ulong` writes its argument in decimal
+# `print_ulong` makes the calls of `putchar` for its argument in decimal
 
 From a call `print_ulong(v)`, every execution of the body makes the
-calls of `putchar` that write the decimal digits of `v`, and returns,
+calls of `putchar` for the decimal digits of `v` (each answered as the
+contract allows, `Common.Writes`), and returns,
 the caller's memory kept (`pu_spec`). It is stated in the open
 semantics (`Reach`), since the body calls the environment: the
 environment, in control during each call of `putchar`, may also idle
@@ -215,11 +216,11 @@ section
 variable {L : Linked} {E : EnvSpec} {u bp bc : Nat}
 
 open Common in
-/-- **`print_ulong`'s body writes `v` in decimal** (module
-documentation): from its entry for a call in `m`, with the traces of the
-write in progress allowed (`P`), and every state waiting in a call of
-`putchar` allowed (`W`), every execution reaches the return, the digits
-written, `m` kept, or ends allowed. -/
+/-- **`print_ulong`'s body makes the calls of `putchar` for `v` in
+decimal** (module documentation): from its entry for a call in `m`, with
+the traces of those calls in progress allowed (`P`), and every state
+waiting in a call of `putchar` allowed (`W`), every execution reaches the
+return, the calls made (`Writes (digits v)`), `m` kept, or ends allowed. -/
 theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hW : ∀ c, PutW c → W c) (v : Nat) (hv : v < 2 ^ 64) :
     ∀ (m : Mem) (log : List Event) (stk : List Frame), MemOK m → ExtInv L E u pcFty m → PBlocks u bp bc m →

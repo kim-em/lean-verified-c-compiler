@@ -8,8 +8,11 @@ import TrackerTheorems.Logic.Putchar
 /-!
 # Writing with `putchar`
 
-The events of writes (`Common.Writes`) compose (`Writes.append`), each
-answer `putchar`'s contract allows is a write (`Writes.single`), and
+A write of `s` is the calls of `putchar` for the characters of `s`,
+each answered as the contract allows (`Common.Writes`: the character
+written, or `EOF`), so an attempt, not a guarantee that each character
+went out. Writes compose (`Writes.append`), a call answered as the
+contract allows is a write of its character (`Writes.single`), and
 every string has a write (`Writes.exists_`). The traces of a write in
 progress (`WritesPre`): a write of a prefix, and perhaps the call of the
 next character, unanswered.

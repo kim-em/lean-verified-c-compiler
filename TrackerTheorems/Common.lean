@@ -15,7 +15,14 @@ are stated in the environment `env A` (`putchar`'s contract,
 `Libc.putchar`, and the top-level caller `Libc.hostedTop`; the image
 area `A` is a parameter, which the machine-code corollaries instantiate
 with the loaded image's footprint), and say that every behaviour has the
-outcome `Outcome out`, where `out` is what the program writes.
+outcome `Outcome out`, where `out` is the output the program is meant
+to write: the characters it passes to `putchar`, in order. A run says
+that the program makes exactly those calls, each answered as `putchar`'s
+contract allows: the character written to `stdout`, or `EOF` (a write
+error, after which the program goes on). So it does not say that every
+character was written, and what the startup and `exit` write is not
+constrained. `Outcome` is meant with `Behaves`: alone, a list of events
+that no execution has can satisfy it.
 
 In the open semantics the environment has control at the top level and
 during each external call, and it may stop there (`.wait []` is final),
@@ -36,22 +43,24 @@ def env (A : Nat → Prop) : EnvSpec where
   topLevel := Libc.hostedTop
   imageArea := A
 
-/-- The `int` argument of `putchar` that writes the character `ch`
-(an ASCII character: the programs write digits, spaces and newlines). -/
+/-- The `int` argument of `putchar` for the character `ch` (an ASCII
+character: the programs pass digits, spaces and newlines). -/
 def charArg (ch : Char) : BitVec 32 := BitVec.ofNat 32 ch.toNat
 
 /-- **The events of the calls `putchar(c)` for each character of `s`**,
 in order, each answered as `putchar`'s contract allows (it wrote the
-byte and returned it, or returned `EOF`). -/
+byte and returned it, or returned `EOF`, having written it or not): the
+calls attempt `s`, and write the characters whose calls succeed. -/
 inductive Writes : List Char → List Event → Prop
   | nil : Writes [] []
   | cons {ch s r ops evs} :
       Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] (.extRet (some (.mk 32 r)) ops) → Writes s evs →
       Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] :: .extRet (some (.mk 32 r)) ops :: evs)
 
-/-- **The run of a program that writes `out`**: the startup calls it in
-(`main`, with no arguments), it makes exactly the calls of `putchar`
-that write `out`, `main` returns 0, and the startup ends the process
+/-- **The run of a program meant to write `out`**: the startup calls it
+in (`main`, with no arguments), it makes exactly the calls of `putchar`
+for the characters of `out`, in order, each answered as the contract
+allows (`Writes`), `main` returns 0, and the startup ends the process
 with status 0. The environment's operations at the call in and at the
 end, and the snapshot of the return, are any it makes. -/
 def Run (out : String) (tr : List Event) : Prop :=
@@ -66,7 +75,8 @@ def Returned (out : String) (tr : List Event) : Prop :=
 /-- A prefix of the run. -/
 def RunPrefix (out : String) (tr : List Event) : Prop := ∃ full, Run out full ∧ tr <+: full
 
-/-- **The outcome of a behaviour of a program that writes `out`**:
+/-- **The outcome of a behaviour of a program meant to write `out`**
+(read with `Behaves`, module documentation):
 * the run, ending with `exit` status 0 (`Beh.term`);
 * the environment stopping while it has control (`Beh.term` at
   `.wait []`): before it calls the program in, or once `main` has

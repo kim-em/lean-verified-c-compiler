@@ -12,7 +12,8 @@ control and nothing pending, its only steps (`step_top`) break its
 contract, call `main` in (with no arguments: `main` is the only
 definition with none, `funDefIn_main`), or, once `main` has returned,
 end the process with `main`'s value. So every execution from the start
-calls `main` (`main_spec`, which writes `output`), returns 0 to the
+calls `main` (`main_spec`, which makes the calls of `putchar` for
+`output`, each answered as the contract allows), returns 0 to the
 environment, and ends with `exit 0` (`reach_init`, a derivation of
 `Run.Reach`), unless the environment breaks its contract, stops while in
 control, or idles in a call of `putchar`; the behaviours are then
@@ -176,8 +177,9 @@ theorem fnBlock_after {m m₁ : Mem} {cs : List PlaceCon} {ops : List EnvOp} (hm
   exact ⟨blk, (envOps_keep he hr hok.minv).1 b blk hb hw ho, hal, hk⟩
 
 /-- **From a startup memory**, every execution calls `main` in, which
-writes `output` and returns 0, and the process ends with status 0
-(module documentation). -/
+makes the calls of `putchar` for `output` and returns 0, and the process
+ends with status 0 (module documentation), or the environment ends it
+as `Outcome` allows. -/
 theorem reach_init {m : Mem} (hm : InitMem (linked o) m) {cs : List PlaceCon}
     (hcs : ∀ c ∈ cs, PtrBelow 4 c.p ∧ PtrBelow 4 c.q) (hpl : ∃ pl, Consistent { m with constraints := cs } pl) :
     Reach (openLTS (linked o) (env A)) (fun c => RunPrefix output c.2) WaitS Done

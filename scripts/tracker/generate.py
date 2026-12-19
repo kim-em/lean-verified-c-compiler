@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
@@ -36,6 +37,7 @@ REPO_URL = "https://github.com/kim-em/lean-verified-c-compiler"
 THEOREMS = os.path.join(HERE, "theorems.toml")
 REV = re.compile(r"^[0-9a-f]{7,40}$")
 LEAN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+LEAN_QNAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 RESULTS_SCHEMA = "lvcc-tracker-results/2"
 BENCH_SCHEMA = "lvcc-bench-results/1"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -902,7 +904,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                    + ("in the runtime columns and " if perf else "") + "on the program pages.</p>")
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th><th rowspan=2>Blocked by</th>"
-             "<th rowspan=2>Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += "<th colspan=2 class=\"text-center\">host runtime vs</th>"
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
@@ -1008,8 +1010,10 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
 
 def statement_lines(text, name, where):
     """The 1-based lines (first, last) of the statement `def NAME` in the
-    Lean source `text`: from its doc comment, if it has one, to the last
-    line before the next blank line."""
+    Lean source `text`: from its doc comment (`/--`), if one ends on the
+    line above, to the last non-blank line before the next line that
+    starts at column 0 (the next top-level item; the body of a statement
+    is indented). A plain comment (`/-`) above it is no doc comment."""
     lines = text.split("\n")
     hits = [i for i, l in enumerate(lines) if re.match(r"^def " + re.escape(name) + r"(\s|:|$)", l)]
     if len(hits) != 1:
@@ -1018,31 +1022,54 @@ def statement_lines(text, name, where):
     lo = i
     if i > 0 and lines[i - 1].rstrip().endswith("-/"):
         j = i - 1
-        while j >= 0 and not lines[j].lstrip().startswith("/--"):
+        while j >= 0 and not lines[j].lstrip().startswith("/-"):
             j -= 1
         if j < 0:
-            raise DataError(f"{where}: the doc comment of {name} has no start")
-        lo = j
+            raise DataError(f"{where}: the comment above {name} has no start")
+        if lines[j].lstrip().startswith("/--"):
+            lo = j
     hi = i
-    while hi + 1 < len(lines) and lines[hi + 1].strip():
-        hi += 1
+    k = i + 1
+    while k < len(lines) and (not lines[k].strip() or lines[k][0].isspace()):
+        if lines[k].strip():
+            hi = k
+        k += 1
     return lo + 1, hi + 1
 
 
+def checkout_rev(root, files):
+    """The commit of the checkout at `root`, if `files` are as committed
+    there (so the lines read are that commit's), else None."""
+    try:
+        head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+        clean = subprocess.run(["git", "-C", root, "diff", "--quiet", "HEAD", "--", *files],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return head if clean and REV.match(head) else None
+
+
 def load_theorems(path=THEOREMS, root=REPO):
-    """{program: {"file", "statements": [(name, first, last)], "proved"}}
-    of theorems.toml (docs/TRACKER.md, Theorems), the lines read from the
-    Lean files of this checkout, the revision published."""
+    """{program: {"file", "ast", "statements": [(name, first, last)],
+    "proofs", "rev"}} of theorems.toml (docs/TRACKER.md, Theorems), the
+    lines read from the Lean files of the checkout at `root`, whose commit
+    (if the files are as committed) is `rev`. Each file declares the row's
+    namespace once, so its top-level `def NAME` is `NAMESPACE.NAME`, the
+    declaration theorem-proofs.py checks."""
     with open(path, encoding="utf-8") as f:
         rows = tomlsubset.loads(f.read()).get("theorem", [])
     out = {}
     for r in rows:
-        prog, file, names = r.get("program"), r.get("file"), r.get("statements")
+        prog, file, names, ns, ast = r.get("program"), r.get("file"), r.get("statements"), r.get("namespace"), r.get("ast")
         proofs = r.get("proofs", [])
         if not (isinstance(prog, str) and NAME.match(prog)) or prog in out:
             raise DataError(f"{path}: a theorem row with a bad or repeated program {prog!r}")
-        if not (isinstance(file, str) and re.fullmatch(r"[A-Za-z0-9_/]+\.lean", file)):
-            raise DataError(f"{path}: {prog}: bad file {file!r}")
+        for k, v in (("file", file), ("ast", ast)):
+            if not (isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_/]+\.lean", v)):
+                raise DataError(f"{path}: {prog}: bad {k} {v!r}")
+        if not (isinstance(ns, str) and LEAN_QNAME.match(ns)):
+            raise DataError(f"{path}: {prog}: bad namespace {ns!r}")
         if not (isinstance(names, list) and names and all(isinstance(n, str) and LEAN_NAME.match(n) for n in names)):
             raise DataError(f"{path}: {prog}: bad statements {names!r}")
         if not (isinstance(proofs, list) and all(isinstance(n, str) and LEAN_NAME.match(n) for n in proofs)
@@ -1050,25 +1077,42 @@ def load_theorems(path=THEOREMS, root=REPO):
             raise DataError(f"{path}: {prog}: proofs must be empty or name one theorem per statement")
         with open(os.path.join(root, file), encoding="utf-8") as f:
             text = f.read()
-        out[prog] = {"file": file, "proved": bool(proofs),
+        spaces = re.findall(r"^namespace (\S+)\s*$", text, re.M)
+        if spaces != [ns]:
+            raise DataError(f"{path}: {prog}: {file} does not declare the namespace {ns} once, and no other")
+        out[prog] = {"file": file, "ast": ast, "proofs": list(proofs),
                      "statements": [(n, *statement_lines(text, n, f"{file}")) for n in names]}
+    revs = {p: checkout_rev(root, [t["file"]]) for p, t in out.items()}
+    for p, t in out.items():
+        t["rev"] = revs[p]
     return out
 
 
-def theorem_cell(t, results, repo):
+def theorem_cell(t, results, repo, page=False):
     """The Theorem column's cell: each statement linked to its lines at the
-    revision published (no link without one), marked when not yet proved."""
+    revision published, if the lines were read at that revision (no link
+    otherwise), then the proofs theorems.toml names, or that it names none
+    yet (the page does not check them; tests/run.sh's theorems area does).
+    On a program's page, also what the theorem is about."""
     if t is None:
         return "<td></td>"
     rev = results.get("commit")
+    link = isinstance(rev, str) and REV.match(rev) and t.get("rev") is not None and t["rev"].startswith(rev)
     parts = []
     for n, lo, hi in t["statements"]:
-        if isinstance(rev, str) and REV.match(rev):
+        if link:
             parts.append(f'<a href="{esc(repo)}/blob/{esc(rev)}/{esc(t["file"])}#L{lo}-L{hi}"><code>{esc(n)}</code></a>')
         else:
             parts.append(f"<code>{esc(n)}</code>")
-    mark = "" if t["proved"] else ' <span class="tag">not yet proved</span>'
-    return f'<td class="tags">{" ".join(parts)}{mark}</td>'
+    if t["proofs"]:
+        mark = ' <span class="tag">proofs named: ' + ", ".join(esc(n) for n in t["proofs"]) + "</span>"
+    else:
+        mark = ' <span class="tag">no proof named yet</span>'
+    about = ""
+    if page:
+        about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
+                 " headers it lists), not this page's binaries.")
+    return f'<td class="tags">{" ".join(parts)}{mark}{about}</td>'
 
 
 def program_html(p, results, bench, ubs, rs, repo, thm=None):
@@ -1098,7 +1142,7 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     if thm is not None:
-        out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo) + "</tr>")
+        out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo, page=True) + "</tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
         # collect.py records a failed generation step as one entry,

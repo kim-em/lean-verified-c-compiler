@@ -9,7 +9,8 @@ import TrackerTheorems.Image
 # fib: the machine-code corollary
 
 `machine_spec : MachineSpec`, from `Main.compile_safe` and the C
-theorem's proof alone. `compile_safe` asks that the unit links
+theorem's proof (`reach_init`, not `c_spec` itself: the image's start
+has placement facts recorded that `C.openInit`'s does not). `compile_safe` asks that the unit links
 (`linked_wf`) and that the source is safe from every initial state
 matching the loaded image (`Main.ImageStart`). Those states start from a
 startup memory with the image's placement of its symbols' blocks recorded
