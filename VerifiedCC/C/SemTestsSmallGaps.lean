@@ -923,8 +923,9 @@ def rSteps2 : List InitStep :=
   [.store #[.element 0] rSet, .store #[.element 1] rGet, .store #[.element 2] rSet1, .store #[.element 3] rGet1]
 
 /-- Nor does the second range's assigning store run before the stores of
-the first: the steps are taken in list order (C17 6.7.9p19), the
-evaluations with them. -/
+the first: the steps are taken in list order (C17 6.7.9p19), and no
+value is evaluated early while a store that assigns a range's temporary
+is pending (`RangeTemp`, `Step.initEarly`). -/
 theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) (l : Option Event) (s : State)
     (h : Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps2 k) actR2 stk m) l s) :
     s = .expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy (rSteps2.drop 1) k) actR2 stk m := by
@@ -934,6 +935,7 @@ theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Me
   | initStore hsub =>
     cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
     rfl
+  | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
 /-! ### `#pragma` -/
 

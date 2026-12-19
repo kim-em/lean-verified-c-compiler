@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR3
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
+import VerifiedCC.C.InitOrderFacts
 
 /-!
 # Regression tests of the C semantics: bit-fields
@@ -1270,18 +1271,27 @@ theorem bf_init_store (E : EnvSpec) (log : List Event) (k : Cont) :
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl), bfRead_ints rfl rfl (by decide),
     bfRead_ints rfl rfl (by decide)⟩
 
+/-- **A held bit-field value at the head is written** to its field, as
+by `Step.initStoreBF` once evaluated (`Step.initSlotsHeldBF`, issue #688). -/
+theorem bf_held_store (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) (fp : Footprint) (m : Mem) :
+    Step X.L E log (.stmt .null (.initSlots 0 s1Ty [.held #[.member 0 1] eB v fp] k) actS [] m) none
+      (.expr (.val v fp) (.initBF 0 0 bfB false) (.initSlots 0 s1Ty [] k) actS [] m) :=
+  .initSlotsHeldBF rfl
+
 /-- **Bit-field steps are taken first pending step first** (6.7.9p19):
 with the store of `b` pending before the zero step of `a`, the store's
 initialiser is the only step; with them the other way round, the zero
-step is (its write, `Step.initZeroBF`, settled before the store's
-initialiser runs). -/
+step is the only write (`Step.initZeroBF`), and the store's initialiser
+may be evaluated before it (6.7.9p23, `Step.initEarly`), its write to
+wait. -/
 theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Option Event) (s : State) :
     (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB, .zero #[.member 0 0]] k) actS []
         (memB [7])) l s →
       s = .expr (.src eB) (.initBF 0 0 bfB false) (.initRest 0 s1Ty [.zero #[.member 0 0]] k) actS [] (memB [7])) ∧
     (Step X.L E log (.stmt .null (.initRest 0 s1Ty [.zero #[.member 0 0], .store #[.member 0 1] eB] k) actS []
         (memB [7])) l s →
-      ∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') := by
+      (∃ m', s = .stmt .null (.initRest 0 s1Ty [.store #[.member 0 1] eB] k) actS [] m') ∨
+        s = .expr (.src eB) (.initHold 0 s1Ty [.step (.zero #[.member 0 0])] #[.member 0 1] eB []) k actS [] (memB [7])) := by
   have hb : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = none := by decide
   have ha : subobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = none := by decide
   constructor
@@ -1289,9 +1299,16 @@ theorem bf_init_head_only (E : EnvSpec) (log : List Event) (k : Cont) (l : Optio
     cases h with
     | initStoreBF hbf => cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 1] = _); rfl
     | initStore hsub => rw [hb] at hsub; cases hsub
+    | initEarly heq =>
+      obtain ⟨-, h, -⟩ := InitOrderFacts.split_one heq
+      cases h
   · intro h
     cases h with
-    | initZeroBF => exact ⟨_, rfl⟩
+    | initZeroBF => exact .inl ⟨_, rfl⟩
+    | initEarly heq =>
+      obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
+      cases h
+      exact .inr rfl
     | initZeroBFUB hbf _ _ hn =>
       cases hbf.symm.trans (rfl : bfSubobject X.L.target (X.L.comps actS.unit) s1Ty [.member 0 0] = _)
       exact (hn ⟨_, .mk (fill := [0]) rfl (exposeFrags_ints _ _ rfl) rfl rfl⟩).elim

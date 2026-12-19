@@ -31,14 +31,14 @@ variable {L : Linked} {E : EnvSpec} {fl : Bool}
 `break` has a target. -/
 def _root_.VerifiedCC.C.Cont.inBrk : Cont → Bool
   | .stop => false
-  | .seq _ k | .initRest _ _ _ k | .endBlock _ k => k.inBrk
+  | .seq _ k | .initRest _ _ _ k | .initSlots _ _ _ k | .endBlock _ k => k.inBrk
   | .loopWhile .. | .loopDo .. | .loopFor .. | .endSwitch _ => true
   | .stmtExpr _ _ _ _ _ k => k.inBrk
 
 /-- A continuation is inside a loop of the activation. -/
 def _root_.VerifiedCC.C.Cont.inLoop : Cont → Bool
   | .stop => false
-  | .seq _ k | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => k.inLoop
+  | .seq _ k | .initRest _ _ _ k | .initSlots _ _ _ k | .endBlock _ k | .endSwitch k => k.inLoop
   | .loopWhile .. | .loopDo .. | .loopFor .. => true
   | .stmtExpr _ _ _ _ _ k => k.inLoop
 
@@ -47,7 +47,7 @@ and `switch`es. -/
 def JK : Cont → Prop
   | .stop => True
   | .seq rest k => (∀ s ∈ rest, Typed.jumps k.inBrk k.inLoop s = true) ∧ JK k
-  | .initRest _ _ _ k | .endBlock _ k | .endSwitch k => JK k
+  | .initRest _ _ _ k | .initSlots _ _ _ k | .endBlock _ k | .endSwitch k => JK k
   | .loopWhile _ body k | .loopDo body _ k | .loopFor _ _ body _ k => Typed.jumps true true body = true ∧ JK k
   | .stmtExpr .. => False
 
@@ -92,7 +92,7 @@ theorem jumpsArr_mem {brk lp : Bool} {xs : Array Stmt} (h : Typed.jumpsArr brk l
 theorem JK.breakOut : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.breakOut = some (bs, k') → JK k'
   | .stop, _, _, _, h => by simp [Cont.breakOut] at h
   | .seq _ k, _, _, hk, h => JK.breakOut (k := k) hk.2 h
-  | .initRest _ _ _ k, _, _, hk, h => JK.breakOut (k := k) hk h
+  | .initRest _ _ _ k, _, _, hk, h | .initSlots _ _ _ k, _, _, hk, h => JK.breakOut (k := k) hk h
   | .endBlock _ k, _, _, hk, h => by
     simp only [Cont.breakOut, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨⟨_, _⟩, h', -, rfl⟩ := h
@@ -110,7 +110,7 @@ theorem JK.breakOut : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.breakOut
 theorem JK.continueAt : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.continueAt = some (bs, k') → JK k'
   | .stop, _, _, _, h => by simp [Cont.continueAt] at h
   | .seq _ k, _, _, hk, h => JK.continueAt (k := k) hk.2 h
-  | .initRest _ _ _ k, _, _, hk, h => JK.continueAt (k := k) hk h
+  | .initRest _ _ _ k, _, _, hk, h | .initSlots _ _ _ k, _, _, hk, h => JK.continueAt (k := k) hk h
   | .endSwitch k, _, _, hk, h => JK.continueAt (k := k) hk h
   | .endBlock _ k, _, _, hk, h => by
     simp only [Cont.continueAt, Option.map_eq_some_iff, Prod.mk.injEq] at h
@@ -125,7 +125,7 @@ theorem JK.continueAt : ∀ {k k' : Cont} {bs : List BlockId}, JK k → k.contin
 /-- Inside a loop or `switch`, `break` finds it. -/
 theorem inBrk_breakOut : ∀ {k : Cont}, k.inBrk = true → ∃ bs k', k.breakOut = some (bs, k')
   | .stop, h => by cases h
-  | .seq _ k, h | .initRest _ _ _ k, h => inBrk_breakOut (k := k) h
+  | .seq _ k, h | .initRest _ _ _ k, h | .initSlots _ _ _ k, h => inBrk_breakOut (k := k) h
   | .endBlock _ k, h => by
     obtain ⟨bs, k', h'⟩ := inBrk_breakOut (k := k) h
     exact ⟨_, k', by simp only [Cont.breakOut, h', Option.map_some]; rfl⟩
@@ -137,7 +137,7 @@ theorem inBrk_breakOut : ∀ {k : Cont}, k.inBrk = true → ∃ bs k', k.breakOu
 /-- Inside a loop, `continue` finds it. -/
 theorem inLoop_continueAt : ∀ {k : Cont}, k.inLoop = true → ∃ bs k', k.continueAt = some (bs, k')
   | .stop, h => by cases h
-  | .seq _ k, h | .initRest _ _ _ k, h | .endSwitch k, h => inLoop_continueAt (k := k) h
+  | .seq _ k, h | .initRest _ _ _ k, h | .initSlots _ _ _ k, h | .endSwitch k, h => inLoop_continueAt (k := k) h
   | .endBlock _ k, h => by
     obtain ⟨bs, k', h'⟩ := inLoop_continueAt (k := k) h
     exact ⟨_, k', by simp only [Cont.continueAt, h', Option.map_some]; rfl⟩
@@ -319,6 +319,10 @@ theorem JInv.step (hU : UnitsAt fl L) {log : List Event} {s s' : State} {l : Opt
   | initString => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
   | initStoreBF => exact ⟨trivial, hj.2.1, hj.2.2⟩
   | initZeroBF => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  -- The order of an initialiser list's values (issue #688).
+  | initEarly | initSlotsEarly => exact ⟨trivial, hj.2.1, hj.2.2⟩
+  | initHoldV | initSlotsStep | initSlotsNil => exact ⟨jumps_null, hj.2.1, hj.2.2⟩
+  | initSlotsHeld | initSlotsHeldBF => exact ⟨trivial, hj.2.1, hj.2.2⟩
   | iteS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | whileS | forS => exact ⟨by simpa [Typed.jumps, JC, Cont.inLoop, Cont.inBrk] using hj.1, hj.2⟩
   | doS | forNone =>

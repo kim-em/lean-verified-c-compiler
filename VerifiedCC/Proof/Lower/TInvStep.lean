@@ -68,7 +68,7 @@ theorem typedK_breakOut {Y ret} :
     ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → TypedKAt Y ret fl k → TypedKAt Y ret fl k'
   | .stop, _, _, h, _ => by cases h
   | .seq _ k, _, _, h, ht => typedK_breakOut (k := k) h ht.2
-  | .initRest _ _ _ k, _, _, h, ht => typedK_breakOut (k := k) h ht.2
+  | .initRest _ _ _ k, _, _, h, ht | .initSlots _ _ _ k, _, _, h, ht => typedK_breakOut (k := k) h ht.2
   | .endBlock _ k, bs, k', h, ht => by
     simp only [C.Cont.breakOut, Option.map_eq_some_iff] at h
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
@@ -82,7 +82,7 @@ theorem typedK_continueAt {Y ret} :
     ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → TypedKAt Y ret fl k → TypedKAt Y ret fl k'
   | .stop, _, _, h, _ => by cases h
   | .seq _ k, _, _, h, ht => typedK_continueAt (k := k) h ht.2
-  | .initRest _ _ _ k, _, _, h, ht => typedK_continueAt (k := k) h ht.2
+  | .initRest _ _ _ k, _, _, h, ht | .initSlots _ _ _ k, _, _, h, ht => typedK_continueAt (k := k) h ht.2
   | .endBlock _ k, bs, k', h, ht => by
     simp only [C.Cont.continueAt, Option.map_eq_some_iff] at h
     obtain ⟨⟨bs', k''⟩, h, he⟩ := h
@@ -279,7 +279,7 @@ theorem TypedK.base {Y : Typed.Ctx} {ret : QualType} (k : C.Cont) : TypedKAt Y r
   | stop => exact id
   | seq _ k ih => exact fun h => ih h.2
   | loopWhile _ _ k ih => exact fun h => ih h.2.2.2
-  | loopDo _ _ k ih | loopFor _ _ _ _ k ih | initRest _ _ _ k ih => exact fun h => ih h.2
+  | loopDo _ _ k ih | loopFor _ _ _ _ k ih | initRest _ _ _ k ih | initSlots _ _ _ k ih => exact fun h => ih h.2
   | endSwitch k ih => exact ih
   | stmtExpr _ _ _ _ _ _ _ => exact fun h => h.elim
   | endBlock _ k ih =>
@@ -303,6 +303,31 @@ theorem enter_same {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List C.Pat
   | block hal _ ih =>
     obtain ⟨h₁, h₂, h₃⟩ := allocLocals_same hal
     exact ⟨ih.1.trans h₁, ih.2.1.trans h₂, ih.2.2.trans h₃⟩
+
+/-- A typed store with a store rule (`C.InitStoreOK`), whose value may be
+evaluated out of list order (`C.Step.initEarly`): its value is typed (no
+store of the slice is to a bit-field). -/
+theorem typed_storeOK {P : Program} {a : C.Act} {ty : QualType} {path : Array SubobjectStep} {e : Ast.Expr}
+    (hP : ps[a.unit]? = some P) (hst : Typed.initStep (actY P a) ty (.store path e) fl = true)
+    (hok : C.InitStoreOK (srcL ps).target ((srcL ps).comps a.unit) ty path) : Typed.expr (actY P a) e fl = true := by
+  have hT' : (actY P a).T = Target.x86_64_linux := rfl
+  have hP' : (actY P a).P = P := rfl
+  rcases hok with ⟨off, sty, hsub, -⟩ | ⟨off, bf, hbf⟩
+  · cases fl <;> simp only [Typed.initStep] at hst
+    all_goals
+      rw [hT', hP'] at hst
+      rw [comps_of_unit hP] at hsub
+      simp only [srcL] at hsub
+      rw [hsub] at hst
+      simp only [Bool.and_eq_true] at hst
+      exact hst.1.1.2
+  · cases fl <;> simp only [Typed.initStep] at hst
+    all_goals
+      rw [hT', hP'] at hst
+      rw [comps_of_unit hP] at hbf
+      simp only [srcL] at hbf
+      rw [Progress.bfSubobject_subobject hbf] at hst
+      cases hst
 
 /-- **Every C step keeps the typing invariant**, for units with
 `TypedAt fl`, from a state with `Progress.SInvAt fl`. -/
@@ -403,6 +428,53 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, TypedAt fl P) {E : C.EnvSpec} {log : Li
       simp at this
   | initString =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, fun st hst => h.1 st (List.mem_cons_of_mem _ hst), h.2⟩, hs.2⟩
+  -- The order of an initialiser list's values (issue #688).
+  | @initEarly b ty s₀ s₁ rest pre path e post k a stk m heq hok _ =>
+    obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
+    have hrest : ∀ st ∈ pre ++ .store path e :: post, Typed.initStep (actY P a) ty st fl = true := fun st hst =>
+      h.1 st (List.mem_cons_of_mem _ (heq ▸ hst))
+    have hst := hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
+    refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
+    rcases List.mem_append.1 hsl with hsl | hsl
+    · rcases List.mem_cons.1 hsl with rfl | hsl
+      · exact h.1 s₀ (List.mem_cons_self ..)
+      · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+        exact hrest st (List.mem_append_left _ hst')
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.1 hsl
+      exact hrest st (List.mem_append_right _ (List.mem_cons_of_mem _ hst'))
+  | @initSlotsEarly b ty sl₀ sl₁ rest pre path e post k a stk m heq hok _ =>
+    obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
+    have hrest : ∀ sl ∈ pre ++ .step (.store path e) :: post, Typed.initStep (actY P a) ty (slotStep sl) fl = true :=
+      fun sl hsl => h.1 sl (List.mem_cons_of_mem _ (heq ▸ hsl))
+    have hst : Typed.initStep (actY P a) ty (.store path e) fl = true :=
+      hrest _ (List.mem_append_right _ (List.mem_cons_self ..))
+    refine ⟨⟨P, hP, .src (.inl (typed_storeOK hP hst hok)), ⟨fun sl hsl => ?_, hst⟩, h.2⟩, hf⟩
+    rcases List.mem_append.1 hsl with hsl | hsl
+    · rcases List.mem_cons.1 hsl with rfl | hsl
+      · exact h.1 _ (List.mem_cons_self ..)
+      · exact hrest sl (List.mem_append_left _ hsl)
+    · exact hrest sl (List.mem_append_right _ (List.mem_cons_of_mem _ hsl))
+  | initHoldV =>
+    obtain ⟨⟨P, hP, -, ⟨hsl, hst⟩, hk⟩, hf⟩ := hs
+    refine ⟨⟨P, hP, rfl, fun sl h => ?_, hk⟩, hf⟩
+    rcases List.mem_append.1 h with h | h
+    · exact hsl sl (List.mem_append_left _ h)
+    · rcases List.mem_cons.1 h with rfl | h
+      · exact hst
+      · exact hsl sl (List.mem_append_right _ h)
+  | initSlotsStep =>
+    obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
+    refine ⟨⟨P, hP, rfl, ⟨fun st hst => ?_, fun sl hsl => h.1 sl (List.mem_cons_of_mem _ hsl), h.2⟩⟩, hf⟩
+    rw [List.mem_singleton] at hst
+    subst hst
+    exact h.1 _ (List.mem_cons_self ..)
+  | initSlotsHeld =>
+    obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
+    exact ⟨⟨P, hP, .val, trivial, fun sl hsl => h.1 sl (List.mem_cons_of_mem _ hsl), h.2⟩, hf⟩
+  | initSlotsHeldBF =>
+    obtain ⟨⟨P, hP, -, h⟩, hf⟩ := hs
+    exact ⟨⟨P, hP, .val, trivial, fun sl hsl => h.1 sl (List.mem_cons_of_mem _ hsl), h.2⟩, hf⟩
+  | initSlotsNil => exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => ⟨rfl, h.2⟩, hs.2⟩
   | iteS =>
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => have h' := stmt_ite h₁; ⟨.src (.inl h'.1), ⟨h'.2.1, h'.2.2⟩, h⟩, hs.2⟩
   | whileS =>

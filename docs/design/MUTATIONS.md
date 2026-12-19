@@ -5601,9 +5601,26 @@ read an object (`Slice.checkInitOrder`, until lean-c-frontend#166):
 `bf-init-zero` (whose rules changed, their hunks not): all killed in
 their named tests.
 
+A declared object's values are evaluated in any order (issue #688): a
+later store's value may be evaluated before the steps ahead of it
+(`Step.initEarly`, `Step.initSlotsEarly`), held (`Step.initHoldV`) and
+written in its turn (`Step.initSlotsStep`, `Step.initSlotsHeld`,
+`Step.initSlotsHeldBF`, `Step.initSlotsNil`). The `io-early-*`,
+`io-slots-*`, `io-hold-drop`, `io-held-void` and `io-heldbf-float`
+mutations were added, one or more per rule.
+
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `io-string-order` | C/Step | Step.initString: the last pending step is taken, not the first (#175) | C/SemTestsStrings `init_string_before_store` | |
+| `io-early-next` | C/Step | Step.initEarly: only the next store's value may be evaluated early, not any later one's (6.7.9p23, #688) | C/SemTestsR1 `init_third_first` | |
+| `io-early-rule` | C/Step | Step.initEarly: a value whose store has no rule is evaluated early | C/SemTestsR1 `init_early_needs_rule` | |
+| `io-early-range` | C/Step | Step.initEarly: a value is evaluated early while the next step, which assigns a range temporary, is pending | C/SemTestsSmallGaps `range_temps_in_order` | |
+| `io-slots-early-next` | C/Step | Step.initSlotsEarly: once a value is held, only the next slot's value may be evaluated early | C/SemTestsR1 `init_slots_early` | |
+| `io-hold-drop` | C/Step | Step.initHoldV: the value evaluated early is dropped, not held in its slot | C/SemTestsR1 `init_hold_keeps` | |
+| `io-slots-step-drop` | C/Step | Step.initSlotsStep: the slots after the first are dropped | C/SemTestsR1 `init_held_waits` | |
+| `io-held-void` | C/Step | Step.initSlotsHeld: the held value is not the one stored | C/SemTestsR1 `init_held_store` | |
+| `io-heldbf-float` | C/Step | Step.initSlotsHeldBF: a held bit-field value is written as a floating one | C/SemTestsBitfields `bf_held_store` | |
+| `io-slots-nil` | C/Step | Step.initSlotsNil: the end of the slots is undefined | C/SemTestsR1 `init_slots_done` | |
 | `cl-agg-keep` | C/Expr | Red.litStartAgg: a literal evaluated again zeroes the determinate bytes no step writes | C/SemTestsCompLit `lit_reeval_partial_starts` | |
 | `cl-eval-fp` | C/Expr | Red.litEval: the footprint before the evaluation is dropped | C/SemTestsCompLit `lit_inits_no_conflict` | C/SemTestsCompLitBF `lit_bf_store_keeps_fp` |
 | `cl-hold-range` | C/Expr | litHold: a value is held for no store | C/SemTestsCompLit `lit_range_once` | |

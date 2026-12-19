@@ -8,6 +8,7 @@ import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Asm
 import VerifiedCCSpec.C.VolRMW
 import VerifiedCCSpec.C.Atomic
+import VerifiedCCSpec.C.InitOrder
 import VerifiedCCSpec.Sem.Behaviour
 import LeanCFrontend.Check.WellTyped
 
@@ -104,6 +105,14 @@ inductive ExprCont where
   /-- The size in bytes of the variable length array object `x`, which is
   then allocated with alignment `vlaAlign al` (C11 6.2.4p7). -/
   | vlaAlloc (x : String) (al : Nat)
+  -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
+  -- order of an initialiser's writes*; issue #688).
+  /-- The value `e` of the store at `path` of the automatic object `b` of
+  type `ty`, evaluated before the values of earlier steps (C17
+  6.7.9p23, `Step.initEarly`): once evaluated it is held, between the
+  slots `pre` and `post`, until its store's turn (`Step.initHoldV`). -/
+  | initHold (b : BlockId) (ty : QualType) (pre : List InitSlot) (path : Array SubobjectStep) (e : Ast.Expr)
+      (post : List InitSlot)
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -125,6 +134,13 @@ inductive Cont where
   type `ty` (the frontend's `InitStep`s, of disjoint subobjects, taken in
   any order). -/
   | initRest (b : BlockId) (ty : QualType) (steps : List InitStep) (k : Cont)
+  -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
+  -- order of an initialiser's writes*; issue #688).
+  /-- The remaining steps of the initialisation of the automatic object `b`
+  of type `ty`, once a value has been evaluated out of list order
+  (`Step.initHoldV`): the steps not yet taken and the stores whose values
+  are held (`InitSlot`), in list order. -/
+  | initSlots (b : BlockId) (ty : QualType) (slots : List InitSlot) (k : Cont)
   /-- After the body of a `switch` (C11 6.8.4.2): `break` inside it
   continues with `k` (6.8.6.3p2). -/
   | endSwitch (k : Cont)
@@ -144,6 +160,7 @@ inductive Cont where
 def Cont.scopes : Cont → List BlockId
   | .stop => []
   | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k | .endSwitch k => k.scopes
+  | .initSlots _ _ _ k => k.scopes
   | .endBlock bs k => bs ++ k.scopes
   | .stmtExpr bs _ _ _ _ k => bs ++ k.scopes
 
@@ -152,6 +169,7 @@ after the innermost loop or `switch`. -/
 def Cont.breakOut : Cont → Option (List BlockId × Cont)
   | .stop => none
   | .seq _ k | .initRest _ _ _ k => k.breakOut
+  | .initSlots _ _ _ k => k.breakOut
   | .endBlock bs k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
   | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => some ([], k)
   | .stmtExpr bs _ _ _ _ k => k.breakOut.map fun (bs', k') => (bs ++ bs', k')
@@ -162,6 +180,7 @@ loop's continuation, as at the end of its body. A `switch` is no loop:
 def Cont.continueAt : Cont → Option (List BlockId × Cont)
   | .stop => none
   | .seq _ k | .initRest _ _ _ k | .endSwitch k => k.continueAt
+  | .initSlots _ _ _ k => k.continueAt
   | .endBlock bs k => k.continueAt.map fun (bs', k') => (bs ++ bs', k')
   | k@(.loopWhile ..) | k@(.loopDo ..) | k@(.loopFor ..) => some ([], k)
   | .stmtExpr bs _ _ _ _ k => k.continueAt.map fun (bs', k') => (bs ++ bs', k')
@@ -257,6 +276,7 @@ def Cont.base : Cont → Cont
   | .endBlock bs .stop => .endBlock bs .stop
   | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
   | .endSwitch k => k.base
+  | .initSlots _ _ _ k => k.base
   | .stmtExpr _ _ _ _ _ k => k.base
 
 /-- Add the block `b` to the blocks of the outermost frame of an
@@ -278,6 +298,7 @@ def Cont.addBase (b : BlockId) : Cont → Cont
   | .loopDo body c k => .loopDo body c (k.addBase b)
   | .loopFor c st body i k => .loopFor c st body i (k.addBase b)
   | .initRest b' ty steps k => .initRest b' ty steps (k.addBase b)
+  | .initSlots b' ty slots k => .initSlots b' ty slots (k.addBase b)
   | .endSwitch k => .endSwitch (k.addBase b)
   | .stmtExpr bs v body e c k => .stmtExpr bs v body e c (k.addBase b)
 
@@ -319,6 +340,7 @@ def Cont.seekIn (l : String) : Cont → Option (List PathFrame × Stmt × Cont)
   | .stop => none
   | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
   | .endSwitch k => k.seekIn l
+  | .initSlots _ _ _ k => k.seekIn l
   | f@(.stmtExpr _ _ body _ _ k) => match seekList (.label l) body with
     | some (fs, t) => some (fs, t, f)
     | none => k.seekIn l
@@ -1408,13 +1430,14 @@ inductive Step : State → Option Event → State → Prop
   6.8p3, 6.7.9): its steps, which initialise disjoint subobjects, taken
   in the order of the frontend's list, the first step first (`initStore`,
   `initZero`). The initialisation occurs in initialiser list order
-  (6.7.9p19), and the frontend's order is taken as the list's (its steps
-  are in layout order, which differs from the list's only with designators
-  out of order; docs/C-SEMANTICS.md, *Known imprecisions*). Each
-  initialiser is evaluated just before its store: the evaluations, which
-  6.7.9p23 leaves indeterminately sequenced, are made in list order, one
-  of the orders it allows (a refinement, more defined than C17 where
-  another order would be undefined; *Known imprecisions*).
+  (6.7.9p19), and the frontend's steps are in that order, designators
+  out of layout order included (since lean-c-frontend 63fa194; a GNU
+  range's elements and an implicit zero step at their places in layout
+  order: docs/C-SEMANTICS.md, *The order of an initialiser's writes*). The
+  evaluations of the initialisers, which 6.7.9p23 leaves indeterminately
+  sequenced, are made in any order: each just before its store (list
+  order, `initStore`), or earlier, its value then held until its store's
+  turn (`initEarly` to `initSlotsNil`).
 
   A declaration without an initialiser is an `init` with no steps
   (lean-c-frontend `docs/AST.md`, `Stmt.init`), which C17 6.7.9p10 makes
@@ -1453,12 +1476,14 @@ inductive Step : State → Option Event → State → Prop
   | initNil {b ty k a stk m} : Step (.stmt .null (.initRest b ty [] k) a stk m) none (.stmt .null k a stk m)
   /-- The first remaining step, a store: evaluate its initialiser, then
   store the value into its subobject (6.7.9p19: the initialisation occurs
-  in initialiser list order). So the writes of volatile subobjects, which
-  are observable, are made in list order, and the steps that name one
-  temporary of a GNU range designator (`isRangeTempVar`) are taken in
-  order too: the first assigns the temporary and the later ones read it
-  (lean-c-frontend `docs/AST.md`, *Initialisers*), so none reads it before
-  it is set (GCC evaluates the range's value once, before any of its
+  in initialiser list order; a later store's value may have been
+  evaluated before, `initEarly`, but not its store). So the writes of
+  volatile subobjects, which are observable, are made in list order, and
+  the steps that name one temporary of a GNU range designator
+  (`isRangeTempVar`) are taken in order too: the first assigns the
+  temporary and the later ones read it (lean-c-frontend `docs/AST.md`,
+  *Initialisers*), and no value is evaluated early while the first is
+  pending (`initEarly`), so none reads it before it is set (GCC evaluates the range's value once, before any of its
   stores; docs/C-SEMANTICS.md, *Small constructs*). A structure or
   union subobject inside a volatile object (`volAbove`: `.inner` of
   `volatile struct Outer o`, whose member types do not carry the
@@ -1584,6 +1609,56 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ x m', v = .int x ∧ BFInit m b off bf ∧ (fl = true → bfWrap bf x = x) ∧ m.BFWrite bf b off x m') →
       (bfIndetVal v = true → ¬ ∃ x m', BFInit m b off bf ∧ bfWrap bf x = x ∧ m.BFWrite bf b off x m') →
       Step (.expr (.val v fp) (.initBF b off bf fl) k a stk m) none .wrong
+  -- The order of an initialiser list's values (docs/C-SEMANTICS.md, *The
+  -- order of an initialiser's writes*; issue #688).
+  /-- The value of a store after the first remaining step, any of them,
+  is evaluated before the steps ahead of it (C17 6.7.9p23: the
+  evaluations of the initialiser list's values are indeterminately
+  sequenced with respect to one another; each is a full expression,
+  6.8p4, so they do not interleave). Its store waits for its turn
+  (`initHold`, `initHoldV`): the initialisation still occurs in list
+  order (p19). Taking the first remaining step instead (`initStore`) is
+  list order, one of the orders p23 allows. Only a store with a store
+  rule is evaluated early (`InitStoreOK`), and none while a store that
+  assigns a GNU range designator's temporary is still to be evaluated
+  (`RangeTemp`: the later stores of the range read the temporary, so
+  they come after it, as for a compound literal, `Red.litStart`). -/
+  | initEarly {b ty s₀ s₁ rest pre path e post k a stk m} : s₁ :: rest = pre ++ .store path e :: post →
+      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →
+      Step (.stmt .null (.initRest b ty (s₀ :: s₁ :: rest) k) a stk m) none
+        (.expr (.src e) (.initHold b ty (.step s₀ :: pre.map .step) path e (post.map .step)) k a stk m)
+  /-- `initEarly` once a value is held: the value of a store not yet
+  evaluated, after the first remaining slot, is evaluated. -/
+  | initSlotsEarly {b ty sl₀ sl₁ rest pre path e post k a stk m} :
+      sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK L.target (L.comps a.unit) ty path →
+      ¬ RangeTemp (InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) →
+      Step (.stmt .null (.initSlots b ty (sl₀ :: sl₁ :: rest) k) a stk m) none
+        (.expr (.src e) (.initHold b ty (sl₀ :: pre) path e post) k a stk m)
+  /-- The value evaluated early is held in its slot, with its full
+  expression's footprint. -/
+  | initHoldV {v fp b ty pre path e post k a stk m} :
+      Step (.expr (.val v fp) (.initHold b ty pre path e post) k a stk m) none
+        (.stmt .null (.initSlots b ty (pre ++ .held path e v fp :: post) k) a stk m)
+  /-- The first remaining slot, a step not yet taken: it is taken as the
+  first step of `initRest` is (`initStore` to `initZeroBFUB`), then the
+  rest of the slots. -/
+  | initSlotsStep {b ty s rest k a stk m} :
+      Step (.stmt .null (.initSlots b ty (.step s :: rest) k) a stk m) none
+        (.stmt .null (.initRest b ty [s] (.initSlots b ty rest k)) a stk m)
+  /-- The first remaining slot, a store whose value is held: the value is
+  stored into its subobject, as by `initStore` once evaluated. -/
+  | initSlotsHeld {b ty path e v fp rest k a stk m off sty} :
+      subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) →
+      (∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false) →
+      Step (.stmt .null (.initSlots b ty (.held path e v fp :: rest) k) a stk m) none
+        (.expr (.val v fp) (.init b off sty) (.initSlots b ty rest k) a stk m)
+  /-- The first remaining slot, a store to a bit-field whose value is
+  held: written as by `initStoreBF` once evaluated. -/
+  | initSlotsHeldBF {b ty path e v fp rest k a stk m off bf} :
+      bfSubobject L.target (L.comps a.unit) ty path.toList = some (off, bf) →
+      Step (.stmt .null (.initSlots b ty (.held path e v fp :: rest) k) a stk m) none
+        (.expr (.val v fp) (.initBF b off bf (bfFromFloat e)) (.initSlots b ty rest k) a stk m)
+  | initSlotsNil {b ty k a stk m} : Step (.stmt .null (.initSlots b ty [] k) a stk m) none (.stmt .null k a stk m)
   | iteS {c t e k a stk m} : Step (.stmt (.ite c t e) k a stk m) none (.expr (.src c) (.ite t e) k a stk m)
   | whileS {c body k a stk m} : Step (.stmt (.while c body) k a stk m) none
       (.expr (.src c) (.whileCond c body) k a stk m)

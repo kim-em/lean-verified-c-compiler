@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Step
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
+import VerifiedCC.C.InitOrderFacts
 
 /-!
 # Regression tests of the C semantics: string literals
@@ -774,19 +775,27 @@ theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (
   ⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
     (by decide)⟩
 
-/-- **A string step is taken before a later store's evaluation** (C17
-6.7.9p19, #175): with the string step of `s` first and a store of `a`
-after it, as for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every
-step from that state is the string step's, so the store's initialiser,
-which could write the array, is evaluated only once the array is
-initialised, and its writes are not overwritten by the string step. -/
+/-- **A string step is written before a later store** (C17 6.7.9p19,
+#175): with the string step of `s` first and a store of `a` after it, as
+for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every step from that
+state is the string step's, or the evaluation of the store's value before
+it (6.7.9p23 and its footnote: the evaluation order need not be that of
+the initialisation; `Step.initEarly`), whose store then waits for the
+string step (`Step.initSlotsStep`). (The frontend evaluates such a value,
+which names the object, into a temporary before every store,
+`hoistSelfReads`.) -/
 theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (e : Ast.Expr)
     (l : Option Event) (s : State)
     (h : Step LC E log
       (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s) :
-    ∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m' := by
+    (∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m') ∨
+      s = .expr (.src e) (.initHold 0 sTy [.step (.string #[.member 0 1] #[97, 98, 0] 3)] #[.member 0 0] e []) k a [] mC := by
   cases h with
-  | initString => exact ⟨_, rfl⟩
+  | initString => exact .inl ⟨_, rfl⟩
+  | initEarly heq =>
+    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
+    cases h
+    exact .inr rfl
 
 /-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so the
@@ -802,8 +811,9 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
 /-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
 (composite 0 of `LV`): the string step of `s` has no rule (its array is
 volatile), and the store to `n` comes after it in the list, so it cannot
-be made first (C11 6.7.9p19, 5.1.2.3p6; every step is the first
-remaining one): the initialisation is stuck. -/
+be made first (C11 6.7.9p19, 5.1.2.3p6): the only step is the evaluation
+of `n`'s value (`Step.initEarly`, 6.7.9p23), whose store then waits for the
+string step, which has none (`vol_string_held_stuck`). -/
 def cV : Composite :=
   { tag := some "V", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
     packed := false,
@@ -815,9 +825,26 @@ def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def oneV : Ast.Expr := .mk (.intConst 1) (.mk (.int .int) {} none) .rvalue default
 
 theorem vol_string_step_pending (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
-    (l : Option Event) (s : State) :
-    ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none)
-      [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s := by
+    (l : Option Event) (s : State)
+    (h : Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none)
+      [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s) :
+    s = .expr (.src oneV) (.initHold 0 (.mk (.composite 0) {} none) [.step (.string #[.member 0 0] #[97, 98, 0] 3)]
+      #[.member 0 1] oneV []) k a [] mC := by
+  have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
+      (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
+  cases h with
+  | initString hsub _ _ hv => rw [hs] at hsub; cases hsub; exact absurd hv (by decide)
+  | initEarly heq =>
+    obtain ⟨rfl, h, rfl⟩ := InitOrderFacts.split_one heq
+    cases h
+    rfl
+
+/-- Once `n`'s value is held, the first slot, the string step, is taken
+as the only step of `initRest` (`Step.initSlotsStep`), which has none. -/
+theorem vol_string_held_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (l : Option Event) (s : State) (v : Val) (fp : Footprint) :
+    ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none) [.string #[.member 0 0] #[97, 98, 0] 3]
+      (.initSlots 0 (.mk (.composite 0) {} none) [.held #[.member 0 1] oneV v fp] k)) a [] mC) l s := by
   have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
       (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
   intro h
