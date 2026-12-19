@@ -394,6 +394,8 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .call _ f _ args => f.slotRefs ++ args.flatMap (·.2.slotRefs)
   | .farith _ _ a b => a.slotRefs ++ b.slotRefs
   | .fconv _ a => a.slotRefs
+  | .vload _ p _ _ => p.slotRefs
+  | .vstore p v _ => p.slotRefs ++ v.slotRefs
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -410,6 +412,8 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .call dst f _ args => (dst.map fun d => (d.2.idx, d.1)).toList ++ f.temps ++ args.flatMap (·.2.temps)
   | .farith (f := f) x _ a b => (x.idx, .flt f) :: a.temps ++ b.temps
   | .fconv (f' := f') x a => (x.idx, .flt f') :: a.temps
+  | .vload (t := t) x p _ _ => (x.idx, t) :: p.temps
+  | .vstore p v _ => p.temps ++ v.temps
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/

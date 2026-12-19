@@ -19,9 +19,10 @@ frontend's, so that the lowering's simulation relates equal memories:
 * statements run with an explicit continuation (`Cont`): the rest of a
   sequence, the `block`s and `loop`s an `exit` can leave, and the
   `scope`s whose slot instances are freed on every way out;
-* instructions are the shared rules (`IR.InstrStep`) over the
-  activation's slots and temporaries; one with no step is undefined, as
-  a redex of the C semantics with no rule is;
+* instructions are the shared rules (`IR.InstrStep`, and
+  `IR.VolInstrStep` for a volatile access, with its event) over the
+  activation's slots and temporaries; one with no step is undefined
+  (`instrUB`, `volUB`), as a redex of the C semantics with no rule is;
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -341,12 +342,20 @@ inductive Step : State → Option Event → State → Prop
   | skipStop {a stk m} : Step (.stmt .skip .stop a stk m) none (.ret .void .stop a stk m)
   -- Statements.
   | seq {s₁ s₂ k a stk m} : Step (.stmt (.seq s₁ s₂) k a stk m) none (.stmt s₁ (.seq s₂ k) a stk m)
-  /-- An instruction other than a call (`IR.InstrStep`). -/
+  /-- An instruction other than a call or a volatile access (`IR.InstrStep`). -/
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
-  /-- An instruction other than a call with no step is undefined (see
-  each `InstrStep` rule). -/
-  | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+  /-- An instruction other than a call or a volatile access with no step
+  is undefined (see each `InstrStep` rule). -/
+  | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
+  the innermost pending external call's history (`recordEv`), which the
+  frame carries for the correspondence with `C.Step.vol`. -/
+  | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
+  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the

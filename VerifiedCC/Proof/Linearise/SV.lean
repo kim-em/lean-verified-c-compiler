@@ -115,10 +115,14 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   obtain ⟨hs, -⟩ := hs
   dsimp only at hs h ⊢
   cases hs with
-  | op _ hx =>
+  | op _ _ hx =>
     have hn := (OwnK.instr hx).next
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
+  | vol _ _ hx =>
+    have hn := (OwnK.vinstr hx).next
+    exact ⟨h.1.mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
+  | volUB => trivial
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp _ =>

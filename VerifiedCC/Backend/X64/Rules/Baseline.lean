@@ -215,6 +215,30 @@ def initRule (t : Sty) : Rule where
   refs_ok := storeCode_refs_of t rfl
   scratch_ssa := storeCode_ssa_of t rfl rfl
 
+/-- A volatile load (volatile part (c)): `load`'s code for now. Selection's
+premise refuses a volatile access (`Backend.X64.Select.instExtra`) until its
+tile makes the event (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/
+def vloadRule (t : Sty) : Rule where
+  name := "vload"
+  pat := .vload t .addr
+  side := none
+  code := loadCode t
+  sound := vload_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [loadCode]
+  refs_ok := vloadCode_refs t
+  scratch_ssa := vloadCode_ssa t
+
+/-- A volatile store: `store`'s code for now (as `vloadRule`). -/
+def vstoreRule (t : Sty) : Rule where
+  name := "vstore"
+  pat := .vstore t .addr .expr
+  side := none
+  code := storeCode t
+  sound := vstore_sound t
+  code_ne_nil := fun _ _ _ _ _ => by simp [storeCode]
+  refs_ok := storeCode_refs_of t rfl
+  scratch_ssa := storeCode_ssa_of t rfl rfl
+
 def ptrAddRule : Rule where
   name := "ptrAdd"
   pat := .ptrAdd .reg .reg
@@ -426,6 +450,8 @@ def baselineFor : TSig → Rule
   | .ftoi f w s => ftoiRule f w s
   | .farith f op => farithRule f op
   | .fconv f f' => fconvRule f f'
+  | .vload t => vloadRule t
+  | .vstore t => vstoreRule t
 
 /-- The baseline rules, in the order of `Sigs.table`. -/
 def baseline : List Rule := Sigs.table.map baselineFor
@@ -446,7 +472,7 @@ theorem baselineFor_covers (s : TSig) : (baselineFor s).pat.covers s = true := b
   | _ => simp [baselineFor, tempRule, constRule, shiftRule, unRule, cmpRule, lnotRule, convRule, symRule, slotRule,
       nullRule, setRule, loadRule, storeRule, initRule, ptrAddRule, ptrCmpRule, ptrDiffRule, ptrToIntRule,
       intToPtrRule, ptrTruthRule, copyRule, fconstRule, fnegRule, fcmpRule, ftruthRule, itofRule, ftoiRule,
-      farithRule, fconvRule, Pat.covers, Pat.anyAt]
+      farithRule, fconvRule, vloadRule, vstoreRule, Pat.covers, Pat.anyAt]
 
 /-! ### Fixed rules -/
 
