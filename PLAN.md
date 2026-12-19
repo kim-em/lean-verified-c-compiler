@@ -1744,7 +1744,7 @@ frontend, report it to `lean-c-frontend` as an issue.
       The domain guards that keep a call outside the ABI domain from
       being classified as UB (`FltCallOut`, a `long double` argument;
       `CallReady`, an aggregate of unknown layout) cannot wait for a
-      successful `ToAbiList`; #237 replaces them with `ExtPreOK` (#237's
+      successful `ToAbiList`, so #237 gives them `ExtPreOK` (#237's
       ruling: `pre` at every `ExposeClosure` outcome from the call's
       memory, vacuous when there is none), whose exact form #237 fixes.
       The requirement on it is that a guard never classifies as UB a
