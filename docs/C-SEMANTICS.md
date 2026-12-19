@@ -1057,11 +1057,23 @@ modification (`const_local_init_ok`).
   `slice.range`, `slice.init-order` and the rest) still apply to the
   operands.
 
-  Against C17 6.5.6p9, each guard of `Red.ptrDiff` is as defined as C17
-  or more for operand values that the model computes as C17 does and
+  The audit is of a subtraction that is reached. Whether one is
+  reached is the rest of the semantics', and the subtraction adds
+  nothing there; one such entry is *The order of an initialiser's
+  writes* ([c17-148](#c17-148), #688): in `long r[2] = { (int *)0 -
+  (int *)0, (exit(0), 0) };` C17 6.7.9p23 allows the second value first,
+  ending the program before the subtraction, while the semantics takes
+  list order and reaches the undefined null subtraction (Codex round 6
+  of PR #706). Against C17 6.5.6p9, each guard of `Red.ptrDiff` is as
+  defined as C17 or more for operand values that the model computes as C17 does and
   that keep the block of the object they point into: the one block of `Mem.SameObj` is more
   defined than one array object (c17-14, c17-17), and its
   ambiguous-pointer rules are relational comparison's (restriction 3);
+  two string literals are distinct objects, the model's choice of
+  6.4.5p7's unspecified storage (*String literals*, *Model choice:
+  distinct storage*), so `"xy" - "xy"` relates two blocks and is
+  undefined, one of the outcomes C17 allows, as GCC's folding to 0 is
+  another;
   `0 < sz` holds of every `WellTyped` subtraction (the frontend's
   `PtrDiffOK`); two elements of one array are a whole number of
   elements apart at any offset, packed or member arrays included, so
@@ -1070,7 +1082,8 @@ modification (`const_local_init_ok`).
   `NoConflict` makes conflicting accesses in them undefined, as 6.5p2
   does, except that it takes no account of the sequencing a call inside
   an operand gives (6.5.2.2p10): `((x = 1), a + 1) - ((peek() && x), a)`
-  is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*, tests/intake/reject/call-order.c). Its less defined cases come from the operands' values and
+  is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*,
+  tests/intake/reject/call-order.c, tests/intake/reject/ptrdiff-call-order.c). Its less defined cases come from the operands' values and
   accesses. They are sorted below by kind, each kind an existing entry
   that other operators already reach (restrictions 7, 8 and 13, the TS
   6010 provenance reading, `c17-143` and #514, and union `Touch.Same`
@@ -1136,7 +1149,7 @@ modification (`const_local_init_ok`).
 
   No new entry is needed: each kind is one of those entries, and a
   further instance of one belongs to that entry.
-  Tests: tests/intake/accept/ptrdiff.c (element sizes 1 to 12, signs,
+  Tests: tests/intake/accept/ptrdiff.c (element sizes 1, 2, 4, 8 and 12, signs,
   one past the end, a scalar as one element, an array member, a
   `const` pointee, initialisers), tests/intake/reject/ptrdiff-void.c,
   tests/intake/reject/ptrdiff-layout.c (a structure pointee outside the
@@ -12482,8 +12495,9 @@ or none (`Conv.intToPtr`, `Mem.IntToPtr`;
 rules for pointers reconstructed from bytes (restriction 3): since #440
 PR 2 a relational comparison of distinct unresolved ambiguous pointers
 that share a candidate is defined, and one of pointers into distinct
-objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction stays
-refused by `slice.expr`. A static initializer from an integer constant
+objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction,
+in the intake since #706, takes the same block rules and then
+subtraction's own guards (*Subtraction in the intake*). A static initializer from an integer constant
 (`int *p = (int *)16;`: 6.3.2.3p5's mapping, a bare address where no
 object is there, which 6.6p10 lets the implementation accept, as GCC
 does) is admitted too; a pointer-to-integer conversion the frontend

@@ -90,7 +90,9 @@ int main(void) {
     line(o[0] * 10 + o[1]);
     line(z[0] * 10 + z[1]);
   }
-  /* A scan: the distance to each value's first occurrence (5: not found). */
+  /* A scan: the distance to each value's first occurrence (5: not
+     found), with 10 at indices 1 and 3, so the first is 1. */
+  is[3] = 10;
   for (i = 0; i < 6; i++) line(find(is, is + 5, 10 * i + (i == 5)));
   return 0;
 }
