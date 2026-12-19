@@ -78,8 +78,8 @@ The lemma is stated for `compileObj` and not for an arbitrary
   be inconsistent. For `compileObj`, the extents come from
   the layout that emission gives the symbols (`layout_wf`): distinct
   symbols at disjoint, aligned, positive addresses below `2 ^ 47`.
-* The block of an environment object declared only as an array of
-  unknown length (`extern int a[];`) has a size the environment
+* The block of an environment object that the units declare only as an
+  array of unknown length, and do not define, has a size the environment
   chooses (`C.InitBlock.objEnv`: positive, a whole number of elements).
   `ImageMem` asks a loaded byte at each of its offsets, but does not tie
   the size to the foreign symbol's recorded extent. Such a block could
