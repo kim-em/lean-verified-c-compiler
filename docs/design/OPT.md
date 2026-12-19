@@ -1,9 +1,10 @@
 # Optimisations (milestone 8): the pass framework, the repertoire and the measurements
 
 Status: **design for milestone 8**. PR 1a (the optimisation level,
-section 8) is in Lean, with the measurements of section 7, and so is PR
+section 8) is in Lean, with the measurements of section 7, and so are PR
 1b-i (the pass framework with an empty schedule; section 2.1, *As
-implemented*); the rest is not yet. It fixes
+implemented*) and PR 1b-ii-a (the slot discipline, section 2.2, and the
+Theorem 2 chain over any schedule, section 2.1); the rest is not yet. It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -126,8 +127,10 @@ violation, holds when no model-only failure is reachable.
 
 * **F1. Passes go between SSA construction and the checks after the
   middle end.** `Compile.middleAt o lc = (Opt.run o (ssa (linearise lc))).1`
-  (`middle lc` stays the level-independent `ssa (linearise lc)`, the unit
-  the bridge's and SSA construction's lemmas are stated over).
+  (`middle lc` stays the level-independent `ssa (linearise lc)`: SSA
+  construction's lemmas are stated over it, and it is the schedule's
+  input; since PR 1b-ii-a the bridge is stated over the units after the
+  passes, `middles`, section 2.1).
   `checkLinearised` stays where it is, after the last pass, so its two
   rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
   checks through every pass (section 2.4). PR 1 updates those rows'
@@ -215,16 +218,26 @@ violation, holds when no model-only failure is reachable.
   internal-error result, with a row in `docs/COMPLETENESS.md` and a proof
   that it is unreachable, as PLAN.md asks, and that pass's PR adds the
   result to this contract.
-* **F7. Passes keep the units' headers, with one named exception.** The
-  headers are the target, the ordered symbol list, the globals and the
+* **F7. Passes keep the units' headers, with one named exception.** (The
+  headers carry the facts stated of them: names, symbols, the C-side
+  sizes of `Bridge.symsOf`, the startup blocks' C side. The source
+  interface `Open.Iface` comes from the linked C units and their tags;
+  its compatibility with the prepared post-pass units (`IfaceMx`), the
+  layout and the data image are of the post-pass bodies as emitted and
+  loaded, section 2.1, *As implemented*: a pass can change an emitted
+  function's byte extent, not its C-side size.) The
+  headers are the target, the ordered symbol list, the string records
+  (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots and
-  parameters, in order. `Cfg.funcIn`, the bridge's `InitRel`,
-  `FuncSymsUnique` and the layout, the interface and the data image
-  (`Main/Compose.lean`, `Main/DataImage.lean`, `Proof/Iface/*`) are stated
-  through these headers (`middleFunc_name`, `middleFunc_slots`,
-  `syms_middle`, …). If a pass keeps them, header equality preserves the
-  conclusions the bridge needs, and PR 1 generalises the lemmas to the
-  per-unit, unit-reading passes (section 8). One planned pass changes a function's slots: inlining (M9),
+  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
+  (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
+  equality carries them to the units after the passes. `Cfg.funcIn` is
+  not a header fact: lookup after the passes finds the function by the
+  same key, with the same header, and returns it mapped through
+  `postFunc` (`funcIn_middles_get`), so its body is the pass's; the
+  interface, the layout and the data image are of the post-pass units as
+  emitted, placed and loaded (section 2.1, *As implemented*). One planned pass changes a function's slots: inlining (M9),
   where a caller gains its callee's slots. It generalises the header
   contract to "the same names, signatures and parameters, and slots whose
   layout facts the frame lemmas re-prove", and the frame, layout and
@@ -250,7 +263,7 @@ totality need. -/
 structure Opt.Pre (g : Cfg.Unit) : Prop where
   ok     : Cfg.Ok g                                    -- selection, the bridge
   nodup  : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup   -- a shared IR invariant selection requires
-  prog   : Opt.ProgCommon g                            -- Bridge.ProgOk, without alignments
+  prog   : Opt.ProgCommon g                            -- slot sizes, calls, returns (Bridge.ProgOk's; progExtra adds the x86-64 alignments)
   slots  : Opt.SlotDisc g                              -- section 2.2
 
 /-- A pass applied to some of the units of a link: each unit is either
@@ -321,7 +334,7 @@ indeterminate-read fix and widening. Without the premise, passes still
 give `Sem.Refines`. It implies `Sem.Refines`
 and composes by its own `trans`: `Opt.run_refines` keeps `Opt.Refines`
 through the whole schedule under the premise, and concludes
-`Sem.Refines` without it. `Main/Compose.lean` (from PR 1b-ii) consumes
+`Sem.Refines` without it. `Main/Compose.lean` (since PR 1b-ii-a) consumes
 that unconditional `Sem.Refines` conjunct, never the `Opt.Refines` one,
 whose premise the main theorems do not take (with today's conservative
 `ModelOnly`, a reachable integer division by zero, C17 6.5.5p5, already falsifies it). The
@@ -359,8 +372,8 @@ exact forms:
   `Opt.Refines ModelOnly (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])`.
 
 `Opt.Pre` has `ok`, `nodup` and `prog` (`ProgCommon`: `ProgOk`'s slot
-sizes, calls and returns, per unit); its `slots` field, the slot
-discipline, comes with section 2.2 in PR 1b-ii. `Opt.Start` states its
+sizes, calls and returns, per unit), and, since PR 1b-ii-a, `slots`, the
+slot discipline (section 2.2). `Opt.Start` states its
 facts of the units' headers (`unitHead`: each function's blocks
 dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
 `sym` (each symbol's block has an entry in the block table, below
@@ -388,9 +401,8 @@ list of passes meeting the contract) takes `Pre` of every input unit and
 `Start` of the input units, and concludes, for units each at its own
 level, `Pre` of every output unit, `Sem.Refines` unconditionally,
 and `Opt.Refines ModelOnly` under `NoModelOnly` of the input. The main
-theorems take neither the premise nor `Opt.Refines`: from PR 1b-ii,
-`Main/Compose.lean` consumes the `Sem.Refines` conjunct (today it
-rewrites with `middleAt_eq`, below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
+theorems take neither the premise nor `Opt.Refines`: since PR 1b-ii-a,
+`Main/Compose.lean` consumes the `Sem.Refines` conjunct (below). `ModelOnly` (`Proof/Opt/Pass.lean`) marks every
 state for now, so `Opt.Refines ModelOnly` permits no escape through the
 source's undefined behaviour, only through an environment contract
 violation: a pass may not yet use the source's undefined behaviour as an
@@ -410,10 +422,47 @@ narrowing it only weakens what `correct` must show.
 The x86-64 obligation is `Opt.X64Keeps P` over `P.unit`
 (`Proof/Opt/X64.lean`; `P.x64` is section 2.3's, with the first
 validated pass), with `middleAt_x64` carrying `checkLinearised`'s checks
-from `middle lc` to `middleAt o lc`. With today's empty schedule
-`middleAt o lc = middle lc` by definition (`middleAt_eq`), and
-`Main/Compose.lean` uses that: the link of the chain over
-`Opt.run_refines`, generic in the schedule, is PR 1b-ii's.
+from `middle lc` to `middleAt o lc`.
+
+*As implemented (PR 1b-ii-a, 2026-12-19).* The chain of Theorem 2
+(`Main.Chain.refines'`) is stated over the units after the passes,
+`middles os lcs` (unit `u` at `middleAt (optsAt os u)`,
+`Proof/Opt/Post.lean`), with the link `Opt.run_refines` between the
+bridge and SSA construction, and no proof of it reads the schedule. The
+headers the passes keep (F7) carry the rest: `middleAt o lc` is
+`middle lc` with each function replaced by `postFunc o lc f` of the same
+name, signature, slots and parameters (`middleAt_unit`,
+`postFunc_name`, …; `heads_middles`). From the headers follow the
+symbols and their C-side sizes (`Bridge.symsOf`) and the C side of the
+startup memory's blocks; `FuncSymsUnique` is proved before the passes,
+from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`), and
+the headers carry it to the units after them (`funcSymsUnique_middles`). The rest is read from
+the units after the passes as compiled: the interface's compatibility
+(`IfaceMx`, `ifaceMx`, for the source interface `Open.Iface` of the C
+units and their tags; its call-declaration
+check, for one, is of the post-pass bodies, from their successful
+emission), the layout and the data image (from the emitted, placed and
+loaded objects of the post-pass units, whose frames and placement a body
+edit can change). Header equality does not transport those. `Pre` of each pass input is `pre_middle`
+(from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
+passes through the headers), `Opt.Start` is `Main.start_of_initRel`
+(from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
+`FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. The
+composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
+`Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
+and the header files they read (`Proof/Opt/Post.lean`,
+`Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
+`attribute [local irreducible] Compile.Opt.schedule`, a check of
+ordinary definitional unfolding: no proof there can close a goal by
+unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
+`congr`). It does not stop a named rewrite such as `middleAt_eq` or an
+explicit `unfold Compile.Opt.schedule`; review catches those, and the
+refinement chain has neither (only totality uses `middleAt_eq`). Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
+`Main/Links.lean`) is not yet generic: it reads `middle`'s units through
+one lemma, `Main.middleAt_totality` (`middleAt_eq`), which is proved
+only for today's empty schedule (by definition), so totality is proved
+only for a schedule where `middleAt_eq` holds. Section 2.4's obligations make it generic: issue #770, PR
+1b-ii-c, before 1c.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -427,15 +476,16 @@ unit at a level that skips a pass is one that `Some` leaves as it is.
 `Opt.run_refines` *(proved, PR 1b-i)* composes the links over the global
 order, for the units' own levels, and so covers every mixture: its
 unconditional `Sem.Refines` conjunct, which `Main/Compose.lean` consumes
-from PR 1b-ii, by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
+(since PR 1b-ii-a), by `Sem.Refines`' transitivity, and its stronger `Opt.Refines` conjunct,
 under `NoModelOnly`, by `Opt.Refines.trans`. A later PR adds
 a pass that keeps the header and startup contracts by adding it to the
 order and to the levels' lists, with no change to `Main/Compose.lean`
 (M9: F7).
 
 **Startup facts.** `Opt.Start gs m₀` collects the facts about the
-startup memory that `Main/Compose.lean` will derive from `C.InitMem`
-when it links the chain over `Opt.run_refines` (PR 1b-ii): each symbol's block is the one symbol resolution gives; a
+startup memory that `Main/Compose.lean` derives (`start_of_initRel`,
+from the bridge's initial relation and `C.InitMem`) when it links the
+chain over `Opt.run_refines` (PR 1b-ii-a): each symbol's block is the one symbol resolution gives; a
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
@@ -511,9 +561,12 @@ with it.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.x64 g).1 ∧ progExtra (P.x64 g).1`,
-over the x86-64 application `P.x64 g` that the pipeline, totality and
-the `Some` witness all use (section 2.3). `progExtra` also checks
+ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
+that the pipeline and `Pass.Some` use. The proposed interface of the
+first validated pass, an x86-64 application `P.x64 g` that the pipeline,
+totality and the `Some` witness all use (section 2.3), would replace
+`P.unit` there. `progExtra` also checks
 that every slot's alignment divides 16, which is the x86-64 frame
 layout's restriction, so `Opt.Pre` takes only its target-independent
 part, `Opt.ProgCommon` (positive slot sizes, calls agreeing with their
@@ -535,14 +588,17 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and `Pre.prog`, as `Main.progOk_of_pipeline` does today |
-| `FuncSymsUnique gs₁` | the headers (F7), through the existing lemmas about `middle` |
+| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
-Selection's premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and
-`Opt.X64Keeps`. **Selection per unit.** `Select.correct_with` today selects
-every unit of the link with one list of optional rules. With mixed
+Selection's per-unit premises, `Cfg.Ok` and `ShapeExtra`, are `Pre.ok` and, in
+the refinement chain, the pipeline's `ShapeExtra` check of the output
+(`Main.shapeExtra_of_pipeline`); totality needs `Opt.X64Keeps` for it
+(section 2.4). **Selection per unit.** `Select.correct_with` selected
+every unit of the link with one list of optional rules (before PR 1a;
+`Select.correct_units` now takes one rule list per unit). With mixed
 levels, an `-O0` unit is selected with none and an `-O1` unit with its
 level's rules, and B3 changes terminator lowering by level. PR 1
 therefore generalises it to a rule list chosen per unit (B3 adds the
@@ -640,39 +696,50 @@ semantic documentation next to its `Opts.profile` reference
 ### 2.2 `FreshAllocs'` from a slot discipline
 
 `Bridge.FreshAllocs'` says that in every state the linked program can
-reach, an `alloc` names distinct slots and finds no live instance of
-them. SSA construction
+reach, an `alloc` names distinct slots and finds the current binding of
+none of them live (in the activation's live list). SSA construction
 proves it by `Proof.Ssa.reach`: every reachable output state is related
 to a reachable input state, because each output step either matches an input step or stutters
-(a synthetic entry jump), so a related reachable input state is kept. That argument fails for any pass that
+(a synthetic entry jump), so a related reachable input state is kept. That argument can fail for a pass that
 removes undefined behaviour, such as dropping a dead integer
 `x := a / b` (a zero divisor), or evaluating a substituted
-expression later than the source did. After such a change the output
-can run past the point where the input went wrong. `BSim` is still sound
+expression later than the source did: it fails when an output state
+continues to a state for which the argument supplies no related
+reachable input state, as when the output runs past the point where
+the input went wrong. `BSim` is still sound
 there (its `SilentBad` escape), but the output's later states have no
 reachable input state to inherit freshness from.
 
 So the framework replaces the reachability route by a static one, proved
-once *(to prove, PR 1)*. A **slot discipline** for a function is an
-annotation of each label with the set of its slots that have a live
-instance there. It is checked to be:
+once *(proved, PR 1b-ii-a)*. A **slot discipline** for a function is an
+annotation of each label with a set of slot identifiers that includes
+every slot whose current binding is live there (an over-approximation). The
+identifiers need not be declared slots: `Cfg.Ok` checks that the
+parameter slots and the operands of `alloc` and `free` are declared, and
+neither it nor the discipline checks a slot an expression names
+(`Expr.slot`); for x86-64 that is `ShapeExtra`'s slot references
+(`ShapeExtra.slotRefs`), so a pass proof that needs it of `Pre`'s units
+must establish it separately. It is checked
+to be:
 
-* **seeded by the parameters**: at the entry, exactly the parameter
-  slots, which `BindParams` makes live before the first block runs;
-* **consistent on every edge**: a block's set is its predecessors' set at
-  the end;
-* **respected by `alloc` and `free`**: `alloc ss` has `ss` without
-  duplicates and disjoint from the set, and `free ss` frees slots in it.
+* **seeded by the parameters**: the entry's set includes every parameter
+  slot, which `BindParams` makes live before the first block runs;
+* **consistent on every edge**: the set at the end of a block, after its
+  `alloc`s and `free`s, is included in each successor's set;
+* **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
+  disjoint from the set at that point, and adds `ss`; `free ss` removes
+  `ss`, which need not be in the set.
 
-`Opt.SlotDisc g` holds when every function of `g` has one, decided by
-`Opt.SlotDisc.check` with its soundness proof. The theorem is
+`Opt.SlotDisc g` holds when every function of `g` has one.
+`Opt.SlotDisc.check` validates an inferred annotation, and a successful
+check implies `SlotDisc` (its soundness proof); it does not decide it. The theorem is
 `(∀ g ∈ gs, Opt.SlotDisc g) → Bridge.FreshAllocs' gs E m₀`, for every
 environment, by induction on the linked program's own executions with no
 reference to any source program. `FreshAllocs'` ranges over every
 activation of every unit, so the premise is about **every** unit of the
 link, transformed or not. That is why `SlotDisc` is a field of `Pre`,
 and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
-lowered unit, and the passes' output by preservation:
+lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
 `alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
@@ -682,6 +749,42 @@ unreachable predecessors too. A pass whose
 candidate output fails the check falls back (F6). With this route in
 place the SSA construction's reachability lemma is no longer needed for
 `FreshAllocs'`; it stays, since nothing else changes.
+
+*As implemented (PR 1b-ii-a, 2026-12-19).* `Compile/Opt/Slots.lean`
+checks an annotation `A : Label → List SlotId` (`funcOk`, `tailOk`)
+by the inclusions above: the entry's set includes every parameter slot, and the set at the end of a block is
+included in each successor's set (unreachable predecessors too). An
+`alloc ss` names `ss` without duplicates, none in the set at that point,
+and adds them; `free ss` removes `ss` from the set, with no requirement
+that they are in it (a `free` of a slot whose current binding is not live only
+shrinks the over-approximation). The checked annotation
+over-approximates the slots whose current binding is live, so inclusion suffices
+for freshness. `FuncDisc f` is the existence of such an annotation and
+`SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
+`SlotDisc.check` validates, with `funcOk`, the annotation `infer`
+computes (a worklist propagation from the entry seeded with the
+parameters, then from each block left unannotated, seeded with the empty
+set, first those no edge reaches; each label takes the first set that
+reaches it; it terminates by a measure, no fuel), and
+`SlotDisc.check_sound` gives `SlotDisc` from a successful check. It does
+not decide `SlotDisc`: a join first reached with a smaller set than a
+later predecessor brings fails the check though a larger set may be a
+discipline (`SlotsTests.joinFn`). The inference is not proved complete.
+The check returns a Boolean that nothing in the framework calls: a pass
+that relies on it for `Pre.slots` of its candidate must return
+`fallback` when it fails (F6). `SlotDisc.check` binds the inferred map
+once per function: the inference is a worklist that annotates each label
+once, then `funcOk` validates the annotation in one pass (section 5's
+rule is of that validator), so the whole check is linear in the
+function up to the set operations. `Proof/Opt/Slots.lean` proves
+`freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
+by an invariant of every reachable state (each activation's live slots
+are within the set at its point: the annotation at the block's entry,
+transferred through the instructions run so far, `Disc`);
+`Proof/Opt/SlotsLinearise.lean` proves `linearise_slotDisc` of every
+`Lc.Ok` unit and `Proof/Opt/SlotsSsa.lean` `ssa_slotDisc`, so
+`pre_middle` (`Proof/Opt/Middle.lean`) gives `Pre.slots` of the middle
+end's output. Tests: `Compile/Opt/SlotsTests.lean`.
 
 ### 2.3 Proved passes and validated passes
 
@@ -850,6 +953,13 @@ input falls back to that input, and `ShapeExtra` is kept by proof or by
 the x86-64 application's check (section 2.3), so both are always provable. `docs/COMPLETENESS.md` gains no
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
+
+*As implemented through PR 1b-ii-a:* totality is proved only for the
+schedule where `middleAt_eq` holds, which today is the empty pass list.
+`Main.total_of_passes` reads the units after the middle end through one
+lemma, `Main.middleAt_totality`, and that lemma is `middleAt_eq`. The
+obligations above, which make totality generic in the schedule, are
+issue #770 (PR 1b-ii-c). That PR must land before 1c adds the first pass.
 
 ### 2.5 An `Mx` pass
 
@@ -1433,7 +1543,13 @@ the dependency order. M-track PRs touch, for example, `Compile/Opt/*`,
    `Pre.slots`, the link of `Main/Compose.lean` over `Opt.run_refines`
    for any schedule, the model-only classification, `Opt.BSim` and
    `Opt.MxBSim`, `Opt.TEq`, the witness plan's computation and check, and
-   the compile-time cap calculator. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
+   the compile-time cap calculator. 1b-ii lands in three parts
+   (2026-12-19): 1b-ii-a the slot discipline, `Pre.slots` and the
+   Theorem 2 chain over `Opt.run_refines` for any schedule; 1b-ii-b the
+   model-only classification, `Opt.BSim`, `Opt.MxBSim`, `Opt.TEq`, the
+   witness plan and the cap calculator; 1b-ii-c (issue #770) totality
+   for any schedule (section 2.4). 1b-ii-b and 1b-ii-c land, in either
+   order, before 1c. 1a changes no `-O1` generated code before the unit note (the macros do not depend on the level,
    F2), but it does change
    `-O0` code, by turning `Rules.opt` off there (F3); that change has its
    own measured row. The base line of `docs/OPTIMISATIONS.md` predated
