@@ -891,8 +891,14 @@ design note before its first PR*.
   the checked link and a record-driven image check all re-check the
   refusal from the recorded setting (an explicit-source `--check-image
   ... --c-unit=...` compiles the supplied source under the invocation's
-  own options instead, so its gate runs under the flags given, which 7a
-  documents; 7c's `-fno-builtin` settings follow the same split); a unit whose note lacks the field
+  own options instead, and its option allowlist, `CheckImage.frontendArg`,
+  admits neither `-fstack-clash-protection` nor `-fno-builtin-alloca`:
+  the allowlist is kept, so that path always runs with the default
+  settings (no clash protection, the builtin `alloca`), which 7a and 7c
+  document in DRIVER.md, and a clash-protected or `-fno-builtin` unit is
+  checked through its record; tests: each flag on that path refused
+  with the option-refusal diagnostic, asserted distinct from the
+  dynamic-allocation gate's); a unit whose note lacks the field
   is not given the interim guarantee on that path. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from 7b
@@ -936,7 +942,13 @@ design note before its first PR*.
   needs the actual anchor in `%rbp`, which `RegsOk` alone does not
   give (it allows a body destination in `%rbp`), so `emitDyn` checks
   that no home of a dynamic function is `%rbp` (refusing otherwise),
-  pinned by a hand-built function with a `%rbp` home;
+  pinned by a hand-built function with a `%rbp` home, and, separately,
+  by a theorem-boundary negative fixture: a hand-built `Mx` function
+  with a valid placement and anchor that allocates a VLA and then
+  releases an ordinary value (zero), naming no live mark, where the
+  related state before the release fails the dynamic frontier premise
+  (successful emission and a valid anchor alone do not certify a
+  restore);
   the static forms keep the state-local lemma), the no-dynamic-allocation premise is
   removed, and 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
@@ -1761,7 +1773,11 @@ scheduled; the repin is that PR's predecessor (section 5,
   is not variably modified, so the slice can refuse it on the source
   and frozen paths (frozen intake then refuses every input from an
   older, pre-marker producer, since one can erase the only VLA-related
-  construct); with its consumer repin, a predecessor of
+  construct); the request includes a capability visible on every
+  document, marked or not: an AST format version bump with the marker,
+  or a mandatory document-level capability field (a further optional
+  field at format version 1 would not tell a new unmarked document from
+  an old one that erased the bound); with its consumer repin, a predecessor of
   milestone 9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
