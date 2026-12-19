@@ -2635,34 +2635,43 @@ private def nrFn : Expr :=
 /-- `_Noreturn` functions (C17 6.7.4p8): a `_Noreturn` definition `f`,
 and a used `_Noreturn` declaration `g` that `f` calls, are not refused.
 `checkNoreturn` refuses `main` declared `_Noreturn` (6.7.4p4), by its C
-name (also with another symbol) or by its symbol. -/
+name (also with another symbol), with its message, and a `_Noreturn`
+function with the symbol `main` under another C name, with its own. -/
 theorem noreturn_checked :
     (idsOf (check (unit #[{ mkFn "g" "t.c" .external [] #[] ret0 with
           noreturn := true, body := none, definition := .none },
         { mkFn "f" "t.c" .external [] #[] (.block #[] #[.expr (.mk (.call nrFn #[] (.mk intQ [] false true) false) intQ .rvalue (at_ "t.c")),
           .ret (some (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))]) with noreturn := true }])),
-      idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])),
-      idsOf (check (unit #[{ mkFn "entry" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "main" }])),
-      idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "start" }]))) =
-    ([], ["slice.function"], ["slice.function"], ["slice.function"]) := by
+      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])).toList.map
+        (·.message)),
+      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "start" }])).toList.map
+        (·.message)),
+      ((check (unit #[{ mkFn "entry" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "main" }])).toList.map
+        (·.message))) =
+    ([], ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"],
+      ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"],
+      ["the function 'entry' is _Noreturn and has the symbol 'main', outside the slice"]) := by
   decide +kernel
 
 /-- `noreturn_checked`, continued: an unused `_Noreturn` declaration of
-`main`, a `_Noreturn` function with another symbol, one whose symbol
-another name shares, and the messages. -/
+`main`; a `_Noreturn` function with another symbol (`slice.asm-shared`);
+one whose symbol another C name of the unit shares, from either side (the
+marked name an entry, or in `sharedFunctions`). -/
 theorem noreturn_checked_names :
     (idsOf (check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with
           noreturn := true, body := none, definition := .none }, mkFn "h" "t.c" .external [] #[] ret0])),
-      idsOf (check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])),
+      ((check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])).toList.map
+        (·.message)),
       idsOf (check { unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true }] with
         sharedFunctions := #[{ mkFn "k" "t.c" .external [] #[] ret0 with
           symbol := "h", body := none, definition := .none }] }),
-      ((check (unit #[{ mkFn "main" "t.c" .external [] #[] ret0 with noreturn := true }])).toList.map (·.message)).contains
-        "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main",
-      ((check (unit #[{ mkFn "h" "t.c" .external [] #[] ret0 with noreturn := true, symbol := "h2" }])).toList.map
-        (·.message)).contains
-        "the function 'h' is _Noreturn and its symbol 'h2' has another name (__asm__), outside the slice") =
-    (["slice.function"], ["slice.function"], ["slice.function"], true, true) := by
+      ((check { unit #[mkFn "foo" "t.c" .external [] #[] ret0] with
+        sharedFunctions := #[{ mkFn "main" "t.c" .external [] #[] ret0 with
+          symbol := "foo", noreturn := true, body := none, definition := .none }] }).toList.map (·.message))) =
+    (["slice.function"],
+      ["the function 'h' is _Noreturn and its symbol 'h2' is not its C name or is shared with another C name (__asm__), outside the slice"],
+      ["slice.asm-shared"],
+      ["the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"]) := by
   decide +kernel
 
 /-- `int f(int n, ...) { return 0; }` is refused as a variadic

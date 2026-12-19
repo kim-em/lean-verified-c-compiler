@@ -11889,16 +11889,18 @@ numbers here are C17's (unchanged from C11).
 
 ## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
 
-Constructs with small rules of their own. The intake refuses each of them
-(`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
-`slice.range`, `slice.goto-back`), so they are for the semantics, not
-yet for the compiler, with one exception: the intake admits
-`_Noreturn` functions (`Slice.checkNoreturn` keeps out only `main` and
-names sharing a symbol), and a `_Noreturn` prototype in one unit, used
-or not, makes a return from the function another unit defines undefined
-(`Linked.NoreturnFn`, `frontend_noreturn_cross_unit`), which the
-compiler's theorems then do not cover (as C allows: the return is
-undefined). Model choices are marked *(choice)*.
+Constructs with small rules of their own. The intake refuses several of
+them (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`,
+`slice.range`, `slice.goto-back`), which are for the semantics, not yet
+for the compiler. It admits `restrict` (ignored, below) and `_Noreturn`
+functions (`Slice.checkNoreturn` keeps out `main` and names sharing a
+symbol). A `_Noreturn` prototype in one unit, used or not, makes a
+return from the function another unit defines undefined
+(`Linked.NoreturnFn`, `frontend_noreturn_cross_unit`). The compiler's
+theorems still apply to such a program: totality covers its compilation
+under its premises, and refinement constrains the observable behaviour
+up to the return, which is undefined, as C allows. Model choices are
+marked *(choice)*.
 
 * **Enumerated types across units** (C11 6.2.7p1): compared by their tags
   and constants, not by their table indices (*Type compatibility*;
@@ -12100,11 +12102,19 @@ undefined). Model choices are marked *(choice)*.
   another name of the symbol, where GCC keeps it on the name's own
   declarations; the intake refuses a `_Noreturn` function whose symbol is
   not its C name or is shared with another name of its unit
-  (`Slice.checkNoreturn`). A `_Noreturn` declaration in one unit and a
-  call through another name of the same symbol in another (`int r(void)
-  __asm__("run")`) is not less defined either: it is the same function,
-  6.7.4p8 forbids that function's return whichever name calls it, and GCC
-  makes a return from a `noreturn` function undefined too. The intake admits the rest, except on `main`
+  (`Slice.checkNoreturn`). Across units the intake cannot see it, so the
+  link is refused: a symbol that any declaration in the units declares
+  `_Noreturn` has one C name there (`Linked.noreturnNamesOK`,
+  `ResolveOK.noreturnNames`, `noreturn_two_names_refused`; **model
+  restriction**, issue #875). With `__attribute__((noreturn)) int f(int);`
+  in one unit and `int r(int) __asm__("f"); int r(int n) { ... return 7; }`
+  in another, 6.2.2p2 makes one function only of the declarations of the
+  identifier `f`, and GCC compiles `r`'s return, so the model, which
+  would make it undefined, would be less defined than the dialect. The
+  same pair without the attribute is admitted, and so is a `_Noreturn`
+  declaration of `f` with a definition of `f` in another unit
+  (`noreturn_names_admitted`). A foreign definition of the symbol has no
+  C name, and is not checked. The intake admits the rest, except on `main`
   (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
   syntax in GNU17); the AST's flag covers it for other inputs. The

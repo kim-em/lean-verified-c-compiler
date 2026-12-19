@@ -483,6 +483,13 @@ unblocker = "varargs-defs"
 code = "slice.call"
 unblocker = "unclassified"
 
+# main declared _Noreturn: a constraint violation (C17 6.7.4p4), refused
+# by design (Slice.checkNoreturn), not further function forms.
+[[rule]]
+code = "slice.function"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+unblocker = "unsupported"
+
 [[rule]]
 code = "slice.function"
 unblocker = "functions"

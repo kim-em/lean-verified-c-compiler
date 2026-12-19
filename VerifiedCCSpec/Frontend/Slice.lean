@@ -70,8 +70,8 @@ docs/design/SLICES.md).
   integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
   symbol attributes; `_Noreturn` (or GNU `noreturn`) only on a function
-  whose C name is its symbol and not `main`, and whose symbol no other C
-  name shares (`checkNoreturn`). A definition is external or
+  whose C name is its symbol, neither being `main`, and whose symbol no
+  other C name of the unit shares (`checkNoreturn`). A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
   the K&R style, without GNU `aligned(N)` on any of its declarations (the
   slice does not place code at a requested alignment), and its parameters
@@ -2528,23 +2528,26 @@ a `noreturn` one that:
 
 * is `main` by its C name (C17 6.7.4p4, a constraint: no function
   specifier in a declaration of `main` in a hosted environment; the
-  closed semantics gives such a program no start, `Linked.noInlineMain`),
-  or by its symbol (`int entry(void) __asm__("main")`, also refused by the
-  closed semantics, `main_asm_refused`; the intake refuses an internal
-  helper so named too);
+  closed semantics gives a program with such an entry of `functions` no
+  start, `Linked.noInlineMain`), or has the symbol `main` under another
+  C name (an intake restriction: `int entry(void) __asm__("main")`, which
+  the closed semantics refuses as an external entry, `main_asm_refused`,
+  and an internal helper so named, which it would allow);
 * has a symbol other than its C name, or one that another C name of the
-  unit shares (`__asm__` labels): the semantics finds the promise by
-  symbol (`Linked.NoreturnFn`), where GCC keeps it on the declarations of
-  the name, so another name of the symbol would share it. -/
+  unit shares (`__asm__` labels; `slice.asm-shared`), even with internal
+  linkage: the semantics finds the promise by symbol
+  (`Linked.NoreturnFn`), where GCC keeps it on the declarations of the
+  name, so another name of the symbol would share it. -/
 def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
   let what := s!"the function '{f.name}'"
   if !f.noreturn then ok
   else if f.name == "main" || f.symbol == "main" then
     reject "slice.function" f.loc
-      s!"{what} is _Noreturn{if f.name == "main" then "" else " and has the symbol 'main'"}; C17 6.7.4p4 forbids a function specifier on main"
+      (if f.name == "main" then s!"{what} is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"
+       else s!"{what} is _Noreturn and has the symbol 'main', outside the slice")
   else if f.name != f.symbol || p.sharedFunctions.any (·.symbol == f.symbol) then
-    reject "slice.function" f.loc
-      s!"{what} is _Noreturn and its symbol '{f.symbol}' has another name (__asm__), outside the slice"
+    reject "slice.asm-shared" f.loc
+      s!"{what} is _Noreturn and its symbol '{f.symbol}' is not its C name or is shared with another C name (__asm__), outside the slice"
   else ok
 
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
@@ -3889,7 +3892,8 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
 
 /-- Every reason the translation unit is outside the slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
-a declaration only when the unit refers to it, and a function with
+a declaration only when the unit refers to it (but `checkNoreturn` sees
+every function, used or not), and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is not yet the
@@ -3903,8 +3907,7 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
     p.functions.foldl (fun acc f =>
       if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
-    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok ++
-    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
   let used (s : String) : Bool := defs.refs.contains s
   let decls : Result :=
     p.globals.foldl (fun acc g =>
@@ -3914,7 +3917,10 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- File-scope `asm` statements put assembler text among the unit's
   -- symbols, which the slice does not see.
   let asms : Result := p.fileAsms.foldl (fun acc a =>
-    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
+    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
+    -- `_Noreturn` on `main` and on names sharing a symbol, for every
+    -- function of the unit, used or not (`checkNoreturn`).
+    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler emits as a read-only global of the unit

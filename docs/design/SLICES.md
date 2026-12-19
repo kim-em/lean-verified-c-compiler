@@ -1270,49 +1270,83 @@ in the AST, but the driver does not accept it: it refuses `-std=c23`, and
 the attribute syntax in its default GNU17 dialect.)
 
 Nothing else changes. The C semantics already makes a return from such
-a function undefined (`Step.retNoreturnUB` for a function of the units,
-also one only another unit declares so, `Linked.NoreturnFn`;
-`Step.extRetNoreturnUB` for one the environment defines, when its return
-is one `Step.extRet` would take: allowed by its contract, with valid
-operations on memory and an ABI value of the result type; any other
-return is the environment's violation, `envBad`; docs/C-SEMANTICS.md,
-*Returning from a `_Noreturn` function*), the proofs already cover those
-steps (`Proof/Lower/Progress.lean`, and the preservation proofs), and the
-lowering compiles the calls and returns of a `_Noreturn` function as any
-function's: it does not use the promise.
+a function undefined: `Step.retNoreturnUB` for a function of the units,
+also one only another unit declares so (`Linked.NoreturnFn`, which reads
+the link's entries, `funDecls`, so a flag held only on another C name of
+a symbol, in `sharedFunctions`, is not seen; the intake refuses that
+case, below). `Step.extRetNoreturnUB` is for one the environment
+defines: it applies to a return that `Step.extRet` would take, one that
+its contract allows, with valid operations on memory and an ABI value of
+the result type. A return outside it is the environment's violation
+(`envBad`, `EnvViolation`) when it has the shape of a return for the
+pending call (`RetShape`) and fails one of those conditions. A
+well-shaped, allowed return whose operations fail only at placement is
+`Step.envPlaceUB` (`EnvRespOK`). A return of the wrong shape has no step.
+See docs/C-SEMANTICS.md, *Returning from a `_Noreturn` function*. The
+proofs already cover those steps (`Proof/Lower/Progress.lean`, and the
+preservation proofs), and the lowering compiles the calls and returns of
+a `_Noreturn` function as any function's: it does not use the promise.
 
-Refused (`Slice.checkNoreturn`, `slice.function`), for every function of
-the unit, its entries and the other C names of their symbols
-(`sharedFunctions`), used or not:
+Refused (`Slice.checkNoreturn`), for every function of the unit, its
+entries and the other C names of their symbols (`sharedFunctions`), used
+or not:
 
 * `main` declared `_Noreturn` (or with GNU's attribute), by its C name
-  ("is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"):
-  6.7.4p4 is a constraint in a hosted environment, and the closed
-  semantics gives such a program no start (`Linked.noInlineMain`). The
-  intake also refuses a `_Noreturn` function whose symbol is `main`
-  under another C name (`int entry(void) __asm__("main")`, which the
-  closed semantics refuses too, `main_asm_refused`), even an internal
-  helper the closed semantics would allow beside another unit's `main`.
+  (`slice.function`, "is _Noreturn; C17 6.7.4p4 forbids a function
+  specifier on main"). 6.7.4p4 is a constraint in a hosted environment.
+  The closed semantics gives such a program no start
+  (`Linked.noInlineMain`) when the marked `main` is an entry of its unit;
+  `noInlineMain` does not read `sharedFunctions`, where the frontend
+  keeps a marked `main` whose symbol another name also has
+  (`int main(void) __asm__("foo"); _Noreturn int main(void);`), and the
+  intake refuses that one too. The intake also refuses a `_Noreturn`
+  function whose symbol is `main` under another C name
+  (`int entry(void) __asm__("main")`, "is _Noreturn and has the symbol
+  'main'", an intake restriction, not 6.7.4p4; the closed semantics
+  refuses it too, `main_asm_refused`), even an internal helper the closed
+  semantics would allow beside another unit's `main`.
 * A `_Noreturn` function whose symbol is not its C name, or whose symbol
-  another C name of the unit shares (`__asm__` labels): the semantics
-  finds the promise by symbol (`Linked.NoreturnFn`), while GCC keeps it
-  on the declarations of the name, so a call through another name of the
-  symbol would be undefined in the model and not in GNU C.
+  another C name of the unit shares (`__asm__` labels;
+  `slice.asm-shared`), whatever its linkage: a static one is refused too.
+  The semantics finds the promise by symbol (`Linked.NoreturnFn`), while
+  GCC keeps it on the declarations of the name, so a call through another
+  name of the symbol would be undefined in the model and not in GNU C.
+
+Refused at the link, which no unit's intake can see: a symbol that any
+declaration in the units declares `_Noreturn` with more than one C name
+there, over the entries and `sharedFunctions` of every unit
+(`Linked.noreturnNamesOK`, a field of `ResolveOK`, so such a link has
+no semantics and the theorems say nothing of it; **model restriction**,
+issue #875 would admit it by matching the promise by identifier). An
+example is `__attribute__((noreturn)) int f(int);` in one unit and
+`int r(int) __asm__("f"); int r(int n) { ... }` in another, in either
+order and with the attribute on either name
+(`SemTestsLinkAttrs.noreturn_two_names_refused`,
+`noreturn_two_names_shared_refused`; mutations
+`la-noreturn-names-any`, `la-noreturn-names-shared`). The same pair
+without the attribute, and a `_Noreturn` `f` with another unit's
+definition of `f`, are admitted (`noreturn_names_admitted`). A foreign
+object's definition has no C name and is not checked.
 
 Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
 not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
 the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and
-an inline-only definition declared `_Noreturn` or reached by such a
-declaration (`ResolveOK.inlineNoreturn`). The intake refuses an
-inline-only entry of the unit (`checkFunction`) and calls through another
-name of a shared symbol (`checkCallee`, `slice.asm-shared`); an
-inline-only body in `sharedFunctions` that no call reaches is left to
-the link check.
+an inline-only entry declared `_Noreturn` or reached by such a
+declaration (`ResolveOK.inlineNoreturn`, which reads the link's entries).
+The intake refuses an inline-only entry of the unit (`checkFunction`) and
+calls through another name of a shared symbol (`checkCallee`,
+`slice.asm-shared`). An inline-only body in `sharedFunctions` that no
+call reaches (`int g(void) __asm__("f"); int g(void) { return 2; }
+inline int f(void) { return 1; }`) is checked by neither: no link rule
+reads it (`inlineNoreturn` and `Linked.WF.noInlineOnly` read only the
+entries), and no execution reaches it.
 
 Tests: `tests/intake/accept-libc/noreturn.c` (replacing the rejection
 fixture `noreturn.c`: `exit` and `abort` called, a `_Noreturn`
 declaration of a definition without the specifier, and a static
-function with GNU's attribute; run against gcc, with its library calls),
+function with GNU's attribute; run against gcc, with its library calls:
+execution coverage for `exit`, compile coverage only for `abort`, whose
+call is on a path the run does not take),
 `tests/intake/reject/noreturn-main.c` and the GNU-attribute form of it
 in `tests/run.sh`, each checked by its message, and
 `tests/lean/IntakeTests.lean` (`noreturn_checked`,

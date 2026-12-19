@@ -163,7 +163,7 @@ def undefEnv (s : String) : LinkEnv := ⟨fun x => x == s, fun _ => false, fun _
 `SemTests` (`L2`) have no other resolution, so their semantics is the
 existing one (`openInitA_plain`). -/
 theorem plain_resolves_self : L2.plain = true ∧ ∀ L', L2.Resolves LinkEnv.plain L' ↔ L' = L2 :=
-  ⟨by decide, fun _ => resolves_plain (by decide)⟩
+  ⟨by decide, fun _ => resolves_plain (by decide) (by decide)⟩
 
 /-! ### Weak definitions -/
 
@@ -519,7 +519,7 @@ def LNullAl : Linked := LOf [unitOf #[wDecl] #[useW], unitOf #[wAligned] #[useWg
 
 theorem null_aligned_resolves : LNullAl.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -681,7 +681,7 @@ requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
 theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -1355,7 +1355,7 @@ theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
+    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide, by decide⟩
   · intro P hP f hf _ n hn; rcases mix_fun (mix_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (mix_glob (mix_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1467,7 +1467,7 @@ theorem var_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LVar.Resol
   refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg => (var_glob (var_unit hP) hg).elim,
     fun P hP g hg => (var_glob (var_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (var_glob (var_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
+    ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide, by decide⟩
   · intro P hP f hf _ n hn; rcases var_fun (var_unit hP) hf with rfl | rfl | rfl <;> cases hn
   · intro u P hP
     refine ⟨fun g hg => (var_glob (var_unit' hP) hg).elim, fun f hf _ _ => ?_⟩
@@ -1727,7 +1727,7 @@ theorem typed_kept_inline_resolves :
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -1949,7 +1949,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩, by unfold Linked.LdEnvOK; intros; rfl,
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
-    deadInit_of (by decide), by decide, by decide, by decide⟩
+    deadInit_of (by decide), by decide, by decide, by decide, by decide⟩
   · intro P hP g h; obtain rfl := hg hP h; rfl
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -2063,7 +2063,7 @@ theorem noop_attrs_dropped :
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
   refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide, by decide⟩,
     by decide, by decide⟩
   · intro P hP g hg; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; rfl
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
@@ -2318,6 +2318,45 @@ theorem inline_noreturn_sibling_refused :
   exact absurd (h.inlineNoreturn _ List.mem_cons_self _ List.mem_cons_self rfl _
     (List.mem_cons_of_mem _ List.mem_cons_self) _ (List.mem_cons_of_mem _ List.mem_cons_self)
     (of_decide_eq_true rfl)) (by decide)
+
+/-- `__attribute__((noreturn)) int f(void);`, a declaration. -/
+def nrDeclF : FunctionDecl := { fd "f" .external .none none with type := mainTy, noreturn := true }
+
+/-- `int r(void) __asm__("f"); int r(void) { return 4; }`. -/
+def rAsmF : FunctionDecl := { sqExt with name := "r", symbol := "f" }
+
+/-- `int f(void) { return 4; }`. -/
+def fSame : FunctionDecl := { sqExt with name := "f", symbol := "f" }
+
+/-- **A `_Noreturn` symbol with two C names in the link is refused**
+(`ResolveOK.noreturnNames`): unit 0 declares `f` `noreturn`, unit 1
+defines `r` with the assembler name `f`. A return of `r` called as `r`
+is defined in GNU C (the promise is on the identifier `f`, C17 6.2.2p2),
+and `Linked.NoreturnFn` would make it undefined. Both orders of the
+units, and the promise on the assembler-named declaration instead. -/
+theorem noreturn_two_names_refused :
+    (¬ ∃ ch, (LOf [unitOf #[] #[nrDeclF], unitOf #[] #[rAsmF]]).ResolveOK LinkEnv.plain ch) ∧
+    (¬ ∃ ch, (LOf [unitOf #[] #[rAsmF], unitOf #[] #[nrDeclF]]).ResolveOK LinkEnv.plain ch) ∧
+    (¬ ∃ ch, (LOf [unitOf #[] #[{ nrDeclF with noreturn := false }],
+      unitOf #[] #[{ rAsmF with noreturn := true }]]).ResolveOK LinkEnv.plain ch) := by
+  refine ⟨?_, ?_, ?_⟩ <;> rintro ⟨ch, h⟩ <;> exact absurd h.noreturnNames (by decide)
+
+/-- The other C names of a symbol (`sharedFunctions`) count too: unit 1
+(`int r(void) __asm__("f"); int f(void) { return 4; }`) keeps `r` there,
+beside its entry `f`, whose C name is unit 0's. -/
+theorem noreturn_two_names_shared_refused :
+    ¬ ∃ ch, (LOf [unitOf #[] #[nrDeclF], { unitOf #[] #[fSame] with
+      sharedFunctions := #[{ rAsmF with body := none, definition := .none }] }]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩; exact absurd h.noreturnNames (by decide)
+
+/-- **Admitted**: the same pair without the attribute, and a `noreturn`
+declaration of `f` with a definition of the same identifier in another
+unit (one function, 6.2.2p2). -/
+theorem noreturn_names_admitted :
+    (∃ ch, (LOf [unitOf #[] #[{ nrDeclF with noreturn := false }], unitOf #[] #[rAsmF]]).ResolveOK
+      LinkEnv.plain ch) ∧
+    (∃ ch, (LOf [unitOf #[] #[nrDeclF], unitOf #[] #[fSame]]).ResolveOK LinkEnv.plain ch) :=
+  ⟨⟨_, resolveOK_plain (by decide) (by decide)⟩, ⟨_, resolveOK_plain (by decide) (by decide)⟩⟩
 
 /-- `int c __attribute__((section("my_sec")));` and an object named
 `__start_my_sec` by an assembler name, `static` or not. -/
@@ -2596,7 +2635,7 @@ theorem pack_tls_resolves :
     LPackTls.Resolves (undefEnv "w") (LPackTls.resolveWith (undefEnv "w") noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2762,7 +2801,7 @@ theorem pack_static_resolves :
     LPackStatic.Resolves LinkEnv.plain (LPackStatic.resolveWith LinkEnv.plain noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -2944,7 +2983,7 @@ no check sees the dead statics, which resolution drops. -/
 theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noInl) := by
   refine ⟨noInl, ?_, rfl⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)
@@ -3159,7 +3198,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   all_goals first
     | decide
     | (unfold Linked.LdEnvOK; decide)

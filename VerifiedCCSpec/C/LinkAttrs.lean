@@ -30,7 +30,8 @@ inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
 6.7.4p7). For units without attributes and inline-only definitions, and
 the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
-(`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
+(`resolves_plain`), unless a `_Noreturn` symbol of theirs has two C
+names (`Linked.noreturnNamesOK`, refused), so the two semantics coincide (`openInitA_plain`,
 `closedInitA_plain`), except that the closed one has no start for units
 with a function of C name `main` declared `inline` or `_Noreturn` (C17
 6.7.4p4), or with an external function of symbol `main` under another C
@@ -1219,6 +1220,22 @@ def compilerCalls (n : String) : Bool :=
     | _ => false) ||
   (cIdent n && !(n.toList.drop 1).contains '_')
 
+/-- The C names (`FunctionDecl.name`) of an external symbol are one when
+any declaration of it is `_Noreturn` (or has GNU's `noreturn`
+attribute): over every unit's functions, its entries and the other C
+names of their symbols (`sharedFunctions`), with external linkage.
+`Linked.NoreturnFn` finds the promise by symbol, while GCC keeps it on
+the declarations of the identifier, and C17 6.2.2p2 makes one function
+only of the declarations of one identifier: with `int f(int)` declared
+`noreturn` in one unit and `int r(int) __asm__("f")` defined in another,
+a return of `r` called as `r` is defined in GNU C, and would be
+undefined in the model (`Step.retNoreturnUB`). Such a link is refused
+(`ResolveOK.noreturnNames`; **model restriction**, issue #875). -/
+def Linked.noreturnNamesOK (L : Linked) : Bool :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.all fun f => !f.noreturn || ext.all fun g => g.symbol != f.symbol || g.name == f.name
+
 /-- What resolution requires of the units, the environment and the
 choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 *Refusals*). Units that fail it have no semantics. -/
@@ -1548,6 +1565,9 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   segmentation fault), while the semantics, which erases the attribute,
   calls `printf` (**model restriction**). -/
   sectionLib : ∀ P ∈ L.units, ∀ n ∈ sectionNames P, compilerCalls n = false
+  /-- An external symbol that a unit declares `_Noreturn` has one C name
+in the units (`Linked.noreturnNamesOK`). -/
+  noreturnNames : L.noreturnNamesOK = true
 
 /-- **Symbol resolution**: `L'` is a resolution of `L` in the link
 environment `LE`, for some choice of the inline-only definitions' uses
@@ -1611,7 +1631,7 @@ def closedInitA (LE : LinkEnv) (L : Linked) (c : Linked × CState) : Prop :=
 /-- A choice for units with no inline-only definitions. -/
 def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
 
-theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
+theorem resolveOK_plain {L : Linked} (h : L.plain = true) (hn : L.noreturnNamesOK = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
   have h0 := h
   have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, ite_true]
   simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
@@ -1798,21 +1818,24 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     simp [Linked.aliasSeen, hao]
   · intro P hP g hg' t ht; rw [hga P hP g hg'] at ht; cases ht
   · intro P hP n hn; simp [sectionNames, hsu P hP] at hn
+  · exact hn
 
 /-- **Units without attributes resolve to themselves**, and only to
 themselves, in the environment that overrides and leaves undefined
-nothing: the semantics of this file is the existing one for them. -/
-theorem resolves_plain {L L' : Linked} (h : L.plain = true) : L.Resolves LinkEnv.plain L' ↔ L' = L := by
+nothing, unless a `_Noreturn` symbol of theirs has two C names
+(`Linked.noreturnNamesOK`, which resolution refuses): the semantics of
+this file is the existing one for them. -/
+theorem resolves_plain {L L' : Linked} (h : L.plain = true) (hn : L.noreturnNamesOK = true) : L.Resolves LinkEnv.plain L' ↔ L' = L := by
   constructor
   · rintro ⟨ch, -, rfl⟩; simp [Linked.resolveWith, h]
-  · rintro rfl; exact ⟨.none, resolveOK_plain h, by simp [Linked.resolveWith, h]⟩
+  · rintro rfl; exact ⟨.none, resolveOK_plain h hn, by simp [Linked.resolveWith, h]⟩
 
 /-- The open semantics coincides with the existing one for units without
 attributes: the initial states are those of `openInit L`, and the steps
 from them those of `openLTS L` (`openLTSA` keeps the units). -/
-theorem openInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × (State × List Event)) :
+theorem openInitA_plain {L : Linked} (h : L.plain = true) (hn : L.noreturnNamesOK = true) (c : Linked × (State × List Event)) :
     openInitA LinkEnv.plain L c ↔ c.1 = L ∧ openInit L c.2 := by
-  unfold openInitA; rw [resolves_plain h]
+  unfold openInitA; rw [resolves_plain h hn]
   constructor
   · rintro ⟨h1, h2⟩; exact ⟨h1, h1 ▸ h2⟩
   · rintro ⟨h1, h2⟩; exact ⟨h1, h1 ▸ h2⟩
@@ -1827,10 +1850,10 @@ have merged a `_Noreturn` declaration into it), nor for units none of
 which defines `main` with a body (`Linked.mainDefined`: a shared
 library's `main` would be the entry), though `closedInit` has such
 start states. The semantics without attributes checks none of these. -/
-theorem closedInitA_plain {L : Linked} (h : L.plain = true) (c : Linked × CState) :
+theorem closedInitA_plain {L : Linked} (h : L.plain = true) (hn : L.noreturnNamesOK = true) (c : Linked × CState) :
     closedInitA LinkEnv.plain L c ↔
       L.noInlineMain = true ∧ L.mainDefined = true ∧ c.1 = L ∧ closedInit L c.2 := by
-  unfold closedInitA; rw [resolves_plain h]
+  unfold closedInitA; rw [resolves_plain h hn]
   constructor
   · rintro ⟨-, hm, hd, h1, h2⟩; exact ⟨hm, hd, h1, h1 ▸ h2⟩
   · rintro ⟨hm, hd, h1, h2⟩; exact ⟨by first | rfl | trivial, hm, hd, h1, h1 ▸ h2⟩
