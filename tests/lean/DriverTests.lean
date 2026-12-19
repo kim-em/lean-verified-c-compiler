@@ -268,18 +268,31 @@ theorem unique_tag : True := by
   run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
   trivial
 
-/-- A unit `compileUnit` rejects (`Bounds`: seven parameters) gets every
-reason, rendered as the intake's, and the summary line. -/
+/-- A unit `compileUnit` rejects (`Bounds`: a 23-parameter definition
+and a call of it) gets every reason, each located and rendered as the
+intake's, and the summary line counting both. -/
 def rejectionMsg : String :=
-  match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
+  match VerifiedCC.IR.Lc.LowerTests.parse
+      ("int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"int a{i}") ++ ") { return a0; }\n" ++
+        "int g(void) { return f(" ++ ", ".intercalate ((List.range 23).map toString) ++ "); }") with
     | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false .O0 p with
       | .error e => e
       | .ok _ => ""
     | .error _ => ""
 
+/-- The message's lines with `pre` and ending in `post`. -/
+def rejectionLines (pre post : String) : Nat :=
+  ((rejectionMsg.splitOn "\n").filter fun l => (pre.isEmpty || (l.splitOn pre).length = 2) && l.endsWith post).length
+
+/- One complete tagged diagnostic per location (the definition on line
+1, the call on line 2), no other tagged line, and the summary on its
+own line. -/
 theorem rejection_reported : True := by
   run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
-    (rejectionMsg.splitOn "lean-cc: s.c: outside the slice (1 reason above)").length) (2, 2)
+    rejectionLines ":1:5: error: the function 'f' has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":2:23: error: a call has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines "" "[bounds.params]",
+    rejectionLines "lean-cc: s.c: outside the slice (2 reasons above)" "") (3, 1, 1, 2, 1)
   trivial
 
 /-- The `for` clause-1 declarators `forDeclFunctions` reports (C17
@@ -3619,7 +3632,7 @@ def timingOutcomes : IO Bool := do
   let .ok c := VerifiedCC.Compile.compileWithPasses [adds] VerifiedCC.Backend.x64 { o with optLevel := .O1, unitTag := "r" } p | return false
   -- Against the same level's compile with the pass refusing (`b`).
   unless c.passes == [{ name := "adds", changed := 1 }] && c.asm.print != b.asm.print do return false
-  let .error (.internal "pipeline" "the linearised unit is not ShapeExtra") :=
+  let .error (.internal "pipeline" "the linearised unit fails the x86_64-linux back end's premise (Backend.ready)") :=
     VerifiedCC.Compile.compileWithPasses [noShape] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false
   let .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)") :=
     VerifiedCC.Compile.compileWithPasses [badAlign] VerifiedCC.Backend.x64 { o with optLevel := .O1 } p | return false

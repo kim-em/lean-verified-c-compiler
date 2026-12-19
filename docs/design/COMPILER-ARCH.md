@@ -42,7 +42,7 @@ left so marked.
    │  (memory bridge: same program,   Bridge/*                    (lane C)
    │   blocks → flat bytes)
    ▼
- Cfg.Unit  (flat memory, layout FL)   ── target-neutral above this line ──
+ Cfg.Unit  (flat memory, layout FL)   ── target a parameter below (D8) ──
    │  B.select   (B = x64)  ────────  Backend/X64/Select.lean     (lane D)
    ▼
  Mx.Unit                              x86-64 operations over virtual registers, flags fused
@@ -130,10 +130,27 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   mapping). The spike's lifting and theorems stay as milestone-2
   evidence. This is a trusted-base change (`needs-human-review`).
 * **D8. The target is a parameter below `Cfg`** (`Backend.Backend`,
-  `VerifiedCC/Backend/Target.lean`): a machine language, a total
-  selection, an emission, an artifact. Above `Cfg` the target enters only
-  through the frontend's data layout (`LeanCFrontend.Target`) and the
-  flat layout's stack convention.
+  `VerifiedCC/Backend/Target.lean`): a machine language, the premise
+  its selection takes of the middle end's output (`ready`, decided;
+  x86-64's is `ShapeExtra.check`, and the pipeline's
+  `Compile.checkLinearised B` checks it), a total selection, an
+  emission, an artifact. Above `Cfg` the passes are not
+  parameterised by the target, but they are not target-independent
+  either: the intake checks the unit's target name (`Slice.targetName`,
+  `x86_64-linux`), the slice hard-codes x86-64 Linux for its
+  target-dependent calculations and takes the layouts recorded in the
+  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
+  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  the target enters through the frontend's data layout
+  (`LeanCFrontend.Target`) and the flat layout's stack convention. The
+  checks between the passes are fixed too: `progExtra`'s slot alignment
+  (positive and dividing 16) is x86-64's frame's, and `compileWith B`
+  checks it before `B.select`, whatever `B` is (`Compile/Pipeline.lean`),
+  so a backend could not receive a unit it refuses. What `Backend`
+  supplies today is its selection premise, the selection, the emission
+  and the artifact below `Cfg`; a second target needs the intake's
+  target check, the lowering's target and that check made parameters
+  too.
 
 ## 2. Intermediate languages (skeleton in this commit)
 
@@ -290,13 +307,14 @@ the target of its simulation).
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
-  slice's implementation limits, among them at most six parameters of
-  the function types it checks (the first slice passes arguments in the
-  six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to 22 arguments
+  slice's implementation limits, among them at most 22 parameters of
+  the function types it checks (the first slice passes the first six
+  arguments in the integer argument registers and the rest in
+  eightbytes on the stack, where `AbiMatch`'s `ArgsAt` and `ArgsInAt`
+  place them; a direct call of a variadic function is bounded to 22 arguments
   in all, the seventh on in the stack, by `Slice.checkVaArgs` and
-  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
-  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
+  prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -1039,11 +1057,10 @@ first PR and agreed with lane G before its proof starts.
   operations, calls and returns, and the pipeline's
   check before selection includes `funcFltFree`, see it), new `Instr`s (volatile accesses as their own instruction, so the
   event correspondence is by construction), aggregates lowered in `lower`
-  with the shared classifier, variadic definitions and incoming stack
-  parameters (planned to remove `Bounds`'s six-parameter limits, see
-  `Bounds.check`; its other checks stay; calls of variadic functions,
-  with outgoing stack arguments up to 22 in all, are in the slice since
-  call-stack-args).
+  with the shared classifier, and variadic definitions (incoming stack
+  parameters are in the slice since #755, `Bounds.maxParams` 22; calls
+  of variadic functions, with outgoing stack arguments up to 22 in all,
+  since call-stack-args).
 
 ## 7. Work breakdown
 
@@ -1365,7 +1382,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
     list them with their reasons). Derived: `TermInv.frame`,
     `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
-    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    `ExtIntercepted.extInj`, `RetW`, and the
     link's `guard16`, `funcLabels`, `instrSized`, `zeroInert` (see
     `emitCorrect` for where each comes from; emission's checks,
     `unitChecks`, an internal error of `emit`, are a premise of
@@ -1411,7 +1428,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
     (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    declaration to six parameters; both are premises of `Emit.total'`,
+    function and declaration to 22 parameters (six until stack
+    parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).

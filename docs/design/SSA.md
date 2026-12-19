@@ -2018,16 +2018,18 @@ def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError
   let lc ← lower p
   checkLowered p lc
   let g := ssa (linearise lc)
-  checkLinearised g
+  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1)
   B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as
 COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
-preservation lemmas: `Cfg.Ok`, `ShapeExtra` and `progExtra` through
-`ssa` (for `checkLinearised`, whose row in `docs/COMPLETENESS.md` stays,
-now after construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
+preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
+`ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
+the whole check) and `progExtra` through `ssa` (for `checkLinearised x64`,
+whose rows 8 and 9 in `docs/COMPLETENESS.md` stay, now after
+construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
 `Alloc.unit` and `Destruct.unit`.
 
 Each pass enters the pipeline in the PR that proves it, replacing the

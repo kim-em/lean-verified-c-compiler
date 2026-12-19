@@ -44,14 +44,17 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
 * after `lower`, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
 * after the middle end (`linearise`, then `ssa`, then the passes of the
-  unit's level, `middleAt`), lane D's `ShapeExtra` of its output
-  (`ShapeExtra.check`, `Proof/Select/Ok.lean`), the premise of
-  `Select.correct` beyond `Cfg.Ok`; and the facts the memory bridge
-  takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` is lane C's
-  `Bridge.ProgOk`, `Main.progOk_of_pipeline`): every slot of positive
-  size and of an alignment dividing 16 (the frame base is 16-byte
-  aligned, so emission can align no slot more: `FrameLayout.WF`), every call agreeing with its signature, every returned value of
-  the function's result type. Linearisation keeps the instructions and
+  unit's level, `middleAt`), the back end's premise on its output
+  (`Backend.ready`; for x86-64, lane D's `ShapeExtra`, decided by
+  `ShapeExtra.check`, `Proof/Select/Ok.lean`, the premise of
+  `Select.correct` beyond `Cfg.Ok`); and the facts the memory bridge
+  takes beyond `Cfg.Ok` (`progExtra`, which with `Cfg.Ok` gives lane C's
+  `Bridge.ProgOk`, `Main.progOk_of_pipeline`, and also the slot
+  alignment `FrameLayout.WF` needs, which `ProgOk` does not ask): every
+  slot of positive size and of an alignment dividing 16 (the frame base
+  is 16-byte aligned, so emission can align no slot more:
+  `FrameLayout.WF`), every call agreeing with its signature, every
+  returned value of the function's result type. Linearisation keeps the instructions and
   returns of an `Lc.Ok` unit, whose `Stmt.check` asks the last two, so
   totality owes `progExtra` from `Lc.Ok` and the lowering's slot sizes,
   and `ShapeExtra` from the lowering (`Main.total_of_passes`); SSA
@@ -105,12 +108,12 @@ def progExtra (g : IR.Cfg.Unit) : Bool :=
   g.funcs.all fun fn => fn.slots.all (fun d => decide (0 < d.size) && decide (0 < d.align ∧ 16 % d.align = 0)) &&
     fn.blocks.all fun lb => lb.2.body.all callTypedB && retTypedB fn lb.2.term
 
-/-- The checks after the middle end (see the module documentation):
-`ShapeExtra` and `progExtra`. -/
-def checkLinearised (g : IR.Cfg.Unit) : Except CompileError Unit :=
-  if X64.Select.ShapeExtra.check g then
+/-- The checks after the middle end for back end `B` (see the module
+documentation): `B.ready` and `progExtra`. -/
+def checkLinearised (B : Backend) (g : IR.Cfg.Unit) : Except CompileError Unit :=
+  if B.ready g then
     if progExtra g then .ok () else .error (.internal "pipeline" "the linearised unit fails the bridge's checks (progExtra)")
-  else .error (.internal "pipeline" "the linearised unit is not ShapeExtra")
+  else .error (.internal "pipeline" s!"the linearised unit fails the {B.target} back end's premise (Backend.ready)")
 
 /-- Compile one translation unit for back end `B`, with middle-end passes
 `ps` (those of the unit's level run, `Opt.passesAt`). The compiler runs
@@ -121,7 +124,7 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : LeanCFr
   let lc ← lower p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))
-  checkLinearised r.1
+  checkLinearised B r.1
   let obj ← B.emit o (B.select o r.1)
   pure (B.report obj r.2)
 
@@ -166,11 +169,19 @@ theorem x64_emit (o : Opts) (m : X64.Mx.Unit) : x64.emit o m = X64.emit o (X64.p
   show X64.emit o (X64.prepare m) (X64.placeFrom (X64.placeTable (X64.prepare m))) = _
   rw [X64.placeFrom_table]
 
-theorem checkLinearised_ok {g : IR.Cfg.Unit} :
-    checkLinearised g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
-  rw [← X64.Select.ShapeExtra.check_iff]
+theorem x64_ready (g : IR.Cfg.Unit) : x64.ready g = X64.Select.ShapeExtra.check g := rfl
+
+/-- The checks after the middle end pass exactly when the back end's
+premise and `progExtra` hold. -/
+theorem checkLinearised_ready {B : Backend} {g : IR.Cfg.Unit} :
+    checkLinearised B g = .ok () ↔ B.ready g = true ∧ progExtra g = true := by
   unfold checkLinearised
-  cases X64.Select.ShapeExtra.check g <;> cases progExtra g <;> simp
+  cases B.ready g <;> cases progExtra g <;> simp
+
+/-- For x86-64: `ShapeExtra` and `progExtra`. -/
+theorem checkLinearised_ok {g : IR.Cfg.Unit} :
+    checkLinearised x64 g = .ok () ↔ X64.Select.ShapeExtra g ∧ progExtra g = true := by
+  rw [checkLinearised_ready, x64_ready, X64.Select.ShapeExtra.check_iff]
 
 theorem checkLowered_ok {p : LeanCFrontend.Ast.Program} {lc : IR.Lc.Unit} :
     checkLowered p lc = .ok () ↔ Frontend.Typed p ∧ Proof.Progress.Scoped p ∧ IR.Lc.Ok lc := by
@@ -199,7 +210,7 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         cases u
         simp only [bind, Except.bind, h, hk] at hc
         obtain ⟨h₁, h₂, h₃⟩ := checkLowered_ok.mp hk
-        cases hg : checkLinearised (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
+        cases hg : checkLinearised x64 (Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))).1 with
         | error e => rw [hg] at hc; cases hc
         | ok u =>
           cases u
