@@ -102,7 +102,7 @@ theorem link_pu (A : Nat → Prop) : PLink (linked o) (Common.env A) 0 2 0 where
     have h₁ : (pcFty.ret :: pcFty.params).all (fun q => byValComplete ((linked o).comps 0) ((linked o).enums 0) q.ty) =
       true := by rfl
     refine ⟨(0, pcFty, false), ⟨h₀, rfl, h₁, ?_, ?_⟩, Linked.compatTy_none rfl, fun _ => ?_⟩
-    · simp [Common.env, Libc.putchar]
+    · simp only [Common.env, Libc.putchar]; rintro h' t' ⟨⟩; exact ⟨rfl, rfl, rfl⟩
     · rw [funDecls_putchar]; simp only [List.mem_singleton, forall_eq, pcDecl_type]
       exact Linked.compatTy_none rfl
     · exact .cons (.inl (Linked.compatTy_none rfl)) .nil
