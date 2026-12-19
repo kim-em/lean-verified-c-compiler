@@ -1659,7 +1659,8 @@ in it (written, through a typedef name, or by `typeof`) is refused
 of integer type is scanned as an integer object's initialiser, the
 element found by the position the typed initialiser gives it, through
 designators, nested braces and brace elision; a pointer member naming
-objects (`&g`, a decayed array) is not scanned. -/
+objects (`&g`, a decayed array) is not scanned, and neither is an
+overridden element of an object holding a pointer. -/
 theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") (some [(2, 36)])
   run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 100) } };") (some [(3, 40)])
@@ -1693,7 +1694,19 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "extern int missing; struct { int *q; } s = { 0 ? &missing : 0 };") (some [])
   -- Codex round 1 on PR #848: Overridden: the erased initialiser is still scanned (C17 6.7.9p19).
   run_tac expectEq (boolInitCols "extern int missing; struct { int x; } s = { .x = 0 && &missing, .x = 7 };") (some [(1, 56)])
-  run_tac expectEq (boolInitCols "extern int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [(1, 63)])
+  -- In an object holding a pointer, an overridden element's member is
+  -- not known, and is not scanned: a pointer's default overridden, a
+  -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
+  -- and so does an overridden integer member there (c17-156).
+  run_tac expectEq (boolInitCols "static int buf0[4], buf1[4];\nstruct cfg { int *buf; int n; };\nstatic struct cfg c = { .buf = buf0, .n = 4, .buf = buf1 };") (some [])
+  run_tac expectEq (boolInitCols "int x; struct { int *p; } s = { .p = &x, .p = 0 };") (some [])
+  run_tac expectEq (boolInitCols "extern int missing; union { int x; int *p; } u = { .x = 0 && &missing, .p = 0 };") (some [])
+  -- The keyword check's failure before a later element's; nested
+  -- brackets in a designator's index; a compound literal as a member's
+  -- initialiser, refused at its brace.
+  run_tac expectEq (boolInitCols "extern int missing;\nstruct { unsigned long n; int y; } s = { sizeof((_Bool)1), 0 && &missing };") (some [(2, 50)])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { .a[sizeof(int[2]) - 8] = 7 };") (some [])
+  run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; int k; } s = { (struct T){7}, 1 };") (some [(2, 47)])
   run_tac expectEq (boolInitCols "extern int missing; struct { int x; } s[3] = { [0 ... 1] = { 0 && &missing }, [0 ... 1] = { 1 } };") (some [(1, 68)])
   -- An array designator's index expression is scanned.
   run_tac expectEq (boolInitCols "extern int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])

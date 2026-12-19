@@ -148,7 +148,9 @@ supported domain*). An overflow in the constants is reported by the fold
 integer type, found through the typed initialiser, the integer object's
 scan; its pointer members get no scan of their own, as a pointer
 object's initialiser gets none (the keyword check covers the whole
-aggregate, pointer members included). GCC's compound literal as a
+aggregate, pointer members included), and in an object holding a
+pointer (or another non-integer) anywhere, neither does an element a
+later designator overrode, whose member is not known. GCC's compound literal as a
 structure's whole initialiser or a member's (`struct S s = (struct
 S){7};`, a GNU extension) is refused, at its `(` or its brace. The
 scans are conservative source restrictions: they refuse defined
@@ -810,6 +812,24 @@ def intLeafTy : CType → Bool
   | .atomic b _ _ => intLeafTy b
   | _ => false
 
+/-- The type holds an object of a type `intLeafTy` does not admit (a
+pointer, a floating type, ...), given `s`, the composites known to:
+an array by its element, a composite if `s` has it. -/
+def holdsNonInt (s : Std.HashSet Nat) : CType → Bool
+  | .array (.mk t _ _) _ => holdsNonInt s t
+  | .composite id => s.contains id
+  | t => !intLeafTy t
+
+/-- The composites of `comps` (by index, their `CompositeId`) holding, at
+any depth, an object of a type other than an integer type
+(`holdsNonInt`): the least fixpoint over their members. A round that
+changes the set adds a composite to it, so `comps.size + 1` rounds reach
+the fixpoint: a bound on the rounds needed, not a cut-off. -/
+def nonIntComps (comps : Array Composite) : Std.HashSet Nat :=
+  (List.range (comps.size + 1)).foldl (init := {}) fun s _ =>
+    (comps.foldl (init := (s, 0)) fun (s, i) c =>
+      (if c.members.any (fun m => holdsNonInt s m.type.ty) then s.insert i else s, i + 1)).1
+
 /-- The scalars of the typed initialiser that the source wrote, in order,
 with their types: every `.scalar` but a string literal's code units,
 which the frontend makes constants at no source position (`.a = "ab",
@@ -840,12 +860,17 @@ that fails its check, the earliest in source order of:
   member is not scanned, as a pointer object's initialiser is not
   (issue #807). An element no scalar is placed in, one a later
   designator overrode (C17 6.7.9p19) or a string initialising a
-  character array, is scanned as an integer's, whatever its member's
-  type (refusing more);
+  character array, is scanned as an integer's when the object's type
+  holds only integers (`ni` false), and not scanned otherwise: its
+  member is not known, and may be a pointer (`.buf = buf0, .buf =
+  buf1`, Claude stand-in for Codex round 2 on PR #848), so an overridden
+  integer member of such an object goes unscanned (docs/C-SEMANTICS.md,
+  c17-156);
 * the expression inside each array designator's brackets;
-* an integer scalar whose position falls in no element: its own. -/
+* an integer scalar whose position falls in no element: its own (a
+  guard: every scalar the source wrote is an element's). -/
 def compInitBad (bt : Std.HashSet String) (c : IntNames)
-    (idx : Std.HashMap SrcPos Nat)
+    (idx : Std.HashMap SrcPos Nat) (ni : Bool)
     (toks : Array Token) (j e : Nat) (si : StaticInit) : Option SrcPos :=
   let posIx (p : SrcPos) : Nat := (idx[p]?).getD toks.size
   let earliest (a b : Option SrcPos) : Option SrcPos :=
@@ -877,7 +902,7 @@ def compInitBad (bt : Std.HashSet String) (c : IntNames)
       if d then intInitBad c ts else
       match ty[a]? with
       | some q => if !isInt q then none else if qHasBool q then boolInitBad ts else intInitBad c ts
-      | none => intInitBad c ts
+      | none => if ni then none else intInitBad c ts
     earliest (earliest kw elems) lost
 
 /-- The initialiser is the zero initialisation of an object declared
@@ -904,6 +929,7 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
   let td := typedefScan toks
   let bt := td.bool
   let c : IntNames := if scopeHazard toks p then { bt, strict := true } else intNames p td
+  let nic := nonIntComps p.composites
   p.globals.toList.filterMap fun g =>
     if g.init.isSome && (cHasInt g.type.ty || cHasComp g.type.ty) then
       match idx[g.loc]? with
@@ -916,7 +942,7 @@ def boolInitPtrs (toks : Array Token) (p : Program) : List SrcPos :=
         | some j =>
           let it := (toks.extract j (initEnd toks j 0 0)).toList
           if cHasComp g.type.ty then
-            compInitBad bt c idx toks j (initEnd toks j 0 0) ((g.init.map (·.typed)).getD .zero)
+            compInitBad bt c idx (holdsNonInt nic g.type.ty) toks j (initEnd toks j 0 0) ((g.init.map (·.typed)).getD .zero)
           else if qHasBool g.type then boolInitBad it
           else intInitBad c it
     else none
