@@ -26,6 +26,9 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
+| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
+| `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
+| `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
@@ -614,6 +617,58 @@ alone, that every unblocker without a `no_demo` is the only blocker of
 some program, and that `generate.py --check-witnesses` exits 0 on that
 collection. So an unblocker left with no only-blocker program fails the
 tests, not just the page's annotation.
+
+## Theorems
+
+Some programs have a sample theorem (ledger 156, issue #698): what the
+program does, proved in Lean of the C semantics of the unit lean-cc
+compiles for it, and carried to its machine code by the compiler's
+safe-program corollary. The page's Theorem column (and a row of the
+program's own page) links each statement to its lines at the revision
+published, and marks a row whose proofs `theorems.toml` does not name yet
+"not yet proved"; a program with no row shows nothing.
+
+The theorems are the `TrackerTheorems` library, one directory per program
+(`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
+or its correctness theorems import depends on it
+(`scripts/spec-imports.sh`). Each program has:
+
+* **its program** (`Program.lean`, generated: do not edit), the
+  post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c SRC` compiles, as the
+  canonical document of its AST record (`-fvcc-ast-record`), embedded by
+  `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
+  elaboration. `scripts/tracker/theorem-ast.py` writes it, with the
+  defines of the program's `bench/run.py` workload (for fib,
+  `-DFIB_MAX=38`); the module lists the SHA-256 of each system header the
+  elaboration read, since the unit depends on them;
+* **its statements** (`Spec.lean`): the C theorem, that in the open
+  semantics of the unit (`C.openLTS`), from every initial state, in the
+  environment `Common.env` (`putchar`'s contract and a hosted program's
+  top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
+  has undefined behaviour and every behaviour has the outcome
+  `Common.Outcome` of the program's output: the run, or the environment
+  breaking its contract, stopping while in control, or idling for ever in
+  a `putchar`, after a prefix of it; and the machine-code corollary, that
+  every behaviour of the linked, loaded machine code is, through the
+  boundary relation, such a source behaviour, or extends a prefix after
+  which the environment broke its contract, or is a stack-exhaustion
+  fault after a prefix of one;
+* **its proofs**: the C theorem by a derivation of `Run.Reach` (every
+  execution reaches a final state through states of an invariant, but for
+  the environment's waits), composed one function at a time, with the
+  program logic (`VerifiedCCLogic`) and the library's own lemmas
+  (`TrackerTheorems/Logic`); the corollary from it and
+  `Main.compile_safe` alone, with the image's placement of the startup
+  blocks consistent (`TrackerTheorems/Image.lean`).
+
+`tests/run.sh`'s `theorems` area checks that each program module is the
+unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
+system headers are not those the module lists), and that each proof
+proves its statement with the standard axioms only
+(`theorem-proofs.py`, which also refuses the proofs swapped); the audit
+(`scripts/audit.sh`) covers the library as it covers every Lean file.
+When lean-cc's unit for a program changes, regenerate its module with
+`theorem-ast.py` and fix the proofs.
 
 ## Deployment and security
 

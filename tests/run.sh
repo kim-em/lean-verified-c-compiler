@@ -24,6 +24,7 @@ area_list=(
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
   "tracker: tests/tracker_test.py"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -4110,6 +4111,35 @@ fails=$((fails + $(grep -c '^FAIL ' "$out/tracker-test.log")))
 if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/tracker-test.log"; then
   fail "tracker unit tests exited $trc: $(tail -3 "$out/tracker-test.log")"; fi
 fi # tracker
+
+if area theorems; then
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
+# program module is the unit lean-cc compiles now (SKIP on a host whose
+# system headers are not those the module lists), and each proof that
+# scripts/tracker/theorems.toml names proves its statement with the
+# standard axioms only; with the proofs swapped, each is refused.
+for t in "theorem-ast:--lean-cc $cc --check" "theorem-proofs:"; do
+  tn=${t%%:*}; ta=${t#*:}
+  # shellcheck disable=SC2086 # the arguments are words
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I "$root/scripts/tracker/$tn.py" $ta > "$out/$tn.log" 2>&1; trc=$?
+  grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
+  passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
+  fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
+  if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
+    fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+done
+sed 's/^proofs = \["\([A-Za-z_]*\)", "\([A-Za-z_]*\)"\]$/proofs = ["\2", "\1"]/' \
+  "$root/scripts/tracker/theorems.toml" > "$out/theorems-swapped.toml"
+if cmp -s "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml"; then
+  fail "theorems: no row of theorems.toml names two proofs to swap"
+else
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-swapped.toml" \
+    > "$out/theorem-proofs-swapped.log" 2>&1; src=$?
+  if [ "$src" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-swapped.log" && grep -q '^FAIL ' "$out/theorem-proofs-swapped.log"; then
+    pass "theorems: a proof of another statement is refused"
+  else fail "theorems: a proof of another statement is refused (exit $src: $(tail -2 "$out/theorem-proofs-swapped.log"))"; fi
+fi
+fi # theorems
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).

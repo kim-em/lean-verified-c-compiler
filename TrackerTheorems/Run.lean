@@ -18,8 +18,10 @@ theorems compose one per function (`Reach.bind`).
 
 What a derivation says of every execution: `Reach.path` (a finite one
 passes `Q`, or ends at a state of the derivation, or ends with a step
-to an `envBad` state from one), and `Reach.inf` (an infinite one passes
-`Q`, or stays for ever at a waiting state).
+to an `envBad` state from one), `Reach.star` (with no step from `Q`, a
+finite one ends at a state of the derivation, or with a step to an
+`envBad` state from a waiting one), and `Reach.inf` (an infinite one
+passes `Q`, or stays for ever at a waiting state).
 -/
 
 namespace TrackerTheorems.Run

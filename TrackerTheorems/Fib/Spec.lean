@@ -32,7 +32,8 @@ and returns 0. `program` is the unit lean-cc compiles for it
   It follows from `c_spec` and `Main.compile_safe` alone.
 
 The statements are definitions here (`CSpec`, `MachineSpec`); the
-theorems are proved in `TrackerTheorems/Fib/Proof.lean`.
+theorems are `c_spec` (`TrackerTheorems/Fib/Theorem.lean`) and
+`machine_spec` (`TrackerTheorems/Fib/Machine.lean`).
 -/
 
 namespace TrackerTheorems.Fib
