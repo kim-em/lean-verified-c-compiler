@@ -7560,9 +7560,11 @@ intake on an `include_c` literal; it imports `include_c`'s module, so it
 names no mutation's test, and `intake` (`Slice.intake` with `isSystem`)
 has no mutation here. tests/lean/FrozenTests.lean checks the rules by
 evaluation (`#guard`) on more records, through the driver's sorted
-`FrozenIntake.systemFiles`. The two are complementary: the
-first-observation precedence and the missing-identity veto are checked
-only in SystemFilesTests.
+`FrozenIntake.systemFiles`. The two are complementary. The
+first-observation precedence and the lookup-spelling identity fallback
+(a path with no identity observation is its own identity) are checked
+only in SystemFilesTests, as supplementary kernel checks that no
+registered mutation names.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

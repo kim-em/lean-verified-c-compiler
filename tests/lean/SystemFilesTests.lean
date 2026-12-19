@@ -9,8 +9,12 @@ import VerifiedCCSpec.Frontend.SystemFiles
 hand, reduced by the kernel. tests/lean/FrozenTests.lean checks the
 rules by evaluation on more records, and is complementary: the
 first-observation precedence (`first_identity_counts`,
-`first_digest_counts`) and the missing-identity veto are checked only
-here. Both are reduced by the kernel (`decide +kernel`): the named
+`first_digest_counts`) and the lookup-spelling identity fallback
+(`missing_identity_veto`) are checked only here. Those three, and the
+ports of FrozenTests' second-veto and user-propagation cases, are
+supplementary kernel regression checks that no registered mutation
+names. The others are the named tests of the mutations of `SystemFiles`.
+All are reduced by the kernel (`decide +kernel`): the named
 tests of the mutations of `SystemFiles` (docs/design/MUTATIONS.md, *The
 classification of a frozen unit's files*). This module imports no
 command-defining module, as the mutation check requires of a named
@@ -94,7 +98,8 @@ example :
       (record #[find "m.h" false none "sys/m.h", .read "sys/m.h" (some "bb")]) =
       ["sys/m.h"] := by decide +kernel
 
--- A user path with no identity observation is its own identity, so a
+-- The lookup-spelling identity fallback: a user path with no identity
+-- observation is its own identity, so a
 -- system path the record maps to that spelling is vetoed. The control,
 -- without the user hit, is system.
 theorem missing_identity_veto :
@@ -110,7 +115,54 @@ example :
 -- `dirOf`, by the kernel (FrozenTests compares it with the frontend's).
 theorem dirOf_cases :
     SystemFiles.dirOf "sys/sub/a.h" = "sys/sub/" ∧ SystemFiles.dirOf "a.h" = "" ∧
-      SystemFiles.dirOf "/" = "/" := by decide +kernel
+      SystemFiles.dirOf "/" = "/" ∧ SystemFiles.dirOf "é/ü/ß.h" = "é/ü/" := by decide +kernel
+
+-- A second veto pass (FrozenTests' case): `<./sub/b.h>`, then `<a.h>`,
+-- which quotes `"sub/b.h"`, and `a.h` also reached through a user path.
+-- The first veto makes `a.h` user, the recomputation its child
+-- `sys/sub/b.h`, and a second veto the other spelling `sys/./sub/b.h` of
+-- that child's identity. A single veto pass would keep that spelling.
+theorem second_veto_pass :
+    SystemFiles.systemFiles manifest
+      (record #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+                find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+                find "sub/b.h" true (some "sys/") "sys/sub/b.h", .identity "sys/sub/b.h" "sys/sub/b.h",
+                find "../sys/a.h" true (some "src/") "src/../sys/a.h",
+                .identity "src/../sys/a.h" "sys/a.h"]) = [] := by decide +kernel
+example :
+    SystemFiles.systemFiles manifest
+      (record #[find "./sub/b.h" false none "sys/./sub/b.h", .identity "sys/./sub/b.h" "sys/sub/b.h",
+                find "a.h" false none "sys/a.h", .identity "sys/a.h" "sys/a.h",
+                find "sub/b.h" true (some "sys/") "sys/sub/b.h",
+                .identity "sys/sub/b.h" "sys/sub/b.h"]) =
+      ["sys/./sub/b.h", "sys/a.h", "sys/sub/b.h"] := by decide +kernel
+
+/-- The source root itself a system search root (FrozenTests'
+`manifestSrcSys`). -/
+def manifestSrcSys : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "src", system := true, kind := .package "src" }], source := "src" }
+
+/-- A record of `src/m.c` under `manifestSrcSys`. -/
+def recordSrcSys (evs : Array Pinned.Event) : Pinned.Record :=
+  { manifest := manifestSrcSys.digest, main := "src/m.c",
+    events := #[.read "src/m.c" (some "aa"), .identity "src/m.c" "src/m.c"] ++ evs }
+
+-- User propagation beyond the seed (FrozenTests' case): the primary file
+-- quotes `"sub/a.h"`, which quotes `"b.h"`, which the primary file also
+-- includes as `<sub/b.h>` through the system entry `src`. `b.h` may have
+-- `a.h`, a user file, as its includer, so it is user. A user closure that
+-- stopped at its seed would make it system.
+theorem user_propagation :
+    SystemFiles.systemFiles manifestSrcSys
+      (recordSrcSys #[find "sub/a.h" true (some "src/") "src/sub/a.h",
+                      find "b.h" true (some "src/sub/") "src/sub/b.h",
+                      find "sub/b.h" false none "src/sub/b.h"]) = [] := by decide +kernel
+example :
+    SystemFiles.systemFiles manifestSrcSys
+      (recordSrcSys #[find "sub/a.h" true (some "src/") "src/sub/a.h",
+                      find "sub/b.h" false none "src/sub/b.h"]) = ["src/sub/b.h"] := by
+  decide +kernel
 
 -- The inclusions of tests/lean/frozen-kernel/src/k.c (its record's
 -- searches): `<sh.h>`, which includes `"inner.h"` beside itself (system

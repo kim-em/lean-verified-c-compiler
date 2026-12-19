@@ -53,7 +53,9 @@ of the manifest and the record alone, so it replays exactly
   found beside one; of the rest, the system files are those a chain of
   beside hits reaches from a file found through a system entry. So
   quoted siblings of a system header that include one another, and a
-  header that includes itself inside its include guard, are system; a
+  system header (found through a system entry) that includes itself
+  inside its include guard, are system, subject to the user-role and
+  identity rules (a user header that does so stays user); a
   beside hit no system entry leads to is not;
 * the primary file (`Record.main`) is user;
 * the roles are the lookup roles: a user-root header that

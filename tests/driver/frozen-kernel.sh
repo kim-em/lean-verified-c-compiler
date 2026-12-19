@@ -73,7 +73,7 @@ inventory() {
     if [ -L "$d/$f" ]; then echo "inventory: $f is a symbolic link" >&2; return 1
     elif [ -d "$d/$f" ]; then continue
     elif [ -f "$d/$f" ]; then
-      h=$(sha256sum -- "$d/$f") || { echo "inventory: cannot hash $f" >&2; return 1; }
+      h=$(sha256sum < "$d/$f") || { echo "inventory: cannot hash $f" >&2; return 1; }
       printf '%s %s\n' "$f" "${h%% *}" >> "$o.unsorted" || return 1
     else echo "inventory: $f is neither a directory nor a regular file" >&2; return 1
     fi
@@ -81,7 +81,9 @@ inventory() {
   LC_ALL=C sort "$o.unsorted" > "$o"
 }
 
+inventoried=no
 if inventory "$dir" "$out/actual.txt" 2> "$out/inventory.err"; then
+  inventoried=yes
   if [ "$listed_ok" = yes ] && cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/actual.txt"; then
     pass "frozen-kernel: the fixture's files are exactly those FrozenKernelTests.lean lists, with its digests"
   else
@@ -98,22 +100,32 @@ else
   fail "frozen-kernel: the expected record is not a new elaboration's ($(tail -2 "$out/fixture.log" | tr '\n' ' '))"
 fi
 
-# The controls: on a copy of the fixture, a header changed by a byte no
-# longer matches the list (cmp's status 1, a difference, not 2, a failed
-# comparison), and an extra symbolic link is refused.
+# The controls, on copies of the fixture, run only once the fixture is
+# inventoried: its tree then holds directories and regular files only, so
+# a copy shares nothing with it. Each copy is inventoried before it is
+# changed. A header changed by a byte no longer matches the list (cmp's
+# status 1, a difference, not 2, a failed comparison), and an added
+# symbolic link is refused by name.
+if [ "$inventoried" != yes ]; then
+  fail "frozen-kernel: controls not run: the fixture is not inventoried"
+  echo "frozen-kernel: $passes passed, $fails failed"; exit 1
+fi
 control=no
-if cp -R "$dir" "$out/changed" && printf ' ' >> "$out/changed/sys/inner.h" \
+if cp -R "$dir" "$out/changed" && inventory "$out/changed" "$out/changed0.txt" 2>> "$out/inventory.err" \
+   && cmp -s "$out/changed0.txt" "$out/actual.txt" && printf ' ' >> "$out/changed/sys/inner.h" \
    && inventory "$out/changed" "$out/changed.txt" 2>> "$out/inventory.err"; then
   cmp -s <(LC_ALL=C sort "$out/listed.txt") "$out/changed.txt"; [ $? -eq 1 ] && control=yes
 fi
 [ "$control" = yes ] && [ "$listed_ok" = yes ] \
   && pass "frozen-kernel: control: a fixture header changed by a byte no longer matches the list" \
   || fail "frozen-kernel: control: a changed fixture header still matches the list, or the copy failed"
-if cp -R "$dir" "$out/linked" && ln -s local.h "$out/linked/src/extra.h" \
-   && ! inventory "$out/linked" "$out/linked.txt" 2> "$out/linked.err" && grep -q 'symbolic link' "$out/linked.err"; then
-  pass "frozen-kernel: control: an extra symbolic link in the fixture is refused"
+if cp -R "$dir" "$out/linked" && inventory "$out/linked" "$out/linked0.txt" 2>> "$out/inventory.err" \
+   && ln -s local.h "$out/linked/src/extra.h" \
+   && ! inventory "$out/linked" "$out/linked.txt" 2> "$out/linked.err" \
+   && grep -qxF 'inventory: src/extra.h is a symbolic link' "$out/linked.err"; then
+  pass "frozen-kernel: control: an added symbolic link in the fixture is refused"
 else
-  fail "frozen-kernel: control: an extra symbolic link in the fixture is not refused"
+  fail "frozen-kernel: control: an added symbolic link in the fixture is not refused by name"
 fi
 
 echo "frozen-kernel: $passes passed, $fails failed"

@@ -137,7 +137,8 @@ open Lean in
   unless wf.isEmpty do throwError "SystemFiles: defined by well-founded recursion: {wf}"
   -- `Role.ctorIdx` is Lean's generated constructor index, whose
   -- implementation Lean supplies with its kernel body: not the module's own.
-  let ov := ds.filter fun d => overridden env d && d.getString! != "ctorIdx"
+  let ov := ds.filter fun d =>
+    overridden env d && d != ``VerifiedCC.Frontend.SystemFiles.Role.ctorIdx
   unless ov.isEmpty do throwError "SystemFiles: another implementation or no kernel body: {ov}"
   unless usesWF env ``VerifiedCC.Frontend.Slice.reachable do
     throwError "the control failed: Slice.reachable is not seen as well-founded"
