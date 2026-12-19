@@ -1430,9 +1430,11 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     unused or uncalled seven-parameter prototype does not falsify
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
-    (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    function and declaration to 22 parameters (six until stack
-    parameters, #755); both are premises of `Emit.total'`,
+    (at most six arguments per call then; since stack arguments and
+    S2b2b of #692, 22 INTEGER ones and eight SSE ones, counted apart,
+    each SSE one 32 or 64 bits), and `unitChecks` also bounds every
+    function and declaration to 22 INTEGER and eight SSE parameters
+    (`regsFit`; six INTEGER ones until stack parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).

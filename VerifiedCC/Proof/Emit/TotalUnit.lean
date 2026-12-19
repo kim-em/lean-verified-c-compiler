@@ -1017,8 +1017,10 @@ theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
       rw [mfunc_named hu hd hb, Bool.or_true]
   | _ => rfl
 
-/-- **`unitChecks`: a selected call passes at most `maxArgs` arguments** (six
-for a call of a non-variadic function, `Bounds`). -/
+/-- **`unitChecks`: a selected call passes at most `maxArgs` arguments**:
+six INTEGER ones in registers, the rest on the stack up to the bound
+(`Bounds`, for a call of a non-variadic function; a variadic one's
+typing facts), and, at the flag off, none of class SSE. -/
 theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
     callArgsOk i = true := by
   obtain ⟨-, hb, -, -, -⟩ := src_of_lower hq
