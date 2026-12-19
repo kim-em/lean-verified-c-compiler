@@ -3,48 +3,58 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.PlacementAttr
+import Driver.NoreturnBuiltins
 
 /-!
 # `noreturn` promises GCC ignores
 
 The pinned lean-c-frontend sets `FunctionDecl.noreturn` from every
 `_Noreturn`, `[[noreturn]]` and GNU `noreturn` attribute it sees on a
-function's declarations. GCC 11.5 ignores a GNU `noreturn` in two cases
-and compiles the function's return:
+function's declarations. GCC (11.5, 14) can ignore such a promise and
+compile the function's return:
 
-* with one of the attributes that conflict with it on the function,
-  on the same declaration or another, written first (`pure`, `const`,
-  `returns_twice`, `malloc`, `warn_unused_result`, `alloc_size`,
-  `alloc_align`: "ignoring attribute 'noreturn' because it conflicts
-  with attribute 'pure'"; written after `noreturn`, GCC ignores the
-  other attribute instead);
+* with one of the attributes that conflict with it on the function
+  (`pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
+  `alloc_size`, `alloc_align`: "ignoring attribute 'noreturn' because it
+  conflicts with attribute 'pure'"), on the same declaration or another;
+  which of the two GCC ignores depends on their order and positions;
 * in a type position, where it "does not apply to types"
-  (`int (__attribute__((noreturn)) *f(void));`).
+  (`int (__attribute__((noreturn)) *f(void));`);
+* on a name GCC declares as a built-in with such an attribute, with
+  nothing in the source to say so (`__attribute__((noreturn)) int
+  abs(int);`, `abs` being `const`; `NoreturnBuiltins.names`, probed by
+  `scripts/probe-noreturn-builtins.sh`).
 
 The C semantics makes a return from a function with the flag undefined
-(`Step.retNoreturnUB`, `Step.extRetNoreturnUB`), so in both cases the
-model would be less defined than GCC. The driver refuses them,
-conservatively, in the preprocessed unit, until the frontend records only
-the effective promise (lean-c-frontend #379; then this module is
-deleted). `[slice.noreturn-attribute]`.
+(`Step.retNoreturnUB`, `Step.extRetNoreturnUB`), so in these cases the
+model could be less defined than GCC. The driver refuses them,
+conservatively, when it reads C source (the preprocessed unit; a frozen
+unit's AST, `Driver.FrozenIntake`, is taken as given), until the
+frontend records only the effective promise (lean-c-frontend #379; then
+this module and `NoreturnBuiltins` are deleted).
+`[slice.noreturn-attribute]`.
 
 The scan reads the tokens as `Driver.PlacementAttr` does (after
 `Syntax.liftPragmas`), and cuts them into pieces at every `;`, `{` and
-`}`: a declaration, or the part of a definition before its body, is in
-one piece. A conflicting attribute (any spelling, `pure` or `__pure__`,
-in a GNU group or under `gnu::`; `copy` too, which can copy one) is
-refused in a piece that also has a `noreturn` attribute, a `_Noreturn`,
-or an identifier that names a function of the unit with the flag (its
-declarations with the conflicting attribute, wherever the promise came
-from; a parameter or argument of that name counts too, conservatively).
-A GNU `noreturn` is refused in a piece that has `typedef`, or a `(`
-followed by a `*` (attribute groups and qualifiers between them looked
-through): a parenthesised pointer declarator, where the attribute can be
-in a type position, or a parameter of pointer-to-function type. A GNU
-`noreturn` in the declaration specifiers or after a function's
-declarator, with no such `(` `*`, is not refused. One after a `*`
-(`int *__attribute__((noreturn)) f(void);`) is dropped by the frontend,
-which leaves the function only more defined than GCC's. -/
+`}` outside the braces of a structure, union or enumeration body or an
+initialiser (`innerOpens`): a declaration, or the part of a definition
+before its body, is in one piece. A conflicting attribute (any
+spelling, `pure` or `__pure__`, in a GNU group or under `gnu::`; `copy`
+too, which can copy one) is refused in a piece that also has a
+`noreturn` attribute, a `_Noreturn`, or an identifier that names a
+function of the unit with the flag (its declarations with the
+conflicting attribute, wherever the promise came from; a parameter,
+member or argument of that name counts too, conservatively). A GNU
+`noreturn` is refused in a piece that has `typedef`, or a `(` followed
+by a `*` (attribute groups and qualifiers between them looked through):
+a parenthesised pointer declarator, where the attribute can be in a type
+position, or a parameter of pointer-to-function type. A GNU `noreturn`
+in the declaration specifiers or after a function's declarator, with no
+such `(` `*`, is not refused. One after a `*` (`int
+*__attribute__((noreturn)) f(void);`) is dropped by the frontend, which
+leaves the function only more defined than GCC's. A function with the
+flag whose name is in `NoreturnBuiltins.names` is refused whatever the
+promise's spelling (`builtinRefusals`). -/
 
 namespace Driver.NoreturnAttr
 
@@ -55,16 +65,6 @@ same function (each warns "ignoring attribute 'noreturn' because it
 conflicts with attribute ..."), and `copy`, which can copy one of them. -/
 def conflicting : List String :=
   ["pure", "const", "returns_twice", "malloc", "warn_unused_result", "alloc_size", "alloc_align", "copy"]
-
-/-- The pieces of `toks`, as half-open index ranges, cut at every `;`,
-`{` and `}`. -/
-def pieces (toks : Array Token) : List (Nat × Nat) :=
-  let cuts := (List.range toks.size).filter fun i =>
-    match toks[i]!.kind with
-    | .punct .semi | .punct .lbrace | .punct .rbrace => true
-    | _ => false
-  let starts := 0 :: cuts.map (· + 1)
-  (starts.zip (cuts ++ [toks.size])).filter fun (a, b) => a < b
 
 /-- The name of a GNU entry (in a GNU group, or under `gnu::`), without
 the `__…__` decoration. -/
@@ -101,6 +101,39 @@ decreasing_by
     | (have := adv_gt j (groupEnd toks (j + 1) 0); omega)
     | (have := adv_gt j (groupEnd toks j 0); omega)
 
+/-- The `{` of `toks` that open a structure, union or enumeration body
+(after `struct`, `union` or `enum`, an optional tag, and attribute groups
+and qualifiers looked through) or an initialiser (after `=`): braces
+inside a declaration, which do not end it. -/
+def innerOpens (toks : Array Token) : List Nat :=
+  (List.range toks.size).filterMap fun j =>
+    match toks[j]!.kind with
+    | .kw .struct | .kw .union | .kw .enum =>
+      let k := skipQuals toks (j + 1)
+      let k := match kindAt toks k with
+        | .ident _ => skipQuals toks (k + 1)
+        | _ => k
+      if kindAt toks k == .punct .lbrace then some k else none
+    | .punct .assign => if kindAt toks (j + 1) == .punct .lbrace then some (j + 1) else none
+    | _ => none
+
+/-- The pieces of `toks`, as half-open index ranges, cut at every `;`,
+`{` and `}` outside the braces of a structure, union or enumeration body
+or an initialiser (`innerOpens`), which a declaration can hold
+(`__attribute__((pure)) struct S { int x; } *f(void);` is one piece). -/
+def pieces (toks : Array Token) : List (Nat × Nat) :=
+  let opens := innerOpens toks
+  let (_, cuts) := (List.range toks.size).foldl (fun (st : Nat × List Nat) i =>
+    let (d, cs) := st
+    match toks[i]!.kind with
+    | .punct .lbrace => if d > 0 then (d + 1, cs) else if opens.contains i then (1, cs) else (0, i :: cs)
+    | .punct .rbrace => if d > 0 then (d - 1, cs) else (0, i :: cs)
+    | .punct .semi => if d > 0 then (d, cs) else (0, i :: cs)
+    | _ => (d, cs)) (0, [])
+  let cuts := cuts.reverse
+  let starts := 0 :: cuts.map (· + 1)
+  (starts.zip (cuts ++ [toks.size])).filter fun (a, b) => a < b
+
 /-- The piece `[a, b)` has a `(` followed by a `*` (attribute groups and
 qualifiers between them looked through), or `typedef`. -/
 def typePosition (toks : Array Token) (a b : Nat) : Bool :=
@@ -127,16 +160,30 @@ def scan (toks : Array Token) (nr : List String) : List (SrcPos × String) :=
       match gnuName? toks e with
       | some n =>
         if conflicting.contains n then
-          some (e.name, s!"the attribute '{n}' on a function declared noreturn (or this declaration names one): GCC ignores 'noreturn' after a conflicting attribute and compiles the function's return, which lean-c-frontend keeps as a promise, so lean-cc's semantics would make that return undefined")
+          some (e.name, s!"the attribute '{n}' in a declaration with a noreturn promise or naming a function with one: a possible conflict (GCC ignores 'noreturn' after a conflicting attribute, or the other attribute after 'noreturn', depending on the order and the declarations, and may compile the function's return), refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
         else none
       | none => none
     let ty := if !typePosition toks a b then [] else pes.filterMap fun e =>
       if isNoreturnEntry toks e && (gnuName? toks e).isSome then
-        some (e.name, "a GNU 'noreturn' in a declaration with a typedef or a parenthesised pointer declarator, where it can be in a type position: GCC ignores it there (it does not apply to types) and compiles the function's return, which lean-c-frontend keeps as a promise, so lean-cc's semantics would make that return undefined")
+        some (e.name, "a GNU 'noreturn' in a declaration with a typedef or a parenthesised pointer declarator, where it can be in a type position: a possible type placement (GCC ignores it there, since it does not apply to types, and may compile the function's return), refused conservatively, since lean-c-frontend keeps the promise and lean-cc's semantics would make that return undefined")
       else none
     conf ++ ty
   let hits := hits.filterMap fun (i, why) => toks[i]?.map fun t => (i, t.pos, why)
   (hits.mergeSort fun x y => x.1 ≤ y.1).map fun (_, p, w) => (p, w)
+
+/-- The refusals of the unit's functions with the noreturn flag `fs`
+(their C names and positions) whose name GCC declares as a built-in with
+an attribute that conflicts with `noreturn` (`NoreturnBuiltins.names`,
+probed from GCC 11.5 and 14): GCC ignores the promise there with nothing
+in the source to say so (`__attribute__((noreturn)) int abs(int);` is
+`const`), and may compile the function's return. Refused whatever the
+spelling of the promise (for `_Noreturn` C17 6.7.4p8 makes such a return
+undefined anyway, so refusing it is only conservative). -/
+def builtinRefusals (fs : List (String × SrcPos)) : List (SrcPos × String) :=
+  fs.filterMap fun (n, p) =>
+    if NoreturnBuiltins.names.contains n then
+      some (p, s!"the function '{n}' has a noreturn promise, and GCC's built-in declaration of '{n}' carries an attribute that conflicts with it (scripts/noreturn-builtins.txt, probed from GCC 11.5 and 14): GCC may ignore the promise and compile the function's return, which lean-c-frontend keeps as a promise, so lean-cc's semantics would make that return undefined")
+    else none
 
 /-- `scan` of the preprocessed `text` of `file`, as
 `PlacementAttr.placementAttrsIn` lexes it. -/

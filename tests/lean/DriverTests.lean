@@ -1291,6 +1291,28 @@ typedef void __attribute__((noreturn)) t(void);" []) [1, 2]
 void g(void) __attribute__((noreturn, cold));
 _Noreturn void h(void);
 int k(void) __attribute__((pure));" ["f", "g", "h"]) []
+  -- Each detection of the promise alone, without the flag's names: a GNU
+  -- `noreturn` entry, and `_Noreturn`.
+  run_tac expectEq (noreturnLines "int g(void) __attribute__((pure, noreturn));
+_Noreturn int h(void) __attribute__((const));" []) [1, 2]
+  -- A structure body, an initialiser's braces, or a typedef's structure
+  -- body does not end the declaration.
+  run_tac expectEq (noreturnLines "__attribute__((pure)) struct S { int x; } *f(void);
+struct S *f(void) __attribute__((noreturn));
+__attribute__((const)) __typeof__(struct T { int y; } *) g(void);
+typedef struct U { int z; } T2 __attribute__((noreturn));" ["f", "g"]) [1, 3, 4]
+  -- A function body still ends its declaration.
+  run_tac expectEq (noreturnLines "_Noreturn void f(void) { for (;;) {} }
+int k(void) __attribute__((pure));" ["f"]) []
+  trivial
+
+/-- A function with the flag whose name GCC declares as a built-in with a
+conflicting attribute (`abs` is `const`, `strlen` `pure`, `malloc`
+`malloc`) is refused, wherever its promise came from; `exit` and a
+function of the unit's own name are not. -/
+theorem noreturn_builtins : True := by
+  run_tac expectEq ((NoreturnAttr.builtinRefusals [("abs", default), ("strlen", default), ("malloc", default),
+    ("exit", default), ("fail", default)]).length) 3
   trivial
 
 /-- A pragma that the parser lifts out of the token stream (one GCC

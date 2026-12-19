@@ -1054,10 +1054,22 @@ def tlsInitProblem (L : Linked) : Option String :=
   | none, some (g, t) => some s!"the initialiser of '{g}' takes the address of the thread-local object '{t}', which is no address constant (C11 6.6p9: C.Linked.WF.tlsNoAddr)"
   | none, none => none
 
+/-- The first external function entry of `L` declared `_Noreturn` whose
+symbol another entry has under another C name: the symbol and the two
+names (`Linked.noreturnNamesOK` fails exactly when there is one). -/
+def noreturnNamePair (L : Linked) : Option (String × String × String) :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.findSome? fun f =>
+    if f.noreturn then (ext.find? fun g => g.symbol == f.symbol && g.name != f.name).map
+      fun g => (f.symbol, f.name, g.name) else none
+
 /-- Why units fail `wfCore`: a target, the first symbol whose
 declarations do not agree (`symOK`), the first symbol declared hidden,
 by a declaration whose own unit refers to it, that no unit defines
-(`visDefB`), or the first static initialiser
+(`visDefB`), a symbol declared `_Noreturn` with two C names
+(`Linked.noreturnNamesOK`, naming the symbol and both names when
+`noreturnNamePair` finds them), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
@@ -1084,7 +1096,9 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       | some s => some s!"'{s.name}' is declared with hidden visibility and referred to, but no C unit compiled here defines it: a hidden reference binds only to a definition in the static link, and a checked C unit must supply it, as the C semantics does not distinguish which object or library an external definition from the environment comes from (C.Linked.WF.visDef)"
       | none =>
         if !L.noreturnNamesOK then
-          some "a function declared _Noreturn (or noreturn) has another C name for its symbol in another unit (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+          some <| match noreturnNamePair L with
+          | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+          | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
         else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- `coreProblemWith` with fresh reference sets. -/
@@ -1094,7 +1108,8 @@ def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
-first symbol at fault. It is `none`
+first symbol at fault where its check has one (a target mismatch, a
+thread-local initialiser and the generic fallback name none). It is `none`
 exactly when `wfCheck` holds (`problem_eq_none`). -/
 def problem (progs : List Program) : Option String :=
   let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }

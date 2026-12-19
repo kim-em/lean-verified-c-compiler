@@ -1696,22 +1696,33 @@ else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: 
 printf '__attribute__((noreturn)) int f(void);\nvoid use_f(int b) { if (b) f(); }\n' > "$out/stage/nra.c"
 printf 'int r(void) __asm__("f");\nint r(void) { return 4; }\nint main(void) { return r() != 4; }\n' > "$out/stage/nrb.c"
 sed 's/__attribute__((noreturn)) //' "$out/stage/nra.c" > "$out/stage/nrc.c"
-nr_msg="has another C name for its symbol in another unit"
+nr_msg="the symbol 'f' has two C names in the linked units, 'f', declared _Noreturn"
 if "$cc" -fvcc-require-image-check "$out/stage/nra.c" "$out/stage/nrb.c" -o "$out/stage/nrab" 2>"$out/stage.err"; then
   fail "delivery: a noreturn symbol with two C names across units must not pass the check"
 elif grep -q "$nr_msg" "$out/stage.err" && [ ! -e "$out/stage/nrab" ]; then
   pass "delivery: a noreturn symbol with two C names across units is refused (C.Linked.WF.noreturnNames)"
 else fail "delivery: noreturn two names: $(head -3 "$out/stage.err")"; fi
-"$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage/nrb.c" -o "$out/stage/nrb.o" \
-  && ld -static --emit-relocs "$out/start.o" "$out/stage/nra.o" "$out/stage/nrb.o" -o "$out/stage/nrab-ld" 2>/dev/null
-if "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
+rm -f "$out/stage/nrab-ld"
+if ! { "$cc" -c "$out/stage/nra.c" -o "$out/stage/nra.o" && "$cc" -c "$out/stage/nrb.c" -o "$out/stage/nrb.o" \
+  && ld -static --emit-relocs "$out/start.o" "$out/stage/nra.o" "$out/stage/nrb.o" -o "$out/stage/nrab-ld"; } 2>"$out/stage.err"; then
+  fail "--check-image noreturn two names: the image's setup failed: $(head -3 "$out/stage.err")"
+elif "$cc" --check-image="$out/stage/nrab-ld" --c-unit="$out/stage/nra.c" --c-unit="$out/stage/nrb.c" 2>"$out/stage.err"; then
   fail "--check-image: a noreturn symbol with two C names across units must be refused"
-else grep -q "$nr_msg" "$out/stage.err" && pass "--check-image: a noreturn symbol with two C names across units is refused" \
+else head -1 "$out/stage.err" | grep -qF -- "$nr_msg" && pass "--check-image: a noreturn symbol with two C names across units is refused, for that reason first" \
   || fail "--check-image noreturn two names: $(head -3 "$out/stage.err")"; fi
 "$cc" -fvcc-require-image-check "$out/stage/nrc.c" "$out/stage/nrb.c" -o "$out/stage/nrcb" 2>"$out/stage.err" \
   && [ ! -s "$out/stage.err" ] && "$out/stage/nrcb" \
   && pass "delivery: the same two-name pair without noreturn links, checked, and runs" \
   || fail "delivery: two names without noreturn: $(head -3 "$out/stage.err")"
+#     One C name across units (6.2.2p2, 6.7.4p8): a noreturn prototype of
+#     stop in one unit, an unmarked definition of stop that does not
+#     return in the other, links, checked, and runs.
+printf '__attribute__((noreturn)) void stop(int);\nint main(void) { stop(3); }\n' > "$out/stage/nrd.c"
+printf '#include <stdlib.h>\nvoid stop(int c) { exit(c - 3); }\n' > "$out/stage/nre.c"
+"$cc" -fvcc-require-image-check "$out/stage/nrd.c" "$out/stage/nre.c" -o "$out/stage/nrde" 2>"$out/stage.err" \
+  && [ ! -s "$out/stage.err" ] && "$out/stage/nrde" \
+  && pass "delivery: a noreturn prototype and another unit's unmarked definition of the same name link, checked, and run" \
+  || fail "delivery: noreturn same name across units: $(head -3 "$out/stage.err")"
 #     Opposing link flags: the last wins, so these links are checked.
 #     The ELF type is the last code-model flag's.
 for flags in "-pie -no-pie:EXEC" "-no-pie -pie:DYN" "-Wl,-z,lazy,-z,now:$host_kind"; do
@@ -4131,10 +4142,13 @@ if "$cc" -fsyntax-only "$out/noreturn-main-gnu.c" 2>"$out/s1.err"; then
 elif has -F -- "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function specifier on main [slice.function]" < "$out/s1.err"; then
   pass "intake: main with GNU's noreturn attribute is refused by the _Noreturn main check"
 else fail "intake: noreturn-main-gnu.c: $(head -3 "$out/s1.err")"; fi
-# A noreturn that GCC ignores (Driver.NoreturnAttr, slice.noreturn-attribute):
-# after each conflicting attribute, in either order and on another
-# declaration, and in a type position; GCC compiles the return there.
-# Controls: plain GNU noreturn, _Noreturn, and noreturn with cold.
+# A noreturn that GCC can ignore (Driver.NoreturnAttr,
+# slice.noreturn-attribute), refused conservatively: a possibly
+# conflicting attribute, in either order and on another declaration
+# (which of the two GCC ignores depends on the order), a possible type
+# position, a structure body inside the declaration, and a name GCC's
+# built-in declaration makes const. Controls: plain GNU noreturn,
+# _Noreturn, noreturn with cold, and exit (a built-in that is noreturn).
 nr_refused() {  # NAME SOURCE
   printf "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then
@@ -4154,6 +4168,23 @@ done
 nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
 nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
 nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
+nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
+nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
+nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
+nr_admitted "noreturn on exit" "__attribute__((noreturn)) void exit(int);\nint main(void) { exit(0); }\n"
+# GCC's side of the two cases without a written conflict next to the
+# promise: GCC ignores the promise and the program returns 0.
+if command -v gcc >/dev/null 2>&1; then
+  for t in struct builtin; do
+    case $t in
+      struct) printf '__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\nstruct S *f(void) { return 0; }\nint main(void) { return f() != 0; }\n' > "$out/nr-gcc.c" ;;
+      builtin) printf '__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n' > "$out/nr-gcc.c" ;;
+    esac
+    if gcc -w -O2 -o "$out/nr-gcc" "$out/nr-gcc.c" 2>"$out/s1.err" && "$out/nr-gcc"; then
+      pass "intake: GCC ignores the $t case's noreturn and returns (the refusal's reason)"
+    else fail "intake: GCC on the $t case: expected a returning program; $(head -3 "$out/s1.err")"; fi
+  done
+fi
 nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoid g(int b) { if (b) f(); }\n"
 nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
 nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
@@ -5796,6 +5827,12 @@ else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 fi # scripts
 
 if area scripts; then
+# --- The table of built-in names on which GCC ignores noreturn
+#     (Driver/NoreturnBuiltins.lean) is the rendering of the probe's last
+#     committed output (scripts/noreturn-builtins.txt), not edited by hand.
+if "$root/scripts/probe-noreturn-builtins.sh" --check 2>"$out/nrb.err"; then
+  pass "noreturn-builtins: Driver/NoreturnBuiltins.lean is the rendering of scripts/noreturn-builtins.txt"
+else fail "noreturn-builtins: $(head -3 "$out/nrb.err")"; fi
 # --- The theorem-list parser (scripts/main-theorems.sh) reads a last line
 #     without a newline (PR 10's first review).
 mkdir -p "$out/mt/scripts"

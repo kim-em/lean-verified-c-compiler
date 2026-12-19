@@ -10071,9 +10071,13 @@ the trace exactly for the functions that become defined
 definitions refer to (`usedSyms`: in function bodies and in the address
 items of static initialisers), are symbols of the linked program
 (`unitSyms`). This is the intake's policy (`VerifiedCCSpec/Frontend/Slice.lean`:
-a declaration is checked only when used), so `extern double unused;`
-from a header neither needs a type of the slice nor a startup block
-(`unused_decl_ignored`). Every declaration of a symbol that is in the
+its slice type checks apply to a declaration only when it is used), so
+`extern double unused;` from a header neither needs a type of the slice
+nor a startup block (`unused_decl_ignored`). Two checks read unused
+declarations too: the intake's `_Noreturn` checks on `main` and on
+assembler names (`Slice.checkNoreturn`), and the link's
+`Linked.WF.noreturnNames`, which reads every external declaration of
+the units, of a symbol in the program or not. Every declaration of a symbol that is in the
 program, used or not, takes part in the compatibility check below.
 
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
@@ -12217,14 +12221,22 @@ marked *(choice)*.
   same pair without the attribute is admitted, and so is a `_Noreturn`
   declaration of `f` with a definition of `f` in another unit
   (`noreturn_names_admitted`). A foreign definition of the symbol has no
-  C name, and is not checked. A GNU `noreturn` that GCC ignores (after
-  a conflicting attribute, `pure`, `const`, `returns_twice`, `malloc`,
-  `warn_unused_result`, `alloc_size` or `alloc_align`, on any
-  declaration of the function, or in a type position) is still a promise
-  in the pinned frontend's AST, so the driver refuses those
-  conservatively (`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`)
-  until the frontend records only the effective promise
-  (lean-c-frontend #379, which deletes this refusal when pinned). The intake admits the rest, except on `main`
+  C name, and is not checked. An alias is not a second C name:
+  resolution gives a redirected alias's declarations the target's symbol
+  as their C name (`Linked.resolveFun`, `noreturn_alias_resolved`). A
+  `noreturn` that GCC can ignore (with a possibly conflicting attribute,
+  `pure`, `const`, `returns_twice`, `malloc`, `warn_unused_result`,
+  `alloc_size` or `alloc_align`, in the same declaration or one naming
+  the function, structure bodies and initialisers inside it included; in
+  a possible type position; or on a name whose GCC built-in declaration
+  carries such an attribute, `abs` or `strlen`, with nothing in the
+  source to say so, a table probed from GCC 11.5 and 14) is still a
+  promise in the pinned frontend's AST, so the driver refuses those
+  conservatively when it reads C source (`Driver.NoreturnAttr`,
+  `[slice.noreturn-attribute]`; a frozen unit's AST is taken as given,
+  `Driver.FrozenIntake`) until the frontend records only the effective
+  promise (lean-c-frontend #379, which deletes this refusal when pinned).
+  The intake admits the rest, except on `main`
   (6.7.4p4; docs/design/SLICES.md, *`_Noreturn` functions*). The driver
   does not accept `[[noreturn]]` (it refuses `-std=c23` and the attribute
   syntax in GNU17); the AST's flag covers it for other inputs. The

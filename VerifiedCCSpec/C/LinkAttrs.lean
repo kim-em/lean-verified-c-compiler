@@ -531,11 +531,15 @@ def Linked.resolveGlobal (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (g :
 
 /-- A function of unit `u`, resolved: without attributes; a declaration
 if it is a dropped weak definition, an alias, or an inline-only
-definition; its symbol and body rewritten. -/
+definition; its symbol and body rewritten. An alias denotes its target,
+so its declaration, redirected, takes the target's symbol as its C name too (the
+name `Linked.noreturnNamesOK` compares: an alias is not a second C name
+of its target's symbol, `ResolveOK.aliasNoreturn` checks its promise). -/
 def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
   let drop := (f.definition == .external &&
     (L.dropped LE u f.symbol f.linkage f.attrs || f.attrs.aliasOf.isSome)) || f.definition == .inlineOnly
   { f with symbol := r.ren f.symbol, attrs := {}, definition := if drop then .none else f.definition,
+           name := if f.attrs.aliasOf.isSome && r.ren f.symbol != f.symbol then r.ren f.symbol else f.name,
            body := if drop then none else f.body.map fun b => { b with body := mapStmt r b.body } }
 
 /-- The reference map that marks every direct call of `f` as one of

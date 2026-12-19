@@ -7,8 +7,9 @@
    the declarations' noreturn), ending the program by exit (status 0,
    which flushes stdout, 7.22.4.4p4); and a static helper with GNU's
    noreturn attribute, which calls abort on a path not taken. The calls
-   line names the calls the program makes (the harness also counts them
-   in its run, and wraps neither exit nor abort); a run that went past
+   line names the wrapped puts call sites the harness checks (it counts
+   them in its run; the run also calls exit, which, like abort, the
+   harness does not wrap); a run that went past
    finish would exit with status 1, not 0.
    calls (one name per call site): puts puts */
 #include <stdio.h>

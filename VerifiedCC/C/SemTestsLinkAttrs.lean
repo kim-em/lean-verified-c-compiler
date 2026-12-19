@@ -2361,6 +2361,25 @@ theorem noreturn_names_admitted :
     (LOf [unitOf #[] #[nrDeclF], unitOf #[] #[fSame]]).noreturnNamesOK = true := by
   decide
 
+/-- `_Noreturn int stop(void) { ... }`. -/
+def stopDef : FunctionDecl := { gFun with name := "stop", symbol := "stop", noreturn := true }
+
+/-- `int stop_alias(void) __attribute__((alias("stop")));`. -/
+def stopAlias : FunctionDecl :=
+  { hAlias with name := "stop_alias", symbol := "stop_alias", attrs := { aliasOf := some "stop" } }
+
+/-- **An alias of a `_Noreturn` target links** (`Linked.resolveFun`: the
+redirected alias takes the target's symbol as its C name): the resolved
+link, which `openInitA` and `closedInitA` ask to be `WF`, passes
+`noreturnNamesOK`, with the promise on the target alone or on both; the
+assembler-name collision is still refused after resolution. -/
+theorem noreturn_alias_resolved :
+    ((LOf [unitOf #[] #[stopDef, stopAlias]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    ((LOf [unitOf #[] #[stopDef, { stopAlias with noreturn := true }]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
+      = true ∧
+    ((LOf [unitOf #[] #[nrDeclF], unitOf #[] #[rAsmF]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = false := by
+  decide
+
 /-- `int c __attribute__((section("my_sec")));` and an object named
 `__start_my_sec` by an assembler name, `static` or not. -/
 def boundUnit (l : Linkage) : Program :=

@@ -1312,16 +1312,23 @@ allowed, well-shaped return whose result decodes in the memory before
 its operations, and whose operations fail only at placement with no
 successful outcome, is `Step.envPlaceUB` (`EnvRespOK`). A return of the
 wrong shape, or one whose operations read a byte other than memory's
-(neither `EnvOps` nor `EnvBadOps`), has no step.
+before any environment violation (neither `EnvOps` nor `EnvBadOps`;
+`EnvBadOps` takes the first bad operation, so a write to an unshared
+address before such a read makes the return the environment's
+violation), has no step.
 See docs/C-SEMANTICS.md, *Returning from a `_Noreturn` function*. The
 proofs already cover those steps (`Proof/Lower/Progress.lean`, and the
 preservation proofs), and the lowering compiles the calls and returns of
 a `_Noreturn` function as any function's: it does not use the promise.
 
 Refused (`Slice.checkNoreturn`), for every function of the unit given
-to `Slice.check` (the driver checks the unit after pruning unused
-declarations, so an unused one it drops is not seen), its entries and
-the other C names of their symbols (`sharedFunctions`), used or not:
+to `Slice.check` (the driver checks the unit after pruning: it drops an
+unused internal definition of a system header, with the declarations
+merged into its entry and its shared names, `Slice.prune`, so those are
+not seen; a declaration without a body is never pruned, so a standalone
+`_Noreturn int main(void);` is checked even if nothing uses it), its
+entries and the other C names of their symbols (`sharedFunctions`), used
+or not:
 
 * `main` declared `_Noreturn` (or with GNU's attribute), by its C name
   (`slice.function`, "is _Noreturn; C17 6.7.4p4 forbids a function
@@ -1346,19 +1353,42 @@ the other C names of their symbols (`sharedFunctions`), used or not:
   through another name of the symbol would be undefined in the model and
   not in GNU C.
 
-Refused by the driver, before the intake (`Driver.NoreturnAttr`,
-`[slice.noreturn-attribute]`): a GNU `noreturn` that GCC ignores, after a
-conflicting attribute (`pure`, `const`, `returns_twice`, `malloc`,
-`warn_unused_result`, `alloc_size`, `alloc_align`; and `copy`) on any
-declaration of a function with the flag, either order, or in a type
-position (a declaration with `typedef` or a parenthesised pointer
-declarator), conservatively, until the frontend records only the
-effective promise (lean-c-frontend #379; the rule is then deleted). Tests: `tests/run.sh` (each attribute in both
-orders, a redeclaration, a type position, and the controls) and
-`DriverTests.noreturn_attrs`, mutations `nr-attr-conflict`,
-`nr-attr-redecl`, `nr-attr-typepos`.
+Refused by the driver when it reads C source, before the intake
+(`Driver.NoreturnAttr`, `[slice.noreturn-attribute]`; a frozen unit's
+AST, `Driver.FrozenIntake`, is taken as given), conservatively, until
+the frontend records only the effective promise (lean-c-frontend #379;
+the rules are then deleted): a `noreturn` that GCC can ignore, and then
+compile the function's return. Three rules, over the preprocessed
+tokens cut into pieces at `;`, `{` and `}` outside a structure, union
+or enumeration body or an initialiser (one declaration, or a
+definition's part before its body):
 
-Refused at the link, which no unit's intake can see: a symbol that any
+* a possibly conflicting attribute (`pure`, `const`, `returns_twice`,
+  `malloc`, `warn_unused_result`, `alloc_size`, `alloc_align`; and
+  `copy`) in a piece with a `noreturn` attribute, a `_Noreturn` or the
+  name of a function with the flag (which of the two GCC ignores depends
+  on their order and positions; a parameter or member of that name
+  counts too);
+* a GNU `noreturn` in a piece with `typedef` or a parenthesised pointer
+  declarator, where it can be in a type position;
+* a function with the flag whose name GCC declares as a built-in with a
+  conflicting attribute, with nothing in the source to say so
+  (`__attribute__((noreturn)) int abs(int);`, `abs` being `const`), the
+  union of the names probed from GCC 11.5 and 14
+  (`scripts/probe-noreturn-builtins.sh`, which writes
+  `scripts/noreturn-builtins.txt` and the table
+  `Driver/NoreturnBuiltins.lean`; `tests/run.sh` checks the table is the
+  list's rendering), whatever the promise's spelling.
+
+Tests: `tests/run.sh` (each attribute in both orders, a redeclaration, a
+type position, a structure body in the declaration, `abs` and `strlen`,
+GCC's returning compilation of the structure and built-in cases, and the
+controls, `exit` among them) and `DriverTests.noreturn_attrs`,
+`noreturn_builtins`. The driver is untrusted, so these rules have no
+mutations.
+
+Refused at the link, which no unit's intake can see when the marked
+declaration and the other C name are in different units: a symbol that any
 declaration in the units declares `_Noreturn` with more than one C name
 there, over the entries and `sharedFunctions` of every unit
 (`Linked.noreturnNamesOK`, the field `Linked.WF.noreturnNames`: the
@@ -1374,9 +1404,17 @@ order and with the attribute on either name, and with the mark only on a
 `noreturn_two_names_shared_refused`; mutations
 `la-noreturn-names-any`, `la-noreturn-names-shared`). The same pair
 without the attribute, and a `_Noreturn` `f` with another unit's
-definition of `f`, are admitted (`noreturn_names_admitted`). A foreign
+definition of `f`, are admitted (`noreturn_names_admitted`). Two of the refused
+examples (the promise on the assembler-named `r`, and a mark only on a
+`sharedFunctions` entry) are also refused by that unit's intake
+(`checkNoreturn`); they test the link guard on its own. A foreign
 object's definition has no C name and is not checked.
 
+An alias is not a second C name: resolution redirects an alias's
+declarations to its target (`Linked.resolveFun`), giving them the
+target's symbol as their C name too, so `_Noreturn void stop(void)`
+with `void stop_alias(void) __attribute__((alias("stop")));` links
+(`SemTestsLinkAttrs.noreturn_alias_resolved`, mutation `la-alias-name`).
 Unchanged, at the link: a `_Noreturn` alias of a target its own unit does
 not declare `_Noreturn` (`ResolveOK.aliasNoreturn`; the intake refuses
 the alias attribute itself, `tests/intake/reject/noreturn-alias.c`), and

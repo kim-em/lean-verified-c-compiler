@@ -3508,6 +3508,7 @@ not look at other declarations).
 | `la-inline-noreturn-any` | C/LinkAttrs | ResolveOK.inlineNoreturn: another unit may declare the inline-only function _Noreturn | C/SemTestsLinkAttrs `inline_noreturn_other_refused` | not measured |
 | `la-noreturn-names-any` | C/Program | Linked.noreturnNamesOK: a _Noreturn symbol may have two C names in the link | C/SemTestsLinkAttrs `noreturn_two_names_refused` | not measured |
 | `la-noreturn-names-shared` | C/Program | Linked.noreturnNamesOK: the other C names of a symbol (sharedFunctions) are not seen | C/SemTestsLinkAttrs `noreturn_two_names_shared_refused` | not measured |
+| `la-alias-name` | C/LinkAttrs | Linked.resolveFun: a redirected alias keeps its own C name | C/SemTestsLinkAttrs `noreturn_alias_resolved` | not measured |
 | `la-weak-inline` | C/LinkAttrs | ResolveOK.weakInline: an inline definition may be weak | C/SemTestsLinkAttrs `weak_inline_refused` | not measured |
 | `la-bound-ext` | C/LinkAttrs | Linked.boundRef: a static spelled like a section bound is the bound | C/SemTestsLinkAttrs `bound_static_not_ref` | not measured |
 | `la-ro-nested` | C/LinkAttrs | roObj: const only one array level down counts | C/SemTestsLinkAttrs `section_2d_const_refused` | not measured |
@@ -7709,7 +7710,10 @@ Registered, not run (the merge policy runs mutations weekly on the
 hosted runner, never on the merge path). The intake no longer refuses
 `_Noreturn` functions, only `main` declared so (C17 6.7.4p4), one with
 the symbol `main`, and those whose symbol is not their C name or is
-shared with another C name (`Slice.checkNoreturn`).
+shared with another C name (`Slice.checkNoreturn`). The driver's
+refusal of promises GCC ignores (`Driver.NoreturnAttr`) is untrusted
+code, so it has no mutations here: its tests are `DriverTests
+noreturn_attrs` and the `tests/run.sh` intake cases.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -7719,6 +7723,3 @@ shared with another C name (`Slice.checkNoreturn`).
 | `nr-asm-accepted` | Frontend/Slice | checkNoreturn: both assembler-name refusals are disabled (another symbol, or a symbol shared with another name) | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-shared-accepted` | Frontend/Slice | checkNoreturn: another C name of a _Noreturn function's symbol (sharedFunctions) is not seen | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
 | `nr-unused-decls` | Frontend/Slice | checkAt: checkNoreturn sees only the unit's definitions | tests/lean/IntakeTests `noreturn_checked_names` | not measured |
-| `nr-attr-conflict` | Driver/NoreturnAttr | NoreturnAttr.scan: a conflicting attribute with noreturn is not refused | DriverTests `noreturn_attrs` | not measured |
-| `nr-attr-redecl` | Driver/NoreturnAttr | NoreturnAttr.scan: a declaration naming a noreturn function is not seen (the flag's names) | DriverTests `noreturn_attrs` | not measured |
-| `nr-attr-typepos` | Driver/NoreturnAttr | NoreturnAttr.scan: a GNU noreturn in a type position is not refused | DriverTests `noreturn_attrs` | not measured |
