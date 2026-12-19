@@ -789,10 +789,10 @@ the table's last two rows are the option-only lanes (`-g`,
 |---|---|---|---|---|
 | fn-ptr | 4 | F3a #752; F3b-i #782 (plan #712 for the rest of F3b); #727 (documentation and raw-lowering follow-ups of F2) | inih, zlib, SQLite, Lua, curl, Redis, Autoconf | the largest by diagnostics in SQLite after aggregates |
 | aggregates | 4 (structs) | PRs A #718, B #771 (structure assignment), C #778 (arrays of arrays); plan #709 | all | bit-field members and expressions and `const` and flexible array members are beyond #709 (RC-9, RC-10) |
-| floats | 4 (floats) | S2b2b is PR #800 (stacked on #776), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
+| floats | 4 (floats) | S2b2b is PR #800 (open, now against main), then S3 | SQLite, Lua, Redis, curl, musl, CPython | also gates the `<math.h>` imports |
 | enums-abi | 4 | semantics merged (#205, #219, #220) | curl (139 units), Redis, zlib, CoreMark | RC-11 |
 | abi-domain | 4 | the ABI relation's C side merged (decision 50, #284) | curl (63), musl (273), Redis (22), CPython (8), zlib (2), SQLite (11 diagnostics) | its cases fall to other PRs: enumerated parameters to RC-11's second part, `va_list` parameters to RC-13's, aggregate parameters and results to milestone 4's slice of structures and unions passed under the ABI (PLAN.md), which must widen `AbiMatch`'s domain (`SigCovered` covers scalar parameters and `RetCovered` scalar or `void` results, `VerifiedCCSpec/C/AbiDomain.lean`; decision 50's PRs through C3 leave them outside it), musl's `long double` to its PLAN.md exclusion (Redis's `llroundl` is pending, 4.4) |
-| bounds | — | PR #776 in flight (`Bounds.maxParams` 22, the incoming stack loads, 22-parameter acceptance and 23-parameter refusal tests; the checked foreign call-out ceiling stays); issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: the checked interop tests, whose foreign call-outs need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
+| bounds | — | PR #776 merged (846ab347b: `Bounds.maxParams` 22, the incoming stack loads, an accept fixture in which GCC-compiled code calls definitions of 7 to 22 parameters, and the 23-parameter refusal); the link model's ceiling of six fixed INTEGER parameters on a checked foreign callee stays; issue #361 for the alignment conversions | SQLite (definitions with 7 to 11 parameters; conversions to a stricter-aligned structure pointer), zlib, curl, Redis, musl | RC-8 is #776's remainder: checked calls out to GCC definitions of more than six INTEGER parameters, which need decision 50's C3 and #552; the alignment conversions (C17 6.3.2.3p7) stay with #361, outside RC-8 |
 | varargs-defs | 4 (varargs) | source semantics merged (#161: variadic definitions, `va_start`, `va_arg`, `va_copy`) | SQLite, zlib, curl, Redis, Lua, musl | RC-13 |
 | volatile | 4 (volatile) | semantics merged (#162; `docs/C-SEMANTICS.md`, *Volatile accesses*) | SQLite, musl | RC-14 |
 | void-ptr | 4 | issue #808 (identity pointer casts); `void *` and #440's conversions merged | inih (its identity cast), SQLite (57 identity casts, 32 other conversions), zlib, Redis, musl, CPython | #808 for the identity casts; no PR here for the rest (section 6, *After these*) |
@@ -833,8 +833,8 @@ the table's last two rows are the option-only lanes (`-g`,
   and `__atomic_store_n`; its testfixture's threadsafe build also a
   fence, 3.2),
   then the rest for Redis, CPython and `lean.h`; inline assembly for
-  musl; TLS, VLAs and complex for musl, CPython and Expat's configure
-  (whose C99 test also needs varargs definitions with automatic
+  musl; TLS, VLAs and complex for musl and CPython, and VLAs for Expat's
+  configure (whose C99 test also needs varargs definitions with automatic
   `va_list` objects, flexible array members and floating pointers,
   4.3).
   TLS needs milestone 10 as well: a `_Thread_local` object is admitted
@@ -960,7 +960,7 @@ authority.
 | RC-5 | Tracker: musl 1.2.5 and CPython 3.15.3 records and rows | RC-4's pattern | a day |
 | RC-6 | Build systems: the toy Autoconf project gains `AC_C_CONST`, `AC_CHECK_FUNCS` and `AC_CHECK_DECLS`; then curl's and CPython's `configure` under `CC=lean-cc` as nightly checks | none for the toy probes; RC-4's and RC-5's records for the nightly checks; for their finished verdicts, RC-7 (curl's pthread probes) and, for CPython's float word order, support for `AX_C_FLOAT_WORDS_BIGENDIAN`'s indexed static `double[]` (beyond floats S3) or a recorded `ax_cv_c_float_words_bigendian` setting | a day |
 | RC-7 | Intake: calls with no arguments through a declaration without a prototype (`char f (); … f ()`; C17 6.5.2.2p6, 6.7.6.3p14), as Autoconf 2.71 writes them | none | a day; may split |
-| RC-8 | Bounds: what #776 (in flight: `Bounds.maxParams` 22 and the incoming stack loads, with its acceptance and refusal tests) leaves, the checked interop tests in both directions with GCC for definitions of up to 22 INTEGER-class parameters (#724), the counterpart of #743's calls out | #776; for the checked foreign call-outs, decision 50's C3 and #552 | a day; may split into intake and ABI |
+| RC-8 | Bounds: what #776 (merged, 846ab347b: `Bounds.maxParams` 22, the incoming stack loads, GCC-compiled code calling definitions of up to 22 parameters, and the 23-parameter refusal) leaves: checked calls out to GCC definitions of 7 to 22 INTEGER-class parameters, which the link model's foreign ceiling of six still refuses (#724), the counterpart of #743's calls out | decision 50's C3 and #552 | a day; may split into intake and ABI |
 | RC-9 | Aggregates D: non-volatile bit-field members of the types C17 6.7.2.1p5 requires, and their expressions, through the intake (`BitField.lean` exists) | #709's PR A | a day |
 | RC-10 | Aggregates E: flexible array members (C17 6.7.2.1p18) in one PR; `const` members in another | #709's PR A; for `const`, its semantics (C17 6.7.3p6) | a day each |
 | RC-11 | Enums: objects of enumerated types and their conversions, then their passing (two PRs), with the frontend's recorded compatible type (C17 6.7.2.2p4) | none | a day each |
@@ -1003,20 +1003,26 @@ Required test cases:
   `lean-cc` refuses and records what it keeps (3.6). The scratch
   patches (SQLite's atomics, musl's `hidden`) are not rows.
 * **RC-6.** One configure per probe, each asserting its own outcome.
-  A probe whose configure finishes asserts its cached result, its
+  A probe whose configure finishes asserts its cached result and its
   definition in the generated header (`AC_C_CONST`'s empty `#define
   const`; for a function probe the `HAVE_*` macro's presence or
-  absence), and the rejected invocation: with its diagnostic id where
-`lean-cc` refused it, and with the unresolved symbol and the failed link
-where the probe reached the linker (an absent function's probe after
-RC-7, which has no id); `AC_CHECK_DECLS` has a staged verdict: until F3a
-  lands its configure stops, and the test asserts the fatal outcome, the
-  deciding diagnostic and that no header was generated; once F3a admits
-  the discarded function designator (C17 6.3.2.1p4), it asserts that
+  absence). A probe answered `no` also asserts the rejected
+  invocation: its diagnostic id where `lean-cc` refused it, or the
+  unresolved symbol and the failed link where it reached the linker
+  (an absent function's probe, which has no id). The present-function
+  control asserts a successful link, a cached `yes` and the `HAVE_*`
+  definition: from RC-6 on under Autoconf 2.72's `char f (void);` (or,
+  if `lean-cc` refuses that probe, its refusal id, recorded as a gap),
+  and under 2.71's `char f ();` after RC-7 (before it, the refusal id).
+  `AC_CHECK_DECLS` has a staged verdict: until F3a lands its configure
+  stops, and the test asserts the fatal outcome, the deciding
+  diagnostic and that no header was generated; once F3a admits the
+  discarded function designator (C17 6.3.2.1p4), it asserts that
   configure finishes and that the header defines the macro as 1 for a
-  declared name and 0 for an undeclared one. `AC_CHECK_FUNCS` is tested with a present and an
-  absent function; what `lean-cc` answers for each after RC-7 is RC-7's
-  to state. The toy project's existing positive harness is unchanged.
+  declared name and 0 for an undeclared one. `AC_CHECK_FUNCS` is
+  tested with a present and an absent function, under each supported
+  Autoconf's probe form. The toy project's existing positive harness
+  is unchanged.
   The nightly checks assert their known stop until F3a lands, and then
   the next known stop until each one's own prerequisite lands: curl's
   default threaded configuration stops at `Threaded resolver enabled
@@ -1041,10 +1047,13 @@ RC-7, which has no id); `AC_CHECK_DECLS` has a staged verdict: until F3a
   call through `char f ()` to an incompatible definition is undefined,
   C17 6.2.7p2, 6.5.2.2p6 and p9); the running interop test uses a
   compatible `char f (void)` definition.
-* **RC-8.** 6, 7, 22 and 23 INTEGER parameters (the last refused at
-  the intake), callers included (`Bounds.checkNode`), in both interop
-  directions with GCC; the existing seven-INTEGER link fixture
-  (`tests/link-image.sh`) keeps its inputs and takes the new verdict.
+* **RC-8.** Checked calls out to GCC definitions of 6, 7 and 22
+  INTEGER parameters, callers included (`Bounds.checkNode`); the
+  existing seven-INTEGER contract fixture (`tests/link-image.sh`,
+  refused with `LinkError.arity`) keeps its inputs and takes the new
+  verdict once C3 and #552 lift the ceiling. #776's calls-in fixture
+  (`tests/intake/accept-env/stack-params.c`) and its 23-parameter
+  refusal are not repeated.
 * **RC-9.** Fixtures that tell `_Bool`, signed and unsigned fields
   apart and include an unnamed zero-width field; a volatile field and
   an enumerated one still refused. Known rows: overlapping union
