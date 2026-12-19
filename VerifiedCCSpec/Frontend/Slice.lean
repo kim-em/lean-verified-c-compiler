@@ -1708,7 +1708,7 @@ def replicatedAt? (steps : List InitStep) : Option SrcPos :=
 def checkReplicated (steps : Array InitStep) : Result :=
   match replicatedAt? steps.toList with
   | some pos => reject "slice.range" pos
-      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading its __range temporary), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, convert an integer to a pointer, which takes the provenance exposed when it runs, or compute with floating values, whose NaN results may differ; a conversion of a pointer to an integer, which may expose its block, is refused as reading an object"
+      "a GNU range designator's value is stored into several elements, each store evaluating it again (or reading the temporary the frontend holds it in), and the slice cannot establish that the evaluations give one value: they may read an object another initialiser's side effect changes between them, convert an integer to a pointer, which takes the provenance exposed when it runs, or compute with floating values, whose NaN results may differ; a conversion of a pointer to an integer, which may expose its block, is refused as reading an object"
   | none => ok
 
 /-- The first of the positions that comes before the position before it
@@ -1896,7 +1896,7 @@ operator; other uses (an address, a call, an increment) are not. A
 compound literal or statement expression, which the slice refuses
 (`slice.expr`), is not looked into. -/
 def Expr.selfUsesStored (x : String) (reads writes : List (List SubobjectStep)) : Expr → Bool
-  | e@(.mk n _ _ _) => !Expr.namesLocal x e || match n with
+  | e@(.mk n _ _ _) => !Expr.mentionsLocal x e || match n with
     | .conv .lvalue a _ _ => match Expr.selfPath? x a with
       | some p => reads.contains p
       | none => false
@@ -1907,7 +1907,7 @@ def Expr.selfUsesStored (x : String) (reads writes : List (List SubobjectStep)) 
       Expr.selfUsesStored x reads writes c && Expr.selfUsesStored x reads writes a &&
         Expr.selfUsesStored x reads writes b
     | .assign l r =>
-      (!Expr.namesLocal x l || match Expr.selfPath? x l with
+      (!Expr.mentionsLocal x l || match Expr.selfPath? x l with
         | some p => writes.contains p
         | none => false) && Expr.selfUsesStored x reads writes r
     -- Counted as naming every object by `Expr.namesLocal`, and refused
@@ -1977,14 +1977,14 @@ def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitS
       selfReadAt? x dirty (path.toList :: stored) rest
     else if !dirty && Expr.selfUsesStored x [] (stored ++ nonzeroStored rest) v then
       selfReadAt? x true (path.toList :: stored) rest
-    else if dirty then some (v.loc, "an initialiser names the object it initialises after an earlier stored initialiser named it while reading nothing (an address in it, or a value computed from one) or has a write to it, found syntactically: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
+    else if dirty then some (v.loc, "an initialiser names the object it initialises, and may read or modify an object, after an earlier initialiser either named it while reading nothing (an address in it, or a value computed from one) or has a write to it, found syntactically: the slice does not track what such a value leaves reachable (a stored pointer may reach any subobject) or what a write leaves of the object, so a later initialiser naming it must read nothing")
     else if Expr.anyNode (fun
         | .assign l _ | .compoundAssign _ _ l .. | .ptrCompoundAssign l .. | .intPtrAddAssign l ..
         | .vmPtrCompoundAssign l .. | .incDec _ _ l .. | .ptrIncDec _ _ l .. | .vmPtrIncDec _ _ l .. =>
           Expr.mentionsLocal x l
         | _ => false) v then
       some (v.loc, "an initialiser has a write, found syntactically and possibly never evaluated, to the object it initialises, or to an object it designates through an index or pointer computed from it, other than by a simple assignment, by a constant path and without reading it otherwise, to a subobject an earlier initialiser stored or a later one stores a value that elaborates to a nonzero integer constant with no conversion node: an increment, a compound assignment or a computed destination is not looked into, and a later store of 0 may be left out by the pinned GCC, which zeroes the object first")
-    else some (v.loc, "an initialiser names the object it initialises in a way the slice cannot show reads only subobjects earlier initialisers stored: a subobject read before its store has no value C17 fixes, which the semantics need not give")
+    else some (v.loc, "an initialiser uses the object it initialises other than by reading, with a constant index or member path, subobjects earlier initialisers stored: it may read a subobject before its store, which has no value C17 fixes, or it uses the object in a form the slice does not look into (its address passed on, a call, pointer arithmetic, an index that is not a literal)")
   | dirty, stored, _ :: rest => selfReadAt? x dirty stored rest
 
 /-- The position of the first value of `x`'s initialiser that names `x`
@@ -2000,9 +2000,10 @@ The test is on the steps (a member step), not the type: an array of
 structures initialised by whole values has none, and is refused for its
 type anyway (`slice.type`). An array of scalars cannot be initialised
 from a literal in C17; the frontend gives `int a[2] = (int[2]){1, a[0]};`
-the braced list's meaning, where GCC 11.5 refuses a non-constant array
-expression for an automatic array: a program GCC rejects, accepted as
-the list (lvcc #829). -/
+the braced list's meaning, where GCC 11.5 refuses an array compound
+literal initialising an automatic array, whatever its elements (and
+accepts one for a static array): a program GCC rejects, accepted as the
+list (lvcc #829). -/
 def compSelfUseAt? (x : String) (steps : List InitStep) : Option SrcPos :=
   let inComp := steps.any fun
     | .store p _ | .zero p | .string p .. => p.any (· matches .member ..)
@@ -2549,8 +2550,14 @@ no object the program declares is taken for one (a user's shadowed
 def isRangeTemp (v : LocalVar) : Bool :=
   v.source.isEmpty && v.name.startsWith "__range."
 
+/-- A local as a diagnostic names it: by its source name, or, for a GNU
+range temporary, as what it is, since the program does not declare it. -/
+def localDesc (fn : String) (v : LocalVar) : String :=
+  if isRangeTemp v then s!"the temporary the frontend holds a GNU range designator's value in, in '{fn}',"
+  else s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
+
 def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
-  let what := s!"'{if v.source.isEmpty then v.name else v.source}' in '{fn}'"
+  let what := localDesc fn v
   -- The first store of the range assigns the temporary and the later ones
   -- read it; the semantics takes the stores that share a temporary in list
   -- order (`Step.initStore`, `C.isRangeTempVar`, the same test as
@@ -2559,7 +2566,7 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
   -- constructs*).
   (if isRangeTemp v then
     reject "slice.range" v.loc
-      s!"a GNU range designator whose value the frontend found may have side effects or read an object, by a syntactic test (held in '{v.name}' in '{fn}'), is outside the slice"
+      s!"a GNU range designator of more than one element whose value the frontend found may have side effects or read an object, by a syntactic test (it holds the value in a temporary of its own in '{fn}'), is outside the slice"
    else ok) ++
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
@@ -3171,12 +3178,14 @@ other member, a `_Bool`) gives an indeterminate value whose use is
 undefined, where C has unspecified values (an explicit restriction of
 the step). Member
 stores write only their member's bytes (`C.Mem.Store`), so once zeroed,
-the padding stays defined. -/
+the padding stays defined. A GNU range temporary (`isRangeTemp`), which
+the program does not declare and `checkLocal` refuses already
+(`slice.range`), gets no advice to initialise it. -/
 def checkCompInit (inits : List String) (fn : String) (v : LocalVar) : Result :=
   match QualType.heldComp? v.type with
-  | some _ => if inits.contains v.name then ok else
+  | some _ => if inits.contains v.name || isRangeTemp v then ok else
       reject "slice.init" v.loc
-        s!"'{v.name}' in '{fn}' is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
+        s!"{localDesc fn v} is a structure or union (or an array of them) without an initialiser; such an object needs one in this step (= {"{"}0{"}"} will do)"
   | none => ok
 
 /-- The structures and unions of a function definition: its objects'
