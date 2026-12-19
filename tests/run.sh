@@ -22,7 +22,7 @@ area_list=(
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py"
+  "scripts: this script's own selector and area-block self-tests, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
   "tracker: tests/tracker_test.py"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
   "link-image: tests/link-image.sh"
@@ -3787,15 +3787,38 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Seven fixed parameters of a variadic prototype: both parameter bounds
-# (bounds.params, at the declaration and at the call), in that order;
-# the call's seven arguments are within the call's bound (Slice.checkVaArgs,
-# 22), so no slice.call.
-printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
-if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ]; then
-  pass "intake: a call through a seven-fixed-parameter variadic prototype gets both bounds.params, and no slice.call"
+# Seven fixed parameters of a variadic prototype, the seventh on the
+# stack, are within both parameter bounds (Bounds.maxParams, 22), and the
+# call's eight arguments within the call's (Slice.checkVaArgs, 22).
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype is accepted"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
+# Its foreign callee keeps the link's arity gate (six fixed parameters,
+# LinkError.arity, until abi-match PR C3): linked with a gcc definition,
+# the checked link refuses it and writes nothing.
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\nint main(void) { return f() != 0; }\n' \
+  > "$out/va-seven-main.c"
+printf 'int v(int a, int b, int c, int d, int e, int f, int g, ...) { return a + g; }\n' > "$out/va-seven-def.c"
+rm -f "$out/va-seven"
+if ! gcc -c "$out/va-seven-def.c" -o "$out/va-seven-def.o" 2>"$out/s1.err"; then fail "intake: va-seven-def.c: gcc: $(head -2 "$out/s1.err")"
+elif "$cc" "$out/va-seven-main.c" "$out/va-seven-def.o" -o "$out/va-seven" 2>"$out/s1.err"; then
+  fail "link: a foreign callee with seven fixed parameters must be refused by the arity gate"
+elif grep -q 'LinkError.arity "v"' "$out/s1.err" && [ ! -e "$out/va-seven" ]; then
+  pass "link: a foreign variadic callee with seven fixed parameters is refused by the arity gate, no image"
+else fail "link: va-seven: $(head -4 "$out/s1.err")"; fi
+# 23 fixed parameters: the call's bound (slice.call, at the call on line
+# 2), then both parameter bounds (bounds.params, at the declaration on
+# line 1 and at the call on line 2), in that order.
+printf 'int v(%s...);\nint f(void) { return v(%s22); }\n' "$(printf 'int, %.0s' $(seq 23))" "$(printf '%s, ' $(seq 0 21))" \
+  > "$out/va-many-fixed.c"
+if "$cc" -fsyntax-only "$out/va-many-fixed.c" 2>"$out/s1.err"; then fail "intake: va-many-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call of the variadic function .v. passes 23 arguments.*\[slice\.call\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:1:5: error: the function .v. has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ] \
+     && [ "$(grep -cE 'va-many-fixed\.c:2:23: error: a call has 23 parameters.*\[bounds\.params\]$' "$out/s1.err")" -eq 1 ]; then
+  pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
@@ -4639,17 +4662,18 @@ else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every inp
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
-# A unit outside Bounds (more than six parameters, which `lower` rejects,
+# A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
-# from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
+# from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
 # object is written.
-printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a; }\n' > "$out/seven.c"
-if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a seven-parameter function must be rejected"
-else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the slice (1 reason above)" "$out/s1.err" \
-  && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
-  || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
-"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
-  || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
+printf 'int f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22) { return a0; }\n' > "$out/many23.c"
+if "$cc" -c "$out/many23.c" -o "$out/many23.o" 2>"$out/s1.err"; then fail "compile: a 23-parameter function must be rejected"
+else grep -q "many23.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*many23.c: outside the slice (1 reason above)" "$out/s1.err" \
+  && [ ! -e "$out/many23.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
+  || fail "compile: bounds.params rejection: $(head -3 "$out/s1.err")"; fi
+rm -f "$out/many23.s"
+"$cc" --emit-c-unit="$out/many23.c" -o "$out/many23.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
+  || { grep -q "\[bounds.params\]" "$out/s1.err" && [ ! -e "$out/many23.s" ] && pass "--emit-c-unit: compileUnit's rejection is reported, no assembly" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }
 # Issue #110: -S writes the text the driver's emission returns (`emitText`),
@@ -4970,6 +4994,18 @@ elif dn=$(grep -c -E '^(PASS|FAIL) ' "$out/daily-main-test.log"); [ "$(tail -1 "
      || [ "$dn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "daily-main unit tests did not finish: $(tail -3 "$out/daily-main-test.log")"; fi
+# The compile-time cap calculator (scripts/compile_caps.py, docs/OPTIMISATIONS.md).
+python3 -I "$root/tests/compile_caps_test.py" > "$out/compile-caps-test.log" 2>&1; ccrc=$?
+grep -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/compile-caps-test.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/compile-caps-test.log")))
+if { [ "$ccrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/compile-caps-test.log"; } || [ "$ccrc" -gt 1 ]; then
+  # 1 is its status for failed tests; anything else is a crash.
+  fail "compile-caps unit tests exited $ccrc: $(tail -3 "$out/compile-caps-test.log")"
+elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1 "$out/compile-caps-test.log")" != "compile-caps: $cn tests" ] \
+     || [ "$cn" -lt 1 ]; then
+  # Its last line counts its tests: a run cut short, or with none, fails.
+  fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 fi # scripts
 
 if area tracker; then
