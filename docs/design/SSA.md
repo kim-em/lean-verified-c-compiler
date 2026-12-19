@@ -2029,9 +2029,11 @@ the whole check) and `progExtra` through `ssa` and the level's passes
 stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
 and `Mx.Ok`, `NamesOk'`, `unitChecks` through
 `Alloc.unit` and `Destruct.unit`. The level's passes also add no
-reference (`Opt.run_refs`), so emission's name and call facts on the
-selected unit, stated over the references the lowering gave, carry over
-(`Proof.Emit.post_good`); placeability is separate, a fact of the
+reference (`Opt.run_refs`), which carries the reference facts of
+emission's name and call checks on the selected unit, stated over the
+references the lowering gave; and they preserve `Pre`
+(`Opt.run_pre`), which supplies the call and return typing. Together
+these give `Proof.Emit.post_good`; placeability is separate, a fact of the
 emitted sections (`Placeable.emitUnit_placeable'`).
 
 Each pass enters the pipeline in the PR that proves it, replacing the

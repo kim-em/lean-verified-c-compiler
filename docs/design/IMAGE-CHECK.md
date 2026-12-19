@@ -395,11 +395,12 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
   (kim-em/lean-c-frontend#225: `Embed.Included`, its program and its
   `Pinned.Record`): a definition is a system definition when its
   location's file is a system file by the record's recorded inclusion
-  searches: in short, every inclusion of it is through a system root's
-  search entry or beside an includer (an include-guard-skipped hit
-  included) every possible includer of which is system, the file is
-  reached by beside hits from a system search entry's hit, and no
-  included file of its identity is a user file (where an identity is
+  searches: in short, every inclusion of it (an include-guard-skipped
+  hit included) is either through a system root's search entry or a
+  beside hit all of whose possible includers are system files; the file
+  is reached from a system search entry's hit by a chain of beside hits,
+  possibly of length zero; and no included file of its identity is a
+  user file (where the candidate's or the primary file's identity is
   missing, a read digest equal to the primary file's vetoes it). The
   full rules are docs/LVCC-COMPILE.md's, *Frozen units*, *The
   classification*. The pinned frontend takes a file's role

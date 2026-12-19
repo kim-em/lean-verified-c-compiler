@@ -120,7 +120,8 @@ LC_ALL=C readelf -x .note.vcc.unit a.o 2>/dev/null | has "vcc-unit-frozen" \
 # Deterministic; and the same package in another checkout gives the same
 # AST, record and object. The tag is of logical names and the manifest's
 # digest only; the classification is a function of the record's intake
-# inputs (its recorded lookups, identities and read digests, which a
+# inputs (its recorded manifest, with the search order and `system` flags,
+# its recorded lookups, identities and read digests, which a
 # matching primary-file digest can use to veto a file), and the replay
 # below compares the AST, the object and the record, intake inputs
 # included, byte for byte with the original's, and so the pruned unit.

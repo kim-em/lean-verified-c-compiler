@@ -625,9 +625,11 @@ death by signal N, `"timeout"`, or `"launch-error"` when it could not be
 started.
 Nothing exported quotes a corpus file. The summary lists each selected
 file by path and checksum, with its origin, its class and its exit
-statuses, and no reason; a failing case's `meta.json` records the same
-and, when the case has one, the reason, without the diagnostics or
-output it quoted (the text up to its first `: `, at most 200
+statuses, and no reason (an absent origin is `null` there). A failing
+case's `meta.json` records the file's corpus, path, checksum and class,
+its origin when it has one, the statuses, and, when the case has them,
+the three-way result (`three_way`), the interpreter's status (`interp`)
+and the reason, without the diagnostics or output the reason quoted (the text up to its first `: `, at most 200
 characters, `difftest.redact`); and the log prints each failing or
 noted file's path, class and that reason, without the `statuses` map
 (a reason can itself name a status, `reference compiler failed (status

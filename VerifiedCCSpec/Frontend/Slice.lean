@@ -4016,15 +4016,21 @@ On the ordinary source path the provenance is the frontend's: the
 presumed file names of the tokens whose file is a system header by its
 include context (`sysFile`, which the lexer takes from a line marker's
 flag 3 only when the marker enters a file, returns to one or names
-another file; `LeanCFrontend.FrontendResult.systemFiles`). These are the
-headers found through the system search path (the frontend's own, which
-it puts on the `-isystem` path, the host's, and those of
-`C_INCLUDE_PATH`), and a user file only by `#pragma GCC system_header`,
-under the conditions docs/LVCC-COMPILE.md gives (*The record*, the
-`intakeInputs` row). A frozen unit's
-system files are not these: they are classified from its pinned record's
-recorded inclusion searches, where a linemarker's flag is no evidence
-(docs/LVCC-COMPILE.md, *Frozen units*, *The classification*).
+another file; `LeanCFrontend.FrontendResult.systemFiles`). The line
+markers the preprocessor emits, and the presumed names they give, decide
+it. A file can become a system file in several ways: it is found through
+the system search path (the frontend's own, which it puts on the
+`-isystem` path, the host's, and those of `C_INCLUDE_PATH`); it is a
+quoted header found beside a system includer, whose status it inherits;
+it uses `#pragma GCC system_header`; or it has an explicit GNU marker
+with flag 3 (a header beginning `# 1 "h.h" 3`, `headerIntake` in
+tests/lean/DriverTests.lean). The conditions are in
+docs/LVCC-COMPILE.md (*The record*, the `intakeInputs` row). A frozen
+unit's system files are not these. They are classified from its pinned
+record's manifest (its search order and `system` flags), the recorded
+inclusion searches, and the identity and read observations; a
+linemarker's flag is no evidence there (docs/LVCC-COMPILE.md, *Frozen
+units*, *The classification*).
 The pruned unit, not the elaborated one, is the unit of the slice predicate
 and the one compiled (`intake`), so the two cannot differ. Removing a
 definition with internal linkage that nothing kept refers to does not

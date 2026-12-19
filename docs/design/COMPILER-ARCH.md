@@ -126,8 +126,9 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   `Target/X64/Open.lean`: the same `X64.Step` for the unit's instructions,
   with boundary steps labelled by a target event type of its own,
   `Abi.X64Event` (calls in and out and returns, each carrying the
-  machine data, every register and the data memory, and for a call in
-  the stack's bounds; the environment's operations, `exit`, `abort`; and
+  machine data, every register and the data memory; a call out also
+  carries the stack's top, which bounds its stack arguments, and a call
+  in carries the stack's lower and upper bounds; the environment's operations, `exit`, `abort`; and
   one `mem` event for each instruction that makes data accesses, none
   for one with an empty access list), which the statements relate to
   `C.Event` blocks through the ABI relation (`Abi.EvMatch`, `RefinesBy`)
@@ -687,9 +688,11 @@ the target of its simulation).
   library's proved frames and calls when they are on its `main`
   (kim-em/lean-verified-asm#5); until then they are this lane's, in
   `Backend/X64/Frame.lean`, and `Emit.funcItems` (`Backend/X64/Emit.lean`)
-  also knows their shape: it splits the emitted code at the prologue and
-  at each epilogue to interleave the CFI (`prologueCfi`, `epilogueCfi`,
-  `withEpilogues`), so the switch touches both files.
+  also knows their shape. When the function is within the CFI limits
+  (`cfiFits`) it splits the emitted code at the prologue and at each
+  epilogue to interleave the CFI (`prologueCfi`, `epilogueCfi`,
+  `withEpilogues`); otherwise it emits the code without CFI. So the
+  switch touches both files.
 * **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
   `Mx` instruction boundary `rsp` is the flat stack pointer, each
   virtual register's value is at its location (`Assignment.loc`), the
@@ -706,11 +709,12 @@ the target of its simulation).
   one option per unit, one base list per object and one base per section
   of each object (a link alone does not ensure this: `Obj.component`
   drops a section with no base), the foreign components are foreign,
-  the placed objects link with them into `L`, `Open.LinkLoaded L st F
-  s₀`, and the interface matches the units (`IfaceMx`), then
+  the placed objects link with them into `L` under the profile `prof`
+  (`Link.link … envRet prof = .ok L`), `Open.LinkLoaded L st F s₀ prof`,
+  and the interface matches the units (`IfaceMx`), then
   `RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L
   st F)) (Open.init s₀) (Mx.lts ms FL …) (Mx.init FL (flatOf s₀))` with
-  `FL := Emit.layout L objs st`, for the link's profile `prof`; the
+  `FL := Emit.layout L objs st`, for every profile `prof`; the
   layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).
@@ -761,8 +765,12 @@ the check (`Driver.uncheckedReason`; a freestanding `-nostdlib` link,
 which the driver links `-static` itself, is checked), and a final
 link checks nothing when it has no lean-cc unit to check: no C compiled
 in the invocation and no unit record in its inputs
-(`Driver.uncheckedFinalNote`), or records none of whose units the link
-kept or whose units have no code or data. In each such executable link
+(`Driver.uncheckedFinalNote`); or, after the earlier checks (a
+freestanding link's `main` check, `CLinkCheck.mainProblem`, refuses
+first; and a link that seems to have discarded every unit it includes
+is refused, `ImageCheck.allDiscarded`), a link that includes none of the
+recorded units (an archive of lean-cc's units of which it took no
+member), or whose kept units have no code or data. In each such executable link
 the driver notes on standard error that the check was not run, or
 refuses the link under `-fvcc-require-image-check`; a `-shared` link
 refuses each of these cases, and static and lazy links, outright
@@ -980,9 +988,11 @@ event `X64Event.mainExit n`, `Open.CStep.mainRet`, with the status from
 `%eax`, after which the environment has control with exit processing
 pending, while a return from a later call of `main`, a callback, is an
 ordinary `retOut`; on the source side the initial return becomes a call
-of `exit`, `.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, when the
-status meets the precondition of `exit`'s contract, and is undefined
-otherwise, `mainRetUB`, with no event to match; the ABI relation
+of `exit`, `.extCall "exit" [r] sp`, `C.Closed`'s `mainRet`, when
+`exit`'s contract precondition holds after the return (it reads the
+caller's C edition, the erased history, the argument view and the
+shared-memory view, not only the status; C17 5.1.2.2.3p1), and is
+undefined otherwise, `mainRetUB`, with no event to match; the ABI relation
 matches the call with `mainExit`, leaving `sp` free; lane G) refines
 `C.closedLTS (srcOf units) E` from `.start m₀ args`, where `args` are
 the arguments the target was started with (`ProgArgs.OK`), placed in

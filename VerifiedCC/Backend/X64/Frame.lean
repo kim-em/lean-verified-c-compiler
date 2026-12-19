@@ -14,9 +14,9 @@ epilogue and the System V call sequence, as Kraken directives. They move
 to the asm library's proved frames and calls (kim-em/lean-verified-asm
 milestone 5, `Frame.enter`/`Frame.leave`) once those are on its `main`.
 The frame's shape is defined in this file; `Emit.funcItems` also relies
-on it, splitting the emitted code at the prologue and the epilogues to
-interleave the CFI (`prologueCfi`, `epilogueCfi`), so the switch touches
-both.
+on it: when `cfiFits` holds it splits the emitted code at the prologue
+and the epilogues to interleave the CFI (`prologueCfi`, `epilogueCfi`),
+and otherwise emits the code as it is. The switch touches both.
 
 ## The frame
 
