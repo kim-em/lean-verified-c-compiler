@@ -52,7 +52,7 @@ theorem callIn_any_xmm (I : Image) (s : MachineState) (ctl : List Ctl) (h : Heap
     (henv : EnvMem I (envBound I ctl) s.data.dmem h ops m' h') (hal : (d'.regs.rsp.toNat + 8) % 16 = 0)
     (hlo : I.base.stackLo ≤ d'.regs.rsp.toNat) (hb : d'.regs.rsp.toNat + 8 ≤ bound I ctl) (hra : ForeignRet I ra)
     (hld : load64 m' d'.regs.rsp.toNat = some ra) (hm : d'.dmem = m') (hdf : d'.df = false) :
-    Open.Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat { d' with zmms := z } (bound I ctl) ops))
+    Open.Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat { d' with zmms := z } I.base.stackLo (bound I ctl) ops))
       (.run ⟨{ d' with zmms := z }, pc⟩ (.env { Saved.of d'.regs with rsp := d'.regs.rsp + 8 } ra :: ctl) h') :=
   .callIn (d' := { d' with zmms := z }) ho henv hal hlo hb hra hld hm hdf
 

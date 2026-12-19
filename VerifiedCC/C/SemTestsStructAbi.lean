@@ -1351,8 +1351,8 @@ theorem callIn_agg_uncovered (E : EnvSpec) (log : List Event) (stk : List Frame)
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2u m' f 1 d body)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u' d' body', CallInTarget L2u m' f u' d' body' → u' = 1 ∧ d' = d ∧ body' = body)
-    (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) (top : Nat) :
-    EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops top) := by
+    (hp : body.params.toList.map (·.incoming.ty) = [.composite 0]) (args : List AbiVal) (lo top : Nat) :
+    EnvViolation L2u E log stk m (.callInUncovered f ops) ∧ ¬ EnvViolation L2u E log stk m (.callIn f args ops lo top) := by
   have hnc : DefCovered L2u.target (L2u.comps 1) (L2u.enums 1) d.type body = false := by
     obtain ⟨q, hq, hq'⟩ : ∃ q ∈ body.params.toList, q.incoming.ty = .composite 0 := by
       have : CType.composite 0 ∈ body.params.toList.map (·.incoming.ty) := by rw [hp]; exact List.mem_singleton_self _
@@ -1417,7 +1417,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
       ∃ a' m₃ bs, BindParams L2u (Act.start 1 gF gBody) gMem gBody.params.toList
           [.agg ((List.replicate 4 0).map .int)] a' m₃ bs ∧
         (m₃.blocks 1).map (fun blk => (List.range 4).map blk.contents) = some ((List.replicate 4 0).map .int) ∧
-        ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0)) s := by
+        ∀ s, ¬ Step L2u E log (.wait stk gMem) (some (.callIn 64 [.agg (List.replicate 4 0)] [] 0 0)) s := by
   have hcons : (gMem.alloc 4 4 [] (localKind uTy)).1.Consistent (fun b => if b = 0 then 64 else 4096) := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [Mem.alloc, Mem.update, gMem, mem1] at hc⟩
@@ -1461,7 +1461,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     rintro P hP m' (rfl | h)
     · exact hP
     · cases h; exact hP
-  have hagg := callIn_agg_uncovered E log stk (args := []) .nil (hm callIn_agg_target) (hm huniq) rfl 0
+  have hagg := callIn_agg_uncovered E log stk (args := []) .nil (hm callIn_agg_target) (hm huniq) rfl 0 0
   refine ⟨hagg.1, _, _, _, hb, ?_, fun s h => ?_⟩
   · simp [Mem.alloc, Mem.update, Mem.commit, gMem, mem1, Mem.setBytes, List.range_succ]
   · have hn : ∀ u d body, CallInTarget L2u gMem 64 u d body →
@@ -1473,7 +1473,7 @@ theorem callIn_agg_reachable (E : EnvSpec) (log : List Event) (stk : List Frame)
     | callIn _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
     | callInVol _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
     | callInUB _ h hc hops => cases hops; rw [hn _ _ _ h] at hc; cases hc
-    | envBad h => exact (callIn_agg_uncovered E log stk .nil (hm callIn_agg_target) (hm huniq) rfl _ _).2 h
+    | envBad h => exact (callIn_agg_uncovered E log stk .nil (hm callIn_agg_target) (hm huniq) rfl _ _ _).2 h
     | asmBad h => cases h
     | envPlaceUB _ _ hr => obtain ⟨_, _, _, h, hc, -⟩ := hr; rw [hn _ _ _ h] at hc; cases hc
 
@@ -2159,10 +2159,10 @@ theorem int_vol_agg_not_ub (E : EnvSpec) (log : List Event) {u₀ m args fty kid
 /-- And a callback into such a function has no step to undefined
 behaviour: it is outside the domain, as the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs). -/
-theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops top}
+theorem callIn_vol_agg_no_ub (E : EnvSpec) (log : List Event) {stk m f args ops lo top}
     (hv : ∀ m', CallInMem E.imageArea m ops m' →
       ∀ u d body, CallInTarget L m' f u d body → VolAggParams (L.comps u) body) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by

@@ -19,9 +19,9 @@ namespace VerifiedCC.C.SemTestsCallSpecCb
 
 open VerifiedCC.C in
 /-- A response whose erased form (`Event.erase`, as the contracts see
-it) is a call in is that call in, at some stack top. -/
-theorem erase_eq_callIn {e : Event} {fa args ops} (h : e.erase = .callIn fa args ops 0) :
-    ∃ w, e = .callIn fa args ops w := by
+it) is a call in is that call in, at some layout witness. -/
+theorem erase_eq_callIn {e : Event} {fa args ops} (h : e.erase = .callIn fa args ops 0 0) :
+    ∃ lo w, e = .callIn fa args ops lo w := by
   cases e <;> simp_all
 
 open VerifiedCC.C in
@@ -37,9 +37,10 @@ theorem erase_eq_exit {e : Event} {st ops} (h : e.erase = .exit st ops) : e = .e
 
 set_option hygiene false in
 /-- Inverts an equation `h : ev.erase = e'` the contract gives: `ev` is
-`e'` (at some stack top, for a call in), or `h` is impossible. -/
+`e'` (at some layout witnesses, the stack bottom and top, for a call in),
+or `h` is impossible. -/
 macro "erase_cases " h:ident : tactic => `(tactic| first
-  | (obtain ⟨_, rfl⟩ := erase_eq_callIn $h)
+  | (obtain ⟨_, _, rfl⟩ := erase_eq_callIn $h)
   | (obtain rfl := erase_eq_asmRet $h)
   | (obtain rfl := erase_eq_exit $h)
   | cases $h:ident)

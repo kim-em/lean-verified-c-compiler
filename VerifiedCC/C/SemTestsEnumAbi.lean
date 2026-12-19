@@ -505,10 +505,10 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     (hops : m.EnvOps E.imageArea ops m₁)
     (ht : ∀ m', CallInMem E.imageArea m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
     (huniq : ∀ m', CallInMem E.imageArea m ops m' →
-      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (top : Nat) :
+      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (lo top : Nat) :
     EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
-      ¬ EnvViolation L2e E log stk m (.callIn f args ops top) ∧
-      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops top)) s := by
+      ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) ∧
+      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
   have hnc : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
       DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
     intro m' hm' u d body h
@@ -519,7 +519,7 @@ theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : M
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
-  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops top) := by
+  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
@@ -1018,9 +1018,9 @@ theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
 no step to undefined behaviour: the definition is not covered
 (`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
 and its call in is `callInUncovered`. -/
-theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops top}
+theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops lo top}
     (hv : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
-    ¬ Step L E log (.wait stk m) (some (.callIn f args ops top)) .wrong := by
+    ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem E.imageArea m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by

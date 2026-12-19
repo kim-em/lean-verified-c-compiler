@@ -420,9 +420,9 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {f : String} {a
     (ht : Lc.CallInTarget us m₁ fa u fn) (hops : m.EnvOps E.imageArea ops m₁)
     (hp : fn.abiParams = mixAbiTy)
     (hb : BindParams fn.slots (fun _ => none) m₁ fn.params (mixLc.map (·.2)) σ' m₃ bs) :
-    Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops 0))
+    Lc.Step us E log (.wait (.pending f args [ev] rt dst k a :: stk) m) (some (.callIn fa mixAbi ops 0 0))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn with slots := σ' }
-        (.pending f args [ev, .callIn fa mixAbi ops 0] rt dst k a :: stk) m₃) := by
+        (.pending f args [ev, .callIn fa mixAbi ops 0 0] rt dst k a :: stk) m₃) := by
   have hl : Cfg.OfAbiList m₁ fn.abiParams mixAbi m₁ (mixLc.map (·.2)) := by
     rw [hp, ← mix_abiOfs]
     exact ofAbiListAt_c (tb := #[]) (te := #[]) mix_abiTy
