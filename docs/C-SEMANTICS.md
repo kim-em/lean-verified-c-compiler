@@ -192,8 +192,8 @@ initialiser, a backward `goto` that reaches a declaration again in its
 block (one without an initialiser, or a structure's, union's or array's
 initialiser), function pointers, a pointer-to-integer conversion
 retained in a static initializer (the other conversions between pointers
-and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and pointer
-subtraction). The semantics is deliberately the larger of the two, so
+and integers are in since #440 PR 3b, *Lifted by #440 PR 3b*) and
+subtraction of `void *` pointers). The semantics is deliberately the larger of the two, so
 that widening the compiler's slice does not change the trusted
 definitions.
 
@@ -1034,11 +1034,170 @@ modification (`const_local_init_ok`).
   find a common storage block, at the model's block granularity: like
   two block pointers, they do not check C17's typed same-object or
   same-array condition (6.5.8p4–5), a deliberate *more defined than C17*
-  choice ([Structures and unions](#c17-14)), never less defined, which the
-  flat-address lowering implements. For a
+  choice ([Structures and unions](#c17-14)), never less defined for
+  operands that keep the block of the object the model lays out that
+  they point into (the host's `argv` strings are restriction 13, and
+  pointers whose provenance a rebuild from bytes loses or replaces
+  *Empty provenance through a union or a copy*), which
+  the flat-address lowering implements. For a
   difference, the byte delta must be a multiple of the element size and
   the quotient representable in `ptrdiff_t`, the element size positive
   (6.5.6p9), else undefined.
+* **Subtraction in the intake** (#706). The intake admits `p - q` of two
+  pointers of the slice, of type `ptrdiff_t` (`long`). The node's own
+  refusals are:
+  - `void *` operands (`slice.expr`, `Slice.checkNoVoidArith`: a
+    constraint violation, 6.5.6p3, which GNU C defines with an element
+    size of 1; tests/intake/reject/ptrdiff-void.c);
+  - an element size of `2 ^ 63` or more (`slice.expr`,
+    `Slice.ptrDiffScaleOk`: selection's correctness asks a scale below
+    `2 ^ 63` of every `ptrDiff`, `Select.scaleOkB`; no object of such
+    an element type fits in the x86-64 Linux address space, and the
+    frontend's declarators refuse such types; C17 itself puts no bound
+    on the element size, 6.5.6p9 asking only that the result be
+    representable; `ptr_diff_intake` in tests/lean/IntakeTests.lean);
+  - a variably modified pointee behind a pointer (`slice.vla`, *Intake
+    refusals for VLAs*);
+  - an operand whose immediate pointee is a structure or union outside
+    the slice's layouts, for operands that meet C17 6.5.6p3's
+    constraint (pointers to qualified or unqualified versions of
+    compatible complete object types; `long *` and `long long *` do
+    not, and the frontend refuses them) (`slice.type`,
+    `Slice.checkPtrComp`, as for `p + i`, whose element size the
+    subtraction uses): `compOk`, at
+    every depth by value, refuses an incomplete, empty or packed
+    structure or union, a flexible array member, an alignment above 16,
+    and a `const`, `volatile`, `_Bool` or enumerated member, and a
+    member that is not a bit-field must have exactly its type's
+    alignment at an offset that is a multiple of it (`memberOk`), so
+    `_Alignas(8) int n` is refused as well as an under-aligned member;
+    bit-fields are exempt from that check, so a bit-field with GCC's `packed`
+    attribute, `struct S { char c; unsigned n:31
+    __attribute__((packed)); char d; }` of size 6, is admitted. These
+    are refusals of the slice, not of C (the `packed` attribute is a
+    GNU extension).
+
+  Beside them, the intake's existing operand, initialiser and
+  full-expression checks (`slice.union-unseq`, `slice.call-order`,
+  `slice.range`, `slice.init-order` and the rest) still apply to the
+  operands.
+
+  The audit is of a subtraction that is reached. Whether one is
+  reached is the rest of the semantics', and the subtraction adds
+  nothing there; one such entry is *The order of an initialiser's
+  writes* (*Less defined than C17 (6.7.9p23)*, #688): in `long r[2] = { (int *)0 -
+  (int *)0, (exit(0), 0) };` C17 6.7.9p23 allows the second value first,
+  ending the program before the subtraction, while the semantics takes
+  list order and reaches the undefined null subtraction (Codex round 6
+  of PR #706). Against C17 6.5.6p9, each guard of `Red.ptrDiff` is as
+  defined as C17 or more for operand values that the model computes as C17 does and
+  that keep the block of the object they point into: the one block of `Mem.SameObj` is more
+  defined than one array object (c17-14, c17-17), and its
+  ambiguous-pointer rules are relational comparison's (restriction 3);
+  two string literals are distinct objects, the model's choice of
+  6.4.5p7's unspecified storage (*String literals*, *Model choice:
+  distinct storage*). C17 6.4.5p7 leaves unspecified whether the two
+  occurrences in `"xy" - "xy"` are one array; if distinct, 6.5.6p9
+  makes the subtraction undefined, and if one, it is 0, as GCC folds
+  it. The model takes distinct arrays, so its two blocks make the
+  subtraction undefined;
+  `0 < sz` holds of every `WellTyped` subtraction (the frontend's
+  `PtrDiffOK`); two elements of one array are a whole number of
+  elements apart at any offset, packed or member arrays included, so
+  the divisibility guard holds of every subtraction C17 defines; the
+  range guard is C17's; the operands are unsequenced (6.5p3), and
+  `NoConflict` makes conflicting accesses in them undefined, as 6.5p2
+  does, except that it takes no account of the sequencing a call inside
+  an operand gives (6.5.2.2p10): with `x == 0` on entry and `peek()`
+  returning `x`, `((x = 1), a + 1) - ((peek() && x), a)`
+  is kept out by `slice.call-order` (*Unsequenced accesses (6.5p2)*,
+  tests/intake/reject/call-order.c, tests/intake/reject/ptrdiff-call-order.c). Its less defined cases come from the operands' values and
+  accesses. They are sorted below by kind, each kind an existing entry
+  that other operators already reach (restrictions 7, 8 and 13, the TS
+  6010 provenance reading, `c17-143` and #514, and union `Touch.Same`
+  with #455), with representative instances for each. The instances
+  illustrate the entries and are not a list of every route by which a
+  subtraction reaches one:
+  - *provenance lost or replaced*. A pointer from foreign startup data
+    or foreign storage no announcement describes (restrictions 7 and 8,
+    the *Restrictions on the environment* entry of *Not yet kept out*),
+    and a pointer the units rebuild from bytes that are not one
+    pointer's fragments in order, each byte of a determinate integer
+    value (an indeterminate one gives `mixed`, below), which decodes as an integer-to-pointer
+    conversion taking provenance only from the blocks live and exposed
+    at the load: `int a[2]; int *p = a + 1; unsigned char zero = 0;
+    __builtin_memcpy((unsigned char *)&p + 7, &zero, 1); p - a` with `a`
+    never exposed has empty provenance (Codex round 4 of PR #706), and
+    with `p = a + 2` and an exposed `int b[2]` placed just after `a`, the
+    rebuilt `p` is `b`'s start, so `p - a` relates two blocks and no
+    `Mem.SameObj` rule applies, although `a` is still live (Codex round
+    5 of PR #706). C17 keeps the pointer's value through such a rewrite
+    (6.2.6.1p4, 7.24.2.1p2) and defines both differences (6.5.6p9):
+    *less defined than C17*, by the model's TS 6010 reading (*Empty
+    provenance through a union or a copy*), which pointer arithmetic
+    and relational comparison reach too;
+  - *a determinate C17 value loaded as `mixed`*: the same `p`, its top
+    byte replaced by the top byte (also 0) of a pointer to a local `x`,
+    then `x`'s lifetime ends: C17 keeps `p`'s representation
+    (6.2.6.1p4, 7.24.2.1p2), while the model keeps the copied
+    fragment's tie to `x` and `Decode.ptrIndet` loads `p` as `mixed`,
+    which no `Red.ptrDiff` operand matches (Codex round 4 of PR #706).
+    The fix of #514 is tracked by `c17-143`, whose criterion excludes a
+    byte that stays in a pointer object until it is copied out, so this
+    pointer-valued load is an obligation of its own, recorded here and
+    on #514 (Codex round 8 of PR #706): a load of a pointer object whose
+    bytes still represent a pointer into a live object must give that
+    pointer, not `mixed`;
+  - *an indeterminate C17 value*: an uninitialised pointer object whose
+    address is taken, some of whose bytes `__builtin_memcpy` copies
+    from a valid address while the rest stay indeterminate, gives
+    `mixed` too, where C17 gives an unspecified value for a
+    representation that is not a trap (6.2.6.1p5, 6.3.2.1p2), which
+    must then still satisfy 6.5.6p9 (*Using an indeterminate value*,
+    an operand limitation of every pointer operator);
+  - *two members of one union*, one access a store and the other a
+    store or a read, which `NoConflict` counts as a conflict
+    (`Touch.Same`) where C17 6.5p2 sees two objects (6.2.5p20), reached
+    by every operator whose operands are unsequenced (6.5p3; not `&&`,
+    `||`, `,` or `?:`, which sequence theirs). Both arms of
+    `Touch.Same` apply: members of the same size at the same offset
+    (*Union members of the same size at the same offset*), and a
+    selector-free character or `_Bool` access overlapping a wider
+    member's bytes (*A byte member reached through a pointer*: `long
+    f(unsigned *p, unsigned char *q) { return ((*p = 1), a + 1) - ((*q
+    = 2), a); }` with `&u.i` and `&u.c`, Codex round 3 of PR #706).
+    Through pointers the environment hands over, taken from the
+    members, this is the entry *Pointers the environment hands over*.
+    Within the units it is a member reached through a converted
+    pointer, whose member-aware accesses are #455 (Codex rounds 2 to 4
+    of PR #706: with `union { long l; long long ll; } u = {0};`, `void
+    *base = &u; long *p = base; long long *q = base; ((*p = 1), a + 1) -
+    ((*q = 2), a)`, distinct types of one size; for two views of the
+    whole union's address of an `int` and an `unsigned` type the agreed
+    reading in *Byte, member and union views through converted
+    pointers* is one scalar object, 6.7.2.1p16 and 6.5p7);
+  - *two argument strings of `main` in one host array*: `ArgStrs`
+    gives each its own block, so `argv[2] - argv[1]` is undefined where
+    such a host makes it defined (restriction 13, whose guarantee
+    excludes those hosts).
+
+  No new entry is needed: each kind is one of those entries, and a
+  further instance of one belongs to that entry; the one obligation
+  these entries do not already state, the pointer-valued load above,
+  is recorded with #514.
+  Tests: tests/intake/accept/ptrdiff.c (element sizes 1, 2, 4, 8 and 12, signs,
+  one past the end, a scalar as one element, an array member, a
+  `const` pointee, initialisers), tests/intake/reject/ptrdiff-void.c,
+  tests/intake/reject/ptrdiff-layout.c (a structure pointee outside the
+  slice's layouts),
+  tests/intake/reject/ptrdiff-range-read-{left,right}.c (an operand
+  that reads an object, under a range designator),
+  tests/intake/reject/ptrdiff-init-hoisted.c (a later self-naming
+  initialiser, #710), tests/intake/reject/ptrdiff-union-unseq.c (two
+  union members stored in the two operands), tests/lean/IntakeTests.lean
+  (`ptr_diff_intake`, `ptr_diff_typed`),
+  VerifiedCC/Proof/Progress/ScopeTests.lean (`scN_ptrDiff`), and
+  VerifiedCC/IR/Lc/LowerTests.lean (one `ptrDiff`, scaled).
 * **Truth values** (`truth`): a pointer is true unless null (6.3.2.3p3,
   6.8.4.1p2); a pointer to a dead object has no truth value (6.2.4p2).
 
@@ -5088,8 +5247,11 @@ operand or the intake to refuse it (lean-c-frontend
   `vla-ptrdiff-fixed-refused`, `vla-vmtype-pointer`): `p - q` for `Row
   **p, **q` (`typedef int Row[n]`) is the ordinary `ptrDiff`, which does
   not compare the rows' lengths (C17 6.5.6p3, 6.7.6.2p6; *Known
-  imprecisions*). Refused as `slice.vla` (any pointer subtraction is
-  refused too, as `slice.expr`).
+  imprecisions*). Refused as `slice.vla`. Since #706 the intake admits
+  ordinary fixed-stride subtraction subject to the checks of *Subtraction
+  in the intake* (*Pointer operations*), which still refuse a `void *`
+  operand and an element size of `2 ^ 63` or more; a subtraction of
+  pointers to a variably modified type, `int (*)[n]`, stays refused.
 * **Packed and under-aligned members** (mutant
   `vla-decay-packed-refused`). A decay asks the
   designator type's natural alignment whatever the structure's layout,
@@ -8355,8 +8517,9 @@ Each external function is specified by a `Contract`:
   environment may compute silently for ever instead of responding: the
   environment's obligation (a contract can so tell a function that never
   returns but computes for ever from one that must respond, as `exit`,
-  which terminates). It is part of the contract format shared with the
-  frontend interpreter's libc model (PLAN.md, *External functions*), and
+  which terminates). It is part of this compiler's contract format,
+  which is to be unified with the frontend interpreter's libc model
+  (PLAN.md, *External functions*; follow-up work, not yet shared), and
   the semantics does not check it: `Step.envIdle` needs no permission,
   and the theorems' guarantee does not depend on `diverge`. Divergence is
   not an event, and a forbidden one is the environment's breach only of
@@ -8563,9 +8726,9 @@ The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
-slot records; AbiMatch's proof that it preserves the view at the target;
-and the move of function specifications (`CallSpec`) to the view, which
-is #239.
+slot records; and AbiMatch's proof that it preserves the view at the
+target. Function specifications (`CallSpec`, `CallEntry`) see the view
+too (#239, *Function specifications*).
 
 **Foreign static storage exposed through a call** (PR 21's third
 review). A foreign function that hands the units the address of storage
@@ -11082,10 +11245,33 @@ are about the open semantics `openLTS` in an environment `E`.
   the entry too, a postcondition on the result, the memory after the
   matching `retOut` and the invocation's trace, and what a process end
   (`ends`) and a trap (`trap`) during the call must satisfy, given the
-  invocation's trace up to them. Memory is seen as a contract's
-  precondition sees it (`Mem.envView`, private blocks included; the
-  response checks, `Contract.allowed`, receive no `Mem` argument,
-  though they may see a `retOut`'s snapshot in the trace).
+  invocation's trace up to them. Memory is the shared view
+  (`Mem.sharedView`, *The shared view*; #239): the live shared blocks
+  with a revealed address, their defined integer bytes and their
+  `va_list` records, by address, as the response
+  checks (`Contract.allowed`, `EnvSpec.topLevel`) see it, of the waiting
+  memory before the entry's operations and of the waiting memory the
+  matching `retOut` reaches. The two interfaces differ otherwise: an
+  external precondition (`Contract.pre`) receives the arguments as unit
+  values with their provenance (`Mem.argView`) and the view after the
+  call shares their blocks, while a specification receives the ABI
+  arguments of the `callIn`. Neither memory view has a private block
+  (its descriptor or its bytes), but the views and the trace can still
+  carry facts about private storage, which a specification may use: a
+  shared pointer fragment to a private pointee with a revealed address
+  has a value, one byte of the pointer's numeric representation; each
+  `retOut`'s snapshot, the matching return's included, is in the trace,
+  constrained by the source only at the bytes of live shared objects
+  (`Mem.SnapOK`: at a private address a source return admits any byte
+  or none) and equated by the boundary relation with the target's whole
+  data memory (until #699); and an access to a private `volatile`
+  object is an event with its value. Facts that need the raw memory (an
+  unobserved private `static`'s contents) are
+  `CImplementsFrom`'s invariant, over the raw memory. The
+  specification's predicates are over the source projection: carrying
+  one to an image needs a proved correspondence for what it observes
+  (a byte the source masks may hold any value in the image;
+  `docs/design/IMAGE-CHECK.md`, section 4).
 * **`CallInTotal`**, from a waiting configuration whose top frame is no
   internal one (with one, the callee could return into it with no
   `retOut`): no execution of the
@@ -11954,10 +12140,11 @@ justified*):
    VerifiedCC/C/SemTestsPtrBytesRed.lean and VerifiedCC/IR/Lc/SemTests.lean
    `lc_amb_link`, `lc_amb_crossed`, `lc_amb_crossed_rel`, `lc_amb_alias`).
    *Not less defined than TS 6010's user disambiguation (C17 6.3.2.3p5–6
-   leaves the mapping implementation-defined)*; subtraction is refused
-   anyway, of any two pointers, by `slice.expr` (`Slice.checkExpr`
-   refuses every pointer subtraction; `slice.vla` for variably modified
-   pointees); the integer-to-pointer refusal of `slice.conv`
+   leaves the mapping implementation-defined)*; subtraction is in the
+   intake since #706 and takes the same `Mem.SameObj` rules, with the
+   subtraction guards above, so the same holds for it (*Pointer
+   operations*, *Subtraction in the intake*; `slice.vla` still refuses
+   a variably modified pointee); the integer-to-pointer refusal of `slice.conv`
    (`(int *)n`, `Slice.checkConv`) is lifted by #440 PR 3b, with the
    pointer-to-integer one (*The decision-72 refusals*, *Lifted by #440
    PR 3b*), and `slice.ptr-bytes` (member accesses to a union with at least two
@@ -11999,7 +12186,7 @@ justified*):
    `*p` in our units is undefined in the source the theorems compare
    with (the integer has no provenance, and `x` has no block), and the
    guarantee ends there: foreign pointers in foreign data are outside
-   the slice-1 guarantee (and in a foreign thread-local's initialiser, at startup and at each `spawn`, where a use that needs its provenance (a dereference, arithmetic on the pointer, a same-object comparison, a contract's validation of or read through it) would fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2). Preserving them needs the relocations and the
+   the slice-1 guarantee (and a foreign thread-local's initial pointer to or just past a foreign private object, at startup and at each `spawn`, where reconstruction can lose or change the pointer's provenance, and a later use that needs it (a dereference, arithmetic on the pointer, a same-object comparison or a subtraction, a contract's validation of or read through it) can fail, `wrong` or `envBad`, and TRUST states a premise that excludes every execution with one, CONCURRENCY.md 6.2; handing a unit a pointer into private thread-local storage is the separate `envBad` rule of TRUST). Preserving them needs the relocations and the
    local symbols of the foreign pieces, which the link model does not
    have (its foreign pieces are opaque).
 8. **Foreign storage that an announcement cannot describe** (restricting
@@ -12528,8 +12715,9 @@ or none (`Conv.intToPtr`, `Mem.IntToPtr`;
 rules for pointers reconstructed from bytes (restriction 3): since #440
 PR 2 a relational comparison of distinct unresolved ambiguous pointers
 that share a candidate is defined, and one of pointers into distinct
-objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction stays
-refused by `slice.expr`. A static initializer from an integer constant
+objects with no common block stays undefined (`Mem.SameObj`, 6.5.8p5), and their subtraction,
+in the intake since #706, takes the same block rules and then
+subtraction's own guards (*Subtraction in the intake*). A static initializer from an integer constant
 (`int *p = (int *)16;`: 6.3.2.3p5's mapping, a bare address where no
 object is there, which 6.6p10 lets the implementation accept, as GCC
 does) is admitted too; a pointer-to-integer conversion the frontend
@@ -12665,9 +12853,13 @@ the first entry, from the environment, never had a refusal.
   be differently ambiguous, and compared as TS 6010 does (restriction 3).
   *Not less defined than TS 6010's user disambiguation, at the model's
   block granularity,* since #440 PR 2 (C17 6.3.2.3p5–6 leaves the
-  integer-to-pointer mapping implementation-defined). (Subtraction of two pointers, the restriction's other operation, is
-  refused already, whatever the pointers: `slice.expr`, and `slice.vla`
-  for variably modified pointees, 6.5.6p9.)
+  integer-to-pointer mapping implementation-defined). Subtraction of two pointers, the restriction's other operation, is
+  in the intake since #706 and shares comparison's `Mem.norm` and
+  `Mem.SameObj` block resolution, so two such loads resolve to a block
+  as they do for a comparison; subtraction's own guards (whole
+  elements, `ptrdiff_t` range) then apply, and C17's domain for it is
+  one array object, narrower than comparison's (6.5.6p9; *Subtraction
+  in the intake*).
 * *A copy past a subobject through a pointer read from an object or
   returned by a call*: `unsigned long *t = &s.tag; __builtin_memcpy(t,
   words, sizeof s)` (or `tagp()` returning `&s.tag`) with `struct S {
@@ -12712,11 +12904,15 @@ the first entry, from the environment, never had a refusal.
   as both must still point to the same object (a scalar counting as a
   one-element array, so `&x` and `&x + 1` included), into, or one
   past, one array object, or to members of one structure, later-declared members comparing greater,
-  or of one union, comparing equal; a subtraction of them, under
-  6.5.6p3's complete object types and 6.5.6p9's
-  same-array requirement, is defined the same way, in the semantics only: the intake
-  refuses an `int *` subtraction by `slice.expr`, one of variably
-  modified pointers by `slice.vla`). Ambiguities with no common
+  or of one union, comparing equal; a subtraction of them, whose C17
+  domain is narrower (6.5.6p3's complete object types and 6.5.6p9's one
+  array object, so not two members of one structure or union), shares
+  the model's block resolution, and since #706 the
+  intake admits it: the node's own checks refuse `void *` operands,
+  element sizes of `2 ^ 63` or more, variably modified pointees and an
+  immediate structure or union pointee outside the slice's layouts, and
+  the intake's operand, initialiser and full-expression checks still
+  apply, *Subtraction in the intake*). Ambiguities with no common
   candidate, `(A, B)` against `(C, D)`, are undefined under every
   disambiguation, and one already resolved to a common candidate is a
   block pointer that the existing rules compare, the condition taken over
@@ -12935,7 +13131,11 @@ profile refusal):
   `char *buf`. The same holds for a union of the units whose address
   crosses the boundary (Codex round 2 of PR #279): with foreign helpers
   `word(&g)` and `byte(&g)` returning `&g.i` and `&g.c`, `((*p = 2) !=
-  0) + *q` has no member selector. A refusal by type (any object or
+  0) + *q` has no member selector. A pointer subtraction is one more
+  binary operator with unsequenced operands (Codex round 1 of PR #706):
+  `long f(int *p, unsigned *q) { return ((*p = 1), a + 1) - ((*q =
+  2U), a); }` for an array `a`, with `&u.i` and `&u.u`. A refusal by
+  type (any object or
   function of external linkage, or call to a function not defined in
   the unit, whose type reaches a union of two or more members) would
   refuse every exported union and every interface mentioning one.

@@ -4577,6 +4577,21 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
 
+## Pointer subtraction in the intake (#706)
+
+The intake's checks of `p - q` in `Slice.lean` and `Typed.lean`
+(docs/C-SEMANTICS.md, *Subtraction in the intake*). Each mutation is
+registered with its designated test, which by inspection falsifies one
+of its assertions; the mutations have not been run ("not run" below),
+and the compiler's proofs were not measured.
+
+| Mutation | File | Change | Designated test | Status |
+|---|---|---|---|---|
+| `ptrdiff-void-refused` | Frontend/Slice | Slice: a pointer subtraction of `void *` operands is not refused | tests/lean/IntakeTests `ptr_diff_intake` | not run |
+| `ptrdiff-scale-bound` | Frontend/Slice | Slice.ptrDiffScaleOk: an element size of exactly 2^63 is admitted | tests/lean/IntakeTests `ptr_diff_intake` | not run |
+| `typed-ptrdiff-result` | Frontend/Typed | Typed: a pointer subtraction of any slice integer result type is typed, not only `ptrdiff_t` | tests/lean/IntakeTests `ptr_diff_typed` | not run |
+| `typed-ptrdiff-positive` | Frontend/Typed | Typed: a pointer subtraction of element size 0 is typed | tests/lean/IntakeTests `ptr_diff_typed` | not run |
+
 ## Milestone 6, PR 2 (PIEs)
 
 The rules that let the check read a position-independent executable
@@ -7203,8 +7218,11 @@ a read of a fragment of a pointer to an unrevealed block reveals it at
 either of two addresses with the same low byte. `cs-symaddr-some` is
 killed by `fu_not_symAddr` (`p`'s block at 64 or 320),
 `cs-admits-some` by `o5_not_admits` (an object at 68, where `n` must
-be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used` (the invariant
-holds after the reveal at 68, not at 324). `cs-symaddr-onedef-inside`
+be, or at 324) and `cs-cimpl-inv-some` by `o_inv_used`, an application
+check: it applies `CImplementsFrom` through its every-outcome invariant
+premise, which no longer elaborates once the premise is an existential
+(the invariant holds after the reveal at 68, `o_read68`, and fails after
+the one at 324, `o_inv_not_every`). `cs-symaddr-onedef-inside`
 asks the one-definition clause only of the outcomes, so that operations
 with none make it vacuous; `hh_not_symAddr_noOutcome` kills it.
 `cs-admits-none` makes

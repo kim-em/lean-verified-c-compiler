@@ -70,7 +70,7 @@ def scN (B : List String) : ExprNode → Bool
   | .conv k e _ _ => convOk k e && scE B e
   | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ | .incDec _ _ e _ _ _
   | .ptrIncDec _ _ e _ => scE B e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b | .comma a b | .assign a b
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => scE B a && scE B b
   | .cond c a b => scE B c && scE B a && scE B b
   | .call f args _ _ => scE B f && scArgs B args

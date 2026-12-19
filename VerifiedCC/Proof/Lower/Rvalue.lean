@@ -477,6 +477,23 @@ theorem node_ptrAdd {ty : QualType} {p i sz sub} (ihp : IH X Y p fl) (ihi : IH X
   refine Succ.bindVal (ihi hi) hki fun vi hvi => ?_
   exact Succ.bind (succ_ptrAddFresh (hvi ▸ isIntSty_sty ki) sz sub) fun _ _ => Succ.pure (valOk_ptr hty _)
 
+/-- Pointer subtraction: both pointers, one `ptrDiff`, its `Sty.offset`
+result taken at `ptrdiff_t` (`long`), which is `Sty.offset`. -/
+theorem node_ptrDiff (hc : Compat X Y) {ty : QualType} {a b sz} (iha : IH X Y a fl) (ihb : IH X Y b fl)
+    (h : Typed.node' Y ty (.ptrDiff a b sz) fl = true) : Succ (rvalueNode X ty (.ptrDiff a b sz) fl) (ValOk ty) := by
+  simp only [Typed.node', Bool.and_eq_true, and_assoc, beq_iff_eq] at h
+  obtain ⟨ha, hb, hpa, hpb, hty, -⟩ := h
+  obtain ⟨τa, hτa⟩ := ptr_of hpa
+  obtain ⟨τb, hτb⟩ := ptr_of hpb
+  rw [rvalueNode]
+  refine Succ.bindVal (iha ha) hτa fun va hva => Succ.bind (succ_asTy hva) fun _ _ => ?_
+  refine Succ.bindVal (ihb hb) hτb fun vb hvb => Succ.bind (succ_asTy hvb) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ => ?_
+  refine Succ.bind (succ_styOf' hc.T hty) fun t ht => ?_
+  subst ht
+  refine Succ.bind (succ_asTy rfl) fun _ _ => Succ.pure (valOk_some fun τ hτ => ?_)
+  rw [hty] at hτ; cases hτ; rfl
+
 theorem node_logAnd {ty : QualType} {a b} (iha : IH X Y a fl) (ihb : IH X Y b fl)
     (h : Typed.node' Y ty (.logAnd a b) fl = true) : Succ (rvalueNode X ty (.logAnd a b) fl) (ValOk ty) := by
   simp only [Typed.node', Bool.and_eq_true, and_assoc] at h

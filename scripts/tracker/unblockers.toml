@@ -70,15 +70,6 @@ prs = []
 issues = []
 
 [[unblocker]]
-id = "ptr-diff"
-title = "Pointer subtraction (p - q, of type ptrdiff_t)"
-order = 16
-plan = "milestones"
-milestone = "4 (language slices)"
-prs = []
-issues = [366]
-
-[[unblocker]]
 id = "provenance"
 title = "Subobject provenance (type-punned accesses written inline, back-casts to an enclosing object)"
 order = 32
@@ -798,14 +789,15 @@ code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
 
-# The subtraction of two pointers (C17 6.5.6p9), which the intake refuses
-# whatever its operands (Slice.lean, ExprNode.forbidden?); its variably
-# modified form is slice.vla. Before the catch-all, whose aggregates it
-# is not.
+# A pointer subtraction whose element size is 2^63 bytes or more
+# (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
+# an aggregate. The frontend's declarators refuse such types, so no
+# source is expected to reach it. Pointer subtraction itself is in the
+# slice since #706; its variably modified form is slice.vla.
 [[rule]]
 code = "slice.expr"
-match = "^pointer subtraction \\(of type ptrdiff_t\\) is outside the slice$"
-unblocker = "ptr-diff"
+match = "^a pointer subtraction whose element size is 2\\^63 bytes or more"
+unblocker = "bounds"
 
 [[rule]]
 code = "slice.expr"

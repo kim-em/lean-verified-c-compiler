@@ -19,13 +19,17 @@ No other verified C compiler is run, read or shown (decision 47).
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
 | `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
-| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the two tables use (Python 3.9 and later; `tomllib` needs 3.11) |
+| `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
 | `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
-| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/2`; version 2 records, for each of lean-cc's units, whether one of its reasons has a code, and the generator reads no other version) |
+| `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
+| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
+| `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
+| `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
+| `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
 | `tests/tracker_test.py` | unit tests (run by `tests/run.sh`; the deployment-check tests need `jq`, which CI installs) |
 
 ## Collecting
@@ -328,6 +332,149 @@ from a smoke-mode (or unrecorded-mode) file is labelled so next to its
 value, and the index never uses it in a ratio. The host runtimes above are not a substitute for either. The index's runtime columns, and the
 program pages' ratios, appear once a `lean-cc` results file is given;
 until then the index says so and the program pages show the baselines.
+
+## What the runtimes measure
+
+Every runtime number on the page leads to an account of what was timed.
+Each runtime ratio on the index (the *host runtime* and the benchmark
+protocol's *runtime* columns) links to its program page's section on it,
+and both column headings link to the index's section *What the runtimes
+measure*, which says in a few sentences what each column times and links
+`collect.py`, the programs file, `bench/run.py`, `docs/BENCHMARKS.md` and
+the repository's own benchmark inputs (`bench/embench/`, `bench/lua/`,
+the classics), at the revision the results were collected at (the
+results' `commit`), where the collection checked them (see below).
+
+On a program page, *What the host runtimes measure* (for a row that runs)
+gives the sources, each linked at the revision measured (see below); the include
+directories; the generation step, if any, with the record files it reads
+(`gen_inputs`), its working directory (the repository's), its `ROOT`
+argument (the row's `root`, `gen_root`) and its `CC` (the collection's
+gcc); the defines (`fib`'s `-DFIB_MAX=...`, from `bench/run.py`,
+and the like); the compile and link commands and each compiler's version;
+the run's arguments, standard input file, other data files (`inputs`) and
+the variables it unsets; and what is timed: the whole process, from its
+launch to its exit (wall clock around Python's `subprocess.run`, its
+standard output and error read through pipes), as one checked run (the warm-up), then up to `run_reps`
+timed runs, each checked again, and the median of all of them (timing stops at the first that
+fails, and then no time is shown; with `--run-reps 0`,
+that nothing was timed). Commands are shown as a shell would need them:
+each real argument quoted where it has to be, placeholders (`CC`,
+`LEVEL`, `UNIT`, `-IDIR` for each include directory, ...) as they are. A library with no
+`main` is run through a driver of ours (`repo_srcs`): the page links the
+driver and says what it calls and how many times (`driver_calls`, which
+every such row must have; `collect.py` refuses one without it). These
+come from the results file: `collect.py` records the build and run of
+each row that reached its build (`build`; a row with missing inputs or a
+failed generation step has none) with no host path (files as this
+repository's paths, a record's paths or `generated/` names; arguments,
+the generation step's link arguments included, redacted as a refused
+option's are, a toolchain file by its base name), the timed runs per row
+(`run_reps`), the programs file's path in the repository
+(`programs_file`; null for a `--programs` file elsewhere, which is not
+linked), whether `bench/fetch.sh` checked the rows' cached inputs
+(`inputs_checked`: false with `--no-verify`, when no row has a record's
+files, or when they no longer verify against the same manifest after the
+builds; the page then says the files linked are the pinned ones, not
+confirmed to be the ones built), `bench/run.py`'s input fingerprints (null for a file that could
+not be read; the collection stops if the manifest changed while the
+cache was checked against it), workload table and
+repository inputs at the revision (`inputs`, `workloads`, `repo_inputs`),
+and the repository paths the collection checked its checkout had as at
+the revision, as `git status` compares them (`verified`): each is in the commit and `git status` shows
+nothing under it (modified, staged, untracked or ignored), with `HEAD`
+still the commit. A row's own paths (its build's `verified`: its files,
+`collect.py`, the programs file, and `bench/run.py` for a workload's
+build) are checked before its generation step and builds and again after
+them, and the programs file (by its real path, the one read) and
+`bench/run.py` also before they are read (and `collect.py` at its
+start); the paths every page links (`collect.py`, the programs file,
+`bench/run.py`, `docs/BENCHMARKS.md`, `bench/expected.tsv`, the workload
+table's repository files and directories) at the start and the end of the
+collection. Arguments, defines and link arguments are published as
+given, except an absolute path operand whose first component is a
+directory of the host (a generated archive in a generation step's link
+arguments, or a host path given in a row; a slash in literal text such as
+`-DN=(100 /20)` is kept; the build lists the arguments so shortened,
+`redacted`, and the page says they are not runnable as shown), shown
+as its `generated/`, record or repository path, or its base name (a
+system path, such as a toolchain archive or `/usr/include/...`, by its
+base name too). An include directory of a record is shown with the
+headers the record fetches under it, each linked; one of a GitHub archive
+as its tree page; one of another archive by its path in the archive (its
+headers not listed). An external generation script is shown as `SCRIPT`,
+named beside the command. Only a checked path is linked at the revision; any other
+repository path is named, with why it is not linked. Third-party files
+are linked by the manifest instead (below). A row with host
+runtimes but no `build`, or results with host runtimes but no `run_reps`
+or `inputs`, is a data error. The program page's own runtime numbers
+(each host median, each protocol median and runtime ratio) link to these
+sections too.
+
+For a benchmark workload, *What the protocol runtimes measure* gives
+the `bench/run.py` recipe the collection loaded for it (from
+`workloads`; attributed to the revision only when the collection checked
+`bench/run.py`), in the modes of the results files shown (both modes for a
+file whose mode is not recorded; a mode's build and run once, or once
+per mode where the modes differ): the build (sources, include
+directories and the repository files in them, defines, libraries) and
+the run (arguments, files given as arguments, such as the Lua scripts,
+the untimed reference run and its reference file, and the validation run,
+whose defines the results files do not record); what a harness of ours
+that is the workload's `main` calls (`bench/embench/harness.c`); and, for each results
+file shown, the compiler, `CFLAGS` and `LDFLAGS`, the metric, the median
+of how many timed runs after how many warm-ups, the mode, the protocol
+version and the pinned CPU (or that it was not pinned, or that the file
+does not say), with links to `docs/BENCHMARKS.md` and `bench/run.py`.
+The results files record no revision, so the page checks them against
+the collection's: when every file's `build_id` (which covers the
+sources, include directories, defines and libraries, but not whether
+CoreMark's `FLAGS_STR` is given), arguments, untimed runs' arguments and
+reference files, and SHA-256 fingerprints of the workload's repository
+inputs (its mode's own) are those of its mode's recipe, and the
+collection checked those inputs and `bench/run.py` (`verified`), it says
+so, and that those fingerprinted repository files (named; none for a
+workload with only third-party sources) are the ones measured, and
+otherwise names each discrepancy, with what the file recorded (a file
+of unrecorded mode is checked against no recipe). The protocol times
+from a run's launch to its `wait4`, its standard output and error going
+to files. Evidence a results file does not record (a build id,
+arguments, a fingerprint, the manifest's) is said to be missing, not
+taken for a difference; the median is of the file's recorded samples
+(the value shown is the recorded median, whatever `statistic` says; the
+number of runs given by the samples, and any disagreement with, or
+absence of, its recorded `reps`; a
+missing or negative `warmup` is said to be so); for a workload whose
+expected value it recorded (`check: recorded`), that the value was taken
+from the first run of the measured recipe, which passed the other output checks, and
+the later runs had to match it; for the Lua workloads, that startup code
+named by `LUA_INIT_5_4` or `LUA_INIT` would run in each timed process and
+is not checked; a fingerprint
+that is not a SHA-256 counts as missing; and include directories or headers its
+CFLAGS add are named, as the fingerprints do not cover them. `bench/expected.tsv`, which the runs' outputs are checked
+against for the warm-up and timed runs (all but a first run of the
+measured recipe that supplied a missing value; an untimed reference or
+validation run is checked as its page says), is not fingerprinted, so the page links the collection
+revision's and says so. The third-party files are pinned by
+`tests/MANIFEST`, which the results files fingerprint whole: the page
+says they are the ones measured only when every file's manifest
+fingerprint is the collection's and nothing else differs; that a file was
+measured with another manifest, whose pins may differ, when its
+fingerprint differs from the collection's; and that its pins are not known
+when it records none. When the collection itself recorded no manifest
+fingerprint, the page says this checkout's manifest cannot be matched to
+it, rather than that it differs.
+
+A repository file is linked as its GitHub page at the results' revision.
+A record's file is linked from its `tests/MANIFEST` record: a fetched
+file at its URL (a GitHub or GitLab raw URL as its page at the pinned
+commit), a file of a GitHub archive as its page at the archive's commit
+or tag, and a file of another archive as its path in the archive, linked
+to the archive's URL (each path URL-encoded). The manifest is read, as
+`bench/fetch.sh` reads it, from the checkout
+`generate.py` runs in, and only when its SHA-256 is the one the
+collection recorded (`inputs`); otherwise the record files are named but
+not linked.
 
 ## Packages
 
@@ -638,6 +785,135 @@ alone, that every unblocker without a `no_demo` is the only blocker of
 some program, and that `generate.py --check-witnesses` exits 0 on that
 collection. So an unblocker left with no only-blocker program fails the
 tests, not just the page's annotation.
+
+## Theorems
+
+Some programs have a sample theorem (ledger 156, issue #698): one
+interesting fact about what the program prints, such as the value of a
+line (fib's line 38 is `39088169`), not an exhaustive description of its
+output, proved in Lean of the C semantics of the unit lean-cc compiles
+for it, and carried to its machine code by the compiler's safe-program
+corollary. The fact is short to state and hard to get without the whole
+package: the C semantics of every statement the program runs, and the
+compiler's correctness (Kim's preference, relayed by the coordinator,
+2026-12-19). The page's Theorem column (and a row of the program's own
+page) shows the C statement's text, links each statement to its lines at
+the revision published (or, when the table was read at another revision
+than the published one, says so), and names the proofs `theorems.toml`
+lists for it, or says "no proof named yet"; a program with no row shows
+nothing. A row's theorem is shown only for a result built from what its
+program module records: the program's workloads, its one source path,
+that source's SHA-256 and the defines (`collect.py` records each
+program's `defs` and `unit_sha256`; a result without them shows none).
+The digest is the source's before the program's first build, and is
+recorded only if the source has it again immediately before and after
+every compiler invocation (each compile, each repetition of one, and
+each link), so an edit between invocations drops the theorem; an edit
+made and reverted within a single compiler invocation is not detected
+(the digests bound what was on disk between invocations, not what one
+compiler read).
+The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
+
+*What a theorem is about.* Its subject is the unit recorded in the
+program's `Program.lean`, compiled with `-O1` on the host whose headers
+that module lists, not the runner's binary whose results the row shows:
+the runner compiles the same source, but with its own headers and by
+another path, and at every level, so its unit and object need not be
+the recorded ones byte for byte.
+
+The theorems are the `TrackerTheorems` library, one directory per program
+(`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
+or its correctness theorems import depends on it
+(`scripts/spec-imports.sh`). Each program has:
+
+* **its program** (`Program.lean`, generated: do not edit), the
+  post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
+  canonical document of its AST record (`-fvcc-ast-record`), embedded by
+  `ast_document%` (`TrackerTheorems/Embed.lean`), which decodes it at
+  elaboration: that the term is the document's program rests on that
+  elaborator, the frontend's decoder and the freezer, which the kernel
+  does not check. `scripts/tracker/theorem-ast.py` writes it, with the
+  defines of the program's `bench/run.py` workload (for fib,
+  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  its document, which the check compares on every host, and lists the SHA-256 of the system
+  headers the record names (the presumed names of the system files the
+  unit's tokens come from, each refused unless an existing absolute file;
+  the unit also depends on headers of macros only, which it does not
+  name);
+* **its statements** (`Spec.lean`): the C theorem, that in the open
+  semantics of the unit (`C.openLTS`), from every initial state, in the
+  environment `Common.env` (`putchar`'s contract and a hosted program's
+  top-level caller, `VerifiedCCSpec/C/Libc.lean`, trusted), no execution
+  has undefined behaviour and every behaviour `Common.Says` the fact: the
+  characters the program passes to `putchar` (`Common.text`, the bytes
+  the calls attempt) have the property (for fib, `Common.Piece '\n' 38
+  "39088169"`: line 38, counting from 0, is `39088169`), or, where the
+  environment broke its contract, or idled for ever in a call of
+  `putchar`, those passed before are a prefix of characters that have
+  it, or the environment stopped before calling the program in (nothing
+  else: in particular no divergence of the program's own); and the
+  machine-code corollary, that every behaviour of the linked, loaded
+  machine code is, through the boundary relation, a source behaviour that
+  says the fact, or extends a prefix after which the environment broke
+  its contract, or is a stack-exhaustion fault after a prefix of one.
+  Each is `Common.CSpecOf program FACT` or `Common.MachineSpecOf program
+  FACT` (`TrackerTheorems/Statements.lean`). The fact is about the
+  characters the program passes to `putchar`, not that each was written:
+  `putchar` may fail (`EOF`), and what startup and `exit` write is not
+  constrained. The output on descriptor 1 that `putchar`'s responses
+  record is the stream `stdout`'s (the contract's reading, so a buffered
+  C library keeps it: call by call, the bytes each call wrote to the
+  stream, not what reaches the file, which a later write error may
+  lose); startup and `exit` list no reads of modeled memory, `stdout` is
+  open and of byte or no orientation, as at startup, its buffer is the
+  library's own, no foreign code runs inside the library's startup,
+  `putchar` or `exit` (a constructor or `atexit` handler, a signal
+  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
+  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
+  called with `main`'s value; whether it then ends the process, or blocks
+  in its flush, the theorems do not say), all the state of the library that `putchar`
+  touches (the stream's control object, buffer and error indicator) is
+  outside the memory the operations model, and no signal ends the process during a call, at
+  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  contract asks each call to return, while the open semantics also lets
+  the environment idle in one for ever, a behaviour the fact allows); the program is called
+  in as a function the startup can call with no arguments, which for each
+  program its proof shows is `main` (fib's `callIn_main`);
+* **its proofs**: the full description first, `Common.Outcome` of the
+  program's whole output (fib's `c_run` and `machine_run`: the run, the
+  call in, exactly the calls of `putchar` with the output's characters,
+  in order, each returning as its contract allows, then the return of 0
+  and the `.exit 0` response; the environment stopping at the top level; or a breach,
+  whose trace ends with the breaching event, or an idle call of
+  `putchar`, after a prefix of the run), from which the fact follows
+  (`Common.says_of_outcome`, `TrackerTheorems/Says.lean`); the full
+  description by a derivation of `Run.Reach` (every
+  execution reaches a final state through states of an invariant, but for
+  the environment's waits), composed one function at a time, with the
+  program logic (`VerifiedCCLogic`) and the library's own lemmas
+  (`TrackerTheorems/Logic`); the corollary from it and
+  `Main.compile_safe`, with the image's placement of the startup blocks
+  consistent (`Main.pin_consistent`) and the C theorem's start
+  (`reach_init`) taken from a startup memory with the image's placement
+  facts recorded.
+
+`tests/run.sh`'s `theorems` area checks that each program module is the
+unit lean-cc compiles now (`theorem-ast.py --check`; SKIP on a host whose
+system headers are not those the module lists; once they match, any
+other unit fails; a module or source that changed during the check, from
+the bytes it validated, fails instead of either verdict), and that each statement is a definition of a
+proposition in the row's `file` whose value is, as written, the generic
+statement of its place applied to the row's program and a fact, the
+same for both (`Common.CSpecOf program FACT`, then
+`Common.MachineSpecOf program FACT`, `TrackerTheorems/Statements.lean`:
+those, `Common`, the contracts and the fact are what a reader trusts),
+with `program` the row's `ast` module's (checked
+for a row with no proofs named too), and each proof a theorem whose declared type is that
+statement, with the standard axioms only (`theorem-proofs.py`, which
+also refuses each row's proofs swapped, for that reason); the audit
+(`scripts/audit.sh`) covers the library as it covers every Lean file.
+When lean-cc's unit for a program changes, regenerate its module with
+`theorem-ast.py` and fix the proofs.
 
 ## Deployment and security
 

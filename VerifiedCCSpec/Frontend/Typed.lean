@@ -34,7 +34,7 @@ The facts, all at the slice's types (`Slice.Ty`: the integer types of
   integer operators, performed in that type's signedness and width
   (`arithOk`, `cmpOk`), the same type for both operands but a shift's
   right one (`rightOk`), `int` for the result of a comparison and of
-  `!`, `&&`, `||`, pointer arithmetic and comparison as `node'` checks
+  `!`, `&&`, `||`, pointer arithmetic, subtraction and comparison as `node'` checks
   them (see it), the left operand's type for an assignment's right operand
   and result, the function type's parameter types for a call's arguments
   and its result type for the call, whose function type is compatible
@@ -484,6 +484,12 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- A positive element size: an index of 64 bits that does not fit
   -- `ptrdiff_t` then moves the pointer out of every object (C17 6.5.6p8).
   | .ptrAdd p i sz _, fl => expr X p fl && expr X i fl && isPtr p && isIntTy i && qIsPtr ty && decide (0 < sz)
+  -- Pointer subtraction (C17 6.5.6p9): two pointers of the slice, the
+  -- result `ptrdiff_t` (`long` on x86-64, the lowering's `Sty.offset`), a
+  -- positive element size below `2 ^ 63` (`Slice.ptrDiffScaleOk`, which
+  -- selection's `ptrDiff` rule needs).
+  | .ptrDiff a b sz, fl => expr X a fl && expr X b fl && isPtr a && isPtr b &&
+      QualType.slice? ty == some (.int .long) && decide (0 < sz) && Slice.ptrDiffScaleOk sz
   | .logAnd a b, fl | .logOr a b, fl => expr X a fl && expr X b fl && isScalar a && isScalar b && qIsInt ty
   -- A `void` conditional has `void` operands (C17 6.5.15p3: a `void`
   -- operand pairs only with another; p5: the result is `void` then, and
