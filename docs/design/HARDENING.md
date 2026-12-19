@@ -850,14 +850,16 @@ design note before its first PR*.
   `emit_stackProbed` quantifies over every successful `emit` on an
   `Mx.Unit` under an assignment satisfying `RegsOk`, below the C intake, so a dynamic restore reachable from
   `emit` would falsify it (and S1b2's `emit` corollary) before any C
-  source is admitted. The admission PR below is the one that makes them
-  reachable from `emit`, and it adds the no-dynamic-allocation premise
-  to `emit_stackProbed` and S1b2's `emit` corollary as well. Admitting a dynamic
-  allocation (lifting the driver profile's VLA refusal and the intake's
-  `slice.vla`, or the frontend's `__builtin_alloca` refusal) changes
-  the trusted intake, so it is milestone 9's separately marked TRUSTED
-  PR (7b for VLAs, 7c for `alloca`, docs/design/VLA.md section 10),
-  after S2a and S1b2. The refusal of a unit with a dynamic allocation
+  source is admitted. Milestone 9's TRUSTED VLA admission PR (7b,
+  docs/design/VLA.md sections 7 and 10), after S2a and S1b2, is the one
+  that makes them reachable from `emit`, for every dynamic `Mx` form,
+  the `alloca` ones included (`emit` takes any `Mx.Unit`), and it adds
+  the no-dynamic-allocation premise once, to `emit_stackProbed`,
+  `compileObj_stackProbed` and S1b2's guarantee. Source admission
+  changes the trusted intake and is split: 7b admits VLAs (lifting the
+  driver profile's VLA refusal and the intake's `slice.vla`), and the
+  later TRUSTED 7c admits `alloca` (the frontend's `__builtin_alloca`
+  node), with no further change to the emitter or the premises. The refusal of a unit with a dynamic allocation
   under `-fstack-clash-protection` lands before it, vacuous, in
   milestone 9's TRUSTED 7a; it is what establishes the static premise below for every unit the flag
   covers. The refusal is a driver gate (trusted driver code, re-run on
@@ -878,9 +880,9 @@ design note before its first PR*.
   refusal from the recorded setting; a unit whose note lacks the field
   is not given the interim guarantee on that path. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
-  from a saved mark) is outside `StackProbed`, so from that admission PR
+  from a saved mark) is outside `StackProbed`, so from 7b
   until S2b, S1a's `emit_stackProbed` and `compileObj_stackProbed` and S1b2's guarantee carry
-  the premise that the unit has no dynamic allocation: the admission PR
+  the premise that the unit has no dynamic allocation: 7b
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
@@ -1445,7 +1447,7 @@ sketched:
 | P2b1 | P1, P2a |
 | P2b2 | P2b1, S1a |
 | P2b3 | P2b2 |
-| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); P3 installs the protector's refusal of dynamic allocations whichever of it and milestone 9's admission PR lands first |
+| P3 | P2b3 (its aggregate-return end-to-end fixture also milestone 4's by-value return slice); milestone 9's 7a (docs/design/VLA.md), whose AST predicate (`VerifiedCCSpec/C/Vla.lean`) the protector's gate uses. P3 installs and tests that refusal of dynamic allocations, on the ordinary and frozen paths, whichever of it and milestone 9's admission PR lands first |
 | P4 | P3, milestone 9's VLA admission PR (7b in docs/design/VLA.md), covering every dynamic form as S2b does; the `alloca` admission (7c) follows the frontend's `__builtin_alloca` registration and repin (section 8) |
 | C1b | C1a |
 | C1c | C1b, the companion's independent CET bits (filed and repinned first) |
