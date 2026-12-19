@@ -1,0 +1,185 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import Lean.Elab.Tactic
+import VerifiedCC.Compile.Lower
+import VerifiedCCSpec.Frontend.Typed
+import LeanCFrontend.Frontend
+
+/-! Unit tests of arrays of arrays and pointers to arrays in the intake
+(aggregates PR C, #709): the object types `Slice.QualType.object?` admits
+(arrays of arrays of the slice's scalar types, to any depth, flattened to
+their scalar elements), the pointee types `Slice.QualType.elem?` admits
+(`Slice.Ty.arr`), the decay of an array of arrays to a pointer to its row
+(`Slice.checkConv`), conversions to pointers to arrays, and what stays outside (arrays of arrays of
+structures, pointers to arrays of unknown length or of structures,
+automatic initialisers of an array of arrays, `Slice.rowsOnPath`). The
+three type-level theorems (`object_multidim`, `ptr_to_array_types`,
+`decay_row`) are the named tests of mutations of
+`scripts/mutation_check.py` (docs/design/MUTATIONS.md); the rest
+(`backcast_array`, `multidim_programs`, `multidim_outside`) are
+regressions. This module imports no proof, so that a
+mutant the proofs would also reject is still killed by its named test. -/
+
+namespace VerifiedCC.MultidimTests
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Compile VerifiedCC.Frontend
+
+open Lean Elab Tactic in
+def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
+  unless a == b do throwError m!"got {repr a}, want {repr b}"
+
+/-- Parse and elaborate a C source without preprocessing (as
+`LowerTests.parse`). -/
+def parse (src : String) : Except String Ast.Program :=
+  let opts : Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect "test.c" src
+  if ds.any (·.severity == .error) then .error s!"parse: {(ds.map (·.render)).toList}" else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
+
+/-- The rejection identifiers of a C source, `[]` if it lowers (and is
+`Typed`), `["untyped"]` if it lowers but is not `Typed`, or
+`["internal"]`. -/
+def rejections (src : String) : List String :=
+  match parse src with
+  | .error e => [e]
+  | .ok p => match lower p with
+    | .error (.rejected rs) => (rs.map (·.id)).toList
+    | .error (.internal ..) => ["internal"]
+    | .ok _ => if Typed.check p then [] else ["untyped"]
+
+/-! ### Types -/
+
+def intQ (q : Quals := {}) : QualType := .mk (.int .int) q none
+def arrQ (e : QualType) (n : Nat) (q : Quals := {}) : QualType := .mk (.array e (.fixed n)) q none
+def ptrQ (e : QualType) : QualType := .mk (.pointer e) {} none
+/-- `int [3]`, `int [2][3]` and `int [2][3][4]`. -/
+def row3 : QualType := arrQ (intQ) 3
+def mat : QualType := arrQ row3 2
+def cube : QualType := arrQ (arrQ (arrQ intQ 4) 3) 2
+/-- `struct S [2][2]`, of entry 0 of a table. -/
+def smat : QualType := arrQ (arrQ (.mk (.composite 0) {} none) 2) 2
+
+/-- **The object types of arrays of arrays** (`Slice.QualType.object?`):
+the scalar element and the number of scalar elements, in all dimensions
+(`int [2][3]` is 6 `int`s, `int [2][3][4]` 24); one-dimensional arrays
+and scalars as before. Not an array of arrays of structures, of length
+0 in any dimension, or volatile at any depth. -/
+theorem object_multidim : True := by
+  run_tac expectEq (Slice.QualType.object? mat) (some (.int .int, 6))
+  run_tac expectEq (Slice.QualType.object? cube) (some (.int .int, 24))
+  run_tac expectEq (Slice.QualType.object? row3) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? (arrQ row3 1)) (some (.int .int, 3))
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 1) 2)) (some (.int .int, 2))
+  run_tac expectEq (Slice.QualType.object? intQ) (some (.int .int, 1))
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ (ptrQ intQ) 2) 5)) (some (.ptr (.int .int), 10))
+  run_tac expectEq (Slice.QualType.object? smat) none
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 0) 2)) none
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3) 0)) none
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ (intQ { volatile := true }) 3) 2)) none
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3 { volatile := true }) 2)) none
+  run_tac expectEq (Slice.QualType.object? (arrQ (arrQ intQ 3) 2 { volatile := true })) none
+  trivial
+
+/-- **Pointers to arrays** (`Slice.QualType.elem?`, `Slice.Ty.arr`):
+`int (*)[3]` and `int (*)[2][3]` are slice types, `const` elements too;
+not a pointer to an array of unknown length, of length 0, of structures
+or of volatile elements, and an array is still no value's type. -/
+theorem ptr_to_array_types : True := by
+  run_tac expectEq (Slice.QualType.slice? (ptrQ row3)) (some (.ptr (.arr (.int .int) 3)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 1))) (some (.ptr (.arr (.int .int) 1)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ mat)) (some (.ptr (.arr (.arr (.int .int) 3) 2)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { const := true }) 3))) (some (.ptr (.arr (.int .int) 3)))
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (.mk (.array intQ .incomplete) {} none))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 0))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (.mk (.composite 0) {} none) 2))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ (intQ { volatile := true }) 3))) none
+  run_tac expectEq (Slice.QualType.slice? (ptrQ (arrQ intQ 3 { volatile := true }))) none
+  run_tac expectEq (Slice.QualType.slice? mat) none
+  run_tac expectEq (Slice.QualType.slice? row3) none
+  trivial
+
+/-- Whether the intake admits the decay of `src` to `dst`. -/
+def decayOk (src dst : QualType) : Bool := (Slice.checkConv default .arrayDecay src dst).rejections.isEmpty
+
+/-- **The decay of an array of arrays** (`Slice.checkConv`, C17
+6.3.2.1p3): `int [2][3]` decays to `int (*)[3]`, not to `int *` or to
+`int (*)[2]`; `int [3]` to `int *` as before. -/
+theorem decay_row : True := by
+  run_tac expectEq (decayOk mat (ptrQ row3)) true
+  run_tac expectEq (decayOk cube (ptrQ (arrQ (arrQ intQ 4) 3))) true
+  run_tac expectEq (decayOk row3 (ptrQ intQ)) true
+  run_tac expectEq (decayOk mat (ptrQ intQ)) false
+  run_tac expectEq (decayOk mat (ptrQ (arrQ intQ 2))) false
+  run_tac expectEq (decayOk cube (ptrQ row3)) false
+  run_tac expectEq (decayOk intQ (ptrQ intQ)) false
+  trivial
+
+/-- **Conversions to pointers to arrays**: `Slice.checkBackCast` refuses
+none (since #843 it has no size check for any pointee), so
+`(unsigned char (*)[4][4])p` from an `unsigned char *` (tiny-AES-c's
+`(state_t *)buf`) and `(int (*)[3])p` from a `char *` are both in; the
+semantics' `C.Conv.ptrToPtr` checks the element's alignment
+(`C.ptrAlign`, c17-129). -/
+theorem backcast_array : True := by
+  run_tac expectEq (rejections "typedef unsigned char state_t[4][4];
+    unsigned char g(state_t *s) { return (*s)[1][2]; }
+    unsigned char f(unsigned char *buf) { return g((state_t *)buf); }") []
+  run_tac expectEq (rejections "int f(char *p) { int (*r)[3] = (int (*)[3])p; return r[0][1]; }") []
+  run_tac expectEq (rejections "int f(void *p) { int (*r)[3] = p; return r[0][1]; }") []
+  trivial
+
+/-! ### Programs -/
+
+/-- **Arrays of arrays and pointers to arrays in programs**: static
+arrays of arrays with initialisers, automatic ones without, indexing,
+row decays, row pointers as parameters, results and locals, their
+arithmetic, difference and comparisons, `sizeof *p` and `p[1][0]` (the
+strides are the frontend's: VerifiedCC/C/SemTestsMultidim
+`frontend_row_stride`), `&a`, and conversions to and
+from `void *`. -/
+theorem multidim_programs : True := by
+  run_tac expectEq (rejections "static const unsigned int t[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    unsigned int f(int i, int j) { return t[i][j]; }") []
+  run_tac expectEq (rejections "int c[2][2][2]; int f(void) { int (*p)[2][2] = c; return p[1][1][0] + **c[1]; }") []
+  run_tac expectEq (rejections "int f(void) { int a[3][2]; int i; for (i = 0; i < 3; i++) { a[i][0] = i; a[i][1] = -i; }
+    return a[2][0] + *a[1]; }") []
+  run_tac expectEq (rejections "int g(int m[][2]) { return m[1][1]; } int a[3][2]; int f(void) { return g(a) + g(a + 1); }") []
+  run_tac expectEq (rejections "long d(int (*p)[3], int (*q)[3]) { return (q - p) + (p < q) + (p == q); }
+    int (*next(int (*p)[3]))[3] { return p + 1; }") []
+  run_tac expectEq (rejections "long s(int (*p)[3]) { return sizeof *p + p[1][0]; }") []
+  run_tac expectEq (rejections "int (*next(int (*p)[3]))[3];
+    int a[3][3]; int f(void) { int (*r)[3] = next(a); return r[0][1] + (*next(r))[2]; }
+    int (*next(int (*p)[3]))[3] { return p + 1; }") []
+  run_tac expectEq (rejections "static char s[2][3] = {\"ab\", \"cd\"}; int f(void) { return s[1][0] + s[1][2]; }") []
+  run_tac expectEq (rejections "struct Leaf { int v; }; struct S { struct Leaf m[2][3]; int n; };
+    struct S g = {.n = 3}; int f(void) { return g.n; }") []
+  run_tac expectEq (rejections "struct Leaf { int v; }; struct S { struct Leaf m[2][3]; int n; };
+    int f(void) { struct S s = {.n = 3}; return s.n; }") ["slice.init"]
+  run_tac expectEq (rejections "struct S { int m[2][3]; }; struct T { struct S s; int x; };
+    int f(void) { struct T t = {.x = 1}; return t.x; }") []
+  run_tac expectEq (rejections "int a[2][3]; void *f(void) { int (*p)[2][3] = &a; return p; }") []
+  run_tac expectEq (rejections "int a[2][3]; int f(void *v) { int (*p)[3] = v; ++p; p += 0; p--; return (*p)[2]; }") []
+  -- Through `void *`, by a row-pointer variable; the same read through a
+  -- cast in place is refused (`slice.pun`, as for any pointer).
+  run_tac expectEq (rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { int (*p)[3] = v; return (*p)[0]; }") []
+  run_tac expectEq ((rejections "static int m[2][3] = {{7}}; void *v = m; int f(void) { return (*(int (*)[3])v)[0]; }").contains "slice.pun") true
+  trivial
+
+/-- **What stays outside**: an array of arrays of structures (`slice.type`),
+a pointer to an array of structures or of unknown length, and an
+automatic array of arrays with an initialiser (`Slice.rowsOnPath`,
+`slice.init`), also a string literal's row. -/
+theorem multidim_outside : True := by
+  run_tac expectEq (rejections "struct S { int x; }; struct S a[2][2];") ["slice.type"]
+  -- The parameter's and the function type's refusals.
+  run_tac expectEq (rejections "struct S { int x; }; int f(struct S (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  run_tac expectEq (rejections "int f(int (*p)[]) { return 0; }") ["slice.type", "slice.type"]
+  run_tac expectEq ((rejections "int f(void) { int a[2][2] = {{1, 2}, {3, 4}}; return a[1][0]; }").contains "slice.init") true
+  run_tac expectEq ((rejections "int f(void) { char a[2][3] = {\"ab\", \"cd\"}; return a[1][0]; }").contains "slice.init") true
+  run_tac expectEq (rejections "int f(volatile int (*p)[2]) { return 0; }") ["slice.type", "slice.type"]
+  trivial
+
+end VerifiedCC.MultidimTests

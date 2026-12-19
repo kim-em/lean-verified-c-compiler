@@ -111,7 +111,7 @@ theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualTyp
       intro f hf
       obtain ⟨qt, qq, qw⟩ := q
       simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht'
+      simp [Slice.CType.slice?, Slice.QualType.elem?] at ht'
     unfold C.accessOf
     simp only [QualType.ty] at ha ⊢
     rw [ha]

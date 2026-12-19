@@ -4278,8 +4278,10 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 `objSize`, `objAlign`, `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
 `subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
-`C/SemTestsMultidim.lean`. The intake still refuses arrays of arrays,
-also as members on an initialiser's path (`Slice.rowsOnPath`).
+`C/SemTestsMultidim.lean`. The intake admits arrays of arrays of
+the integer and pointer types of the slice since aggregates PR C (*Arrays of arrays and pointers to arrays
+in the intake*, below), and still refuses an automatic initialiser
+through one, the object's own or a member's (`Slice.rowsOnPath`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -4292,6 +4294,22 @@ also as members on an initialiser's path (`Slice.rowsOnPath`).
 | `md-ptralign-depth` | C/Value | rowAlign (for ptrAlign and arrayExtent): an array of arrays skips its element alignment (1, beside the pointee's own Quals.align), at a conversion to a pointer to one (`int (*)[2][3]`) and at the decay of an array whose element is one (`int[2][2][3]`; `arrayExtent` of `int[2][3]` asks `rowAlign` of `int[3]`, unchanged) | C/SemTestsMultidim `cast_mat_ptr_align` | |
 | `md-slice-rows-elem` | Frontend/Slice | rowsOnPath: a path through an element of an array of structures is not followed | tests/lean/StructsTests `comp_init_rows` | |
 | `md-holdscomp-depth` | C/Subobject | holdsComp: only one level of arrays | C/SemTestsMultidim `holdsComp_any_depth` | |
+
+## Arrays of arrays and pointers to arrays in the intake (aggregates PR C)
+
+`Slice.QualType.elem?`, `Slice.Ty.arr`, and the
+changes to `Slice.QualType.object?`, `Slice.CType.slice?` and the decay
+case of `Slice.checkConv` (docs/design/SLICES.md, *Arrays of arrays and
+pointers to arrays*), checked by tests/lean/MultidimTests.lean.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `mdc-elem-zero` | Frontend/Slice | elem?: an array of length 0 is a pointer's target | MultidimTests `ptr_to_array_types` | |
+| `mdc-elem-quals` | Frontend/Slice | elem?: an array level's qualifiers are not checked | MultidimTests `ptr_to_array_types` | |
+| `mdc-object-count` | Frontend/Slice | object?: an array of arrays counts its outer elements only | MultidimTests `object_multidim` | |
+| `mdc-object-depth` | Frontend/Slice | object?: only one-dimensional arrays are objects | MultidimTests `object_multidim` | |
+| `mdc-decay-any` | Frontend/Slice | checkConv: an array decays to a pointer to any slice type | MultidimTests `decay_row` | |
+| `mdc-ptr-target` | Frontend/Slice | CType.slice?: a pointer's target is a slice type only, not an array | MultidimTests `ptr_to_array_types` | |
 
 ## Small constructs, C semantics
 
