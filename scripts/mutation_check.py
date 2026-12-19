@@ -6425,8 +6425,7 @@ def _on_stop(signum, frame):
     if _STOP["signum"] is not None:
         return
     _STOP["signum"], _STOP["at"] = signum, time.monotonic()
-    with _CHILDREN_LOCK:  # no child starts unseen between the flag and the signal (`child`)
-        _STOPPING.set()
+    _STOPPING.set()  # before the children are listed: one started since signals itself (`child`)
     _end_children(signal.SIGTERM)
     if not _STOP["defer"]:
         raise Stopped(signum)
@@ -6446,7 +6445,8 @@ def install_stop_handlers():
 def stop_deferred():
     """A stop signal that comes inside the block (a scratch directory's
     removal, the wait for the workers) is raised when the block ends, so
-    the block finishes. In the main thread only, the one the handler
+    the block finishes; the stop takes the place of an exception the
+    block raises. In the main thread only, the one the handler
     interrupts; elsewhere the block just runs."""
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -6456,8 +6456,8 @@ def stop_deferred():
         yield
     finally:
         _STOP["defer"] -= 1
-    if _STOPPING.is_set() and not _STOP["defer"]:
-        raise Stopped(_STOP["signum"])
+        if _STOPPING.is_set() and not _STOP["defer"]:
+            raise Stopped(_STOP["signum"])
 
 
 def _group_alive(pgid):
@@ -6477,19 +6477,30 @@ def child(start):
     start_new_session=True), tracked while the block runs, so a stop
     signal ends its process group. Stopped if the run is stopping, the
     child not started. On leaving the block: once the run is stopping,
-    the group has until the stop's deadline to exit, then what is left of
-    it is killed; otherwise a child still running (the block left by an
-    exception) is killed. The child is waited for."""
+    the group has until the stop's deadline to exit (its output still
+    read, so a child writing as it cleans up is not blocked), then what
+    is left of it is killed and waited for (at most STOP_GRACE more);
+    otherwise a child still running (the block left by an exception) is
+    killed. The child is waited for."""
+    if _STOPPING.is_set():
+        raise Stopped(_STOP["signum"])
+    p = start()
     with _CHILDREN_LOCK:
-        if _STOPPING.is_set():
-            raise Stopped(_STOP["signum"])
-        p = start()
         _CHILDREN.add(p)
+    if _STOPPING.is_set():  # the handler listed the children before this one was added
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGTERM)
     try:
         yield p
     finally:
         if _STOPPING.is_set():  # a later signal is ignored: nothing interrupts the wait
-            while (p.poll() is None or _group_alive(p.pid)) and time.monotonic() < _stop_deadline():
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                left = max(0.0, _stop_deadline() - time.monotonic())
+                if p.stdout is not None and not p.stdout.closed:
+                    p.communicate(timeout=left)  # drained to its end, or to the deadline
+                else:
+                    p.wait(timeout=left)
+            while _group_alive(p.pid) and time.monotonic() < _stop_deadline():
                 time.sleep(0.05)
         with _CHILDREN_LOCK:
             _CHILDREN.discard(p)
@@ -6497,6 +6508,10 @@ def child(start):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        if _STOPPING.is_set():
+            end = time.monotonic() + STOP_GRACE
+            while _group_alive(p.pid) and time.monotonic() < end:
+                time.sleep(0.05)
 
 
 def run(cmd, cwd, tmpdir=None):
@@ -6537,12 +6552,13 @@ def pool_map(fn, items, workers):
 _SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
 
 
-def scratch_dir(prefix):
+def scratch_dir(prefix, keep=False):
     """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
     or, if a stop skips that (a signal at the entry to its `finally`), at
-    exit."""
+    exit; unless KEEP (`--keep`)."""
     d = tempfile.mkdtemp(prefix=prefix)
-    _SCRATCH.append(d)
+    if not keep:
+        _SCRATCH.append(d)
     return d
 
 
@@ -6555,17 +6571,29 @@ def remove_scratch(d):
             _SCRATCH.remove(d)
 
 
-def keep_scratch(d):
-    """Keep the scratch directory D (`--keep`): it is not removed at exit."""
-    with contextlib.suppress(ValueError):
-        _SCRATCH.remove(d)
-
-
 @atexit.register
 def _remove_left_scratch():
     for d in list(_SCRATCH):
         with contextlib.suppress(Stopped):
             remove_scratch(d)
+
+
+@atexit.register
+def _flush_on_stop():
+    """A stopped run's exit status stays 128 plus the signal's number when
+    its output cannot be written (the reader of a pipe gone): the output
+    still buffered is flushed now, and if that fails it is dropped, so the
+    interpreter's own last flush does not fail (exit status 120)."""
+    if not _STOPPING.is_set():
+        return
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                null = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(null, stream.fileno())
+                os.close(null)
 
 
 class CopyError(Exception):
@@ -7172,7 +7200,8 @@ def env_report(base, modules, mode="test"):
         except (OSError, ValueError, RecursionError, SpanError) as e:
             raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        with stop_deferred():  # the harness runs it in the main thread
+            shutil.rmtree(tmp, ignore_errors=True)
     mods = data.get("modules") if isinstance(data, dict) else None
     if not isinstance(mods, dict) or set(data) != {"modules"}:
         raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
@@ -8535,9 +8564,7 @@ def main(argv):
         print("mutation-check: no mutation selected")
         return 0
     t0 = time.time()
-    work = scratch_dir("vcc-mutation-")
-    if keep:
-        keep_scratch(work)
+    work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0
     try:
         base = os.path.join(work, "base")

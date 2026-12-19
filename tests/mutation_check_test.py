@@ -28,8 +28,9 @@ if sys.version_info < (3, 11):  # lib_roots reads lakefile.toml with tomllib (do
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import mutation_check as mc  # noqa: E402
-if os.environ.get("VCC_MC_STOP_CHILD"):  # the run the stop check below stops: SIGTERM handled, inherited or not
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+if os.environ.get("VCC_MC_STOP_CHILD"):  # the run the stop check below stops: SIGTERM handled, inherited or not,
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)  # its children's grace shorter than the stopping harness's
+    mc.STOP_GRACE = 2
 mc.install_stop_handlers()  # a stop signal removes the scratch directory below (#779)
 
 fails = 0
@@ -1650,7 +1651,7 @@ try:
 
     def listed(*args):
         r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "mutation_check.py"), "--list", *args],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         return [ln.split()[0] for ln in r.stdout.splitlines() if ln.strip()], r.returncode
     ids3, rc = listed("--shard", "2/3")
     check("--list --shard 2/3 lists the indices 1 modulo 3",
@@ -1761,12 +1762,13 @@ try:
 
     # --- A stop signal is a normal exit (#779): the scratch directories go,
     #     the children's process groups are sent SIGTERM (SIGKILL after the
-    #     grace), no mutation starts after it. A run of main() in a child
-    #     Python, whose mutants' checks run shell children (`sh` and a
-    #     `sleep` it starts), stopped while two of the three run.
+    #     grace), no call starts after it. A run of main() in a child
+    #     Python (stop_child.py, its MODE below), whose mutants' checks (or
+    #     environment reports, or baseline build) run shell children (`sh`
+    #     and a `sleep` it starts), stopped while they run.
     stop_script = os.path.join(work, "stop_child.py")
     with open(stop_script, "w", encoding="utf-8") as f:
-        f.write('''import os, shutil, signal, sys, time
+        f.write('''import atexit, os, shutil, signal, sys, time
 sys.path.insert(0, sys.argv[1])
 import mutation_check as mc
 files, mode = sys.argv[2], sys.argv[3]
@@ -1779,34 +1781,46 @@ if mode == "ign":  # started ignoring SIGHUP (nohup): that one stays ignored
           signal.getsignal(signal.SIGINT) is mc._on_stop)
     sys.exit(0)
 mc.STOP_GRACE = 1
-mc.MUTATIONS = [dict(id=f"s{i}", file="T/F.lean", hunks=[], test=("T/H.lean", "t"), what="") for i in range(3)]
+n = 5 if mode == "env" else 2 if mode == "join" else 3
+mc.MUTATIONS = [dict(id=f"s{i}", file="T/F.lean", hunks=[], test=(f"T/H{i}.lean", "t"), what="") for i in range(n)]
 mc.make_copy = lambda dest: os.makedirs(dest)
 mc.setup_errors = lambda *a, **k: []
 mc.drop_test_metadata = lambda *a: None
-mc.test_ranges = lambda base, muts: ({("T/H.lean", "t"): None}, [])
-mc.env_reports = lambda *a: {}
+mc.test_ranges = lambda base, muts: ({m["test"]: None for m in muts}, [])
 mc.env_errors = lambda *a: []
 real_run = mc.run
-if mode == "base":  # the baseline's build, stopped: its shell takes 0.3 s to clean up on SIGTERM
-    mc.run = lambda cmd, cwd, tmpdir=None: real_run(
-        ["sh", "-c", 'trap \\'sleep 0.3; echo $$ >> "$1"; exit 143\\' TERM; sleep 120 & echo $! >> "$0"; '
-         'echo $$ >> "$0"; wait', files + ".pids", files + ".terms"], cwd)
-else:
-    mc.run = lambda cmd, cwd, tmpdir=None: (0, "")  # the baseline's build
-# The shell records its pid and its sleep's, and, on SIGTERM, its pid again
-# in the TERM file; under "trap" it and its sleep ignore SIGTERM.
-trap = "trap '' TERM; " if mode == "trap" else 'trap \\'echo $$ >> "$1"; exit 143\\' TERM; '
-def check(base, work, m, *a):
+# A shell recording its pid and its sleep's, and, on SIGTERM, its pid again
+# in the TERM file; under "trap" it and its sleep ignore SIGTERM; under
+# "base" it writes more than a pipe holds as it cleans up.
+on_term = {"trap": "trap '' TERM; ",
+           "base": 'trap \\'head -c 300000 /dev/zero; sleep 0.3; echo $$ >> "$1"; exit 143\\' TERM; '}.get(
+    mode, 'trap \\'echo $$ >> "$1"; exit 143\\' TERM; ')
+def shell(cwd):
+    return real_run(["sh", "-c", on_term + 'sleep 120 & echo $! >> "$0"; echo $$ >> "$0"; wait',
+                     files + ".pids", files + ".terms"], cwd)
+def enter(what):
     with open(files + ".entered", "a") as f:
-        f.write(m["id"] + "\\n")
+        f.write(what + "\\n")
+mc.run = (lambda cmd, cwd, tmpdir=None: shell(cwd)) if mode == "base" else (lambda cmd, cwd, tmpdir=None: (0, ""))
+if mode == "env":  # the real env_reports pool, each report a shell
+    mc.env_report = lambda base, mods, mode="test": enter(mods[0]) or shell(base) and {}
+else:
+    mc.env_reports = lambda *a: {}
+def check(base, work, m, *a):
+    enter(m["id"])
+    if mode == "join" and m["id"] == "s0":  # fails at once: main waits for s1 in the pool's shutdown
+        raise OSError("s0 fails")
     if mode not in ("rm", "exit"):
-        real_run(["sh", "-c", trap + 'sleep 120 & echo $! >> "$0"; echo $$ >> "$0"; wait',
-                  files + ".pids", files + ".terms"], work)
+        shell(work)
+    if mode == "join":  # after its child ends, it still writes into the scratch directory
+        time.sleep(0.3)
+        os.makedirs(os.path.join(work, "late-" + m["id"]))
+        enter(m["id"] + "-done")  # the run waited for it
     return m, "KILLED", "", 0
 mc.check = check
-if mode == "rm":  # the stop signal comes inside the scratch directory's removal (no removal at exit)
-    import atexit
+if mode in ("rm", "join"):  # only main's own removal: none at exit
     atexit.unregister(mc._remove_left_scratch)
+if mode == "rm":  # the stop signal comes inside the scratch directory's removal
     real_rmtree, sent = shutil.rmtree, []
     def rmtree(path, **kw):
         if not sent:
@@ -1825,7 +1839,7 @@ if mode == "exit":  # the stop signal skips main's removal (at the entry to its 
         time.sleep(0.2)  # the handler raises here
     mc.remove_scratch = remove_scratch
 mc.install_stop_handlers()
-sys.exit(mc.main(["-j", "2", "s0", "s1", "s2"]))
+sys.exit(mc.main(["-j", "2"] + [m["id"] for m in mc.MUTATIONS]))
 ''')
 
     def gone(pid):
@@ -1851,35 +1865,54 @@ sys.exit(mc.main(["-j", "2", "s0", "s1", "s2"]))
             return []
 
     def stop_wait(p, timeout=60):
-        """P's output once it exits, killed after TIMEOUT seconds."""
+        """P's output once it exits; after TIMEOUT seconds its process group
+        (it leads a session of its own) is killed, and what it wrote in
+        10 more seconds returned."""
         try:
+            if p.stdout is None or p.stdout.closed:
+                p.wait(timeout)
+                return ""
             return p.communicate(timeout=timeout)[0]
         except subprocess.TimeoutExpired:
-            p.kill()
-            return p.communicate()[0]
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+            with contextlib.suppress(subprocess.TimeoutExpired, ValueError):
+                return p.communicate(timeout=10)[0] or ""
+            return ""
 
     import time as _stime  # noqa: E402
+    # MODE: the shells handle SIGTERM ("", and for each signal), ignore it
+    # ("trap"), the stop comes inside main's removal ("rm"), skips it
+    # ("exit"), comes during the baseline's build ("base"), with the
+    # output's reader gone ("pipe"), in the environment reports' pool
+    # ("env"), during the pool's wait after a mutant failed ("join").
+    # The shells to wait for (two pids each) before the signal.
+    shells = {"": 2, "trap": 2, "base": 1, "pipe": 2, "env": 4, "join": 1, "rm": 0, "exit": 0}
     if not os.environ.get("VCC_MC_STOP_CHILD"):  # not in the run stopped below, which must not start its own
         for sig, mode in [(signal.SIGTERM, ""), (signal.SIGHUP, ""), (signal.SIGINT, ""), (signal.SIGTERM, "trap"),
-                          (signal.SIGTERM, "rm"), (signal.SIGTERM, "exit"), (signal.SIGTERM, "base")]:
+                          (signal.SIGTERM, "rm"), (signal.SIGTERM, "exit"), (signal.SIGTERM, "base"),
+                          (signal.SIGTERM, "pipe"), (signal.SIGTERM, "env"), (signal.SIGTERM, "join")]:
             stmp = tempfile.mkdtemp(dir=work, prefix="stop-tmp-")
             files = os.path.join(work, f"stop-{int(sig)}-{mode}")
+            npids, alive_mid = 2 * shells[mode], None
             # In a session of its own, tracked (mc.child): a stop of this
             # harness stops the fixture too, which ends its own children.
             with mc.child(lambda: subprocess.Popen(
                     [sys.executable, "-I", stop_script, os.path.join(ROOT, "scripts"), files, mode],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                     env=dict(os.environ, TMPDIR=stmp), start_new_session=True)) as cp:
-                if mode in ("rm", "exit"):
-                    started, t_sig = True, _stime.monotonic()
-                else:
-                    t_end = _stime.monotonic() + 60
-                    npids = 2 if mode == "base" else 4
-                    while len(lines(files + ".pids")) < npids and cp.poll() is None and _stime.monotonic() < t_end:
-                        _stime.sleep(0.05)
-                    started = len(lines(files + ".pids")) == npids
-                    t_sig = _stime.monotonic()
+                t_end = _stime.monotonic() + 60
+                while len(lines(files + ".pids")) < npids and cp.poll() is None and _stime.monotonic() < t_end:
+                    _stime.sleep(0.05)
+                started = len(lines(files + ".pids")) == npids
+                if mode == "pipe":  # its output is still buffered: the flush at exit fails
+                    cp.stdout.close()
+                t_sig = _stime.monotonic()
+                if npids:
                     cp.send_signal(sig)
+                if mode == "trap":  # still running halfway through the grace
+                    _stime.sleep(0.5)
+                    alive_mid = all(not gone(int(p)) for p in lines(files + ".pids"))
                 sout = stop_wait(cp)
                 took = _stime.monotonic() - t_sig
             pids = [int(x) for x in lines(files + ".pids")]
@@ -1892,56 +1925,96 @@ sys.exit(mc.main(["-j", "2", "s0", "s1", "s2"]))
                     os.kill(p, signal.SIGKILL)
             scratch = sorted(os.listdir(stmp))
             entered, terms = lines(files + ".entered"), lines(files + ".terms")
+            seen = (f"exit {cp.returncode}, scratch left {scratch}, children left {left}, entered {entered}, "
+                    f"shells sent SIGTERM {len(terms)}, {took:.1f}s{'' if started else '; not started: ' + sout[-500:]}")
+            ok = started and cp.returncode == 128 + sig and scratch == [] and left == []
             if mode == "rm":
                 check(f"stop: SIGTERM inside the scratch directory's removal: the removal finishes, then exit 143 "
-                      f"(exit {cp.returncode}, scratch left {scratch}, removals {lines(files + '.removed')})",
-                      cp.returncode == 143 and scratch == [] and len(lines(files + ".removed")) >= 1
-                      and "mutants killed" in sout)
-                continue
-            if mode == "exit":
+                      f"({seen}, removals {lines(files + '.removed')})",
+                      ok and len(lines(files + ".removed")) >= 1 and "mutants killed" in sout)
+            elif mode == "exit":
                 check(f"stop: SIGTERM that skips main's removal of the scratch directory: removed at exit, exit 143 "
-                      f"(exit {cp.returncode}, scratch left {scratch})",
-                      cp.returncode == 143 and scratch == [] and "mutants killed" in sout)
-                continue
-            if mode == "base":
+                      f"({seen})", ok and "mutants killed" in sout)
+            elif mode == "base":
                 check(f"stop: SIGTERM during the baseline's build (in the main thread): its group gets the grace to "
-                      f"clean up, no mutant starts, the scratch directory removed, exit 143 (exit {cp.returncode}, "
-                      f"scratch left {scratch}, children left {left}, mutants entered {entered}, cleaned up "
-                      f"{len(terms)}){'' if started else '; never started: ' + sout[-500:]}",
-                      started and cp.returncode == 143 and scratch == [] and left == [] and entered == []
-                      and len(terms) == 1)
-                continue
-            how = ("the children ignoring SIGTERM, killed after the 1 s grace" if mode
-                   else "each shell sent SIGTERM")
-            check(f"stop: {signal.Signals(sig).name} while two of three mutants run: exit {128 + sig}, the scratch "
-                  f"directory removed, the children ended ({how}), the third mutant never started (exit "
-                  f"{cp.returncode}, scratch left {scratch}, children left {left}, mutants entered {entered}, "
-                  f"shells sent SIGTERM {len(terms)}, {took:.1f}s){'' if started else '; never started: ' + sout[-500:]}",
-                  started and cp.returncode == 128 + sig and scratch == [] and left == [] and len(entered) == 2
-                  and "mutants killed" not in sout
-                  and ((terms == [] and took >= 0.9) if mode else len(terms) == 2))
-        r = subprocess.run([sys.executable, "-I", stop_script, os.path.join(ROOT, "scripts"), "-", "ign"],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                      f"clean up, its output read meanwhile, no mutant starts, the scratch directory removed, exit "
+                      f"143 ({seen})", ok and entered == [] and len(terms) == 1)
+            elif mode == "pipe":
+                check(f"stop: SIGTERM with the reader of the output gone: still exit 143, the scratch directory "
+                      f"removed ({seen})", ok and len(entered) == 2 and len(terms) == 2)
+            elif mode == "env":
+                check(f"stop: SIGTERM while four of five environment reports run: no fifth starts, no mutant, "
+                      f"exit 143, the scratch directory removed ({seen})",
+                      ok and len(entered) == 4 and all(e.startswith("T.") for e in entered) and len(terms) == 4)
+            elif mode == "join":
+                check(f"stop: SIGTERM while the pool waits for a mutant after another failed: raised after the "
+                      f"wait, so the mutant finishes and the scratch directory, written to after its child ends, is "
+                      f"removed; exit 143 ({seen})", ok and sorted(entered) == ["s0", "s1", "s1-done"])
+            else:
+                how = ("the children ignoring SIGTERM, alive halfway through the 1 s grace, killed after it"
+                       if mode else "each shell sent SIGTERM")
+                check(f"stop: {signal.Signals(sig).name} while two of three mutants run: exit {128 + sig}, the "
+                      f"scratch directory removed, the children ended ({how}), the third mutant never started "
+                      f"({seen})",
+                      ok and len(entered) == 2 and "mutants killed" not in sout
+                      and ((terms == [] and alive_mid and 0.9 <= took < 5) if mode else len(terms) == 2))
+        try:
+            r = subprocess.run([sys.executable, "-I", stop_script, os.path.join(ROOT, "scripts"), "-", "ign"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+            ign = r.returncode == 0 and r.stdout.split() == ["True", "True", "True"]
+        except subprocess.TimeoutExpired:
+            ign = False
         check("stop: a signal the process was started to ignore (nohup's SIGHUP) stays ignored, the others handled",
-              r.returncode == 0 and r.stdout.split() == ["True", "True", "True"])
+              ign)
         # The command-line entry point installs the handlers.
         mains = [n for n in ast.parse(msrc).body if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)]
         check("stop: mutation_check.py's `__main__` installs the stop handlers before main",
               len(mains) == 1 and ast.unparse(mains[0].body[0]) == "install_stop_handlers()")
-        # This harness's own lake commands: mc.run's, or started by mc.child
-        # in a session of its own (by the syntax tree, as for mutation_check.py).
+
+        def untracked_lake(src):
+            """The lake commands SRC spawns (a call of subprocess.*, os.* or
+            mc.* with a command lake_calls would see: positional or `args=`,
+            inline or through a name bound to one) neither through mc.run nor
+            by a subprocess.Popen with start_new_session=True in the body of
+            the factory lambda of an mc.child a `with` enters; and the
+            number of the latter."""
+            tree = ast.parse(src)
+            names = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and is_lake(n.value)
+                     for t in n.targets if isinstance(t, ast.Name)}
+
+            def cmd(a):
+                a = lead(a)
+                return is_lake(a) or (isinstance(a, ast.Name) and a.id in names)
+            tracked = {id(n) for w in ast.walk(tree) if isinstance(w, (ast.With, ast.AsyncWith)) for it in w.items
+                       if isinstance(it.context_expr, ast.Call) and ast.unparse(it.context_expr.func) == "mc.child"
+                       and it.context_expr.args and isinstance(it.context_expr.args[0], ast.Lambda)
+                       for n in ast.walk(it.context_expr.args[0].body)}
+            bad, good = [], 0
+            for n in ast.walk(tree):
+                if not (isinstance(n, ast.Call) and ast.unparse(n.func).startswith(("subprocess.", "os.", "mc."))
+                        and ((n.args and cmd(n.args[0])) or any(k.arg == "args" and cmd(k.value) for k in n.keywords))):
+                    continue
+                if ast.unparse(n.func) == "mc.run":
+                    continue
+                if (ast.unparse(n.func) == "subprocess.Popen" and id(n) in tracked
+                        and any(k.arg == "start_new_session" and ast.unparse(k.value) == "True" for k in n.keywords)):
+                    good += 1
+                else:
+                    bad.append(ast.unparse(n))
+            return bad, good
         with open(os.path.abspath(__file__), encoding="utf-8") as f:
-            htree = ast.parse(f.read())
-        in_child = {id(n) for c in ast.walk(htree) if isinstance(c, ast.Call) and ast.unparse(c.func) == "mc.child"
-                    for n in ast.walk(c)}
-        hlake = [n for n in ast.walk(htree) if isinstance(n, ast.Call) and n.args and is_lake(n.args[0])
-                 and ast.unparse(n.func).startswith(("subprocess.", "mc.", "os."))]  # not `calls.index`
+            hbad, hgood = untracked_lake(f.read())
         check(f"stop: every lake command of this harness goes through mc.run, or mc.child with start_new_session "
-              f"({len(hlake)} of them)",
-              hlake and all(ast.unparse(n.func) == "mc.run" or (
-                  id(n) in in_child and ast.unparse(n.func) == "subprocess.Popen"
-                  and any(k.arg == "start_new_session" and ast.unparse(k.value) == "True" for k in n.keywords))
-                  for n in hlake))
+              f"(the merge-path build among them; {hgood} so, untracked: {hbad})", hbad == [] and hgood >= 1)
+        check("stop: the harness's lake check sees an untracked `args=`, a bound name, and a Popen started before "
+              "mc.child (a lambda's default), and passes a tracked one",
+              all(untracked_lake(c)[0] for c in (
+                  'subprocess.run(args=["lake", "build"])\n',
+                  'cmd = ["lake", "build"]\nsubprocess.run(cmd)\n',
+                  'with mc.child(lambda p=subprocess.Popen(["lake"], start_new_session=True): p) as x:\n    pass\n',
+                  'with mc.child(lambda: subprocess.Popen(["lake"])) as x:\n    pass\n'))
+              and untracked_lake('with mc.child(lambda: subprocess.Popen(["lake", "build"], '
+                                 'start_new_session=True)) as p:\n    pass\n') == ([], 1))
         # This harness itself, stopped once its scratch directory exists:
         # the directory goes and no completion trailer is printed.
         htmp = tempfile.mkdtemp(dir=work, prefix="stop-tmp-")
@@ -1950,9 +2023,12 @@ sys.exit(mc.main(["-j", "2", "s0", "s1", "s2"]))
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                 env=dict(os.environ, TMPDIR=htmp, VCC_MC_STOP_CHILD="1"), start_new_session=True)) as hp:
             t_end = _stime.monotonic() + 60
-            while not os.listdir(htmp) and hp.poll() is None and _stime.monotonic() < t_end:
+
+            def hscratch():
+                return [e for e in os.listdir(htmp) if e.startswith("vcc-mutation-test-")]
+            while not hscratch() and hp.poll() is None and _stime.monotonic() < t_end:
                 _stime.sleep(0.05)
-            hstarted = bool(os.listdir(htmp))
+            hstarted = bool(hscratch())
             _stime.sleep(0.5)  # partway through its checks
             hp.send_signal(signal.SIGTERM)
             hout = stop_wait(hp)

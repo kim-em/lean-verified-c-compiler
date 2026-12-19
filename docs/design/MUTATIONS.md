@@ -450,7 +450,8 @@ parallel (default 4); `--keep` keeps the scratch directory and build logs;
 (so shards 1/N to N/N run the list once; with `--list`, lists them);
 mutation identifiers as arguments select a subset (of the shard, if one
 is given). SIGTERM, SIGHUP and SIGINT (`timeout`, a closed terminal,
-Ctrl-C; not one the run was started to ignore) stop the run: the process
+Ctrl-C; not one the run was started to ignore) stop the run, once its
+handlers are installed at start-up: the process
 group of each running `lake` (started in a session of its own) is sent
 SIGTERM, and what is left of it SIGKILL 10 s later; no further mutant
 starts; the scratch directory is removed (unless `--keep`); the exit
