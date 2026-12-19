@@ -5465,7 +5465,7 @@ MUTATIONS += [
          what='Contract.chk: a check that fired may respond as the unchecked function',
          file=C_BUILTINS,
          hunks=[('    (k.Fires args → ChkAbort ev) ∧',
-                 '    (k.Fires args → ChkAbort ev ∨ c.allowed std log (k.baseArgs args) hist ev) ∧')],
+                 '    (k.Fires args → ChkAbort ev ∨ c.allowed std log (k.baseArgs args) hist V ev) ∧')],
          test=(C_TESTS_B2, 'chk_fires_aborts')),
     dict(id='b2-chk-diverge',
          what='Contract.chk: a check that fired may diverge',

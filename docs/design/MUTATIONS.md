@@ -1450,8 +1450,10 @@ definitions the execution's calls bound erased (`Mem.envView`). Since
 #237, every external and top-level contract is given the shared view
 (`Mem.sharedView`), which has no `extDefs` field, so a contract cannot
 read the bookkeeping directly. A change to `Mem.sharedView` could still
-make its blocks or bytes depend on the bindings; `Mem.sharedView_extDefs`
-(and `Mem.argView_extDefs`) would then fail to elaborate, and
+make its blocks or bytes depend on the bindings, and then
+`Mem.sharedView_extDefs` would fail to elaborate; a change to
+`Mem.argView` (or `Mem.ptrView`) that did so would break
+`Mem.argView_extDefs`; and
 `SemTestsR4.env_view_ignores_extDefs` uses them. The A7 mutation of
 `CStep.mainRet` is removed, and the one of `CallStep.external` now checks
 that the precondition sees the memory after the call has shared its
