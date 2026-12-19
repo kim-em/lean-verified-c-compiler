@@ -363,6 +363,13 @@ construct must be refused on AArch64:
   NaN's bits (`C.FltConv` and the floating-point profile,
   docs/PROFILE.md; C17 6.5.4p5 for the cast, and 6.5.4p6 for the
   conversion of an operand with extra range and precision), with a bit-identity control.
+- **The linker-script rules** (`C/LinkAttrs.lean`: `ldAssigned`,
+  `ldProvided`, `sectionOK`) encode the x86-64 GNU linker's default
+  script. The pinned AArch64 default script also assigns `__bss_end__`
+  unconditionally, so an attributed unit naming it through a GNU asm
+  label would collide unseen under the x86-64 list. The intake's
+  refusals keep this out of phase B; if S4 admits attributed units, the
+  rules become per target, with that case.
 
 ### 2.2 The compiler (`VerifiedCC`)
 
@@ -451,7 +458,7 @@ floating row); the `CplxOpOk` cases are F2's tests.
 | complex objects and arithmetic | refused by the intake, by type and node | F2 | the intake's refusal; once F2 admits complex types, `CplxOpOk`'s guarded quotient is either given an AArch64 rule or kept refused (section 2.1) |
 | variadic definitions | refused (`checkFunction`) | F3 | AAPCS64 `va_list` rules (section 2.1) |
 | composite parameters and results | refused (not representable in the IR's signatures) | F2 | AAPCS64 aggregate rules (section 4); if x86-64 admits them first, this row keeps AArch64 refusing them until F2 |
-| VLAs, `alloca` | refused | the phase that has asm milestone 21's dynamic stack, or B if x86-64 admits them first and B takes the prerequisite | dynamic stack frames and probes |
+| VLAs, `alloca` (a VLA is refused first by the driver's frontend profile, during elaboration, so the intake's refusal is tested on a permissively elaborated AST and the driver's on ordinary source; phase X's profile change, C17 6.7.6.2p5, 6.10.8.3p1) | refused | the phase that has asm milestone 21's dynamic stack, or B if x86-64 admits them first and B takes the prerequisite | dynamic stack frames and probes |
 | retained `_Atomic` objects, atomic operations and frontend-generated helper calls (`.call … true`) in the AST; an ordinary call to a declared `__atomic_*` function is an ordinary external call | refused | *(pending Q4)* | no Kraken instructions; memory model. The source-profile refusal during elaboration is the driver's, and is listed separately below |
 | `_Thread_local` definitions and used declarations (not an unused declaration, as in a header, which stays accepted and is a positive control) | refused | X (asm milestone 20) | TLS relocations and blocks |
 | `long double` objects, values, signatures and operations (not `sizeof(long double)` or `_Alignof(long double)`, not an unused declaration (`tests/intake/accept/unused-ldouble.c`), and not a member that only occupies storage, as in `union U { long double x; char c; } g;` used through `sizeof g`; these are the positive controls) | refused | *(pending Q5)* | binary128 has no C format |
@@ -592,7 +599,12 @@ gets it wrong, not because the plan prescribes an answer.
     (`JUMP26`), so the continuation comes from glibc's call of the
     wrapper and the incoming `x30` is preserved through the branch;
     the fixture's `main(int argc, char **argv)` checks the count, an
-    argument's value and `argv[argc] == 0` (C17 5.1.2.2.1p2);
+    argument's value and `argv[argc] == 0` (C17 5.1.2.2.1p2), and a
+    model assertion checks that the call-in records the inherited
+    address as `main`'s continuation and returns to it, with the
+    instruction after the wrapper's `b main` as the negative control
+    (the argument checks alone pass on the real executable whatever
+    continuation the model records);
   - a non-leaf foreign function that saves `x30` and returns with
     `ret xN`;
   - a normal return from a callback (GCC calls our `f`): it reaches
@@ -804,8 +816,11 @@ gets it wrong, not because the plan prescribes an answer.
     and aggregate results exist; F2 runs the C/GCC interop case.
 - **Traps.** `__builtin_trap()` is in the integer slice and lowers to a
   trap terminator. Cases: an intended AArch64 trap after an observable
-  prefix, against a control with an unexpected invalid word, which must
-  be an unexpected fault, not the source trap, and a second control with
+  prefix, against a control with an unexpected invalid word at the
+  same marked trap PC, which must be an unexpected fault, not the
+  source trap (if the trap encoding shares Kraken's `invalidOpcode`
+  outcome with that word, the distinction is asserted at image
+  validation), and a second control with
   the selected trap word at a PC not marked as a source trap, which must
   also be an unexpected fault or an image rejection.
 - **Variadic calls.** On Linux there is no `%al`, and for the
@@ -935,7 +950,11 @@ integer function.
   initialised bytes where an operation owes a byte-for-byte copy. A
   call `f(s, s)` with a non-HFA larger than 16 bytes, where `f` changes
   its first parameter and reads the same member of its second, checks
-  that the two copies are separate (the second keeps its value).
+  that the two copies are separate (the second keeps its value). The
+  pinned GCC at `-O2` drops the store and loads only through `x1`, so
+  the callee is an assembly probe or a separately compiled helper whose
+  store and later load are observable, and a control that aliases the
+  two argument addresses must fail.
 - **Indirect results.** `x8` is an additional argument, not one of
   `x0`–`x7`. Cases:
   - the callee changes `x8` before returning;
@@ -997,7 +1016,12 @@ integer function.
   free. A naturally 16-aligned 16-byte non-HFA read when one GP save
   slot remains spills past it (the alignment rule first), against the
   last placement that fits, with the next argument read to check the
-  cursor. A copied list record stored outside the variadic frame but
+  cursor. A `va_start` after named arguments that leave a hole in the
+  GP bank (a `long` in `x0`, then a naturally 16-aligned 16-byte
+  composite in `x2`–`x3`) starts the cursor at `x4`, the classifier's
+  final NGRN, not at the count of occupied registers, with the first
+  and the following unnamed values checked (AAPCS64 stages A and
+  C.10–C.12, and the variable argument list appendix). A copied list record stored outside the variadic frame but
   pointing into it outlives that frame, with two verdicts, for a
   global `saved`: `va_copy(saved, ap); return;` without the `va_end`
   returns normally (C17 7.16.1p1 and 7.16.1.3p2 make it undefined, and
@@ -1065,7 +1089,10 @@ integer function.
   carries both cases; a positive character-read control comes before
   that refusal is lifted, and so does a read of a live list: its initialised
   representation copied to `unsigned char[]` (C17 6.2.6.1p4, 7.24.2.1),
-  after which the original is consumed and ended normally
+  with the destination bytes compared against the source's bytes from
+  the same execution (or the transfer asserted in a semantic trace),
+  since C17 leaves the representation to the implementation, after
+  which the original is consumed and ended normally
   (ABI-MATCH.md records this as a decision-72 case).
 
 ## 5. Emission and linking
@@ -1157,7 +1184,12 @@ integer function.
     a mutant that misaligns `sp` after the last SP-relative access and
     before a foreign call, with the verdict asserted at the foreign
     entry;
-  - AAPCS64's universal stack constraints: no access to the inactive
+  - AAPCS64's universal stack constraints: the extent
+    `T.limit ≤ T.SP ≤ T.base` at every instruction, so a body that
+    raises `sp` above `T.base` with no memory access and restores it
+    before the next public call is caught, and the fixed-guard
+    exhaustion path classified (a final decrement that leaves the
+    usable stack, followed by the probe's fault); no access to the inactive
     stack interval `[T.limit, T.SP)` through any base register (an
     address in `x9` in that interval is mapped and escapes the SP
     alignment check, but is on the inactive stack). The positive
@@ -1355,7 +1387,11 @@ integer function.
   --version`, `ld -V`, `objdump -i`) before any test runs. Lean
   programs run natively.
 - **Fixed build flags.** Both lanes build with the driver's own flags
-  and `-std=gnu17`. The non-PIE tests pin `-fno-pie -no-pie` (the cross
+  and `-std=gnu17`. Since the driver supports C99 and replay restores
+  the recorded dialect, phase B also has a compile-and-replay control
+  at `-std=gnu99` that checks `__STDC_VERSION__ == 199901L` (C17
+  6.10.8.1p1 gives the C17 value) and an AArch64 target fact, then
+  replays without the original `-std`. The non-PIE tests pin `-fno-pie -no-pie` (the cross
   GCC and Ubuntu's native GCC differ in their PIE default) and assert
   that each linked output is `ET_EXEC`; phase X's PIE and shared-object
   tests assert `ET_DYN` and the applicable profile check instead,
@@ -1754,7 +1790,10 @@ larger domain.
   `16777217` and `16777219` to `float`: the first tells
   round-to-nearest-even from round-up, the second, for which
   nearest-even gives `16777220` and round-down and round-toward-zero
-  give `16777218`, tells it from those; C17 6.3.1.4p2), a scalar
+  give `16777218`, tells it from those; and for the signedness
+  dispatch, a runtime `unsigned long` `1UL << 63`, exactly `2^63` in
+  binary32 and binary64, with the signed `LONG_MIN` as the neighbour,
+  so an unsigned conversion through `SCVTF` is caught; C17 6.3.1.4p2), a scalar
   contraction control (runtime binary64 `1 + 2^-27`, `1 - 2^-27` and
   `-1`, for which separate multiply and add give zero and a fused one
   gives `-2^-54`, asserting zero under the profile's choice, C17
@@ -1763,7 +1802,12 @@ larger domain.
 - **F2. Aggregates and complex values**, as the target-neutral intake
   and IR admit composite parameters and results: HFAs, composites
   passed by value and by reference, indirect results and complex
-  values. For the guarded complex quotient, F2 chooses one of two
+  values. If F2 admits a complex member (`struct S { double _Complex z;
+  }`), the checked link admits it too: `CLinkCheck.enumUnitsOK` walks
+  the declarations of linked symbols through `Slice.linkFree`,
+  including declarations the intake skipped as unused, so a checked
+  multi-unit case covers the admitted member type, keeping the
+  declaration-compatibility check (C17 6.2.7p1–2). For the guarded complex quotient, F2 chooses one of two
   branches and tests it: an AArch64 rule with its refinement, or the
   kept refusal with its fixture. With `-ffp-contract=off` the pinned
   GCC still calls libgcc's `__divdc3`, whose code uses fused
@@ -1805,6 +1849,10 @@ larger domain.
   and a `.tbss` one, which must start zero, each read directly and
   through a same-thread callback (C17 6.2.4p4 for the lifetime and
   the time of initialisation, 6.7.9p10 for the `.tbss` object's zero).
+  `CLinkCheck.symOK` calls `symOKWith false` and rejects a TLS
+  declaration today, so that gate is tied to the selected TLS profile
+  and both controls pass through checked delivery and separate-link
+  replay, keeping the declaration-consistency negative (C17 6.7.1p3).
 - BTI/PAC and the stack protector (asm 21).
 - Dynamic stack (asm 21), once its prerequisites land, if the x86-64
   intake admits VLAs or `alloca` and B has not taken them (whenever
@@ -1984,7 +2032,10 @@ other than the recommended one.
     an exclusive loop that writes the value back, asserting the load
     result or the profile's named refusal; under (b), a model-level
     interleaving check with a concurrent writer also catches a torn
-    result from two ordinary 64-bit loads;
+    result from two ordinary 64-bit loads; and for each atomic member
+    type the option admits (`struct S { _Atomic int x; }`), a checked
+    link that exercises `enumUnitsOK`'s declaration walk (C17 6.7.2.4,
+    6.2.7);
   - and, under (b), the Arm memory-model lifting and its theorem.
 
   TLS is unaffected: it waits for asm milestone 20 whatever Q4 says.
