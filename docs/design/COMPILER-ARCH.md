@@ -654,7 +654,10 @@ the target of its simulation).
   the allocatable callee-saved registers, saved by the prologue and
   restored by each return, the rest in spill slots): the frame
   (`frameOf`: slots at their offsets, spill slots, the return address at
-  `B - 8`, `B` being the caller's `rsp` at its `call`; size, which
+  `B - 8`, `B` being the caller's `rsp` at its `call`, and, in a
+  protected frame only (`Frame.ofFunc f a true`, which emission does not
+  build until milestone 11's protection mode exists), the stack
+  protector's canary at `[B - 16, B - 8)`, above every slot; size, which
   counts the return address, a multiple of 16, so that `rsp = B - size`
   is aligned at calls); the prologue (grow the stack, probing each new page as the
   spike does, so exhaustion faults in the guard by a stack access); each

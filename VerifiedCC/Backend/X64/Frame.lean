@@ -24,6 +24,7 @@ lies at `B - o`, which is `rsp + (size - o)` during the body:
 
 ```
 [B - 8, B)                 the return address
+[B - 16, B - 8)            the canary, in a protected function's frame only
 slots                      each at a multiple of its alignment (at most 16), in order
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
@@ -34,7 +35,17 @@ B - size                   rsp during the body; size is a multiple of 16
 
 So `rsp` is 16-byte aligned at every `call` in the body. Every byte below
 the return address that is not a slot is emission's own (the flat
-semantics treats it as reserved).
+semantics treats it as reserved), the canary's included.
+
+A protected function's frame (`Frame.ofFunc f a true`, milestone 11's
+stack protector, docs/design/HARDENING.md, P2a) has the canary's 8 bytes
+directly below the return address, above every slot, so a write that
+proceeds upward from inside a slot past its end reaches the canary
+before the return address (nothing else is claimed: an out-of-bounds
+write may skip it, C17 6.5.6p8). The slots are laid out from offset 16
+instead of 8; the rest of the layout follows as before. An unprotected
+frame (`Frame.ofFunc f a`, `prot = false`, what emission builds until
+the protection mode exists) is today's, byte for byte.
 
 ## Code
 
@@ -198,6 +209,10 @@ def layoutSlots : Nat → List SlotDecl → List (SlotId × Nat) × Nat
     let (rest, e) := layoutSlots off ss
     ((s.id, off) :: rest, e)
 
+/-- The offset below the frame base from which the slots are laid out:
+past the return address, and past the canary in a protected frame. -/
+def slotStart (prot : Bool) : Nat := if prot then 16 else 8
+
 /-- The frame emission gives a function under an assignment. -/
 structure Frame where
   /-- Bytes from the frame base to `rsp` during the body; a multiple of 16. -/
@@ -214,16 +229,21 @@ structure Frame where
   /-- The offset below the frame base of the end of the spill area; edge
   buffer entry `j` is at `edgeBase + 8 (j + 1)`. -/
   edgeBase : Nat
+  /-- The canary's offset below the frame base, in a protected frame:
+  it occupies `[B - 16, B - 8)`. -/
+  canary : Option Nat
 
-def Frame.ofFunc (f : Mx.Func) (a : Assignment) : Frame :=
-  let (slots, cur) := layoutSlots 8 f.slots
+/-- The frame of `f` under `a`, protected (with the canary) if `prot`. -/
+def Frame.ofFunc (f : Mx.Func) (a : Assignment) (prot : Bool := false) : Frame :=
+  let (slots, cur) := layoutSlots (slotStart prot) f.slots
   let sv := usedSaved f a
   let saveBase := roundUp cur 8
   let saves := sv.zipIdx.map fun (r, i) => (r, saveBase + 8 * (i + 1))
   let spillBase := saveBase + 8 * sv.length
   let spills := spillCount f a
   let edgeBase := spillBase + 8 * spills
-  { size := roundUp (edgeBase + 8 * edgeCount f + outAreaOf f) 16, slots, saves, spillBase, spills, edgeBase }
+  { size := roundUp (edgeBase + 8 * edgeCount f + outAreaOf f) 16, slots, saves, spillBase, spills, edgeBase,
+    canary := if prot then some 16 else none }
 
 /-- The frame layout the flat semantics sees (`Bridge.FrameLayout`). -/
 def frameOf (f : Mx.Func) (a : Assignment) : Bridge.FrameLayout :=
