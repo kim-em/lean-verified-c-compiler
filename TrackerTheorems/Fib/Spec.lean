@@ -73,8 +73,10 @@ def CSpec : Prop :=
         ∀ b, Behaves (C.openLTS (linked o) (Common.env A)) c₀ b → Common.Outcome output b
 
 /-- **The machine-code corollary's statement.** For options `o` of the
-C17 profile, every link `L` of the unit's compiled object
-(`Main.LinkedFrom` with `Compile.compileObj`) loaded at `s₀`, and every
+C17 profile, every link profile `prof` (an executable, or another the
+linker supports, `Link.Profile`), every link `L` of the unit's compiled
+object (`Main.LinkedFrom` with `Compile.compileObj`) with that profile
+loaded at `s₀`, and every
 image area `A` that covers the image's footprint: some initial state
 `c₀` of the source matches the loaded image (`Main.ImageStart`), and
 every behaviour of the machine is matched, through the boundary relation
@@ -83,11 +85,11 @@ every behaviour of the machine is matched, through the boundary relation
 which the environment broke its contract, or a stack-exhaustion fault
 after a prefix of it. -/
 def MachineSpec : Prop :=
-  ∀ (o : Compile.Opts) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label)
+  ∀ (o : Compile.Opts) (prof : Link.Profile) (bases : List (List Nat)) (foreign : List Link.Component) (envRet : Label)
     (L : Link.Linked) (st : Link.Linked.Stack) (s₀ : MachineState) (A : Nat → Prop),
     o.profile = C.Profile.ofStd .c17 →
-    LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L →
-    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ →
+    LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L prof →
+    Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ prof →
     (∀ x, Open.footprint L st (ifaceOf Target.x86_64_linux [(o, program)]) x → A x) →
     ∃ c₀, ImageStart Target.x86_64_linux [(o, program)] L s₀ c₀ ∧
       ∀ bt, Behaves (Open.lts (Open.image L st (ifaceOf Target.x86_64_linux [(o, program)]))) (Open.init s₀) bt →

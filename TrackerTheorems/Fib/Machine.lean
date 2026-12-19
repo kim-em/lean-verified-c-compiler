@@ -29,9 +29,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Main VerifiedCC.Target Ve
 behaviour, and every behaviour has the outcome `Common.Outcome output`. -/
 theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : List Link.Component}
     {envRet : Label} {L : Link.Linked} {st : Link.Linked.Stack} {s₀ : MachineState} {A : Nat → Prop}
-    {c₀ : C.State × List C.Event}
-    (hL : LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L)
-    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀)
+    {c₀ : C.State × List C.Event} {prof : Link.Profile}
+    (hL : LinkedFrom Compile.compileObj [(o, program)] bases foreign envRet L prof)
+    (hld : Open.LinkLoaded L st (ifaceOf Target.x86_64_linux [(o, program)]) s₀ prof)
     (hs : ImageStart Target.x86_64_linux [(o, program)] L s₀ c₀) :
     Safe (C.openLTS (linked o) (Common.env A)) c₀ ∧
       ∀ b, Behaves (C.openLTS (linked o) (Common.env A)) c₀ b → Common.Outcome output b := by
@@ -48,8 +48,8 @@ theorem image_outcome {o : Compile.Opts} {bases : List (List Nat)} {foreign : Li
 
 /-- **The machine-code corollary** (`Spec.lean`, `MachineSpec`). -/
 theorem machine_spec : MachineSpec := by
-  intro o bases foreign envRet L st s₀ A _ hL hld hfp
-  obtain ⟨c₀, hst, hb⟩ := compile_safe (Common.env A) [(o, program)] bases foreign envRet L st s₀ hL (linked_wf o)
+  intro o prof bases foreign envRet L st s₀ A _ hL hld hfp
+  obtain ⟨c₀, hst, hb⟩ := compile_safe prof (Common.env A) [(o, program)] bases foreign envRet L st s₀ hL (linked_wf o)
     hld hfp fun _ hc => (image_outcome hL hld hc).1
   refine ⟨c₀, hst, fun bt hbt => ?_⟩
   obtain ⟨bs, hbs, hrel⟩ := hb bt hbt

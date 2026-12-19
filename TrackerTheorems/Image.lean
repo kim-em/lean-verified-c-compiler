@@ -44,16 +44,16 @@ source that matches the image, `pin m` (the initial memory of
 `Main.ImageStart`) has a consistent placement. -/
 theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
-    {s₀ : MachineState} {m : C.Mem}
-    (hL : LinkedFrom compileObj units bases foreign envRet L) (hwf : (srcOf .x86_64_linux units).WF)
-    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀)
+    {s₀ : MachineState} {m : C.Mem} {prof : Link.Profile}
+    (hL : LinkedFrom compileObj units bases foreign envRet L prof) (hwf : (srcOf .x86_64_linux units).WF)
+    (hld : Open.LinkLoaded L st (ifaceOf .x86_64_linux units) s₀ prof)
     (hm : C.InitMem (srcOf .x86_64_linux units) m) (hi : ImageMem .x86_64_linux units L s₀ m) :
     ∃ pl, C.Mem.Consistent (pin .x86_64_linux units L m) pl := by
   obtain ⟨objs, hc, hb, hbsa, hf, hl⟩ := linkedFromObj_of hL
   have hbs := fun i o b h1 h2 => (hbsa i o b h1 h2).1
   have hal : BasesAligned objs bases := fun i o b h1 h2 => (hbsa i o b h1 h2).2
   obtain ⟨lcs, hp⟩ := pipeline_of_compile hc
-  have hP : StartPremises units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
+  have hP : StartPremises prof units lcs objs bases foreign envRet L st s₀ := ⟨hp, hb, hbs, hal, hf, hl, hwf, hld⟩
   obtain ⟨hlw, -, hWF⟩ := StartBuild.premises_facts hP
   have hsyms : (srcOf .x86_64_linux units).syms = IR.Cfg.syms (lcs.map middle) := by
     rw [Compile.syms_middle, Compile.Linearise.syms_linearise, Proof.Lower.lower_syms (T := Target.x86_64_linux) hlw]; rfl
@@ -67,7 +67,7 @@ theorem pin_consistent {units : List (Opts × Ast.Program)} {bases : List (List 
     obtain ⟨blk', hbk', hib, hal', hbo, hdi⟩ := hm.blocks b s hs
     rw [hbk] at hbk'; cases hbk'
     have hsm := List.mem_of_getElem? hs
-    have hsz := startSize units lcs objs bases foreign envRet L st s₀ hP s hsm blk hib
+    have hsz := startSize prof units lcs objs bases foreign envRet L st s₀ hP s hsm blk hib
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.1 (hWF.symAddr s _ hsz (hsyms ▸ hsm))
     obtain ⟨h1, h2, -⟩ := hWF.sym s _ a hsz ha
     have halg := StartBuild.startAlign_of hlw hWF
