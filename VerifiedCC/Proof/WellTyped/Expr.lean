@@ -410,6 +410,22 @@ theorem res_cmp (hS : Setting Γ X) {op : CmpOp} {k : CmpKind} {a b : Expr} {fe 
         exact ⟨⟨⟨⟨⟨cmpOk_of hik hp hak, hae⟩, hbe⟩, isIntTy_of_slice hik⟩, hba⟩, hi⟩
       · rw [h] at hp; simp [isPromotedArith] at hp
 
+/-- A value of a slice type or `void` is no structure or union. -/
+theorem ValTy.not_comp {q : QualType} (h : ValTy q) : ∀ k, q.ty ≠ .composite k := by
+  intro k hk
+  rcases ValTy.cases h with h | ⟨_, h, -⟩ | ⟨_, _, h, -⟩ <;> rw [h] at hk <;> cases hk
+
+/-- The checks of an assignment of no structure or union type: its
+operands'. -/
+theorem checkNode_assign_nc {loc : SrcPos} {ty : QualType} {a b : Expr} {fl : Bool}
+    (h : ∀ k, ty.ty ≠ .composite k) :
+    checkNode loc ty (.assign a b) fl = checkExpr a (floats := fl) ++ checkExpr b (floats := fl) := by
+  rw [checkNode.eq_def]
+  dsimp only
+  split
+  · rename_i k hk; exact absurd hk (h k)
+  · rfl
+
 theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.assign l r) ty c loc)) (hs : SOk X (.mk (.assign l r) ty c loc))
     (ihl : ExprWT Γ l → SOk X l → Res X l) (ihr : ExprWT Γ r → SOk X r → Res X r) :
@@ -417,20 +433,97 @@ theorem res_assign (_hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueC
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   have hn := (checkExpr_mk hs.check).2.1
   have hc := compNode_of hs.comp
-  simp only [checkNode, rej_append, isEmpty_append] at hn
+  rw [checkNode_assign_nc hv.not_comp] at hn
+  simp only [rej_append, isEmpty_append] at hn
   simp only [compNode, rej_append, isEmpty_append] at hc
   cases hw with
   | assign hC hok hconst hl hr =>
     obtain ⟨hcat, ⟨hlc, -, -⟩, hrc, hre, -, hTe⟩ := hok
-    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1 hc.1 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
+    obtain ⟨hll, hlo⟩ := (ihl hl (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc
     obtain ⟨hre', hrv⟩ := (ihr hr (hs.child hn.2 hc.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).1 hrc
     refine Res.rv hcat ?_ hv
     have h1 : Slice.QualType.slice? ty = Slice.QualType.slice? l.ty := slice_eq_of_erase hv.quals hlo.quals hTe
     have h2 : Slice.QualType.slice? r.ty = Slice.QualType.slice? l.ty := slice_eq_of_erase hrv.quals hlo.quals hre
     have hsome : (Slice.QualType.slice? ty).isSome = true :=
       hv.slice fun h => hlo.not_void (erase_eq_void (hTe.symm.trans (by rw [h]; rfl)))
-    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Typed.tyOf, beq_iff_eq, Typed.isScalar]
-    exact ⟨⟨⟨⟨hll, h1 ▸ hsome⟩, hre'⟩, h2⟩, h1⟩
+    simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true, Typed.tyOf, beq_iff_eq, Typed.isScalar]
+    exact ⟨hll, .inl ⟨⟨⟨h1 ▸ hsome, hre'⟩, h2⟩, h1⟩⟩
+
+/-- **A structure assignment whose value is discarded** (`Slice.isAggAssign`;
+the right operand an lvalue conversion of a designator `e`, whose facts
+`ihm` gives): `Typed.aggAssignOk`. Another assignment's checks are those
+of its value (`res_assign`). -/
+theorem res_assignD (hS : Setting Γ X) {l r : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.assign l r) ty c loc)) (hs : SOk X (.mk (.assign l r) ty c loc) true)
+    (hcat : c = .rvalue)
+    (ihl : ExprWT Γ l → SOk X l → Res X l) (ihr : ExprWT Γ r → SOk X r → Res X r)
+    (ihm : ∀ k p f g, r.node = .conv k p f g → ExprWT Γ p → SOk X p → Res X p) :
+    Typed.expr X (.mk (.assign l r) ty c loc) = true := by
+  cases ha : Slice.isAggAssign ty (.assign l r)
+  · exact ((res_assign hS hw (hs.undisc rfl ha) ihl ihr).1 hcat).1
+  obtain ⟨k, hk⟩ : ∃ k, ty.ty = .composite k := by
+    simp only [Slice.isAggAssign] at ha
+    split at ha
+    · exact ⟨_, by assumption⟩
+    · cases ha
+  have hn : (checkNode loc ty (.assign l r)).rejections.isEmpty = true := by
+    have h := hs.check
+    unfold checkExpr at h
+    rw [forbidden_none hs.check] at h
+    simp only [ha, if_true] at h
+    split at h
+    · exact h
+    · simpa using h
+  have hc := compNode_of hs.comp
+  simp only [compNode, rej_append, isEmpty_append] at hc
+  rw [checkNode.eq_def] at hn
+  dsimp only at hn
+  rw [hk] at hn
+  dsimp only at hn
+  obtain ⟨rn, rty, rc, rl⟩ := r
+  cases rn
+  case conv ck e cf fe =>
+    cases ck
+    case lvalue =>
+      dsimp only at hn
+      split at hn
+      · rename_i hsh
+        simp only [rej_append, isEmpty_append] at hn
+        cases hw with
+        | assign hC hok hconst hl hr =>
+          obtain ⟨-, ⟨hlc, -, -⟩, -, -, -, -⟩ := hok
+          have hll := ((ihl hl (hs.child hn.1 hc.1.2 (by intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hlc).1
+          cases hr with
+          | conv _ _ hcv _ hp =>
+            obtain ⟨-, hec, -⟩ := hcv
+            have hrc := compNode_of hc.2
+            simp only [compNode] at hrc
+            have hel := ((ihm _ e cf fe rfl hp (hs.child hn.2 hrc (by
+              intro s h; simp [C.exprRefs, C.nodeRefs, h]))).2 hec).1
+            have hlk : l.ty.ty = .composite k := by
+              unfold Slice.aggAssignShape at hsh
+              rw [hk] at hsh
+              split at hsh
+              · rename_i c₀ c₁ c₂ c₃ h₀ h₁ h₂ h₃
+                cases h₀
+                simp only [Bool.and_eq_true, beq_iff_eq] at hsh
+                rw [h₁, hsh.1.1.1.1]
+              · cases hsh
+            have hcp : Slice.copyOk X.P.composites k = true := by
+              have := hc.1.1
+              unfold Slice.checkAggAssign at this
+              rw [hlk] at this
+              dsimp only at this
+              split at this
+              · assumption
+              · simp [reject_ne] at this
+            simp only [Typed.expr, Typed.node', Bool.and_eq_true, Bool.or_eq_true]
+            refine ⟨hll, .inr ?_⟩
+            simp only [Typed.aggAssignOk, hlk, Bool.and_eq_true]
+            exact ⟨⟨hel, hsh⟩, hcp⟩
+      · simp [reject_ne] at hn
+    all_goals simp [reject_ne] at hn
+  all_goals simp [reject_ne] at hn
 
 theorem res_comma (_hS : Setting Γ X) {a b : Expr} {ty : QualType} {c : ValueCat} {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.comma a b) ty c loc)) (hs : SOk X (.mk (.comma a b) ty c loc))
@@ -1715,8 +1808,9 @@ def DRes (X : Typed.Ctx) (e : Expr) : Prop :=
   (SOk X e → Res X e) ∧ (SOk X e true → e.cat = .rvalue → Typed.expr X e = true)
 
 theorem DRes.of {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (hn : isMemcpyNode n = false)
-    (h : SOk X (.mk n ty c loc) → Res X (.mk n ty c loc)) : DRes X (.mk n ty c loc) :=
-  ⟨h, fun hs hc => ((h (hs.undisc hn)).1 hc).1⟩
+    (h : SOk X (.mk n ty c loc) → Res X (.mk n ty c loc)) (ha : Slice.isAggAssign ty n = false := by rfl) :
+    DRes X (.mk n ty c loc) :=
+  ⟨h, fun hs hc => ((h (hs.undisc hn ha)).1 hc).1⟩
 
 theorem forbid {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
     (hs : SOk X (.mk n ty c loc) d) (hf : Slice.ExprNode.forbidden? n ≠ none) : False :=
@@ -1761,7 +1855,9 @@ theorem res_node (hS : Setting Γ X) : ∀ (n : ExprNode) (ty : QualType) (c : V
   | .deref x _, _, _, _, hw => .of rfl (res_deref hS hw · (res_expr hS x))
   | .addrOf x, _, _, _, hw => .of rfl (res_addrOf hS hw · (res_expr hS x))
   | .member x _ _, _, _, _, hw => .of rfl (res_member hS hw · (res_expr hS x))
-  | .assign a b, _, _, _, hw => .of rfl (res_assign hS hw · (res_expr hS a) (res_expr hS b))
+  | .assign a (.mk bn bty bc bl), _, _, _, hw =>
+    ⟨fun hs => res_assign hS hw hs (res_expr hS a) (res_expr hS (.mk bn bty bc bl)),
+      fun hs hc => res_assignD hS hw hs hc (res_expr hS a) (res_expr hS (.mk bn bty bc bl)) (res_inner hS bn)⟩
   | .compoundAssign _ _ a b _ _ _ _, _, _, _, hw =>
     .of rfl (res_compoundAssign hS hw · (res_expr hS a) (res_expr hS b))
   | .ptrCompoundAssign a b _ _, _, _, _, hw =>
