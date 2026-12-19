@@ -195,6 +195,42 @@ sys.exit(0 if ok else 1)' "$out/rej-$kind" "$id"
   else fail "a compiler rejecting the pairs ($kind, [$id]) must fail on every seed for that reason (exit $rc)"; fi
 done
 
+# A rejection only on the delivery path (the compiler under test's own
+# link of caller.c and callee.c; its -c compiles are gcc's) fails exactly
+# that path: the four object combinations pass, delivery fails.
+printf '#!/usr/bin/env bash
+case " $* " in *" -c "*) exec gcc "$@";; esac
+for a in "$@"; do case "$a" in *.c) echo "$a:1:1: error: rejected [bounds.params]" >&2; echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done
+exec gcc "$@"
+' > "$out/rejcc/deliver"
+chmod +x "$out/rejcc/deliver"
+abi run --seeds 0:3 --cc "$out/rejcc/deliver" --out "$out/rej-deliver" $SL > "$out/rej-deliver.log" 2>&1; rc=$?
+if [ "$rc" -eq 1 ] && [ "$(nfailing "$out/rej-deliver")" -eq 3 ] \
+   && py -c 'import json,sys,glob
+ms = [json.load(open(p))["result"]["combos"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if len(ms) == 3 and all(m["delivered-by-cut"].get("status") == "delivery failure"
+                                   and "[bounds.params]" in m["delivered-by-cut"].get("stderr", "")
+                                   and sum(1 for k, v in m.items() if k != "delivered-by-cut" and v.get("ok")) == 4 for m in ms) else 1)' "$out/rej-deliver"
+then pass "a compiler rejecting the pairs only at its own link ([bounds.params]) fails exactly the delivery path"
+else fail "a compiler rejecting the pairs only at its own link must fail exactly the delivery path (exit $rc)"; fi
+# The real slice check's verdict has no exemption: a slice checker that
+# refuses the generated pairs with [bounds.params] (and passes the
+# probes) makes every pair invalid, not in the slice.
+if [ "$real_slice" -eq 1 ]; then
+  printf '#!/usr/bin/env bash
+for a in "$@"; do case "$a" in */caller.c|*/callee.c) echo "$a:1:1: error: rejected [bounds.params]" >&2; echo "lean-cc: $a: outside the slice (1 reason above)" >&2; exit 1;; esac; done
+exec %s "$@"
+' "${SLICE_CHECK:-$root/.lake/build/bin/lean-cc}" > "$out/rejcc/slice"
+  chmod +x "$out/rejcc/slice"
+  abi run --seeds 0:2 --cc gcc --slice on --slice-check "$out/rejcc/slice" --out "$out/rej-slice" > "$out/rej-slice.log" 2>&1; rc=$?
+  if [ "$rc" -ne 0 ] && py -c 'import json,sys,glob
+d = json.load(open(sys.argv[1] + "/summary.json"))
+rs = [json.load(open(p))["result"] for p in glob.glob(sys.argv[1] + "/cases/*/meta.json")]
+sys.exit(0 if d["invalid"] == 2 and len(rs) == 2 and all("[bounds.params]" in r.get("invalid", "") for r in rs) else 1)' "$out/rej-slice"
+  then pass "a slice check refusing the pairs with [bounds.params] makes them invalid (no exemption)"
+  else fail "a slice check refusing the pairs with [bounds.params] must make them invalid (exit $rc)"; fi
+else skip "the slice check's [bounds.params] verdict (no real slice check)"; fi
+
 # --- The compiler under test.
 if [ "$prc" -eq 3 ]; then skip "lean-cc does not compile C yet ($probe)"
 elif [ "$prc" -eq 4 ]; then

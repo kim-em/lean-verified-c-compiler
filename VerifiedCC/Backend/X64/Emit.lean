@@ -554,7 +554,8 @@ def callArgsOk : Mx.Instr → Bool
 every function has at most `maxArgs`
 (22) parameters (six in the argument registers, the rest on the stack, as
 a call passes them; the source's `Bounds`; an acceptance check, which
-`Emit.total` discharges, not a premise of the simulation, whose entry
+`unitChecks_of_lower` establishes from the source bound for a compiled
+unit, not a premise of the simulation, whose entry
 handles a parameter list of any length; the simulation's count premise
 is the call bound below, `callArgs_of`), returns
 values of its result width and calls only internal functions it defines,

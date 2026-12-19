@@ -537,7 +537,8 @@ theorem pushed_df (d : MachineData) (v : BitVec 64) : (pushed d v).df = d.df := 
 
 /-! ## The callee's entry -/
 
-/-- The value of argument number `j` of width `w` for the callee: its
+/-- The value of the argument at zero-based index `j` (the `j + 1`-th),
+of width `w`, for the callee: its
 argument register's, zero-extended (as the prologue stores it); beyond
 the sixth, the source's own, zero-extended (as the prologue loads it
 from its stack slot). -/

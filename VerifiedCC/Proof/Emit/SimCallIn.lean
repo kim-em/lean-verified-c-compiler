@@ -15,12 +15,17 @@ import VerifiedCC.Proof.Emit.SimEnv
   to the loader assumption), and faults there: every path of the open
   process reaches its permitted `fault`.
 * **`callIn`** (`emitSim_callIn`): the environment's memory is mirrored
-  (`envMirror`; a contract violation is the source's `envBad`), then the
-  source calls in at the same stack pointer (`rsp + 8`), the parameters
-  holding the argument registers zero-extended (`entryRegs`) and every
-  other register its home's bytes, matching at the function's label
-  (`EntryAt`, with the environment's frame `Rest.env`), or, when the frame
-  does not fit, faults (`callInFault`, matched by `PFault`). What it
+  (`envMirror`; a contract violation is the source's `envBad`). The
+  event's arguments are `inArgs`: the argument registers, then each
+  stack slot's value bytes (`[rsp + 8 + 8 j]`) where readable, else
+  `unread`. An `unread` argument fits no parameter list
+  (`argsFit_unread`), so the source takes `envWrong` (`Mx.EnvWrong`),
+  whether or not the frame fits. Otherwise the source calls in at the
+  same stack pointer (`rsp + 8`), the parameters holding the argument
+  registers zero-extended and the stack values (`entryRegs` of `inXs`)
+  and every other register its home's bytes, matching at the function's
+  label (`EntryAt`, with the environment's frame `Rest.env`), or, when
+  the frame does not fit, faults (`callInFault`, matched by `PFault`). What it
   assumes of the link, the interface and `Mx.Ok` is `EntryIface`; it also
   takes `SlotsNodup`, `EnvAgree`, `WaitFrames` and `ShapeStep` (the
   memory after the environment's turn has the stack's shape).
@@ -418,8 +423,10 @@ def stackIn (d : MachineData) (top : Nat) (w : Bits) (j : Nat) : Option (BitVec 
     (Abi.memBytes d.dmem (d.regs.rsp.toNat + 8 + 8 * j) w.bytes).map Mx.ofBytes
   else none
 
-/-- A call in's argument `i` of width `w`: the `i`-th argument register,
-or stack argument `i - 6` if readable. -/
+/-- A call in's argument at zero-based index `i`, of width `w`: the
+argument register at zero-based index `i` (`i = 0` is `rdi`), or, from
+`i = 6`, the stack argument at zero-based index `i - 6` (`[rsp + 8]`
+first) if readable. -/
 def inVal (d : MachineData) (top : Nat) (i : Nat) (w : Bits) : Option (BitVec 64) :=
   if i < 6 then (X64.argRegs d.regs)[i]? else stackIn d top w (i - 6)
 
@@ -431,8 +438,11 @@ def inArgs (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) : List C.
     | some x => .mk p.1.n (x.setWidth p.1.n)
     | none => .unread false p.1.n
 
-/-- The 64-bit values a call in passes to parameters `ps` (`inVal`;
-zero for an unreadable slot). -/
+/-- The 64-bit values of a call in to parameters `ps` (`inVal`), with
+zero as a placeholder for an unreadable slot, which the call does not
+pass: there the event has `unread` (`inArgs`) and the simulation takes
+`envWrong` before any entry is built. Only when every slot is readable
+are these the entry's values (`inArgs_eq`). -/
 def inXs (ps : List (Bits × Mx.VReg)) (d : MachineData) (top : Nat) : List (BitVec 64) :=
   ps.zipIdx.map fun (p, i) => (inVal d top i p.1).getD 0
 

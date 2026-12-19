@@ -763,29 +763,39 @@ where the classifier does (docs/design/ABI-MATCH.md):
   and INTEGER parameters as since #755, six in registers and the rest,
   up to 16, on the stack, so that a signature the intake admits today
   stays admitted. This signature predicate (`AbiSig.fitsSig`, planned)
-  is not the foreign boundary's register predicate (`fitsRegs`, applied
-  to the `Mx` signature with its register classes), which bounds only
-  the register parameters of a foreign callee, whose arity gate stays
-  at six INTEGER until abi-match PR C3; a seven-`long` internal
-  signature passes the first and fails the second. The outgoing-call check
+  is not the foreign boundary's check, which is count-based: the
+  driver's `ImageCheck.ForeignFn` counts a foreign callee's INTEGER and
+  SSE parameters, and the link refuses more than six INTEGER
+  (`ForeignFn.arity`, `LinkError.arity`, until abi-match PR C3) and the
+  image more than eight SSE (`ImageCheck.sseProblems`); the register
+  predicate `AbiSig.fitsRegs` planned for it was removed by decision
+  50's PR C2c (below). A seven-`long` internal signature passes the
+  first and fails the second. The outgoing-call check
   (`callArgsOk`) keeps the stack: at most 6 + 16 INTEGER arguments, the
   ones after the sixth on the stack (`Emit.maxArgs`), and at most 8 SSE
   arguments, all in registers (SSE stack arguments are out of scope).
   The call check is the same predicate at the intake's two call gates,
   `Slice.checkVaArgs` and `Typed.callArity`, which today count 22
-  arguments in total; both keep their fixed-parameter and trailing-type
-  checks. `Emit.total`'s proof that the checks pass on every admitted unit
-  (`Proof/Emit/EmitChecks.lean`) is updated with them: its premises
-  become the intake's per-bank predicate for signatures and the call
-  bound for calls, instead of `Bounds`'s total count of 22. Two tests pin it: 6 `long`
+  arguments in total; `Typed.callArity` checks the count, and the
+  trailing argument types are checked by the type checks
+  (`Slice.checkVaArgs` for a variadic call's trailing arguments), which
+  stay. The proof that the checks pass on every admitted unit,
+  `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`), is updated with
+  them: its premises become the intake's per-bank predicate for
+  signatures and the call bound for calls, instead of `Bounds`'s total
+  count of 22; `Emit.total` takes its conclusion as a premise, and
+  `Proof/Emit/EmitChecks.lean` extracts facts from it. Three tests pin it: 6 `long`
   and 8 `double` parameters, called in both directions; an internal
   (`static`) definition with 22 INTEGER parameters and one `double` (23
   in all), called from the same unit, which the signature check admits
   and a total count of 22 refuses (a foreign prototype with 22 INTEGER
   parameters would be refused by the foreign arity gate either way); and
-  a call out to a foreign variadic prototype that satisfies that gate,
-  with 22 INTEGER arguments plus a `double` (23 in all), which tests the
-  outgoing-call check alone, since the prototype's fixed signature
+  a call out through a foreign variadic prototype that satisfies that
+  gate, `int v(double, ...)`, with the `double` named first and 22
+  trailing INTEGER arguments (23 in all; a trailing `double` would be
+  refused as a trailing floating argument, and the fixed parameter's
+  conversion is not the trailing promotion, C17 6.5.2.2p7), which tests
+  the outgoing-call check alone, since the prototype's fixed signature
   passes a total count too. All are compiled through the intake before
   their ABI is checked. A mutation that reverts either check to the
   total count is killed by them.
@@ -1516,10 +1526,13 @@ definition, a declaration that is used, or a call's type
 count, and 23 `double` parameters, which no bank passes, are refused by
 it. A definition with seven `double` parameters that passes the count
 is refused today by the intake's type check (`Slice.checkTy`,
-`slice.type`), which `lower` runs, unless the lowering flag is on; with
-the flag on it lowers, and the floating CFG is refused downstream by the
-pipeline's `checkLinearised` (the selection's `ShapeExtra`, whose
-`FuncExtra` includes `Select.funcFltFree`), which runs after `lower`.
+`slice.type`), which the shipped pipeline's `lower` runs (it takes no
+flag). It lowers through the separate `lowerAt true`. If the pipeline
+called `lowerAt true` with nothing else changed, the next gate,
+`checkLowered`, would refuse it first, since it runs `Frontend.Typed.check`
+at the flag off; only a floating CFG that reached `checkLinearised`
+would be refused there (the selection's `ShapeExtra`, whose `FuncExtra`
+includes `Select.funcFltFree`). The pin flip must move all three.
 
 **`++`, `--` and compound assignment** whose **computation type** is
 floating (C17 6.5.2.4, 6.5.3.1, 6.5.16.2). Lowering dispatches on
@@ -1835,7 +1848,7 @@ excludes.
 | unsigned conversions | `Proof/Emit` (port) | `X86Float.Consumer.*` (exist); `lean-verified-asm` `Builtin/Convert.lean` (exists) |
 | stepping each selected instruction | `Proof/Emit` | `lean-verified-asm`'s `X86Asm/Sse/Step.lean` (R1, settled). When this was written, missing: Kraken has the semantics (`MachineData.sseScalar`, `movScalar`, `AvxRegOrMem.interpScalar`) and `sseScalar_mono` only. There are no `RegZmms` get/set lemmas and no stepping lemmas. `lean-verified-asm` has register-form lemmas (`X86Asm/Builtin/SseStep.lean`: `ucomiss`, `ucomisd`, `scalar`, `movScalar`, `cvtsi2ssq`/`sdq`, `cvttss2siq`/`sdq`, `orps`; `Feasibility/Float.lean`: `take_get_xmm`, `setLegacyLow`), but none for memory sources, the 32-bit conversion forms or `movd`/`movq` (request R1) |
 | f32 vregs stay zero-extended | `Proof/Emit` | one lemma: every binary32 result is stored through `movd` (the 32-bit `movOut`, which zero-extends) and a 64-bit GPR store, whatever the scratch register held; tested by the spill emission test (section 12) |
-| intake, interface, boundary and emission share one argument classification (pending: intake and emission count 22 parameters in total since #755, and a call passes up to 22 INTEGER arguments, the seventh on the stack, since call-stack-args; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/EmitChecks.lean` | two checks over that classification (section 8): the per-bank predicate (6 INTEGER in registers plus 16 on the stack, 8 SSE) shared by `Bounds` and emission's `unitChecks` for signatures (planned as `AbiSig.fitsSig`, distinct from the foreign boundary's register predicate `fitsRegs`; when this was written it was planned as the register predicate `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures), and `callArgsOk`'s call bound (6 + 16 INTEGER, 8 SSE in registers) for calls; `Emit.total` re-proved from both premises |
+| intake, interface, boundary and emission share one argument classification (pending: intake and emission count 22 parameters in total since #755, and a call passes up to 22 INTEGER arguments, the seventh on the stack, since call-stack-args; since decision 50's PR C2c the interface and the boundary have none) | `Proof/Iface`, `Proof/Emit/TotalUnit.lean`, `Proof/Emit/EmitChecks.lean` | two checks over that classification (section 8): the per-bank predicate (6 INTEGER in registers plus 16 on the stack, 8 SSE) shared by `Bounds` and emission's `unitChecks` for signatures (planned as `AbiSig.fitsSig`, distinct from the foreign boundary's count-based checks, `ImageCheck.ForeignFn`'s counts with `ForeignFn.arity`/`LinkError.arity` and `ImageCheck.sseProblems`; when this was written it was planned as the register predicate `AbiSig.fitsRegs`, which decision 50's PR C2c removed with the target's signatures), and `callArgsOk`'s call bound (6 + 16 INTEGER, 8 SSE in registers) for calls; `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) re-proved from both premises, its conclusion still `Emit.total`'s premise |
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change only through `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |

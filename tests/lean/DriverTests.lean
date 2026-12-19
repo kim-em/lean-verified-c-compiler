@@ -280,11 +280,19 @@ def rejectionMsg : String :=
       | .ok _ => ""
     | .error _ => ""
 
+/-- The message's lines with `pre` and ending in `post`. -/
+def rejectionLines (pre post : String) : Nat :=
+  ((rejectionMsg.splitOn "\n").filter fun l => (pre.isEmpty || (l.splitOn pre).length = 2) && l.endsWith post).length
+
+/- One complete tagged diagnostic per location (the definition on line
+1, the call on line 2), no other tagged line, and the summary on its
+own line. -/
 theorem rejection_reported : True := by
   run_tac expectEq ((rejectionMsg.splitOn "[bounds.params]").length,
-    (rejectionMsg.splitOn ":1:5: error: the function 'f' has 23 parameters").length,
-    (rejectionMsg.splitOn ":2:23: error: a call has 23 parameters").length,
-    (rejectionMsg.splitOn "lean-cc: s.c: outside the slice (2 reasons above)").length) (3, 2, 2, 2)
+    rejectionLines ":1:5: error: the function 'f' has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines ":2:23: error: a call has 23 parameters; the slice passes at most 22" "[bounds.params]",
+    rejectionLines "" "[bounds.params]",
+    rejectionLines "lean-cc: s.c: outside the slice (2 reasons above)" "") (3, 1, 1, 2, 1)
   trivial
 
 /-- The `for` clause-1 declarators `forDeclFunctions` reports (C17
