@@ -115,8 +115,9 @@ structure World where
   /-- The library functions given contracts (section 4); every other
   external function has `Contract.any`. -/
   libc : List LibFn := [.putchar]
-  /-- The bytes `stdin` holds (wc). -/
-  stdin : List (BitVec 8) := []
+  /-- The bytes `stdin` holds, if the row has a `stdin` file (wc);
+  `some []` is an empty file, `none` no file. -/
+  stdin : Option (List (BitVec 8)) := none
   /-- How the program is started. -/
   start : Start := .main
 
@@ -155,8 +156,11 @@ contract of the function called, at that call.
 
 - When `fputs ∈ W.libc`, `putchar` gets `Libc.putcharS`: `putchar`'s
   contract with reads of `stdout` admitted (section 4.2).
-- When `fputs ∈ W.libc` and the start is `.main`, the top-level caller
-  is `Libc.hostedTopS`: `hostedTop` with no write to `stdout` admitted.
+- When `fputs ∈ W.libc`, every other stdio contract (`printf`, `puts`)
+  likewise admits reads of `stdout`, and the top-level caller admits no
+  write to it: `Libc.hostedTopS` for `.main`, and `hostedTopArgv`'s
+  operations (section 6) with the same restriction for `.argv`. A
+  `.call` world with `fputs` is refused by `WorldFits`; no row needs one.
 
 **Types.** `envOf` takes the linked program `S` for the contracts' types
 (`Contract.type`, section 4.1, rule 3). A function's home unit is the
@@ -175,7 +179,9 @@ tie `syms` to the program for exactly `W.names`:
 /-- The world fits the program: each name `W.names` lists is a symbol
 of `S` of the right kind. The entry has exactly one definition, an
 exported function that is not variadic; `stdout` is an object that the
-units declare and do not define. Decidable on the units' ASTs. -/
+units declare and do not define. For `.call sym c`, `c` fits the entry's
+declared type (section 8.1). For `.argv rest`, no string of `rest` has a
+null byte and `rest.length + 1 < 2^31`. Decidable on the units' ASTs. -/
 def WorldFits (S : C.Linked) (W : World) : Prop
 
 /-- Each name the world needs has its block at `syms s` in the startup
@@ -185,6 +191,11 @@ def SymsAt (S : C.Linked) (W : World) (c₀ : C.State × List C.Event) (syms : S
     m.blocks b = some blk ∧ blk.addr = some (syms s)
 ```
 
+- **A world that does not fit fails the theorem.** So does a link that is
+  not well formed: `(S os).WF` is the template's first conjunct. Without
+  it, units with incompatible declarations would make `C.openInit`
+  unsatisfiable, and the statement vacuous (C17 6.2.7p2, 6.9p5).
+  `Main.compile_safe` needs `WF` too, as fib's `machine_run` shows.
 - **A missing or misspelt name fails the theorem.** `WorldFits` is a
   conjunct of the C theorem, not a premise (section 3.3), and is proved
   by `decide`. A world naming an entry the units do not export makes the
@@ -212,11 +223,12 @@ def SymsAt (S : C.Linked) (W : World) (c₀ : C.State × List C.Event) (syms : S
 ```lean
 def CSpecOf (units : List Ast.Program) (W : World) (P : Beh C.Event → Prop) : Prop :=
   ∀ (os : List Compile.Opts), UnitOpts os units →
-    WorldFits (S os) W ∧
+    (S os).WF ∧ WorldFits (S os) W ∧
     ∀ (A : Nat → Prop) (c₀ : C.State × List C.Event) (syms : String → Nat),
       C.openInit (S os) c₀ → SymsAt (S os) W c₀ syms →
         Safe (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
         CallsOK (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
+        Enters W (C.openLTS (S os) (envOf W (S os) syms A)) c₀ ∧
         ∀ b, Behaves (C.openLTS (S os) (envOf W (S os) syms A)) c₀ b → P b
   -- where S os := srcOf Target.x86_64_linux (os.zip units)
 
@@ -237,8 +249,15 @@ The statements quantify over every such list, so over every optimisation
 level and every tag choice, as today's quantify over every `o`. A
 one-unit program is the list `[program]`.
 
+`Enters W M c₀` holds for `.call` worlds only (it is `True` otherwise):
+whenever `c₀`'s startup memory admits an entry of the world's caller (its
+allocations can be placed outside `A`), some execution from `c₀` makes
+such an entry and reaches its return (section 8.2). Since `Leaves` admits a run in which the
+environment never calls, without `Enters` a descriptor that no call can
+satisfy would make the fact hold vacuously.
+
 `CallsOK` is section 4.10's conjunct: the C17 conditions on library calls
-that the contracts cannot see. It is part of the template for every row
+and steps that the contracts cannot see. It is part of the template for every row
 (trivially true for a world whose contracts have none), so the checker's
 statement shape does not vary.
 
@@ -336,7 +355,7 @@ affected.
 [[theorem]]
 program = "bcon-md5"
 namespace = "TrackerTheorems.BconMd5"
-ast = ["TrackerTheorems/BconMd5/Md5.lean", "TrackerTheorems/BconMd5/Driver.lean"]
+ast = ["TrackerTheorems/Generated/BconMd5/Md5.lean", "TrackerTheorems/Generated/BconMd5/Driver.lean"]
 world = "TrackerTheorems/BconMd5/World.lean"   # optional
 file = "TrackerTheorems/BconMd5/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
@@ -355,7 +374,9 @@ fact = "fact"                                  # the theorem in `math` (section 
     input is optional and handled on its own: the row's `stdin` file
     (absent, or present with its SHA-256 recorded) and its `args`
     (absent, or a list). `--check` compares each present input's digest
-    or literal and requires each absent one to be absent in the world.
+    or literal and requires each absent one to be absent in the world
+    (`stdin = none`, no `.argv`). An empty `stdin` file is present, with
+    the empty digest, and is `some []`.
     Its tests cover args only (strrev), stdin only (wc), both, and
     neither.
   - For a library-call row, it is written by hand. It holds the call
@@ -373,12 +394,13 @@ fact = "fact"                                  # the theorem in `math` (section 
 - `FACT` is one of the accepted forms:
   - `Common.Says W (Common.Piece sep k s)`, with literal arguments, a
     non-empty `s` and the statement's `W`;
-  - `Common.Exits n`;
-  - their conjunction, `fun b => Common.Says W … b ∧ Common.Exits n b`;
-  - `Common.Leaves world.call Q`, with `Q` a conjunction of
+  - the conjunction, `fun b => Common.Says W … b ∧ Common.Exits W n b`;
+  - `Common.Leaves W c Q`, where `W.start = .call sym c`, with `Q` a conjunction of
     `Common.BufIs` and `Common.RetIs` over literals (section 8.2). Each
-    `BufIs` has a non-empty byte list, and the one the row features covers
-    its buffer's declared output extent.
+    `BufIs` has a non-empty byte list. The descriptor declares its output
+    extents (`CallIn.outs`, section 8.1), and `Q` has, for each of them, a
+    `BufIs` covering exactly that extent. A `BufIs` over an input byte does
+    not count towards it.
 
   So no fact is trivial, and a library row's fact names its own world's
   call.
@@ -389,10 +411,12 @@ collects the rows' `ast` values into a set, which fails on a list. It
 also reuses seven shared modules to make wrong-AST rows. The row-schema
 PR rewrites it to generate independent negative rows:
 
-- a trivial fact, and an empty `BufIs`;
+- a trivial fact, an empty `BufIs`, and a `BufIs` over the whole input
+  buffer in place of the digest's;
 - a fact over another call;
 - the units in the wrong order;
-- the wrong world, and a world naming a missing symbol;
+- the wrong world, a world naming a missing symbol, and a descriptor
+  whose argument width differs from the entry's parameter;
 - a math theorem that is not used.
 
 **`theorem-ast.py`** is generalised from bench workloads to programs.toml
@@ -408,9 +432,11 @@ rows:
 **What a module records.** The AST record names only the system files a
 unit's tokens come from (`intakeInputs`). A quoted header of macros only
 leaves no trace in the AST. So the complete list of a unit's non-system
-inputs comes from the preprocessing step, as a dependency list (`-MD`
-style, from lean-cc or from the host gcc with the same flags and paths).
-The module records:
+inputs comes from the preprocessing that produced the AST: lean-cc's own
+dependency list (`-MD`, written from `Intake.reads`, docs/DRIVER.md), run
+with the same flags and include order. A host `gcc -MD` is not used: it
+predefines other macros (`__OPTIMIZE__` at `-O1`) and reads other
+headers, so it can list a different set. The module records:
 
 - the SHA-256 of the source, and of every file in that list (a
   header-only library's `utf8.h` included by our `unit.c`);
@@ -422,10 +448,22 @@ relative to the record's root, or to the repository, so a relocated
 `$BENCH_CACHE` gives the same module. The AST document's presumed file
 names are written the same way.
 
+**A committed manifest.** Since the generated modules are not committed
+(below), a committed manifest, `TrackerTheorems/Generated.toml`, records
+for each generated module:
+
+- its path, its program row and its unit's position;
+- the digests of the unit's source and of every file in its dependency
+  list, with the record's revision;
+- its defines, and the world's inputs (stdin digest or absence, args);
+- the SHA-256 of the generated module itself.
+
 **Where `--check` runs.** Without the record in the cache, `--check`
-still makes its host-independent checks: the document, the metadata and
-the digests of repository files. It reports SKIP only for the
-re-elaboration.
+checks the manifest against the row fields and against the repository's
+own files (our drivers and `unit.c`s, the stdin files, the args), and
+reports SKIP for everything about the generated module. With the cache,
+it regenerates the module and requires its SHA-256 to equal the
+manifest's, so a changed AST on replay is caught.
 
 A full replay needs both the verified cache and the module's system
 headers. So one designated host is the replay host for these rows: the
@@ -461,20 +499,23 @@ generated artifact:
 
 **The page.** generate.py's `theorem_of` is generalised in the same PR:
 
-- the result's ordered `units` and `unit_sha256` must equal the modules'
-  sources and digests;
+- the result's ordered `units` and `unit_sha256` must equal the
+  manifest's sources and digests;
 - the result's non-system inputs and their digests must equal the
-  modules': collect.py records the same dependency list;
-- the result's defines must equal the modules' defines;
-- for each input the world has, the result must have recorded it, and it
-  must equal the world module's: the stdin file's SHA-256, and the
-  ordered arguments its run used.
+  manifest's: collect.py records lean-cc's dependency list;
+- the result's defines must equal the manifest's;
+- the inputs are compared in both directions: the result has a stdin
+  digest exactly when the manifest does, and then the same one, and has
+  arguments exactly when the manifest does, and then the same list. So a
+  result with an extra input attaches no theorem.
 
-collect.py records the stdin digest around every use: the reference run,
-each compiler and level, and each timing repetition. On any disagreement
-it records none, so a stdin changed between runs attaches no theorem.
-The tests include a changed-between-runs case. A result without these
-records shows no theorem.
+collect.py records the digests of the stdin file and of every dependency
+around every use: each compiler invocation, the reference run, each
+compiler and level's run, and each timing repetition. On any
+disagreement it records none, so an input changed between invocations
+and restored afterwards attaches no theorem. The tests include a
+changed-between-runs case for each, and extra and missing inputs through
+`theorem_of`. A result without these records shows no theorem.
 
 The same PR fixes the gap section 2 notes: collect.py extends the
 ordered digest list after a generation step adds units, before the first
@@ -522,12 +563,15 @@ The rules every contract follows:
    `FILE`-typed functions the home is a unit that declares the function
    through `<stdio.h>`, so `FILE` is in its tables.
 4. **A pointer argument designates its object by provenance.** A string
-   or a byte range is read through the argument's `PtrView`. Its
-   `blocks` must designate one block that contains the whole string, up
-   to and including its terminator, or the whole range. An address that
-   merely equals another block's start, such as a pointer one past an
-   array `a` at the address where array `b` begins, does not designate
-   `b` (C17 6.5.6p8).
+   or a byte range is read through the argument's `PtrView`. Some block
+   among its `blocks` must contain the whole string, up to and including
+   its terminator, or the whole non-empty range, from the address on. An
+   ambiguous pointer (`.amb`, two candidates) is accepted through the
+   candidate that holds it: a pointer loaded from integer bytes at the
+   start of `b`, where `a` ends, reads `b`. A pointer whose only
+   provenance is `a`, one past its end, designates no byte, so it does
+   not designate `b`, though its address equals `b`'s start (C17
+   6.5.6p8).
 
    ```lean
    /-- `p` designates a block that holds the string `s` and its
@@ -536,8 +580,14 @@ The rules every contract follows:
    ```
 
    `StrAt` checks the block and then reads the bytes by address. The
-   tests include a pointer into `b`, and the equal-address one-past
-   pointer, which `StrAt` refuses.
+   tests include a pointer into `b`, an ambiguous pointer at `b`'s start
+   (accepted), and the one-past pointer derived from `a` (refused).
+
+   A block is a whole object. The string or range must also lie in the C
+   object the argument designates, which can be a member or an element
+   (`struct { char a[1], b[1]; }`: `strlen(x.a)` has no terminator in
+   `a`). The view does not record subobjects, so that is a `CallsOK`
+   clause (section 4.10).
 5. **The I/O operations denote the stream's bytes.** `EnvOp.output 1 v`
    in a stdio response is the byte the call delivered to the stream
    `stdout`, and `EnvOp.input 0 v` is the byte the stream `stdin`
@@ -550,6 +600,12 @@ The rules every contract follows:
 7. **Diverging is `False`** for every function here. Each one returns.
    `Step.envIdle` is not checked, so an idle call is still a behaviour,
    which the facts allow (sections 5, 8.2 and 9).
+8. **A pending call makes progress.** Every `envStep` a contract admits
+   has at least one `.output` operation, and the outputs over the call
+   are bounded (by the rendering, section 4.3). So a call has finitely
+   many `envStep`s, and no contract admits an infinite sequence of them
+   (`Beh.react` inside a library call). Only the stdio contracts admit
+   `envStep`s at all.
 
 ### 4.2 `putchar`, and `stdout` as an object
 
@@ -580,7 +636,8 @@ Nobody writes `stdout`, and that is enforced:
   `Libc.hostedTopS so`, which is `hostedTop` with no `EnvOp.write` to
   `[so, so + 8)` in its operations. No stdio contract admits a write
   there;
-- the units' side is proved, as part of `CallsOK` (section 4.10).
+- the units' side is proved, as `CallsOK`'s clause over every step of
+  every execution, silent steps included (section 4.10).
 
 The stream's validity is a premise on the environment, as "`stdout`
 open" is today. The C theorem quantifies over every startup memory,
@@ -639,14 +696,16 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
   `%ld`, `%lu` and `%s`). A response to a call whose widths do not fit
   is not constrained, but `CallsOK` excludes such a call. The responses
   are:
-  - while the call is pending, `envStep`s, each with reads and outputs
-    (a `printf` may write part of its output and block, 7.21.3p3);
+  - while the call is pending, `envStep`s, each with at least one output
+    and any reads (a `printf` may write part of its output and block,
+    7.21.3p3; rule 8);
   - an `extRet`, with reads and outputs.
 
   Over all of them, the outputs in order are either exactly
-  `Fmt.render`'s bytes, with the result their count as an `int` (at most
-  `INT_MAX`), or a prefix of them, with a negative result (an output
-  error, 7.21.6.3p3). Reads may come between outputs, as for
+  `Fmt.render`'s bytes, with the result their count as an `int`, or a
+  prefix of them, with a negative result (an output error, 7.21.6.3p3).
+  Both are bounded by the rendering, whose length is at most `INT_MAX` by
+  `CallsOK` (a call transmitting more is undefined, C17 J.2). Reads may come between outputs, as for
   `printf("%s%s", a, b)`.
 - **`type`:** `int printf(const char *restrict, ...)`, variadic. The
   variadic arguments reach the contract after the default argument
@@ -665,7 +724,8 @@ trusted as part of the contract. Its specification is:
 - `%s`'s bytes up to the terminator;
 - padding to the width.
 
-`tests/lean` checks it against gcc's `printf` byte for byte on:
+`tests/lean` checks it against the output of a compiled C reference
+(gcc and glibc) byte for byte on accepted, defined cases:
 
 - the formats the programs use;
 - `%s` with a width, and `%u` and `%lu` near their maxima;
@@ -674,9 +734,12 @@ trusted as part of the contract. Its specification is:
 - a width narrower than the number;
 - `%%` between conversions;
 - `%c` of 0 and of a value above 255;
-- extra arguments;
-- the rejected cases: a format outside the subset, a missing argument,
-  `%05d` and `%2%`.
+- extra arguments.
+
+The rejections are tested on `Fmt.parse` and `pre` directly, with no
+reference: `%05d` and `%2%` (no parse), a format outside the subset, and
+a missing argument (`pre` fails). The length bound is tested
+symbolically at `INT_MAX`.
 
 ### 4.4 `puts`
 
@@ -753,13 +816,16 @@ need the address fact above.
 
 **`free(p)`** (7.22.3.3):
 
-- `pre`: `p` is null, or its `PtrView` designates exactly one block, at
-  offset 0 (`addr` is the block's base). That block must be the block of
-  an allocation `malloc` returned that is still live: `log` has a
-  `malloc` response with `.alloc base n`, and no later `free` response
-  with `.free base`. An ambiguous pointer (`PtrView.blocks` of two) is
-  refused. An address equal to the allocation's base through another
-  object, such as one past its neighbour, does not satisfy this.
+- `pre`: `p` is null, or some block among its `PtrView.blocks` is at
+  offset 0 (`addr` is the block's base) and is a live `malloc` block. It
+  is live when the last `.alloc base n` operation in `log`, over every
+  response of every function and caller, is in a `malloc` response, and
+  no `.free base` operation of any response follows it. So a block freed
+  and reallocated at the same base by another function is not live for
+  `free`. An ambiguous pointer at the base of a fresh allocation whose
+  neighbour ends there is accepted through that candidate (rule 4). A
+  pointer whose only provenance is the neighbour, one past its end, is
+  refused.
   - Owner `.envHeap` is not enough, because every block the environment
     announces has that owner (the argv strings, a library call's
     buffers).
@@ -774,7 +840,9 @@ need the address fact above.
 These are in `Libc/String.lean`.
 
 **Pointer validity.** For a length `n > 0`, each pointer argument
-designates, by rule 4, one block holding all `n` bytes from its address.
+designates, by rule 4, a block holding all `n` bytes from its address
+(a candidate of an ambiguous pointer, such as a call descriptor's buffer
+next to another, included).
 For `n = 0`, each must still be a valid pointer (7.24.1p2): not null, and
 into or one past an object it designates. A destination must designate a
 writable object even then, as the repository's builtin `memcpy`
@@ -815,11 +883,17 @@ both blocks live. No tracker program copies pointers.
 - `allowed`: reads of the string, and the result is its length as
   `size_t` (`AbiVal.mk 64`).
 
-**Volatile objects.** The builtin `memcpy` is undefined on a volatile
-object accessed through these non-volatile lvalues (`volCopy`; C17
-6.7.3p6). `SharedView` does not record volatility, so the contracts
-cannot check it. `CallsOK` does (section 4.10). So the external call and
-the builtin agree on such a copy.
+**Volatile and const subobjects.** The builtin `memcpy` is undefined when
+the bytes it accesses, through these non-volatile lvalues, include a
+volatile object, and its destination range must not include a `const`
+subobject (`volCopy`, and the builtin's subobject rule,
+docs/C-SEMANTICS.md; C17 6.7.3p6). A zero-length copy accesses no byte,
+and is defined even at a volatile object. `SharedView` records neither
+qualifier, and a block is a whole object, so the contracts cannot check
+this. `CallsOK` does, with the builtin's own condition: by length, by the
+range accessed and by subobject (section 4.10). So the external call and
+the builtin agree, in both directions. The same holds for the bytes
+`strlen`, `puts`, `fputs` and `printf` read.
 
 The units may instead reach these as builtins (`__builtin_memcpy`). Then
 the semantics' own builtin applies, and no contract does. Each program's
@@ -851,7 +925,12 @@ does not get:
   types (`ArgView`, `AbiVal`). So a `long long` passed to `%ld` has the
   same view and bits as a `long`, and an `int` and a `long` of value 7
   have the same view.
-- **Volatile objects** passed to `memcpy` or `memset` (section 4.8).
+- **The designated object.** A string or range must lie in the C object
+  the argument designates, a member or an element included (section
+  4.1, rule 4).
+- **Volatile and const subobjects** in the bytes a call accesses
+  (section 4.8).
+- **The length of `printf`'s output**, at most `INT_MAX` (section 4.3).
 - **Writes to `stdout`** by the units (section 4.2).
 
 Accepting such calls would make the contract more defined than C17: it
@@ -859,28 +938,39 @@ would give behaviour to calls C17 leaves undefined. So the C theorem has
 a conjunct for them:
 
 ```lean
-/-- Every external call, in every execution from `c₀`, meets the
+/-- In every execution from `c₀`: every external call meets the
 conditions of its contract that need the call's C types or the units'
-own memory. -/
+own memory, and no step of the units writes `stdout`. -/
 def CallsOK (M : LTS …) (c₀ : …) : Prop
 ```
 
-It is stated over the states at each call (`CallStep.external`), where
-the semantics has the argument expressions' types and the units' memory.
-It holds when:
+Its call clauses are stated over the states at each call
+(`CallStep.external`), where the semantics has the argument expressions'
+types and the units' memory. They hold when:
 
-- each `printf` argument's promoted type is the conversion's (`int` for
-  `%d` and `%c`, `unsigned int` for `%u`, `long`, `unsigned long`, and
-  `char *` for `%s`, with the signed and unsigned latitude of 7.16.1.1p2
-  for a value both represent), for the format the call's first argument
-  holds;
-- no `memcpy` or `memset` argument designates a volatile object;
-- no store of the units' writes `stdout`, in a world with `fputs`.
+- each `printf` argument's promoted type is exactly the conversion's:
+  `int` for `%d` and `%c`, `unsigned int` for `%u`, `long` for `%ld`,
+  `unsigned long` for `%lu`, and for `%s` a pointer to a character type
+  (`char`, `signed char` or `unsigned char`, any qualification but
+  `volatile`), pointing to the initial element of an array (7.21.6.1p8–9,
+  6.2.5p15). The latitude of 7.16.1.1p2 is for `va_arg`, not for
+  `printf`'s conversions, so `printf("%u", (int)7)` fails;
+- the rendering at those types is at most `INT_MAX` bytes;
+- each string or range is within the object its argument designates;
+- the bytes each call accesses, for a non-zero length, include no
+  volatile object, and a destination range no `const` subobject.
+
+Its `stdout` clause is over every step, silent ones included: no step of
+the units writes a byte of `stdout`, in a world with `fputs`. A store
+followed by a restoring store is excluded too.
 
 It is proved by each program's call rules, alongside the precondition
-obligation. The tests include a wrong-width argument (an `int` for
-`%ld`) and a same-width one (a `long long` for `%ld`). `CallsOK` is
-trusted text, read with the statement. Section 13, Q5 asks whether to
+obligation, and by a no-write invariant carried through `Reach` and
+`c_exec`. The tests include a wrong-width argument (an `int` for `%ld`),
+a same-width one (a `long long` for `%ld`), a same-width signedness
+mismatch in each direction (`int` for `%u`, `unsigned` for `%d`), and
+`%s` of an `unsigned char` array and of a `const char` array (accepted).
+`CallsOK` is in `TrackerTheorems`, and is read with the statement. Section 13, Q5 asks whether to
 keep it or to change the contract format instead.
 
 ## 5. The text a fact is about
@@ -906,13 +996,16 @@ def written (tr : List Event) : List Char
 /-- Whether the trace has an output-function response that reports an
 error. -/
 def OutFailed (tr : List Event) : Prop
+/-- `tr` ends inside a pending call of a function of `W.libc`: its last
+unanswered event is that call's `extCall`, followed only by that call's
+`envStep`s. -/
+def Pending (W : World) (tr : List Event) : Prop
 
 def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   | .term tr => tr = [] ∨ (¬ OutFailed tr ∧ P (written tr)) ∨
       (OutFailed tr ∧ ∃ T, P T ∧ Bytes T ∧ written tr <+: T)
   | .envBad tr => ∃ p e T, tr = p ++ [e] ∧ P T ∧ Bytes T ∧ written p <+: T
-  | .diverge tr => (∃ p f vs sp, tr = p ++ [.extCall f vs sp] ∧ f ∈ W.libc) ∧
-      ∃ T, P T ∧ Bytes T ∧ written tr <+: T
+  | .diverge tr => Pending W tr ∧ ∃ T, P T ∧ Bytes T ∧ written tr <+: T
   | _ => False
 ```
 
@@ -929,7 +1022,12 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   `memcpy`, …), not only in an output call. So `Says` admits a trace that
   ends with any call of `W.libc`, and takes the world as a parameter.
   The trace may also end inside a pending output call after `envStep`s
-  with partial output, which `written` counts.
+  with partial output, which `written` counts: `Pending` allows the
+  call's `envStep`s after its `extCall`. The tests include `printf`
+  writing `h` in one `envStep` and then idling.
+- No behaviour is an infinite sequence of `envStep`s inside a call
+  (`Beh.react`): rule 8 of section 4.1 bounds them. So `Says` needs no
+  `.react` case.
 - A `putchar` success writes its argument, so fib's and hanoi's
   `Outcome` implies the new `Says`. Their facts are reproved through a new
   `says_of_outcome`, with no change to their C-side proofs.
@@ -943,19 +1041,23 @@ the first failure. Section 13, Q1 asks about it. The alternative keeps
 **The full description and its pieces.** Two predicates replace `Writes`
 and `Run`:
 
-- `Seg W outs tr` is an open segment of a run. `tr` is the events of a
-  sequence of library calls. Each output call writes its piece of
-  `outs`, whole or as a prefix with an error. The other calls (`getchar`,
-  `strlen`, `malloc`, …) are answered as their contracts allow. A segment
-  has no call in, return or `.exit`, so it describes the trace through
-  iteration `i` of a loop.
+- `Seg W h outs tr` is an open segment of a run, after the history `h`
+  (the trace before it). `tr` is the events of a sequence of library
+  calls. Each output call writes its piece of `outs`, whole or as a prefix
+  with an error. The other calls (`getchar`, `strlen`, `malloc`, …) are
+  answered as their contracts allow after `h` and the segment's earlier
+  events, so `getchar`'s count and `free`'s live blocks are read from
+  them. A segment has no call in, return or `.exit`, so it describes the
+  trace through iteration `i` of a loop.
 - `Outcome W out` is the full description. Its run is the call in, a
   `Seg` whose pieces concatenate to `out`, the return of 0 and the
   `.exit 0` response. Its other cases are the environment stopping, a
   breach after a prefix of the run, or an idle call after one.
 
-`says_of_outcome` derives `Says` from `Outcome`, and `Seg`s compose by
-appending (section 10.2).
+`says_of_outcome` derives `Says` from `Outcome`. Segments compose by
+appending, with the second's history the first's extended: from `Seg W h
+o₁ t₁` and `Seg W (h ++ t₁) o₂ t₂` follows `Seg W h (o₁ ++ o₂) (t₁ ++
+t₂)` (section 10.2).
 
 ## 6. argv: `main(argc, argv)` with fixed arguments
 
@@ -967,7 +1069,7 @@ in `Libc.lean`. Its first response is a `callIn` with
   (len_j + 1)`, then `.alloc p (8 * (argc + 1))`;
 - writes inside those blocks only: each string's bytes and its null byte,
   then the array's elements;
-- no read.
+- no read, and, in a world with `fputs`, no write to `stdout`.
 
 In the view after them, the following hold:
 
@@ -980,18 +1082,27 @@ In the view after them, the following hold:
   `C.ProgArgs.OK`: no string has a null byte, and `argc < 2^31`. The
   program name is not fixed (C17 5.1.2.2.1p2).
 
-The return and the `.exit` are as in `hostedTop`. This is the closed
-semantics' `C.ArgsMem` (`VerifiedCCSpec/C/Args.lean`), made by the
-environment's operations in the open semantics. As there, the `argv`
-array is 8-aligned and each string has its own block. The strings are
+The return and the `.exit` are as in `hostedTop`. This gives the C
+startup properties of the closed semantics' `C.ArgsMem`
+(`VerifiedCCSpec/C/Args.lean`), made by the environment's operations in
+the open semantics: the `argv` array is 8-aligned, each string has its
+own block, and they hold the same bytes. It is not the same memory. The
+closed construction's blocks are `.env` and its array stores pointer
+fragments, so a load gives the string's provenance directly. Here the
+blocks are `.envHeap` and the array holds integer bytes, so a load goes
+through `Mem.IntToPtr` and can be ambiguous. The strrev PR proves its own
+startup lemmas, and does not reuse the closed semantics'. The strings are
 modifiable, as 5.1.2.2.1p2 asks, and strrev reverses them in place. The
 tests include duplicate arguments, one modified and the other read.
 
 A load of `argv[i]` reads integer bytes as a pointer. That gives the
 exposed string block's provenance (`Mem.Decode.ptrInts`,
 `Mem.IntToPtr`). If another announced block ends where a string starts,
-the pointer is ambiguous (`.amb`) until a use resolves it. The strrev PR
-proves that the program's accesses are defined in both cases.
+the pointer is ambiguous (`.amb`) until a use resolves it. Strrev passes
+`argv[1]` straight to `reverse` and on to `strlen`, so the first use can
+be the library call. `StrAt` accepts it through the candidate that holds
+the string (section 4.1, rule 4). The strrev PR proves that the
+program's accesses are defined in both cases.
 
 Strrev's row passes programs.toml's `args` (`["hello", "lean-cc"]`) as
 `rest`. The fact is line 0 = `olleh`.
@@ -1068,7 +1179,17 @@ caller, in `Libc.lean`. Here `c : CallIn` lists:
   - its initial bytes, as `Option (BitVec 8)` per byte, with `none` for a
     byte left uninitialised, such as the output's;
 - the arguments in order, each a buffer index with an offset, or a scalar
-  of a given width.
+  of a given width;
+- the output extents, `outs`: each a buffer index, an offset and a
+  length, the bytes the featured fact is about (section 3.6).
+
+`WorldFits` checks `c` against the entry's declared type: the number of
+arguments equals the number of parameters; each argument's ABI shape is
+the one `CallInShape` demands for its parameter (a pointer parameter gets
+a buffer argument, an `int` parameter a 32-bit scalar); each buffer index,
+offset and output extent is inside its buffer; and the sizes are
+positive. `Enters` (section 3.3) then shows that the call is in fact
+made and returns.
 
 `callTop fa c`'s first response is a `callIn` at exactly `fa`. Its
 operations are:
@@ -1100,10 +1221,10 @@ combines `Rc4Initialise` and `Rc4Xor`.
 ```lean
 /-- After the call of `c`, its result and the snapshot at its return
 have `Q` (`Q` sees the buffers' addresses, in buffer order). -/
-def Leaves (c : CallIn) (Q : List Nat → Option AbiVal → Snapshot → Prop) : Beh Event → Prop
+def Leaves (W : World) (c : CallIn) (Q : List Nat → Option AbiVal → Snapshot → Prop) : Beh Event → Prop
   | .term tr => tr = [] ∨ ReturnedWith c Q tr
   | .envBad tr => (∃ t, ReturnedWith c Q t ∧ t <+: tr) ∨ ¬ ∃ t, Returned c t ∧ t <+: tr
-  | .diverge tr => ∃ p f vs sp, tr = p ++ [.extCall f vs sp]
+  | .diverge tr => Pending W tr
   | _ => False
 
 /-- `tr` is the call of `c` (its `callIn` allocates `c`'s buffers in
@@ -1117,13 +1238,14 @@ def ReturnedWith (c : CallIn) (Q : …) (tr : List Event) : Prop
 
 - `BufIs i off bytes`: bytes `off`, … of buffer `i` are `bytes`. The
   checker requires `i < c.buffers.length`, the bytes inside the buffer,
-  and `bytes` non-empty (section 3.6);
+  `bytes` non-empty, and each of `c.outs` covered by one (section 3.6);
 - `RetIs v`: the result is `v`, where `v` may be a buffer's address plus
   an offset.
 
 For example, `Md5Calculate(Buffer, BufferSize, Digest)` has two buffers,
-the input `abc` and the 16-byte digest. So its fact is `BufIs 1 0
-digest`, with buffer 1 the digest.
+the input `abc` and the 16-byte digest. Its `outs` is `[(1, 0, 16)]`, so
+its fact is `BufIs 1 0 digest`. `BufIs 0 0 "abc"` would cover no output
+extent, and is refused.
 
 **A later breach keeps the return's guarantee.** An `envBad` behaviour
 whose trace passes the return has `Q` of that return. A second call in by
@@ -1164,10 +1286,19 @@ body. It is in the library-call PR.
 **The specification.** It is `CImplementsFrom` with an invariant `Inv`.
 The baseline `CImplements` over arbitrary `EnvClosed` memories does not
 fix a library's private static data. The decoder's tables `lengths`,
-`masks`, `mins`, `shiftc` and `shifte` are examples. `Inv` is
-`EnvClosed`, which the bridge needs, together with the private objects'
-initial values. It must hold of every outcome of the entry's
-operations, so:
+`masks`, `mins`, `shiftc` and `shifte` are examples. Nor does it fix
+the link's other functions: an arbitrary waiting memory may lack the
+function block of the static `utf8_decode` that the exported wrapper
+calls. So `Inv` is:
+
+- `EnvClosed`, which the bridge needs;
+- the link's function blocks and bindings that the body's calls reach,
+  present as `C.InitMem` makes them;
+- the private objects' initial values;
+- under section 3.5's premise alternative, the placement capacity the
+  call's exposures need (a hash context passed to `memcpy`).
+
+It must hold of every outcome of the entry's operations, so:
 
 - it mentions no allocation counter or other part of memory that the
   caller's allocations and writes change;
@@ -1188,6 +1319,15 @@ operations.
 `cspec_of_cImplements`). Its premises are:
 
 - `CImplementsFrom` for `sym` and `spec`, with `Inv` as above;
+- `CallsOK` of every execution of the invocation, from every admitted
+  entry, nested calls included: the open semantics does not check it, so
+  `CImplementsFrom` does not give it;
+- **every wait inside the invocation is a pending call of `W.libc`.**
+  `CallInTotal.total` excludes divergence only when the environment
+  makes progress (`Progress`). A wait it does not cover, such as a pending
+  `asm` operation, could idle without a trace `Leaves` admits. The
+  premise comes from the body's `Reach` derivation, whose waits are its
+  library calls;
 - **the specification fits the world:**
   - every entry `callTop` admits satisfies `spec.pre`;
   - `spec.post` at the matching return implies `Q` on the buffers, the
@@ -1208,10 +1348,14 @@ operations.
   entry, `callTop` reads nothing. For a nested `memcpy` or `memset`
   response, the waiting lemma shows that its reads' bytes are integers
   of live shared blocks, so their exposure needs no placement;
-- `StartupOK` of every startup memory, so no initial state is `.wrong`.
+- `StartupOK` of every startup memory, so no initial state is `.wrong`;
+- **entries enter:** every entry `callTop` admits is a `callIn` step of
+  the source (its arguments have the entry's `CallInShape`, from
+  `WorldFits`), so the invocation starts.
 
-From them it gives `Safe`, and gives every behaviour from the startup
-under `callTop (syms sym) c` the fact `Leaves c Q`. The steps are the
+From them it gives `Safe`, `CallsOK`, `Enters` (an admitted entry, then
+`CallInTotal` to the return), and, for every behaviour from the startup
+under `callTop (syms sym) c`, the fact `Leaves W c Q`. The steps are the
 startup wait, the one `callIn`, `CallInTotal` of the invocation, and the
 final wait.
 
@@ -1249,7 +1393,8 @@ the last sequence. So the call descriptor is the following:
 - buffer 1, four bytes for `*c`, uninitialised, alignment 4;
 - buffer 2, four bytes for `*e`, uninitialised, alignment 4.
 
-The arguments are buffers 0, 1 and 2 at offset 0. The fact is
+The arguments are buffers 0, 1 and 2 at offset 0, and `outs` is
+`[(1, 0, 4), (2, 0, 4)]`. The fact is
 `BufIs 1 0 (le32 0x20AC) ∧ BufIs 2 0 (le32 0) ∧ RetIs (buffer 0 + 3)`.
 
 ## 9. `Exits n`
@@ -1259,16 +1404,17 @@ The arguments are buffers 0, 1 and 2 at offset 0. The fact is
 stopped at the top level (before the call in, or after `main` returned
 `n`), or the trace ends with `.exit n`; or the environment broke its
 contract, or idles in an external call. -/
-def Exits (n : BitVec 32) : Beh Event → Prop
+def Exits (W : World) (n : BitVec 32) : Beh Event → Prop
   | .term tr => tr = [] ∨ (∃ p sn, tr = p ++ [.retOut (some (.mk 32 n)) sn]) ∨
       ∃ p ops, tr = p ++ [.exit n ops]
   | .envBad _ => True
-  | .diverge tr => ∃ p f vs sp, tr = p ++ [.extCall f vs sp]
+  | .diverge tr => Pending W tr
   | _ => False
 ```
 
-It lives in `TrackerTheorems/Common.lean`, beside `Says`. A fact may be
-`fun b => Says W P b ∧ Exits 0 b`. The statements are monotone in `P`
+It takes the world, `Exits W n`, for `Pending` (section 5). It lives in
+`TrackerTheorems/Common.lean`, beside `Says`. A fact may be `fun b =>
+Says W P b ∧ Exits W 0 b`; `Exits` alone is not an accepted fact form. The statements are monotone in `P`
 (`CSpecOf.mono`), and the corollary pairs one source behaviour with both
 conjuncts. The status is the 32 bits passed to `exit`, as `hostedTop`
 records them. C17 leaves the form of the status the host gets
@@ -1370,7 +1516,8 @@ The infrastructure adds the following:
 - **`Reach.loop`.** A loop rule at the `Reach` level whose invariant is
   over the iteration index `i`, the memory and the trace so far. The
   usual invariant is that the trace since the call in is a segment of the
-  model's output for the first `i` iterations: `Seg W (outs i) t`. The
+  model's output for the first `i` iterations: `Seg W h (outs i) t`, with
+  `h` the trace up to the loop. The
   call in comes before it, and the return and `.exit` are added only when
   the proof reaches `Outcome`. So the C half proves that the output is the
   model's for every `i`, and never unrolls. Group-A programs may use it
@@ -1441,6 +1588,12 @@ The infrastructure adds the following:
   - Where it is unrolled (WjCryptLib's MD5 `STEP` sequence), the proof
     composes the straight-line rounds against the model's rounds.
   - Math: the test vector, by `decide` on the model.
+  - The Conte hashes shift a promoted byte left by 24 (`0x80 << 24` in
+    MD5's and SHA's padding), which C17 leaves undefined for a signed
+    `int` (6.5.7p4). The repository's C17 profile defines it with GCC's
+    two's-complement result (docs/C-SEMANTICS.md), and the proofs use
+    that rule: they are derivations under the repository's semantics, not
+    under ISO C17 alone.
 
   Zlib-adler32's 136k calls over a 100000-byte buffer are a general
   invariant. Only the printed checksums are evaluated, by the model.
@@ -1524,7 +1677,7 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    its row and the `#ifndef`) and **sieve**, at about 1000–2500 each.
    Sieve is the largest.
 6. **TRUSTED: getchar with a fixed stdin**, with its tools (about 600),
-   then **wc** (about 1000).
+   then **wc** (about 1000), which also needs PR 4's `printf` rules.
 7. **Internal calls with pointers, and eventful function specifications**
    (section 7). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free.** About 500 lines of contracts,
@@ -1542,12 +1695,15 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 10. **TRUSTED: `callTop` and `Leaves`.** About 400 lines of contract and
     1500 of tools: the bridge's extension to `void` and pointer returns
     and to eventful bodies, and `cspec_of_cImplements`. Then the rows:
+    - all of them need PR 7 for their internal pointer calls (the
+      wrapper's call of `utf8_decode`, the hashes' helpers);
     - **wjcrypt-rc4** (no libc);
     - the WjCryptLib hashes and amosnier, each its own implementation
       proof against the shared models, after PR 8;
     - **branchless-utf8**, after Q4.
 11. **TRUSTED: `hostedTopArgv`**, then **strrev**, which also needs
-    `strlen` and `puts` (PRs 3 and 8), once Q3 is settled.
+    `strlen` and `puts` (PRs 3, 4 and 8) and PR 7's pointer-argument
+    calls (`reverse(argv[i])`), once Q3 is settled.
 
 After PR 2 lands, PRs 3, 6, 7, 8, 10 and 11 can be reviewed in parallel.
 Each program PR waits for the contracts and tools it uses.
@@ -1616,7 +1772,8 @@ Kim, apart from Q1–Q5.
     proposal accepts changes that leave the library's code and the
     default outputs unchanged, and records each on the row's page.
   - The third-party ASTs are not committed (section 3.6), so those rows'
-    theorems are checked only where the cache is. The alternative is an
+    theorems' proofs are built only where the cache is; elsewhere the
+    committed manifest is checked. The alternative is an
     exception to PLAN.md's ground rule, which commits them with their
     licences' notices.
   - The alternative for branchless-utf8 is a statement inside the unit,
