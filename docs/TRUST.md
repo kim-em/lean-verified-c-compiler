@@ -1474,8 +1474,9 @@ assumes of the other code in the process:
     consult the `retOut` step of `main`'s final return, to
     `.wait [] m.recordRet`, and judge the `exit` precondition at `m`.
     `mainRet` replaces the return with the call of `exit` and continues
-    from `m`, the memory before the mask is recorded, so the mask is
-    dropped with the event and the closed trace keeps one mask per
+    from `m` with its `retMasks`, the memory before the mask is recorded
+    (its `handoffViews` updated as *The view at the last handoff* says),
+    so the mask is dropped with the event and the closed trace keeps one mask per
     `retOut`. `mainRetUB`, where the precondition fails, steps silently
     to `.wrong`.
   - **One mask per `retOut`** (`RetAligned`,
@@ -1507,8 +1508,8 @@ assumes of the other code in the process:
     could read past private bytes its own `allowed` cannot.
 - **The view at the last handoff (#699, the second view).**
   `Contract.allowed` and `EnvSpec.topLevel` receive two shared views:
-  `V₀`, the view at the last handoff of control between the program and
-  the environment in the context they judge (`Mem.lastView`, the head of
+  `V₀`, the view when control last passed to the environment in the
+  context they judge (`Mem.lastView`, the head of
   the ghost field `Mem.handoffViews`), and `V`, the view now. `C.ContractOK`
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
@@ -1519,9 +1520,9 @@ assumes of the other code in the process:
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the
   memory's (`Mem.recordRet`). `Contract.pre` is unchanged. The `asm` contracts keep their
   signatures, but the memory `AsmContract.pre` receives now has the
-  views and the masks erased, so a precondition that read them (say
-  `m.retMasks ≠ []` after a return) no longer holds and the block takes
-  `asmUB` or `asmS0UB`. `C.CallEntry` gains the field `last`, the entry memory's
+  views and the masks erased, so erasure can change the verdict of a
+  precondition that read them: `m.retMasks ≠ []` after a return no
+  longer holds, and the block takes `asmUB` or `asmS0UB`. `C.CallEntry` gains the field `last`, the entry memory's
   `lastView`, which `C.CallInTotal` and the other specification
   judgments fill. `Lc` and `Cfg` push and pop as C does (their
   `ContractOK` checks only `topLevel`); the backend has none. What a

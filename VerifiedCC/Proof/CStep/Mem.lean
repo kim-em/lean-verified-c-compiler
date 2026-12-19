@@ -806,7 +806,7 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
 
 
 /-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
-changes only `retMasks`. -/
+changes only `retMasks` and `handoffViews`, on which `MInv` does not depend. -/
 theorem _root_.VerifiedCC.C.MInv.recordRet {m : Mem} (h : MInv m) : MInv m.recordRet := ⟨h.1, h.2, h.3⟩
 
 end VerifiedCC.Proof.CStep

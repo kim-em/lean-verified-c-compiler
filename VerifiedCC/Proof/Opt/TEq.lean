@@ -51,7 +51,8 @@ assembly's precondition (`Mem.envView`) is the C semantics' alone: a
 unit with assembly is refused at intake (`slice.asm`), so no link covers
 it until an intake extension does. Callees and the environment's
 steps read and change the memory itself. A relation that lets unshared
-memory differ must keep the top-level contract's shared view equal and
+memory differ must keep both of the top-level contract's shared views equal (the one
+at the last handoff and the current one) and
 match the callees' and the environment's steps on the differing
 memories; a pass that needs one introduces it in its PR. The lemmas here are those every simulation built on `TEq` uses: the
 `final`, `ub`, `envBad` and `trap` predicates (progress, stuckness

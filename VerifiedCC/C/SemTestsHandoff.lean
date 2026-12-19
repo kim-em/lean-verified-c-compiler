@@ -9,8 +9,8 @@ import VerifiedCC.Proof.CStep.HandoffFrame
 # Regression tests of the C semantics: the view at the last handoff (#699)
 
 A contract sees the shared view twice (`Contract.allowed`'s `V₀` and `V`,
-`EnvSpec.topLevel`'s): at the last handoff of control between the
-program and the environment in the current context (`Mem.lastView`, the
+`EnvSpec.topLevel`'s): when control last passed to the environment
+in the current context (`Mem.lastView`, the
 head of the ghost `Mem.handoffViews`), and now (`Mem.sharedView`);
 docs/C-SEMANTICS.md, *The view at the last handoff*. Tests of the
 definitions; this file also imports the proof module
@@ -139,7 +139,7 @@ theorem asm_pre_no_masks (m : Mem) (ms : List (Nat → Prop)) :
 /-! ### A call that must decrement by exactly one -/
 
 /-- `void dec1(obj *p)`: the environment may write the count, which it
-reads at the call; the return is allowed if, and only if, the count it
+reads at the call; a void return with no operations is allowed if, and only if, the count it
 sees is one less than the count at the call, as numbers (a count of 0
 cannot be lowered). -/
 def delta1C : Contract where
@@ -154,7 +154,8 @@ def deltaE : EnvSpec := { contract := fun _ => delta1C }
 /-- `memC c` with the view of `memC 2` as the view at the last handoff. -/
 def memH (c : BitVec 8) : Mem := { memC c with handoffViews := [(memC 2).sharedView] }
 
-/-- The call, from a count of 2 at the top level, pushes its view. -/
+/-- The call's push, in isolation from the fixture memory `memC 2` (whose
+stack is empty; `external_pushes` checks an arbitrary enclosing stack). -/
 theorem memH_call : (memC 2).pushView = memH 2 := rfl
 
 /-- The memory after the write of 1 over the count of 2. -/

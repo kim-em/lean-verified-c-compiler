@@ -9105,7 +9105,7 @@ pointer's presentation (which needs an origin on `EnvOp.alloc`); the
 typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
 slot records; and AbiMatch's proof that it preserves the view at the
 target. The second view it asks for, taken when control last passed
-between the program and the environment, is *The view at the last
+to the environment, is *The view at the last
 handoff* below. Function specifications (`CallSpec`, `CallEntry`) see
 the views too (#239, *Function specifications*).
 
@@ -9145,7 +9145,8 @@ the backend has none. The startup memory has none (`InitMem.retMasks`),
 and the masks stay one per `retOut` of the trace in every reachable
 state (`RetAligned`, `retAligned_reachable`, `cRetAligned_reachable`):
 `CStep.mainRet`, which makes `main`'s final return a call of `exit`,
-continues from the memory before that return's mask is recorded, so the
+continues from the memory before that return's mask is recorded (with
+its handoff views updated as *The view at the last handoff* says), so the
 mask is dropped with the event the call replaces; `CStep.mainRetUB`,
 where the call's precondition fails, steps silently to `.wrong`. Tests:
 `SemTestsSnap` (`histView_restricts`, `private_past_byte_unseen`,
@@ -9156,9 +9157,8 @@ and `invView_erased`, which see the callback's call in with the witness
 erased.
 
 **The view at the last handoff** (#699, the second view). A contract
-sees two views of memory: the one now (`Mem.sharedView`) and the one at
-the last handoff of control between the program and the environment in
-the context it judges (`Mem.lastView`). `Contract.allowed` receives both
+sees two views of memory: the one now (`Mem.sharedView`) and the one
+when control last passed to the environment in the context it judges (`Mem.lastView`). `Contract.allowed` receives both
 (its `V₀` and `V`), as does `EnvSpec.topLevel`; `ContractOK` passes
 `m.lastView` and `m.sharedView`. A contract can therefore relate the
 memory at a response to the memory when control last passed: a call
