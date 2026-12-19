@@ -923,6 +923,50 @@ if scc -fPIC -shared -c "$shd/d1g.c" -o "$shd/c.o" 2>"$shd/err" && file -b "$shd
    && shared_ok "-shared -c object" "$shd/libc-o.so" -shared "$shd/c.o"; then
   pass "shared: -shared -c compiles a PIC object, which links into a checked library"
 else fail "shared: -shared -c: $(head -3 "$shd/err")"; fi
+# PIC PR 6c (#722): a consumer of a library with records treats it as
+# foreign, as any shared library: a checked executable against the
+# checked library, named and loaded by a linker script, and against one
+# plain gcc -shared made of the same recorded objects, each checked (the
+# time report shows the check) and calling the library's f (11).
+printf 'int f(void);\nint main(void) { return f(); }\n' > "$shd/cm.c"
+cons_ok() { # NAME OUT ARGS...: a checked executable that exits 11
+  local name=$1 exe=$2; shift 2
+  rm -f "$exe" "$shd/time.jsonl"
+  if scc -fvcc-require-image-check "$shd/cm.c" "$@" -o "$exe" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl"; then
+    local rc=0; "$exe" || rc=$?
+    if [ "$rc" = 11 ]; then pass "shared: consumer: $name is checked and calls the library"
+    else fail "shared: consumer: $name: exit $rc, not 11"; fi
+  else fail "shared: consumer: $name: $(head -3 "$shd/err")"; fi
+}
+if [ -e "$shd/libd1a.so" ]; then
+  cons_ok "a checked library by -l" "$shd/cons-l" -L"$shd" -ld1a -Wl,-rpath,"$shd"
+  cons_ok "a checked library by path" "$shd/cons-p" "$shd/libd1a.so" -Wl,-rpath,"$shd"
+  printf 'INPUT("%s")\n' "$shd/libd1a.so" > "$shd/d1a.ld"
+  cons_ok "a checked library a linker script loads" "$shd/cons-s" "$shd/d1a.ld" -Wl,-rpath,"$shd"
+else fail "shared: consumer: no checked libd1a.so to link against"; fi
+if [ -e "$shd/libd1c.so" ]; then
+  cons_ok "a library plain gcc -shared made of recorded objects" "$shd/cons-g" "$shd/libd1c.so" -Wl,-rpath,"$shd"
+else fail "shared: consumer: no gcc-linked libd1c.so to link against"; fi
+# A checked shared object against a checked library: the library's
+# records are not the new one's, which is checked from its own unit.
+printf 'int f(void);\nint use(void) { return f() + 100; }\n' > "$shd/use.c"
+printf 'int use(void);\nint main(void) { return use() == 111 ? 0 : 1; }\n' > "$shd/usemain.c"
+if [ -e "$shd/libd1a.so" ] && shared_ok "against a checked library" "$shd/libuse.so" -fPIC -shared "$shd/use.c" -L"$shd" -ld1a -Wl,-rpath,"$shd"; then
+  if gcc "$shd/usemain.c" "$shd/libuse.so" -Wl,-rpath,"$shd" -o "$shd/usemain" 2>>"$shd/err" && "$shd/usemain"; then
+    pass "shared: a checked shared object linked against a checked library is checked and runs"
+  else fail "shared: against a checked library: the run failed: $(head -3 "$shd/err")"; fi
+fi
+# The library is told from its ELF header before its notes and section
+# names are read: a recorded library with a section name the -shared
+# pre-scan would refuse in an input it reads (a space) is foreign too.
+printf '\t.section\t".build metadata",""\n\t.long 1\n' > "$shd/bm.s"
+printf 'int g(void);\nint useg(void) { return g(); }\n' > "$shd/useg.c"
+if as "$shd/bm.s" -o "$shd/bm.o" && gcc -shared "$shd/d1g.o" "$shd/bm.o" -o "$shd/libbm.so"; then
+  if shared_ok "against a recorded library with a section name with a space" "$shd/libuseg.so" -fPIC -shared "$shd/useg.c" -L"$shd" -lbm -Wl,-rpath,"$shd"; then
+    pass "shared: a recorded library's section names are not read: a checked shared object links against it"
+  fi
+else fail "shared: a library with a section named with a space (test setup)"; fi
 # A foreign strong helper first, under --allow-multiple-definition: the
 # public helper is the foreign body while the unit's alias calls its
 # own, and the image check refuses the link.
@@ -1938,12 +1982,11 @@ printf 'int NAME(void) { return 1; }\n' > "$sl/src/twice.c"
     && pass "separate link: one source compiled twice into one link is refused (one tag)" || fail "separate link: twice: $(head -3 "$out/stage.err")"; }
 #     A shared library with a record (t1.o's only relocations are its
 #     .eh_frame's, PC-relative into its own .text, so gcc makes one of
-#     it) is outside the profile until PIC PR 6c (a consumer of a checked library).
+#     it) is foreign, its record neither replayed nor trusted (PIC PR 6c,
+#     #722): the link is checked from a.o's and b.o's records alone.
 if gcc -shared "$sl/t1.o" -o "$sl/libvccsh.so" 2>"$out/stage.err"; then
-  "$cc" "$sl/a.o" "$sl/b.o" -L"$sl" -lvccsh -o "$sl/app-so" 2>"$out/stage.err" && fail "separate link: a shared library with a record must be refused" \
-    || { grep -q "a shared library with lean-cc's units" "$out/stage.err" && [ ! -e "$sl/app-so" ] \
-      && pass "separate link: a shared library with a unit record is refused" \
-      || fail "separate link: shared library: $(head -3 "$out/stage.err")"; }
+  sep_checked "a link with a shared library that gcc -shared made of a recorded object" "$sl/app-so" \
+    "$sl/a.o" "$sl/b.o" -L"$sl" -Wl,--no-as-needed -lvccsh -Wl,-rpath,"$sl"
 else fail "separate link: gcc -shared of a lean-cc object: $(head -3 "$out/stage.err")"; fi
 #     PR 61's first review (Codex round 1) of the separate-link check.
 #     An archive of lean-cc's units of which the link takes no member:
@@ -2271,16 +2314,31 @@ mkdir -p "$sl/bord/bdir" "$sl/bord/wl"
 (cd "$sl/bord" && "$cc" -fvcc-require-image-check -B"$sl/bord/bdir/" -Wl,-L"$sl/bord/wl" m.o -lfoo -o app 2>"$out/stage.err") && "$sl/bord/app"; rc=$?
 [ "$rc" -eq 7 ] && pass "separate link: -lfoo is found in the -B directory before a -Wl,-L one, as ld finds it" \
   || fail "separate link: -B before -Wl,-L: exit $rc, $(head -3 "$out/stage.err")"
-#     PR 61's fourth review. A shared library with records that a linker
-#     script loads (its notes are not copied into the image) is refused,
-#     as a named one is.
+#     PR 61's fourth review, and PIC PR 6c (#722). A shared library with
+#     records that a linker script loads (its notes are not copied into
+#     the image) is foreign, as a named one is: the link is checked from
+#     m.o's record, refused when the check cannot run, and calls foo. The
+#     library's source is moved away first: its unit is not replayed.
 mkdir -p "$sl/dso"
 printf 'int foo(void) { return 3; }\n' > "$sl/dso/foo.c"; printf 'int foo(void);\nint main(void) { return foo(); }\n' > "$sl/dso/m.c"
-(cd "$sl/dso" && "$cc" -c foo.c && gcc -shared foo.o -o libfs.so && "$cc" -c m.c && printf 'INPUT(libfs.so)\n' > fs.ld) 2>"$out/stage.err" \
+(cd "$sl/dso" && "$cc" -c foo.c && gcc -shared foo.o -o libfs.so && mv foo.c foo.c.away && "$cc" -c m.c && gcc -c m.c -o gm.o \
+  && printf 'INPUT(libfs.so)\n' > fs.ld) 2>"$out/stage.err" \
   || fail "separate link: the DSO fixture: $(head -3 "$out/stage.err")"
-if (cd "$sl/dso" && "$cc" -fvcc-require-image-check m.o fs.ld -o app 2>"$out/stage.err"); then fail "separate link: a recorded DSO a linker script loads must be refused"
-elif grep -q "libfs.so: a shared library with lean-cc's units (loaded by the link" "$out/stage.err" && [ ! -e "$sl/dso/app" ]; then
-  pass "separate link: a shared library with records that a linker script loads is refused (the map's LOAD rows)"
+#     The library's records are not the link's: gcc's main with it has
+#     no unit to check, which -fvcc-require-image-check refuses.
+if (cd "$sl/dso" && "$cc" -fvcc-require-image-check gm.o libfs.so -o gapp 2>"$out/stage.err"); then
+  fail "separate link: a recorded DSO's records must not make a link of gcc's code checked"
+elif grep -q "no lean-cc unit record in its inputs" "$out/stage.err" && [ ! -e "$sl/dso/gapp" ]; then
+  pass "separate link: a recorded DSO's records do not count: gcc's main with it is refused under -fvcc-require-image-check"
+else fail "separate link: gcc's main with a recorded DSO: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/dso" && VCC_OBJDUMP=/nonexistent/objdump "$cc" -fvcc-require-image-check m.o fs.ld -Wl,-rpath,"$sl/dso" -o app 2>"$out/stage.err"); then
+  fail "separate link: DSO from a linker script: the check did not run (it passed with no disassembler)"
+elif ! grep -q "independent disassembler" "$out/stage.err" || [ -e "$sl/dso/app" ]; then
+  fail "separate link: DSO from a linker script, no disassembler: $(head -3 "$out/stage.err")"
+elif (cd "$sl/dso" && "$cc" -fvcc-require-image-check m.o fs.ld -Wl,-rpath,"$sl/dso" -o app 2>"$out/stage.err") && [ ! -s "$out/stage.err" ]; then
+  (cd "$sl/dso" && ./app); rc=$?
+  [ "$rc" = 3 ] && pass "separate link: a shared library with records that a linker script loads is foreign: the link is checked and runs" \
+    || fail "separate link: DSO from a linker script: exit $rc, not 3"
 else fail "separate link: DSO from a linker script: $(head -3 "$out/stage.err")"; fi
 #     A map owner lib.a(x.o) that is also an object of that name: refused.
 mkdir -p "$sl/lit"
@@ -2760,7 +2818,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared with 2 arguments (--foreign), but our units' prototype has 1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -3142,22 +3200,44 @@ if [ -x "$o/dyn" ]; then
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
-    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay2.err" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
   for t in fprintf:1:2 snprintf:2:3; do
     fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
     "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
       && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
-      || { grep -q "foreign function $fn is declared with $bad arguments (--foreign), but our units' prototype has $good" "$o/replay-$fn.err" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
            && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
            || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
   done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
-    || { grep -q "foreign function printf is declared with 2 arguments (--foreign), but our units' prototype has 1" "$o/replay3.err" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
+           -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
          && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2 (records): $(head -3 "$o/replay3.err")"; }
+  # The floating fields of a variadic prototype's contract: printf's named
+  # parameter is INTEGER and its result INTEGER, so printf:1+1 and
+  # printf:1:sse are refused, from the source and from the records.
+  for c in 1+1 1:sse; do
+    for mode in src rec; do
+      if [ $mode = src ]; then set -- --c-unit="$f"; else set --; fi
+      # From the source the explicit contract replaces the derived one, so
+      # the prototype comparison reports it; from the records both are
+      # declared, and the conflict may be reported too.
+      if [ $mode = src ]; then alt1=; alt2=; else
+        alt1="foreign function printf is declared with conflicting contracts printf:$c and printf:1"
+        alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
+      "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
+        && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+               ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
+             && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
+             || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
+    done
+  done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
 fi # intake
@@ -4121,13 +4201,14 @@ for std in "" "-std=c17"; do
     && pass "intake: the slice's glibc headers have no overflow or folded remainder (${std:-default})" || fail "intake: allhdr.c ${std}: $(head -3 "$out/s1.err")"
 done
 # PR #53, review 3: block-scope statics without an initialiser are
-# zero-initialised, so the driver's _Bool-initialiser check passes them
-# (the slice then refuses their renamed symbols, names.symbol); 40 sizeof
+# zero-initialised (C17 6.7.9p10), so the driver's _Bool-initialiser
+# check passes them, and since block-scope statics (#711) the unit is
+# accepted; 40 sizeof
 # terms in a static initialiser are checked quickly (the scan was
 # exponential in them).
 printf 'int f(void) { static int x; static _Bool b; static _Bool ba[3]; return x + b + ba[0]; }\nint main(void) { return f(); }\n' > "$out/bstatic.c"
-"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"
-if grep -q "names.symbol" "$out/s1.err" && ! grep -q "could convert a pointer to _Bool" "$out/s1.err"; then
+"$cc" -fsyntax-only "$out/bstatic.c" 2>"$out/s1.err"; bst=$?
+if [ "$bst" = 0 ] && [ ! -s "$out/s1.err" ]; then
   pass "intake: block-scope statics without an initialiser pass the _Bool-initialiser check"
 else fail "intake: bstatic.c: $(head -3 "$out/s1.err")"; fi
 printf 'unsigned long n = %s0;\nint main(void) { return 0; }\n' "$(for i in $(seq 40); do printf 'sizeof(int) + '; done)" > "$out/sizeofs.c"

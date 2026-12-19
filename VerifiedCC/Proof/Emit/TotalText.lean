@@ -986,15 +986,29 @@ theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
   have hd := ne '.' (by decide)
   simp [isAsciiAlpha, ha, hA, hu, hd]
 
+/-- The characters of a block-scope static's name (`StaticName`) are
+plain. -/
+theorem staticName_chars {s : String} (h : StaticName s) : ∀ x ∈ s.toList, PlainTail x := by
+  obtain ⟨n, ds, hs, -, -, hn, -, hd⟩ := h
+  rw [hs]
+  intro x hx
+  simp only [List.mem_append, List.mem_cons] at hx
+  rcases hx with hx | rfl | hx
+  · exact plainTail_of (hn x hx)
+  · exact plainTail_of (by decide)
+  · exact plainTail_digit (hd x hx)
+
 /-- What `NamesOk.plain` asks of a symbol: a plain name, or an internal
-literal's (`LitName`). -/
-def RefOk (g : SymRef) : Prop := NameOk g.name ∨ (g.internal = true ∧ LitName g.name)
+literal's (`LitName`) or block-scope static's (`StaticName`). -/
+def RefOk (g : SymRef) : Prop :=
+  NameOk g.name ∨ (g.internal = true ∧ LitName g.name) ∨ (g.internal = true ∧ StaticName g.name)
 
 theorem symLabel_facts'' {o : Opts} (ht : TagOk o.unitTag) {g : SymRef} (hg : RefOk g) :
     SymFacts (symLabel o g) := by
-  rcases hg with hg | ⟨hi, hl⟩
+  rcases hg with hg | ⟨hi, hl⟩ | ⟨hi, hl⟩
   · exact symLabel_facts' ht hg
   · exact symLabel_facts_int ht hi (litName_chars hl)
+  · exact symLabel_facts_int ht hi (staticName_chars hl)
 
 theorem symLabel_facts {o : Opts} {m : Mx.Unit} (hn : NamesOk o m) {g : SymRef} (hg : g ∈ unitRefs o m) :
     SymFacts (symLabel o g) :=
@@ -1842,13 +1856,14 @@ variable {o : Opts} {m : Mx.Unit} {a : Mx.Func → Assignment}
 
 /-- **The names clause `NamesOk` lacks**: every name a defined object's
 initialiser refers to is as `NamesOk.plain` asks of the unit's own symbol
-names (`RefOk`), with the linkage emission gives it (`refInternal`). Such
-a name that is not one of the unit's symbols becomes an undefined symbol
-of the emitted program, so it must be a valid, non-local name that is not
-a section's; one spelt as a string literal's (`LitName`) must resolve to
-an internal symbol of the unit (for a lowered unit of the intake, its
-object of the literal: `TotalUnit.refInternal_lit`). `NamesOk.dataRefs`
-only excludes the reserved name. -/
+names (`RefOk`), with the linkage emission gives it (`refInternal`): a
+plain name, or an internal symbol spelt as a string literal's (`LitName`)
+or a block-scope static's (`StaticName`). Such a name that is not one of
+the unit's symbols becomes an undefined symbol of the emitted program, so
+it must be a valid, non-local name that is not a section's; for a
+lowered unit of the intake, a literal's spelling resolves to its object
+of the literal (`TotalUnit.refInternal_lit`). `NamesOk.dataRefs` only
+excludes the reserved name. -/
 structure NamesOk' (o : Opts) (m : Mx.Unit) : Prop extends NamesOk o m where
   dataNames : ∀ g ∈ m.globals, ∀ items, g.init = some items → ∀ s off,
     LeanCFrontend.Ast.DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal m s⟩

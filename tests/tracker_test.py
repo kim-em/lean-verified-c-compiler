@@ -59,7 +59,7 @@ DEMOS = {
         ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
-        ("lcg", "names"), ("states", "driver"), ("endian", "d72-unions"),
+        ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
         ("digits", "d72-sequencing"), ("rgb", "bounds"), ("ptrdiff", "ptr-diff"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
@@ -1505,7 +1505,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "fizzbuzz"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "lcg", "fizzbuzz"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -5039,7 +5039,8 @@ check("packages: each of the five new tool records is of kind tool, with a licen
 # Names.lean): a literal's address in a static initialiser, Monocypher's
 # chacha20_constant initialiser (Codex #653 round 2), is in the slice.
 SYM_ = ("the symbol '{}' is not an identifier the slice takes (ASCII letters, digits and '_', not starting with a "
-        "digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3)")
+        "digit; not '_GLOBAL_OFFSET_TABLE_' or '__vcc_…', reserved, C17 7.1.3; or a block-scope static's "
+        "'name.N', not named 'str')")
 check("classify: a symbol named as a literal's label, or any other the slice does not take, is names",
       gen.classify("names.symbol", SYM_.format(".str.0"), rules) == "names"
       and gen.classify("names.symbol", SYM_.format(".str.12"), rules) == "names"

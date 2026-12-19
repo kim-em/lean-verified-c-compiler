@@ -307,7 +307,13 @@ def pins (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) : L
 
 /-- A startup memory `m` with the image's placement of its blocks fixed
 (`pins`, for the blocks whose labels have addresses in the link): the
-memory of the statements' initial states (`ImageStart`). -/
+memory of the statements' initial states (`ImageStart`). For the
+compiler `Compile.compileObj` at `Target.x86_64_linux`, under the
+statements' premises (`LinkedFrom`, `C.Linked.WF`, `Open.LinkLoaded`)
+and for a startup memory `m` with `C.InitMem` and `ImageMem`, it has a
+consistent placement (`C.Mem.Consistent`): `Main.pin_consistent`, and
+`Main.imageStart_consistent` for `ImageStart`'s initial states (issue
+#733). -/
 def pin (T : Target) (units : List (Opts × Ast.Program)) (L : Link.Linked) (m : C.Mem) : C.Mem :=
   { m with constraints := pins T units L ++ m.constraints }
 
@@ -578,8 +584,8 @@ that passes the intake check (`Intake`: the first slice, `Typed` and
 `Scoped`) and the first slice's implementation limits, `Bounds` (at
 most six parameters per function type; objects and initialisers below
 `2 ^ 62` bytes; every global's alignment a positive power of two) and `Names` (every symbol, other than a string
-literal's `.str.N`, an ASCII identifier, not reserved, C17 7.1.3;
-distinct symbols), compiles, for every unit tag
+literal's `.str.N`, an ASCII identifier, not reserved, C17 7.1.3, or a
+block-scope static object's `name.N`; distinct symbols), compiles, for every unit tag
 the asm library accepts, to the asm library's checked program; and the
 objects of such units, with distinct tags, that link as C units, link
 with any foreign components fit for them (`TotalStatement`). -/

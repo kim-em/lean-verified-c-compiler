@@ -85,24 +85,99 @@ theorem nameOk_sound {s : String} (h : Names.nameOk s = true) : NameOk s := by
       · exact identStart_ne_dot hc h.symm
       · exact identChar_ne_dot (hcs _ h) rfl
 
-/-- **`Names` is sound for the checker**: every symbol it checks passes
-the checker's name conditions, and the unit's symbols are distinct. -/
+/-- **`Names` is sound for the checker**: every symbol it checks is a
+symbol name of the slice or a block-scope static's (`Names.symOk`), and
+the unit's symbols are distinct. -/
 theorem names_sound {p : Ast.Program} (h : Names p) :
-    (∀ x ∈ Names.names p, NameOk x.1) ∧ (Names.allSyms p).Nodup := by
+    (∀ x ∈ Names.names p, Names.symOk p x.1 = true) ∧ (Names.allSyms p).Nodup := by
   unfold Names Names.check at h
   rw [Proof.Lower.SliceCheck.isEmpty_append] at h
-  refine ⟨fun x hx => nameOk_sound ?_, ?_⟩
+  refine ⟨fun x hx => ?_, ?_⟩
   · have h1 := h.1
     simp only [Array.isEmpty_iff_size_eq_zero, Array.size_map, List.size_toArray, List.length_eq_zero_iff,
       List.filter_eq_nil_iff, Bool.not_eq_true'] at h1
     have := h1 x hx
-    cases hn : Names.nameOk x.1
+    cases hn : Names.symOk p x.1
     · rw [hn] at this; exact absurd rfl this
     · rfl
   · have h2 := h.2
     split at h2
     · assumption
     · cases h2
+
+/-- The characters of a name `Names.nameOk` takes are identifier
+characters. -/
+theorem nameOk_chars {s : String} (h : Names.nameOk s = true) : ∀ x ∈ s.toList, Names.isIdentChar x = true := by
+  simp only [Names.nameOk, Bool.and_eq_true] at h
+  have hi := h.1.1
+  unfold Names.isIdent at hi
+  intro x hx
+  cases hs : s.toList with
+  | nil => rw [hs] at hx; cases hx
+  | cons c cs =>
+    rw [hs] at hi hx
+    simp only [Bool.and_eq_true, List.all_eq_true] at hi
+    rcases List.mem_cons.1 hx with rfl | hx
+    · simp [Names.isIdentChar, hi.1]
+    · exact hi.2 x hx
+
+/-- **A block-scope static object** (`Names.blockStatic`) has no linkage,
+is a definition, and its symbol is a `StaticName`. -/
+theorem blockStatic_spec {g : GlobalVar} (h : Names.blockStatic g = true) :
+    g.linkage = .none ∧ g.status = .definition ∧ StaticName g.symbol := by
+  unfold Names.blockStatic at h
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  obtain ⟨⟨⟨⟨⟨hl, hs⟩, -⟩, hn⟩, hne⟩, hnum⟩ := h
+  have el : ∀ l : Linkage, (l == .none) = true → l = .none := by intro l; cases l <;> decide
+  have es : ∀ d : DefStatus, (d == .definition) = true → d = .definition := by intro d; cases d <;> decide
+  refine ⟨el _ hl, es _ hs, ?_⟩
+  unfold Names.numbered at hnum
+  simp only [Bool.and_eq_true, beq_iff_eq] at hnum
+  obtain ⟨ht, hd⟩ := hnum
+  split at hd
+  · next ds hds =>
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff, List.all_eq_true] at hd
+    have hsplit : g.symbol.toList = g.name.toList ++ '.' :: ds := by
+      rw [← List.take_append_drop g.name.toList.length g.symbol.toList, ht, hds]
+    have hc := nameOk_chars hn
+    refine ⟨g.name.toList, ds, hsplit, fun hm => ?_, fun he => hne ?_, fun x hx => identChar_plain (hc x hx),
+      hd.1, hd.2⟩
+    · exact identChar_ne_dot (hc _ hm) rfl
+    · exact String.toList_inj.mp (by rw [he]; rfl)
+  · cases hd
+
+/-- A symbol `Names.symOk` takes is a symbol name of the slice, or a
+block-scope static object's. -/
+theorem symOk_cases {p : Ast.Program} {s : String} (h : Names.symOk p s = true) :
+    NameOk s ∨ ∃ g ∈ p.globals.toList, Names.blockStatic g = true ∧ g.symbol = s := by
+  unfold Names.symOk at h
+  cases hn : Names.nameOk s
+  · rw [hn, Bool.false_or] at h
+    unfold Names.staticSyms at h
+    obtain ⟨g, hg, he⟩ := List.mem_map.1 (List.contains_iff_mem.1 h)
+    obtain ⟨hg, hb⟩ := List.mem_filter.1 hg
+    exact .inr ⟨g, hg, hb, he⟩
+  · exact .inl (nameOk_sound hn)
+
+/-- Under `Names`, an object whose symbol is a block-scope static's is
+that static. -/
+theorem static_unique {p : Ast.Program} (hn : Names p) {g g' : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hg' : g' ∈ p.globals.toList) (he : g.symbol = g'.symbol) : g = g' :=
+  map_inj_of_nodup (List.nodup_append.1 (names_sound hn).2).1 g hg g' hg' he
+
+/-- Under `Names`, no function has an object's symbol. -/
+theorem fun_ne_global {p : Ast.Program} (hn : Names p) {g : GlobalVar} {f : FunctionDecl}
+    (hg : g ∈ p.globals.toList) (hf : f ∈ p.functions.toList) : g.symbol ≠ f.symbol := by
+  have hnd := (names_sound hn).2
+  unfold Names.allSyms at hnd
+  exact fun e => (List.nodup_append.1 hnd).2.2 _ (List.mem_map.2 ⟨g, hg, rfl⟩) _ (List.mem_map.2 ⟨f, hf, rfl⟩) e
+
+/-- A function's symbol `Names` checks is a symbol name of the slice. -/
+theorem fun_nameOk {p : Ast.Program} (hn : Names p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (h : Names.symOk p f.symbol = true) : NameOk f.symbol := by
+  rcases symOk_cases h with h | ⟨g, hg, -, he⟩
+  · exact h
+  · exact absurd he (fun_ne_global hn hg hf)
 
 end names
 
@@ -288,20 +363,25 @@ theorem plain_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit
       Lower.global Target.x86_64_linux p.composites g0 = .ok y) → RefOk y.name := by
     rintro y - ⟨g0, hg0, hk, hy0⟩
     rw [(global_ok hy0).1]
-    exact .inl ((names_sound hn).1 _ (names_glob (mem_keptGlobals hg0 hk)))
+    rcases symOk_cases ((names_sound hn).1 _ (names_glob (mem_keptGlobals hg0 hk))) with h | ⟨g1, hg1, hb, he⟩
+    · exact .inl h
+    · obtain ⟨hl, -, hsn⟩ := blockStatic_spec hb
+      have e := static_unique hn hg1 hg0 he
+      subst e
+      exact .inr (.inr ⟨by rw [hl]; rfl, hsn⟩)
   simp only [unitRefs, List.mem_append, List.mem_map] at hg
   rcases hg with (⟨f, hf, rfl⟩ | ⟨y, hy', rfl⟩) | ⟨d, hd, rfl⟩
   · obtain ⟨fd, hfd, b, hb, -, -, -, -, hn'⟩ := mfunc_src hu hf
     rw [RefOk, hn']
-    exact .inl ((names_sound hn).1 _ (names_fun (mem_keptFunctions hfd (.inl (by simp [hb])))))
+    exact .inl (fun_nameOk hn hfd ((names_sound hn).1 _ (names_fun (mem_keptFunctions hfd (.inl (by simp [hb]))))))
   · rw [(select_linearise q).1] at hy'
     rcases global_of_mem hu hy' with h | ⟨d, hd, rfl⟩
     · exact hy y hy' h
-    · exact .inr ⟨rfl, litName_spec (litName_of_stringsOk hS hd)⟩
+    · exact .inr (.inl ⟨rfl, litName_spec (litName_of_stringsOk hS hd)⟩)
   · rw [(select_linearise q).2.1] at hd
     obtain ⟨f, hf, -, hc, -, hn'⟩ := decl_of_mem hu hd
     rw [RefOk, hn']
-    exact .inl ((names_sound hn).1 _ (names_fun (mem_keptFunctions hf (.inr hc))))
+    exact .inl (fun_nameOk hn hf ((names_sound hn).1 _ (names_fun (mem_keptFunctions hf (.inr hc)))))
 
 theorem funcs_names {T : Target} : ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T p l fs →
     fs.map (·.name.name) = (l.filter (·.body.isSome)).map (·.symbol)
@@ -324,8 +404,9 @@ symbol's has no `.`, an internal one's is the tag, `.` and its name. -/
 theorem symLabel_inj {a b : SymRef} (ha : RefOk a) (hb : RefOk b)
     (h : symLabel o a = symLabel o b) : a.name = b.name := by
   have ext : ∀ {x : SymRef}, RefOk x → x.internal = false → '.' ∉ x.name.toList := by
-    rintro x (hx | ⟨hx, -⟩) hxi
+    rintro x (hx | ⟨hx, -⟩ | ⟨hx, -⟩) hxi
     · exact hx.2.2.2.2
+    · rw [hx] at hxi; cases hxi
     · rw [hx] at hxi; cases hxi
   have h' := congrArg String.toList h
   rw [symLabel_toList, symLabel_toList] at h'
@@ -568,6 +649,36 @@ theorem refInternal_lit (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.
   rw [(select_linearise q).1, hf]
   exact hi
 
+/-- **A reference to a block-scope static object resolves internal**
+(`refInternal`): every global of the unit with its name is its lowering,
+of no linkage, since no other object and no literal has its symbol. -/
+theorem refInternal_static (hn : Names p) (hS : Slice.stringsOk p = true)
+    (hu : Lower.unit Target.x86_64_linux p = .ok q) {g1 : GlobalVar} (hg1 : g1 ∈ p.globals.toList)
+    (hb : Names.blockStatic g1 = true) : refInternal (selectWith opt (middle q)) g1.symbol = true := by
+  obtain ⟨hl, hst, -⟩ := blockStatic_spec hb
+  have hk : kept p g1 = true := by unfold kept; rw [hst]; rfl
+  obtain ⟨y1, hy1, hgy1⟩ := mem_of_global hu hg1 hk
+  have hall : ∀ y ∈ q.globals, y.name.name = g1.symbol → y.name.internal = true := by
+    intro y hy he
+    rcases global_of_mem hu hy with ⟨g', hg', -, hgy'⟩ | ⟨d, hd, rfl⟩
+    · rw [(global_ok hgy').1] at he ⊢
+      have e := static_unique hn hg' hg1 he
+      subst e
+      rw [hl]; rfl
+    · rw [Proof.Lower.strGlobal_name] at he
+      exact absurd he.symm (Proof.Lower.str_ne_global hS hd hg1)
+  unfold refInternal
+  rw [(select_linearise q).1]
+  cases hf : q.globals.find? (·.name.name == g1.symbol) with
+  | some y =>
+    have hp := List.find?_some hf
+    exact hall y (List.mem_of_find?_eq_some hf) (beq_iff_eq.1 hp)
+  | none =>
+    exfalso
+    have := List.find?_eq_none.1 hf y1 hy1
+    rw [(global_ok hgy1).1] at this
+    exact this (beq_self_eq_true _)
+
 /-- **`NamesOk'.dataNames`.** -/
 theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
@@ -590,12 +701,14 @@ theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.
         unfold Names.initSyms
         rw [hd', hgi]
         exact List.mem_filterMap.2 ⟨_, hs, rfl⟩
-      exact .inl ((names_sound hn).1 _ hm)
+      rcases symOk_cases ((names_sound hn).1 _ hm) with h | ⟨g1, hg1, hb, rfl⟩
+      · exact .inl h
+      · exact .inr (.inr ⟨refInternal_static hn hS hu hg1 hb, (blockStatic_spec hb).2.2⟩)
     · obtain ⟨j, hj, he⟩ : ∃ (j : Nat) (hj : j < p.strings.size), p.strings[j].symbol = s := by
         simpa [Names.isLit] using hl
       have hd := Array.getElem_mem_toList (xs := p.strings) hj
       subst he
-      exact .inr ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩
+      exact .inr (.inl ⟨refInternal_lit hS hu hd, litName_spec (litName_of_stringsOk hS hd)⟩)
 
 /-- A literal's name (`LitName`, `.str.N`) is not the reserved name. -/
 theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Check.reservedNames := by
@@ -607,13 +720,25 @@ theorem litName_not_reserved {s : String} (h : LitName s) : s ∉ VerifiedAsm.Ch
   rw [hcs] at h2
   cases h2
 
+/-- A block-scope static's name (`StaticName`) has a `.`, so it is not
+reserved. -/
+theorem staticName_not_reserved {s : String} (h : StaticName s) : s ∉ VerifiedAsm.Check.reservedNames := by
+  obtain ⟨n, ds, hs, -⟩ := h
+  intro hm
+  simp only [VerifiedAsm.Check.reservedNames, List.mem_singleton] at hm
+  subst hm
+  have : '.' ∈ "_GLOBAL_OFFSET_TABLE_".toList := by rw [hs]; simp
+  revert this; decide
+
 /-- **`NamesOk.dataRefs`.** -/
 theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g ∈ (selectWith opt (middle q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
-  fun g hg items hi s off hs => match dataNames_of hn hS hu g hg items hi s off hs with
-    | .inl h => h.2.1
-    | .inr h => litName_not_reserved h.2
+  fun g hg items hi s off hs => by
+    rcases dataNames_of hn hS hu g hg items hi s off hs with h | ⟨-, h⟩ | ⟨-, h⟩
+    · exact h.2.1
+    · exact litName_not_reserved h
+    · exact staticName_not_reserved h
 
 /-! #### References -/
 
@@ -948,11 +1073,23 @@ theorem termSyms_rename (σ : Mx.VReg → Mx.VReg) (t : Mx.Term) : termSyms (t.r
 theorem unitRefs_unit (o : Opts) (m : Mx.Unit) : unitRefs o (Regalloc.unit m) = unitRefs o m := by
   simp [unitRefs, List.map_map, Function.comp_def]
 
-theorem refInternal_unit (m : Mx.Unit) (s : String) : refInternal (Regalloc.unit m) s = refInternal m s := by
-  simp only [refInternal, Alloc.unit_globals, Alloc.unit_funcs, Alloc.unit_decls, List.find?_map, Function.comp_def,
-    Alloc.func_name]
-  split <;> try rfl
-  cases List.find? (fun x => x.name.name == s) m.funcs <;> rfl
+/-- `refInternal` reads a unit's objects and declarations, and its
+functions' names only. -/
+theorem refInternal_congr {m m' : Mx.Unit} (hg : m'.globals = m.globals) (hd : m'.decls = m.decls)
+    (hf : m'.funcs.map (·.name) = m.funcs.map (·.name)) (n : String) : refInternal m' n = refInternal m n := by
+  have e := congrArg (List.find? (fun r : SymRef => r.name == n)) hf
+  simp only [List.find?_map] at e
+  unfold refInternal
+  rw [hg, hd]
+  cases m.globals.find? (·.name.name == n) with
+  | some g => rfl
+  | none =>
+    dsimp only
+    cases h1 : m'.funcs.find? (fun f => f.name.name == n) <;>
+      cases h2 : m.funcs.find? (fun f => f.name.name == n) <;>
+      simp only [Function.comp_def, h1, h2, Option.map_some, Option.map_none, Option.some.injEq,
+        reduceCtorEq] at e ⊢
+    rw [e]
 
 /-- **`NamesOk'` of the allocated unit.** -/
 theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (Regalloc.unit m) where
@@ -977,6 +1114,10 @@ theorem namesOk'_unit {o : Opts} {m : Mx.Unit} (h : NamesOk' o m) : NamesOk' o (
       rw [termSyms_rename] at hg
       exact (h.refs f hf lb hlb).2 g hg
   dataRefs := h.dataRefs
-  dataNames := by simpa only [refInternal_unit, Alloc.unit_globals] using h.dataNames
+  dataNames := by
+    intro g hg items hi s off hs
+    rw [refInternal_congr (m := m) (m' := Regalloc.unit m) (by simp) (by simp)
+      (by simp [List.map_map, Function.comp_def])]
+    exact h.dataNames g hg items hi s off hs
 
 end VerifiedCC.Proof.Emit

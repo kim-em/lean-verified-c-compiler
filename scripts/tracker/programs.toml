@@ -652,6 +652,16 @@ root = "scripts/tracker/classics"
 srcs = ["lcg.c"]
 link = true
 run = true
+
+[[program]]
+name = "utoa"
+title = "Decimal conversion into a block-scope static buffer named str"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["utoa.c"]
+link = true
+run = true
 witness = "names"
 
 [[program]]
