@@ -73,6 +73,7 @@ import TrackerTheorems.Hanoi.Machine
 import TrackerTheorems.Rgb.Blend
 import TrackerTheorems.Rgb.BlendBody
 import TrackerTheorems.Rgb.MainBody
+import TrackerTheorems.Rgb.MainCall
 import TrackerTheorems.Rgb.Print
 import TrackerTheorems.Rgb.PrintBody
 import TrackerTheorems.Rgb.PrintFacts
