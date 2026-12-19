@@ -24,7 +24,7 @@ parameters makes it (`Pushed.push`). A call whose body keeps `m'`
 
 namespace VerifiedCC.Logic
 
-open VerifiedCC.C
+open VerifiedCC.C VerifiedCC.C.Mem
 
 /-! ### Stores -/
 
@@ -159,7 +159,8 @@ structure Pushed (m m' : Mem) (k : Nat) : Prop where
   next : m'.next = m.next + k
   clock : m'.clock = m.clock + k
   old : ∀ b, b < m.next → m'.blocks b = m.blocks b
-  new : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m'.blocks b = some blk ∧ blk.shared = false ∧ blk.exposed = false
+  new : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m'.blocks b = some blk ∧ blk.shared = false ∧ blk.exposed = false ∧
+    blk.died = none
   rest : { m' with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
   ext : m'.extDefs = m.extDefs
 
@@ -272,7 +273,7 @@ theorem Keeps.callN {m m' m₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : Pushed 
   · by_cases hin : b < m.next + k
     · obtain ⟨blk₁, blk₁', h₁, h₁', -, hs, he, -⟩ := hd b hb' hin
       rw [h₁'] at h'; cases h'
-      obtain ⟨blk₀, hb₀, hs₀, he₀⟩ := hp.new b hb' hin
+      obtain ⟨blk₀, hb₀, hs₀, he₀, -⟩ := hp.new b hb' hin
       rw [h.old b (by rw [hp.next]; exact hin), hb₀] at h₁; cases h₁
       exact ⟨hs.trans hs₀, he.trans he₀⟩
     · rw [hb b (.inr (by bomega))] at h'
@@ -295,5 +296,30 @@ theorem Keeps.callN {m m' m₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : Pushed 
   · rw [← hp.ext, ← h.ext]
     have := congrArg Mem.extDefs hr
     exact this
+
+/-- **The parameter blocks die at the return**, keeping a consistent
+placement (`Keeps.call_consistent` for one). -/
+theorem Keeps.callN_consistent {m m' m₂ : Mem} {k : Nat} {pl : BlockId → Nat} (hp : Pushed m m' k)
+    (h : Keeps m' m₂) (hc : Consistent m₂ pl) : Consistent (m₂.freeAll (List.range' m.next k)) pl := by
+  have hnx : m.next + k ≤ m₂.next := by have := h.next_le; rw [hp.next] at this; exact this
+  suffices ∀ j, j ≤ k → Consistent (m₂.freeAll (List.range' m.next j)) pl from this k (Nat.le_refl _)
+  intro j
+  induction j with
+  | zero => intro _; exact hc
+  | succ j ih =>
+    intro hj
+    have hj' := ih (by omega)
+    have el : List.range' m.next (j + 1) = List.range' m.next j ++ [m.next + j] := by simp [List.range'_concat]
+    rw [el, freeAll_append]
+    have halive : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m₂.blocks b = some blk := by
+      intro b h1 h2
+      obtain ⟨blk, hb, -⟩ := hp.new b h1 h2
+      exact ⟨blk, by rw [h.old b (by rw [hp.next]; exact h2), hb]⟩
+    obtain ⟨-, -, hb, -⟩ := freeAll_range halive hnx j (by omega)
+    obtain ⟨blk, hblk, -, -, hdn⟩ := hp.new (m.next + j) (by bomega) (by bomega)
+    have hF : (m₂.freeAll (List.range' m.next j)).blocks (m.next + j) = some blk := by
+      rw [hb _ (.inr (by bomega)), h.old _ (by rw [hp.next]; bomega), hblk]
+    simp only [Mem.freeAll, hF]
+    exact consistent_free hj' hF hdn
 
 end VerifiedCC.Logic
