@@ -71,6 +71,7 @@ import VerifiedCC.Spike.CodegenProof.Exhaustion
 import VerifiedCC.Spike.WitnessProbes
 import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
+import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.AbiTests
@@ -97,6 +98,11 @@ import VerifiedCC.Compile.Linearise
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.IR.Cfg.Ssa
 import VerifiedCC.Compile.Ssa
+import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Proof.Opt.Refines
+import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Backend.Target
 import VerifiedCC.Backend.X64.Mx
 import VerifiedCC.Backend.X64.Rules
@@ -237,6 +243,8 @@ import VerifiedCC.Proof.Emit.Gaps
 import VerifiedCC.Proof.Emit.GlobalAlign
 import VerifiedCC.Proof.Emit.RetW
 import VerifiedCC.Proof.Emit.TotalText
+import VerifiedCC.Proof.Emit.StackClash
+import VerifiedCC.Proof.Emit.StackClashTests
 import VerifiedCC.Proof.Emit.TotalSource
 import VerifiedCC.Proof.Emit.Placeable
 import VerifiedCC.Proof.Emit.TotalUnit

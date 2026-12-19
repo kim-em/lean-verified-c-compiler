@@ -98,7 +98,8 @@ open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedC
 /-- The units `units` lower to `lcs`, pass the checks after lowering
 (`Typed`, `Scoped`, `Lc.Ok`) and after the middle end (`ShapeExtra`,
 `progExtra`), and emission of the allocated selected outputs of the middle end gives `objs`:
-what `compileUnit` does, pass by pass. -/
+what `compileBare` does (`compileUnit`, the outcome counts dropped), pass
+by pass, with the schedule empty (`middleAt_eq`). -/
 def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : List X64.Obj) : Prop :=
   units.mapM (fun u => lower u.2) = .ok lcs ∧
     (units.zip lcs).mapM (fun p => X64.emit p.1.1 (X64.prepare (X64.selectFor p.1.1 (middle p.2))) X64.place) = .ok objs ∧
@@ -149,21 +150,22 @@ theorem funcIn_middle (lcs : List Lc.Unit) (u : Nat) (sym : String) :
 
 theorem pipeline_of_compile :
     ∀ {units : List (Opts × Ast.Program)} {objs : List X64.Obj},
-      units.mapM (fun u => compileUnit u.1 u.2) = .ok objs → ∃ lcs, Pipeline units lcs objs
+      units.mapM (fun u => compileBare u.1 u.2) = .ok objs → ∃ lcs, Pipeline units lcs objs
   | [], objs, h => by
     simp only [List.mapM_nil, pure, Except.pure] at h; cases h
     exact ⟨[], rfl, rfl, rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), fun _ h => nomatch h⟩
   | u :: us, objs, h => by
     simp only [List.mapM_cons, bind, Except.bind] at h
-    cases hu : compileUnit u.1 u.2 with
+    cases hu : compileBare u.1 u.2 with
     | error e => rw [hu] at h; cases h
     | ok obj =>
       rw [hu] at h
-      cases hus : us.mapM (fun u => compileUnit u.1 u.2) with
+      cases hus : us.mapM (fun u => compileBare u.1 u.2) with
       | error e => rw [hus] at h; cases h
       | ok objs' =>
         rw [hus] at h; simp only [pure, Except.pure, Except.ok.injEq] at h; subst h
-        obtain ⟨lc, hlc, ht, hs, hok, hsh, hpx, hem⟩ := compileUnit_ok.mp hu
+        obtain ⟨lc, hlc, ht, hs, hok, hsh, hpx, hem⟩ := compileBare_ok.mp hu
+        rw [middleAt_eq] at hsh hpx hem
         obtain ⟨lcs, h₁, h₂, h₃, h₄, h₅, h₆⟩ := pipeline_of_compile hus
         refine ⟨lc :: lcs, ?_, ?_, by simp [h₃], ?_, ?_, ?_⟩
         · simp only [List.mapM_cons, bind, Except.bind, hlc, h₁, pure, Except.pure]
@@ -186,12 +188,13 @@ theorem pipeline_of_compile :
 /-! ## The compiler the statements are about -/
 
 /-- `LinkedFrom` of the compiler's own output (`X64.Obj`, with the frames
-and tag that the proofs read): the units compile by `compileUnit`. The
+and tag that the proofs read): the units compile by `compileBare`
+(`compileUnit`, the middle end's outcome counts dropped). The
 statements' premise `LinkedFrom compileObj` gives it
 (`linkedFromObj_of`). -/
 def LinkedFromObj (units : List (Opts × Ast.Program)) (bases : List (List Nat)) (foreign : List Link.Component)
     (envRet : _root_.Label) (L : Link.Linked) (prof : Link.Profile) : Prop :=
-  ∃ objs : List X64.Obj, units.mapM (fun u => compileUnit u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
+  ∃ objs : List X64.Obj, units.mapM (fun u => compileBare u.1 u.2) = .ok objs ∧ bases.length = objs.length ∧
     (∀ (i : Nat) (o : X64.Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b →
       b.length = o.sections.length ∧
       ∀ (k : Nat) (s : X64.ObjSection) (base : Nat), o.sections[k]? = some s → b[k]? = some base →
@@ -218,15 +221,21 @@ theorem mapM_map_ok {α β γ ε : Type} {f : α → Except ε β} {g : β → �
         refine ⟨b :: bs, ?_, rfl⟩
         rw [List.mapM_cons, hf, hbs]; rfl
 
+/-- `compileObj` of a list of units is `compileBare`'s objects, the
+compiler-side fields forgotten (`compileObj_bare`). -/
+theorem mapM_compileObj (units : List (Opts × Ast.Program)) :
+    units.mapM (fun u => compileObj u.1 u.2) = units.mapM (fun u => (compileBare u.1 u.2).map X64.Obj.toObject) := by
+  congr 1; funext u; exact compileObj_bare u.1 u.2
+
 /-- **The statements' premise for `compileObj`** gives the compiler-side
-one: the objects are `compileUnit`'s, with their frames. -/
+one: the objects are `compileBare`'s, with their frames. -/
 theorem linkedFromObj_of {units : List (Opts × Ast.Program)} {bases : List (List Nat)}
     {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
     (h : LinkedFrom compileObj units bases foreign envRet L prof) :
     LinkedFromObj units bases foreign envRet L prof := by
   obtain ⟨objs', hc, hb, hbsa, hf, hl⟩ := h
-  obtain ⟨objs, hc', rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileUnit u.1 u.2)
-    (g := X64.Obj.toObject) hc
+  obtain ⟨objs, hc', rfl⟩ := mapM_map_ok (f := fun u : Opts × Ast.Program => compileBare u.1 u.2)
+    (g := X64.Obj.toObject) (mapM_compileObj units ▸ hc)
   refine ⟨objs, hc', by simpa using hb, fun i o b h1 h2 => hbsa i o.toObject b (by simp [h1]) h2, hf, ?_⟩
   rw [← hl, List.zip_map_left, List.map_map]
   rfl
@@ -664,9 +673,9 @@ theorem total_of_passes {Accepted : Ast.Program → Prop} {CfgOk : Cfg.Unit → 
   obtain ⟨q, hq, hok⟩ := lower_total p hp
   obtain ⟨obj, hobj⟩ := emit_total o _ (select_ok o _ (middle_ok q hok) (lin_checks p q hp hq).1)
     (names_ok o p q ho hp hq)
-  have hc : compileUnit o p = .ok obj := compileUnit_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok,
+  have hc : compileBare o p = .ok obj := compileBare_ok.mpr ⟨q, hq, (intake p hp).1, (intake p hp).2, hok,
     (lin_checks p q hp hq).1, (lin_checks p q hp hq).2, hobj⟩
-  exact ⟨obj.toObject, by rw [compileObj, hc]; rfl⟩
+  exact ⟨obj.toObject, by rw [compileObj_bare, hc]; rfl⟩
 
 /-- `total_of_passes`'s selection premise is discharged by lane D's
 theorem as it stands (`Select.ok_of_cfgOk`), with `CfgOk := Cfg.Ok` and
