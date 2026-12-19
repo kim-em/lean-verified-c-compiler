@@ -1535,7 +1535,8 @@ outside the slice (`slice.builtin`), and outside the semantics
 too: `kidsOf` does not unfold them, so their operands are not evaluated.
 At the builtin's own position the execution is stuck, not undefined in an
 operand (`unsupported_builtin_stuck`; for `copysign`, the roundings and the
-elementwise builtins, `nodes_without_rule_stuck`). An operand of the
+elementwise builtins, `nodes_without_rule_stuck`; for `Builtin.alloca`,
+`alloca_node_stuck`). An operand of the
 enclosing expression that is unsequenced with the builtin (C17 6.5p3) may
 still be evaluated, and can be undefined: in
 `__builtin_copysign(1.0, 1.0) + *(double *)0` the right operand's
@@ -4762,9 +4763,10 @@ profile refuses VLA syntax before elaboration (`profile.vla`), which also
 catches what elaboration erases (a parameter `int a[static n]` is
 adjusted to `int *`, with no VLA node left), and the AST slice check
 refuses the VLA constructs the elaborated program keeps
-(`Frontend/Slice`: `slice.vla`, and `slice.builtin` for an embedder
-builtin and for the frontend's `Builtin.alloca`, which the driver's
-profile refuses first, `profile.alloca`; `vla_nodes_rejected`), so no
+(`Frontend/Slice`: `slice.vla`, `vla_nodes_rejected`, and
+`slice.builtin` for an embedder builtin and for the frontend's
+`Builtin.alloca`, which the driver's profile refuses first,
+`profile.alloca`, `frontend_alloca`), so no
 proof covers them yet: the rules below are the specification a later
 slice is proved against. Tests: `VerifiedCC/C/SemTestsVla.lean`, and
 `SemTestsVlaFrontend.lean` on C source through the pinned frontend.
@@ -5324,10 +5326,16 @@ operand or the intake to refuse it (lean-c-frontend
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
 declares it, and to the frontend's `Builtin.alloca` otherwise. A call of
-`alloca` that does not expand the macro (`(alloca)(n)`, C17 6.10.3p10),
-or of an `alloca` the program declares without the header, is in the GNU
-dialects the frontend's `Builtin.alloca` whatever the embedder declares
-(the frontend recognises that spelling first). Both are refused, as
+`alloca` itself, written so that no macro expands (`(alloca)(n)`, C17
+6.10.3p10, or without the header), is the frontend's `Builtin.alloca`
+whatever the embedder declares (the frontend recognises the spelling
+first) only where GCC compiles it as the builtin: in the GNU dialects,
+of an `alloca` with external linkage declared `void *()` or with a
+pointer result and one integer parameter of `size_t`'s width (not
+`_Bool`), as `void *alloca(size_t)` (the frontend's `allocaFunction?`;
+other external types are its `unsupported.builtin`). Any other `alloca`,
+such as a `static void *alloca(int)` the unit defines, or any in the ISO
+dialects, is an ordinary function. The builtin forms are refused, as
 above.
 `IsAlloca` checks the declaration the frontend used, the first of the
 unit's embedder builtins named `__builtin_alloca`, so a unit elaborated
@@ -13609,6 +13617,19 @@ earlier check of the driver) reports only those, with no placement
 refusal.
 
 ## Known imprecisions (TODO)
+
+* **A known wrong value in the frontend's folding: `__alignof__` of an
+  object with a non-natural alignment.** GNU `__alignof__` applied to an
+  expression that designates an object declared with an alignment other
+  than its type's (`aligned`, raised or lowered) folds to a constant the
+  semantics then takes as written, and for some spellings it is not
+  GCC's: with `extern long a __attribute__((aligned(4)));`,
+  `__alignof__(*&a)` is 8 where GCC gives 4, and with `aligned(16)` it
+  is 8 where GCC gives 16. The intake does not refuse it yet: the folded
+  constant names nothing, and a later plain redeclaration can reset the
+  alignment the unit records for the object (lean-c-frontend#356; the driver's refusal of
+  `__alignof__` of an expression is #899). This is a wrong value, not a
+  less-defined case.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

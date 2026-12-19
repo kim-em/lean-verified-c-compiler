@@ -3904,19 +3904,6 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
           s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
   | none => ok
 
-/-- The object `g` is declared with an alignment below its type's
-(GCC's `aligned` may lower it, lean-c-frontend#350). A declaration the
-unit does not refer to is otherwise not checked, but an alignment query
-of it (`__alignof__(a)`, `__alignof__(*&a)`) is folded to a constant
-that names nothing, and the pinned frontend gives the two forms
-different values (4 and 8 for `extern long a __attribute__((aligned(4)))`,
-where GCC gives 4 to both), so such a declaration is refused whether or
-not it is referred to. -/
-def loweredAlign (p : Program) (g : GlobalVar) : Bool :=
-  match LeanCFrontend.Check.alignofValue Target.x86_64_linux p g.type with
-  | some a => g.align < a
-  | none => false
-
 /-- Every reason the translation unit is outside the slice, in the
 order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
@@ -3962,15 +3949,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- `LeanCFrontend.Elab.ITree.setAt` and `LeanCFrontend.Elab.toSteps`
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := checkStrings p
-  -- The declarations the unit does not refer to, with a lowered
-  -- alignment (`loweredAlign`); the others are `checkGlobal`'s.
-  let lowered : Result := p.globals.foldl (fun acc g =>
-    if g.status == .declaration && !used g.symbol && loweredAlign p g then
-      acc ++ reject "slice.align" g.loc
-        s!"the global '{g.name}' is declared with alignment {g.align}, below its type's; a lowered alignment is outside the slice"
-    else acc) ok
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ (strs ++ ((checkD72 p used).rejections ++ lowered.rejections))
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` without the floats slice. This is the one place the slice's
