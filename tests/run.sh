@@ -3679,15 +3679,22 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# Seven fixed parameters of a variadic prototype: both parameter bounds
-# (bounds.params, at the declaration and at the call), in that order;
-# the call's seven arguments are within the call's bound (Slice.checkVaArgs,
-# 22), so no slice.call.
-printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7); }\n' > "$out/va-seven-fixed.c"
-if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then fail "intake: va-seven-fixed.c must be refused"
-elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[bounds.params] [bounds.params] " ]; then
-  pass "intake: a call through a seven-fixed-parameter variadic prototype gets both bounds.params, and no slice.call"
+# Seven fixed parameters of a variadic prototype, the seventh on the
+# stack, are within both parameter bounds (Bounds.maxParams, 22), and the
+# call's eight arguments within the call's (Slice.checkVaArgs, 22).
+printf 'int v(int, int, int, int, int, int, int, ...);\nint f(void) { return v(1, 2, 3, 4, 5, 6, 7, 8); }\n' > "$out/va-seven-fixed.c"
+if "$cc" -fsyntax-only "$out/va-seven-fixed.c" 2>"$out/s1.err"; then
+  pass "intake: a call through a seven-fixed-parameter variadic prototype is accepted"
 else fail "intake: va-seven-fixed.c: $(head -4 "$out/s1.err")"; fi
+# 23 fixed parameters: the call's bound (slice.call), then both
+# parameter bounds (bounds.params, at the declaration and at the call),
+# in that order.
+printf 'int v(%s...);\nint f(void) { return v(%s22); }\n' "$(printf 'int, %.0s' $(seq 23))" "$(printf '%s, ' $(seq 0 21))" \
+  > "$out/va-many-fixed.c"
+if "$cc" -fsyntax-only "$out/va-many-fixed.c" 2>"$out/s1.err"; then fail "intake: va-many-fixed.c must be refused"
+elif [ "$(grep -oE '\[(slice|bounds)\.[a-z-]+\]' "$out/s1.err" | tr '\n' ' ')" = "[slice.call] [bounds.params] [bounds.params] " ]; then
+  pass "intake: a call through a 23-fixed-parameter variadic prototype gets slice.call and both bounds.params"
+else fail "intake: va-many-fixed.c: $(head -4 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
@@ -4531,16 +4538,16 @@ else grep -q "1 of 2 C inputs rejected" "$out/s1.err" && pass "intake: every inp
 # A rejected program also stops -c, before code generation.
 if "$cc" -c "$s1/reject/float.c" -o "$out/float.o" 2>"$out/s1.err"; then fail "intake: -c on a rejected program must fail"
 else grep -q "\[slice.type\]" "$out/s1.err" && [ ! -e "$out/float.o" ] && pass "intake: -c reports the rejection" || fail "intake: -c rejection"; fi
-# A unit outside Bounds (more than six parameters, which `lower` rejects,
+# A unit outside Bounds (more than 22 parameters, which `lower` rejects,
 # CompileError.rejected) gets its reason and a non-zero exit from -c and
-# from --emit-c-unit (and from -fsyntax-only, reject/seven-params.c); no
+# from --emit-c-unit (and from -fsyntax-only, reject/many-params.c); no
 # object is written.
-printf 'int f(int a, int b, int c, int d, int e, int g, int h) { return a; }\n' > "$out/seven.c"
-if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a seven-parameter function must be rejected"
+printf 'int f(int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7, int a8, int a9, int a10, int a11, int a12, int a13, int a14, int a15, int a16, int a17, int a18, int a19, int a20, int a21, int a22) { return a0; }\n' > "$out/seven.c"
+if "$cc" -c "$out/seven.c" -o "$out/seven.o" 2>"$out/s1.err"; then fail "compile: a 23-parameter function must be rejected"
 else grep -q "seven.c:1:.*\[bounds.params\]" "$out/s1.err" && grep -q "lean-cc: .*seven.c: outside the slice (1 reason above)" "$out/s1.err" \
   && [ ! -e "$out/seven.o" ] && pass "compile: compileUnit's rejection (bounds.params) is reported, no object" \
   || fail "compile: bounds1 rejection: $(head -3 "$out/s1.err")"; fi
-"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a seven-parameter function must be rejected" \
+"$cc" --emit-c-unit="$out/seven.c" -o "$out/seven.s" 2>"$out/s1.err" && fail "--emit-c-unit: a 23-parameter function must be rejected" \
   || { grep -q "\[bounds.params\]" "$out/s1.err" && pass "--emit-c-unit: compileUnit's rejection is reported" || fail "--emit-c-unit rejection: $(head -3 "$out/s1.err")"; }
 "$cc" --emit-c-unit="$s1/reject/float.c" -o "$out/float.s" 2>"$out/s1.err" && fail "--emit-c-unit: float.c must be rejected" \
   || { grep -q "\[slice.type\]" "$out/s1.err" && pass "--emit-c-unit: an intake rejection is reported" || fail "--emit-c-unit intake rejection: $(head -3 "$out/s1.err")"; }

@@ -290,13 +290,14 @@ the target of its simulation).
   `Lower.correct` is proved.
 * **`Bounds`** (new, `VerifiedCCSpec/Frontend/Bounds.lean`; see
   `Frontend.Bounds` and `Bounds.check`, the definition): the first
-  slice's implementation limits, among them at most six parameters of
-  the function types it checks (the first slice passes arguments in the
-  six integer argument registers, where `AbiMatch`'s `ArgsAt` places
-  them; a direct call of a variadic function is bounded to 22 arguments
+  slice's implementation limits, among them at most 22 parameters of
+  the function types it checks (the first slice passes the first six
+  arguments in the integer argument registers and the rest in
+  eightbytes on the stack, where `AbiMatch`'s `ArgsAt` and `ArgsInAt`
+  place them; a direct call of a variadic function is bounded to 22 arguments
   in all, the seventh on in the stack, by `Slice.checkVaArgs` and
-  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; definitions
-  with stack parameters are planned to remove the bound on parameters), size limits on the globals it checks, and
+  `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
+  prologue loads its stack parameters at their widths), size limits on the globals it checks, and
   power-of-two global alignments (above).
   Frame sizes and displacements have a general lowering, and symbol
   distances are premises on the link.
@@ -1324,7 +1325,7 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Proof/Emit/Assemble.lean`, and `LinkGaps`, `Proof/Emit/PlacedLink.lean`,
     list them with their reasons). Derived: `TermInv.frame`,
     `CallPlaced` (`direct`, `indirect`, `noUndefInternal`, `guardRW`),
-    `ExtIntercepted.extInj`, `RetW`, at most six parameters, and the
+    `ExtIntercepted.extInj`, `RetW`, and the
     link's `guard16`, `funcLabels`, `instrSized`, `zeroInert` (see
     `emitCorrect` for where each comes from; emission's checks,
     `unitChecks`, an internal error of `emit`, are a premise of
@@ -1370,7 +1371,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `Boundary.arity` (historical: `extOf` went with PR C2c, and an
     arity is a prototype's count of fixed INTEGER-class parameters, #707). The call's own bound is emission's `callArgsOk`
     (at most six arguments per call then; 22 since stack arguments), and `unitChecks` also bounds every
-    declaration to six parameters; both are premises of `Emit.total'`,
+    function and declaration to 22 parameters (six until stack
+    parameters, #755); both are premises of `Emit.total'`,
     discharged in `Main.total_intake` (`unitChecks_of_lower`, see it:
     from `Bounds`, which checks every declaration the unit keeps, and the
     typing facts of the calls).

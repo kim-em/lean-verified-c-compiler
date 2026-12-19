@@ -162,10 +162,13 @@ def outArea : Nat := 128
 of an external-linkage symbol other than itself (a call of a function of
 the units, `Mx.Step.callInt`, needs no area, but which of them that is
 lies outside the unit). A call of an internal-linkage symbol is of the
-unit's own function (`Mx.Step.callExt` asks `f.internal = false`). -/
+unit's own function (`Mx.Step.callExt` asks `f.internal = false`). A
+direct call passing more than six arguments, of any function, also
+counts: its stack arguments go in the outgoing argument area, where the
+callee reads its parameters past the sixth (`prologue`). -/
 def callsOut (f : Mx.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
-    | .call g _ _ => !g.internal && g != f.name
+    | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)
     | .callInd _ _ _ => true
     | _ => false
 
@@ -274,12 +277,35 @@ decreasing_by unfold shrinkMax at *; omega
 /-- The System V integer argument registers, in order. -/
 def argRegs : List Reg64 := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
+/-- `R :=` the `w`-bit value at `[rcx]`, zero-extended (also `Seq`'s loads). -/
+def loadAt (w : Bits) (R : Reg64) : Code :=
+  match w with
+  | .b8 => [i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b16 => [i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b32 => [i64 (w := .W32) (.mov (.reg (r32 R)) (.mem (atReg .rcx 0)))]
+  | .b64 => [i64 (w := .W64) (.mov (.reg (r64 R)) (.mem (atReg .rcx 0)))]
+
+/-- One stack parameter's move: `rax :=` the `w`-bit value at
+`[rsp + n]`, zero-extended, through `rcx` (`leaRsp`, `loadAt`), into
+`v`'s home. -/
+def stackParamMove (c : FCtx) (w : Bits) (v : Mx.VReg) (n : Nat) : Code :=
+  leaRsp .rcx n ++ loadAt w .rax ++ c.stV v .rax
+
 /-- The prologue: grow the frame, save the callee-saved registers the
-assignment uses, move the arguments into their homes. -/
+assignment uses, move the arguments into their homes: the first six from
+the argument registers, then each later one from its eightbyte on the
+stack (psABI §3.2.3), which the call left at `[rsp + 8 + 8 j]` on entry,
+`[rsp + size + 8 j]` once the frame is grown. A stack parameter is read
+at its own width, not the slot's eight bytes: the caller need not have
+the padding mapped (`Abi.Readable`). `rcx` and `rax` are argument and
+scratch registers, holding no virtual register (`allocatable`), and the
+register parameters are in their homes before the first stack one is
+read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) : Code :=
   grow (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
-  (params.zip argRegs).flatMap fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax
+  (params.zip argRegs).flatMap (fun ((w, v), r) => movReg .rax r :: zext w .rax ++ c.stV v .rax) ++
+  (params.drop argRegs.length).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j)
 
 /-- The epilogue: restore, pop the frame, return (the result is in `rax`). -/
 def epilogue (c : FCtx) : Code :=

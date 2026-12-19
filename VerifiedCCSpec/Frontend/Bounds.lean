@@ -11,22 +11,27 @@ import VerifiedCCSpec.C.Step
 
 `docs/design/COMPILER-ARCH.md`, *Lowering* (`Bounds`): every function
 type the unit defines, declares and uses (calls, or takes the address of
-in an initialiser), or calls has at most six parameters, and every
+in an initialiser), or calls has at most 22 parameters (`maxParams`), and every
 object the unit defines, or declares and uses, is smaller than `2 ^ 62`
 bytes, as is its flattened initialiser; and every global object's
 alignment, declarations included, used or not, is a positive power of
 two (`alignPow2`, C17 6.2.8p4: no valid program has another, but the
 frontend's `WellTyped` does not say so).
 
-Justification: the first slice passes every argument in the six integer
-argument registers of the System V AMD64 ABI (`rdi`, `rsi`, `rdx`, `rcx`,
-`r8`, `r9`; psABI §3.2.3), where the ABI relation places them
-(`AbiMatch`'s `ArgsAt`). Arguments on the stack are a later slice, which
-removes this bound. The bound here is on declared parameters; a call of
-a variadic function passes its trailing arguments too, and the intake
-bounds those calls' arguments in all (`Slice.checkVaArgs`,
-`Typed.callArity`), so a seventh argument of such a call is refused
-there. The object size bound is
+Justification: the first slice passes the first six arguments in the
+integer argument registers of the System V AMD64 ABI (`rdi`, `rsi`,
+`rdx`, `rcx`, `r8`, `r9`) and the rest in eightbytes on the stack, at
+`[rsp + 8, ...)` when the callee is entered (psABI §3.2.3), where the ABI
+relation places them (`AbiMatch`'s `ArgsAt` and `ArgsInAt`). A caller
+stores its stack arguments in its 128-byte outgoing argument area
+(`Open.argWindow`), at most sixteen, so a call passes at most 22
+arguments, the bound of a variadic call's arguments too
+(`Slice.maxCallArgs`, `Slice.checkVaArgs`, `Typed.callArity`). The bound
+on parameters is the same, so that every call of a function of the units
+can pass all of them; it is an implementation limit (C17 5.2.4.1 asks
+127 parameters of an implementation, but allows translation limits). A
+call of a foreign function with more than six fixed parameters is
+refused at the link (its arity, `Link.LinkError.arity`). The object size bound is
 an implementation limit (C17 5.2.4.1 allows translation limits; no object
 can exceed the address space, x86-64 user space being `2 ^ 47` bytes):
 emission's sizes and padding are 63-bit assembler operands. Nothing else
@@ -45,14 +50,16 @@ namespace VerifiedCC.Frontend.Bounds
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.Frontend.Slice (Rejection)
 
-/-- The largest number of parameters of the first slice. -/
-def maxParams : Nat := 6
+/-- The largest number of parameters of the first slice: as many as a
+call passes (`Slice.maxCallArgs`, 22: six in registers and sixteen on
+the stack). -/
+def maxParams : Nat := Slice.maxCallArgs
 
 /-- A rejection of a function type with too many parameters. -/
 def tooMany (loc : SrcPos) (what : String) (f : FunType) : Array Rejection :=
   if f.params.length ≤ maxParams then #[] else
     #[{ id := "bounds.params", loc := some loc,
-        message := s!"{what} has {f.params.length} parameters; the slice passes at most {maxParams}, all in registers" }]
+        message := s!"{what} has {f.params.length} parameters; the slice passes at most {maxParams}, six in registers and the rest on the stack" }]
 
 mutual
 /-- The calls of an expression whose function type has too many
@@ -171,7 +178,7 @@ def checkAlign (g : GlobalVar) : Array Rejection :=
         message := s!"the global '{g.name}' has alignment {g.align}, not a positive power of two (C17 6.2.8p4)" }]
 
 /-- Every function type the unit defines (with its body's calls), or
-declares and uses, that has more than six parameters, every object it defines, or declares and
+declares and uses, that has more than `maxParams` parameters, every object it defines, or declares and
 uses, that is too large, and every global whose alignment is not a
 positive power of two. -/
 def check (p : Program) : Array Rejection :=
@@ -193,7 +200,7 @@ namespace VerifiedCC.Frontend
 
 /-- **`Bounds`**, the first slice's bounds as a source predicate: no
 function the unit defines, or declares and uses, and no call in it, has
-more than six parameters, no object it defines, or declares and uses, nor the
+more than 22 parameters (`Bounds.maxParams`), no object it defines, or declares and uses, nor the
 initialiser of one, is of `2 ^ 62` bytes or more, and every global's
 alignment is a positive power of two (`Bounds.alignPow2`). -/
 def Bounds (p : LeanCFrontend.Ast.Program) : Prop := (Bounds.check p).isEmpty = true

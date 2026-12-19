@@ -268,10 +268,11 @@ theorem unique_tag : True := by
   run_tac expectEq (CUnit.uniqueTag [tagA] "/y/a.c" == CUnit.tagOf "/y/a.c") true
   trivial
 
-/-- A unit `compileUnit` rejects (`Bounds`: seven parameters) gets every
+/-- A unit `compileUnit` rejects (`Bounds`: 23 parameters) gets every
 reason, rendered as the intake's, and the summary line. -/
 def rejectionMsg : String :=
-  match VerifiedCC.IR.Lc.LowerTests.parse "int f(int a, int b, int c, int d, int e, int g, int h) { return a; }" with
+  match VerifiedCC.IR.Lc.LowerTests.parse
+      ("int f(" ++ ", ".intercalate ((List.range 23).map fun i => s!"int a{i}") ++ ") { return a0; }") with
     | .ok p => match CUnit.compileProgram "s.c" "s" VerifiedCC.C.Profile.base .nonPic false .O0 p with
       | .error e => e
       | .ok _ => ""

@@ -3398,10 +3398,20 @@ MUTATIONS += [
                  "  if true then")],
          test=(INTAKE_TESTS, "bounds_unused_decl_accepted")),
     dict(id="bounds1-used-decl",
-         what="Bounds.check: a used declaration that is never called is not bounded to six parameters",
+         what="Bounds.check: a used declaration that is never called is not bounded to 22 parameters",
          file=BOUNDS,
          hunks=[("      if (VerifiedCC.C.usedSyms p).contains f.symbol then\n", "      if false then\n")],
          test=(INTAKE_TESTS, "bounds_used_decl_rejected")),
+    dict(id="bounds-params-up",
+         what="Bounds.maxParams: 23 parameters are in the slice, one more than a call passes",
+         file=BOUNDS,
+         hunks=[("def maxParams : Nat := Slice.maxCallArgs", "def maxParams : Nat := Slice.maxCallArgs + 1")],
+         test=(INTAKE_TESTS, "bounds_used_decl_rejected")),
+    dict(id="bounds-params-down",
+         what="Bounds.maxParams: 22 parameters, the most a call passes, are refused",
+         file=BOUNDS,
+         hunks=[("def maxParams : Nat := Slice.maxCallArgs", "def maxParams : Nat := Slice.maxCallArgs - 1")],
+         test=(INTAKE_TESTS, "bounds_used_decl22_accepted")),
 ]
 
 # Lane T (totality): a function without a body and with no linkage (an
