@@ -38,8 +38,9 @@ What it assumes (`EnvAgree`):
   symbol table than the units' declaration is not covered).
 
 And of the state (premises): the reserved bytes lie outside the
-target's free stack (today: above it)
-and below the top, and are mapped in the source's memory.
+target's free stack (today: above it), at or above the guard's bottom
+and below the top (`guardLo ≤ y < top`), and are mapped in the source's
+memory.
 -/
 
 namespace VerifiedCC.Proof.Emit

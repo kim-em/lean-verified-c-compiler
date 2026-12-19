@@ -471,7 +471,9 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
     CoeFun (MemAgree E h R M m) (fun _ => ∀ x, R x = false → byte M x = m x) := ⟨MemAgree.agree⟩
 
 /-- Memory agrees outside the reserved bytes `R` while the environment
-has control with free stack `F` (the source's, `Mx.EnvStack.free`): on
+has control with free stack `F` (whichever the caller supplies: `Match`
+the target's below `Open.bound`; `WaitAgree.congr` moves it to another
+that is the same outside `R`, such as the source's `ECtx.O.free`): on
 the free stack only the mapping (the environment may change those bytes,
 and the target's `call` has written its return address there), elsewhere
 the bytes. -/

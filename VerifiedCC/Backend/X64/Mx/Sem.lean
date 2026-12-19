@@ -14,8 +14,9 @@ import VerifiedCCSpec.Sem.Behaviour
 `Mx.lts P FL O` (docs/design/COMPILER-ARCH.md, *Instruction selection*):
 an open semantics of a list of `Mx` units over flat memory, with the C
 semantics' events (`C.Event`) and the environment as the rest of the
-process. It is the target of selection's simulation (against the flat
-`Cfg` semantics) and the source of emission's (against the X64 lifting).
+process. With today's share of the stack, `O := EnvStack.below FL`, it
+is the target of selection's simulation (against the flat `Cfg`
+semantics) and the source of emission's (against the X64 lifting).
 
 **State.** Memory is flat (`Bridge.Flat.FMem`: the mapped bytes, as
 Kraken's data memory, shared with the flat `Cfg` semantics). An activation of a function
@@ -171,11 +172,13 @@ def envTop : List Frame → Nat → Nat
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
 the stack that is the environment's while it has control, at a wait
 state with call stack `stk`, bound `sp` and live allocations `h`.
-`free stk sp h` holds the bytes it may change unlisted (`EnvResp`, with
-the allocations before and after its operations), which a snapshot
-leaves unconstrained (`SnapAt`); `top stk sp h` the stack tops it may
+`free stk sp h` holds the bytes it may change unlisted (`EnvResp` reads
+it with the allocations before its operations, then with those after
+them), which a snapshot leaves unconstrained (`SnapAt`, with the
+returning activation's allocations); `top stk sp h` the stack tops it may
 call in with (`EnvSP`, which adds the alignment and the room above the
-guard). The live allocations are an argument so that an instance can
+guard), which `Step.callIn` and `Step.callInFault` read with the
+allocations after the call in's operations. The live allocations are an argument so that an instance can
 leave out the stack buffers the environment announces. Today's instance
 is `EnvStack.below`. -/
 structure EnvStack where
@@ -341,8 +344,9 @@ theorem argsShape_of_argsFit : ∀ {ps : List (Bits × VReg)} {args : List C.Abi
 /-- The stack pointers the environment may call in with: 16-byte
 aligned, above the guard with room for a return address, and where the
 environment's share of the stack `O` puts a call in's stack top (at a
-wait state with call stack `stk`, bound `sp` and live allocations `h`;
-today at or below `envTop`, as `Cfg.EnvSP`). -/
+wait state with call stack `stk` and bound `sp`, with `h` the live
+allocations after the call in's operations; today at or below `envTop`,
+as `Cfg.EnvSP`). -/
 def EnvSP (FL : FlatLayout) (O : EnvStack) (stk : List Frame) (sp : Nat) (h : Heap) (sp' : Nat) : Prop :=
   sp' % 16 = 0 ∧ FL.stackLo + 8 ≤ sp' ∧ O.top stk sp h sp'
 
