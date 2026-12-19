@@ -1054,8 +1054,9 @@ initialisation is no modification, 6.7.3p6) and at file scope
 (in `.rodata`, *Qualifiers*). The slice's other restrictions still
 apply: a structure with a `const` member is refused, its type at the
 definition (`slice.type`) and each access to the member as well
-(`slice.member`), and
-so is a block-scope `static` array (below). The pinned frontend
+(`slice.member`). A block-scope `static` array is in with block-scope
+statics (`static char text[] = "ok";`, below), but for one named `str`
+or with an identifier `Names.nameOk` refuses. The pinned frontend
 rejects a definition whose bound comes from an earlier declaration
 with a different fixed bound from the literal's,
 `extern char a[8]; char a[] = "ab";` (`decl.conflicting-types`; with
@@ -1184,9 +1185,10 @@ arrays from literals (`rowsOnPath`, also through a member: `struct S {
 char a[2][4]; } x = {{"ab", "cd"}};` in a function; the definition of a static
 such object at file scope is accepted, its bytes flattened like any static
 initialiser, though indexing its rows is outside the slice, and a
-standalone array of arrays is refused as a type outside the slice); a
-block-scope `static` array (refused as every block-scope static is,
-`names.symbol`).
+standalone array of arrays is refused as a type outside the slice).
+A block-scope `static` array is in the slice with block-scope statics
+(`Names.blockStatic`: its identifier passes `Names.nameOk` and is not
+`str`; `str` is refused, `names.symbol`).
 
 ## Calls of variadic functions (decision 50 PR D, issue #687)
 

@@ -263,33 +263,11 @@ theorem matchE_any {p : Pat} {t : Sty} (h : p.anyAt t = true) (e : Expr t) : ∃
 theorem sigOf_expr_ne_fixed {t : Sty} (e : Expr t) (f : FSig) : sigOf e ≠ .fixed f := by
   cases e <;> simp [sigOf]
 
-/-- No expression has a refused signature: the table lowers every one. -/
-theorem sigOf_expr_ne_refused {t : Sty} (e : Expr t) (r : RSig) : sigOf e ≠ .refused r := by
-  cases e <;> simp [sigOf]
-
 /-- An expression's signature is a table one. -/
 theorem sigOf_expr_table {t : Sty} (e : Expr t) : ∃ s, sigOf e = .table s := by
   cases h : sigOf e with
   | table s => exact ⟨s, rfl⟩
   | fixed f => exact absurd h (sigOf_expr_ne_fixed e f)
-  | refused r => exact absurd h (sigOf_expr_ne_refused e r)
-
-/-- An instruction of a refused signature is a call, with a floating
-result type. -/
-theorem sigOf_refused_instrFltFree {i : IR.Instr} {r : RSig} (h : sigOf i = .refused r) :
-    instrFltFree i = false := by
-  cases i with
-  | call d c g as =>
-    rcases g with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> simp [sigOf] at h <;>
-      simp [instrFltFree, sigFltFree, Sty.isFlt]
-  | _ => simp [sigOf] at h
-
-/-- An instruction of a refused signature is a call. -/
-theorem sigOf_refused_call {i : IR.Instr} {r : RSig} (h : sigOf i = .refused r) :
-    ∃ d c g as, i = .call d c g as := by
-  cases i with
-  | call d c g as => exact ⟨d, c, g, as, rfl⟩
-  | _ => simp [sigOf] at h
 
 /-- A pattern that covers the signature of an expression matches it, at
 the top level. -/
@@ -306,7 +284,7 @@ theorem matchI_of_covers {p : Pat} {s : TSig} (hc : p.covers s = true) {i : IR.I
     (hs : sigOf i = .table s) : ∃ m, p.matchI i = some m := by
   rw [← Option.isSome_iff_exists]
   have hcall : ∀ d c g as, sigOf (IR.Instr.call d c g as) ≠ .table s := by
-    intro d c g as; cases c <;> simp only [sigOf] <;> split <;> simp
+    intro d c g as; cases c <;> simp [sigOf]
   cases i
   case call => exact absurd hs (hcall _ _ _ _)
   all_goals simp only [sigOf, OpSig.table.injEq] at hs

@@ -39,7 +39,7 @@ def set2 : Instr := .set x1 (.const (s := true) (w := .b32) 2)
 def slots4 : List SlotDecl := [⟨0, 4, 4, true, [], false⟩, ⟨1, 4, 4, true, [], false⟩, ⟨2, 4, 4, true, [], false⟩, ⟨3, 4, 4, true, [], false⟩]
 
 def fnOf (body : Lc.Stmt) : Lc.Func :=
-  { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], body }
+  { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], body }
 
 def blk (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Block := { params := [], body, term }
 
@@ -58,7 +58,7 @@ return), 3 the `break` (free slot 1, then to 0). -/
 theorem lin_loop :
     lineariseFunc (fnOf (.scope [0] (.block (.loop (.seq (.ite (.temp x0) .skip (.exit 1))
       (.seq (.instr set1) (.scope [1] (.ite (.temp x0) (.exit 1) .skip)))))))) =
-    { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], entry := 5,
+    { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], entry := 5,
       blocks := [(0, blk [.free [0]] (.ret none)),
                  (2, blk [.free [1]] (.jump ⟨1, []⟩)),
                  (3, blk [.free [1]] (.jump ⟨0, []⟩)),
@@ -92,7 +92,7 @@ def unitL : Lc.Unit :=
 /-- A function whose jump has no target block. -/
 def badUnit : Cfg.Unit :=
   { target := "x86_64-linux", globals := [], decls := [],
-    funcs := [{ name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := [], params := [], entry := 0,
+    funcs := [{ name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := [], params := [], entry := 0,
                 blocks := [(0, blk [] (.jump ⟨1, []⟩))] }] }
 
 /- The checker accepts the linearised unit, and rejects `badUnit`
@@ -106,7 +106,7 @@ functions, defined functions. -/
 def unitSym : Lc.Unit :=
   { target := "x86_64-linux", syms := [⟨"g", false⟩, ⟨"f", false⟩, ⟨"h", false⟩],
     globals := [{ name := ⟨"g", false⟩, size := 4, align := 4, readOnly := false, init := none }],
-    decls := [⟨⟨"h", false⟩, ⟨[], none⟩, false⟩], funcs := [fnOf .skip] }
+    decls := [⟨⟨"h", false⟩, { params := [], ret := none }, false⟩], funcs := [fnOf .skip] }
 
 theorem lin_syms_order : Cfg.syms [linearise unitSym] = [⟨none, "g"⟩, ⟨none, "f"⟩, ⟨none, "h"⟩] := by decide
 
@@ -127,7 +127,7 @@ def sw1 : Lc.Stmt :=
 
 theorem lin_switch :
     lineariseFunc (fnOf sw1) =
-    { name := ⟨"f", false⟩, sig := ⟨[], none⟩, slots := slots4, params := [], entry := 5,
+    { name := ⟨"f", false⟩, sig := { params := [], ret := none }, slots := slots4, params := [], entry := 5,
       blocks := [(3, blk [] (.ret none)), (2, blk [] (.jump ⟨3, []⟩)), (1, blk [.op set2] (.jump ⟨3, []⟩)),
                  (0, blk [.op set1] (.jump ⟨1, []⟩)), (4, blk [] (.branch (inRange 2 3) ⟨1, []⟩ ⟨2, []⟩)),
                  (5, blk [] (.branch (inRange 1 1) ⟨0, []⟩ ⟨4, []⟩))] } := rfl

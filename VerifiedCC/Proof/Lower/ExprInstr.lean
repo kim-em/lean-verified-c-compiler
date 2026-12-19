@@ -135,11 +135,11 @@ conversion. -/
 theorem step_load {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target e.ty = some (Cfg.chunkOf t, al))
     (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
-    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (charRead L.target e.ty)) m ρ' m') :
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target e.ty)) m ρ' m') :
     CUm L a G ρ' (.op (.conv .lvalue e cf fe) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @load _ _ _ _ _ _ q b off _ v hp hl =>
-    replace hl := loadAt_charRead hacc hl
+    replace hl := loadAt_readKind hacc hl
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
     refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
     rw [← eval_agree hag _ hr, hp] at hq; cases hq

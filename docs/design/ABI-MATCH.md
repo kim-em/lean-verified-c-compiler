@@ -659,8 +659,7 @@ Notes:
   with a fixed aggregate argument or result. `noAbiTy` only checks
   floating types and `VarAggs` only variadic arguments, so neither stops
   it. PR C therefore makes the gate explicit: the compiler refuses a call
-  to an external whose type is not `SigCovered .outbound` (the selection's
-  `Sigs.refused`, as for floats). The theorems are about compiled units,
+  to an external whose type is not `SigCovered .outbound`. The theorems are about compiled units,
   so such a unit is outside them by the compiler's refusal (Codex's sixth
   review of PR #230). `SigCovered .outbound` (calls out) and `DefCovered`
   (calls in) are the one place the domain is narrowed. Each new case of

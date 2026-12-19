@@ -17,17 +17,15 @@ selector.
   `sigs_complete_term`: every node of the IR has a signature of
   `Sigs.all` (by cases on the node and its types: a new constructor
   must be given a signature, and a new signature must be listed;
-  `table_complete`, `refused_complete`: every table and refused
-  signature is listed);
+  `table_complete`: every table signature is listed);
 * `coverage`: every table signature has a side-condition-free baseline
   rule whose pattern covers it; `fixed_coverage`: every fixed signature
   has a fixed rule;
-* `refuses_iff`: a signature is tagged refused exactly when it is one of
-  `Sigs.refused` (a call returning a floating value, a floating return);
-  `fltFree_expr`, `fltFree_instr`, `fltFree_term`: they and the
-  floating operations' table signatures are exactly the nodes the
-  pipeline's floating-point check (`funcFltFree`) refuses by their own
-  constructor and recorded types;
+* `fltFree_expr`, `fltFree_instr`, `fltFree_term`: the pipeline's
+  floating-point check refuses exactly the floating operations' table
+  signatures and a floating type in a call's signature, an edge's
+  argument types or a returned value (a floating `load`, `store` or
+  `set` passes);
 * `load_sym`, `load_slot`, `store_sym`, `store_slot`: a load or store at
   a symbol or a slot addresses it in the memory operand, with no `lea`;
 * `copy_0` … `copy_16`: the copy tile's shape at 0, 7, 8, 15 and 16
@@ -38,9 +36,14 @@ selector.
   leaves the memory the flat semantics' `Cfg.copyBytes` does;
 * `aliased_inc`: `i := i + 1` twice, in a hand-built `Cfg` function,
   selected and run, adds 2 (the destination is also an operand);
-* `refused_instr_selected`, `refused_term_selected`: the selector's
-  output at a node of a refused signature is the placeholder (no code,
-  or a `trap`);
+* `call_flt_selected` (direct and indirect, result taken, `double` and
+  `float`), `call_flt_discarded` (direct and indirect, result
+  discarded): a call with floating arguments and result is selected
+  with the SSE class (`Mx.Arg.flt`, the call's result class); `ret_flt_selected`: the return of a floating value is
+  selected to its register and width (the return carries no class);
+  `flt_func_selected`: a selected function keeps its floating signature,
+  so its classes (`Mx.Func.pflt`, `Mx.Func.rflt`) are SSE where the
+  source's are, in order, and its return is the value's register;
 * floating point (`agree`, `agreeArith`, `agreeConv`): floating code,
   selected and run in `Mx` on signed zeros, NaNs, infinities and the
   conversions' boundaries, computes the flat semantics' value, and an
@@ -61,31 +64,23 @@ open VerifiedCC.Backend.X64.Select VerifiedCC.Backend.X64.Rules
 theorem table_complete (s : TSig) : s ∈ Sigs.table := by
   cases s <;> (repeat' (rename_i a; cases a)) <;> decide +kernel
 
-theorem refused_complete (s : RSig) : s ∈ Sigs.refused := by
-  cases s <;> (repeat' (rename_i a; cases a)) <;> decide
-
 theorem mem_table {s : TSig} (h : s ∈ Sigs.table) : OpSig.table s ∈ Sigs.all := by
   simp only [Sigs.all, List.mem_append, List.mem_map]
-  exact .inl (.inl ⟨s, h, rfl⟩)
+  exact .inl ⟨s, h, rfl⟩
 
 theorem mem_fixed {s : FSig} (h : s ∈ Sigs.fixed) : OpSig.fixed s ∈ Sigs.all := by
-  simp only [Sigs.all, List.mem_append, List.mem_map]
-  exact .inl (.inr ⟨s, h, rfl⟩)
-
-theorem mem_refused {s : RSig} (h : s ∈ Sigs.refused) : OpSig.refused s ∈ Sigs.all := by
   simp only [Sigs.all, List.mem_append, List.mem_map]
   exact .inr ⟨s, h, rfl⟩
 
 theorem sigs_complete_expr {t : Sty} (e : Expr t) : sigOf e ∈ Sigs.all := by
-  cases e <;> first | exact mem_table (table_complete _) | exact mem_refused (refused_complete _)
+  cases e <;> exact mem_table (table_complete _)
 
 theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   cases i with
   | call _ f sig _ =>
     rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | fm⟩⟩ <;> cases f <;> (try cases w) <;> (try cases s) <;>
-      (try cases fm) <;> simp only [sigOf] <;>
-      first | exact mem_fixed (by decide) | exact mem_refused (refused_complete _)
-  | _ => first | exact mem_table (table_complete _) | exact mem_refused (refused_complete _)
+      (try cases fm) <;> simp only [sigOf] <;> exact mem_fixed (by decide)
+  | _ => exact mem_table (table_complete _)
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
   cases i with
@@ -96,8 +91,7 @@ theorem sigs_complete_term (t : Cfg.Term) : sigOf t ∈ Sigs.all := by
   cases t with
   | ret e =>
     rcases e with _ | ⟨⟨w, s⟩ | _ | fm, e⟩ <;> (try cases w) <;> (try cases s) <;>
-      (try cases fm) <;> simp only [sigOf] <;>
-      first | exact mem_fixed (by decide) | exact mem_refused (refused_complete _)
+      (try cases fm) <;> simp only [sigOf] <;> exact mem_fixed (by decide)
   | @branch w s c =>
     cases w <;> cases s <;> exact mem_fixed (by decide)
   | _ => exact mem_fixed (by decide)
@@ -107,29 +101,19 @@ theorem coverage : ∀ s ∈ Sigs.table, baseline.any (fun r => r.pat.covers s &
 
 theorem fixed_coverage : ∀ s ∈ Sigs.fixed, fixed.any (·.covers s) = true := by decide +kernel
 
-/-! ### Refusal
+/-! ### The floating-point check
 
-The selector refuses a node (gives it no code, or a placeholder) exactly
-when its signature is refused, and the refused signatures are those of
-`Sigs.refused` (`refuses_iff`). With the floating operations' table
-signatures (`OpSig.isFltOp`, which the table lowers to the floating
-`Mx` instructions, or for a constant to an immediate), they are exactly what the pipeline's floating-point check
-refuses by a node's own constructor and recorded types: `exprFltFree`,
-`instrFltFree` and `termFltFree` hold exactly when no node has a refused
-or floating operation's signature (`OpSig.fltFree`) and, besides, no
-floating type occurs where no signature records one (a call's parameter
-types, an edge's argument types; `fltFree_expr`, `fltFree_instr`,
-`fltFree_term`). `funcFltFree` adds the function's and its blocks'
+With the floating operations' table signatures (`OpSig.isFltOp`, which
+the table lowers to the floating `Mx` instructions, or for a constant to
+an immediate), the floating types a node records are exactly what the
+pipeline's floating-point check refuses by a node's own constructor and
+recorded types: `exprFltFree`, `instrFltFree` and `termFltFree` hold
+exactly when no node has a floating operation's signature
+(`OpSig.fltFree`) and no floating type occurs in a call's signature, an
+edge's argument types or a returned value (`fltFree_expr`,
+`fltFree_instr`, `fltFree_term`). `funcFltFree` adds the function's signature (its
+parameter and result types), its parameters' types and its blocks'
 parameter types. -/
-
-/-- A refused signature. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isRefused : OpSig → Bool
-  | .refused _ => true
-  | _ => false
-
-@[simp] theorem isRefused_table (s : TSig) : (OpSig.table s).isRefused = false := rfl
-@[simp] theorem isRefused_fixed (s : FSig) : (OpSig.fixed s).isRefused = false := rfl
-@[simp] theorem isRefused_refused (s : RSig) : (OpSig.refused s).isRefused = true := rfl
 
 /-- A floating operation's table signature. -/
 def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
@@ -137,20 +121,10 @@ def _root_.VerifiedCC.Backend.X64.Rules.OpSig.isFltOp : OpSig → Bool
   | .table (.ftoi ..) | .table (.farith ..) | .table (.fconv ..) => true
   | _ => false
 
-/-- Neither refused nor a floating operation's. -/
-def _root_.VerifiedCC.Backend.X64.Rules.OpSig.fltFree (s : OpSig) : Bool := !s.isRefused && !s.isFltOp
+/-- Not a floating operation's. -/
+def _root_.VerifiedCC.Backend.X64.Rules.OpSig.fltFree (s : OpSig) : Bool := !s.isFltOp
 
 @[simp] theorem fltFree_fixed (s : FSig) : (OpSig.fixed s).fltFree = true := rfl
-@[simp] theorem fltFree_refused (s : RSig) : (OpSig.refused s).fltFree = false := rfl
-
-theorem refuses_iff (x : OpSig) : x.isRefused = true ↔ x ∈ Sigs.refused.map OpSig.refused := by
-  constructor
-  · cases x with
-    | refused r => intro _; exact List.mem_map_of_mem (refused_complete r)
-    | _ => intro h; cases h
-  · intro h
-    obtain ⟨r, _, rfl⟩ := List.mem_map.1 h
-    rfl
 
 /-- The signatures of every node of an expression. -/
 def exprSigs : {t : Sty} → Expr t → List OpSig
@@ -183,7 +157,7 @@ def termSigs (t : Cfg.Term) : List OpSig :=
     | .ret none | .trap => []
 
 theorem fltFree_expr {t : Sty} (e : Expr t) : exprFltFree e = (exprSigs e).all (·.fltFree) := by
-  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isRefused, OpSig.isFltOp, List.all_append]
+  induction e <;> simp_all [exprSigs, exprFltFree, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append]
 
 theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs es).all (·.fltFree) := by
   induction es with
@@ -194,14 +168,14 @@ theorem fltFree_args (es : List AExpr) : es.all (exprFltFree ·.2) = (argsSigs e
 
 theorem fltFree_instr (i : IR.Instr) :
     instrFltFree i = ((instrSigs i).all (·.fltFree) &&
-      match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) | _ => true) := by
+      match i with | .call _ _ sig _ => sig.params.all (!·.isFlt) && sig.ret.all (!·.isFlt) | _ => true) := by
   cases i with
   | call d c sig args =>
-    rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | fm⟩⟩ <;> cases c <;>
-      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, sigFltFree, Sty.isFlt, fltFree_fixed, fltFree_refused,
+    cases c <;>
+      simp [instrFltFree, instrSigs, sigOf, calleeFltFree, fltFree_fixed, sigFltFree,
         List.all_append, fltFree_expr, ← fltFree_args, Bool.and_assoc] <;>
-      simp only [Bool.and_comm]
-  | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isRefused, OpSig.isFltOp, List.all_append,
+      simp only [Bool.and_assoc, Bool.and_comm]
+  | _ => simp [instrFltFree, instrSigs, sigOf, OpSig.fltFree, OpSig.isFltOp, List.all_append,
       fltFree_expr]
 
 theorem fltFree_args_typed (es : List AExpr) :
@@ -218,12 +192,13 @@ theorem fltFree_term (t : Cfg.Term) :
       match t with
         | .jump e => e.args.all (!·.1.isFlt)
         | .branch _ t f => t.args.all (!·.1.isFlt) && f.args.all (!·.1.isFlt)
+        | .ret v => v.all (!·.1.isFlt)
         | _ => true) := by
   cases t with
   | ret v =>
-    rcases v with _ | ⟨⟨w, s⟩ | _ | fm, e⟩ <;>
-      simp [termFltFree, termSigs, sigOf, aexprFltFree, Sty.isFlt, fltFree_expr, OpSig.fltFree, OpSig.isRefused,
-        OpSig.isFltOp]
+    rcases v with _ | ⟨t, e⟩
+    · rfl
+    · simp [termFltFree, termSigs, sigOf, aexprFltFree, fltFree_expr, Bool.and_comm]
   | jump e => simp [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_args_typed]
   | branch c t f =>
     simp only [termFltFree, termSigs, sigOf, edgeFltFree, fltFree_fixed, fltFree_args_typed, fltFree_expr,
@@ -239,11 +214,11 @@ def ti (i : Nat) : Temp .cint := ⟨i⟩
 def g : SymRef := { name := "g" }
 
 theorem load_sym :
-    (selInstr [] (.load (ti 0) (.sym g) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
+    (selInstr [] (.load (ti 0) (.sym g) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .sym g })] := by
   decide +kernel
 
 theorem load_slot :
-    (selInstr [] (.load (ti 0) (.slot 3) 4 false) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+    (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
 
 theorem store_sym :
@@ -618,25 +593,66 @@ def brTaken (c : Expr (.int .b32 true)) : Option Bool :=
 #guard brTaken (.fcmp .lt (.temp (d 4)) (.temp (d 12))) == some false
 #guard brTaken (.fcmp .lt (.temp (d 0)) (.temp (d 1))) == some true
 
-/-! ### Refused nodes, as selected -/
+/-! ### Floating calls and returns, as selected -/
 
-/-- A refused instruction is selected to no code. -/
-theorem refused_instr_selected (opt : List Rule) (i : IR.Instr) (h : (sigOf i).isRefused = true) (k : Nat) :
-    selInstr opt i k = ([], k) := by
-  cases i with
-  | call d c sig args =>
-    apply selInstr_call_flt
-    rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | f⟩⟩ <;> cases c <;> first | rfl | (simp [sigOf] at h)
-  | _ => simp [sigOf] at h
+def fd (i : Nat) : Temp (.flt .f64) := ⟨i⟩
+def fs (i : Nat) : Temp (.flt .f32) := ⟨i⟩
 
-/-- A refused return is selected to the placeholder `trap`. -/
-theorem refused_term_selected (opt : List Rule) (t : Cfg.Term) (h : (sigOf t).isRefused = true) (k : Nat) :
-    selTerm opt t k = ([], .trap) := by
-  cases t with
-  | ret v =>
-    rcases v with _ | ⟨⟨w, s⟩ | _ | f, e⟩ <;>
-      first | exact selTerm_ret_flt opt e rfl k | (simp [sigOf] at h)
-  | _ => simp [sigOf] at h
+/-- `d = f(x, n)` with `double f(float, int)`: the floating argument
+and the result are SSE, the integer argument INTEGER. -/
+theorem call_flt_selected :
+    selInstr [] (.call (some ⟨.flt .f64, fd 1⟩) (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+        [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
+      ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
+        (some (.b64, true, some (tempReg (fd 1))))], 0) ∧
+    selInstr [] (.call (some ⟨.flt .f32, fs 1⟩) (.indirect (.temp ⟨4⟩)) { params := [.cint, .flt .f64], ret := some (.flt .f32) }
+        [⟨.cint, .temp (ti 3)⟩, ⟨.flt .f64, .temp (fd 2)⟩]) 0 =
+      ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, true, tempReg (ti 3), false⟩, ⟨.b64, false, tempReg (fd 2), true⟩]
+        (some (.b32, true, some (tempReg (fs 1))))], 0) := by
+  decide +kernel
+
+/-- `return d` with a `double` `d`: the value's register, at 64 bits (its
+class is the function's result type's, `Mx.Func.rflt`). -/
+theorem ret_flt_selected :
+    selTerm [] (.ret (some ⟨.flt .f64, .temp (fd 1)⟩)) 0 = ([], .ret (some (.b64, tempReg (fd 1)))) := by
+  decide +kernel
+
+/-- A discarded floating result keeps its class, directly and through
+a pointer (`f(x, n)` and `(*p)(x, n)` with `double f(float, int)`). -/
+theorem call_flt_discarded :
+    selInstr [] (.call none (.direct g) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+        [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
+      ([.call g [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
+        (some (.b64, true, none))], 0) ∧
+    selInstr [] (.call none (.indirect (.temp ⟨4⟩)) { params := [.flt .f32, .cint], ret := some (.flt .f64) }
+        [⟨.flt .f32, .temp (fs 2)⟩, ⟨.cint, .temp (ti 3)⟩]) 0 =
+      ([.callInd (tempReg (⟨4⟩ : Temp .ptr)) [⟨.b32, false, tempReg (fs 2), true⟩, ⟨.b32, true, tempReg (ti 3), false⟩]
+        (some (.b64, true, none))], 0) := by
+  decide +kernel
+
+/-- `float h(float x, int n) { return x; }`, selected whole: the
+parameters in slots 0 and 1, `x` loaded into temporary 1. -/
+def fltB : Cfg.Block :=
+  { params := [], body := [.op (.load (fs 1) (.slot 0) 4 .plain)], term := .ret (some ⟨.flt .f32, .temp (fs 1)⟩) }
+
+def fltF : Cfg.Func :=
+  { name := { name := "h" }, sig := { params := [.flt .f32, .cint], ret := some (.flt .f32) },
+    slots := [{ id := 0, size := 4, align := 4, volatile := [] }, { id := 1, size := 4, align := 4, volatile := [] }],
+    params := [(0, .flt .f32), (1, .cint)], entry := 0, blocks := [(0, fltB)] }
+
+-- The selected function passes `Mx.Func.check` (evaluated: its entry
+-- block's zeroing does not reduce in the kernel) ...
+#guard (selFunc [] fltF).check
+
+/-- ... keeps the signature, so its classes are `[true, false]` and an
+SSE result, has 32-bit parameters, loads slot 0 into the register, and
+returns it at 32 bits. -/
+theorem flt_func_selected :
+      (selFunc [] fltF).sig = fltF.sig ∧
+      ((selFunc [] fltF).block 0).map (·.body) = some [.mov .b32 (tempReg (fs 1)) (.mem { base := .slot 0 })] ∧ (selFunc [] fltF).pflt = [true, false] ∧ (selFunc [] fltF).rflt = true ∧
+      (selFunc [] fltF).params.map (·.1) = [.b32, .b32] ∧
+      ((selFunc [] fltF).block 0).map (·.term) = some (.ret (some (.b32, tempReg (fs 1)))) := by
+  decide +kernel
 
 /-! ### Optional rules: maximal munch
 

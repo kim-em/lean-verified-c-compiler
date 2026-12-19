@@ -960,8 +960,9 @@ Not yet:
   (`Regalloc.unit`) before emission, and it renames the registers.
   Emission refuses a floating signature, because it passes everything
   in the INTEGER registers. `unitChecks` checks defined functions and
-  declarations, and for defined functions `Mx.Func.Ok`'s `sigNoFlt`
-  states the same. Emission's totality with the flag belongs to this
+  declarations, and, since S2b2a, a call's floating argument or result
+  (`callArgsOk`), until S2b2b; `Mx.Func.Ok` no longer refuses one
+  (its `sigNoFlt` is gone). Emission's totality with the flag belongs to this
   step too: `lowR_good` and `CallGood` (`Proof/Lower/EmitFacts.lean`,
   used only by `Proof/Emit/TotalSource.lean`) take the typing without
   the flag, and `CallGood` asks for `sigOf?` without it, as emission's
@@ -1620,9 +1621,14 @@ through `exprTile` and `selInstr_flat`); `Select.correct` still takes
 `ShapeExtra`, whose `funcFltFree` rules out every function with a
 floating operation, and lifting it (S3) has to carry the rules through
 that simulation. Each floating operation's table signature has a baseline
-rule (`Rules/Baseline.lean`). `Sigs.refused` keeps only a call's
-floating result and a floating return, which go to S2 with the rest of
-the ABI. `Term.fbr` is a later optional rule: `Cfg` has no floating
+rule (`Rules/Baseline.lean`). Since S2b2a there are no refused
+signatures: S2b2a adds fixed signatures for a call's floating result
+and a floating return (a call's argument types are not part of its
+signature, which is keyed by its callee kind and result type; its
+lowering, `selArgs`, records each argument's class). A selected call records its arguments' and
+result's classes (`Mx.Arg.flt`, the call's result class); a selected
+return records a width and a register, and takes its class from the
+function's signature when it steps (`Mx.Func.rflt`). `Term.fbr` is a later optional rule: `Cfg` has no floating
 branch (a branch tests an integer value, which a floating comparison or
 truth test, possibly negated or otherwise combined, produces), so the
 baseline needs none.

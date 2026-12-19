@@ -508,9 +508,6 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals simp [Cfg.FAct.instr] at hi
-  · rename_i r hsig
-    obtain ⟨_, _, _, _, rfl⟩ := sigOf_refused_call hsig
-    simp [Cfg.FAct.instr] at hi
 
 /-- Every instruction other than a call: the flat result is the tile's. -/
 theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
@@ -535,21 +532,15 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
   · rename_i f hsig
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals exact absurd rfl (hi _ _ _ _)
-  · rename_i r hsig
-    obtain ⟨_, _, _, _, rfl⟩ := sigOf_refused_call hsig
-    exact absurd rfl (hi _ _ _ _)
 
-/-- The code of an instruction with no floating operation is never
-empty (a refused one has none). -/
-theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hff : instrFltFree i = true) (k : Nat) :
+/-- The code of an instruction is never empty. -/
+theorem selInstr_ne_nil (opt : List Rule) (i : IR.Instr) (k : Nat) :
     (selInstr opt i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
-    have hr : sig.ret.all (!·.isFlt) = true := by
-      simp only [instrFltFree, sigFltFree, Bool.and_eq_true] at hff; exact hff.1.2.2
     cases f
-    · rw [selInstr_direct _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
-    · rw [selInstr_indirect _ _ _ _ _ hr]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
+    · rw [selInstr_direct]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
+    · rw [selInstr_indirect]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | _ => rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]
          exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) k
 

@@ -107,20 +107,23 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
-/-- The source's result of a pending call with result `ret`, from the
-machine data `d` it returns with: the low bits of `rax` at the result's
-width. -/
-def extRetVal (ret : Option (Bits × Option Mx.VReg)) (d : MachineData) : Option C.AbiVal :=
+/-- The source's result of a pending call with an INTEGER result `ret`,
+from the machine data `d` it returns with: the low bits of `rax` at the
+result's width, as `.mk`. For an SSE result it is not the call's result
+(that is in `%xmm0`, and `Mx.resultFits` refuses a `.mk` for it); its
+caller has the INTEGER fact from `Placed.intCalls`, and S2b2b changes
+it. -/
+def extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData) : Option C.AbiVal :=
   ret.map fun p => .mk p.1.n (d.regs.rax.toBitVec.setWidth p.1.n)
 
-theorem retAt_extRetVal (ret : Option (Bits × Option Mx.VReg)) (d : MachineData) :
+theorem retAt_extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : MachineData) :
     Abi.RetAt (extRetVal ret d) d := by
   cases ret with
   | none => trivial
   | some p => exact AbiClassify.retAt_of_rax (bits_n_abi p.1) (by simp [BitVec.toNat_setWidth])
 
 /-- **The `extRet` field**, from `envMirror`. -/
-theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
     ∀ s sv ra dest ctl h stk m sp hp d ops t',
       Match E (.wait s (.ext sv ra dest :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext sv ra dest :: ctl) h) (some (.extRet d ops)) t' →
@@ -134,13 +137,23 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
   | @pending c ret is t stk' _ l k _ _ _ hok hcs hra hsp' hh hr =>
   have hsp2 : sp = sv.rsp.toNat + 8 := by rw [hsp]; rfl
   subst hsp2
+  have hV := hP.valid
+  -- the call's result is not of class SSE (`callArgsOk`)
+  have hret : ret.all (!·.2.1) = true := by
+    obtain ⟨⟨un, hu, hfm⟩, -⟩ := hok
+    obtain ⟨bb, hbb, -, -, hcall⟩ := hcs
+    have hc := fun i hi => hP.intCalls _ _ _ hu hfm _ (block_mem hbb) i hi
+    rcases hcall with ⟨f, args, h'⟩ | ⟨g, args, h'⟩ <;>
+    · have h'' := hc _ (List.mem_of_getElem? h')
+      simp only [callArgsOk, Bool.and_eq_true] at h''
+      exact h''.2
   have hlbl : LblBy E.EM (some (.extRet d' ops)) [.extRet (extRetVal ret d') ops] :=
     Abi.EvMatch.one ⟨rfl, retAt_extRetVal ret d'⟩
   have hfits : Mx.resultFits ret (extRetVal ret d') = true := by
-    cases ret with
-    | none => rfl
-    | some p => simp [extRetVal, Mx.resultFits]
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+    match ret, hret with
+    | none, _ => rfl
+    | some (_, false, _), _ => simp [extRetVal, Mx.resultFits]
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
       plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .extRet (extRetVal ret d') ops) ⟨c, ret, is, t, stk', rfl, hfits, hbad⟩), trivial⟩
@@ -152,13 +165,13 @@ theorem emitSim_extRet {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : En
   -- the result
   have hres : Mx.ResultIn c.regs (retRegs c.regs (d'.regs.get64 .rax) (Mx.Instr.retReg ret)) ret
       (extRetVal ret d') := by
-    match ret with
-    | none => rfl
-    | some (_, none) => rfl
-    | some (w0, some r) =>
+    match ret, hret with
+    | none, _ => rfl
+    | some (_, _, none), _ => rfl
+    | some (w0, false, some r), _ =>
       refine ⟨Val.zext w0 (d'.regs.get64 .rax), rfl, fun x hx => ?_⟩
-      simp only [extRetVal, Option.map_some, Option.some.injEq, C.AbiVal.mk.injEq, heq_eq_eq,
-        true_and] at hx
+      simp only [extRetVal, Mx.abiOf, Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.some.injEq,
+        C.AbiVal.mk.injEq, heq_eq_eq, true_and] at hx
       rw [low_zext, ← hx]; rfl
   refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.extRet hfits hresp hres), ?_⟩
   obtain ⟨bb, hbb, his, htt, hcall⟩ := hcs
@@ -217,7 +230,7 @@ theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : E
   | @envStep _ _ _ _ _ _ _ M' h' henv =>
   rw [bound_ext] at hsp
   subst hsp
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
       plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .envStep ops) ⟨c, ret, is, t, stk', rfl, hbad⟩), trivial⟩
@@ -238,13 +251,13 @@ theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :
   cases hst with
   | @exit _ _ _ st ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.exit st ops)) [.exit st ops] := Abi.EvMatch.one ⟨rfl, rfl⟩
-    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
   | @abort _ _ _ ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.abort ops)) [.abort ops] := Abi.EvMatch.one rfl
-    obtain ⟨-, hgood | hbad⟩ := envMirror hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
+    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2) hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩

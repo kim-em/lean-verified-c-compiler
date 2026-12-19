@@ -25,7 +25,7 @@ def expectEq {α : Type} [BEq α] [Repr α] (a b : α) : TacticM Unit :=
 /-- The code extending an outgoing argument of width `w` and signedness
 `s` in `R` (`argExt`), printed. -/
 def extOf (w : IR.Bits) (s : Bool) (R : Reg64) : List String :=
-  (argExt ⟨w, s, default⟩ R).map toString
+  (argExt ⟨w, s, default, false⟩ R).map toString
 
 /-- Narrow call arguments are extended to 32 bits by their type (sign for
 a signed type, zero for an unsigned one), as GCC and Clang callees may

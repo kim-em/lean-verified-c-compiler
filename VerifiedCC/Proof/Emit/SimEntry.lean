@@ -659,8 +659,8 @@ theorem callRet_allI (c : FCtx) (ret : Option (Bits × Mx.VReg)) : AllI (callRet
   | some p => obtain ⟨w, v⟩ := p; exact (allI_zext _ _).append (allI_stV _ _ _)
 
 theorem ret_vreg {f : Mx.Func} {l : IR.Label} {b : Mx.Block} (hb : f.block l = some b) {k : Nat}
-    {i : Mx.Instr} (hi : b.body[k]? = some i) {w : Bits} {r : Mx.VReg}
-    (hc : (∃ g args, i = .call g args (some (w, r))) ∨ ∃ g args, i = .callInd g args (some (w, r))) :
+    {i : Mx.Instr} (hi : b.body[k]? = some i) {w : Bits} {fl : Bool} {r : Mx.VReg}
+    (hc : (∃ g args, i = .call g args (some (w, fl, r))) ∨ ∃ g args, i = .callInd g args (some (w, fl, r))) :
     r ∈ f.vregs := by
   refine vregs_of_block hb (List.mem_of_getElem? hi) ?_
   rcases hc with ⟨g, args, rfl⟩ | ⟨g, args, rfl⟩ <;> simp [Mx.Instr.vregs]
@@ -734,9 +734,9 @@ theorem cont_reach {E : ECtx} (hP : Placed E)
     rw [hpc, hnext, hrr]; rfl
   | some p =>
     obtain ⟨w, r⟩ := p
-    obtain rfl : ret = some (w, some r) := by
-      rcases ret with _ | ⟨w', _ | r'⟩ <;> simp [Mx.Instr.retReg] at hrr
-      obtain ⟨rfl, rfl⟩ := hrr; rfl
+    obtain ⟨fl, rfl⟩ : ∃ fl, ret = some (w, fl, some r) := by
+      rcases ret with _ | ⟨w', fl', _ | r'⟩ <;> simp [Mx.Instr.retReg] at hrr
+      obtain ⟨rfl, rfl⟩ := hrr; exact ⟨fl', rfl⟩
     rw [hrr] at hnext hplX hrunX
     have hr : r ∈ a.fn.vregs := ret_vreg hbb hi hci
     have hfit : HomesFit (fctx E a) (s.data.regs.get64 .rsp) a.fn.vregs := by
