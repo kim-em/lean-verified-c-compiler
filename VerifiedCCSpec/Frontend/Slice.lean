@@ -1664,15 +1664,16 @@ def maxCallArgs : Nat := 6
 scalar type of the slice after the default argument promotions (C17
 6.5.2.2p7), not a floating type, whatever `floats` says (`%al` stays
 zero before a call, `Frame.alZero`), and not a structure or union
-(`C.VarAggs`); and the call passes at most `maxCallArgs` arguments in
-all. -/
+(`C.VarAggs`), nor one holding a pointer to a function (`checkSigTy`:
+fn-ptr F3b's, as for parameters); and the call passes at most
+`maxCallArgs` arguments in all. -/
 def checkVaArgs (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.variadic then
     (if args.size ≤ maxCallArgs then ok else
       reject "slice.call" loc
         s!"a call of the variadic function '{name}' passes {args.size} arguments; the slice passes at most {maxCallArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ checkTy loc s!"a variadic argument of '{name}'" a.ty) ok
+      (fun acc a => acc ++ checkSigTy loc s!"a variadic argument of '{name}'" a.ty) ok
   else ok
 
 /-- The callee of a call: the decayed designator of a named function,
