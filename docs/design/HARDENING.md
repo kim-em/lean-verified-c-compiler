@@ -888,8 +888,11 @@ design note before its first PR*.
   record's configuration (a standalone frozen-sidecar check has an AST
   record and no object note), and
   reconstructs it on every replay path, so that the compile path, record replay,
-  the checked link and a standalone image check all re-check the
-  refusal from the recorded setting; a unit whose note lacks the field
+  the checked link and a record-driven image check all re-check the
+  refusal from the recorded setting (an explicit-source `--check-image
+  ... --c-unit=...` compiles the supplied source under the invocation's
+  own options instead, so its gate runs under the flags given, which 7a
+  documents; 7c's `-fno-builtin` settings follow the same split); a unit whose note lacks the field
   is not given the interim guarantee on that path. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from 7b
@@ -1751,8 +1754,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
   is not variably modified, so the slice can refuse it on the source
-  and frozen paths; with its consumer repin, a predecessor of milestone
-  9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
+  and frozen paths (frozen intake then refuses a VLA from an older,
+  pre-marker producer); with its consumer repin, a predecessor of
+  milestone 9's 7b (docs/design/VLA.md section 3.4). Not yet filed.
 - **lean-c-frontend, optional:** `__builtin_FILE()`.
 
 ## 9. Open questions (for the coordinator, and Kim where marked)
