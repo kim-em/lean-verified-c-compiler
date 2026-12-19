@@ -241,6 +241,61 @@ BENCH_MANIFEST="$t/MANIFEST-kind" bench/fetch.sh --verify-only --kind=bench core
   && fail "fetch.sh --kind=bench must refuse a tool record" \
   || { grep -q "kind mismatch" "$t/kind.log" && pass "fetch.sh --kind=bench refuses a tool record" \
        || fail "fetch.sh --kind=bench: wrong diagnostic"; }
+# --- Downloads, offline, through a stand-in curl on PATH: it records its
+#     arguments and standard input, and writes STUB_BODY to its -o file (a
+#     403 with STUB_403). A file pinned at a commit on raw.githubusercontent.com
+#     goes through the GitHub API with GITHUB_TOKEN, the token on curl's
+#     stdin only (and not in a shell trace), and without it to raw itself.
+mkdir -p "$t/dl/bin" "$t/dl/cache"
+cat > "$t/dl/bin/curl" <<'EOF2'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$STUB_LOG.args"
+out= hdr= k=0 prev=
+for a in "$@"; do
+  case "$prev" in -o) out=$a ;; -D) hdr=$a ;; esac
+  [ "$a" = -K ] && k=1
+  prev=$a
+done
+if [ "$k" = 1 ]; then cat > "$STUB_LOG.stdin"; else : > "$STUB_LOG.stdin"; fi
+if [ -n "${STUB_403:-}" ]; then printf 'HTTP/2 403\r\ncontent-type: text/plain\r\n\r\n' > "$hdr"; exit 22; fi
+printf 'HTTP/2 200\r\n\r\n' > "$hdr"
+printf '%s' "$STUB_BODY" > "$out"
+EOF2
+chmod +x "$t/dl/bin/curl"
+dl_sha=$(printf 'payload\n' | sha256sum | cut -c1-64)
+dl_rev=0123456789abcdef0123456789abcdef01234567
+printf '[dl]\nkind: bench\nfetch: %s d/f.c https://raw.githubusercontent.com/o/r/%s/d/f.c\n' "$dl_sha" "$dl_rev" > "$t/dl/MANIFEST"
+dl() { # env assignments for the run, then fetch.sh arguments
+  rm -rf "$t/dl/cache/dl"
+  env PATH="$t/dl/bin:$PATH" STUB_LOG="$t/dl/log" STUB_BODY=$'payload\n' BENCH_CACHE="$t/dl/cache" \
+    BENCH_MANIFEST="$t/dl/MANIFEST" "$@" > "$t/dl/out.log" 2>&1
+}
+dl_tok=ghs_TESTtoken123
+if dl GITHUB_TOKEN=$dl_tok bash -x bench/fetch.sh dl \
+   && [ "$(head -1 "$t/dl/log.args")" = -q ] && has -qxF -- "https://api.github.com/repos/o/r/contents/d/f.c?ref=$dl_rev" < "$t/dl/log.args" \
+   && has -qxF -- --retry < "$t/dl/log.args" && has -qF "Authorization: Bearer $dl_tok" < "$t/dl/log.stdin" \
+   && ! grep -qF "$dl_tok" "$t/dl/log.args" "$t/dl/out.log" && [ "$(cat "$t/dl/cache/dl/d/f.c")" = payload ]; then
+  pass "fetch.sh: a raw pin goes through the GitHub API with GITHUB_TOKEN on curl's stdin only, not traced"
+else fail "fetch.sh: authenticated download: $(tail -3 "$t/dl/out.log")"; fi
+if dl env -u GITHUB_TOKEN bash bench/fetch.sh dl \
+   && has -qxF -- "https://raw.githubusercontent.com/o/r/$dl_rev/d/f.c" < "$t/dl/log.args" \
+   && ! has -qxF -- -K < "$t/dl/log.args" && [ ! -s "$t/dl/log.stdin" ] && [ "$(cat "$t/dl/cache/dl/d/f.c")" = payload ]; then
+  pass "fetch.sh: without GITHUB_TOKEN a raw pin is fetched from raw, unauthenticated"
+else fail "fetch.sh: unauthenticated download: $(tail -3 "$t/dl/out.log")"; fi
+if dl GITHUB_TOKEN=$dl_tok STUB_BODY=other bash bench/fetch.sh dl; then fail "fetch.sh: a downloaded file with the wrong checksum must be refused"
+elif grep -q "checksum mismatch" "$t/dl/out.log" && [ ! -e "$t/dl/cache/dl/d/f.c" ]; then
+  pass "fetch.sh: an authenticated download is checksum-verified"
+else fail "fetch.sh: authenticated checksum mismatch: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+if timeout 60 env PATH="$t/dl/bin:$PATH" STUB_LOG="$t/dl/log" STUB_403=1 BENCH_CACHE="$t/dl/cache" BENCH_MANIFEST="$t/dl/MANIFEST" \
+     GITHUB_TOKEN=$dl_tok bash bench/fetch.sh dl > "$t/dl/out.log" 2>&1; then fail "fetch.sh: a 403 must fail the download"
+elif grep -q "download failed" "$t/dl/out.log" && ! grep -q "rate limited" "$t/dl/out.log"; then
+  pass "fetch.sh: a 403 that is not a rate limit fails at once"
+else fail "fetch.sh: 403: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+if dl GITHUB_TOKEN='a"b' bash bench/fetch.sh dl; then fail "fetch.sh: a malformed GITHUB_TOKEN must be refused"
+elif grep -q "GITHUB_TOKEN has characters" "$t/dl/out.log" && ! grep -qF 'a"b' "$t/dl/out.log"; then
+  pass "fetch.sh: a malformed GITHUB_TOKEN is refused, unprinted"
+else fail "fetch.sh: malformed token: wrong diagnostic: $(tail -2 "$t/dl/out.log")"; fi
+
 # A checksum mismatch in a used record fails the run before any build; the
 # same mismatch in a record the run does not use does not.
 cp "$t/cache/coremark/core_util.c" "$t/core_util.c.good"

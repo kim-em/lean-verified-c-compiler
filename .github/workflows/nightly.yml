@@ -155,11 +155,14 @@ jobs:
       - name: Hand the restored downloads to ci
         shell: bash --noprofile --norc -eo pipefail {0}
         run: chown -R ci:ci "$GITHUB_WORKSPACE"
-      - name: Benchmark inputs and output checks
+      # The token is the fetch's alone: the benchmark run (its compilers
+      # and workloads) does not get it.
+      - name: Benchmark inputs
         env:
           GITHUB_TOKEN: ${{ github.token }}  # bench/fetch.sh: raw.githubusercontent.com files through the API
+        run: bench/fetch.sh
+      - name: Benchmark output checks
         run: |
-          bench/fetch.sh
           bench/run.sh --cc gcc -O1 --mode smoke --cpu -1 --out /tmp/bench-gcc-O1.json
 
   # Cerberus differential witness (docs/design/CERBERUS-WITNESS.md): check

@@ -19,17 +19,29 @@
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
 #   offline manifest)
-#   GITHUB_TOKEN (optional; the workflows set it): a file pinned at a commit
-#   on raw.githubusercontent.com (https://raw.githubusercontent.com/OWNER/
-#   REPO/SHA/PATH) is then fetched through the GitHub API's contents
-#   endpoint with the token, which is not subject to raw's unauthenticated
-#   rate limit (HTTP 429). The token is passed to curl on its standard
-#   input, never in its arguments, and never printed. The checksum is
-#   verified the same way either way.
+#   GITHUB_TOKEN (optional; the workflows set it on their fetch steps): a
+#   file pinned at a commit on raw.githubusercontent.com, at a URL of the
+#   form https://raw.githubusercontent.com/OWNER/REPO/SHA/PATH with SHA 40
+#   hex digits and every name in OWNER, REPO and PATH made of letters,
+#   digits, "_", "." and "-" (every pin in tests/MANIFEST is), is then
+#   fetched through the GitHub API's contents endpoint with the token,
+#   which is not subject to raw's unauthenticated rate limit (HTTP 429).
+#   Any other URL (a percent-encoded name, say) is fetched as it is,
+#   unauthenticated. The token goes to curl on its standard input (curl -q,
+#   so no curl configuration file of the host's is read either), never in
+#   its arguments; it is never printed, and shell tracing (set -x) is
+#   turned off while it is handled. The checksum is verified the same way
+#   either way.
 #
-# Downloads are retried with exponential backoff (curl --retry, which
-# retries HTTP 408, 429 and 5xx and timeouts, honouring Retry-After), for
-# up to 15 minutes per file.
+# Retries: each download is retried by curl --retry with exponential
+# backoff (honouring Retry-After) on curl's transient failures: HTTP 408,
+# 429, 500, 502, 503 and 504 and timeouts, including an attempt that
+# stalls (under 1 KB/s for 60 s) or cannot connect within 30 s. Through
+# the API, a 403 or 429 that GitHub marks as a rate limit (Retry-After,
+# or x-ratelimit-remaining: 0) is waited out (as long as Retry-After or
+# x-ratelimit-reset says, at least 60 s) and retried; any other 403 fails
+# at once. No new attempt starts more than 15 minutes after a file's
+# first; an attempt that is still transferring then is not cut short.
 #
 # Every record directory $BENCH_CACHE/<record> must be a real directory,
 # not a symlink (refused); $BENCH_CACHE itself may be a symlink.
@@ -90,26 +102,56 @@ gh_api_url() {
     "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[3]}"
 }
 
+# rate_limit_wait HEADERS: if the last response in curl's header dump
+# HEADERS is a 403 or 429 that GitHub marks as a rate limit (Retry-After,
+# or x-ratelimit-remaining: 0), the seconds to wait before retrying (as
+# Retry-After or x-ratelimit-reset says, at least 60); fails otherwise.
+rate_limit_wait() {
+  [[ -f "$1" ]] || return 1
+  awk -v now="$(date +%s)" '
+    { sub(/\r$/, "") }
+    /^HTTP\// { st = $2; ra = ""; rem = ""; rst = ""; next }
+    tolower($1) == "retry-after:" { ra = $2 }
+    tolower($1) == "x-ratelimit-remaining:" { rem = $2 }
+    tolower($1) == "x-ratelimit-reset:" { rst = $2 }
+    END {
+      if ((st != 403 && st != 429) || (ra == "" && rem != "0")) exit 1
+      w = 60
+      if (ra ~ /^[0-9]+$/ && ra + 0 > w) w = ra + 0
+      else if (ra == "" && rst ~ /^[0-9]+$/ && rst - now > w) w = rst - now
+      print int(w)
+    }' "$1"
+}
+
 download() { # url dest-abs expected-sha
   local url=$1 dest=$2 sha=$3
   case "$url" in https://*) ;; *) die "refusing non-https URL $url" ;; esac
   if [[ -f "$dest" ]] && [[ "$(sha_of "$dest")" == "$sha" ]]; then return 0; fi
   ((verify_only)) && die "missing or corrupt in cache (run without --verify-only): $dest"
   local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
-  local -a get=(curl --proto '=https' --tlsv1.2 -fsSL --retry 8 --retry-max-time 900 -o "$tmp/file")
-  local api tok=${GITHUB_TOKEN:-}
+  local -a get=(curl -q --proto '=https' --tlsv1.2 -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60
+                --retry 8 --retry-max-time 900 -D "$tmp/headers" -o "$tmp/file")
+  # The token's scope: no shell trace of its expansions.
+  local xt=0; case $- in *x*) xt=1; set +x ;; esac
+  local api tok=${GITHUB_TOKEN:-} start=$SECONDS w
   if [[ -n "$tok" ]] && api=$(gh_api_url "$url"); then
     # A token that could not be written into curl's config as is: refused
     # rather than sent mangled or unauthenticated.
     [[ "$tok" =~ ^[A-Za-z0-9_.-]+$ ]] || { rm -rf -- "$tmp"; die "GITHUB_TOKEN has characters a token does not have"; }
     echo "  fetch $url (through the GitHub API, authenticated)"
-    printf 'header = "Authorization: Bearer %s"\n' "$tok" \
-      | "${get[@]}" -K - -H 'Accept: application/vnd.github.raw+json' -H 'X-GitHub-Api-Version: 2022-11-28' -- "$api" \
-      || { rm -rf -- "$tmp"; die "download failed: $url (through $api)"; }
+    while ! printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+        | "${get[@]}" -K - -H 'Accept: application/vnd.github.raw+json' -H 'X-GitHub-Api-Version: 2022-11-28' -- "$api"; do
+      w=$(rate_limit_wait "$tmp/headers") && ((SECONDS + w <= start + 900)) \
+        || { rm -rf -- "$tmp"; die "download failed: $url (through $api)"; }
+      echo "  rate limited by the GitHub API; retrying in ${w}s"
+      sleep "$w"
+    done
   else
     echo "  fetch $url"
     "${get[@]}" -- "$url" || { rm -rf -- "$tmp"; die "download failed: $url"; }
   fi
+  tok=
+  ((xt)) && set -x
   local got; got=$(sha_of "$tmp/file")
   if [[ "$got" != "$sha" ]]; then
     rm -rf -- "$tmp"

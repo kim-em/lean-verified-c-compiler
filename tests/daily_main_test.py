@@ -549,48 +549,104 @@ try:
           rep and len(rep["unfiled"]))
 
     # --- scripts/daily-main.sh itself, end to end against a scratch
-    # repository, with stand-ins for lake, systemctl and systemd-run (the
-    # last removes the directory the script was started from, as a version
-    # installed while a run goes on does): the run still reports, from its
-    # own copy of the helper (#675).
-    e2e = os.path.join(work, "e2e")
-    sbin, inst, est = (os.path.join(e2e, d) for d in ("sbin", "bin/v-test", "state"))
-    origin, repo = os.path.join(e2e, "origin.git"), os.path.join(e2e, "repo")
-    for d in (sbin, inst, os.path.join(e2e, "elan/toolchains/o--t---v1"), os.path.join(repo, "tests")):
-        os.makedirs(d)
-    for n, body in (("lake", "exit 0"),
-                    ("systemctl", 'case " $* " in *" show "*) echo inactive ;; esac; exit 0'),
-                    ("systemd-run", 'rm -rf -- "$E2E_INSTALLED"; exit 0')):
-        with open(os.path.join(sbin, n), "w") as f:
-            f.write("#!/bin/sh\n" + body + "\n")
-        os.chmod(os.path.join(sbin, n), 0o755)
-    for n in ("daily-main.sh", "daily_main.py"):
-        shutil.copy(os.path.join(ROOT, "scripts", n), inst)
-    for n, text in (("lean-toolchain", "o/t:v1\n"), ("tests/MANIFEST", "\n"), ("tests/run.sh", "exit 0\n")):
-        with open(os.path.join(repo, n), "w") as f:
-            f.write(text)
-    genv = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
-    git = lambda *a: subprocess.run(["git", *a], env=genv, capture_output=True, text=True, timeout=60)
-    git("init", "-q", "-b", "main", repo); git("-C", repo, "add", "-A"); git("-C", repo, "commit", "-q", "-m", "c")
-    git("init", "-q", "--bare", origin); git("-C", repo, "remote", "add", "origin", origin)
-    git("-C", repo, "push", "-q", "origin", "main")
-    denv = dict(genv, PATH=sbin + os.pathsep + os.environ.get("PATH", ""), DAILY_MAIN_REPO=repo,
-                DAILY_MAIN_STATE=est, DAILY_MAIN_BIN=os.path.dirname(inst), VCC_WARM=os.path.join(e2e, "nowarm"),
-                ELAN_HOME=os.path.join(e2e, "elan"), E2E_INSTALLED=inst)
-    for k in ("DAILY_MAIN_LOCKED", "DAILY_MAIN_FROM_MAIN", "DAILY_MAIN_REV", "DAILY_MAIN_PROOF", "DAILY_MAIN_RUNFILE"):
-        denv.pop(k, None)
-    try:
-        r = subprocess.run(["bash", os.path.join(inst, "daily-main.sh"), "--no-issue"], env=denv,
-                           capture_output=True, text=True, timeout=300)
-    except subprocess.TimeoutExpired:
-        r = subprocess.CompletedProcess([], 124, "", "timed out")
-    runs = sorted(os.listdir(os.path.join(est, "runs"))) if os.path.isdir(os.path.join(est, "runs")) else []
-    rep_ok = len(runs) == 1 and os.path.isfile(os.path.join(est, "runs", runs[0], "report.json"))
-    check("daily-main.sh: a run whose installed directory is removed part way still reports (from its own copy)",
-          not os.path.exists(inst) and rep_ok and r.returncode in (0, 1)
-          and not [d for d in os.listdir(est) if d.startswith(".self.")],
-          (r.returncode, runs, os.path.exists(inst), r.stdout[-1500:] + r.stderr[-1500:]))
+    # repository, with stand-ins for lake, systemctl and systemd-run. The
+    # systemd-run stand-in first removes the directory the script was
+    # started from, as a version installed while a run goes on does, then
+    # runs the suite it was given (its checks fail fast, outside a real
+    # checkout; the scratch tests/run.sh passes): the suite and the report
+    # still run, from the run's own snapshot (#675). Then main's version
+    # differs from the installed one: it runs as a candidate and, once it
+    # reports, is installed and the older version removed.
+    def e2e_run(name, main_scripts):
+        e2e = os.path.join(work, name)
+        sbin, bindir, est = (os.path.join(e2e, d) for d in ("sbin", "bin", "state"))
+        inst = os.path.join(bindir, "v-test")
+        origin, repo = os.path.join(e2e, "origin.git"), os.path.join(e2e, "repo")
+        for d in (sbin, inst, os.path.join(e2e, "elan/toolchains/o--t---v1"), os.path.join(repo, "tests"),
+                  os.path.join(repo, "scripts")):
+            os.makedirs(d)
+        for n, body in (("lake", "exit 0"),
+                        ("systemctl", 'case " $* " in *" show "*) echo inactive ;; esac; exit 0'),
+                        ("systemd-run", 'rm -rf -- "$E2E_INSTALLED"\nwhile [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+                                        'shift; exec "$@"')):
+            with open(os.path.join(sbin, n), "w") as f:
+                f.write("#!/bin/bash\n" + body + "\n")
+            os.chmod(os.path.join(sbin, n), 0o755)
+        for n in ("daily-main.sh", "daily_main.py"):
+            shutil.copy(os.path.join(ROOT, "scripts", n), inst)
+            if main_scripts:
+                shutil.copy(os.path.join(ROOT, "scripts", n), os.path.join(repo, "scripts"))
+        if main_scripts:
+            # The installed version: this one with a comment added.
+            with open(os.path.join(inst, "daily-main.sh"), "a") as f:
+                f.write("# the installed version\n")
+        os.symlink("v-test/daily-main.sh", os.path.join(bindir, "daily-main.sh"))
+        for n, text in (("lean-toolchain", "o/t:v1\n"), ("tests/MANIFEST", "\n"), ("tests/run.sh", "echo '1 passed, 0 failed'\n")):
+            with open(os.path.join(repo, n), "w") as f:
+                f.write(text)
+        os.chmod(os.path.join(repo, "tests/run.sh"), 0o755)
+        # Git's own environment (a hook's GIT_DIR, say) is not passed on,
+        # and only local transport is allowed.
+        genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        genv.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
+                    GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
+        setup = []
+        for a in (("init", "-q", "-b", "main", repo), ("-C", repo, "add", "-A"), ("-C", repo, "commit", "-q", "-m", "c"),
+                  ("init", "-q", "--bare", origin), ("-C", repo, "remote", "add", "origin", origin),
+                  ("-C", repo, "push", "-q", "origin", "main")):
+            g = subprocess.run(["git", *a], env=genv, capture_output=True, text=True, timeout=60)
+            if g.returncode:
+                setup.append(f"git {' '.join(a)}: {g.returncode}: {g.stderr[-500:]}")
+                break
+        denv = dict(genv, PATH=sbin + os.pathsep + os.environ.get("PATH", ""), DAILY_MAIN_REPO=repo,
+                    DAILY_MAIN_STATE=est, DAILY_MAIN_BIN=bindir, VCC_WARM=os.path.join(e2e, "nowarm"),
+                    ELAN_HOME=os.path.join(e2e, "elan"), E2E_INSTALLED=inst)
+        for k in ("DAILY_MAIN_LOCKED", "DAILY_MAIN_FROM_MAIN", "DAILY_MAIN_REV", "DAILY_MAIN_PROOF",
+                  "DAILY_MAIN_RUNFILE", "DAILY_MAIN_ERRS"):
+            denv.pop(k, None)
+        rc, out = None, ""
+        if not setup:
+            # On a timeout, a TERM to the entry point, whose trap stops the
+            # run's process group, before the fixture is removed.
+            pr = subprocess.Popen(["bash", os.path.join(bindir, "daily-main.sh"), "--no-issue"], env=denv,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                out, _ = pr.communicate(timeout=300)
+                rc = pr.returncode
+            except subprocess.TimeoutExpired:
+                pr.terminate()
+                try:
+                    out, _ = pr.communicate(timeout=120)
+                except subprocess.TimeoutExpired:
+                    pr.kill()
+                    out, _ = pr.communicate()
+                rc = "timed out"
+        runs = sorted(os.listdir(os.path.join(est, "runs"))) if os.path.isdir(os.path.join(est, "runs")) else []
+        rd = [os.path.join(est, "runs", r) for r in runs]
+        def rows(d):
+            try:
+                return [l.split("\t")[0] for l in open(os.path.join(d, "checks.tsv")).read().splitlines()]
+            except OSError:
+                return []
+        snaps = [d for d in os.listdir(est) if d.startswith(".self.")] if os.path.isdir(est) else []
+        return dict(rc=rc, runs=rd, rows=[rows(d) for d in rd], inst=inst, bindir=bindir, snaps=snaps,
+                    reported=[os.path.isfile(os.path.join(d, "report.json")) for d in rd],
+                    why=(setup, rc, runs, out[-3000:]))
+    e = e2e_run("e2e", False)
+    check("daily-main.sh: a run whose installed directory is removed part way runs the suite and reports, "
+          "from its own snapshot, which goes at exit",
+          e["rc"] in (0, 1) and not os.path.exists(e["inst"]) and len(e["runs"]) == 1 and e["reported"] == [True]
+          and e["rows"][0][-1:] == ["tests"] and "build" in e["rows"][0] and not e["snaps"], e["why"])
+    e = e2e_run("e2e-cand", True)
+    link = os.path.realpath(os.path.join(e["bindir"], "daily-main.sh"))
+    vers = sorted(d for d in os.listdir(e["bindir"]) if d.startswith("v-")) if os.path.isdir(e["bindir"]) else []
+    same = os.path.isfile(link) and open(link, "rb").read() == open(os.path.join(ROOT, "scripts", "daily-main.sh"), "rb").read()
+    check("daily-main.sh: main's differing version runs as a candidate from a snapshot, reports, and is installed "
+          "(the link switched to it, the older version removed)",
+          e["rc"] in (0, 1) and len(e["runs"]) == 1 and e["reported"] == [True] and e["rows"][0][-1:] == ["tests"]
+          and same and len(vers) == 1 and vers[0] != "v-test" and os.path.dirname(link) == os.path.join(e["bindir"], vers[0])
+          and not e["snaps"] and not [d for d in os.listdir(e["bindir"]) if d.startswith("daily-main.sh.new")],
+          (vers, link, e["why"]))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 
