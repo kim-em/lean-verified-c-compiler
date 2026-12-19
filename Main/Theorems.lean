@@ -22,18 +22,19 @@ Theorem 2' (`NoStuckStatement`) and the safe-program corollary
 (`SafeStatement`) discharge every lane's obligation: no obligation is
 left as a hypothesis, and each holds under its statement's own premises.
 Theorems 2 and 2' and the corollary are proved for any schedule whose
-passes meet the contract (`Opt.run_refines`); totality (Theorem 1)
-only for a schedule where `middleAt_eq` holds (today's, empty; issue
-#770, docs/design/OPT.md, section 2.4). Theorem 2' does not depend on
-totality's `middleAt_totality`.
+passes meet the contract (`Opt.run_refines`), and totality (Theorem 1)
+for any schedule whose passes meet it and x86-64's `Opt.X64Keeps`
+(`Opt.run_pre`, `Opt.run_refs`, `Opt.middleAt_x64`; docs/design/OPT.md,
+section 2.4).
 
 This file, as every file of the composition and the header files it
 reads (docs/design/OPT.md, section 2.1, lists them; not
 `Proof/Opt/Pass.lean`, whose `schedule_correct` reads the schedule's
 passes by design), makes the schedule irreducible,
-so no proof here closes a goal by unfolding it implicitly. (A named
-rewrite such as `middleAt_eq`, or an explicit `unfold`, still would;
-only totality uses `middleAt_eq`, through `middleAt_totality`.)
+so no proof here closes a goal by unfolding it implicitly. (An explicit
+`unfold` still would; none of these proofs has one. Totality's files,
+`Main/Total.lean`, `Main/Links.lean` and `Proof/Emit/TotalUnit.lean`,
+make it irreducible too.)
 -/
 
 namespace VerifiedCC.Main
@@ -52,9 +53,8 @@ theorem progressUnits : ProgressUnits := fun E units m₀ ht hs h₀ tr =>
 theorem compile_refines : RefinesStatement Compile.compileObj := chain.refines
 
 /-- **Theorem 2'**: every machine behaviour is permitted by a source behaviour that is not stuck.
-Proved for any schedule whose passes meet the contract; unlike totality,
-it does not use `middleAt_eq` (docs/design/OPT.md, section 2.4, issue
-#770). -/
+Proved for any schedule whose passes meet the contract
+(docs/design/OPT.md, section 2.4). -/
 theorem compile_no_stuck : NoStuckStatement Compile.compileObj := chain.noStuck (ProgressStatement.of_units progressUnits)
 
 /-- **The safe-program corollary.** -/
@@ -66,11 +66,9 @@ compiles, under options satisfying `Opts.TagOk`; the objects of
 such units, with distinct tags satisfying `Opts.TagOk`, that link as C units, link
 with any foreign components fit for them (`ForeignFor`) at any placement
 satisfying `Placed` (`VerifiedCCSpec/Correctness.lean`: a base for each
-section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Its current proof reads the units `middle` gives (`middleAt_totality`),
-so uses `middleAt_eq`, which today's empty schedule discharges: it is
-proved only for a schedule where `middleAt_eq` holds;
-issue #770 and docs/design/OPT.md, section 2.4, make it generic in the
-schedule before the first pass. -/
+section, every two pieces `Apart`, each ending at most at `2 ^ 47`). Proved for any
+schedule whose passes meet the contract and x86-64's `Opt.X64Keeps`
+(docs/design/OPT.md, section 2.4). -/
 theorem compile_total : TotalIntakeStatement Compile.compileObj := total_intake
 
 /-- **Theorem 1 (totality) against the frontend's judgement**: every unit
@@ -83,8 +81,8 @@ that link as C units, link with any foreign components fit for them
 section, every two pieces `Apart`, each ending at most at `2 ^ 47`). `WellTyped` and
 `InSlice` give the intake's `Typed` and `Scoped`
 (`Proof.WellTyped.typed_of`, `scoped_of_wt`, issue #28). As
-`compile_total`, proved only for a schedule where `middleAt_eq` holds
-(issue #770, docs/design/OPT.md, section 2.4). -/
+`compile_total`, proved for any schedule whose passes meet the contract
+and `Opt.X64Keeps` (docs/design/OPT.md, section 2.4). -/
 theorem compile_total_wt : TotalWTStatement Compile.compileObj :=
   Links.TotalStatement.mono (fun _ ⟨hw, hs, hb, hn⟩ =>
     ⟨⟨hs, Proof.WellTyped.typed_of hw hs, Proof.WellTyped.scoped_of_wt hw hs⟩, hb, hn⟩) compile_total

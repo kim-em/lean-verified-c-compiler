@@ -521,14 +521,12 @@ and the header files they read (`Proof/Opt/Post.lean`,
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
 unfolding the schedule to the empty list implicitly (`rfl`, `simp`,
-`congr`). It does not stop a named rewrite such as `middleAt_eq` or an
-explicit `unfold Compile.Opt.schedule`; review catches those, and the
-refinement chain has neither (only totality uses `middleAt_eq`). Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
-`Main/Links.lean`) is not yet generic: it reads `middle`'s units through
-one lemma, `Main.middleAt_totality` (`middleAt_eq`), which is proved
-only for today's empty schedule (by definition), so totality is proved
-only for a schedule where `middleAt_eq` holds. Section 2.4's obligations make it generic: issue #770, PR
-1b-ii-c, before 1c.
+`congr`). It does not stop an explicit `unfold Compile.Opt.schedule`;
+review catches that, and no proof of the chain or of totality has one.
+Totality (Theorem 1: `Main.total_of_passes`, `Main/Total.lean`,
+`Main/Links.lean`) is generic in the schedule since PR 1b-ii-c (section
+2.4), and its files (`Main/Total.lean`, `Main/Links.lean`,
+`Proof/Emit/TotalUnit.lean`) set the attribute too.
 
 **Mixed levels.** The statements take an `Opts` for each unit
 (`RefinesAt`'s `units : List (Opts × Ast.Program)`), so in one link some
@@ -583,16 +581,33 @@ signature)`, and a pass cannot introduce a key its input did not have; a second 
 justify. A pass's output refers to
 nothing its input did not (`refs`), so every reference-dependent fact
 that emission's totality takes of the selected unit carries over through
-lemmas about `Refs` *(to prove, PR 1)*. Return widths are not a
+lemmas about `Refs` *(proved, PR 1b-ii-c)*. Return widths are not a
 reference fact: they come from `Opt.ProgCommon`'s return typing. One emission fact is not about
 references: every emitted instruction must be placeable
-(`X64.unitChecks`), which `Main.total_intake` today derives from the
-lowered program (`unitChecks_of_lower`, with
-`Placeable.emitUnit_placeable'`). PR 1 lists it as its own obligation
-and re-derives it for the passes' output, through selection, allocation,
-destruction and emission, from `Placeable.emitUnit_placeable'`, which
-holds for every emitted unit; a later PR that adds an emitted form
-re-proves it for that form.
+(`X64.unitChecks`), which PR 1 lists as its own obligation and derives
+for the passes' output, through selection, allocation, destruction and
+emission, from `Placeable.emitUnit_placeable'`, which holds for every
+emitted unit; a later PR that adds an emitted form re-proves it for
+that form.
+*As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
+(`Proof/Opt/Pass.lean`, from each pass's `refs`: `foldl_refs`,
+`runOn_refs`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
+references through the passes of a level. Emission's facts on the bodies
+are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
+`blocksGood_of_refs` derives them for any unit from a fact of each of
+its references, `KeyGood` (a symbol named is the unit's by its linkage,
+used by its definitions; a call is direct, of a function the unit
+declares, at the signature of a prototyped call type compatible with
+the declaration's, with `Typed.callArity`; a slot, nothing), and
+`ProgCommon`'s call and return typing (`Opt.run_pre`). The facts of
+`callResolved`, `callDeclared`, `maxArgs`, `callArgsOk` and `NamesOk'`
+follow from those through selection (`select_good`, for any such unit).
+The middle end's output has `KeyGood` of every reference
+(`refs_middle`), so the units after the passes have `BlockGood`
+(`Proof.Emit.post_good`). A call's destination is no reference, and
+`BlockGood` asks nothing of it beyond `ProgCommon`'s typing, so a pass
+may drop a dead result's destination. `unitChecks_of_lower` takes placeability from
+`Placeable.emitUnit_placeable'` of the emitted unit.
 The one planned exception is inlining (M9), which adds its callee's
 slots to the caller. Its PR changes this contract: the slot part of
 `refs` follows the pass's proved slot remapping, still keyed by
@@ -1047,12 +1062,19 @@ the x86-64 application's check (section 2.3), so both are always provable. `docs
 row, unless a pass's PR adds the internal-error result of F6, with its
 row and its unreachability proof.
 
-*As implemented through PR 1b-ii-a:* totality is proved only for the
-schedule where `middleAt_eq` holds, which today is the empty pass list.
-`Main.total_of_passes` reads the units after the middle end through one
-lemma, `Main.middleAt_totality`, and that lemma is `middleAt_eq`. The
-obligations above, which make totality generic in the schedule, are
-issue #770 (PR 1b-ii-c). That PR must land before 1c adds the first pass.
+*As implemented (PR 1b-ii-c, 2026-12-20):* totality is generic in the
+schedule. `Main.total_of_passes` is stated over the units after the
+passes, `middleAt o q`, and `Main.total_intake` discharges its premises
+from the contract and `X64Keeps` only: `Main.middleAt_cfgOk` (`Cfg.Ok`,
+from `Opt.run_pre` of `Main.pre_middle_of_checks`), `Main.lin_checks_of_slice`
+(`ShapeExtra` and `progExtra`, through `Opt.middleAt_x64`), and emission's
+facts (`namesOk'_of`, `unitChecks_of_lower`, over `middleAt`, from
+`Proof.Emit.post_good`: `Opt.run_refs` and `Opt.run_pre`, section 2.1,
+*Emission's facts*). `Main.Links` (`TotalStatement`'s linked part) is
+re-proved for the objects emitted with each unit's actual options
+(`Links.mOf o U`, over `middleAt o U`). The bridging lemma
+`Main.middleAt_totality` and `Compile.middleAt_eq` are removed: no proof
+reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`.
 
 ### 2.5 An `Mx` pass
 

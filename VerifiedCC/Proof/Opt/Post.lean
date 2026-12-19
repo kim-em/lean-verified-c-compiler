@@ -50,17 +50,14 @@ theorem header_runFunc : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀
   | P :: ps, h, g, f => by
     rw [runFunc, header_runFunc ps (fun Q hQ => h Q (List.mem_cons_of_mem _ hQ)), (h P List.mem_cons_self).header]
 
-/-- Passes that meet the contract keep `Pre`. -/
-theorem foldl_pre : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ g, Pre g → Pre (ps.foldl (fun g P => P.unit g) g)
-  | [], _, _, h => h
-  | P :: ps, hps, g, h =>
-    foldl_pre ps (fun Q hQ => hps Q (List.mem_cons_of_mem _ hQ)) _ ((hps P List.mem_cons_self).pre g h)
+/-- **`Pre` after the middle end at options `o`** (`run_pre`). -/
+theorem pre_middleAt (o : Opts) {lc : Lc.Unit} (h : Pre (middle lc)) : Pre (middleAt o lc) :=
+  run_pre o h
 
-/-- **`Pre` after the middle end at options `o`.** -/
-theorem pre_middleAt (o : Opts) {lc : Lc.Unit} (h : Pre (middle lc)) : Pre (middleAt o lc) := by
-  unfold middleAt Opt.run
-  rw [Opt.runPasses_fst]
-  exact foldl_pre _ (fun P hP => schedule_correct P (List.mem_filter.mp hP).1) _ h
+/-- **The references after the middle end at options `o`** are the middle
+end's (`run_refs`). -/
+theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt o lc) k) : Refs (middle lc) k :=
+  run_refs o h
 
 /-! ### What the startup facts read: the headers -/
 
