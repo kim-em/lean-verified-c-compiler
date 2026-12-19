@@ -278,7 +278,7 @@ MUTATIONS = [
 ]
 
 # --- Seventh review, target side (kept in a block of its own) ---
-LIFT = "VerifiedCCSpec/Target/X64/Lift.lean"
+LIFT = "VerifiedCCSpec/Target/Lift.lean"
 MUTATIONS += [
     dict(id="x64-callmem-stack",
          what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
