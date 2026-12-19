@@ -673,7 +673,7 @@ theorem cc_al_at_g {s : MachineState} (hs : Is R3 ccMem (TI.base.exe.addrOf 10) 
     rw [hs'.1]; decide
   have hal : ((pushed s'.data raG).regs.rax.toBitVec.setWidth 8).toNat = 0 := by rw [hP]; rfl
   exact ⟨s', h, st_call hs', by rw [hP]; rfl, hal,
-    AbiClassify.alOk_of_al_zero (fun _ h => nomatch h) (by decide) hal⟩
+    AbiClassify.alOk_of_al_zero (fun _ h => nomatch h) hal⟩
 
 theorem hnil (b : Nat) (m : DataMem) : Open.EnvMem TI b m [] [] m [] :=
   ⟨m, m, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩

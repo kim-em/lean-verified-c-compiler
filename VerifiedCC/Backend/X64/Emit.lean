@@ -528,9 +528,14 @@ def callDeclared (u : Mx.Unit) : Mx.Instr → Bool
         d.sig.ret.map (fun t => (Mx.width t).n) == ret.map (·.1.n)
   | _ => true
 
-/-- A call passes at most six arguments (the argument registers). -/
+/-- A call passes at most `maxArgs` arguments: six in the argument
+registers and sixteen in the outgoing argument area (`stackArgs`,
+`outArea`). -/
+def maxArgs : Nat := argRegs.length + outArea / 8
+
+/-- A call passes at most `maxArgs` arguments. -/
 def callArgsOk : Mx.Instr → Bool
-  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ argRegs.length)
+  | .call _ args _ | .callInd _ args _ => decide (args.length ≤ maxArgs)
   | _ => true
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
@@ -538,7 +543,7 @@ def callArgsOk : Mx.Instr → Bool
 parameters (the argument registers; the source's `Bounds`), returns
 values of its result width and calls only internal functions it defines,
 every directive of the model is placeable (`dirPlaceable`), every call
-passes at most six arguments (`callArgsOk`; `Bounds` bounds every
+passes at most `maxArgs` (22) arguments (`callArgsOk`; `Bounds` bounds every
 non-variadic call, `Slice.checkVaArgs` and `Typed.callArity` the variadic ones),
 every direct call of an external function the unit does not define has
 its declaration's widths, or, for a variadic declaration, starts with
@@ -1116,7 +1121,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else
-      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most six arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
+      .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most six parameters, return widths, internal calls, encodable instructions, at most 22 arguments, declarations of at most six parameters, object alignments, declared calls, no floating signature)")
   else
     .error (.internal "emit" s!"the asm library's checker rejected the program ({e.asm.check.length} errors)")
 

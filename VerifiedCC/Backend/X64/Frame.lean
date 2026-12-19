@@ -307,11 +307,18 @@ def argExt (a : Mx.Arg) (R : Reg64) : Code :=
   | .b16, false => zext .b16 R
   | _, _ => []
 
-/-- The arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, each
-extended (`argExt`); at most six (further arguments are not passed:
-`Bounds` excludes them, and `Slice.checkVaArgs` for a variadic call). -/
+/-- The first six arguments into `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`,
+each extended (`argExt`); the rest are on the stack (`stackArgs`). -/
 def argMoves (c : FCtx) (args : List Mx.Arg) : Code :=
   (args.zip argRegs).flatMap (fun (a, r) => c.ldV r a.reg ++ argExt a r)
+
+/-- The arguments past the sixth on the stack (psABI §3.2.3): argument
+`6 + j` extended (`argExt`) through `rax` into the eightbyte at
+`[rsp + 8 j]`, the outgoing argument area (`outArea`: at most 16 of them,
+`Slice.maxCallArgs`, `Emit.callArgsOk`). `rax` holds no virtual register
+(`allocatable`), and `alZero` sets it again before the call. -/
+def stackArgs (c : FCtx) (args : List Mx.Arg) : Code :=
+  (args.drop argRegs.length).zipIdx.flatMap fun (a, j) => c.ldV .rax a.reg ++ argExt a .rax ++ stRsp (8 * j) .rax
 
 /-- The result of a call: zero-extended from its width into its home. -/
 def callRet (c : FCtx) (ret : Option (Bits × Mx.VReg)) : Code :=
@@ -336,12 +343,12 @@ def alZero : Directive := i64 (w := .W32) (.xor (.reg (r32 .rax)) (.reg (r32 .ra
 `callSeq`, then `f` into `r10` (caller-saved, not an argument register),
 `%al := 0` (`alZero`), `call r10`. -/
 def callIndSeq (c : FCtx) (f : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
+  stackArgs c args ++ argMoves c args ++ c.ldV .r10 f ++ [alZero, i64 (w := .W64) (.call (.reg (r64 .r10)) false)] ++ callRet c ret
 
-/-- A System V call of `target`: the arguments (`argMoves`), `%al := 0`
-(`alZero`), `call`, the result zero-extended from its width into its
-home. -/
+/-- A System V call of `target`: the stack arguments (`stackArgs`), the
+register arguments (`argMoves`), `%al := 0` (`alZero`), `call`, the
+result zero-extended from its width into its home. -/
 def callSeq (c : FCtx) (target : Kraken.Label) (args : List Mx.Arg) (ret : Option (Bits × Mx.VReg)) : Code :=
-  argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
+  stackArgs c args ++ argMoves c args ++ [alZero, i64 (w := .W64) (.call (relTo target) false)] ++ callRet c ret
 
 end VerifiedCC.Backend.X64

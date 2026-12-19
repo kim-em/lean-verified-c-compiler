@@ -209,6 +209,9 @@ theorem argExt_ok (a : Mx.Arg) (A : Reg64) : ICode R (argExt a A) := by
 theorem argMoves_ok {c : FCtx} (args : List Mx.Arg) : ICode R (argMoves c args) :=
   ICode_flatMap fun _ _ => ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩
 
+theorem stackArgs_ok {c : FCtx} (args : List Mx.Arg) : ICode R (stackArgs c args) :=
+  ICode_flatMap fun _ _ => ICode_append.mpr ⟨ICode_append.mpr ⟨ldV_ok _ _, argExt_ok _ _⟩, stRsp_ok⟩
+
 theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet c r) := by
   unfold callRet
   split
@@ -218,12 +221,12 @@ theorem callRet_ok {c : FCtx} (r : Option (Bits × Mx.VReg)) : ICode R (callRet 
 theorem callIndSeq_ok {c : FCtx} (f : Mx.VReg) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callIndSeq c f args r) := by
   simp only [callIndSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨⟨argMoves_ok _, ldV_ok _ _⟩, by unfold alZero; dir_ok, by dir_ok⟩, callRet_ok _⟩
+  exact ⟨⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, ldV_ok _ _⟩, by unfold alZero; dir_ok, by dir_ok⟩, callRet_ok _⟩
 
 theorem callSeq_ok {c : FCtx} {l : String} (hl : R l) (args : List Mx.Arg)
     (r : Option (Bits × Mx.VReg)) : ICode R (callSeq c l args r) := by
   simp only [callSeq, ICode_append, ICode_cons, ICode_nil, and_true]
-  exact ⟨⟨argMoves_ok _, by unfold alZero; dir_ok, by dir_ok; exact hl⟩, callRet_ok _⟩
+  exact ⟨⟨⟨stackArgs_ok _, argMoves_ok _⟩, by unfold alZero; dir_ok, by dir_ok; exact hl⟩, callRet_ok _⟩
 
 theorem addr_ok {c : SCtx} {a : Mx.Addr}
     (hs : ∀ g ∈ addrSyms a, R (symLabel c.o g)) : ICode R (c.addr a) := by

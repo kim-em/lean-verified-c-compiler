@@ -2344,27 +2344,40 @@ private def vaFn : Expr :=
 private def lQ : QualType := .mk (.int .long) {} none
 private def l0 : Expr := .mk (.intConst 0) lQ .rvalue (at_ "t.c")
 
-/-- Six arguments in all are accepted, seven are `slice.call`; a
+/-- Nine arguments in all (three on the stack) are accepted, and 22 (six
+in registers, sixteen on the stack); 23 are `slice.call`
+(`Slice.maxCallArgs`). -/
+theorem variadic_stack_args :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0, i0, l0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections) =
+    ([], [], ["slice.call"]) := by
+  decide +kernel
+
+/-- Six arguments in all are accepted, 23 are `slice.call`
+(`variadic_stack_args`); a
 trailing `double` is `slice.type`, with floats on too, and so is a
-trailing structure (its type only is read); the same seven
+trailing structure (its type only is read); 23
 through a non-variadic type are not `checkVaArgs`' to refuse. -/
 theorem variadic_call_checked :
     (idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, l0, i0, i0, i0]).rejections,
-      idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, i0]).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0)).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, d0] true).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, .mk (.intConst 0) (.mk (.composite 0) {} none) .rvalue (at_ "t.c")]).rejections,
-      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) #[i0, i0, i0, i0, i0, i0, i0]).rejections) =
+      idsOf (checkVaArgs (at_ "t.c") "g" (.mk intQ [intQ] false true) (Array.replicate 23 i0)).rejections) =
     ([], ["slice.call"], ["slice.type"], ["slice.type"], ["slice.type"], []) := by
   decide +kernel
 
-/-- Six fixed parameters and six arguments (none trailing) are accepted;
-a seventh, trailing, is `slice.call`. -/
+/-- Six fixed parameters and six arguments (none trailing) are accepted,
+and with sixteen more, trailing; a 23rd is `slice.call`. -/
 theorem variadic_six_fixed :
     (idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
         #[i0, i0, i0, i0, i0, i0]).rejections,
       idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
-        #[i0, i0, i0, i0, i0, i0, i0]).rejections) = ([], ["slice.call"]) := by
+        (Array.replicate 22 i0)).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn (.mk intQ [intQ, intQ, intQ, intQ, intQ, intQ] true true)
+        (Array.replicate 23 i0)).rejections) = ([], [], ["slice.call"]) := by
   decide +kernel
 
 /-- With floats on, a floating *named* argument of a variadic call is not
@@ -2376,10 +2389,10 @@ theorem variadic_named_double :
     ([], ["slice.type"]) := by
   decide +kernel
 
-/-- Seven arguments with a trailing `double` (floats on) get both
+/-- 23 arguments with a trailing `double` (floats on) get both
 refusals, the count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :
-    idsOf (checkCallee (at_ "t.c") vaFn vaTy #[i0, i0, i0, i0, i0, i0, d0] true).rejections =
+    idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 |>.push d0) true).rejections =
       ["slice.call", "slice.type"] := by
   decide +kernel
 

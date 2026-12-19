@@ -744,13 +744,17 @@ theorem allI_callRet (c : FCtx) (r : Option (Bits × Mx.VReg)) : AllI (callRet c
   · exact (allI_zext _ _).append (allI_stV _ _ _)
   · exact AllI.nil
 
+theorem allI_stackArgs' (c : FCtx) (args : List Mx.Arg) : AllI (stackArgs c args) :=
+  allI_flatMap fun _ _ => ((allI_ldV _ _ _).append (allI_argExt _ _)).append (allI_stRsp _ _)
+
 theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
   cases i with
   | call f args ret =>
-    exact ((allI_argMoves _ _).append ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
-  | callInd g args ret =>
-    exact (((allI_argMoves _ _).append (allI_ldV _ _ _)).append ((AllI.one _).append (AllI.one _))).append
+    exact ((((allI_stackArgs' _ _).append (allI_argMoves _ _)).append ((AllI.one _).append (AllI.one _)))).append
       (allI_callRet _ _)
+  | callInd g args ret =>
+    exact ((((allI_stackArgs' _ _).append (allI_argMoves _ _)).append (allI_ldV _ _ _)).append
+      ((AllI.one _).append (AllI.one _))).append (allI_callRet _ _)
   | div sg w q r x y =>
     rw [div_code]
     exact ((((allI_ldV _ _ _).append (allI_ldV _ _ _)).append (allI_divCore _ _)).append

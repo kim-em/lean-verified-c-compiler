@@ -679,7 +679,8 @@ theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
       rw [mfunc_named hu hd hb, Bool.or_true]
   | _ => rfl
 
-/-- **`unitChecks`: a selected call passes at most six arguments.** -/
+/-- **`unitChecks`: a selected call passes at most `maxArgs` arguments** (six
+for a call of a non-variadic function, `Bounds`). -/
 theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
     callArgsOk i = true := by
   obtain ⟨-, hb, -, -, -⟩ := src_of_lower hq
@@ -691,8 +692,8 @@ theorem callArgsOk_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.used
       have := congrArg List.length hw; simpa using this
     rw [decide_eq_true_eq, hl]
     cases hvd : d.type.variadic with
-    | false => rw [← hnv hvd, sig_params_length hsig]; exact bounds_fun hb hd (.inr hu)
-    | true => exact hv hvd
+    | false => rw [← hnv hvd, sig_params_length hsig]; exact Nat.le_trans (bounds_fun hb hd (.inr hu)) (by decide)
+    | true => exact Nat.le_trans (hv hvd) (by decide)
   | callInd _ _ _ => exact h.elim
   | _ => rfl
 
