@@ -157,10 +157,10 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
   | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
-  | litPick | litZero | litDone | litHold | litStore => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litPick | litZero | litDone | litHold | litStore => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK] at hn
   | litEval => cases hr with | seqd hn => exact absurd rfl (hn _ _)
-  | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
-  | litPickBF | litZeroBF | litStoreBF | litBFIndet => cases hr with | op hn => simp [NodeOK, NodeInSlice] at hn
+  | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK] at hn
+  | litPickBF | litZeroBF | litStoreBF | litBFIndet => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK] at hn
   | vaStart | vaEnd | vaCopy | vaArgReg | vaArgOvf => exact .val
   | intPtrAdd | loadNullptr | assignNullptr | cmpNullptr | loadAgg | assignAgg | memberVal | memberValAgg | castAgg => exact .val
   | bfLoad | bfAssign | bfAssignIndet | bfCompound | bfFCompound | bfIncDec => exact .val
@@ -367,19 +367,21 @@ theorem GR.not_volLoad {cf fe : Bool} {el : Ast.Expr} {ty : QualType} {kids : Li
     (h : GR L a (.op (.conv .lvalue el cf fe) ty kids)) (hv : el.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩
+    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
     · cases hn
     · cases hn
+    · simp only [AggOK] at hn; simp_all
 
 theorem GR.not_volAssign {l r : Ast.Expr} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op (.assign l r) ty kids)) (hv : l.ty.quals.volatile = true) : False := by
   cases h with
   | op hn =>
-    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩
+    rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn
     · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
     · cases hn
     · cases hn
+    · simp only [AggOK] at hn; simp_all
 
 theorem GR.not_volStep {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r) (hv : VolStep L r m ev r' m') :
     False := by
@@ -395,10 +397,11 @@ theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem
   | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv | vmPtrCompound hv | vmPtrIncDec hv =>
     cases h with
     | op hn =>
-      rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩
+      rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn
       · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
       · cases hn
       · cases hn
+      · simp [AggOK] at hn
 
 theorem GR.not_volRedex {r : RExpr} (h : GR L a r) (hv : VolRedex L.target r) : False := by
   unfold VolRedex at hv
@@ -417,16 +420,17 @@ theorem GR.not_atomicOp {n : ExprNode} {ty : QualType} {kids : List RExpr}
     (h : GR L a (.op n ty kids)) (hn : AtomicNodeIn L.target n) : False := by
   cases h with
   | op hok =>
-    rcases hok with hok | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, rfl⟩
+    rcases hok with hok | ⟨_, _, _, _, rfl, -⟩ | ⟨_, _, rfl⟩ | hok
     · cases n <;> simp_all [NodeInSlice, AtomicNodeIn]
     · exact hn
     · exact hn
+    · cases n <;> simp_all [AggOK, AtomicNodeIn]
 
 theorem GR.not_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc : AtomicAcc} (h : GR L a r)
     (hv : AtomicStep X r m acc r' m') : False := by
   cases hv <;>
     (cases h with
-     | op hok => rcases hok with hok | ⟨_, _, _, _, hok, -⟩ | ⟨_, _, hok⟩ <;> simp_all [NodeInSlice])
+     | op hok => rcases hok with hok | ⟨_, _, _, _, hok, -⟩ | ⟨_, _, hok⟩ | hok <;> simp_all [NodeInSlice, AggOK])
 
 theorem GR.not_atomicVolStep {a' : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : GR L a r)
     (hv : AtomicVolStep L a' r m ev r' m') : False := by
@@ -448,7 +452,7 @@ outside it, `Step.alloca`). -/
 theorem not_GR_embedder {args nm fe ty kids} : ¬ GR L a (.op (.builtin .embedder args nm fe) ty kids) := by
   intro h
   cases h with
-  | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ <;> simp [NodeInSlice, bitWidthOk] at hn
+  | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn <;> simp [NodeInSlice, bitWidthOk, AggOK] at hn
 
 theorem plug_GR {e r r' e' : RExpr} (h : Plug e r r' e') (he : GR L a e) : GR L a r ∧ (GR L a r' → GR L a e') := by
   induction h with
@@ -600,7 +604,8 @@ def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧ ∀ k ∈ kids, k.done.isSome) ∨
-    ∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []
+    (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
+    ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids
 
 theorem holesL_zero : ∀ {ks : List RExpr}, holesL ks = 0 → ∀ k ∈ ks, k.holes = 0
   | [], _, _, hk => by cases hk
@@ -635,10 +640,11 @@ theorem decomp (m : Mem) {e : RExpr} (he : GR L a e) (hh : e.holes = 0) (hd : e.
     have hz := holesL_zero (by simpa [RExpr.holes] using hh)
     by_cases hall : ∀ k ∈ kids, k.done.isSome
     · refine ⟨_, fun _ => ⟨_, .here⟩, ?_⟩
-      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩
+      rcases hn with hn | ⟨f, args, fty, g, rfl, ha, hac, hty⟩ | ⟨nm, fe, rfl⟩ | hn
       · exact .inr (.inl ⟨hall, hn⟩)
       · exact .inr (.inr (.inl ⟨f, args, fty, g, ty, kids, rfl, ha, hac, hty, hall⟩))
-      · exact .inr (.inr (.inr ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩))
+      · exact .inr (.inr (.inr (.inl ⟨ty, nm, fe, by rw [htk _ _ rfl]⟩)))
+      · exact .inr (.inr (.inr (.inr ⟨n, ty, kids, rfl, hall, aggOK_in hn kids⟩)))
     · have : ∃ (i : Nat) (k : RExpr), kids[i]? = some k ∧ k.done = none := by
         apply Classical.byContradiction; intro hne; apply hall; intro k hk
         obtain ⟨i, hi⟩ := List.getElem?_of_mem hk
@@ -667,7 +673,8 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
     (hN : ∀ r', ∃ e', Plug e N r' e') (hr : N.rmwHere = true) :
     ∃ r₀, (∀ r', ∃ e', Plug e r₀ r' e') ∧
       ((∃ r'' m', Red ⟨L, a⟩ r₀ m r'' m') ∨ RedInSlice L.target r₀ ∨
-        ∃ ty nm fe, r₀ = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) := by
+        (∃ ty nm fe, r₀ = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
+        ∃ n ty kids, r₀ = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) n ty kids) := by
   obtain ⟨e₀, hp₀⟩ := hN N
   have hgN := (plug_GR hp₀ he).1
   have hhN : N.holes = 0 := by have := hp₀.holes_le; omega
@@ -700,10 +707,11 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
         · intro k hk
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
           rcases hk with rfl | rfl | rfl <;> first | simp [hrd] | simp [RExpr.done]
-        · rcases hn with hn | ⟨f, args, fty, _, rfl, -⟩ | ⟨nm, fe, rfl⟩
+        · rcases hn with hn | ⟨f, args, fty, _, rfl, -⟩ | ⟨nm, fe, rfl⟩ | hn
           · exact hn
           · simp [compoundLhs] at hl
           · simp [compoundLhs] at hl
+          · cases n <;> simp [compoundLhs] at hl <;> simp [AggOK] at hn
     · rename_i p f₁ y f₂ bs s
       cases n <;> simp at hr
       cases hgN with
@@ -728,12 +736,28 @@ theorem rmw_next (m : Mem) {e N : RExpr} (he : GR L a e) (hh : e.holes = 0)
         · intro k hk
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
           rcases hk with rfl | rfl | rfl | rfl <;> first | simp [hsd] | simp [RExpr.done]
-        · rcases hn with hn | ⟨f, args, fty, _, h, -⟩ | ⟨nm, fe, h⟩
+        · rcases hn with hn | ⟨f, args, fty, _, h, -⟩ | ⟨nm, fe, h⟩ | hn
           · exact hn
           · cases h
           · cases h
+          · simp [AggOK] at hn
     · cases hr
   | _ => simp [RExpr.rmwHere] at hr
+
+/-- A structure or union node with its operands evaluated (`AggNodeIn`)
+steps, or is undefined (`Step.exprAggUB`). -/
+theorem agg_step {E : EnvSpec} {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {m : Mem} {n : ExprNode} {ty : QualType} {kids : List RExpr} (hx : ¬ ExprConflict e)
+    (hr : ∀ r', ∃ e', Plug e (.op n ty kids) r' e') (hall : ∀ k ∈ kids, k.done.isSome)
+    (hin : AggNodeIn L.target (L.comps a.unit) n ty kids) :
+    ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
+  by_cases hred : ∃ r'' m', Red ⟨L, a⟩ (.op n ty kids) m r'' m'
+  · obtain ⟨r'', m', hred⟩ := hred
+    obtain ⟨e', hp⟩ := hr r''
+    obtain ⟨_, hp⟩ := hp.plugRed
+    exact ⟨_, _, .exprStep hx hp hred⟩
+  · obtain ⟨e', hp⟩ := hr (.op n ty kids)
+    exact ⟨_, _, .exprAggUB hp hall hin .refl hred⟩
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
@@ -743,7 +767,8 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   by_cases hx : ExprConflict e
   · exact ⟨_, _, .exprConflictUB hx⟩
   obtain ⟨r, hr, hn⟩ := decomp m he hh hd
-  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩
+  rcases hn with ⟨r'', m', hred⟩ | hin | ⟨fn, args, fty, _, ty, kids, rfl, ha, hac, hty, hall⟩ | ⟨ty, nm, fe, rfl⟩ |
+    ⟨n, ty, kids, rfl, hall, hin⟩
   · obtain ⟨e', hp⟩ := hr r''
     obtain ⟨_, hp⟩ := hp.plugRed
     exact ⟨_, _, .exprStep hx hp hred⟩
@@ -757,7 +782,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
   · by_cases hrmw : e.rmwOpen = true
     · obtain ⟨N, hN, hrh⟩ := CStep.rmwOpen_pos hrmw
       obtain ⟨r₀, hr₀, hn₀⟩ := rmw_next m he hh hN hrh
-      rcases hn₀ with ⟨r'', m', hred⟩ | hin | ⟨ty, nm, fe, rfl⟩
+      rcases hn₀ with ⟨r'', m', hred⟩ | hin | ⟨ty, nm, fe, rfl⟩ | ⟨n, ty, kids, rfl, hall, hin⟩
       · obtain ⟨e', hp⟩ := hr₀ r''
         obtain ⟨_, hp⟩ := hp.plugRed
         exact ⟨_, _, .exprStep hx hp hred⟩
@@ -770,6 +795,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
           exact ⟨_, _, .exprUB hp hin hred⟩
       · obtain ⟨e', hp⟩ := hr₀ (.hole [])
         exact ⟨_, _, .trap hx hp⟩
+      · exact agg_step hx hr₀ hall hin
     by_cases hc : ∃ l s, CallStep L E log e c k a stk m l s
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
@@ -778,5 +804,6 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
         ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩
+  · exact agg_step hx hr hall hin
 
 end VerifiedCC.Proof.Progress

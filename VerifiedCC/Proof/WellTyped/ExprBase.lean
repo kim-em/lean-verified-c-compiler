@@ -197,22 +197,26 @@ def isMemcpyNode : ExprNode → Bool
   | _ => false
 
 /-- Whether its value is discarded does not change the checks of a node
-other than `__builtin_memcpy`. -/
+other than `__builtin_memcpy` and a structure assignment
+(`Slice.isAggAssign`). -/
 theorem checkExpr_disc {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} (d : Bool)
-    (hn : isMemcpyNode n = false) : checkExpr (.mk n ty c loc) d true = checkExpr (.mk n ty c loc) false true := by
+    (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false) :
+    checkExpr (.mk n ty c loc) d true = checkExpr (.mk n ty c loc) false true := by
   cases d
   · rfl
   · cases n
     case builtin b args nm fe =>
       cases b
       all_goals first | rfl | simp [isMemcpyNode] at hn
+    case assign l r => simp only [checkExpr, ha]; rfl
     all_goals rfl
 
-/-- The checks of a node other than `__builtin_memcpy` whose value is
-discarded are its checks. -/
+/-- The checks of a node other than `__builtin_memcpy` and a structure
+assignment whose value is discarded are its checks. -/
 theorem SOk.undisc {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d : Bool}
-    (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) : SOk X (.mk n ty c loc) :=
-  ⟨checkExpr_disc d hn ▸ hs.check, hs.comp, hs.refs⟩
+    (hs : SOk X (.mk n ty c loc) d) (hn : isMemcpyNode n = false) (ha : Slice.isAggAssign ty n = false := by rfl) :
+    SOk X (.mk n ty c loc) :=
+  ⟨checkExpr_disc d hn ha ▸ hs.check, hs.comp, hs.refs⟩
 
 /-- The slice admits `__builtin_memcpy` only where its value is discarded. -/
 theorem SOk.not_memcpy {X : Typed.Ctx} {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos}
@@ -269,13 +273,15 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
          · unfold Desig at hd; split at hd <;> simp_all
          simp only [Bool.or_eq_true] at hv
          exact hv.elim (fun h => h.elim .inl (fun h => .inr (.inl h))) (fun h => .inr (.inr h))
-       · unfold Slice.checkTy at h
-         split at h
-         · exfalso; simp_all
-         · simp only at h
+       · split at h
+         · simp [reject_ne] at h
+         · unfold Slice.checkTy at h
            split at h
            · exfalso; simp_all
-           · simp [reject_ne] at h)
+           · simp only at h
+             split at h
+             · exfalso; simp_all
+             · simp [reject_ne] at h)
 
 end VerifiedCC.Proof.WellTyped
 

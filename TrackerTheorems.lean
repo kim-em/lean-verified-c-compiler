@@ -11,6 +11,7 @@ import TrackerTheorems.Decimal
 import TrackerTheorems.Says
 import TrackerTheorems.Place
 import TrackerTheorems.Logic.Call
+import TrackerTheorems.Logic.CallIn
 import TrackerTheorems.Logic.Call1
 import TrackerTheorems.Logic.CallArg
 import TrackerTheorems.Logic.CallCond
