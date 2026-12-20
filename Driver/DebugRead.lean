@@ -65,11 +65,24 @@ def strAt (d : ByteArray) (off : Nat) : Except String (Option String × Nat) := 
   unless i < d.size do throw "a string that is not terminated in its section"
   return (String.fromUTF8? (d.extract off i), i - off)
 
-/-- Whether this reader copies a section of name `n` and type `ty`: a
-debug section, a relocation table (`SHT_RELA`, `SHT_REL`) or a symbol
+/-- Whether the bytes `b` begin with those of `p`. -/
+def bytesStartWith (b : ByteArray) (p : String) : Bool :=
+  let q := p.toUTF8
+  q.size ≤ b.size && (List.range q.size).all fun i => b.get! i == q.get! i
+
+/-- The name prefixes of the section families GNU tools give DWARF:
+`.debug_*`, its zlib-gnu `.zdebug_*`, GNU link-once contributions
+(`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which ld
+merges into `.debug_info` and the others at a final link) and GCC's LTO
+copies (`.gnu.debuglto_*`); classified by the name's bytes. -/
+def debugFamilies : List String := [".debug_", ".zdebug_", ".gnu.linkonce.w", ".gnu.debuglto_"]
+
+/-- Whether this reader copies a section whose name has the bytes `raw`, of
+type `ty`: a
+section of a debug family, a relocation table (`SHT_RELA`, `SHT_REL`) or a symbol
 table. -/
-def kept (n : String) (ty : Nat) : Bool :=
-  n.startsWith ".debug_" || n.startsWith ".zdebug_" || ty == 4 || ty == 9 || ty == 2
+def kept (raw : ByteArray) (ty : Nat) : Bool :=
+  debugFamilies.any (bytesStartWith raw) || ty == 4 || ty == 9 || ty == 2
 
 /-- The sections of the ELF file `b` (64-bit, little-endian), in header
 order, with extended section numbering as `UnitRecord.elfScan` reads it.
@@ -119,11 +132,12 @@ def sections (b : ByteArray) (payloads : Bool := true) : Except String (Array Se
     if i == 0 then
       out := out.push { name := "", type := 0, flags := 0, link := 0, info := 0, entsize := 0, data := .empty }
       continue
-    -- A name that is not UTF-8 is none this reader looks for.
+    -- A name that is not UTF-8 matches no name this reader reads by
+    -- name (`name` is then empty); its bytes (`raw`) still classify it.
     let (name, raw) ← match strAt strtab nm with
       | .ok (n, len) => pure (n.getD "", strtab.extract nm (nm + len))
       | .error e => throw s!"section {i}'s name: {e}"
-    let data ← if !payloads || ty == 0 || ty == 8 || !kept name ty then pure ByteArray.empty else do
+    let data ← if !payloads || ty == 0 || ty == 8 || !kept raw ty then pure ByteArray.empty else do
       if off + sz > b.size then throw s!"the section {name} is outside the file"
       pure (b.extract off (off + sz))
     out := out.push { name, raw, type := ty, flags := fl, link := lk, info := inf, entsize := es, data }
@@ -400,18 +414,6 @@ which a file may hold once (`read`). -/
 def readNames : List String :=
   [".debug_info", ".debug_abbrev", ".debug_str", ".debug_line_str", ".debug_line"]
 
-/-- Whether the bytes `b` begin with those of `p`. -/
-def bytesStartWith (b : ByteArray) (p : String) : Bool :=
-  let q := p.toUTF8
-  q.size ≤ b.size && (List.range q.size).all fun i => b.get! i == q.get! i
-
-/-- The name prefixes of the section families GNU tools give DWARF:
-`.debug_*`, its zlib-gnu `.zdebug_*`, GNU link-once contributions
-(`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which ld
-merges into `.debug_info` and the others at a final link) and GCC's LTO
-copies (`.gnu.debuglto_*`); classified by the name's bytes. -/
-def debugFamilies : List String := [".debug_", ".zdebug_", ".gnu.linkonce.w", ".gnu.debuglto_"]
-
 /-- The debug sections of the ELF file `b` (`Debug`). A compressed
 section of a debug family is reported (`compressed`) before anything
 else is read. A file with two sections of one name this reader reads
@@ -423,15 +425,17 @@ say), whose compilation units or line programs it would miss. -/
 def read (b : ByteArray) : Except String Debug := do
   let secs ← sections b
   let isDebug (s : Section) := debugFamilies.any (bytesStartWith s.raw)
-  let compressed := secs.any fun s => (isDebug s && s.flags &&& shfCompressed != 0) || bytesStartWith s.raw ".zdebug_"
-  let present := secs.any fun s => s.name == ".debug_info" || s.name == ".debug_line" ||
-    bytesStartWith s.raw ".zdebug_info" || bytesStartWith s.raw ".zdebug_line"
+  -- GNU `as` 2.41 also writes the zlib-gnu envelope (`ZLIB` and the
+  -- 8-byte size) into link-once and LTO debug sections it does not rename.
+  let compressed := secs.any fun s => (isDebug s && (s.flags &&& shfCompressed != 0 || bytesStartWith s.data "ZLIB")) ||
+    bytesStartWith s.raw ".zdebug_"
+  let present := secs.any fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name
   if compressed then return { present, compressed, units := [] }
   for s in secs do
     let other := bytesStartWith s.raw ".gnu.linkonce.w" || bytesStartWith s.raw ".gnu.debuglto_" ||
       ((bytesStartWith s.raw ".debug_info" || bytesStartWith s.raw ".debug_line") && !readNames.contains s.name)
     if other then
-      throw s!"a debug section {repr (String.fromUTF8? s.raw |>.getD "(not UTF-8)")} that this reader does not read (it reads .debug_info and .debug_line alone)"
+      throw s!"a debug section {repr (String.fromUTF8? s.raw |>.getD "(not UTF-8)")} that this reader does not read (it enumerates compilation units in .debug_info alone, following their statement lists into .debug_line)"
   for n in readNames do
     if (secs.filter (·.name == n)).size > 1 then
       throw s!"two sections named {n}, which this reader does not tell apart"
@@ -521,10 +525,10 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
     | none => return none
     | some u =>
       if input then
-        throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no debug sections (it was assembled, or its debug sections removed, otherwise than lean-cc does)"
-      return some s!"lean-cc: {file}: no debug information (the unit {u.what} was compiled with it, at DWARF {u.version}; the link or a later step removed it)"
+        throw s!"lean-cc: {file}: the unit {u.what} records DWARF {u.version} debug information, but {file} has no .debug_info or .debug_line section (they were not assembled, or were removed, as lean-cc leaves them)"
+      return some s!"lean-cc: {file}: no debug information: no .debug_info or .debug_line section, though the unit {u.what} was compiled with DWARF {u.version} debug information (removed after the compile), so no version is checked"
   if exclusive && want.isEmpty then
-    throw s!"lean-cc: {file}: it has debug sections, but its unit {", ".intercalate (us.map (·.what))} records none (debug level 0, or no code; assembled otherwise than lean-cc assembles it)"
+    throw s!"lean-cc: {file}: it has a .debug_info or .debug_line section, but its one unit {", ".intercalate (us.map (·.what))} records no debug information (debug level 0, or no code)"
   for u in us do
     let grp := us.filter fun v => v.name == u.name && v.dir == u.dir
     if grp.any fun v => v.present != u.present || (u.present && v.version != u.version) then
@@ -536,13 +540,13 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
         throw s!"lean-cc: {file}: {grp.length} of its units, {u.what} among them, record DWARF {u.version} debug information, but {file} has {ms.length} compilation units named {repr u.name} in {repr u.dir}{hint}"
       for c in ms do
         unless c.version == u.version && c.lineVersion == some u.version do
-          throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but its compilation unit in {file} is version {c.version} with a line table of version {(c.lineVersion.map toString).getD "none"} (assembled otherwise than lean-cc assembles it)"
+          throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but {file} has a compilation unit named {repr u.name} in {repr u.dir} of version {c.version}, with a line table of version {(c.lineVersion.map toString).getD "none"}"
     else if !ms.isEmpty then
       throw s!"lean-cc: {file}: the unit {u.what} records no debug information (debug level 0, or no code), but {file} has a compilation unit named {repr u.name} in {repr u.dir}"
   if exclusive then
     let ours := d.units.filter fun c => want.any fun u => c.name == some u.name && c.compDir == some u.dir
     unless ours.length == d.units.length do
-      throw s!"lean-cc: {file}: it has a compilation unit that is not its lean-cc unit's ({", ".intercalate (us.map (·.what))}; assembled otherwise than lean-cc assembles it)"
+      throw s!"lean-cc: {file}: it has a compilation unit that is not its lean-cc unit's ({", ".intercalate (us.map (·.what))}), whose debug information an input of one unit record holds alone"
   return none
 
 end Driver.DebugRead

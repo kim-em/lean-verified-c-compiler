@@ -1126,7 +1126,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
           match DebugRead.sections (← IO.FS.readBinFile path) (payloads := false) with
           | .ok secs =>
             unless secs.any (fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name) do
-              IO.eprintln s!"lean-cc: {out}: note: the image carries no debug information (the link removed it); its units' debug sections were checked in the link's inputs"
+              IO.eprintln s!"lean-cc: {out}: note: the image has no .debug_info or .debug_line section (the link removed them); its units' were checked in the link's inputs"
           | .error e => die s!"lean-cc: {out}: its section headers cannot be read: {e}"
         -- A shared object's units are all PIC (milestone 6, PIC PR 6b): a
         -- PIE or non-PIC unit's code may bind its calls to preemptible

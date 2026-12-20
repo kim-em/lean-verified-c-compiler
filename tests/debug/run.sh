@@ -631,8 +631,9 @@ else fail "records: the compiles: $(head -2 rc.err)"; fi
 #     D1b3b): the DWARF version is an assembler option outside the unit
 #     record's hash, so the checked link reads each C input's debug
 #     sections and --check-image the image's, against the records. Each
-#     refusal's object is one the replay alone accepts (its assembly is
-#     the driver's; only its assembly differs).
+#     refusal's object is one the replay alone accepts (its printed
+#     assembly is the driver's; its debug bytes, as assembled or processed
+#     after, differ).
 rb=readback; rm -rf "$rb"; mkdir -p "$rb"
 cp calls.c main.c "$rb/"
 printf 'int dd = 3;\n' > "$rb/d.c"
@@ -731,26 +732,26 @@ while IFS= read -r l; do
   esac
 done < rb.out
 cd -P "$rb" || exit 1
-v4msg="records DWARF version 4, but its compilation unit in"
-rbref "the -S output assembled with --gdwarf-3, at the checked link" rb.err "$v4msg c4v3.o is version 3" \
+v4msg="records DWARF version 4, but"
+rbref "the -S output assembled with --gdwarf-3, at the checked link" rb.err "$v4msg c4v3.o has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" \
   "$cc" -fvcc-require-image-check c4v3.o m4.o -o rb-app
-rbref "the -S output assembled with no --gdwarf (as picks the version)" rb.err "$v4msg c4n.o" \
+rbref "the -S output assembled with no --gdwarf (as picks the version)" rb.err "$v4msg c4n.o has a compilation unit named" \
   "$cc" -fvcc-require-image-check c4n.o m4.o -o rb-app
-rbref "the --gdwarf-3 object in an ld -r object" rb.err "$v4msg r3.o is version 3" \
+rbref "the --gdwarf-3 object in an ld -r object" rb.err "$v4msg r3.o has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" \
   "$cc" -fvcc-require-image-check r3.o -o rb-app
-rbref "the --gdwarf-3 object as an archive member" rb.err "$v4msg l3.a(c4v3.o) is version 3" \
+rbref "the --gdwarf-3 object as an archive member" rb.err "$v4msg l3.a(c4v3.o) has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" \
   "$cc" -fvcc-require-image-check m4.o l3.a -o rb-app
 rbref "the -g0 -S output assembled with --gdwarf-5 (debug sections the record has none of)" rb.err \
-  "has debug sections, but its unit calls.c records none" "$cc" -fvcc-require-image-check c0v5.o m4.o -o rb-app
-rbref "the -g object with its debug sections stripped" rb.err "has no debug sections" \
+  "has a .debug_info or .debug_line section, but its one unit calls.c records no debug information" "$cc" -fvcc-require-image-check c0v5.o m4.o -o rb-app
+rbref "the -g object with its debug sections stripped" rb.err "has no .debug_info or .debug_line section" \
   "$cc" -fvcc-require-image-check c4s.o m4.o -o rb-app
 rbref "the -g object with compressed debug sections" rb.err "its debug sections are compressed" \
   "$cc" -fvcc-require-image-check c4z.o m4.o -o rb-app
-rbref "a stripped ld -r object of two -g units (ld -r -S)" rb.err "rS.o has no debug sections" \
+rbref "a stripped ld -r object of two -g units (ld -r -S)" rb.err "rS.o has no .debug_info or .debug_line section" \
   "$cc" -fvcc-require-image-check rS.o -o rb-app
 rbref "an ld -r object with two .debug_info sections (ld -r --unique)" rb.err "two sections named .debug_info" \
   "$cc" -fvcc-require-image-check rU.o -o rb-app
-rbref "a -g0 object given a .debug_line section" rb.err "has debug sections, but its unit calls.c records none" \
+rbref "a -g0 object given a .debug_line section" rb.err "has a .debug_info or .debug_line section, but its one unit calls.c records no debug information" \
   "$cc" -fvcc-require-image-check c0l.o m4.o -o rb-app
 # An ld -r object of one lean-cc unit and a foreign unit: its one record
 # makes its debug sections the unit's, so the foreign compilation unit is
@@ -761,13 +762,13 @@ rbref "an ld -r object of one -g unit and a GNU link-once debug contribution (.g
   "a debug section \".gnu.linkonce.wi.g64\" that this reader does not read" "$cc" -fvcc-require-image-check rW.o m4.o -o rb-app
 # --check-image of an image linked otherwise: the --gdwarf-3 unit's.
 rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
-rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 is version 3" "$cc" --check-image=rb-v3
+rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" "$cc" --check-image=rb-v3
 # A link that strips the debug sections (allowed): checked in its inputs
 # and reported as delivering none; --check-image reports no debug
 # information and gives no verdict.
 rm -f rb-st
 if "$cc" -fvcc-require-image-check -Wl,--strip-debug c4.o m4.o -o rb-st 2> rb.err && ./rb-st \
-   && grep -qF "the image carries no debug information" rb.err \
+   && grep -qF "the image has no .debug_info or .debug_line section" rb.err \
    && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no debug information" rb.err; then
   pass "readback: a link under -Wl,--strip-debug links checked with a note, and --check-image reports no debug information"
 else fail "readback: -Wl,--strip-debug: $(head -2 rb.err)"; fi

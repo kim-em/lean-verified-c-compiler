@@ -5095,10 +5095,10 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
   okV (verdict "o" (dbgOf [cuA 5 (some 5), cuX]) [eA] true false) && okV (verdict "i" (dbgOf [cuA 5 (some 5), cuX]) [eA] false false)
 -- The version in the unit header and in the line program's header, each
 -- alone, and a unit without a line program.
-#guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "is version 4" &&
+#guard errHas (verdict "i" (dbgOf [cuA 4 (some 5)]) [eA] false false) "of version 4," &&
   errHas (verdict "i" (dbgOf [cuA 5 (some 4)]) [eA] false false) "line table of version 4" &&
   errHas (verdict "i" (dbgOf [cuA 5 none]) [eA] false false) "line table of version none" &&
-  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "is version 3" &&
+  errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 3 (some 3)]) [eA] false false) "of version 3," &&
   okV (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)]) [eA] false false)
 -- No compilation unit of the name and directory, or one in another directory.
 #guard errHas (verdict "i" (dbgOf [cuX]) [eA] false false) "has 0 compilation units" &&
@@ -5113,7 +5113,7 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 -- table alone, say).
 #guard errHas (verdict "i" (dbgOf [cuA 5 (some 5)]) [{ eA with present := false }] false false) "records no debug information" &&
   okV (verdict "i" (dbgOf [cuX]) [{ eA with present := false }] false false) &&
-  errHas (verdict "o" (dbgOf []) [{ eA with present := false }] true true) "records none" &&
+  errHas (verdict "o" (dbgOf []) [{ eA with present := false }] true true) "records no debug information (debug level 0" &&
   okV (verdict "o" (dbgOf []) [{ eA with present := false }] true false)
 -- Two units of one pair with other settings: ambiguous (the message
 -- names it; each control alone passes).
@@ -5127,8 +5127,8 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
     { eA with what := "b", name := "", present := false, version := 4 }] false false)
 -- No debug sections: refused for an input expecting them (exclusive or
 -- not), a note for an image, nothing when none is expected.
-#guard errHas (verdict "o" none' [eA] true true) "has no debug sections" &&
-  errHas (verdict "o" none' [eA, { eA with what := "b" }] true false) "has no debug sections" &&
+#guard errHas (verdict "o" none' [eA] true true) "has no .debug_info or .debug_line section" &&
+  errHas (verdict "o" none' [eA, { eA with what := "b" }] true false) "has no .debug_info or .debug_line section" &&
   noteV (verdict "i" none' [eA] false false) &&
   okV (verdict "o" none' [{ eA with present := false }] true true) &&
   okV (verdict "i" none' [{ eA with present := false }] false false)
