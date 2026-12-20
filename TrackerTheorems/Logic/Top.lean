@@ -61,7 +61,7 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     have hne : b' ≠ b := fun e => by
       subst e; rw [hs.1] at hb'; cases hb'
       rcases hw' with hw' | hw'
-      · rw [hw'] at hwr; cases hwr
+      · exact absurd hwr.1 (by simp [hw'])
       · have := hs.2.2.2.1; rw [hw'] at this; cases this
     simp [Mem.update, hne, hb']
   | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMemcpy
@@ -293,7 +294,7 @@ theorem lit_incr_defined :
     simp [init1, Mem.update, Mem.commit]
   have hal : Mem.Aligned init1 (.blk 0 0) 4 := aligned_of _ 0 _ 0 4 hb (by decide) (by decide)
   refine ⟨_, .incDec (c := .int 4 true) (al := 4) (p := .blk 0 0) (b := 0) (off := 0) (m₁ := init1) (x := 1) (r := 2) (kl := .int) (kc := .int) rfl rfl rfl rfl rfl
-    (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl) ?_⟩
+    (.ofLoad (.mk (.blk hb rfl rfl (by decide) hal) hb ?_) (by simp)) rfl (.mk (.blk hb rfl rfl (by decide) hal) hb (by writable_bytes) rfl) ?_⟩
   · have e : Mem.getBytes (Mem.setBytes (litBlk intTy 4 (fun _ => .undef)) 0 ((bytesOfInt 4 1).map .int)) 0
         (Chunk.int 4 true).size = [.int 1, .int 0, .int 0, .int 0] := by decide
     have hv : (Val.int 1) = .int (intOfBytes true [1, 0, 0, 0]) := by decide
@@ -721,9 +722,9 @@ def cmTy : QualType := .mk (.composite 0) {} none
 def XC : Ctx := { L := LC, act := actOf cmTy }
 
 /-- A literal with a `const` member, not `const` itself, has no start:
-its block would be writable (`localKind`), so a store to the member
-through a cast pointer would not be undefined as 6.7.3p6 makes it.
-Outside the domain: stuck. -/
+a refusal kept until the intake lifts #222's refusal of `const` members
+(`ConstPart`; the member's bits are read-only by the block's type,
+`Block.ConstAt`). Outside the domain: stuck. -/
 theorem lit_const_member_stuck (steps : Array InitStep) (m : Mem) :
     ¬ ∃ r' m', Red XC (litSrc cmTy steps) m r' m' := by
   rintro ⟨r', m', h⟩
@@ -1383,7 +1384,7 @@ theorem lit_loop_new_object (E : EnvSpec) (log : List Event) (cc : Ast.Expr) (bo
 /-- The memory of the next iteration of `lit_loop_new_object`, after its
 entry into the body places the literal's new object. -/
 def nextMem : Mem :=
-  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (localKind intTy)
+  (((litMem intTy 4).freeAll [0]).alloc 4 8 (LS.declTy (actOf intTy).unit (lvOf intTy).type) [] (.object true)
     .unit false).1
 
 /-- C17 6.5.2.5p16 (EXAMPLE 9) across the iteration boundary: where the
@@ -1420,7 +1421,7 @@ theorem lit_const_init :
     rw [hb'] at hb; cases hb
     simp [constInit, Mem.update, Mem.commit, litMem, memOf] at hb'
     subst hb'
-    simp [Block.isWritable, Mem.setBytes, litBlk] at hw
+    simp [Block.WritableBytes, Block.WritableAt, Block.isWritable, Mem.setBytes, litBlk] at hw
 
 /-- `(int){i++} + i`: the initialiser's write of `i` (block 1) is in the
 literal's footprint, unsequenced with the read of `i` in the other
@@ -1571,7 +1572,7 @@ theorem stmt_expr_rmw_blocked (E : EnvSpec) (log : List Event) (c : ExprCont) (k
   | stmtExprS _ _ _ hr | call _ _ hr => simp [RExpr.rmwOpen, rmwOpenList, heldRead, hst] at hr
 
 /-- The memory after the statement expression's `int` object is placed. -/
-def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (localKind intTy) .unit false).1
+def mI (m : Mem) : Mem := (m.alloc 4 4 (LS.declTy (actOf intTy).unit iLv.type) [] (.object true) .unit false).1
 
 /-- **Entry with an object**: `({ int i = ...; ...; }) + 1`, here with
 the object `i`. Entering allocates a new block for `i` (`AllocLocals`,

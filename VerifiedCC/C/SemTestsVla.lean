@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsVolatile
@@ -519,12 +520,18 @@ theorem vla_alloc_keeps_cont (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Li
        done)
     | skip
 
-/-- `const int c[n]` is allocated read-only (C17 6.7.3p6). -/
+/-- `const int c[n]` is allocated read-only (C17 6.7.3p6): writable
+storage, every bit of whose 12 bytes is `const` by its declared type
+(`Block.ConstAt`), so no store may modify any of them. -/
 theorem vla_alloc_const_readonly (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : List Frame) :
     Step LV E log (.expr (.val (.int 12) fp) (.vlaAlloc "c" 4) k actV stk m0) none
-      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1) ∧
-      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object false) .unit false).1.blocks 1 = some blk ∧ blk.isWritable = false :=
-  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
+      (.stmt .null k (actV.bind "c" 1) stk (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1) ∧
+      ∃ blk, (m0.alloc 12 16 (vTy LV actV m0 lvC) [] (.object true) .unit false).1.blocks 1 = some blk ∧
+        ∀ j k, j < 12 → k < 8 → blk.ConstAt j k :=
+  ⟨.vlaAllocV (lv := lvC) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)),
+    _, rfl, fun j k hj hk => ⟨hj, VerifiedCC.C.constAt_array1 (m := 3) (e := .mk (.int .int) { const := true } none)
+      (qa := {}) (w := none) (by decide +kernel) (by intro c h; cases h) (by intro e l h; cases h) (sz := 4)
+      (by decide +kernel) rfl (by omega) hk⟩⟩
 
 /-- `volatile int v[n]` is allocated with its bytes volatile (`volRanges`,
 of the computed size, as for any automatic object), so an access through
@@ -536,11 +543,11 @@ theorem vla_alloc_volatile_ranges (E : EnvSpec) (fp : Footprint) (k : Cont) (stk
   ⟨.vlaAllocV (lv := lvV) rfl (sizeOk_of rfl rfl rfl (by decide)) (placeable m0 12 16 _ _ rfl spread_m0 (by decide) (by decide) (by decide)), _, rfl, rfl⟩
 
 /-- `const int a[2][n]`: the frontend puts `const` on the innermost
-element type, two dimensions down; the array is read-only all the same
-(C17 6.7.3p9). -/
+element type, two dimensions down; the array is `const` all the same
+(C17 6.7.3p9, `constObj`). -/
 theorem vla_alloc_const_2d :
-    vlaKind (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
-      (.fixed 2)) {} none) = .object false := rfl
+    constObj (.mk (.array (.mk (.array (.mk (.int .int) { const := true } none) (.variable bnd)) {} none)
+      (.fixed 2)) {} none) = true := rfl
 
 /-- An object of at least `2 ^ 47` bytes cannot be placed (the allocation
 cause of `vla_alloc_unplaceable_ub` and `alloca_huge_ub`; see
@@ -1241,7 +1248,7 @@ theorem vla_std_example :
         (.val (.int 99) ([] ++ [⟨false, 1, 20, 4, false, false, lvRepr a12E, touchKind (.int 4 true) a12E⟩])) mEx :=
   ⟨.vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    .vmPtrDiff (o₁ := 12) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
      (by decide) rfl (by decide)
@@ -1294,7 +1301,7 @@ theorem vla_std_example_writeback :
   ⟨_, _, _,
    .vmPtrAdd (noConflict_empty _ (by simp)) (by exact .blk rfl rfl rfl (by decide) (by decide) (by decide)),
    .assign (f₁ := []) (f₂ := []) (c := .ptr) (al := 8) rfl rfl (noConflict_empty _ (by simp))
-     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl rfl rfl)
+     (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl (by writable_bytes) rfl)
      (by simp [WriteClash]),
    loadE (c := .ptr) (al := 8) (b := 2) (off := 0) rfl rfl
      (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ _ _ rfl (by decide) (by decide))) rfl
@@ -2241,7 +2248,7 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
   have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) mPQ
       (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied mPQ 0 0 8) :=
     .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))
+      (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide))
   have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied mPQ 0 0 8)
       (.val (.int 0) []) _ :=
     .pendFire (blk := Mem.setBytes (pqBlk (fun _ => .int 0)) 0 (Mem.getBytes (pqBlk SemTestsMemcpy.srcBytes) 0 8)) rfl rfl

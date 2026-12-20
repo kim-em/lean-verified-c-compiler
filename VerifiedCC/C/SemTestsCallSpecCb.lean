@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsCallSpecBase
 import VerifiedCC.C.SemTestsCallSpecCbTactics
 
@@ -1118,7 +1119,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 def dSet : Mem := pqMem.recordRet.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
 theorem d_write {A : Nat → Prop} : pqMem.recordRet.recordRet.EnvOps A [.write 96 1] dSet :=
-  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ rfl .nil
+  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
     (b = 2 ∧ blk = Mem.setBytes dBlk 0 [.int 1]) ∨ (b ≠ 2 ∧ pqMem.blocks b = some blk) := by

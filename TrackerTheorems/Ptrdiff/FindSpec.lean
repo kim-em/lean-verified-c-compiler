@@ -197,13 +197,14 @@ theorem findFrame_fdEntry {L : Linked} {u : Nat} {m : Mem} (hok : MemOK m) (p q 
       rw [hn2]; simp
     have h2 : m.next ≠ (pushPtr m (L.declTy u p₁.var.type) p).next := by rw [pushPtr_next]; simp
     rw [pushCell_blocks_ne h1, pushPtr_blocks_ne h2]
-    exact pushPtr_cellAt m _ p
+    exact pushPtr_cellAt m _ p (tyConstFree_declared h₁.var.obj.noConst h₁.var.obj.noComp)
   · simpa using (pushArgs_ptr (dt := L.declTy u) hargs m 0 (by simp) rfl).1
   · rw [hM]; unfold CellAt
     have h1 : m.next + 1 ≠ (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next := by
       rw [hn2]; simp
     rw [pushCell_blocks_ne h1]
     have := pushPtr_cellAt (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q
+      (tyConstFree_declared h₂.var.obj.noConst h₂.var.obj.noComp)
     rwa [pushPtr_next] at this
   · exact (pushArgs_ptr (dt := L.declTy u) hargs m 1 (by simp) rfl).1
   · have hargs' : ArgsFit Target.x86_64_linux [p₁, p₂, p₃] [.ptr p, .ptr q, .int v] := .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))

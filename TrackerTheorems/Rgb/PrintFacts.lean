@@ -47,7 +47,7 @@ theorem prBodyAct_v (u : Nat) (b : BlockId) : (prBodyAct u b).locals "v" = some 
 /-- `i`'s block, allocated in `M`. -/
 abbrev iAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
   M.alloc 4 (localAlign L.target (L.comps u) prLV) (L.declTy u prLV.type) (volRanges L.target (L.comps u) 4 prLV.type)
-    (localKind prLV.type) .unit (regLikeIn prBody prLV)
+    (.object true) .unit (regLikeIn prBody prLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
@@ -66,7 +66,7 @@ theorem allocLocals_pr {b : BlockId} {M : Mem} (hpl : ∃ pl, Consistent (iAlloc
   rwa [e] at h
 
 theorem iAlloc_cellAt (M : Mem) : CellAt (iAlloc L u M).1 M.next 4 4 := by
-  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+  rw [iAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyConstFree_declared rfl rfl)
 
 theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
 theorem access_tU : accessOf L.target tU = some (.int 4 false, 4) := by rw [hT]; rfl

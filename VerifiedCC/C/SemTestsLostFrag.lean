@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.IR.Instr.LoadV
 
@@ -279,7 +280,7 @@ theorem lost_frag_copy :
         r = .val (.ptr (.blk 1 0)) qSettled ∧
         (m'.blocks 1).map (·.contents 0) = some (.frag (.blk 2 0) 0) := by
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_⟩
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_⟩
   intro r m' h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -589,7 +590,7 @@ theorem own_copy_dead :
     have h := Mem.Decode.indet (c := .int 1 false) (by decide) (by decide) (.fragDead (i := 0) hnl .nil) hnone
     simpa [Chunk.isByte, Chunk.size] using h
   refine ⟨.memcpy noConflict_q (by decide) (.blk rfl rfl rfl (by decide) (aligned_one _ _))
-      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl (.inl (by decide)), ?_, ?_, ?_, ?_⟩
+      (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl (.inl (by decide)), ?_, ?_, ?_, ?_⟩
   · intro r m' h
     cases h with
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsBitFoot
 import VerifiedCC.C.SemTestsSmallGapsFrontend
@@ -325,7 +326,7 @@ theorem gi_inc : Red XW (.op incGiN intTy [gLoc]) m0 (.val (.int 0) [rI, wI]) in
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := gBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
+    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl)
     (by simp [WriteClash])
 
 /-- **`g.i++` reads 0 and its store is deferred** (`Red.defer`). -/
@@ -374,7 +375,7 @@ theorem a_inc : Red XW (.op incAN intTy [.loc (.blk 1 0) [rI, wI, rB]]) mF (.val
   .incDec (c := .int 4 true) (al := 4) (kl := .int) (kc := .int) (r := 1) (x := 0) rfl rfl rfl rfl rfl
     (.ofLoad (.mk (blk := aBlk) (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl
       (decode_ints [0, 0, 0, 0] (by decide))) (by simp))
-    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl rfl rfl)
+    (by decide) (.mk (resolveB rfl rfl rfl 4 4 0 (by decide) (by decide) (by decide)) rfl (by writable_bytes) rfl)
     (by unfold WriteClash Touch.Same; decide)
 
 /-- **`a[0]` is read** (`Red.load`): 1, after the increment's store. -/

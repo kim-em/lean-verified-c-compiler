@@ -124,7 +124,7 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
   obtain ⟨blk, hb, hok⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes] using hok⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree] using hok⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 /-- The block, its bytes `bs` written back over what a write left
@@ -161,15 +161,15 @@ theorem getBytes_setBytes_at (blk : Block) (off : Nat) (bs : List AByte) :
 
 /-! ### Slots -/
 
-/-- **A writable slot**: block `b` is a live, writable object holding
-`n` bytes at offset `off`, accessed at alignment `al` (`ReadOK`),
-whatever its bytes hold. -/
+/-- **A writable slot**: block `b` is a live object holding `n` bytes at
+offset `off`, accessed at alignment `al` (`ReadOK`), whatever its bytes
+hold, all of whose bits may be modified (`Block.WritableBytes`). -/
 def SlotAt (m : Mem) (b : BlockId) (off n al : Nat) : Prop :=
-  ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al ∧ blk.isWritable = true
+  ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al ∧ blk.WritableBytes off n
 
 theorem readOK_of_cellOK {blk : Block} {n al : Nat} (h : CellOK blk n al) : ReadOK blk 0 n al :=
   ⟨h.1, h.2.1, by simp [Block.isObject, h.2.2.1], by simpa using h.2.2.2.1, h.2.2.2.2.1, Nat.dvd_zero _,
-    h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
+    h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩
 
 /-- **A readable slot**: as `SlotAt`, but the block may be read-only (a
 `const` object, which only its initialisation writes, C17 6.7.3p6 and
@@ -188,7 +188,8 @@ theorem CellAt.readAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al)
 /-- A variable's cell is a slot at offset 0. -/
 theorem slotAt_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) : SlotAt m b 0 n al := by
   obtain ⟨blk, hb, hok⟩ := h
-  exact ⟨blk, hb, readOK_of_cellOK hok, by simp [Block.isWritable, hok.2.2.1]⟩
+  exact ⟨blk, hb, readOK_of_cellOK hok,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.2.2.1]) hok.2.2.2.2.2.2.2 _ _⟩
 
 theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
     (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al := by
@@ -196,18 +197,18 @@ theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : Lis
   by_cases e : b' = b
   · subst e
     exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok,
-      by simpa [Block.isWritable, Mem.setBytes] using hw⟩
+      (writableBytes_congr (blk := blk) rfl rfl rfl).2 hw⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok, hw⟩
 
 theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
     (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
   obtain ⟨blk, hb, hok, hw⟩ := hs
   have := shapeOf_revealMore h b
-  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -⟩
+  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -, e7⟩
   · rw [hb] at h₂; cases h₂
   · rw [hb] at h₂; cases h₂
     exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok,
-      by simpa [Block.isWritable, e4] using hw⟩
+      (writableBytes_congr e4 e7 e1).2 hw⟩
 
 /-- A slot is resolved where it is. -/
 theorem resolve_slot {m : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
@@ -235,9 +236,9 @@ theorem ptrCellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId
     ptrCellAt m' b off al = ptrCellAt m b off al :=
   ptrCellAt_congr (shapeOf_revealMore h b) off al
 
-/-- A pointer object is a slot when its block is writable. -/
+/-- A pointer object is a slot when its bytes may be modified. -/
 theorem slotAt_of_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
-    (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) (hw : blk.isWritable = true) :
+    (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) (hw : blk.WritableBytes off 8) :
     SlotAt m b off 8 al := by
   obtain ⟨blk', hb', hok, -⟩ := ptrCellAt_some h
   rw [hb] at hb'; cases hb'

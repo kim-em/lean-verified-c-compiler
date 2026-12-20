@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTests
 import VerifiedCC.C.SemTestsVolatileTactics
@@ -380,7 +381,7 @@ theorem vol_ptr_store_private (ev : Event) (r' : RExpr) (m' : Mem) (h : VolStep 
 theorem vol_ptr_store_event : ∃ m', VolStep L pstore memP (.vol true 16 (.mk 64 32))
     (.val (.ptr (.blk 1 0)) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   refine ⟨_, .store (c := .ptr) (al := 8) (b := 0) (off := 0) (base := 16) rfl rfl ?_
-    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl) ?_ (.known rfl rfl rfl)
+    (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl)
     (.ptr ⟨_, rfl, rfl⟩ (.blk (.known rfl rfl rfl)) rfl)⟩
   · rintro i j f g - hf hg ⟨x, hx, -⟩
     match i, hf with
@@ -568,7 +569,7 @@ theorem vol_store_event :
     ∃ m', VolStep L (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
   refine ⟨_, .store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl ?_
-    (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) ?_ (.known rfl rfl rfl) (.int rfl), ?_⟩
+    (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) ?_ (.known rfl rfl rfl) (.int rfl), ?_⟩
   · rintro i j f g - hf hg ⟨x, hx, -⟩
     match i, hf with
     | 0, hf => simp at hf; subst hf; simp at hx
@@ -777,13 +778,13 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     | _, _ + 2, _, hg => simp at hg
   refine ⟨_, _, _, .vol (noConflict_le1 _ (by decide)) (.kid (i := 1) rfl (.kid (i := 0) rfl .here))
     (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc1
-      (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) (by rintro ⟨x, hx, -⟩; simp at hx) (.known rfl rfl rfl) (.int rfl)),
+      (.mk (resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl) (by rintro ⟨x, hx, -⟩; simp at hx) (.known rfl rfl rfl) (.int rfl)),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.commaL rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl (.seqd .here))) .intConst,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 1) rfl .here)) (.valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)),
     .vol (noConflict_le1 _ (by decide)) .here
       (.store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl nc2
-        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl rfl)
+        (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl (by writable_bytes) rfl)
         (by unfold WriteClash Touch.Same; decide) (.known rfl rfl rfl) (.int rfl))⟩
 
 /-! ### Initialisation -/
@@ -2530,8 +2531,8 @@ theorem vol_obj_overflow_ub (a : Act) : RedUB ⟨L, a⟩ ovfR (mem 8 seven vI2) 
 /-- **A volatile local's block records its volatile bytes**
 (`AllocLocals`, `volRanges`), and a plain local's none. -/
 theorem alloc_vol_local (m : Mem) :
-    ((m.alloc 4 4 (SemTests.fixTy vintTy) (volRanges T #[] 4 vintTy) (localKind vintTy) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
-      ((m.alloc 4 4 (SemTests.fixTy intTy) (volRanges T #[] 4 intTy) (localKind intTy) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
+    ((m.alloc 4 4 (SemTests.fixTy vintTy) (volRanges T #[] 4 vintTy) (.object true) .unit false).1.blocks m.next).map (·.volatile) = some [(0, 4)] ∧
+      ((m.alloc 4 4 (SemTests.fixTy intTy) (volRanges T #[] 4 intTy) (.object true) .unit false).1.blocks m.next).map (·.volatile) = some [] := by
   simp [Mem.alloc, Mem.update, volRanges_scalar.1, volRanges_scalar.2]
 
 /-- **A startup block's mask is its type's** (`InitBlock`): a unit's

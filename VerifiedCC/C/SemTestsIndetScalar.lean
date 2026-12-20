@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsMemcpy
 import VerifiedCC.IR.Instr.LoadV
 
@@ -191,7 +192,7 @@ theorem saved_copy (a : Ast.Expr) :
     ∃ r m', Red ctxA (.op (.assign savedL a) uQT [.loc (.blk 1 0) [], .val xVal [xTouch]]) isMem r m' ∧
       r = .val xVal [xTouch, savedTouch] ∧
       (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 4) = some [.undef, .int 1, .int 2, .int 3] := by
-  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) aligned_saved) rfl rfl rfl) ?_, rfl, ?_⟩
+  refine ⟨_, _, .assign rfl rfl ?_ (.mk (.blk rfl rfl rfl (by decide) aligned_saved) rfl (by writable_bytes) rfl) ?_, rfl, ?_⟩
   · rintro (_ | _ | i) (_ | _ | j) f g hne hi hj ⟨u, hu, v, hv, -⟩ <;> simp_all
   · simp [WriteClash, xTouch]
   · simp [isMem, Mem.commit, Mem.update, Mem.setBytes, Mem.getBytes, savedBlk, obj4]

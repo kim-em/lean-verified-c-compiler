@@ -665,7 +665,7 @@ theorem str_modify_ub (m : Mem) (hm : InitMem LS m) : RedWrong (staticCtx LS 0) 
         cases hs with
         | mk hr hb' hw' =>
           cases hr with
-          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; rw [hw] at hw'; cases hw'
+          | blk hb'' => rw [hb] at hb''; cases hb''; rw [hb'] at hb; cases hb; exact absurd hw'.1 (by simp [hw])
       | assignNullptr _ ht => cases ht
     by_cases hp : ∃ st e, r' = .pend st e
     · cases h with

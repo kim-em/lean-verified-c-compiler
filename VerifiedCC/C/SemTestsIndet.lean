@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableFacts
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsFloatFrontend
 
@@ -307,7 +308,7 @@ theorem caR_steps_at0 : ∃ fp m', Red ctxA caR uMem (.val (.int 255) fp) m' ∧
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 0) (a := 0)
     (z := intMax) (z' := .int 255) (m₂ := pickMem 0) (m₃ := pickMem 0)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 0) ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 0]) (.blk (blk := Mem.setBytes uBlk 0 [.int 0]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -508,7 +509,7 @@ theorem incR_steps : ∃ fp m', Red ctxA incR uMem (.val (.int 6) fp) m' ∧
   refine ⟨_, _, .compound (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := .int 5) (a := 5) (z := 6) (z' := .int 6)
     (m₂ := pickMem 5) (m₃ := pickMem 5)
     rfl rfl ⟨noConflict_nil_left _, by simp [Conflict]⟩ (pick_read false 5) ?_ rfl (by decide) ?_
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 5]) (.blk (blk := Mem.setBytes uBlk 0 [.int 5]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · exact .int (by simp) rfl rfl
   · exact .int (by simp) rfl rfl
@@ -529,7 +530,7 @@ theorem preIncR_steps : ∃ fp m', Red ctxA preIncR uMem (.val (.int 0) fp) m' �
     (c := .int 1 false) (al := 1) (b := 0) (off := 0) (s := true) (w := 32) (x := 255) (r := 256)
     (m₁ := pickMem 255)
     rfl rfl rfl rfl rfl (pick_read false 255) (by decide)
-    (.mk (blk := Mem.setBytes uBlk 0 [.int 255]) (.blk (blk := Mem.setBytes uBlk 0 [.int 255]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ rfl rfl)
+    (.mk (blk := Mem.setBytes uBlk 0 [.int 255]) (.blk (blk := Mem.setBytes uBlk 0 [.int 255]) ?_ rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) ?_ (by writable_bytes) rfl)
     (by simp [WriteClash]), ?_⟩
   · rfl
   · rfl
