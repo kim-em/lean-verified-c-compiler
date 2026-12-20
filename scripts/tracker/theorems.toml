@@ -77,6 +77,7 @@ ast = "TrackerTheorems/Cells/Program.lean"
 file = "TrackerTheorems/Cells/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "First chain sums to 63042"
+proofs = ["c_spec", "machine_spec"]
 
 [[theorem]]
 program = "words"

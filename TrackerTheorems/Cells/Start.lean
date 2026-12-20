@@ -71,4 +71,12 @@ theorem init_pool {o : Compile.Opts} {m : Mem} (hm : InitMem (linked o) m) :
   obtain ⟨hsh, hex, -⟩ := init_private hm (noInitAddrs_linked o) hs rfl hb hi.owner
   exact ⟨blk, hb, hi, by rw [hi.kind, objKind_pool], by rw [hi.align, staticDef_pool_align], hsh, hex⟩
 
+/-- **The scalars of `pool`'s initialiser are integer constants**
+(vacuously: it has none). -/
+theorem staticScalars_pool {i} (hi : (staticDef "pool").init = some i) :
+    (staticScalars i.typed).all isIntConst = true := by
+  have h : (match (staticDef "pool").init with | some i => (staticScalars i.typed).all isIntConst | none => true) =
+      true := by rfl
+  rw [hi] at h; exact h
+
 end TrackerTheorems.Cells
