@@ -1152,25 +1152,32 @@ names another, and that PR may refine, merge or replace them.
   creates a writable source block with no volatile bytes, also when
   the announced storage is a host object defined `const` or `volatile`
   (a caller's initialised `volatile int x = 1` passed as `(int *)&x`,
-  its bytes written by the announcement, say). The source
-  is then more defined than C17 6.7.3p7 makes it: a store with the
-  `const` cast away, or a read of `x` through a non-volatile lvalue, is
-  defined (docs/C-SEMANTICS.md, row c17-60 and restriction 8 (a)). That
-  is sound: the compiled code makes the same plain accesses; the
-  image's read-only data cannot be announced (`Open.Ops.alloc`), and
-  other read-only storage is outside the guarantee by the premise that
-  announcements are of storage the process can write (docs/TRUST.md);
-  and changes outside the modelled steps are outside it too
-  (docs/TRUST.md, *Volatile objects*). The R3 premise #645's PR C2a added for this
-  case was removed (ledger 173 B), as no proof or soundness argument
-  used it. (#645's Q2 made a breach of a caller-side premise the
-  environment's violation, `envBad`. An allocation over a held range,
-  after operations that are each possible, is a bad operation
-  (`EnvBadOps.allocBad`), and the two stack-ownership breaches below
-  need a response of an admissible shape whose operations have an
-  outcome; each is then `envBad`.)
-  A read-only announcement, so that `const` input in read-only storage
-  can be passed, is restriction 8 (a)'s TODO (#926). Once announced,
+  announced with `EnvOp.write`s of its bytes, say). The source is then
+  more defined than C17 6.7.3p7 makes it for the accesses that clause
+  makes undefined: a store through an unqualified lvalue to a `const`
+  object, or an access to `x` through a non-volatile lvalue, is defined
+  (docs/C-SEMANTICS.md, row c17-60 and restriction 8 (a)). That is
+  sound: the erased qualifier adds no volatile-range obligation, and
+  refinement relates the observable behaviour under the environment's
+  contract as for any announced block. An announcement of the image's
+  read-only data is refused (`Open.Ops.alloc`), and an announcement of
+  other physically read-only storage is outside the guarantee by the
+  premise that announcements are of storage the process can write
+  (docs/TRUST.md); changes outside the modelled steps are outside it
+  too (docs/TRUST.md, *Volatile objects*). The R3 premise #645's PR
+  C2a added for this case was removed (ledger 173 B), as no proof or
+  soundness argument used it. (#645's Q2 made a breach of the
+  caller-side stack-ownership premises the environment's violation,
+  `envBad`: an allocation over a held range, after operations that are
+  each possible, is a bad operation (`EnvBadOps.allocBad`), and the
+  two stack-ownership breaches below need a response of an admissible
+  shape whose operations have an outcome; each is then `envBad`. The
+  writability premise is not one of them: an announcement of a
+  read-only page outside the image's read-only data has no `envBad`
+  step.)
+  A read-only announcement, so that a unit can dereference read-only
+  foreign storage that needs an announcement to get a block, is
+  restriction 8 (a)'s TODO (#926). Once announced,
   a stack buffer is a shared object. It must keep its contents between
   calls except for listed writes, and it must stay mapped with the
   access the contract grants it (read and write) until the

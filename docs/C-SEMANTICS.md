@@ -12871,16 +12871,19 @@ justified*):
    #645's PR C2b takes the stack out of the library footprint, a
    caller's automatic `const int a[4] = {1, 2, 3, 4}`, passed as
    `(int *)a` and announced with `EnvOp.write`s of its bytes): its
-   announced block is writable, so a store through the pointer, which
-   6.7.3p6 makes undefined, is defined here, and a read of the written
-   bytes is defined, as in C17. A block an announcement creates has no
+   announced block is writable. A read of the initial bytes through a
+   `const int *` is defined, as in C17; a store through the pointer
+   with the `const` cast away (`((int *)p)[0] = 5`), which 6.7.3p6
+   makes undefined, is defined here. A block an announcement creates has no
    volatile bytes, also when it stands for a host object defined
    `volatile` (`c17-60`, *Volatile accesses*); a foreign object a unit
    declares and uses by name keeps its declaration's volatile bytes
-   (`InitBlock.objEnv`). The image's read-only data is refused by
-   `Open.Ops.alloc`; other read-only mappings (a foreign `PROT_READ`
-   page) are outside the guarantee by docs/TRUST.md's premise that
-   announcements are of storage the process can write; (b) foreign data inside the
+   (`InitBlock.objEnv`). An announcement of the image's read-only data
+   is refused by `Open.Ops.alloc`; one of other read-only mappings (a
+   foreign `PROT_READ` page) is outside the guarantee by docs/TRUST.md's
+   premise that announcements are of storage the process can write (a
+   pointer into such a page that is not announced, compared with null,
+   say, is not affected); (b) foreign data inside the
    `.text` hull is in the loaded image's footprint, which the image's
    area covers, so an allocation there is a bad operation (`allocBad`); (c) the
    announced bytes are integers (`EnvOp.write`), so a pointer stored in
