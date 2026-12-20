@@ -705,7 +705,9 @@ needs prototypes") was kept here for every function type; the
 `functions` unblocker's PR B lifted it for a static definition of the
 unit, called directly at its parameters' types (docs/design/SLICES.md,
 *Functions without a prototype*), and keeps it
-for every other function. Computing `%al` from the SSE count of the
+for every other function the intake checks (a definition, or a
+declaration the unit uses; an unused declaration is not checked,
+docs/design/SLICES.md). Computing `%al` from the SSE count of the
 actual arguments, an exact and therefore valid upper bound, is done:
 emission sets it on every call (`alSet`, since S2b2b). For a call without a
 prototype the three stages are separate: the frontend applies the
@@ -714,10 +716,13 @@ argument passed as `double`); the C semantics' `ArgsOK` checks the
 promoted argument types against the types the parameters come in at
 (`Param.incoming`, the promoted parameter types for a K&R definition,
 `double` for a `float` one; with the exceptions of 6.5.2.2p6 only for
-a call without a prototype of a K&R definition, `!fty.prototyped &&
-knr` (the definition's old-style flag) in the C semantics' call check
-(`ArgsOK`'s exceptions flag, `VerifiedCCSpec/C/Step.lean`), as 6.5.2.2p6 gives them only when
-the definition's type does not include a prototype), the
+a call without a prototype of a K&R definition: the C semantics' call
+check enables them by `!fty.prototyped && knr` (the definition's
+old-style flag; `ArgsOK`'s exceptions flag, `VerifiedCCSpec/C/Step.lean`),
+while 6.5.2.2p6 gives them when the definition's type does not include
+a prototype; the two differ for a K&R definition with a prototype
+visible at it, whose composite type has one (6.2.7p3–p4), which the
+slice refuses (`knr-proto.c`)), the
 6.5.2.2p6 compatibility check; and `BindParams` converts each value
 to its parameter's declared type on entry (6.9.1p10, `double` to a
 declared `float`, `C.BindParams.consFlt`; C-SEMANTICS.md,

@@ -1409,7 +1409,9 @@ Refused, with their C17 status:
   restriction (`knr-later-proto.c`);
 * a parameter the promotions change (`static int f(x) char x; { ... }`,
   `short`, `float`): a call whose promoted argument matches the
-  promoted parameter type (`f(3)`, subject to 6.5.2.2p6's exceptions)
+  promoted parameter type (`f(3)` for a `char` or `short` parameter,
+  `f(3.0f)`, passed as a `double`, for a `float` one; subject to
+  6.5.2.2p6's exceptions)
   is defined by C17 (6.9.1p10 converts the value on entry), `f(3L)` is
   not; refused either way, a slice restriction, as before
   (`knr-char-param.c`);

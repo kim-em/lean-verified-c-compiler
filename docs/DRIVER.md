@@ -1890,8 +1890,9 @@ first `CLinkCheck.mainProblem`, over every unit the link carries: one of
 them must define `main`, with external linkage, returning `int` and
 taking no arguments. The check takes a definition whose empty list
 declares no parameters (C17 6.7.6.3p14). Under `-std=c17` and earlier
-the intake refuses a definition without a prototype, so a bare `int
-main() { ... }` is refused there. One with a prototype `int main(void);`
+the intake refuses a definition without a prototype unless it is
+static (docs/design/SLICES.md, *Functions without a prototype*), so a
+bare `int main() { ... }`, which has external linkage, is refused there. One with a prototype `int main(void);`
 before it is taken (the definition's declarator then has the composite
 type, with the prototype, 6.2.7p3-4). So is one with the prototype only
 after it. There C17 does not change the definition's type: the

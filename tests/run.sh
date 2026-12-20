@@ -4302,8 +4302,9 @@ printf 'static unsigned f(unsigned x);\nint main(void) { return f(1) != 1u; }\ns
 rm -f "$out/knr-rw"
 if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" \
    && rm -f "$out/knr-rw" && "$cc" "$out/knr-rw-uns.c" -o "$out/knr-rw" 2>>"$out/s1.err" && "$out/knr-rw" \
-   && ! "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>/dev/null; then
-  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast"
+   && { "$cc" -fsyntax-only "$out/knr-rw-nocast.c" 2>"$out/s2.err"; [ $? -eq 1 ]; } \
+   && has -E -- "knr-rw-nocast\.c:2:[0-9]+: error: .*\[conv\.incompatible-pointer\]" < "$out/s2.err"; then
+  pass "intake: the advised prototype rewrites compile, the character-pointer one only with its cast (without it, conv.incompatible-pointer at the call)"
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
@@ -4545,10 +4546,13 @@ knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint m
 # A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
 # its own promoted type), so the call is defined and runs; the argument
 # 2.5 is not an integer, so an integer-register or truncating pass fails.
-printf 'static int f(x) double x; { return x == 2.5 ? 7 : 1; }\nint main(void) { return f(2.5) != 7; }\n' > "$out/knr-dbl.c"
+# A float argument is promoted to double (6.5.2.2p6): the second call
+# passes a float local, so a pass that drops the conversion (the float's
+# bits in the low half of %xmm0) fails too.
+printf 'static int f(x) double x; { return x == 2.5 ? 7 : 1; }\nint main(void) { float y = 2.5f; return f(2.5) != 7 || f(y) != 7; }\n' > "$out/knr-dbl.c"
 rm -f "$out/knr-dbl"
 if "$cc" "$out/knr-dbl.c" -o "$out/knr-dbl" 2>"$out/s1.err" && "$out/knr-dbl"; then
-  pass "intake: a K&R double parameter is admitted, a double argument reaching it"
+  pass "intake: a K&R double parameter is admitted, a double argument and a promoted float argument reaching it"
 else fail "intake: knr-dbl: $(head -3 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function

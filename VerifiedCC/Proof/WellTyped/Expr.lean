@@ -1738,8 +1738,11 @@ theorem checkVaArgs_parts {loc : SrcPos} {name : String} {fty : FunType} {args :
     · simp [reject_ne] at this
 
 /-- The parameters of the type a call passes its arguments as
-(`Slice.callType`): the named ones, then the trailing arguments' types;
-for a type that is not variadic, the call has no trailing arguments. -/
+(`Slice.callType`): the named ones, then the trailing arguments' types,
+given that a call through a type that is not variadic has exactly its
+parameters' count of arguments (the premise `h`; a call through a type
+without a prototype, whose list is empty, meets it only with no
+arguments, `callType` then adding the arguments' types). -/
 theorem callType_params_eq {fty : FunType} {args : Array Expr}
     (h : fty.variadic = false → args.size = fty.params.length) :
     (Slice.callType fty args).params = fty.params ++ (args.toList.drop fty.params.length).map (·.ty) := by
