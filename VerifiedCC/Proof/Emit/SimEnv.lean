@@ -52,19 +52,6 @@ theorem savedView_holds {sv : Saved} {r : Reg64s} (hh : sv.Holds { r with rsp :=
   · exact congrArg UInt64.toBitVec h6
 
 /-- The pad of a pending call of a 16-byte aligned activation is empty. -/
-theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.frameBase c.sp = c.sp := by
-  have hin := hok.frameIn
-  have hc16 : c.base % 16 = 0 := hok.2.2.1
-  have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
-  unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
-
-theorem reserved_frame {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) {y : Nat} (hy : c.reserved y = true) :
-    E.I.base.stackLo ≤ y ∧ c.sp ≤ y ∧ y < c.base ∧ c.base ≤ E.I.base.top := by
-  have hin := hok.frameIn
-  unfold Mx.Act.reserved at hy
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hy
-  exact ⟨by have := hin.1; omega, hy.1.1, hy.1.2, hin.2.2.1⟩
-
 mutual
 /-- The reserved bytes of the frames below `a` lie at or above `a`'s
 frame base, in the stack. -/
@@ -122,19 +109,6 @@ theorem Pend.envBound_eq {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {sv : Sa
   | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr => exact envBound_pend hok hco hsp
 
 /-- The spill homes are reserved bytes above the outgoing area. -/
-theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
-    {M M' : DataMem} (hM : ∀ y, a.reserved y = true → a.sp + outAreaOf a.fn ≤ y → byte M' y = byte M y)
-    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) (h : ActHomes E a ρ M) : ActHomes E a ρ' M' := by
-  intro v hv
-  refine homeIn_congr (fun S hS => hρ S ((hV.of hok).regs v hv S hS)) (fun k hk i hi => hM _
-    (spill_reserved hok hok.frameIn hv hk (by omega) (by omega)) ?_) (h v hv)
-  have hlt := spill_lt_of_valid (hV.of hok) hv hk
-  have hin := spill_in (a := E.al a.fn) hlt
-  have L := ofFunc_layout a.fn (E.al a.fn)
-  have := L.outEnd; have := L.edgeBase
-  show a.sp + outAreaOf a.fn ≤ a.sp + (Frame.ofFunc a.fn (E.al a.fn)).spillOff k + i
-  rw [spillOff_eq]; omega
-
 /-- **The frames below `a` read only reserved bytes at its return
 address and above.** -/
 theorem Rest.congrRW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act}

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimFlt
+import VerifiedCC.Proof.Emit.ArgWindow
 
 /-!
 # Memory operands and `store`
@@ -200,6 +201,161 @@ theorem Pend.congrR {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : Data
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
       rcases hy with hy | hy <;> simp [hy]))
       (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hok])) (fun _ _ _ => rfl))
+end
+
+theorem sp_aligned {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) : Bridge.Flat.frameBase c.sp = c.sp := by
+  have hin := hok.frameIn
+  have hc16 : c.base % 16 = 0 := hok.2.2.1
+  have hcsz : c.frame.size % 16 = 0 := by rw [hok.2.1, frameOf_size]; exact size_mod16 _ _
+  unfold Bridge.Flat.frameBase Mx.Act.sp; have := hin.2.1; omega
+
+theorem reserved_frame {E : ECtx} {c : Mx.Act} (hok : FrameOK E c) {y : Nat} (hy : c.reserved y = true) :
+    E.I.base.stackLo ≤ y ∧ c.sp ≤ y ∧ y < c.base ∧ c.base ≤ E.I.base.top := by
+  have hin := hok.frameIn
+  unfold Mx.Act.reserved at hy
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hy
+  exact ⟨by have := hin.1; omega, hy.1.1, hy.1.2, hin.2.2.1⟩
+
+theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a) {ρ ρ' : Reg64 → BitVec 64}
+    {M M' : DataMem} (hM : ∀ y, a.reserved y = true → a.sp + outAreaOf a.fn ≤ y → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) (h : ActHomes E a ρ M) : ActHomes E a ρ' M' := by
+  intro v hv
+  refine homeIn_congr (fun S hS => hρ S ((hV.of hok).regs v hv S hS)) (fun k hk i hi => hM _
+    (spill_reserved hok hok.frameIn hv hk (by omega) (by omega)) ?_) (h v hv)
+  have hlt := spill_lt_of_valid (hV.of hok) hv hk
+  have hin := spill_in (a := E.al a.fn) hlt
+  have L := ofFunc_layout a.fn (E.al a.fn)
+  have := L.outEnd; have := L.edgeBase
+  show a.sp + outAreaOf a.fn ≤ a.sp + (Frame.ofFunc a.fn (E.al a.fn)).spillOff k + i
+  rw [spillOff_eq]; omega
+
+/-- No argument window starting at or above `B` holds a byte below `B`. -/
+theorem inWindow_false {top s B y : Nat} (hs : B ≤ Bridge.Flat.frameBase s) (hy : y < B) :
+    Bridge.Flat.inWindow top s y = false := by
+  simp only [Bridge.Flat.inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not]; omega
+
+theorem inWindow_false_above {top s y : Nat} (hy : s + Bridge.Flat.argWindow ≤ y) :
+    Bridge.Flat.inWindow top s y = false := by
+  simp only [Bridge.Flat.inWindow, Bool.and_eq_false_iff, decide_eq_false_iff_not]; omega
+
+theorem inWindows_false {top : Nat} {sps : List Nat} {y : Nat}
+    (h : ∀ s ∈ sps, Bridge.Flat.inWindow top s y = false) : Bridge.Flat.inWindows top sps y = false := by
+  simp only [Bridge.Flat.inWindows, List.any_eq_false]; intro s hs; simp [h s hs]
+
+theorem inWindows_cons_false {top s : Nat} {sps : List Nat} {y : Nat}
+    (h : Bridge.Flat.inWindows top (s :: sps) y = false) : Bridge.Flat.inWindows top sps y = false := by
+  simp only [Bridge.Flat.inWindows, List.any_cons, Bool.or_eq_false_iff] at h; exact h.2
+
+mutual
+/-- The pending calls' argument windows lie at or above the frame base of
+`a`. -/
+theorem Rest.win_ge {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) (s : Nat) (hs : s ∈ Mx.pendSps stk) :
+    a.base ≤ Bridge.Flat.frameBase s := by
+  cases h with
+  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hr.frameOK
+    have := Rest.win_ge hr s hs
+    omega
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    exact Pend.win_ge hp a.base hok.2.2.1 (hout ▸ hbo) s hs
+
+/-- The pending calls' argument windows lie at or above any 16-byte
+aligned address at or below the bound of the boundary's calls. -/
+theorem Pend.win_ge {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (B : Nat) (hB16 : B % 16 = 0) (hB : B ≤ Open.bound E.I ctl) (s : Nat)
+    (hs : s ∈ Mx.pendSps stk) : B ≤ Bridge.Flat.frameBase s := by
+  cases h with
+  | nil => simp [Mx.pendSps] at hs
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    rw [bound_ext, hsp] at hB
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    simp only [Mx.pendSps, List.mem_cons] at hs
+    rcases hs with rfl | hs
+    · rw [sp_aligned hok]; exact hB
+    · have := Rest.win_ge hr s hs; omega
+end
+
+mutual
+/-- **The frames below `a` read only reserved bytes at its return address
+and above, outside every pending call's argument window** (where a live
+allocation of the environment may be written). -/
+theorem Rest.congrW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act}
+    {ρ ρ' : Reg64 → BitVec 64} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Rest E M a ρ stk ctl)
+    (hM : ∀ y, (a.reserved y || Mx.stkReserved stk y) = true → a.base - 8 ≤ y →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = false → byte M' y = byte M y)
+    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) : Rest E M' a ρ' stk ctl := by
+  have hok := h.frameOK
+  have h8 := hok.size8
+  have hin := hok.frameIn
+  have hra8 : 8 ≤ a.base := by have := hin.2.1; omega
+  have hwg := Rest.win_ge h
+  have hld : load64 M' (a.base - 8) = load64 M (a.base - 8) :=
+    load64_congr (m' := M) (fun i hi => hM (a.base - 8 + i)
+      (by simp [ra_reserved hN hok (x := a.base - 8 + i) (by omega) (by omega)]) (by omega)
+      (inWindows_false fun s hs => inWindow_false (hwg s hs) (by omega)))
+  cases h with
+  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+    have hcok := hr.frameOK
+    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+    have hcg := Rest.win_ge hr
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hcok
+    refine .internal hok (by rw [hld]; exact hra) hcs hra' hb
+      (actHomes_congrR hV hcok (fun y hy => hM y (by simp [Mx.stkReserved, hy]) (by
+        have := (reserved_frame hcok hy).2.1; omega)
+        (inWindows_false fun s hs => inWindow_false (hcg s hs) (reserved_frame hcok hy).2.2.1)) hρ hh) ?_
+    exact Rest.congrW hV hN hr (fun y hy hy2 hw => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy])
+        (by omega) hw)
+      (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hcok])
+        (by have := (hy.range hcok).1; omega)
+        (inWindows_false fun s hs => inWindow_false (hcg s hs) (reserved_frame hcok (hy.reserved hcok)).2.2.1))
+        (fun r hr _ => hρ r hr))
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    refine .env hok (by rw [hld]; exact hra) hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
+      (Pend.congrW hV hN hp (fun y hy hy2 hw => hM y (by simp [hy]) (by rw [← hout] at hy2; omega) hw))
+
+/-- **The pending calls and the frames below them read only reserved
+bytes at the bound of the boundary's calls and above, outside every
+pending call's argument window.** -/
+theorem Pend.congrW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {stk : List Mx.Frame}
+    {ctl : List Open.Ctl} (h : Pend E M stk ctl)
+    (hM : ∀ y, Mx.stkReserved stk y = true → Open.bound E.I ctl ≤ y →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = false → byte M' y = byte M y) :
+    Pend E M' stk ctl := by
+  cases h with
+  | nil => exact .nil
+  | @pending c _ _ _ stk' _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    rw [bound_ext, hsp] at hM
+    have hco' := outAreaOf_of_callsOut hco
+    have hle := hok.out_le
+    have L := ofFunc_layout c.fn (E.al c.fn)
+    have := L.slotEnd; have := L.spillBase; have := L.edgeBase
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    have hcg := Rest.win_ge hr
+    have hw : ∀ y, c.sp + Bridge.Flat.argWindow ≤ y → y < c.base →
+        Bridge.Flat.inWindows E.FL.top (c.sp :: Mx.pendSps stk') y = false := by
+      intro y h1 h2
+      refine inWindows_false fun s hs => ?_
+      simp only [Mx.pendSps, List.mem_cons] at hs
+      rcases hs with rfl | hs
+      · exact inWindow_false_above h1
+      · exact inWindow_false (hcg s hs) h2
+    have haw : Bridge.Flat.argWindow = Open.argWindow := rfl
+    refine .pending hok hcs hra hsp hco
+      (actHomes_congrRW hV hok (fun y hy hy2 => hM y (by simp [Mx.stkReserved, hy]) (by omega)
+        (hw y (by rw [haw, ← hco']; exact hy2) (reserved_frame hok hy).2.2.1)) (fun _ _ => rfl) hh) ?_
+    exact Rest.congrW hV hN hr (fun y hy hy2 hw' => hM y (by
+      simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
+      rcases hy with hy | hy <;> simp [hy]) (by omega) (by
+        simp only [Mx.pendSps, Bridge.Flat.inWindows, List.any_cons, Bool.or_eq_false_iff]
+        refine ⟨inWindow_false_above (by rw [haw, ← hco']; omega), ?_⟩
+        simpa [Bridge.Flat.inWindows] using hw'))
+      (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hok])
+        (by have := hy.above_window hok; omega)
+        (hw y (by have := hy.above_window hok; rw [haw, ← hco']; exact this)
+          (reserved_frame hok (hy.reserved hok)).2.2.1)) (fun _ _ _ => rfl))
 end
 
 /-! ## Memory operands -/
@@ -411,7 +567,7 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     intro y h1 h2 hro
     rw [hpA, kw_bytes] at *
     have := (hRro (y - p) (by omega)).2
-    rw [show p + (y - p) = y by omega, hSW _ y (by rw [hhp]; exact hHR) hro] at this; cases this
+    rw [show p + (y - p) = y by omega, hSW _ y (fun r hr => hHR r (hhp.sub.subset hr)) hro] at this; cases this
   have hall : AllI ((ectxOf E a.unit (fidx E a) a.fn).instr (.store w x o)) :=
     allI_instr _ _ (fun _ _ _ h => nomatch h) (fun _ _ _ h => nomatch h) (fun _ _ _ _ _ _ h => nomatch h)
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
@@ -438,25 +594,38 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     split
     · next hy => rw [← storeInt_bytes w v (by omega), kw_bytes]
     · rfl
-  have hkeep : ∀ y, (a.reserved y || Mx.stkReserved stk y) = true → byte e.dmem y = byte s.data.dmem y := by
+  have hkeep : ∀ y, (a.reserved y || Mx.stkReserved stk y) = true →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = false → byte e.dmem y = byte s.data.dmem y := by
+    intro y hy hw
+    rw [hbyte y]
+    split
+    · next hh =>
+      have := (hRro (y - p) (by omega)).1
+      rw [show p + (y - p) = y by omega] at this
+      rcases accReserved_false this with h1 | ⟨-, h1⟩
+      · rw [hy] at h1; cases h1
+      · rw [hw] at h1; cases h1
+    · rfl
+  have hkeepA : ∀ y, a.reserved y = true → byte e.dmem y = byte s.data.dmem y := by
     intro y hy
     rw [hbyte y]
     split
     · next hh =>
       have := (hRro (y - p) (by omega)).1
-      rw [show p + (y - p) = y by omega, hy] at this; cases this
+      rw [show p + (y - p) = y by omega, hhp.acc_of_reserved hy] at this; cases this
     · rfl
   have hrsp : e.regs.get64 .rsp = s.data.regs.get64 .rsp := hke .rsp (by simp [scratchRegs])
   have hv : Inv E e a stk ctl h
       (fun j => if p ≤ j ∧ j < p + (Mx.bytesOf w v).length then (Mx.bytesOf w v)[j - p]? else m j) := by
     refine ⟨by rw [hdfe]; exact hdf, ⟨fun y hy => ?_, stackMapped_write hmem.mapped⟩, by rw [hrsp]; exact hbody.2.1,
-      actHomes_congrR hP.valid hok (fun y hy => hkeep y (by simp [hy]))
-        (fun r hr => hke r (not_mem_scratchRegs_of_allocatable hr)) hbody.2.2.1, ?_⟩
+      actHomes_congrR hP.valid hok hkeepA
+        (fun r hr => hke r (not_mem_scratchRegs_of_allocatable hr)) hbody.2.2.1, ?_, hhp⟩
     · rw [hbyte y, bytesOf_length]
       split
       · rfl
       · exact hmem y hy
-    · exact hbody.2.2.2.congrR hP.valid hN hkeep (callerView_congr (fun y hy => hkeep y (by simp [hy.reserved hok]))
+    · exact hbody.2.2.2.congrW hP.valid hN (fun y hy _ hw => hkeep y hy hw)
+        (callerView_congr (fun y hy => hkeepA y (hy.reserved hok))
         fun r hr _ => hke r (not_mem_scratchRegs_of_allocatable hr))
   exact hv.toMatch hhp hb hdrop hterm
 

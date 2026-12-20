@@ -143,15 +143,14 @@ theorem edge_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState
       have hk' := spill_lt (a := E.al a.fn) hq1 hk
       have := spill_in hk'
       rw [hfrr] at hx hsz ⊢; rw [spillOff_eq]; omega
-  have hMA' : MemAgree E h (fun x => ({ a with regs := ρ } : Mx.Act).reserved x || Mx.stkReserved stk x)
+  have hMA' : MemAgree E h (Mx.accReserved E.FL ({ a with regs := ρ } : Mx.Act) stk)
       d.dmem m := by
     refine hMA.mono fun x hx => ?_
-    have hr : a.reserved x = false := by
-      simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+    have hr : a.reserved x = false := hhp.res_false hx
     rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
-  refine ⟨hhp, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
+  refine ⟨hhp.regs _, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩
   · show @Kraken.label! E.I.base.exe.labels (blockLabel c.o c.fi e.target) = _
     rw [hco, hcfi]
     exact Kraken.Labels.label!_of_label? (hI.labels _ _ _ _ _ _ hu hf hb')
