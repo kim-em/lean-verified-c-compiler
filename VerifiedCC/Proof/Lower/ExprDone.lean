@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.SEMatch
 
 /-!
 # Full-expression steps: conditions
@@ -34,6 +35,24 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Helpers -/
+
+/-- C catches up on a full expression in mid-evaluation whose matched
+lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
+statement expression at statement position, by `sePost_cu` (its prelude
+matches no lowered code, `not_MR_sePre`). -/
+theorem InvAt.cu {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
+    (hinv : InvAt fl ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ⟨_, _, ht, _⟩ | ⟨_, _, _, _, hse⟩
+  · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact MRAt.catchUp hA hm rfl hg ht
+    · exact (not_MR_sePre hp hv hm).elim
+  · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
+    · exact (not_MR_sePre hp hv hm).elim
+    · exact sePost_cu hp hm rfl
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl

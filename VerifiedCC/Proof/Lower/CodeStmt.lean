@@ -166,6 +166,7 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
   /-- A statement expression at statement position
   (`Frontend.Stmt.voidStmtExpr?`): its statements, in sequence. -/
   | stmtExpr {X e body n sts n₁} : Frontend.Stmt.voidStmtExpr? (.expr e) = some body →
+      Frontend.seStmtsOk body = true →
       LowSLAt fl X body.toList n sts n₁ → LowSAt fl X (.expr e) n (seqList sts) n₁
   | init {X x steps n s lv sts n₁} : X.E.slotOf x = some s → X.vars.find? (·.name == x) = some lv →
       LowIsAt fl X s lv.type (C.initPre lv.type steps) n sts n₁ → LowSAt fl X (.init x steps) n (seqList sts) n₁
@@ -589,12 +590,15 @@ theorem sinv_expr {X : SCtx} {e}
   rw [stmt] at h
   split at h
   · rename_i body hv
-    obtain ⟨es⟩ := body
-    rw [stmts] at h
-    obtain ⟨sts, s₁, h₁, k₁⟩ := run_bind h
-    obtain ⟨rfl, rfl⟩ := run_pure k₁
-    obtain ⟨hl, ho⟩ := ih _ hv _ _ _ h₁
-    exact ⟨.stmtExpr hv hl, ho⟩
+    split at h
+    · rename_i hok
+      obtain ⟨es⟩ := body
+      rw [stmts] at h
+      obtain ⟨sts, s₁, h₁, k₁⟩ := run_bind h
+      obtain ⟨rfl, rfl⟩ := run_pure k₁
+      obtain ⟨hl, ho⟩ := ih _ hv _ _ _ h₁
+      exact ⟨.stmtExpr hv hok hl, ho⟩
+    · exact (run_fail h).elim
   · obtain ⟨code, r, hl, rfl, ho⟩ := run_exprStmt h
     exact ⟨.expr hl, ho⟩
 

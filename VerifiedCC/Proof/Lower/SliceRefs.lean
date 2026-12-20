@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.SEView
 
 /-!
 # The first slice's references cover the symbols a unit uses
@@ -280,37 +281,44 @@ theorem steps_rc (loc : SrcPos) {fl : Bool} (steps : Array InitStep) :
 
 mutual
 theorem stmt_rc {fl : Bool} : ∀ (loc : SrcPos) (st : Stmt), RC (checkStmt loc st fl) (C.stmtRefs st)
-  | _, .expr e => RC.skip (expr_rc e)
-  | loc, .init _ steps => RC.skipR (RC.skipR (steps_rc loc steps))
-  | loc, .block _ ⟨body⟩ => stmtList_rc loc body
-  | _, .ite c t e => RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
-  | _, .while c b => RC.app (expr_rc c) (stmt_rc _ b)
-  | _, .ret (some e) => RC.skip (expr_rc e)
-  | _, .ret none => RC.nil _
-  | _, .null => RC.nil _
-  | _, .doWhile b c => RC.app (stmt_rc _ b) (expr_rc c)
+  | _, .expr e => by
+    rw [checkStmt]
+    split
+    · next body hv =>
+      exact RC.skip (RC.sub (stmts_rc e.loc body) fun s h => by rwa [C.stmtRefs, view_refs hv] at h)
+    · exact RC.skip (expr_rc e)
+  | loc, .init _ steps => by rw [checkStmt]; exact RC.skipR (RC.skipR (steps_rc loc steps))
+  | loc, .block _ body => by rw [checkStmt]; exact stmts_rc loc body
+  | _, .ite c t e => by rw [checkStmt]; exact RC.app (RC.app (expr_rc c) (stmt_rc _ t)) (stmt_rc _ e)
+  | _, .while c b => by rw [checkStmt]; exact RC.app (expr_rc c) (stmt_rc _ b)
+  | _, .ret (some e) => by rw [checkStmt]; exact RC.skip (expr_rc e)
+  | _, .ret none => by rw [checkStmt]; exact RC.nil _
+  | _, .null => by rw [checkStmt]; exact RC.nil _
+  | _, .doWhile b c => by rw [checkStmt]; exact RC.app (stmt_rc _ b) (expr_rc c)
   | _, .for c st b _ => by
-    refine RC.app (RC.app ?_ ?_) (stmt_rc _ b)
-    · cases c with
-      | some c => exact expr_rc c
-      | none => exact RC.nil _
-    · cases st with
-      | some e => exact RC.skip (expr_rc e)
-      | none => exact RC.nil _
-  | _, .switch e b => RC.skipR (RC.app (expr_rc e) (stmt_rc _ b))
-  | loc, .case _ _ s => stmt_rc loc s
-  | loc, .default s => stmt_rc loc s
-  | loc, .label _ s => stmt_rc loc s
-  | _, .goto _ => RC.nil _
-  | _, .break => RC.nil _
-  | _, .continue => RC.nil _
-  | _, .vlaExit .. => by unfold checkStmt; exact RC.skip (RC.reject _)
+    cases c <;> cases st <;> rw [checkStmt] <;> refine RC.app (RC.app ?_ ?_) (stmt_rc _ b) <;>
+      first | exact RC.skip (expr_rc _) | exact expr_rc _ | exact RC.nil _
+  | _, .switch e b => by rw [checkStmt]; exact RC.skipR (RC.app (expr_rc e) (stmt_rc _ b))
+  | loc, .case _ _ s => by rw [checkStmt]; exact stmt_rc loc s
+  | loc, .default s => by rw [checkStmt]; exact stmt_rc loc s
+  | loc, .label _ s => by rw [checkStmt]; exact stmt_rc loc s
+  | _, .goto _ => by rw [checkStmt]; exact RC.nil _
+  | _, .break => by rw [checkStmt]; exact RC.nil _
+  | _, .continue => by rw [checkStmt]; exact RC.nil _
+  | _, .vlaExit .. => by rw [checkStmt]; exact RC.skip (RC.reject _)
   | _, .vlaBound .. | _, .vlaAlloc .. | _, .vlaFree _ | _, .vmDecl _ | _, .vmStatic ..
-  | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by unfold checkStmt; exact RC.reject _
+  | _, .asm .. | _, .pragma _ | _, .computedGoto _ => by rw [checkStmt]; exact RC.reject _
+  termination_by _ st => sizeOf st
+  decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf ‹_› | decreasing_tactic
+
+theorem stmts_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : Array Stmt), RC (checkStmts loc ss fl) (C.stmtArrRefs ss)
+  | loc, ⟨ss⟩ => by rw [checkStmts]; exact stmtList_rc loc ss
+  termination_by _ ss => sizeOf ss
 
 theorem stmtList_rc {fl : Bool} : ∀ (loc : SrcPos) (ss : List Stmt), RC (checkStmtList loc ss fl) (C.stmtListRefs ss)
-  | _, [] => RC.nil _
-  | loc, st :: ss => RC.app (stmt_rc _ st) (stmtList_rc _ ss)
+  | _, [] => by rw [checkStmtList]; exact RC.nil _
+  | loc, st :: ss => by rw [checkStmtList]; exact RC.app (stmt_rc _ st) (stmtList_rc _ ss)
+  termination_by _ ss => sizeOf ss
 end
 
 /-! ### Programs -/

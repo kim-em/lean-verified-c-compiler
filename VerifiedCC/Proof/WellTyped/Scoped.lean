@@ -314,9 +314,32 @@ mutual
 theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtScoped A s = true →
     (∀ x ∈ A, x ∈ B) → (Slice.checkStmt loc s true).rejections.isEmpty = true → scS B s = true
   | .expr e, _, _, _, h, hAB, hc => by
-    simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
-    simp only [Typed.stmtScoped] at h
-    simp only [scS]; exact scE_of e (locals_of h hAB) hc.2
+    rw [Slice.checkStmt] at hc
+    rw [Typed.stmtScoped] at h
+    rw [scS]
+    split
+    · next body hv =>
+      split at hc
+      · next body' hv' =>
+        rw [hv] at hv'; cases hv'
+        split at h
+        · next body'' hv'' =>
+          rw [hv] at hv''; cases hv''
+          simp only [rej_append, isEmpty_append] at hc
+          obtain ⟨ss⟩ := body
+          rw [Slice.checkStmts] at hc
+          rw [Typed.stmtArrScoped] at h
+          rw [scSs]
+          exact scSL_of ss h hAB hc.2
+        · next hn => rw [hv] at hn; cases hn
+      · next hn => rw [hv] at hn; cases hn
+    · next hv =>
+      split at hc
+      · next body hv' => rw [hv] at hv'; cases hv'
+      · split at h
+        · next body hv' => rw [hv] at hv'; cases hv'
+        · simp only [rej_append, isEmpty_append] at hc
+          exact scE_of e (locals_of h hAB) hc.2
   | .init x steps, _, _, loc, h, hAB, hc => by
     simp only [Typed.stmtScoped, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
@@ -359,9 +382,12 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
     simp only [scS, Bool.and_eq_true]
     exact ⟨scE_of c (locals_of h.1 hAB) hc.2, (scS_of b h.2 hAB hc.1 :)⟩
   | .for c st b _, _, _, _, h, hAB, hc => by
-    simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
-    simp only [Typed.stmtScoped, Bool.and_eq_true] at h
-    simp only [scS, Bool.and_eq_true]
+    rw [Slice.checkStmt.eq_def] at hc
+    simp only [rej_append, isEmpty_append] at hc
+    rw [Typed.stmtScoped.eq_def] at h
+    simp only [Bool.and_eq_true] at h
+    rw [scS.eq_def]
+    simp only [Bool.and_eq_true]
     refine ⟨⟨?_, ?_⟩, (scS_of b h.2 hAB hc.2 :)⟩
     · cases c with
       | none => rfl
@@ -388,16 +414,25 @@ theorem scS_of : ∀ (s : Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtSc
   | .continue, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _ | .vlaBound .., _, _, _, _, _, _
   | .vlaAlloc .., _, _, _, _, _, _ | .vlaFree _, _, _, _, _, _, _ | .vlaExit .., _, _, _, _, _, _
   | .vmDecl _, _, _, _, _, _, _ | .vmStatic .., _, _, _, _, _, _ | .asm .., _, _, _, _, _, _
-  | .pragma _, _, _, _, _, _, _ => by simp [scS]
+  | .pragma _, _, _, _, _, _, _ | .computedGoto _, _, _, _, _, _, _ => by simp [scS]
+  termination_by s => sizeOf s
+  decreasing_by
+    all_goals first
+      | decreasing_tactic
+      | (have := VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf ‹_›
+         simp_wf
+         simp only [Array.mk.sizeOf_spec, Stmt.expr.sizeOf_spec] at this ⊢
+         omega)
 
 theorem scSL_of : ∀ (ss : List Stmt) {A B : List String} {loc : SrcPos}, Typed.stmtListScoped A ss = true →
     (∀ x ∈ A, x ∈ B) → (Slice.checkStmtList loc ss true).rejections.isEmpty = true → scSL B ss = true
-  | [], _, _, _, _, _, _ => rfl
+  | [], _, _, _, _, _, _ => by rw [scSL]
   | s :: ss, _, _, _, h, hAB, hc => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc
     simp only [Typed.stmtListScoped, Bool.and_eq_true] at h
     simp only [scSL, Bool.and_eq_true]
     exact ⟨(scS_of s h.1 hAB hc.1 :), (scSL_of ss h.2 hAB hc.2 :)⟩
+  termination_by ss => sizeOf ss
 end
 
 /-- **`Scoped` from `Typed` and the slice.** -/
