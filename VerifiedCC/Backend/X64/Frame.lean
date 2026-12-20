@@ -82,8 +82,12 @@ into it with P2b1 (the mode itself comes with P1).
 
 Every frame offset and immediate has a general lowering: a frame offset
 that does not fit a signed 32-bit displacement goes through a scratch
-register (`ldRsp`, `stRsp`, `leaRsp`), so no frame is too large. A
-label's PC-relative displacement has none: a direct call (`relTo`) and
+register (`ldRsp`, `stRsp`, `leaRsp`, as a 64-bit immediate: offsets
+are taken modulo `2 ^ 64`), so a frame offset below `2 ^ 64` need not
+fit the instruction's signed 32-bit displacement. That is about
+instructions only: at run time a large frame can still exhaust the
+stack, which the prologue's probes turn into a fault in the guard
+(above), under the premises of `Proof.Emit.grow_fault`. A label's PC-relative displacement has none: a direct call (`relTo`) and
 the RIP-relative `lea` of a label (`leaLabel`, which the code's branches
 use: a block or trampoline address loaded, then an indirect jump) keep a
 signed 32-bit field. The assembler refuses a locally resolved
