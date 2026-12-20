@@ -767,7 +767,7 @@ def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (a
 /-- The shapes of the arguments a call in to `d` (of unit `u`, with body
 `body`) takes: an INTEGER address of 64 bits first for a result returned
 in memory (`retInMem`, `InArgs.mem`), then one per parameter its body
-binds, of the type the caller passes (`tyShape` of `Param.incoming`). -/
+binds (`tyShape` of `Param.incoming`'s type, made non-atomic). -/
 def inShapes (u : Nat) (d : FunctionDecl) (body : FunctionBody) : List (Option AbiShape) :=
   (if retInMem L.target (L.comps u) d.type.ret.ty then [some (.int 64)] else []) ++
     body.params.toList.map (fun p => tyShape L.target (L.comps u) (L.enums u) p.incoming.ty.nonAtomic)
@@ -1234,11 +1234,8 @@ function it never saw), no signature gives the shapes, so any arguments
 fit: the call in is a violation whatever arguments it carries, if its
 operations are admissible (`EnvViolation`). At a
 covered definition (`DefCovered`), there is one value per entry of its
-incoming list (`inShapes`): for a result returned in memory
-(`retInMem`), an INTEGER address of 64 bits first, then one per
-parameter its body binds, of the shape of the type the caller passes
-(`tyShape` of `Param.incoming`), which an argument the environment did
-not pass (`AbiVal.unread`) has too. A call in to a definition the
+incoming list (`inShapes`), which an argument the environment did not
+pass (`AbiVal.unread`) has too. A call in to a definition the
 environment may call (`CallInTarget`) that is not covered is no
 `callIn`: its event is `callInUncovered`. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=

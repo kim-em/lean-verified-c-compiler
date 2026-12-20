@@ -2743,8 +2743,10 @@ them yet.
 A non-`void` function called from foreign code that reaches its `}`
 returns normally with arbitrary result bytes (`ToAbiRet.missingAgg`,
 `Step.retOut`; the scalar and floating `ToAbiRet` cases alike; for a
-structure result returned in memory, the result is arbitrary INTEGER
-bits and the caller's object is left as it is, `Step.retOutMemMissing`),
+structure result returned in memory, where `Step.retOutMemMissing`
+applies, the result is arbitrary INTEGER bits and the caller's object
+is left as it is; its sharing closure can still fail,
+`Step.retOutMemMissingShareUB`),
 where
 C17 makes the execution undefined if the foreign caller uses the value
 (6.9.1p12). <a id="c17-22"></a>*More defined than C17 (6.9.1p12): forbids* replacing such a return with a trap or an unreachable path on the ground that the foreign caller uses the result (the result bits themselves stay arbitrary).

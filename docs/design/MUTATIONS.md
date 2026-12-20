@@ -6214,8 +6214,8 @@ a size), which no table `compOk` admits can tell apart.
 ## Quake Q5 PR C1a-i: a structure result returned in memory
 
 The rules mutated here are `C.retInMem`, `C.DefCovered`, `C.inShapes`,
-`C.InArgs`, `C.EnvRespOK` (through `C.InArgsDecode`) and the
-`C.Step.retOutMem*` rules; see their definitions. The twelve
+`C.InArgs`, `C.EnvRespOK` (through `C.InArgsDecode`), `C.Step.retOut`
+and `C.Step.retOutMemGone`; see their definitions. The twelve
 mutations below, of a bound, a premise or a case, are not yet run (the
 weekly hosted run takes them); each changes a rule one assertion of
 `VerifiedCC/C/SemTestsRetMem.lean` rejects.
@@ -6230,10 +6230,11 @@ shapes or `DefCovered`'s result clause (`c-r2-callin-ub-event`,
 `rf-envresp-decode-callin`, `cv-callin-before`, `cv-callinvol-before`,
 `cv-callinub-before`, `atom-callin-nonatomic` and the eight
 `cs-admits-*`), to `InArgs` and `Act.startIn`, with unchanged tests.
-The separate reads of a call in's arguments as the parameters'
-non-atomic types are now `InArgs.scalar`'s one, so
-`atom-callin-nonatomic` mutates it for every rule that uses `InArgs`,
-and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic` are
+For a result not returned in memory, the separate reads of a call in's
+arguments as the parameters' non-atomic types are now `InArgs.scalar`'s
+one (`InArgs.mem` and `InArgsDecode` have their own), so
+`atom-callin-nonatomic` mutates that branch for every rule that uses
+`InArgs`, and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic` are
 withdrawn.
 
 | Mutation | File | Change | Killed by | Also rejected by |

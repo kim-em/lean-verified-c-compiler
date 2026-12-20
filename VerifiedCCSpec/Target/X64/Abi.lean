@@ -72,8 +72,10 @@ integer or pointer of 1, 2, 4, 8 or 16 bytes) or SSE (a `float` or
 `double`): an aggregate or another ABI value has no case (`abiTy`), so no
 event with one matches. The classifier is given no result type. A
 call in whose result `C.retInMem` puts in memory matches as one of
-scalars: the C side passes and returns the address itself
-(`C.InArgs.mem`, `C.Step.retOutMem`). A call out whose result is of
+scalars: the C side passes the address itself and, on a return with a
+value, returns it (`C.InArgs.mem`, `C.Step.retOutMem`; a definition
+that reaches its `}` returns any INTEGER bits,
+`C.Step.retOutMemMissing`). A call out whose result is of
 class MEMORY has no matching return (`RetAt`), and its arguments are
 checked as for a function without the hidden pointer: such calls are
 outside the guarantee (the intake refuses them), until the aggregates
