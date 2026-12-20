@@ -108,7 +108,8 @@ symbol resolution sees it:
   one, an object file of the environment linked into the executable
   having a strong definition of `s`, or a common one (GCC's `-fcommon`)
   where the units have only weak definitions of `s`, which then
-  prevails over them (a shared library's prevails over no other; a
+  prevails over them (a shared library's prevails over no ordinary or
+  weak definition of the executable, only over a common one, below; a
   foreign common symbol that meets an ordinary definition of the units
   does not override, since the unit's definition supplies the storage),
   or storage the link selects from the environment supplies, or merges

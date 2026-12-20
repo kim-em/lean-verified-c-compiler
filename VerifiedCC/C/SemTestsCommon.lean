@@ -244,6 +244,16 @@ theorem common_goto_asm_refused : ¬ ∃ ch, (LOf [gotoAsmUnit]).ResolveOK LinkE
   rintro ⟨ch, h⟩
   exact absurd (h.asmPlain (by decide)) (by decide)
 
+/-- **Refused**, without a common symbol: a weak `c` (so the units are not
+`Linked.plain`) and a template only in a computed `goto`'s target. Before
+`asmTemplates` scanned that target, `ResolveOK.asmPlain` admitted this
+link (a deliberate change of this PR, for links with or without common
+symbols). -/
+theorem goto_asm_weak_refused :
+    ¬ ∃ ch, (LOf [{ gotoAsmUnit with globals := #[gWeak7] }]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmPlain (by decide)) (by decide)
+
 /-- **Refused**: the template of a `sharedFunctions` body counts
 (`asmTemplates`), so `ResolveOK.asmPlain` refuses the link. -/
 theorem common_shared_asm_refused : ¬ ∃ ch, (LOf [sharedAsmUnit]).ResolveOK LinkEnv.plain ch := by
