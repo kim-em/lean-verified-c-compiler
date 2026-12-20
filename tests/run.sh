@@ -1014,6 +1014,16 @@ for n in call local local-amp sizeof; do
     pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address, by decay and by '&'; sizeof &inc)"
   else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
 done
+# An external function's address only in a static initialiser's folded
+# condition (#862): since fn-ptr F3b-i the slice admits the retained
+# '&ext', and the driver's scan sees only 'impl' in the flattened data,
+# so -fPIC -c accepts it, and the object has no relocation naming 'ext'.
+printf 'typedef int (*F)(int);\nint ext(int);\nstatic int impl(int x) { return x + 1; }\nstatic F p = &ext ? impl : 0;\nint get(int x) { return p(x); }\n' > "$shd/fa-condext.c"
+rm -f "$shd/fa.o"
+if scc -fPIC -c "$shd/fa-condext.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ] \
+   && LC_ALL=C readelf -rsW "$shd/fa.o" > "$shd/fa.rel" && has -w impl < "$shd/fa.rel" && ! has -w ext < "$shd/fa.rel"; then
+  pass "shared: -fPIC -c accepts '&ext ? impl : 0' in a static initialiser, with no reference to ext in the object (#862)"
+else fail "shared: -fPIC -c of fa-condext.c: $(head -3 "$shd/err" "$shd/fa.rel" 2>/dev/null)"; fi
 # A PIE build takes an external function's address (#187): explicitly
 # (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
 # fake gcc of the code-model tests above); each link is a checked PIE.

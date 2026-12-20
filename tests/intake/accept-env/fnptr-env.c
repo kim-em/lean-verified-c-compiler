@@ -23,6 +23,19 @@ int fsumv(int n, ...) {
   va_end(ap);
   return s;
 }
+/* Reads n ints, then a callback, the last of 22 arguments, and calls it
+   on their sum. */
+int flast22(int n, ...) {
+  va_list ap;
+  int s = 0;
+  va_start(ap, n);
+  for (int i = 0; i < n; i++) s += va_arg(ap, int);
+  callback f = va_arg(ap, callback);
+  va_end(ap);
+  int r = f(s);
+  fenv_seen = r;
+  return r;
+}
 int (*fkeep(int (*f)(int)))(int) { return f; }
 int fdec(int x) { return x - 1; }
 int (*fgetdec(void))(int) { return fdec; }

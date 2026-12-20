@@ -26,6 +26,7 @@ int putchar(int c);
 
 int fapply(int (*f)(int), int x);
 int fsumv(int n, ...);
+int flast22(int n, ...);
 int (*fkeep(int (*f)(int)))(int);
 int (*fgetdec(void))(int);
 int fdec(int x);
@@ -49,6 +50,9 @@ int main(void) {
   int r = fapply(inc, 1) * 10 + fapply(d, 10) - 18 + fsumv(2, inc, 3, sq, 4) - 24 + k(5) + fkeep(d)(3);
   r += fkeep(inc) == inc;
   r += fsumv(4, inc, 1, sq, 2, tri, 3, cube, 4) - 1009;
+  /* A function pointer as the 22nd argument, the last the slice passes
+     (Slice.checkVaArgs), on the stack. */
+  r += flast22(20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, inc) - 211;
   r += fdec(1);
   r += fcall7(useven) - 1090;
   r += useven(6, 5, 4, 3, 2, 1, tri) - 1168;
