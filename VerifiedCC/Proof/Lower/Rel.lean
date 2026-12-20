@@ -9,6 +9,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.TInvStep
 import VerifiedCC.Proof.Lower.ScopeObjs
+import VerifiedCC.Proof.Lower.NoVol
 
 /-!
 # The overall relation of `Lower.correct`
@@ -174,6 +175,9 @@ structure InvAt (fl : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Pr
   typed : TInvAt ps fl s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
+  /-- No block has a volatile byte (`NoVol.lean`): the intake refuses
+  volatile types, so `Lc`'s ordinary accesses are defined (`NoVolHit`). -/
+  novol : ∀ m, memOf s = some m → NoVolMem m
 
 /-- `InvAt` without the floats slice. -/
 abbrev Inv := InvAt false

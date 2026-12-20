@@ -165,7 +165,10 @@ theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt cUnit_lowers cU
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt cUnit_lowers cUnit_wf (.of_initMem hm)
+  correctAt cUnit_lowers cUnit_wf (.of_initMem hm) fun P hP e he => by
+    simp only [List.mem_singleton] at hP; subst hP
+    have h0 : cUnit.composites.toList = [] := by decide
+    rw [h0] at he; cases he
 
 /-! ### Binding a floating parameter -/
 
