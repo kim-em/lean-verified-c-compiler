@@ -111,7 +111,7 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
     have hbl : ∀ M', Keeps M M' → MemOK M' → BlendBlock u bb M' := fun M' hk' _ => by
       obtain ⟨blk, hb, ha, hkd⟩ := hi.bl
       exact ⟨blk, hk'.blocks_of hi.ok.fresh hb, ha, hkd⟩
-    refine Exec.reach (exec_call1Call notAsm_discard hcs hbl hi.ok (fun x b' h => hi.refBlock_lt hL.globals h)
+    refine Exec.reach (exec_call1Call notAsm_discard hcs hbl hi.ok
       (show refBlock (mX L u b) (.global "print_rgb" none) = some bp from hLp.resolve)
       (show refBlock (mX L u b) (.global "blend" none) = some bb from hL.resolve) (pv_blend1 hT hi.ca lb)) hP₀ ?_
     rintro _ ⟨M₁, fpa, hk₁, hok₁, hfa, rfl⟩

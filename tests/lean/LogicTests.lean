@@ -436,7 +436,7 @@ theorem a2_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_l
   have hp : ptrVal ⟨L, a⟩ m (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) = some (.blk b 8) := by
     have := hok.2.2.1
-    simp [ptrVal.eq_2, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
+    simp [ptrVal.eq_3, hd, pureVal, addPtr, hb, hok.1, hok.2.1]
     omega
   have hv : volFree ⟨L, a⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay aV false false) tPInt .rvalue (posA 44))
       (.mk (.intConst 2) tInt .rvalue (posA 46)) 4 false) tPInt .rvalue (posA 45)) true) tInt .lvalue (posA 45)) = true := by
@@ -545,6 +545,50 @@ def negMinE : Expr := .mk (.unary .neg (.signed 32) (lit (-2147483648) 1)) tInt 
 
 theorem negMin_none {X : Ctx} {m : Mem} : pureVal X m negMinE = none := by
   simp [negMinE, lit, pureVal, Ast.Expr.ty, intTy, tInt, arithIntOf, intUnary, checkS, FitsSigned]
+
+/-! ### A read through a pointer variable
+
+`int f(int *p) { return *p; }`, as the frontend gives it: the read of
+the pointer variable `p` (`readPtr`: its cell's whole pointer,
+`ptrCellAt`), then an integer read where it points (`pureVal`'s `*p`
+case, `cellValAt`), in any live object. -/
+
+def rdP : Expr := .mk (.conv .lvalue (.mk (.var (.local "p")) tPInt .lvalue (posU 25)) false false) tPInt .rvalue (posU 25)
+def derefPE : Expr := .mk (.conv .lvalue (.mk (.deref rdP false) tInt .lvalue (posU 24)) false false) tInt .rvalue (posU 24)
+
+#guard bodyU? "int f(int *p) { return *p; }" == some (.block #[] #[.ret (some derefPE)])
+
+/-- The pointer `p` holds, read whole. -/
+theorem rdP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp : BlockId} {q : Ptr}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m rdP = some q := by
+  have ha : accessOf L.target tPInt = some (.ptr, 8) := by rw [hT]; rfl
+  have ht : ptrTy tPInt = true := rfl
+  simp [rdP, ptrVal, readPtr, ht, hd, refBlock, hbp, ha, hp]
+
+/-- `*p` reads the integer where `p` points. -/
+theorem derefP_val {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_64_linux) {bp b off : Nat}
+    {v : Int} (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    pureVal ⟨L, a⟩ m derefPE = some v := by
+  have hv : volFree ⟨L, a⟩ (.mk (.deref rdP false) tInt .lvalue (posU 24)) = true := by
+    simp [volFree, namedObj, ptrObj, rdP]
+  have ha : accessOf L.target tInt = some (.int 4 true, 4) := by rw [hT]; rfl
+  rw [derefPE, pureVal.eq_3]
+  simp [hv, rdP_val hT hbp hd hp, ha, hc]
+  rfl
+
+/-- `return *p;` with `c_exec`: the read of a pointer variable is a shape
+its screening admits (`ptrVarShape`). -/
+theorem derefP_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
+    {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp b off : Nat} {v : Int}
+    (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hc : cellValAt m b off 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some derefPE)) k a stk m) := by
+  have hv := derefP_val hT hbp hd hp hc
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some])
+  all_goals first | exact .done rfl | trivial
 
 /-! ### A `for` loop
 
@@ -899,6 +943,22 @@ example {Q : State → Prop} {tp : QualType}
       (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m)) :
     Exec L E log Q (.stmt (.ret (some (.mk (.unary .neg .double (.mk (.conv .lvalue
       (.mk (.var (.local "x")) tp .lvalue (pos 1)) false false) tp .rvalue (pos 1))) tp .rvalue (pos 1)))) k a stk m) := by
+  c_exec
+  exact h
+
+/-- `return *p;` for a `volatile` pointer variable `p` is outside
+`pureVal` (`readPtr` reads no `volatile` object): `c_exec` leaves the
+goal as it is (`ptrTyShape`; the pointee type `tq` is unknown, so no side
+condition would be decided false). -/
+example {Q : State → Prop} {tq : QualType}
+    (h : Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m)) :
+    Exec L E log Q (.stmt (.ret (some (.mk (.conv .lvalue (.mk (.deref (.mk (.conv .lvalue
+      (.mk (.var (.local "p")) (.mk (.pointer tq) { volatile := true } none) .lvalue (pos 1)) false false)
+      (.mk (.pointer tq) { volatile := true } none) .rvalue (pos 1)) false) tq .lvalue (pos 1)) false false)
+      tq .rvalue (pos 1)))) k a stk m) := by
   c_exec
   exact h
 

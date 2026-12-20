@@ -77,6 +77,18 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Keeps m₁ m₂) (h₂ : Keeps m₂
       g7.trans h7, g8.trans h8⟩
   ext := h₂.ext.trans h₁.ext
 
+/-- **A call reads alike**: a memory that keeps a fresh `m` has `m`'s
+blocks as they were and the call's own dead, so every block live in
+either is alike (`LiveAlike`), and pure expressions have the same values
+in both (`vals_liveAlike`). -/
+theorem liveAlike {m m₂ : Mem} (hf : Mem.Fresh m) (h : Keeps m m₂) : LiveAlike m₂ m := by
+  intro b hb
+  by_cases hlt : b < m.next
+  · exact shapeOf_of_blocks (h.old b hlt)
+  · exfalso; apply hb
+    refine ⟨fun blk h' => (h.dead b blk (Nat.le_of_not_lt hlt) h').1, fun blk h' => ?_⟩
+    rw [hf b (Nat.le_of_not_lt hlt)] at h'; cases h'
+
 /-- The caller's cells survive. -/
 theorem cellVal {m m₂ : Mem} (h : Keeps m m₂) {b : BlockId} (hb : b < m.next) (n : Nat) (s : Bool) (al : Nat) :
     VerifiedCC.Logic.cellVal m₂ b n s al = VerifiedCC.Logic.cellVal m b n s al := by

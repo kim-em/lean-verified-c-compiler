@@ -166,9 +166,21 @@ def operandShape (shape : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
     unless ← intTyShape t do return false
   shape e
 
-/-- Whether `e` may be an integer variable: `.var` as an lvalue, of a
-type `intTy` may accept. -/
-def varShape (e : Expr) : MetaM Bool := do
+/-- Whether the type `t` may be one `ptrTy` accepts: false only when it is
+known not to be (not a pointer type, or `volatile`). -/
+def ptrTyShape (t : Expr) : MetaM Bool := do
+  let (qh, qargs) ← headOf t
+  unless qh == ``LeanCFrontend.Ast.QualType.mk do return true
+  let (uh, uargs) ← headOf (argN qargs 1)
+  if uh == ``LeanCFrontend.Ast.Quals.mk then
+    let (vh, _) ← headOf (argN uargs 1)
+    if vh == ``Bool.true then return false
+  let (ch, _) ← headOf (argN qargs 0)
+  return ch == .anonymous || ch == ``LeanCFrontend.Ast.CType.pointer
+
+/-- Whether `e` may be a variable: `.var` as an lvalue, named by its own
+name (a block, `refBlock`), of a type `tyShape` may accept. -/
+def varShapeOf (tyShape : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
   let (vh, vargs) ← headOf (argN args 0)
@@ -181,7 +193,15 @@ def varShape (e : Expr) : MetaM Bool := do
       if oh == ``Option.some then return false
   let (ch, _) ← headOf (argN args 2)
   unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
-  intTyShape (argN args 1)
+  tyShape (argN args 1)
+
+/-- Whether `e` may be an integer variable: `.var` as an lvalue, of a
+type `intTy` may accept. -/
+def varShape (e : Expr) : MetaM Bool := varShapeOf intTyShape e
+
+/-- Whether `e` may be a pointer variable `readPtr` reads: `.var` as an
+lvalue, of a type `ptrTy` may accept. -/
+def ptrVarShape (e : Expr) : MetaM Bool := varShapeOf ptrTyShape e
 
 /-- Whether an array type may have no runtime bound (`runtimeArray`
 false): each level's length fixed or incomplete, not a variable length,
@@ -213,9 +233,10 @@ def decayShape (e : Expr) : MetaM Bool := do
   unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
   staticArrayShape (argN args 1)
 
-/-- Whether `e` may be a pointer `ptrVal` evaluates: the decay of a
-named array (`decayShape`), or a pointer of that kind plus or minus an
-integer (`ptrVal`'s cases); `pure` screens the index. -/
+/-- Whether `e` may be a pointer `ptrVal` evaluates: the read of a
+pointer variable (`ptrVarShape`), the decay of a named array
+(`decayShape`), or a pointer of that kind plus or minus an integer
+(`ptrVal`'s cases); `pure` screens the index. -/
 partial def ptrShape (pure : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
   let (h, args) ← headOf e
   unless h == ``LeanCFrontend.Ast.Expr.mk do return true
@@ -223,7 +244,9 @@ partial def ptrShape (pure : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
   match nh with
   | ``LeanCFrontend.Ast.ExprNode.conv =>
     let (kh, _) ← headOf (argN nargs 0)
-    unless kh == ``LeanCFrontend.Ast.ConvKind.arrayDecay || kh == .anonymous do return false
+    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then return ← ptrVarShape (argN nargs 1)
+    if kh == .anonymous then return (← ptrVarShape (argN nargs 1)) || (← decayShape (argN nargs 1))
+    unless kh == ``LeanCFrontend.Ast.ConvKind.arrayDecay do return false
     decayShape (argN nargs 1)
   | ``LeanCFrontend.Ast.ExprNode.ptrAdd => return (← ptrShape pure (argN nargs 0)) && (← pure (argN nargs 1))
   | .anonymous => return true
