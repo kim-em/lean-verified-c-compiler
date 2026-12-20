@@ -1898,10 +1898,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   containing #365, at the latest pre-7b-5's, carries 7c-0's native-node
   compatibility and interim refusals (in the bodies the intake checks;
   #880's unchecked `sharedFunctions` bodies excepted) before 7b (and so before S2b and
-  P4), even where an earlier pin supplied #219; if the same repin is
-  the first to include #219 (95117f83) and runs pre-7b-3's checks, 7b
-  depends on that repin through #219 (VLA admission and S2b can still
-  precede the `alloca` source admission).
+  P4), #219 (95117f83) being already in the pin since #749's bump,
+  whose checks pre-7b-3 runs without a repin (VLA admission and S2b can
+  still precede the `alloca` source admission).
 - **lean-c-frontend, an erased `sizeof` operand bound:** a marker that
   survives elaboration and serialisation, recording that a variably
   modified type name was erased from a `sizeof` operand whose own type
