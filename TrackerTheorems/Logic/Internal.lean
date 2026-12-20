@@ -69,8 +69,8 @@ theorem exec_bodyEnd {L : Linked} {E : EnvSpec} {log : List Event} {Q : State �
     Exec L E log Q (.expr (.val w fp) .discard (.seq [] (.endBlock bs (.endBlock bs' .stop))) a stk m) :=
   only_discardV.exec (exec_nullSeqEnd (exec_nullEnd (exec_nullEnd (only_nullStop.exec h))))
 
-theorem ArgVals.valsOf {kas : List RExpr} {vs : List Int} (h : ArgVals kas vs) :
-    ∃ fps, C.valsOf kas = some (vs.map Val.int, fps) ∧ ∀ f ∈ fps, Reads f := by
+theorem ArgVals.valsOf {kas : List RExpr} {vs : List Val} (h : ArgVals kas vs) :
+    ∃ fps, C.valsOf kas = some (vs, fps) ∧ ∀ f ∈ fps, Reads f := by
   induction h with
   | nil => exact ⟨[], rfl, by simp⟩
   | cons hr _ ih =>
@@ -88,7 +88,7 @@ continuation not in an `asm` (`NotAsm`), given a call step from it
 theorem exec_readyN_internal {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop}
     {a : Act} {m : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
     {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {bf : BlockId} {kas : List RExpr}
-    {vs : List Int} {c : ExprCont} {kk : Cont} {stk : List Frame}
+    {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame}
     (hc : NotAsm c) (hav : ArgVals kas vs) (hint : CallsInternal L m (readyN r t lv pT lf es fty gen ty bf kas))
     (hcs : ∃ s, CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m none s)
     (hk : ∀ s, CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m none s → Exec L E log Q s) :
