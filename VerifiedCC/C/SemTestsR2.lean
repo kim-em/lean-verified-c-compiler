@@ -201,8 +201,9 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
 
 /-! ### A name only a typed initialiser keeps (issue #922)
 
-`extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;`, as
-the frontend elaborates it: the typed initialiser keeps the condition,
+`int a[2]` only declared (defined by foreign code), `int b;` and
+`int *p = (int *)((char *)a + 1) ? &b : 0;`, as the frontend elaborates
+them: the typed initialiser keeps the condition,
 which names `a`, and the flattened one is the address of `b` alone.
 `usedSyms` counts the typed reference, so `a`, only declared (defined by
 foreign code), is a symbol of the program with a block, and

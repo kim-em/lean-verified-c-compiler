@@ -2589,13 +2589,13 @@ form is refused by the driver (`Driver.BoolInit`). The control: a
 declaration of `a` that no initialiser names has none. -/
 theorem typed_only_refs_used : True := by
   run_tac do
-    expectEq (aUsedResolves? "extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;")
+    expectEq (aUsedResolves? (declKw ++ " int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;"))
       (some (true, true, ["a", "b"], ["b"]))
   run_tac do
-    expectEq (aUsedResolves? "extern int a[2]; int b; struct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };")
+    expectEq (aUsedResolves? (declKw ++ " int a[2]; int b; struct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };"))
       (some (true, true, ["a", "b"], ["b"]))
-  run_tac do expectEq (aUsedResolves? "extern int a[2]; _Bool f = a + 1;") (some (true, true, ["a"], []))
-  run_tac do expectEq (aUsedResolves? "extern int a[2]; int b; int *p = &b;") (some (false, false, ["b"], ["b"]))
+  run_tac do expectEq (aUsedResolves? (declKw ++ " int a[2]; _Bool f = a + 1;")) (some (true, true, ["a"], []))
+  run_tac do expectEq (aUsedResolves? (declKw ++ " int a[2]; int b; int *p = &b;")) (some (false, false, ["b"], ["b"]))
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
@@ -3802,8 +3802,8 @@ theorem visibility_pruned_ref : True := by
   -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
   -- with no reference to `a`, nor a body for `f`.
   run_tac do expectEq (← hiddenHeaderIntake
-    "__attribute__((visibility(\"hidden\"))) extern int a[2];\nstatic int *p = a ? 0 : (int *)0;" "0") "ok"
-  run_tac do expectEq (← hiddenHeaderIntake "extern int a[2];\nstatic int *p = a ? 0 : (int *)0;" "0") "ok"
+    ("__attribute__((visibility(\"hidden\"))) " ++ declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake (declKw ++ " int a[2];\nstatic int *p = a ? 0 : (int *)0;") "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
     "static inline int f(void) { __asm__(\"nop\"); return 1; }\nstatic int *p = f ? 0 : (int *)0;" "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
