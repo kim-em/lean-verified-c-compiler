@@ -361,6 +361,50 @@ def checkHand : IO Unit := do
   check ((X64.codePos o fns 0 trF (X64.place trF)).length == (X64.emitFunc o fns 0 trF (X64.place trF)).length)
     "hand-built: one position per directive"
 
+/-- A volatile store (line 20) and an ordinary instruction after it (line
+21), then a volatile load (line 23) and an ordinary instruction (line
+24): each access's label (`volLabel`, before its access instruction)
+takes no row, so each access's code, the load's result-home write
+included, keeps its line, and the next instruction its own. -/
+def volF : X64.Mx.Func where
+  name := { name := "vf" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, ⟨0⟩)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.vstore .b32 { base := .reg ⟨0⟩ } (.imm 7), .alu .add .b64 ⟨1⟩ ⟨0⟩ (.imm 1),
+            .vload .b32 ⟨2⟩ { base := .reg ⟨0⟩ }, .alu .add .b64 ⟨3⟩ ⟨2⟩ (.reg ⟨1⟩)],
+          term := .ret (some (.b64, ⟨3⟩)) })]
+  pos := [(0, { body := [some ⟨"t.c", 20⟩, some ⟨"t.c", 21⟩, some ⟨"t.c", 23⟩, some ⟨"t.c", 24⟩], term := some ⟨"t.c", 25⟩ })]
+  declPos := some ⟨"t.c", 19⟩
+
+def checkHandVol : IO Unit := do
+  check volF.posAligned "volatile: the table is the shape of the blocks"
+  let o := optsAt .O0
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF], lines := true }
+  let obj ← getObj "volatile" (X64.emit o u X64.place)
+  let asm := obj.asm.print
+  let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
+  check ((fr.filter (·.2.startsWith "movl %eax, (%rcx)")).map (·.1.2) == [20]) s!"volatile: the store's row {fr}"
+  check ((fr.map (·.1.2)).eraseDups == [19, 20, 21, 23, 24, 25]) s!"volatile: the rows in order {fr}"
+  check ((fr.filter (·.2.startsWith "addq %rcx, %rax")).map (·.1.2) == [21, 24]) s!"volatile: the additions' rows {fr}"
+  check ((fr.filter (·.2.startsWith "movl (%rcx), %eax")).map (·.1.2) == [23]) s!"volatile: the load's row {fr}"
+  -- the load's continuation, just after its read: the zero extension,
+  -- then the result-home write, both on the load's row
+  let ir := fr.findIdx (·.2.startsWith "movl (%rcx), %eax")
+  check ((fr[ir + 1]?.map (·.1.2)) == some 23 && (fr[ir + 1]?.map (·.2.startsWith "movl %eax, %eax")) == some true)
+    s!"volatile: the load's zero extension's row {fr}"
+  check ((fr[ir + 2]?.map (·.1.2)) == some 23 && (fr[ir + 2]?.map (·.2.startsWith "movq %rax, ")) == some true)
+    s!"volatile: the load's home write's row {fr}"
+  -- the table: the four-byte store, then the four-byte load, at their positions
+  check (obj.vols.map (·.2) == [⟨true, 4⟩, ⟨false, 4⟩]) s!"volatile: the table {repr obj.vols}"
+  check ((obj.vols.map (·.1)).zip ["_0_v0v0", "_0_v0v2"] |>.all fun (l, t) => l.endsWith t)
+    s!"volatile: the table's labels {repr obj.vols}"
+  let fns := X64.funcNames u
+  check ((X64.codePos o fns 0 volF (X64.place volF)).length == (X64.emitFunc o fns 0 volF (X64.place volF)).length)
+    "volatile: one position per directive"
+
 def main : IO Unit := do
   checkLocate
   for l in [OptLevel.O0, .O1] do
@@ -370,6 +414,7 @@ def main : IO Unit := do
   checkFixture4
   checkNames
   checkHand
+  checkHandVol
 
 /-- Every check above, run when the file is elaborated. -/
 theorem line_rows : True := by
