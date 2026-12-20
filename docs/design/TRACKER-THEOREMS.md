@@ -42,8 +42,11 @@ That layer is built in three PRs. P1 has landed (#910, with rgb):
 - **P3,** members, stores through a pointer, local arrays and aggregate
   initialisers, with cells, words and records.
 
-Not yet covered by either: `&`, `&&`, and pointer arguments to internal
-calls (section 7).
+Not yet covered by either: `&`, `&&` and `||`, and pointer arguments to
+internal calls (section 7). PR 7 (section 12) takes all of them:
+listsort needs `tail = &head` and `fast && fast->next`, which must skip
+the dereference when `fast` is null (C17 6.5.3.2p3, 6.5.13p4,
+6.5.14p4).
 
 ### 1.2 The call-in bridge
 
@@ -179,7 +182,9 @@ to the world's environment, and its `funDefIn_main` (every
 zero-parameter definition is `main`) is replaced by the target derived
 from `SymsAt` and the entry address, so a unit with a `static int
 helper(void)` can supply `Top.Facts`. All three rows use that
-interface.
+interface. Under section 3.5's headroom alternative, a world with an exposure
+gets a variant of the hosted caller that admits no entry allocation
+(PR 1a); the other worlds keep `hostedTopAt`.
 
 **Only the listed contracts are installed.** So a world that lists only
 `putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi and rgb are restated as
@@ -531,7 +536,12 @@ fact. Two repairs are implementable:
   releases any machine continuation needs a new disjunct in
   `Correctness.lean`'s statement text, which goes to Kim's review, and the
   composition work docs/design/RESOURCE-FAULT.md describes (its
-  transitivity counterexample for the general improvement relation). A
+  transitivity counterexample for the general improvement relation).
+  The sample machine template then needs the same fourth case: a source
+  resource stop after a prefix the machine behaviour extends, with the
+  same release condition, in `MachineSpecOf` (section 3.3), in section
+  3.4's list of cases and in section 8.4's corollary. A case in `Says`
+  or `Leaves` gives `P` of that source behaviour, not the match. A
   resource stop that is only matched, not releasing, needs no such
   change. The sample facts then need a case for the
   new behaviour, which today's `Says`, `Leaves` and `Exits` map to
@@ -915,11 +925,13 @@ The rules every contract follows:
    the terminator is the first null (C17 7.1.1p1). `s` is unique where
    the view's `byte` is single-valued on the range read: in `A, 0, B, 0`
    only `A` qualifies. `SharedView.byte` is a relation with no such
-   field, and a hand-built view relating `a` to both 0 and 65 admits
-   `[]` and `[65]`, so the call lemmas prove that the views they apply
-   to (those of well-formed memories, `Mem.histView`'s) are
-   single-valued there, and state uniqueness under that premise; the
-   implication `StrAt → BytesAt` needs no such premise. `StrAt` requires
+   field: a hand-built view relating `a` to both 0 and 65, and `a + 1`
+   to 0, admits both `[]` and `[65]` (a fixture asserting both). The
+   view `allowed` reads is `m.sharedView`, so the lemma is stated over
+   `m.sharedView.byte` under `MInv m`: two witnesses at one address have
+   the same block, contents and base (`sharedAt_unique`), and `intByte`
+   gives one value, so `s` is unique. The implication `StrAt → BytesAt`
+   needs no such premise. `StrAt` requires
    the same. The tests
    include an object with two terminators and data between them. Each contract states the
    provenance check in `pre` and its response in terms of `BytesAt` at the
@@ -1371,6 +1383,10 @@ does not get:
 - **Volatile objects** in the bytes a call accesses, and **pointer
   fragments** in a copy's source (section 4.8).
 - **The length of `printf`'s output**, at most `INT_MAX` (section 4.3).
+  The contract could compute it from the rendering it already checks;
+  it is in `CallsOK` because the theorem bounds the whole rendering on
+  the call side, including an execution that fails early or idles before
+  any response.
 - **Writes to `stdout`** by the units (section 4.2).
 - **Calls to unlisted functions.** A function outside `W.libc` has
   `Contract.any`, whose response may write anything shared, `stdout`
@@ -1929,8 +1945,12 @@ buffer argument `bases[i] + off` and each scalar its value at its width.
 `CImplementsFrom` quantifies over every caller, a callback through
 `Contract.any` included, and one with the right operations could
 otherwise pass the output buffer in the input's place. `.alloc a n`
-carries no alignment, so `spec.pre` reuses `callTop`'s entry predicate,
-each base a multiple of its buffer's alignment included (C17 6.3.2.3p7,
+carries no alignment, so `spec.pre` reuses the descriptor part of
+`callTop`'s entry check, a named predicate over the allocations, writes,
+alignments and arguments (`CallEntry` has no target address, and a
+callback may have a non-empty history; the first-entry history and the
+target stay in `callTop`, and `SymAddr` supplies the target in the
+bridge), each base a multiple of its buffer's alignment included (C17 6.3.2.3p7,
 6.5.3.2p4). The tests include correct operations with swapped pointer
 arguments, with an altered scalar, and with an odd base for an aligned
 buffer. The proof gets the memory
@@ -2399,7 +2419,8 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 6. **TRUSTED: getchar with a fixed stdin**, with its tools (about 600),
    then **wc** (about 1000), which also needs PR 4's `printf` rules.
 7. **Internal calls with pointers, and eventful function specifications**
-   (section 7). About 1500 lines.
+   (section 7), with the expression rules for `&`, `&&` and `||`
+   (section 1.1). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
    and `BytesAt` `strlen` uses). Its `memcpy` is the tracker-only
    `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract, with
@@ -2443,7 +2464,11 @@ Each program PR waits for the contracts and tools it uses.
 **What touches `VerifiedCCSpec`.** Apart from the conditional changes
 below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 
-- PR 1a: `hostedTopAt` and the `CallIn` descriptor;
+- PR 1a: `hostedTopAt` and the `CallIn` descriptor; under section 3.5's
+  headroom alternative, also the hosted caller variant that admits no
+  entry allocation, selected by `envOf` for worlds with an exposure,
+  with the paired verdict as its test (fib's world accepts a read-free
+  entry allocation, times' refuses it);
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
 - PR 6: `getcharFrom`;
 - PR 8: the memfns, `malloc` and `free`;
