@@ -1735,7 +1735,8 @@ settled details:
   than a temporary, the first in list order on a tie (`Select.munch`,
   `Select.larger`), and with none `baselineFor` of
   the node's signature; it is well-founded on the expression's size
-  (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
+  (`Pat.matchTop_size`). A temporary is a leaf: no optional rule is tried at it (`Select.pick`
+  gives it its baseline rule),
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
   `selectWith opt` is selection with the rules `opt`, and `select` was
