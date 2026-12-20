@@ -399,6 +399,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       cases hs with
       | exec h => rw [exec_call_stuck] at h; cases h
       | execWrong h => rw [exec_call_stuck] at h; cases h
+      | vol h => simp [vexec] at h
+      | volWrong h => simp [vexec] at h
       | callInt hfd hfr hfit hlo hblk hin => exact hInt _ _ _ _ (hfdir.symm.trans hfd) hfr hlo _ hblk hin
       | callFault hfd hfr hfit hlt => exact hFault _ _ _ (hfdir.symm.trans hfd) hfr hlt
       | callBad hfd hfit => exact (hBad _ _ (hfdir.symm.trans hfd) hfit).elim
@@ -462,6 +464,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       cases hs with
       | exec h => rw [exec_callInd_stuck] at h; cases h
       | execWrong h => rw [exec_callInd_stuck] at h; cases h
+      | vol h => simp [vexec] at h
+      | volWrong h => simp [vexec] at h
       | callIndInt hsa' hfd hfr hfit hlo hblk hin =>
         rw [hsym] at hsa'; cases hsa'
         exact hInt _ _ _ _ hfd hfr hlo _ hblk hin

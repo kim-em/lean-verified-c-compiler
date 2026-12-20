@@ -451,6 +451,10 @@ theorem exec_unit : exec (P.map Destruct.unit) FL = exec P FL := by
   funext R a m i
   cases i <;> simp only [exec, writable_unit]
 
+theorem vexec_unit : vexec (P.map Destruct.unit) FL = vexec P FL := by
+  funext R a m i
+  cases i <;> simp only [vexec, writable_unit]
+
 /-- A function found in the units is one of a unit's functions. -/
 theorem findDef_mem {s : C.Sym} {u : Nat} {fn : Func} (h : findDef P s = some (u, fn)) : ∃ m ∈ P, fn ∈ m.funcs := by
   have hm := List.mem_of_find?_eq_some h

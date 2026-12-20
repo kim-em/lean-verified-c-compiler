@@ -41,9 +41,15 @@ This file reduces it to per-step obligations, and proves the reduction.
   (`BodyAt`: before the code of instruction `k` of block `l`, `k` the
   body's length for the terminator; `EntryAt`: at the function's label
   after a call in; `ContAt`: just after a call's `call` instruction, after
-  an external call returned): the program counter at the placed code
+  an external call returned, or just after a volatile load's access,
+  before its result's store, `ContSite`): the program counter at the placed code
   (`Placement`, from the link), `rsp` at the frame, every virtual
-  register's home holding its value (`HomeIn`, as `HomeVal`), the frames
+  register's home holding its value (`HomeIn`, as `HomeVal`; at
+  `EntryAt` the parameters are where the call put them, in argument
+  registers or stack slots, and the prologue stores them into their
+  homes; at `ContAt` every home but the destination's, if the call or
+  volatile load has one: its result is in `rax` (or `%xmm0`), and
+  `callRet` stores it into its home), the frames
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
@@ -287,7 +293,8 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
 of a function's code (its first entry label), and of the code just after the `call` instruction
-of the call that is instruction `k`. That the code emission gives each
+of the call that is instruction `k` (or, for a volatile load there, just
+after its access: where its `callRet` begins). That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
 structure Placement where
@@ -429,7 +436,25 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
 
-/-- The return address of the call at instruction `k` of block `l`. -/
+/-- Instruction `k` of block `l` of `c`'s function is one whose code
+continues, at its continuation (`contAddr`), with `callRet` of its
+result `ret` (the store of a result into its home, from `rax` or, a
+floating one, `%xmm0`; nothing for no result): a call (`CallSite`), or
+a volatile load `vload w d _`, whose result is `(w, false, some d)`,
+from `rax` (volatile part (c)).
+A load's code is its address and its access (`callPre`), then exactly a
+call's `callRet`; its access's step completes the source's volatile
+event, so the code after it is a continuation, as after a call's
+return. Only `ContAt` uses this: a frame's return address is a call's
+(`Rest`'s `CallSite`), never a load's. -/
+def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool × Option Mx.VReg))
+    (is : List Mx.Instr) (t : Mx.Term) : Prop :=
+  CallSite c l k ret is t ∨
+    ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
+      ∃ w d x, ret = some (w, false, some d) ∧ b.body[k]? = some (.vload w d x)
+
+/-- The return address of the call at instruction `k` of block `l`, or
+the address just after the access of a volatile load there. -/
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
@@ -564,7 +589,8 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
 
-/-- Just after the `call` of instruction `k - 1`, its callee returned:
+/-- Just after the `call` of instruction `k - 1`, its callee returned
+(or just after the access of a volatile load `k - 1`: `ContSite`):
 the result's low bits, of the result's width, in `rax`, or for an SSE
 one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
 above the width, which the code after the call discards when it
@@ -572,7 +598,7 @@ zero-extends the result into its destination's home), every other home
 holding its value. -/
 def ContAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
-  ∃ k' ret is t, k = k' + 1 ∧ CallSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
+  ∃ k' ret is t, k = k' + 1 ∧ ContSite a l k' ret is t ∧ s.pc.toBitVec = contAddr E a l k' ∧
     (s.data.regs.get64 .rsp).toNat = a.sp ∧
     (∀ w r, Mx.Instr.retReg ret = some (w, r) → a.regs r = Val.zext w (retVal (Mx.Instr.retFlt ret) s.data)) ∧
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ Mx.Instr.retReg ret → p.2 ≠ v) →

@@ -182,6 +182,26 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
     | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | @vol _ _ _ _ _ _ ev ρ' m' h =>
+    rw [vexec_unit, accReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    | ok p =>
+      rcases p with ⟨ev', ρ, m''⟩
+      rw [hsrc] at hrel
+      obtain ⟨rfl, rfl, hup⟩ := hrel
+      exact ⟨_, _, Step.vol hsrc, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
+    | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | volWrong h =>
+    rw [vexec_unit, accReserved_rel hs hstk] at h
+    have hrel := vexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : vexec P FL (accReserved FL a stk) a m i with
+    | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
+    | wrong => exact ⟨_, _, Step.volWrong hsrc, .wrong⟩
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @callInt _ f args ret _ _ _ _ u fn' fr b' ρ' h1 h2 h3 h4 h5 h6 =>
     have habi := call_args hpos hrg
     rw [hs.unit] at h1

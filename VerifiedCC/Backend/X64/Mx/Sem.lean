@@ -494,7 +494,7 @@ def fget (f : C.FFmt) (v : BitVec 64) : BitVec f.bits := v.setWidth f.bits
 binary32 value's upper half is zero, docs/design/FLOATS.md, section 9). -/
 def fput {f : C.FFmt} (x : BitVec f.bits) : BitVec 64 := x.setWidth 64
 
-/-- One instruction other than a call, in activation `a` with the
+/-- One instruction other than a call or a volatile access (`vexec`), in activation `a` with the
 reserved bytes `R`: the new registers and memory. -/
 def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .mov w dst src => do
@@ -555,7 +555,32 @@ def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .ftest f dst x => do
       let c ← Res.ofOption (C.fltTruth (fltVal f (fget f (a.regs x))))
       pure (a.regs.setW .b32 dst (boolBits c), m)
-  | .call .. | .callInd .. => .stuck
+  | .call .. | .callInd .. | .vload .. | .vstore .. => .stuck
+
+/-- **A volatile access** (volatile part (c)), in activation `a` with
+the reserved bytes `R`: its event, and the new registers and memory. A
+`vload` reads as `mov` from memory and a `vstore` writes as `store`,
+with the same checks; when they pass, the event is the access's
+(`C.Event.vol`: the address, and the bits read or written at the
+access's width, as `.mk`), and when one fails the result is `.wrong`,
+with no event (`Step.volWrong`, silent).
+Every other instruction has none (`.stuck`). -/
+def vexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)
+  | .vload w dst x => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      pure (.vol false p (.mk w.n (low w (ofBytes bs))), a.regs.setW w dst (low w (ofBytes bs)), m)
+  | .vstore w x src => do
+      let v ← readOp FL R a m w src
+      let p ← Res.ofOption (addrOf FL a x)
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v)
+      pure (.vol true p (.mk w.n (low w v)), a.regs, m')
+  | _ => .stuck
+
+/-- An instruction is run by at most one of `exec` and `vexec`. -/
+theorem exec_or_vexec_stuck (R : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
+    exec P FL R a m i = .stuck ∨ vexec P FL R a m i = .stuck := by
+  cases i <;> first | exact .inr rfl | exact .inl rfl
 
 /-- Assign values to parameters simultaneously. -/
 def assignParams (ρ : Regs) : List VReg → List (BitVec 64) → Regs
@@ -662,6 +687,11 @@ inductive Step : State → Option C.Event → State → Prop
   | exec {a i is t stk m ρ m'} : exec P FL (accReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
   | execWrong {a i is t stk m} : exec P FL (accReserved FL a stk) a m i = .wrong →
+      Step (.run a (i :: is) t stk m) none .wrong
+  /-- A volatile access, with its event (`vexec`). -/
+  | vol {a i is t stk m ev ρ m'} : vexec P FL (accReserved FL a stk) a m i = .ok (ev, ρ, m') →
+      Step (.run a (i :: is) t stk m) (some ev) (.run { a with regs := ρ } is t stk m')
+  | volWrong {a i is t stk m} : vexec P FL (accReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A call to a function of the units: the callee's frame below the
   aligned stack pointer, its parameters holding the arguments, its

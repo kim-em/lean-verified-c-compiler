@@ -275,7 +275,7 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     · simp only [Mx.envReserved, hst' x hx, Bool.false_and]
     · simp only [Mx.envReserved, Mx.pendSps, Bridge.Flat.inWindows, List.any_cons] at hw ⊢
       simp [hw]
-  refine ⟨k, ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨k, ret, is, t, rfl, .inl ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
   · show (Int64.ofBitVec ra).toBitVec = _
     rw [Int64.toBitVec_ofBitVec, hra]; rfl
   · show (d'.regs.rsp.toBitVec).toNat = c.sp

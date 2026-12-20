@@ -159,8 +159,8 @@ theorem EmitHyps.entryCont {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EntryCo
   entryCont_of_body hP H.term H.paramsFit H.shape
     (bodySim_of hP H.term H.tramp H.slots H.store H.envAgree.stackLo H.callBody)
 
-/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry
-or after a call. -/
+/-- **Any position** of a body: `BodySim` there, `EntryCont` at an entry,
+after a call or after a volatile load's access. -/
 theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
     ∀ s ctl h a code term stk m, OInv E.I (.run s ctl h) → Match E (.run s ctl h) (.run a code term stk m) →
       SimAtI E (.run s ctl h) (.run a code term stk m) := by
