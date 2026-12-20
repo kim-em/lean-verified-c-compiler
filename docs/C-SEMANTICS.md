@@ -12533,7 +12533,7 @@ that direction are under *Restrictions of the supported domain* and
 | Structures and unions | 6.2.4p6, 6.8p3 | `slice.goto-reinit` (tests/intake/reject/goto-reinit.c) and `slice.jump-init` (tests/intake/reject/goto.c) |
 | Structures and unions (summary; the cited definitions give the exact conditions: on the `Step.initIndet` path a union's other member, or a structure's unstored member or padding, starts as `.undef`, and while it holds `.undef` a load of it follows the load rule, `Mem.LoadChar`, `Mem.Decode`: a character load can pick, a plain multi-byte integer load gives `mixed`, `c17-147`) | 6.2.6.1p6, p7 | `slice.init` (`Slice.checkCompInit`: an automatic union, or automatic object holding one by value, declared without an initialiser; tests/intake/reject/struct-union-uninit.c, struct-holds-union-uninit.c, `comp_init`), `slice.jump-init` (a jump past a declaration with an initialiser; tests/intake/reject/goto.c), `slice.type` (a declared object) and `slice.member` (an ordinary member selection) for `_Bool` members (`Slice.memberOk`, `Slice.checkMember`), and `slice.expr` for a bit-field access, a `_Bool` one included; receiving `.undef` bytes another way (a copy, a store, allocated storage) does not itself trigger `slice.init` (`c17-147`, `c17-149`) |
 | Compound literals | 6.5p2 | `slice.expr`, which refuses compound literals (tests/intake/reject/complit-bitfield.c) |
-| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0, or, in an array of scalars, an indeterminate value, `c17-147`; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
+| Known imprecisions (a value that may read a subobject of the object it initialises before its store, which the zero prefill gives 0, or, in an array of scalars, an indeterminate value, `c17-147` for a multi-byte integer element, where a character element picks a byte; since `Step.initEarly` also a subobject an earlier step stores) | 6.7.9p23, 6.2.6.1p5, 6.3.2.1p2 | `slice.init-order` (`Slice.compSelfUseAt?`, `Slice.selfReadAt?`; tests/lean/IntakeTests.lean, the self-read guards; tests/intake/reject/init-self-read.c) |
 | Volatile accesses | 6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7 | `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c) |
 | Atomics | 7.17.7, 6.7.3p6 | `profile.atomics` (the frontend's profile; tests/intake/reject/atomic-call-cast-away-volatile.c) |
 | Atomics (buffer forms, no rule: lock-free, constant order, matching non-volatile buffer; GCC's `atomic_init` among them; stuck, a coverage restriction listed here for the refusal, not a decision-72 case) | 7.17.7.1–7.17.7.4, 7.17.2.2 | `slice.atomic` (tests/lean/IntakeTests.lean, the `__atomic_load(&x, &out, 0)` guard) and, in the driver, `profile.atomics` |
@@ -15040,8 +15040,10 @@ refusal.
   same leaf survive, `checkReplicated`, both `slice.range`), a value
   naming the object with a zero or string step
   (below), and, since #440 PR 3b, an integer-to-pointer conversion in a
-  value beside another value that may read an object or have a side
-  effect (`intToPtrSiblingAt?`). Lifting the refusal means the semantics adopting layout order
+  value beside another value, at a different source byte offset, that
+  may read an object or have a side effect (`intToPtrSiblingAt?`; the
+  copies of one range value share an offset and fall to
+  `checkReplicated` instead). Lifting the refusal means the semantics adopting layout order
   (decision 43; docs/COMPLETENESS.md). Zero steps and string steps carry
   no source position. An explicit `{}` (GNU and C23) and a string take
   their initialiser's place in the list, and an implicit zero, for a
@@ -15432,7 +15434,9 @@ refusal.
   declare): the driver reports the frontend's well-typedness failure
   before the slice check, and `Slice.check` alone gives `slice.range`.
   Any other range of more than one element repeats each leaf of its value
-  at each element: an expression as a store with the same value
+  at each element, in an automatic object's steps (a static object has a
+  typed initialiser and flattened data instead, checked below): an
+  expression as a store with the same value
   expression, in which the frontend's syntactic test finds no object read
   and no side effect (among the operands the frontend's traversal keeps:
   both arms of a conditional, so `[0 ... 1] = 1 ? 7 : n` gets a
@@ -15463,7 +15467,9 @@ refusal.
   the shipped `Slice.check` refuses its floating constant, `slice.expr`); each
   evaluation of `0.0 / 0.0` may give its own quiet NaN); lifting that refusal needs
   the value shared, or shown safe to repeat (one result, and the same
-  definedness, effects and state as a single evaluation), not the
+  definedness, effects and observable state and future behaviour as a
+  single evaluation, not equal memory records: a repeated pointer
+  comparison adds an equal placement constraint twice), not the
   temporary's lift. A compound literal evaluates a repeated store expression once
   and holds it for each element (`Red.litHold`). For a
   direct AST client that replicates a value that reads an object in a
@@ -15475,9 +15481,10 @@ refusal.
   so with the steps `store
   [0].x i`, `store [0].y ++i`, `store [1].x i` of `struct P a[2] = {[0
   ... 1].x = i, [0].y = ++i};` (layout order) the increment can come
-  between the two reads, a result GCC's single evaluation excludes, which can
-  lead to undefined behaviour the program does not have under GCC (`1 /
-  (a[0].x == a[1].x)`). The intake refuses that too (`slice.range`,
+  between the two reads, a result a single evaluation excludes (GCC
+  11.5 at `-O0 -fPIE` loads `i` once for this source and reuses it),
+  which can lead to undefined behaviour a single evaluation does not have
+  (`1 / (a[0].x == a[1].x)`). The intake refuses that too (`slice.range`,
   `Slice.checkReplicated`): a store of one initialiser counts when its
   value may read an object or have a side effect, or computes with
   floating values (the floating test above), and two counted stores
@@ -15492,15 +15499,21 @@ refusal.
   above. *Less defined than GNU C (C17
   6.7.9p23 makes the initializer expressions' evaluations
   indeterminately sequenced, and 6.7.9p19 orders the initialisation in
-  list order; the evaluate-once rule of `[lo ... hi]` is GNU's range
-  designators'), for such a replicated value: kept out by* `slice.range`
+  list order; GNU's range designators promise that the side effects of a
+  `[lo ... hi]` value, when it is evaluated, are not repeated for each
+  element (an overridden one's may be omitted), and promise no single
+  evaluation of a value without them, so the comparison with GCC is
+  GCC 11.5's measured single evaluation in the cases above), for such a
+  replicated value: kept out by* `slice.range`
   (`Slice.checkReplicated`; the frontend no longer replicates a value
   that reads an object or has side effects, and its temporary is
   refused by `Slice.checkLocal`; it still replicates the values that read
   nothing, floating operations and integer-to-pointer conversions among
   them, which `Slice.checkReplicated` refuses). Lifting
-  the refusal of the temporary means admitting its assignment in the
-  first store and its reads in the later ones (docs/COMPLETENESS.md).
+  the refusal of a live temporary means admitting its assignment in the
+  first store and its reads in the later ones; a temporary no surviving
+  store uses has the smaller lift of removing its declaration
+  (docs/COMPLETENESS.md).
   A braced range value that is not constant, with one of its elements'
   members overridden later, is elaborated differently from the pinned
   GCC: in `int z; struct P a[2] = {[0 ... 1] = {7, &z}, [0].x = 2, [1].x

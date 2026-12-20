@@ -643,9 +643,10 @@ structural comparison of `Ast.Program`).
      `Step.initS`; a structure would read the prefill's 0,
      `Step.initAgg`, where C17 has an indeterminate, possibly unspecified
      value), whose use the semantics makes undefined where C17 gives an
-     unspecified value (`c17-147`: copying it into another element is
-     defined, a later use needing its value, such as returning it, is
-     not). The pinned frontend and GCC 11.5 at
+     unspecified value for a multi-byte integer element (`c17-147`:
+     copying it into another element is defined, a later use needing its
+     value, such as returning it, is not; a character element's read
+     picks a byte instead, defined, and is refused all the same). The pinned frontend and GCC 11.5 at
      `-O0` evaluate `{1, a[0]}`'s `a[0]` after the store of 1 and give 1.
      Main refused it as well, for the frontend's hoisting of the value
      before every store (`Slice.checkHoisted`, retired with lean-c-frontend's
@@ -745,9 +746,10 @@ structural comparison of `Ast.Program`).
   refused; `int a[4] = {[0 ... 3] = n};`, refused before for its
   replicated reads (`checkReplicated`), is refused for the temporary too
   (`tests/lean/IntakeTests.lean`, the range guards). A range with no
-  temporary repeats each leaf of its value at each element (an
-  expression as a store, a string as a string step, `{}` as a zero
-  step); the intake accepts the repeated expression stores only when
+  temporary repeats each leaf of its value at each element, in an
+  automatic object's steps (an expression as a store, a string as a
+  string step, `{}` as a zero step; a static object's range is in its
+  typed initialiser and flattened data); the intake accepts the repeated expression stores only when
   every evaluation gives one value (`Slice.checkReplicated`, for an
   automatic object; a static one's typed initialiser is checked
   recursively, `Slice.checkStaticInit`, and its flattened values by
@@ -792,8 +794,9 @@ structural comparison of `Ast.Program`).
   for a structure-valued range the whole-structure assignment and reads
   as well; lifting the
   second needs the replicated value shared, or shown safe to repeat:
-  one result, and the same definedness, effects and state as a single
-  evaluation (a direct AST client's `(ticks++, 7)` has one result but
+  one result, and the same definedness, effects and observable state and
+  future behaviour as a single evaluation (not equal memory records: a
+  repeated pointer comparison records an equal constraint twice; a direct AST client's `(ticks++, 7)` has one result but
   increments twice).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,

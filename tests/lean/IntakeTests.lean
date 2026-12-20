@@ -350,6 +350,20 @@ theorem self_use_reasons : True := by
         "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }"] do
       unless has src "it reads the object, found syntactically and refused conservatively" do
         throwError m!"self-read reason: {repr (msgs src)}"
+    -- The boundary the converted case stands for: its second value is
+    -- under a conversion as if by assignment (`convAtWrite`), so it is
+    -- evaluated only as the head step; the unconverted one's is not.
+    let flags (src : String) : Option (List Bool) := (elab? src).map fun p =>
+      p.functions.toList.flatMap fun f => match f.body with
+        | some { body := .block _ ss, .. } => ss.toList.flatMap fun
+            | .init "a" st => st.toList.filterMap fun
+                | .store _ v => some (VerifiedCC.C.convAtWrite v)
+                | _ => none
+            | _ => []
+        | _ => []
+    unless flags "int f(void) { int a[2] = {1, a[0]}; return a[1]; }" == some [false, false] &&
+        flags "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }" == some [false, true] do
+      throwError m!"convAtWrite: {repr (flags "int f(void) { int a[2] = {1, (long)a[0]}; return a[1]; }")}"
     -- No diagnostic names a compiler-internal temporary.
     let rs := (elab? "struct P { int x; }; int f(int n) { struct P s = {1}; struct P a[2] = {[0 ... 1] = s, [0] = {3}, [1] = {4}}; int b[2] = {[0 ... 1] = n}; return a[0].x + b[0]; }").map
       fun p => (check p).toList.map (·.message)
@@ -408,6 +422,9 @@ theorem self_write_stored_accepted : True := by
       "int f(void) { int a[2] = {1, (0[a] = 9, 2)}; return a[1]; }",
       -- A write after the subobject's store, which GCC makes too (9).
       "int f(void) { int a[12] = {1, (a[0] = 9, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
+      -- A write after an earlier explicit store of 0 (GCC zeroes the array,
+      -- then stores the call's result into `a[0]`).
+      "int g(void); int f(void) { int a[12] = {0, (a[0] = g(), 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; return a[0]; }",
       "int f(void) { int x = x + 1; return x; }"].map ids?
     unless r.all (· == some []) do throwError m!"got {repr r}"
   trivial
@@ -1420,8 +1437,9 @@ theorem init_order_steps_rejected : True := by
     unless r.all (· == some ["slice.init-order"]) do throwError m!"got {repr r}"
     let c := ids? "int f(void) { int a[2] = {1, (a[0] = 9, 2)}; return a[0]; }"
     unless c == some [] do throwError m!"control: got {repr c}"
-    -- A string step, with element paths only (the array of arrays is
-    -- refused for its type too): the zero-or-string diagnostic.
+    -- A string step, with element paths only (the initialisation into
+    -- the array of arrays also gets `slice.init`, for each step): the
+    -- zero-or-string diagnostic.
     let ms := (elab? "int f(void) { char m[2][2] = {{1, (m[0][0] = 9, 2)}, \"x\"}; return m[0][1]; }").map fun p =>
       (check p).toList.filter (·.id == "slice.init-order") |>.map (·.message)
     unless ms.map (fun l => l.length == 1 && l.all (fun m => (m.splitOn "zero or string step").length > 1)) == some true do

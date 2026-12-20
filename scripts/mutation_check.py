@@ -2100,10 +2100,13 @@ MUTATIONS += [
          hunks=[("      | some o => ((p.functions.toList ++ p.sharedFunctions.toList).filter (·.name == o)).map (·.symbol)\n", "      | some o => (p.functions.toList.filter (·.name == o)).map (·.symbol)\n")],
          test=(INTAKE_TESTS, "prune_keeps_label_owner")),
     # Codex round 2 of PR #749: a read of a subobject before its store
-    # sees the zero prefill (`selfReadAt?`), and a replicated floating
+    # sees the zero prefill in a structure (`Step.initAgg`; refused first
+    # by `compSelfUseAt?`) or an indeterminate value in an array of
+    # scalars (`Step.initS`, `selfReadAt?`, this mutant's witnesses; since
+    # #785 every read of the object is refused), and a replicated floating
     # operation may choose another NaN at each store (`Expr.floatValued`).
     dict(id="s1-self-read",
-         what="Slice.selfReadAt?: a value reading a subobject no earlier step stored is in the slice",
+         what="Slice.selfReadAt?: a value reading the object is in the slice",
          file=SLICE,
          hunks=[("    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x [] v) then\n",
                  "    else if true then\n")],
