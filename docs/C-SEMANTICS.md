@@ -85,7 +85,7 @@ summarised here, not re-argued.
 | File | Defines |
 |---|---|
 | `BitField.lean` | bit-field reads and read-modify-write stores (`Mem.BFRead`, `Mem.BFWrite`), the bounds of a bit-field's initialisation (`BFInit`) |
-| `Layout.lean` | the layout of object types: the floating formats (`FFmt`, `fltFmt`, `cplxFmt`), sizes and alignments (`scalarSize`, `objSize`, `objAlign`, `compSize`), padding (`layoutSize`, `PadAt`, `LaidOut`) |
+| `Layout.lean` (in `VerifiedCCSpec/C/`) | the layout of object types: the floating formats (`FFmt`, `fltFmt`, `cplxFmt`), sizes and alignments (`scalarSize`, `objSize`, `objAlign`, `compSize`), padding (`layoutSize`, `PadAt`, `LaidOut`) |
 | `Mem.lean` | blocks, pointer values, bytes, values, placements, loads and stores, pointer operations, sharing with the environment |
 | `Float.lean` | floating point: ABI formats, constants, arithmetic, negation, comparisons, truth values, conversions (the C view of `lean-hardware-float`) |
 | `Complex.lean` | the complex types: values, negation, equality, truth values, GCC's multiplication and division as nondeterministic floating computations (`FComp`) |

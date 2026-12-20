@@ -4304,7 +4304,7 @@ used by `Red.compound`, `Red.ptrCompound`, `Red.fcompound`,
 ## Arrays of arrays in the C semantics (semantics first)
 
 `objSize`, `objAlign` (`C/Layout.lean`), `rowAlign` (`ptrAlign`) (`C/Value.lean`), `arrayExtent` (`C/Expr.lean`),
-`subobject`, `holdsComp` (`C/Step.lean`) and `constObj`
+`subobject`, `holdsComp` (`C/Subobject.lean`) and `constObj`
 (`C/Program.lean`) through arrays of arrays at any depth, checked by
 `C/SemTestsMultidim.lean`. The intake admits arrays of arrays of
 the integer and pointer types of the slice since aggregates PR C (*Arrays of arrays and pointers to arrays
