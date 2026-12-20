@@ -13,8 +13,8 @@ import VerifiedCC.Proof.Emit.SimEnv
   fits), the parameters are stored into their homes, and `jumpTo` reaches
   the entry block's first body position (`BodyAt`).
 * **The result's store** (`cont_reach`): just after a call's `call`
-  instruction (`ContAt`), `callRet` stores the result into its home and
-  reaches the next body position.
+  instruction or a volatile load's access (`ContAt`), `callRet` stores
+  the result into its home and reaches the next body position.
 * **`EntryCont`** (`entryCont_of_body`): both runs keep the source state,
   so the body position's simulation (`BodySim`) gives the start's
   (`evI_of_oreach`).
@@ -922,7 +922,7 @@ theorem entry_reach {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : ParamsFit
   · rw [← hMA x hx]
     exact hout x (.inl (hRa x hx))
 
-/-! ## The result's store after a call -/
+/-! ## The result's store after a call or a volatile load's access -/
 
 theorem callRet_allI (c : FCtx) (fl : Bool) (ret : Option (Bits × Mx.VReg)) : AllI (callRet c fl ret) :=
   allI_callRet c fl ret
@@ -1110,9 +1110,9 @@ theorem evI_of_oreach (hq : ∀ {l}, Quiet l → LblBy EM l []) {Inv : Open.OSta
 
 end EvRun
 
-/-- A source state whose match is after a call in (`EntryAt`) or a call
-(`ContAt`) simulates: the code there (the prologue, the result's store)
-runs to the body position. -/
+/-- A source state whose match is after a call in (`EntryAt`), or after
+a call or a volatile load's access (`ContAt`), simulates: the code there
+(the prologue, the result's store) runs to the body position. -/
 def EntryCont (E : ECtx) : Prop :=
   ∀ s ctl h a code term stk m l b k, a.fn.block l = some b → term = b.term → code = b.body.drop k →
     k ≤ b.body.length → a.heap = h → s.data.df = false →

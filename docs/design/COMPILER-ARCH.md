@@ -609,8 +609,10 @@ the target of its simulation).
 * **Semantics** (`Backend/X64/Mx/Sem.lean`, lane D): `Mx.lts ms FL`, over
   the same flat memory and layout as `Cfg.flatLTS`, virtual registers
   holding 64-bit values, the same events (a volatile access, `vload`
-  or `vstore`, is run by `Mx.vexec`, not `exec`, as one access of its
-  width, and its step, `Step.vol`, is labelled with its `.vol` event;
+  or `vstore`, is run by `Mx.vexec`, not `exec`, its volatile access
+  (the load's read of its address, the store's write of it; a store's
+  memory source is an ordinary read before it) of exactly its width,
+  and its step, `Step.vol`, is labelled with its `.vol` event;
   selection emits them from volatile part (c)'s c-1b-ii) and environment rules
   (including the private bytes, the record of live allocations, the call
   in by address, `Mx.findByAddr`, and `envStep`), and the same writable
@@ -697,13 +699,19 @@ the target of its simulation).
   the instruction's sequence, the callee-saved registers and the
   pending boundary crossings (`ctl`) are related as in the spike; index
   = Kraken instructions left in the current sequence.
-  A volatile access's sequence makes exactly one data access of its
-  width at the operand's address: a `vstore` is a `store`'s sequence, a
-  `vload` a memory `mov`'s (the access, then the zero extension and the
-  move to the destination's home). The step of that access is labelled
-  with it (`Open.memLabel`, access-exact), so it matches the `.vol`
-  event (`Abi.AccsMatch.vol`): `Proof/Emit/OpenAccess.lean` (one access
-  per load or store directive, `ev_accessAt`), `SimVol.lean`
+  A volatile access's sequence makes one machine access for its
+  volatile access, of its width at the operand's address: a `vstore` is
+  a `store`'s sequence (its final write), a `vload` a memory `mov`'s
+  (its read, then the zero extension and the move to the destination's
+  home). The step of that access is labelled with it (`Open.memLabel`,
+  access-exact), so it matches the `.vol` event (`Abi.AccsMatch.vol`);
+  the sequence's other accesses (a store's memory source, the homes'
+  reads and writes, spill slots) are ordinary, labelled steps that match
+  no source event, erasable as every ordinary access is while the
+  volatile ranges are empty (`volRanges = []`, until c-1c).
+  `Proof/Emit/OpenAccess.lean` (one access per load or store directive,
+  when its bytes do not wrap past `2 ^ 64`, as the loaded image's mapped
+  bytes ensure; `ev_accessAt`), `SimVol.lean`
   (`simAt_body_last`, a labelled last instruction) and `SimMem.lean`
   (`simAt_vstore`, `simAt_vload`). A `vload`'s tail after its access
   runs as a call's return does: `Placement.callPre` covers the access,
@@ -719,8 +727,10 @@ the target of its simulation).
   drops a section with no base), the foreign components are foreign,
   the placed objects link with them into `L`, `Open.LinkLoaded L st F
   s₀`, and the interface matches the units (`IfaceMx`), then
-  `Refines (Open.lts (Open.image L st F)) (Open.init s₀) (Mx.lts ms FL)
-  (Mx.init FL (flatOf s₀))` with `FL := Emit.layout L objs st`; the
+  `RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F))
+  (Open.init s₀) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` (up to the ABI
+  event relation, with no volatile ranges: a machine `.mem` label
+  matches a `.vol` event or, erased, none) with `FL := Emit.layout L objs st`; the
   layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).

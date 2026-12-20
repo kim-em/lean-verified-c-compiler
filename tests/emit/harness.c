@@ -27,7 +27,8 @@ int main(void) {
      address, in the non-PIE link and in the PIE. */
   printf("%d\n", *(const int *)table[0]);
   /* Volatile accesses: buf[2..3] = 0x0403 loaded, its low byte stored at
-     buf[0], then the eight bytes loaded, plus the counter (7). */
+     buf[0], then the eight bytes loaded, plus the counter (7), plus
+     0x0403 (all 16 bits of the first load). */
   unsigned char buf[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   unsigned long vx = (unsigned long)volx(buf);
   printf("%lx %d\n", vx, buf[0]);

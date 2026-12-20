@@ -286,36 +286,40 @@ ops:
 	.cfi_endproc
 volx:
 	.cfi_startproc
-	subq $40, %rsp
-	.cfi_def_cfa_offset 48
+	subq $56, %rsp
+	.cfi_def_cfa_offset 64
 	cmpb $0, (%rsp)
 	movq %rdi, %rax
-	movq %rax, 32(%rsp)
+	movq %rax, 48(%rsp)
 	lea .Lvu1_4_0(%rip), %r11
 	jmp *%r11
 .Lvu1_4_0:
-	movq 32(%rsp), %rcx
+	movq 48(%rsp), %rcx
 	lea 2(%rcx), %rcx
 	movzwl (%rcx), %eax
 	movzx %ax, %eax
-	movq %rax, 24(%rsp)
-	movq 24(%rsp), %rax
-	movq 32(%rsp), %rcx
+	movq %rax, 40(%rsp)
+	movq 40(%rsp), %rax
+	movq 48(%rsp), %rcx
 	movb %al, (%rcx)
-	movq 32(%rsp), %rcx
+	movq 48(%rsp), %rcx
 	movq (%rcx), %rax
-	movq %rax, 16(%rsp)
+	movq %rax, 32(%rsp)
 	lea u1.counter(%rip), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax
-	movq %rax, 8(%rsp)
-	movq 8(%rsp), %rcx
+	movq %rax, 24(%rsp)
+	movq 24(%rsp), %rcx
+	movq 32(%rsp), %rax
+	addq %rcx, %rax
+	movq %rax, 16(%rsp)
+	movq 40(%rsp), %rcx
 	movq 16(%rsp), %rax
 	addq %rcx, %rax
-	movq %rax, (%rsp)
-	movq (%rsp), %rax
+	movq %rax, 8(%rsp)
+	movq 8(%rsp), %rax
 	.cfi_remember_state
-	addq $40, %rsp
+	addq $56, %rsp
 	.cfi_def_cfa_offset 8
 	ret
 	.cfi_restore_state

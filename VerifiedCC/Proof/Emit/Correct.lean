@@ -41,7 +41,8 @@ This file reduces it to per-step obligations, and proves the reduction.
   (`BodyAt`: before the code of instruction `k` of block `l`, `k` the
   body's length for the terminator; `EntryAt`: at the function's label
   after a call in; `ContAt`: just after a call's `call` instruction, after
-  an external call returned): the program counter at the placed code
+  an external call returned, or just after a volatile load's access,
+  before its result's store, `ContSite`): the program counter at the placed code
   (`Placement`, from the link), `rsp` at the frame, every virtual
   register's home holding its value (`HomeIn`, as `HomeVal`), the frames
   and calls below (`Rest`/`Pend`: each frame's return address, saved
@@ -427,9 +428,11 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
 
 /-- Instruction `k` of block `l` of `c`'s function is one whose code
-continues, at its continuation (`contAddr`), with the store of a result
-`ret` from `rax` (`callRet`): a call (`CallSite`), or a volatile load
-`vload w d _`, whose result is `(w, false, some d)` (volatile part (c)).
+continues, at its continuation (`contAddr`), with `callRet` of its
+result `ret` (the store of a result into its home, from `rax` or, a
+floating one, `%xmm0`; nothing for no result): a call (`CallSite`), or
+a volatile load `vload w d _`, whose result is `(w, false, some d)`,
+from `rax` (volatile part (c)).
 A load's code is its address and its access (`callPre`), then exactly a
 call's `callRet`; its access's step completes the source's volatile
 event, so the code after it is a continuation, as after a call's
@@ -441,7 +444,8 @@ def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
     ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
       ∃ w d x, ret = some (w, false, some d) ∧ b.body[k]? = some (.vload w d x)
 
-/-- The return address of the call at instruction `k` of block `l`. -/
+/-- The return address of the call at instruction `k` of block `l`, or
+the address just after the access of a volatile load there. -/
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 

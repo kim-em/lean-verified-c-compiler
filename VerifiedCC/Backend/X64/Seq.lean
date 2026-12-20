@@ -468,8 +468,10 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .fsetcc f op d a b => c.ldV .rcx b ++ c.ldV .rax a ++ fsetccCore f op ++ c.stV d .rax
   -- The truth value: `a != +0.0`.
   | .ftest f d a => ldImm .rcx 0 ++ c.ldV .rax a ++ fsetccCore f .ne ++ c.stV d .rax
-  -- Volatile accesses: `mov`'s and `store`'s sequences, whose one access
-  -- of the memory operand is the volatile one, of exactly its width.
+  -- Volatile accesses: `mov`'s and `store`'s sequences. The volatile
+  -- access, of exactly its width, is the load's read of `a` and the
+  -- store's final write of `a`; a store's memory source is an ordinary
+  -- read before it, and the homes' reads and writes are ordinary.
   | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
 

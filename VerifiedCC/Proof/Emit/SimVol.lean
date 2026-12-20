@@ -8,11 +8,14 @@ import VerifiedCC.Proof.Emit.OpenAccess
 /-!
 # Emission proof: code whose last instruction completes the source step
 
-Volatile part (c). A volatile access's code (`SCtx.instr` of
-`Mx.Instr.vstore`; of `vload`, up to its access) runs quietly up to the
+Volatile part (c). A volatile access's code runs quietly up to the
 access's instruction, whose step is labelled by the access
 (`OpenAccess.lean`) and completes the source's labelled step there
 (`simAt_body_last`), not at the end of the code as `simAt_body_run`'s.
+For a `vstore` the access is the last instruction of its code; for a
+`vload` it is the last of `callPre`'s part, before the zero extension
+and the move to the destination's home (`callRet`, run as a call's
+continuation from `ContAt`).
 -/
 
 set_option linter.unusedSimpArgs false

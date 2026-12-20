@@ -655,8 +655,8 @@ theorem seq_storePre {I : Image} {F : Fault → Prop} {Q : MachineData → Prop}
       hQ e (RegEffect.comp h1 he (by simp) (by simp)) (by rw [he.regs .rax (by simp), h2]) heA
 
 /-- **`vstore` at a body position**: the store's code, whose last
-instruction's step, labelled by its one write, is the source's volatile
-store event. -/
+instruction's step, labelled (`.mem`) by its one write, matches the
+source's volatile store event (`Abi.AccsMatch.vol`). -/
 theorem simAt_vstore {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreWritable E)
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {is : List Mx.Instr} {term : Mx.Term}
@@ -813,7 +813,8 @@ theorem vexec_vload_cases (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat �
       · split at hl <;> cases hl
 
 /-- **`vload` at a body position**: its address and its access, whose
-step, labelled by its one read, is the source's volatile load event; the
+step, labelled (`.mem`) by its one read, matches the source's volatile
+load event (`Abi.AccsMatch.vol`); the
 code after it, a call's `callRet`, is the continuation (`ContAt`, through
 `ContSite`). -/
 theorem simAt_vload {E : ECtx} (hP : Placed E)

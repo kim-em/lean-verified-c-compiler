@@ -190,7 +190,9 @@ inductive Instr where
   | callInd (f : VReg) (args : List Arg) (ret : Option (Bits × Bool × Option VReg))
   /-- **Volatile part (c).** A volatile load, `dst := *a` at width `w`
   (zero-extended, as `mov` from memory), and a volatile store, `*a := src`
-  at width `w` (`src` a register or an immediate, as `store`). Each is
+  at width `w` (`src` a register, an immediate or a memory operand, as
+  `store`; a memory source is an ordinary read, before the store). The
+  volatile access (the load's read of `a`, the store's write of `a`) is
   one access of exactly its width, with an event (`Mx.vexec`): it is
   not `Straight`, so no rule's code contains one, and emission makes it
   one machine access (docs/TARGET-SEMANTICS.md, *Volatile accesses*). -/

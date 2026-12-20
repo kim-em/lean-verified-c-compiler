@@ -98,16 +98,17 @@ def ops : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
 
-/-- Volatile accesses (milestone 4, volatile part (c)): through a
-pointer, a 16-bit load, an 8-bit store of its value and a 64-bit load;
-and a 32-bit load of the global `counter` (its symbol's address).
+/-- Volatile accesses (milestone 4, volatile part (c)), at the byte
+level (`Mx.vexec`; each `vol` is one access of exactly its width, its
+bytes little-endian):
 ```
-long volx(volatile unsigned char *p) {
-  unsigned short a = *(volatile unsigned short *)(p + 2);
-  *p = (unsigned char)a;
-  return *(volatile long *)p + counter;
-}
-``` -/
+a := vol read16(p + 2)        -- zero-extended to 64 bits
+vol write8(p, low8(a))
+q := vol read64(p)
+c := vol read32(&counter)     -- zero-extended to 64 bits
+return q + c + a              -- 64-bit wrapping additions
+```
+-/
 def volx : Mx.Func where
   name := { name := "volx" }
   sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
@@ -117,7 +118,7 @@ def volx : Mx.Func where
   blocks := [(0, { params := [], body := [.vload .b16 (v 1) { base := .reg (v 0), disp := 2 },
     .vstore .b8 { base := .reg (v 0) } (.reg (v 1)), .vload .b64 (v 2) { base := .reg (v 0) },
     .vload .b32 (v 3) { base := .sym { name := "counter", internal := true } },
-    .alu .add .b64 (v 4) (v 2) (.reg (v 3))], term := .ret (some (.b64, v 4)) })]
+    .alu .add .b64 (v 4) (v 2) (.reg (v 3)), .alu .add .b64 (v 5) (v 4) (.reg (v 1))], term := .ret (some (.b64, v 5)) })]
 
 def unit1 : Mx.Unit where
   target := "x86_64-linux"
@@ -170,12 +171,22 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard encTag "a_b" ≠ encTag "a.b"
 
 /-- A volatile load's code is a `mov` from memory's, and a volatile
-store's a `store`'s: one access of the memory operand, of its width
-(`SCtx.instr`; the emission proof's `simAt_vload`, `simAt_vstore`). -/
+store's a `store`'s: the volatile access, of its width, is the load's
+read of `a` and the store's final write of `a` (`SCtx.instr`; the
+emission proof's `simAt_vload`, `simAt_vstore`). -/
 theorem vload_code (c : SCtx) (w : IR.Bits) (d : Mx.VReg) (a : Mx.Addr) :
     c.instr (.vload w d a) = c.instr (.mov w d (.mem a)) := rfl
 theorem vstore_code (c : SCtx) (w : IR.Bits) (a : Mx.Addr) (o : Mx.Opnd) :
     c.instr (.vstore w a o) = c.instr (.store w a o) := rfl
+
+/-- A volatile access's external symbols are references of the code
+(`instrExtRefs`, so an undefined one the unit declares hidden is
+emitted hidden, `undefVis`): a load's
+address, a store's address and memory source; not an internal one. -/
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "e" } }) = ["e"] := by decide
+example : instrExtRefs (.vstore .b32 { base := .sym { name := "e" } } (.mem { base := .sym { name := "f" } })) =
+    ["e", "f"] := by decide
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "counter", internal := true } }) = [] := by decide
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/

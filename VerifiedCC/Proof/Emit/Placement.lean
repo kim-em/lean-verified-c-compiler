@@ -224,8 +224,8 @@ structure Placed (E : ECtx) : Prop where
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
     E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) (E.fns u) fi f (E.al f) l b k
-  /-- The position just after a call's `call` instruction: after its
-`callPre`. -/
+  /-- The position just after a call's `call` instruction, or a volatile
+load's access: after its `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
     E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) i).length

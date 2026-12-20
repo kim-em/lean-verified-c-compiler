@@ -17,7 +17,9 @@ emission proof's other steps only need their labels quiet (`Quiet`), so
 
 * `outA_loadAt`, `outA_storeAt`: an instruction of `loadAt`, `storeAt`
   that ends in a successor state was granted exactly one access, the
-  read (the write) of its `w` bytes at `rcx`;
+  read (the write) of its `w` bytes at `rcx`, when they do not wrap
+  (`rcx + w.bytes ≤ 2 ^ 64`; a wrapping access is two spans to
+  Kraken, and the loaded image's mapped bytes exclude it);
 * `lift_read1`, `lift_write1`: that access's bytes, as the label lists
   them (`Abi.liftAccesses`), are those before the step (after it);
 * `Ev.mono`, `ev_of_oreach'` (from `SimRet.lean`): a run to states
@@ -60,8 +62,8 @@ theorem outA_done_next {x : MachineState} {o : Outcome MachineData} {accs : List
     (h : OutA P (.done x) o accs) : accs = [] := by
   cases h; rfl
 
-/-- Kraken's load of `w` bytes at `A`, continued by a successor state:
-on reaching a successor, exactly the read of the span. -/
+/-- Kraken's load of `w` bytes at `A`, not wrapping, continued by a
+successor state: on reaching a successor, exactly the read of the span. -/
 theorem outA_mload {s : MachineData} {A : BitVec 64} {w : Width} {ret : w.type → MachineData → MachineState}
     {o : Outcome MachineData} {accs : List DataAccess} (hA : A.toNat + w.bytes ≤ 2 ^ 64)
     (h : OutA P (s.load A w fun v d => .done (ret v d)) o accs) :
@@ -80,8 +82,8 @@ theorem outA_mload {s : MachineData} {A : BitVec 64} {w : Width} {ret : w.type �
     subst hn
     exact ⟨_, rfl, rfl, congrArg (A.toNat + ·) (uint64_ofNat_bytes w)⟩
 
-/-- Kraken's store of `w` bytes at `A`, continued by a successor state:
-on reaching a successor, exactly the write of the span. -/
+/-- Kraken's store of `w` bytes at `A`, not wrapping, continued by a
+successor state: on reaching a successor, exactly the write of the span. -/
 theorem outA_mstore {s : MachineData} {A : BitVec 64} {w : Width} {v : w.type} {ret : MachineData → MachineState}
     {o : Outcome MachineData} {accs : List DataAccess} (hA : A.toNat + w.bytes ≤ 2 ^ 64)
     (h : OutA P (s.store A v fun d => .done (ret d)) o accs) :
@@ -107,7 +109,7 @@ section Instr
 variable {L : Kraken.Labels} {SR : SymbolResolver} {p : Std.Rco Int64} {q : Int64} {jmp : Int64 → MachineData → Effects}
 
 /-- **The access of `loadAt`**: its instruction, run to a successor,
-reads exactly its `w` bytes at `rcx`. -/
+reads exactly its `w` bytes at `rcx`, if they do not wrap. -/
 theorem outA_loadAt {w : Bits} {R : Reg64} {d : Directive} (hd : loadAt w R = [d]) {s : MachineData}
     {o : Outcome MachineData} {accs : List DataAccess}
     (hA : (s.regs.get64 .rcx).toNat + w.bytes ≤ 2 ^ 64)
@@ -126,7 +128,7 @@ theorem outA_loadAt {w : Bits} {R : Reg64} {d : Directive} (hd : loadAt w R = [d
         exact outA_mload (by first | exact hA | simpa using hA) h)
 
 /-- **The access of `storeAt`**: its instruction, run to a successor,
-writes exactly its `w` bytes at `rcx`. -/
+writes exactly its `w` bytes at `rcx`, if they do not wrap. -/
 theorem outA_storeAt {w : Bits} {d : Directive} (hd : storeAt w = [d]) {s : MachineData}
     {o : Outcome MachineData} {accs : List DataAccess}
     (hA : (s.regs.get64 .rcx).toNat + w.bytes ≤ 2 ^ 64)

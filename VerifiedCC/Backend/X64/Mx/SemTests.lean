@@ -9,8 +9,8 @@ import VerifiedCC.Backend.X64.Mx.Sem
 
 These import only the definitions (`Mx`, `Mx.Sem`), so that a change to a
 definition is checked here even when it also breaks a proof downstream.
-`scripts/mutation-check.sh` checks that each rejects its mutation
-(docs/design/MUTATIONS.md, *Milestone 3, lane D*):
+They are ordinary regression tests: `Mx` is compiler code, outside the
+mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
 
 * widths (`Regs.setW`): `add32_zero_extends` (a 32-bit write clears the
   upper half), `mov8_zero_extends` (so does an 8-bit write, without
@@ -26,8 +26,12 @@ definition is checked here even when it also breaks a proof downstream.
   `store_spill_wrong`, `load_unmapped_wrong`, `store_readonly_wrong`,
   `load_le` (little-endian), `lea_slot` (a slot at `B - off`);
 * volatile accesses (`vexec`): `vload_event` (one read, labelled, zero
-  extended), `vstore_event` (one write, labelled), `vload_unmapped_wrong`,
-  `vstore_readonly_wrong`, `exec_vol_stuck` (`exec` has no step for one);
+  extended over every upper bit), `vstore_event` (one write of the low
+  bytes, labelled, the next byte and the source kept),
+  `vload_unmapped_wrong`, `vload_wide_unmapped_wrong` (only its second
+  byte unmapped), `vstore_readonly_wrong`, `vstore_wide_retaddr_wrong`
+  (only its second byte the return address's), `exec_vol_stuck` (`exec`
+  has no step for one);
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -238,41 +242,59 @@ theorem lea_slot : regAfter (regs2 0 0) (.lea (r 1) { base := .slot 0, disp := 2
 
 /-! ### Volatile accesses
 
-`vexec` runs a volatile access as one access of its width, and labels
-the step with it; `exec` has no step for one. -/
+`vexec` runs a volatile access as one access of its width (the load's
+read of its address, the store's write of it), and labels the step with
+it; `exec` has no step for one. -/
+
+/-- `mem0`, with slot 0's first bytes `0x12, 0x93`. -/
+def memV : FMem := fun x => if x = 0x3F0 then some 0x12 else if x = 0x3F1 then some 0x93 else mem0 x
 
 def vrun (ρ : Regs) (i : Instr) : Res (C.Event × Regs × FMem) :=
-  vexec [U] FL (act0 ρ).reserved (act0 ρ) mem0 i
+  vexec [U] FL (act0 ρ).reserved (act0 ρ) memV i
 
-/-- The event of a volatile access (write, address, width, value), its
-destination register's value and the memory's byte at `x` after it. -/
+/-- The event of a volatile access (write, address, width, value), the
+register `d`'s value and the memory's bytes at `x` and `x + 1` after it. -/
 def volAfter (ρ : Regs) (i : Instr) (d : VReg) (x : Nat) :
-    Option ((Bool × Nat × Nat × Nat) × BitVec 64 × Option (BitVec 8)) :=
+    Option ((Bool × Nat × Nat × Nat) × BitVec 64 × Option (BitVec 8) × Option (BitVec 8)) :=
   match vrun ρ i with
-  | .ok (.vol wr p (.mk n v), ρ', m') => some ((wr, p, n, v.toNat), ρ' d, m' x)
+  | .ok (.vol wr p (.mk n v), ρ', m') => some ((wr, p, n, v.toNat), ρ' d, m' x, m' (x + 1))
   | _ => none
 
-/-- A 16-bit volatile load of `k + 2` reads the bytes `0x12, 0x13`
-little-endian, zero-extends them, and is labelled with the read. -/
+/-- A 16-bit volatile load of slot 0 reads the bytes `0x12, 0x93`
+little-endian, zero-extends them over the destination's old bits (not
+sign-extending the set top bit), and is labelled with the read. -/
 theorem vload_event :
-    volAfter (regs2 0 0) (.vload .b16 (r 1) { base := .sym { name := "k" }, disp := 2 }) (r 1) 0x2002 =
-      some ((false, 0x2002, 16, 0x1312), 0x1312, some 0x12) := by
+    volAfter (regs2 0 0xFFFFFFFFFFFFFFFF) (.vload .b16 (r 1) { base := .slot 0 }) (r 1) 0x3F0 =
+      some ((false, 0x3F0, 16, 0x9312), 0x9312, some 0x12, some 0x93) := by
   decide
 
-/-- An 8-bit volatile store to slot 0 writes the low byte, and is
+/-- An 8-bit volatile store of `0x12F4` to slot 0 writes the low byte
+only (the next byte keeps `0x93`, the source register its value), and is
 labelled with the write. -/
 theorem vstore_event :
-    volAfter (regs2 0xF4 0) (.vstore .b8 { base := .slot 0 } (.reg (r 0))) (r 0) 0x3F0 =
-      some ((true, 0x3F0, 8, 0xF4), 0xF4, some 0xF4) := by
+    volAfter (regs2 0x12F4 0) (.vstore .b8 { base := .slot 0 } (.reg (r 0))) (r 0) 0x3F0 =
+      some ((true, 0x3F0, 8, 0xF4), 0x12F4, some 0xF4, some 0x93) := by
   decide
 
 theorem vload_unmapped_wrong :
     isWrong (vrun (regs2 0x400 0) (.vload .b8 (r 1) { base := .reg (r 0) })) = true := by decide
 
+/-- A 16-bit load at `0x3FF`: its first byte is mapped, its second not. -/
+theorem vload_wide_unmapped_wrong :
+    isWrong (vrun (regs2 0x3FF 0) (.vload .b16 (r 1) { base := .reg (r 0) })) = true := by decide
+
 theorem vstore_readonly_wrong :
     isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .sym { name := "k" } } (.imm 0))) = true := by decide
 
-/-- `exec` is stuck on volatile accesses: only `Step.vol` runs them. -/
+/-- A 16-bit store at `B - 9`: its first byte is slot 0's, its second the
+return address's (reserved). -/
+theorem vstore_wide_retaddr_wrong :
+    isWrong (vrun (regs2 0 0) (.vstore .b16 { base := .slot 0, disp := 7 } (.imm 0))) = true := by decide
+
+/-- A failed volatile access (`vexec` is `.wrong`) steps silently to
+`.wrong` (`Step.volWrong`), a successful one with its event
+(`Step.vol`); `exec` is stuck on volatile accesses, so neither is an
+ordinary step. -/
 theorem exec_vol_stuck :
     (match run (regs2 0 0) (.vload .b8 (r 1) { base := .slot 0 }) with | .stuck => true | _ => false) = true ∧
     (match run (regs2 0 0) (.vstore .b8 { base := .slot 0 } (.imm 0)) with | .stuck => true | _ => false) = true := by
