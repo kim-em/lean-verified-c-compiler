@@ -315,7 +315,8 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 (`a[1]` of type `struct Inner` in `struct Outer { struct Inner a[2];
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
-array member, or `extern int a[];`) are those that fit in the `n` bytes.
+array member, or an array declared with no size, `int a[];`) are those
+that fit in the `n` bytes.
 An atomic structure or union is a subobject whose members are not
 (6.5.2.3p5). -/
 inductive Sub (O : ObjType) (n : Nat) : List SubobjectStep → Nat → QualType → Quals → Prop
