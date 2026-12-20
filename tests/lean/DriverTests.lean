@@ -1463,6 +1463,28 @@ def parseError (src : String) : String :=
   | .ok _ => ""
   | .error e => e
 
+/-- The identifiers of every diagnostic the frontend gives `src`,
+warnings included (`LowerTests.parse` lets warnings through: Codex round
+9 on PR #848). -/
+def frontendDiags (src : String) : List String :=
+  let opts : LeanCFrontend.Options := {}
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull opts.dialect "test.c" src
+  let (_, ds') := LeanCFrontend.Elab.elaborate opts sys tu
+  (ds ++ ds').toList.map (·.id)
+
+/-- The names the typed initialiser of the global `n` of `src` refers
+to, if it is a scalar pointer-to-integer conversion (`.conv
+.pointerToInt`) the frontend kept. -/
+def nPtrToIntRefs (src : String) : Option (List String) :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar e@(LeanCFrontend.Ast.Expr.mk (.conv .pointerToInt _ _ _) _ _ _)) =>
+        some (VerifiedCC.C.exprRefs e)
+      | _ => none
+  | .error _ => none
+
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
 def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
@@ -1509,8 +1531,9 @@ theorem bool_init_ptrs : True := by
 
 /-- The names `src`'s defined globals' typed static initialisers refer
 to (`C.staticInitRefs`) that `C.usedSyms` does not take from the program:
-a name only a typed initialiser keeps gets no startup block, so
-`InitExprsOK` holds vacuously for it (issue #922). `none` if the
+such a name, when the unit only declares it (a definition, a tentative
+one included, C17 6.9.2p2, gets a block anyway), gets no startup block,
+so `InitExprsOK` holds vacuously for it (issue #922). `none` if the
 frontend rejects `src`. -/
 def typedOnlyRefs (src : String) : Option (List String) :=
   match VerifiedCC.IR.Lc.LowerTests.parse src with
@@ -1914,6 +1937,14 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct S {int x;};\nstruct {struct S *p; int a;} s = { &(struct S){1}, (int)((int *)0) };") (some [(2, 37), (2, 64)])
   run_tac expectEq (boolInitCols "int plain; typedef __typeof__(plain) T;\nstruct { int plain; } s = { .plain = 1 };") (some [(2, 30)])
   run_tac expectEq (boolInitCols "enum { E = 1 }; struct { _Bool b; } s = { .b = E, .b = 1 };") (some [])
+  -- Its rejecting companion: the overridden element is scanned, not
+  -- skipped as a non-integer's (Codex round 9 on PR #848).
+  run_tac expectEq (boolInitCols "static int v; struct { _Bool b; } s = { .b = 0 && &v, .b = 1 };") (some [(1, 52)])
+  -- A floating member makes the override unscanned, as a pointer does
+  -- (a non-integer leaf, not only a pointer); a wide string initialises
+  -- an `int` array (6.7.9p15).
+  run_tac expectEq (boolInitCols "int v; struct { int n; double f; } s = { .n = 0 && &v, .n = 1 };") (some [])
+  run_tac expectEq (boolInitCols "struct { int a[2]; } s = { L\"a\" };") (some [])
   run_tac expectEq (boolInitCols "struct {int **p;} s = { (int *[1]){0} };") (some [(1, 25)])
   run_tac expectEq (boolInitCols "int x; struct I { int *p; }; struct O { struct I in[1]; int n; } s = { .in[0].p = &x, .in[0].p = 0, .n = 4 };") (some [])
   -- The pinned frontend's folds the c17-156 entries describe, directly: an
@@ -1924,9 +1955,18 @@ theorem bool_init_comp : True := by
   run_tac expectEq (nValue "int n = (int)(void *)(2147483647 + 1);") (some (-2147483648))
   run_tac expectEq (nValue "int n = (int)(unsigned *)(int *)17;") (some 17)
   run_tac expectEq (nValue "int x; unsigned long n = (unsigned long)&x;") none
+  run_tac expectEq (nPtrToIntRefs "int x; unsigned long n = (unsigned long)&x;") (some ["x"])
   run_tac expectEq (parseError "int x; unsigned long n = (unsigned long)&x;") ""
   run_tac expectEq (nValue "static int missing(void); int n = 1 ? 0 : missing();") (some 0)
   run_tac expectEq (parseError "static int missing(void); int n = 1 ? 0 : missing();") ""
+  run_tac expectEq (frontendDiags "static int missing(void); int n = 1 ? 0 : missing();") []
+  run_tac expectEq (frontendDiags "int n = (int)(void *)(2147483647 + 1);") []
+  -- (An integer object's own overflow is reported: c17-86's.)
+  run_tac expectEq (frontendDiags "int n = 2147483647 + 1;") ["const.overflow"]
+  -- An overflowing integer condition selecting between pointers: the
+  -- first arm, with no diagnostic.
+  run_tac expectEq (nValue "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") (some 1)
+  run_tac expectEq (frontendDiags "int n = (int)((2147483647 + 1) ? (void *)1 : (void *)2);") []
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),
@@ -1947,13 +1987,13 @@ theorem bool_init_comp : True := by
   -- The earliest failing token in source order, across designated elements and the keyword check.
   run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {.y=0 && &a, .x=(int)((char *)0+5)};") (some [(1, 48)])
   run_tac expectEq (boolInitCols "int a[2]; struct {int x; int y;} s = {0 && &a, (_Bool)(a+100)};") (some [(1, 45)])
-  -- Overflow in a pointer's integer operand (its refusal position: the
-  -- fold itself is not asserted here); an elided fourth subobject.
+  -- Overflow in a pointer's integer operand (its refusal position; the
+  -- fold is asserted above); an elided fourth subobject.
   run_tac expectEq (boolInitCols "struct {int x;} s = {(int)(void *)(2147483647 + 1)};") (some [(1, 34)])
   run_tac expectEq (boolInitCols "static int missing; struct { int x, y; } s[] = { 1, 2, 3, 0 && &missing };") (some [(1, 65)])
   -- A string's code units are skipped, but a designated replacement is scanned.
   run_tac expectEq (boolInitCols "static int missing; struct S4 { char a[4]; } gso = { .a = \"ab\", .a[2] = 0 && &missing };") (some [(1, 79)])
-  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions only: the fold is not asserted).
+  -- Several of c17-156's mechanisms in a member: a generic selection's controlling expression, an offsetof index, a misaligned conversion, `||`; and an overflow in a condition selecting between pointers (refusal positions; the pinned frontend's folds are asserted with `nValue` and `frontendDiags` above).
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s = { _Generic(&missing, int *: 7) };") (some [(1, 55)])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; struct { unsigned long n; } s = { __builtin_offsetof(struct A, a[3]) };") (some [(1, 89)])
   run_tac expectEq (boolInitCols "struct { int x; } s = { (int)(unsigned *)(int *)17 };") (some [(1, 41)])
