@@ -12,7 +12,11 @@ observed memory (`Observed`, `VerifiedCCLogic/Cond.lean`): the same
 blocks, with constraints added that hold in every placement. Such a
 memory keeps the invariants of a whole program (`MemOK.observed`), and
 an observation made inside a call is one of the caller's memory, before
-the call's frame (`Keeps.observed`).
+the call's frame (`Keeps.observed`). An observed memory reads as its
+origin (`Observed.ptrCellAt_eq`, `Observed.cellVal_eq`), and a byte
+write after observations is the observations after the write
+(`Observed.setMem`). The end of a scope of distinct live blocks keeps a
+memory sound (`MemOK.freeAll_alive`).
 -/
 
 namespace VerifiedCC.Logic
@@ -80,5 +84,71 @@ theorem Keeps.observed {m₀ m₁ m₂ : Mem} (hk : Keeps m₀ m₁) (ho : Obser
     have hr := hk.rest
     rw [← hcon]
     conv => rhs; rw [← hr]
+
+/-! ### Reads, writes and frees after observations -/
+
+namespace Observed
+variable {m m' : Mem} (h : Observed m m')
+include h
+
+theorem ptrCellAt_eq (b : BlockId) (off al : Nat) : ptrCellAt m' b off al = ptrCellAt m b off al := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem cellVal_eq (b : BlockId) (n : Nat) (s : Bool) (al : Nat) : cellVal m' b n s al = cellVal m b n s al := by
+  obtain ⟨cs, rfl, -⟩ := h; rfl
+
+theorem slotAt {b : BlockId} {off n al : Nat} (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
+  obtain ⟨cs, rfl, -⟩ := h; exact hs
+
+end Observed
+
+/-- A byte write after observations is the observations after the
+write. -/
+theorem Observed.setMem {m m' : Mem} (h : Observed m m') (b : BlockId) (off : Nat) (bs : List AByte) :
+    Observed (VerifiedCC.Logic.setMem m b off bs) (VerifiedCC.Logic.setMem m' b off bs) := by
+  obtain ⟨cs, rfl, hc⟩ := h
+  refine ⟨cs, ?_, fun c hcs => ?_⟩
+  · unfold VerifiedCC.Logic.setMem
+    cases m.blocks b <;> simp [Mem.update]
+  · obtain ⟨b', o₁, o₂, ⟨blk, hb', hal⟩, rfl⟩ := hc c hcs
+    refine ⟨b', o₁, o₂, ?_, rfl⟩
+    by_cases e : b' = b
+    · subst e
+      exact ⟨_, setMem_blocks_self hb', by simpa [Mem.setBytes] using hal⟩
+    · exact ⟨blk, by rw [setMem_blocks_ne e, hb'], hal⟩
+
+/-- Frees commute with setting the constraints. -/
+theorem freeAll_setCons (cs : List PlaceCon) :
+    ∀ (m : Mem) (bs : List BlockId), ({ m with constraints := cs } : Mem).freeAll bs =
+      { m.freeAll bs with constraints := cs }
+  | m, [] => rfl
+  | m, b :: bs => by
+    simp only [Mem.freeAll]
+    split
+    · next blk hb =>
+      have := freeAll_setCons cs (m.free b blk) bs
+      rw [← this]; rfl
+    · next hb =>
+      exact freeAll_setCons cs m bs
+
+/-- **The end of a scope of distinct live blocks** keeps a memory sound. -/
+theorem MemOK.freeAll_alive : ∀ {m : Mem} {bs : List BlockId}, MemOK m → bs.Nodup → (∀ b ∈ bs, m.isAlive b) →
+    MemOK (m.freeAll bs)
+  | _, [], h, _, _ => h
+  | m, b :: bs, h, hn, ha => by
+    obtain ⟨blk, hb, hal⟩ := ha b (by simp)
+    simp only [Mem.freeAll, hb]
+    refine MemOK.freeAll_alive (h.free hb hal) (List.nodup_cons.mp hn).2 fun b' hb' => ?_
+    have hne : b' ≠ b := fun e => (List.nodup_cons.mp hn).1 (e ▸ hb')
+    obtain ⟨blk', hb'', hal'⟩ := ha b' (by simp [hb'])
+    exact ⟨blk', by simp [Mem.free, Mem.update, hne, hb''], hal'⟩
+
+/-- A byte write keeps a block alive. -/
+theorem isAlive_setMem {M : Mem} {b c : BlockId} {off : Nat} {bs : List AByte} (h : M.isAlive c) :
+    (VerifiedCC.Logic.setMem M b off bs).isAlive c := by
+  obtain ⟨blk, hb, hal⟩ := h
+  by_cases e : c = b
+  · subst e; exact ⟨_, setMem_blocks_self hb, by simpa [Mem.setBytes] using hal⟩
+  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hal⟩
 
 end VerifiedCC.Logic
