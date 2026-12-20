@@ -853,6 +853,38 @@ theorem field_undef_none {m m' : Mem} {q : Ptr} (h : Mem.Decode m .ptr (List.rep
 theorem field_undef {m : Mem} : VaPtrField m (List.replicate 8 .undef) m (.addr 0) :=
   .none fun _ _ h => field_undef_none h
 
+/-- **No pointer member of a `va_list` blocks a read**: whatever its
+bytes, `VaPtrField` holds, a decoded pointer or, when none decodes, the
+null address. -/
+theorem vaPtrField_total (m : Mem) (bs : List AByte) : ∃ m' q, VaPtrField m bs m' q := by
+  by_cases h : ∃ m' q, Mem.Decode m .ptr bs m' (.ptr q)
+  · obtain ⟨m', q, h⟩ := h
+    exact ⟨m', q, .dec h⟩
+  · exact ⟨m, .addr 0, .none fun m' q h' => h ⟨m', q, h'⟩⟩
+
+/-- **So each reading asks only for its own offset**: `VaListGet` holds
+once the structure resolves and `gp_offset` decodes (it never reads
+`fp_offset`), and `VaListGetFp` once `fp_offset` decodes (it never reads
+`gp_offset`); neither pointer member can stop it. The INTEGER overflow
+rule thus asks nothing of `fp_offset` or `reg_save_area`'s bytes, and
+the SSE one nothing of `gp_offset` or `reg_save_area`'s, as GCC's
+expansions load neither. -/
+theorem vaListGet_of_gp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {blk : Block} {m₁ : Mem} {g : Int}
+    (hR : m.Resolve (m.norm p) vaListSize 8 b off) (hb : m.blocks b = some blk)
+    (hd : Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int g)) :
+    ∃ m₃ ovf reg, VaListGet m p b off m₃ g.toNat ovf reg := by
+  obtain ⟨m₂, ovf, h₂⟩ := vaPtrField_total m₁ (Mem.getBytes blk (off + 8) 8)
+  obtain ⟨m₃, reg, h₃⟩ := vaPtrField_total m₂ (Mem.getBytes blk (off + 16) 8)
+  exact ⟨m₃, ovf, reg, .mk hR hb hd h₂ h₃⟩
+
+theorem vaListGetFp_of_fp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {blk : Block} {m₁ : Mem} {f : Int}
+    (hR : m.Resolve (m.norm p) vaListSize 8 b off) (hb : m.blocks b = some blk)
+    (hd : Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk (off + 4) 4) m₁ (.int f)) :
+    ∃ m₃ ovf reg, VaListGetFp m p b off m₃ f.toNat ovf reg := by
+  obtain ⟨m₂, ovf, h₂⟩ := vaPtrField_total m₁ (Mem.getBytes blk (off + 8) 8)
+  obtain ⟨m₃, reg, h₃⟩ := vaPtrField_total m₂ (Mem.getBytes blk (off + 16) 8)
+  exact ⟨m₃, ovf, reg, .mk hR hb hd h₂ h₃⟩
+
 /-- Reading a `va_list` at block 0 that holds `l`, and pointer members
 that read as `po` and `pr`. -/
 theorem get_fields {M : Mem} {blk : Block} (l : List (BitVec 8)) (g : Nat) (po pr : Ptr) (hb : M.blocks 0 = some blk)

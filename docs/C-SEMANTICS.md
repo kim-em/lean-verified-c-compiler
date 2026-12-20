@@ -6579,7 +6579,13 @@ activation has none.
   and the two pointers but not `gp_offset`, which they do not use, as
   GCC's expansion of a `double` read does not load it: a list whose
   `gp_offset` bytes are indeterminate, as an environment's that only
-  `double` arguments follow may leave it, is read (`va_arg_double_no_gp`). The cutoffs are the psABI's (`gp_offset > 48 - 8 w`,
+  `double` arguments follow may leave it, is read (`va_arg_double_no_gp`).
+  No pointer member can stop either reading: one whose bytes decode as
+  no pointer reads as the null address (`VaPtrField`,
+  `vaPtrField_total`), so each reading asks only that its own offset
+  decode (`vaListGet_of_gp`, `vaListGetFp_of_fp`), and an overflow read,
+  INTEGER or SSE, asks nothing of `reg_save_area`'s bytes or of the
+  other bank's offset, as GCC's expansions load neither. The cutoffs are the psABI's (`gp_offset > 48 - 8 w`,
   `fp_offset > 176 - 16`); GCC tests `fp_offset > 175`, which agrees on
   every offset the psABI's layout produces (48 plus a multiple of 16) and
   differs only on one a program writes by hand between 161 and 175,
@@ -6723,7 +6729,12 @@ activation has none.
   indeterminate one has no step) and copies its 24 bytes into `dest`: the structure holds no
   pointer to itself, so a copy of its bytes is a copy of its state
   (`va_copy_same`, `va_copy_reads`), and advancing the copy leaves the
-  source as it was (`va_copy_independent`).
+  source as it was (`va_copy_independent`). An environment's list (one
+  an external variadic function started, reached through a `void *`)
+  may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
+  (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
+  only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
+  24 bytes without loading a field. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -12866,6 +12877,7 @@ that direction are under *Restrictions of the supported domain* and
 | Threads (planned, milestone 10) | 7.26.2.1p2, 7.26.5.5p2–3, 7.26.1p3, 7.26.6.4p4, 7.26.5.1p4, 7.22.3.1p2, 7.22.4.2p3 | blocking: [#477](https://github.com/kim-em/lean-verified-c-compiler/issues/477). A `wrong` verdict reached only through a runtime departure of the concurrency profile (CONCURRENCY.md 1.2.29 to 1.2.36: a `call_once` rerun after the runtime's reset, [c17-125](#c17-125); TSS destructor invocations past C17's budget or skipped by a truncated pass, [c17-126](#c17-126); and the null-key clear, `tss_create`'s unwritten `*key` and the result departures), its call's races and undefined operations and those of the threads, handlers and branches it enables, where C17 has no such call, clear or result, or makes the call the runtime skips (a race with a foreign component's own access takes CONCURRENCY.md 3.3's attribution; CONCURRENCY.md 1.2, 12) |
 | Threads (planned, milestone 10) | 7.22.3.3p2, 7.22.3.5p3 | blocking: [#482](https://github.com/kim-em/lean-verified-c-compiler/issues/482). A unit's `free` or `realloc` of a live block that a foreign call of `malloc`, `calloc`, `realloc` or `aligned_alloc` returned, which a foreign component lent it without registering (`EnvOp.mallocBlock`), is `wrong`, where C17 permits it (CONCURRENCY.md 2.2; the preferred lift is a registration obligation on the foreign side) |
 | Threads (planned, milestone 10) | 7.22.3p2 | blocking: #428. The model keeps the pinned glibc's `errno` accesses in `malloc`, `calloc`, `realloc`, `aligned_alloc` and `free` (`free(p)` and `realloc(p, 0)`'s restore after the allocator release, writes before an acquire, a failure's `ENOMEM`), so a race on a published `errno` slot with one is `wrong` (a race with a foreign access takes CONCURRENCY.md 3.3's attribution), where C17 leaves an allocator call's accesses outside its arguments out of race determination (CONCURRENCY.md 2.2) |
+| [Variadic functions (`va_copy` of a list whose `gp_offset` is indeterminate)](#c17-167) | 7.16.1.2p2 | `slice.expr` (tests/intake/reject/va-copy-env.c); fix: [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975) |
 | [Intake refusals for VLAs (an empty flexible array member's decay through a pointer to an array of fixed length, the pointer from foreign code)](#c17-153) | 6.7.2.1p18 | blocking: [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix (a pointer's provenance remembering the flexible member); reached since #778 only where the compiled unit receives from foreign code a pointer designating the member (a result, a callback's argument, a write into shared pointer storage or, as far as c17-154's rebuilt pointer gives a block ending there, a foreign pointer object's startup value; a row pointer, which `s.rows` already is, or a `void *` either unit converts), decoded at the end of its object's block; `SemTestsMultidim.flex_row_decay_stuck` pins today's undefined decay |
 | [Variable length arrays and `alloca`](#intake-refusals-for-vlas) | 6.2.4p7, 6.5.2.4p2, 6.5.6p9, 6.5.16.2p3, 6.7.2.1p18, 6.7.6.2p5, 6.9.1p10 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_rejected`, the dedicated nodes `vla_nodes_forbidden`), and the dedicated refusals of *Intake refusals for VLAs*, each with its test and mutant, that stay when it is lifted; of the cases with no dedicated refusal (the list in *Lifting `slice.vla`*), these are less defined: a builtin between a VLA pointer update's read and its deferred store ([#319](https://github.com/kim-em/lean-verified-c-compiler/issues/319); `SemTestsVla.vm_rmw_builtin_steps`), the volatile early read (the next row, [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320)), and, **blockers** of lifting until #320 restores main's early read, the non-volatile `p += e` early reads lost to `heldBytes` (a pointer held as an integer's representation) and to `RExpr.earlyOk` (a builtin left in `e`, an untaken `?:` arm included); and the model restriction of a type name's or an outer parameter bound to `size_t` (`Red.vlaBoundL`, `Step.vlaBoundUB`), and the outer bound's evaluation with every restriction of the model's expressions (an enumerated read, [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416); an x87 value; an indeterminate operand); the non-volatile `sizeof *p` elision (lean-c-frontend #219), also in that list, is more defined, not listed here |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
