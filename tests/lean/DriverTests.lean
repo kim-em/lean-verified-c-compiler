@@ -1411,6 +1411,23 @@ def boolInitCols (src : String) : Option (List (Nat × Nat)) :=
       fun q => (q.line, q.col))
   | .error _ => none
 
+/-- The folded value of the global `n` of `src`, if the frontend
+elaborates it to an integer constant. -/
+def nValue (src : String) : Option Int :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => p.globals.toList.findSome? fun g =>
+      if g.name != "n" then none else
+      match g.init.map (·.typed) with
+      | some (LeanCFrontend.Ast.StaticInit.scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) _ _ _)) => some v
+      | _ => none
+  | .error _ => none
+
+/-- The frontend's error for `src` (empty if it elaborates). -/
+def parseError (src : String) : String :=
+  match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok _ => ""
+  | .error e => e
+
 /-- `boolInitCols` in the dialect `d`: `none` if the frontend rejects
 `src` there. -/
 def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Nat × Nat)) :=
@@ -1792,6 +1809,24 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[3])]);") (some [])
   run_tac expectEq (boolInitCols "struct A { int h; int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") (some [])
   run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
+  -- Codex round 7 on PR #848: a nested typedef's own specifiers before
+  -- its keyword; a compound statement inside a statement expression keeps
+  -- its evidence for an enclosing declaration, either order;
+  -- `__extension__` before a compound literal element; the folded
+  -- `offsetof` values (4-byte `int`) and the negative offset's rejection.
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ _Bool typedef B; 0; })) T; static struct { int B; } s = { .B = 7 }; return s.B; }") (some [(1, 96)])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ { _Bool b = 0; } 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct { int **p; } s = { (__extension__ (int *[1]){0}) };") (some [(1, 42)])
+  run_tac expectEq (nValue "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some 9)
+  run_tac expectEq (nValue "struct A { int a[2][2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2][0])]);") (some 17)
+  run_tac expectEq (nValue "struct A { int x; }; struct B { struct A a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct B, a[2].x)]);") (some 9)
+  run_tac expectEq (nValue "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[3])]);") (some 13)
+  run_tac expectEq (nValue "struct A { int h; int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") (some 1)
+  run_tac do
+    let e := parseError "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);"
+    if !((e.splitOn "expr.offsetof").length > 1 && (e.splitOn "negative").length > 1) then
+      throwError s!"the negative-offset offsetof is not rejected by expr.offsetof: {e}"
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),

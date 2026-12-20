@@ -1319,7 +1319,8 @@ admitted where the other intake checks pass (docs/C-SEMANTICS.md,
 #440 PR 3b lifts the `slice.conv` refusals of conversions between
 object pointers and integer types, both ways, `(int *)n` included,
 except a pointer-to-integer conversion the frontend retains in a
-static initializer (`slice.init`; through lean-cc, the driver's
+static initializer (`slice.init`, once `checkExpr` has admitted its
+operands, else `slice.conv`; through lean-cc, the driver's
 `Driver.BoolInit` refuses first a scalar or integer-array one naming an
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
