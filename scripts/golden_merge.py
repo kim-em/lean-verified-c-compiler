@@ -491,9 +491,10 @@ def selftest():
         falls_back("a missing final newline", base, base.rstrip("\n"), golden("0", A, B, z6))
         # Two separated text conflicts: git merge-file's count (2) is the status.
         fill = tuple(("f.%d" % i, "def", "c", "M") for i in range(8))
-        mb = golden("0", A, *fill, b7).replace("(its type)", "(base)")
-        bad_o = golden("0", A, *fill, b7).replace("(its type)", "(edited)").replace("b.a def " + "7" * 64, "b.a def " + "8" * 64)
-        bad_t = golden("0", A, *fill, b7).replace("(its type)", "(changed)").replace("b.a def " + "7" * 64, "b.a def " + "9" * 64)
+        g7 = ("g.a", "def", "7", "M")
+        mb = golden("0", A, *fill, g7).replace("(its type)", "(base)")
+        bad_o = golden("0", A, *fill, g7).replace("(its type)", "(edited)").replace("g.a def " + "7" * 64, "g.a def " + "8" * 64)
+        bad_t = golden("0", A, *fill, g7).replace("(its type)", "(changed)").replace("g.a def " + "7" * 64, "g.a def " + "9" * 64)
         rc2, got2, fell2 = run(mb, bad_o, bad_t)
         trc2, want2 = text_merge(mb, bad_o, bad_t)
         check("a fallback with several text conflicts keeps git merge-file's count as its status (%d)" % trc2,
@@ -538,6 +539,26 @@ def selftest():
             check("a result that cannot be written leaves ours as it is, a conflict (exit 1), on %s" % what,
                   rc_ == 1 and get(pa) == b(o_) and "injected write failure" in err_.getvalue()
                   and ("using git merge-file" in err_.getvalue()) == (what == "a fallback"))
+        # write() itself: a failure after the result is written but before
+        # it replaces the file keeps the file as it was, and removes the
+        # temporary file.
+        wd = os.path.join(tmp, "w")
+        os.makedirs(wd)
+        pw = put(os.path.join("w", "A"), "old\n")
+
+        def no_replace(src_, dst_):
+            raise OSError("injected replace failure")
+        real_replace = os.replace
+        try:
+            os.replace = no_replace
+            write(pw, b"new\n")
+            raised = False
+        except OSError:
+            raised = True
+        finally:
+            os.replace = real_replace
+        check("write(): a replacement that fails keeps the file as it was and leaves no temporary file",
+              raised and get(pw) == b"old\n" and os.listdir(wd) == ["A"])
         # Every golden of the tree, merged with itself, is itself, and its
         # header names its file. One the driver parses is merged per
         # constant, which also shows that its order is the tool's. One it
@@ -698,7 +719,8 @@ def main(argv):
     if argv == ["--selftest"]:
         return selftest()
     size = 7
-    if len(argv) == 4 and re.match(r"^[1-9][0-9]*$", argv[3]):
+    # git's marker sizes are positive C ints.
+    if len(argv) == 4 and re.fullmatch(r"[1-9][0-9]{0,9}", argv[3]) and int(argv[3]) <= 2147483647:
         size = int(argv[3])
     elif len(argv) != 3:
         print("usage: golden_merge.py BASE OURS THEIRS [MARKER-SIZE] | golden_merge.py --selftest", file=sys.stderr)
