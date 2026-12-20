@@ -38,14 +38,38 @@ it does not prove are left as goals, after the main one.
 * A loop with no invariant is run through: its test is split, and the
   second time its test is met on a path, `c_exec` stops there and
   leaves the goal. A branch whose condition is decided the other way
-  (`while (0)`, the test of an earlier branch again, or a value the
-  context gives: `pureVal`, `valOf`, `condVal` or `cvalOf` equations,
-  either way round) is closed.
+  (below) is closed.
 * A condition (`condVal`, `exec_whileC_auto` and the like) leaves each
-  branch in a memory observing the test's (`Observed m m'`). Values in
-  `m'` are taken back to `m` (`Observed.condVal_eq` and the like), for
-  the side conditions and for closing decided branches, so a condition
-  tested again is known.
+  branch in a memory observing the test's (`Observed m m'`).
+* **What `c_exec` knows.** Three checks use the context: the discharger
+  on a side condition, the check that a side condition is false (which
+  leaves the goal as it was), and the closing of a branch. Each is
+  tried on the context as it is, then on its *normal form*
+  (`CExec.normalize`), in which, in the goal and in every hypothesis:
+  - a value (`condVal`, `cvalOf`, `pureVal`, `valOf`) in a memory `m'`
+    is the value in `m`, for every hypothesis `Observed m m'` with `m'`
+    not `m` (`Observed.condVal_eq` and the like), repeatedly. So the
+    memories are taken back along their chains of observations, and
+    facts about any two memories whose chains reach the same memory
+    (one observing the other through any number of steps, or a common
+    origin) are about one memory. A memory with two observations in the
+    context is taken back along one of them, and none is taken when
+    the observations form a cycle;
+  - a condition value is the pure value when the two agree on the
+    expression (`condPure`, decided on the expression's nodes:
+    `condVal_eq_pureVal`, `cvalOf_eq_valOf`), and a pure value is `none`
+    (`valOf` 0) when they do not (`pureVal_eq_none_of_condPure`), so a
+    fact stated with either evaluator serves the rules of both.
+
+  A branch is closed when its hypothesis (`valOf … ≠ 0` and the like) is
+  refuted in either form of the context: by `contradiction` (an earlier
+  branch's hypothesis), by an equation of the context giving `pureVal`,
+  `valOf`, `condVal` or `cvalOf` of an expression, either way round (a
+  `condVal` one also as `cvalOf`, `cvalOf_eq`), or by evaluating the
+  hypothesis (`while (0)`, `if (1 || p++)`: `pureVal` and `condVal`
+  unfolded on the expression's constructors). Only `False` is proved
+  from the context: the branch's own goal is never closed by a
+  hypothesis.
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
@@ -120,35 +144,43 @@ def tryTac (g : MVarId) (tac : TSyntax `tactic) : TacticM (Option (List MVarId))
     return none
 
 /-- The rewrites the context's observations give: for each `Observed m
-m'`, a condition's and a pure expression's value in `m'` are those in
-`m` (`Observed.condVal_eq` and the like), so that what was decided in
-`m` is known in `m'`. -/
+m'` (`m'` not `m` itself), a condition's and a pure expression's value
+in `m'` are those in `m` (`Observed.condVal_eq` and the like). -/
 def observedLemmas (g : MVarId) : TacticM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := g.withContext do
   let mut ls := #[]
   for d in ← getLCtx do
     if d.isImplementationDetail then continue
-    unless (← instantiateMVars d.type).isAppOfArity ``VerifiedCC.Logic.Observed 2 do continue
+    let ty ← instantiateMVars d.type
+    unless ty.isAppOfArity ``VerifiedCC.Logic.Observed 2 do continue
+    if ← withNewMCtxDepth (isDefEq (ty.getArg! 0) (ty.getArg! 1)) then continue
     let t ← Term.exprToSyntax (mkFVar d.fvarId)
     for n in [``VerifiedCC.Logic.Observed.condVal_eq, ``VerifiedCC.Logic.Observed.cvalOf_eq,
         ``VerifiedCC.Logic.Observed.pureVal_eq, ``VerifiedCC.Logic.Observed.valOf_eq] do
       ls := ls.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident $t:term))
   return ls
 
-/-- `g` with its values in observed memories taken back to the memory
-observed (`observedLemmas`), if there are any to take back. -/
-def unobserve (g : MVarId) : TacticM (Option MVarId) := do
+/-- **The normal form of `g`'s context** (module documentation), in the
+goal and every hypothesis: a condition value of an expression whose
+condition value is its pure value is that (`condVal_eq_pureVal`,
+`cvalOf_eq_valOf`; `condPure` decided), a pure value of one whose is not
+is `none` (`pureVal_eq_none_of_condPure`, `valOf_eq_zero_of_condPure`),
+and a value in a memory `m'` with `Observed m m'` is the value in `m`
+(`observedLemmas`), repeatedly, so along a chain of observations and to
+a common origin. `some g'`, the goal in that form (`g` if nothing
+changes); `none` if that closes it. -/
+def normalize (g : MVarId) : TacticM (Option MVarId) := do
   let obs ← observedLemmas g
-  if obs.isEmpty then return some g
-  match ← tryTac g (← `(tactic| simp only [$obs,*])) with
+  let tac ← `(tactic| simp (disch := decide) only [VerifiedCC.Logic.condVal_eq_pureVal,
+    VerifiedCC.Logic.cvalOf_eq_valOf, VerifiedCC.Logic.pureVal_eq_none_of_condPure,
+    VerifiedCC.Logic.valOf_eq_zero_of_condPure, $obs,*] at *)
+  match ← tryTac g tac with
   | some [g'] => return some g'
   | some [] => return none
   | _ => return some g
 
 /-- Try to discharge a side goal; return it if the discharger fails. The
-discharger is tried on the goal as it is, then on the goal with its
-values in observed memories taken back (`unobserve`), so that both a
-hypothesis about the observing memory and one about the observed memory
-serve. -/
+discharger is tried on the goal as it is, then on its context's normal
+form (`normalize`). -/
 def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   if ← g.isAssigned then return []
   let msgs := (← getThe Core.State).messages
@@ -163,7 +195,7 @@ def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   if ← attempt g then return []
   saved.restore
   modifyThe Core.State fun s => { s with messages := msgs }
-  match ← unobserve g with
+  match ← normalize g with
   | none => return []
   | some g' =>
     if g' != g then
@@ -545,18 +577,12 @@ def astCtors (e : Expr) : MetaM Expr :=
       if t' != t then return .visit t'
     return .continue)
 
-/-- Close a branch whose hypothesis `h`, the condition's value, is decided
-the other way. -/
-def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
+/-- `False` from the branch hypothesis `h`, the condition's value, decided
+the other way by the context of `g` (a goal `False`). -/
+def refuteIn (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   -- Decided by an earlier branch's hypothesis.
   if let some [] ← tryTac g (← `(tactic| contradiction)) then return true
-  -- Decided by an earlier branch's hypothesis about the memory this one
-  -- observes (`observedLemmas`).
-  let obs ← observedLemmas g
   let hid₀ := mkIdent (← h.getUserName)
-  unless obs.isEmpty do
-    if let some [] ← tryTac g (← `(tactic| (simp only [$obs,*] at $hid₀:ident; contradiction))) then
-      return true
   -- Decided by a hypothesis giving a value, either way round:
   -- `pureVal … = some v`, `valOf … = v`, `condVal … = some v` (with
   -- `cvalOf … = v`, `cvalOf_eq`) or `cvalOf … = v`.
@@ -574,7 +600,6 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
       if isCond l || isCond r then
         if let some pc ← try some <$> mkAppM ``VerifiedCC.Logic.cvalOf_eq #[pf] catch _ => pure none then
           eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pc):term))
-  eqs := eqs ++ obs
   unless eqs.isEmpty do
     let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
@@ -599,6 +624,30 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
     saved.restore
     return false
 
+/-- Close a branch whose hypothesis `h`, the condition's value, is decided
+the other way (`refuteIn`), in the context as it is or in its normal form
+(`normalize`). -/
+def refute (g : MVarId) (h : FVarId) : TacticM Bool := do
+  let n ← g.withContext h.getUserName
+  let saved ← saveState
+  -- The context is refuted, whatever the goal: `False` in it, so that the
+  -- goal itself is never closed by a hypothesis.
+  let f ← g.withContext (mkFreshExprMVar (mkConst ``False))
+  let ok ← do
+    if ← refuteIn f.mvarId! h then pure true
+    else match ← normalize f.mvarId! with
+      | none => pure true
+      | some f' =>
+        if f' == f.mvarId! then pure false
+        else match (← f'.withContext getLCtx).findFromUserName? n with
+          | some d => refuteIn f' d.fvarId
+          | none => pure false
+  if ok then
+    g.withContext do g.assign (← mkFalseElim (← g.getType) (← instantiateMVars f))
+    return true
+  saved.restore
+  return false
+
 /-- The side condition `g` is decided false: `¬ P` by `decide`, or by
 `simp` with the context's hypotheses. -/
 def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
@@ -615,14 +664,13 @@ def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
   saved.restore
   return r.isSome
 
-/-- The side condition `g` is decided false once its values in observed
-memories are taken back (`unobserve`): `condVal … m₀ c = none` known of
-the memory `m₀` an observation `Observed m₀ m` starts from, say. Nothing
-is kept. -/
-def decidedFalseObserved (g : MVarId) : TacticM Bool := do
+/-- The side condition `g` is decided false in its context's normal form
+(`normalize`): `condVal … m₀ c = none` known of the memory `m₀` an
+observation `Observed m₀ m` starts from, say. Nothing is kept. -/
+def decidedFalseNormal (g : MVarId) : TacticM Bool := do
   let saved ← saveState
   let r ← do
-    match ← unobserve g with
+    match ← normalize g with
     | some g' => if g' != g then decidedFalse g' else pure false
     | none => pure false
   saved.restore
@@ -665,7 +713,7 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
   -- A side condition decided false (a `volatile` or aggregate declaration,
   -- say): the rule does not apply, and the goal is left as it was.
   for sg in sideLeft do
-    if (← decidedFalse sg) || (← decidedFalseObserved sg) then
+    if (← decidedFalse sg) || (← decidedFalseNormal sg) then
       saved.restore
       return ([g], [], names)
   for dg in data do

@@ -189,6 +189,42 @@ theorem condVal_of_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pur
   | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄]; exact h
   | _ => simp [pureVal, cmpIsInt] at h
 
+/-- **Whether `e`'s condition value is its pure value**
+(`condVal_eq_pureVal`): `e` is no pointer comparison, `&&` or `||`, nor
+`!` of one or of an operand `intTy` refuses. Otherwise its pure value is
+`none` (`pureVal_eq_none_of_condPure`). A function of `e`'s nodes down
+to its first that is not `!`, which `c_exec` decides (`decide`). -/
+def condPure : Ast.Expr → Bool
+  | .mk (.cmp _ .pointer _ _ _) _ _ _ => false
+  | .mk (.logNot a) _ _ _ => intTy a.ty && condPure a
+  | .mk (.logAnd _ _) _ _ _ => false
+  | .mk (.logOr _ _) _ _ _ => false
+  | _ => true
+
+theorem condVal_eq_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} (h : condPure e = true) :
+    condVal X m e = pureVal X m e := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case5 a ty cat loc ih =>
+    simp only [condPure, Bool.and_eq_true] at h
+    simp [condVal, pureVal, h.1, ih h.2]
+  | case12 e h₁ h₂ h₃ h₄ => rw [condVal.eq_5 X m e h₁ h₂ h₃ h₄]
+  | _ => simp [condPure] at h
+
+theorem pureVal_eq_none_of_condPure {X : Ctx} {m : Mem} {e : Ast.Expr} (h : condPure e = false) :
+    pureVal X m e = none := by
+  induction e using condVal.induct (X := X) (m := m) with
+  | case5 a ty cat loc ih =>
+    simp only [condPure, Bool.and_eq_false_iff] at h
+    rcases h with h | h <;> simp [pureVal, h, ih]
+  | case12 e h₁ h₂ h₃ h₄ =>
+    exfalso
+    obtain ⟨node, ty, cat, loc⟩ := e
+    cases node <;> simp [condPure] at h
+    all_goals first
+      | exact h₂ _ _ _ _ rfl | exact h₃ _ _ _ _ _ rfl | exact h₄ _ _ _ _ _ rfl
+      | (rename_i k _ _ fe; cases k <;> simp [condPure] at h; exact h₁ _ _ _ fe _ _ _ rfl)
+  | _ => simp [pureVal, cmpIsInt]
+
 theorem condVal_ptrVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} {p : Ptr} (h : condVal X m e = some v)
     (hp : ptrVal X m e = some p) : False := by
   induction e using condVal.induct (X := X) (m := m) generalizing v with
@@ -1015,6 +1051,14 @@ theorem condVal_cvalOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : (con
 
 theorem cvalOf_eq {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} {v : Int} (h : condVal ⟨L, a⟩ m e = some v) :
     cvalOf L a m e = v := by simp [cvalOf, h]
+
+theorem cvalOf_eq_valOf {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : condPure e = true) :
+    cvalOf L a m e = valOf L a m e := by
+  simp [cvalOf, valOf, condVal_eq_pureVal h]
+
+theorem valOf_eq_zero_of_condPure {L : Linked} {a : Act} {m : Mem} {e : Ast.Expr} (h : condPure e = false) :
+    valOf L a m e = 0 := by
+  simp [valOf, pureVal_eq_none_of_condPure h]
 
 theorem Observed.cvalOf_eq {m m' : Mem} (h : Observed m m') (L : Linked) (a : Act) (e : Ast.Expr) :
     cvalOf L a m' e = cvalOf L a m e := by

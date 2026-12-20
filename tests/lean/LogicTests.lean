@@ -1158,7 +1158,7 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
   exec_initPtr hb hlv hcomp hbf hacc hvol hc.readAt hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc.readAt q⟩)
 
 /-- `int *const e = <pure pointer>;` initialises a read-only block too
-(`ReadAt`: no writability, C17 6.7.3p7 and 6.7.9p11). -/
+(`ReadAt`: no writability, C17 6.7.3p6 and 6.7.9p11). -/
 example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
     {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} {blk : Block} (hb : a.locals "e" = some b)
     (hlv : a.localVar "e" = some lv) (hcomp : holdsComp lv.type.ty = false)
@@ -1350,6 +1350,13 @@ run_elab do
     (← `(.mk (.ptrDiff (ptrRd "p" 1) (.mk (.conv .nullToPointer (lit 0 2) false false) tPInt .rvalue (pos 2)) 4)
       tLong .rvalue (pos 1)))
   unless ok && !l && !r do throwError "pureShape: pointer difference operands ({ok}, {l}, {r})"
+  -- The operand of `!` and the left operand of `&&` and `||` are
+  -- evaluated, so are screened: `!p++`, `p++ && 0` and `p++ || 1` are not
+  -- conditions.
+  let n ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logNot (incPU 1)) tInt .rvalue (pos 1)))
+  let an ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logAnd (incPU 1) (lit 0 4)) tInt .rvalue (pos 1)))
+  let o ← shape VerifiedCC.Logic.CExec.condShape (← `(.mk (.logOr (incPU 1) (lit 1 4)) tInt .rvalue (pos 1)))
+  unless !n && !an && !o do throwError "condShape: !, && and || operands ({n}, {an}, {o})"
 
 def orOne : Expr := .mk (.logOr (lit 1 1) (incPU 6)) tInt .rvalue (pos 3)
 
@@ -1404,6 +1411,63 @@ example {Q : State → Prop} {m₀ : Mem} {x : Expr} (_ho : Observed m₀ m) (_h
     (h : Exec L E log Q (.stmt (.ret (some x)) k a stk m)) : Exec L E log Q (.stmt (.ret (some x)) k a stk m) := by
   c_exec
   exact h
+
+/-! The normal form (`CExec.normalize`): facts about any memory a chain of
+observations relates to the current one, and condition values stated with
+either evaluator. -/
+
+/-- A fact at the middle of a chain `m₀ → m₁ → m` decides the test in `m`:
+its side condition and its refuted branch. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hv : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- The same for an integer test, `if (n)`. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hv : pureVal ⟨L, a⟩ m₁ (rdU "n" tInt 1) = some 0) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  c_exec
+  exact hf
+
+/-- A fact on another observation of a common origin `m₀`. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₀ m)
+    (_hv : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact hf _ ‹_›
+
+/-- A side condition false at the middle of a chain: the rule is rolled
+back. -/
+example {Q : State → Prop} {m₀ m₁ : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m₀ m₁) (_ho₂ : Observed m₁ m)
+    (_hn : condVal ⟨L, a⟩ m₁ (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = none)
+    (h : Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m)) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec
+  exact h
+
+/-- A repeated test entered in an observed memory (`Observed m₀ m`): the
+outer branch hypothesis and the inner one meet in the normal form, so the
+inner `else` is refuted. -/
+example {Q : State → Prop} {m₀ : Mem} {x y : Expr} (_ho : Observed m₀ m)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome)
+    (ht : ∀ m', Observed m m' → ∀ m'', Observed m' m'' → Exec L E log Q (.stmt .null k a stk m''))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))
+      (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) .null (.ret none)) .null) k a stk m) := by
+  c_exec
+  all_goals first | exact ht _ ‹_› _ ‹_› | exact hf _ ‹_›
+
+/-- `if (n)`, a pure test, decided by a `condVal` fact
+(`condVal_eq_pureVal`). -/
+example {Q : State → Prop} {t e : Stmt} (_hz : condVal ⟨L, a⟩ m (rdU "n" tInt 1) = some 0)
+    (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  c_exec
+  exact hf
 
 /-- A branch refuted by a condition's value in the context
 (`condVal … = some 0`): only the `else` is left. -/

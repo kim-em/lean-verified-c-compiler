@@ -170,7 +170,7 @@ theorem readOK_of_cellOK {blk : Block} {n al : Nat} (h : CellOK blk n al) : Read
     h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
 
 /-- **A readable slot**: as `SlotAt`, but the block may be read-only (a
-`const` object, which only its initialisation writes, C17 6.7.3p7 and
+`const` object, which only its initialisation writes, C17 6.7.3p6 and
 6.7.9p11). Initialisations need no more (`initialise_ptrCell`,
 `initialise_cellAt`). -/
 def ReadAt (m : Mem) (b : BlockId) (off n al : Nat) : Prop :=
