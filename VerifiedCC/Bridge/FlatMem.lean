@@ -150,6 +150,11 @@ def inWindow (top sp x : Nat) : Bool := decide (frameBase sp ≤ x) && decide (x
 made with stack pointers `sps` (`inWindow`). -/
 def inWindows (top : Nat) (sps : List Nat) (x : Nat) : Bool := sps.any fun sp => inWindow top sp x
 
+theorem inWindows_top {top : Nat} {sps : List Nat} {x : Nat} (h : inWindows top sps x = true) : x < top := by
+  simp only [inWindows, inWindow, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨_, _, _, h2⟩ := h
+  omega
+
 /-- **The environment's share of the stack** while it has control, at
 a wait state with bound `sp`, pending call outs made with stack
 pointers `sps` and live allocations `h`: the free stack `[lo, sp)` and

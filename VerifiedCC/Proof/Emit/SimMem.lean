@@ -246,9 +246,9 @@ theorem readBytes_agree {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataM
 /-- **A value the source reads is the value the code loads.** -/
 theorem opVal_of_read {E : ECtx} (hP : Placed E) {s : MachineState} {a : Mx.Act} {l : IR.Label} {k : Nat}
     {stk : List Mx.Frame} {ctl : List Open.Ctl} {h : Open.Heap} {m : Mx.FMem} (hbody : BodyAt E s a l k stk ctl)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (w : Bits) {o : Mx.Opnd} (hv : ∀ v ∈ o.vregs, v ∈ a.fn.vregs) {x : BitVec 64}
-    (hrd : Mx.readOp E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m w o = .ok x) :
+    (hrd : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w o = .ok x) :
     OpVal (ectxOf E a.unit (fidx E a) a.fn) E.I.base s.data w o x := by
   cases o with
   | reg r =>
@@ -371,12 +371,12 @@ theorem simAt_store {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : StoreW
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {w : Bits} {x : Mx.Addr} {o : Mx.Opnd} {is : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .store w x o :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (.store w x o :: is) term stk m) := by
-  rcases exec_store_cases E.P E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m w x o with hw | ⟨ρ, m', hex⟩
+  rcases exec_store_cases E.P E.FL (Mx.accReserved E.FL a stk) a m w x o with hw | ⟨ρ, m', hex⟩
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hw) (Star.refl _), Or.inl trivial⟩
   obtain ⟨v, p, hrd, hp, hst, rfl⟩ := exec_store_ok hex
   obtain ⟨hRro, hmap, rfl⟩ := storeBytes_ok hst
@@ -490,13 +490,13 @@ theorem exec_straight_wrong {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat
 theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) (hi : StraightK i) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   have hib : i ∈ b.body := List.mem_of_mem_drop (by rw [hdrop]; exact List.mem_cons_self ..)
-  cases hr : Mx.readOp E.FL (fun x => a.reserved x || Mx.stkReserved stk x) a m (opndOf i).1 (opndOf i).2 with
+  cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m (opndOf i).1 (opndOf i).2 with
   | wrong =>
     exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_straight_wrong hi hr)) (Star.refl _),
       Or.inl trivial⟩
@@ -510,8 +510,8 @@ theorem simAt_straightM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
 theorem simAt_leaM {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap}
     {a : Mx.Act} {dst : Mx.VReg} {x : Mx.Addr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame}
     {m : Mx.FMem} {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = .lea dst x :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (henv : EnvForeign E.I ctl) :
     SimAt E (.run s ctl h) (.run a (.lea dst x :: is) term stk m) := by
@@ -528,8 +528,8 @@ theorem simAt_instr_bodyM {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : 
     {a : Mx.Act} {i : Mx.Instr} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
     (hc : ∀ f args ret, i ≠ .call f args ret) (hci : ∀ g args ret, i ≠ .callInd g args ret)
-    (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hmem : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hmem : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) (hHR : HeapRO E.I h) :
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by

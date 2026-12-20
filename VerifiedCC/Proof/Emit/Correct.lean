@@ -498,14 +498,19 @@ instance {E : ECtx} {R : Nat → Bool} {F : Nat → Prop} {M : DataMem} {m : Mx.
 
 /-- **The snapshot at a return to the environment** (#36's snapshot
 part): when the target's memory `M` agrees with `Mx`'s memory `m` at a
-wait state, the target's bytes (`byte M`, the snapshot its `retOut`
-carries) are a snapshot of `m` (`Mx.SnapAt`). Kept for the switch to
-machine events, where `Abi.AbiMatch`'s `retOut` case compares the C
-snapshot with the machine's data memory. -/
-theorem WaitAgree.snapAt {E : ECtx} {O : Mx.EnvStack} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
-    {M : DataMem} {m : Mx.FMem} (hA : WaitAgree E (Mx.stkReserved stk) (O.free stk sp h) M m) :
-    Mx.SnapAt O stk sp h m (byte M) :=
-  fun x hr hfs => (hA x hr).2 hfs
+wait state outside the bytes the environment's operations may not touch
+(`Mx.envReserved`) and its share of the stack (`ECtx.O`), the target's
+bytes (`byte M`, the snapshot its `retOut` carries) are a snapshot of
+`m` (`Mx.SnapAt`). -/
+theorem WaitAgree.snapAt {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
+    {M : DataMem} {m : Mx.FMem} (hA : WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk sp h) M m) :
+    Mx.SnapAt E.FL E.O stk sp h m (byte M) := by
+  intro x hr hfs
+  refine (hA x ?_).2 hfs
+  simp only [Mx.envReserved, Bool.and_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true] at hr ⊢
+  rcases hr with hr | hr
+  · exact .inl hr
+  · exact .inr hr.2
 
 /-- Agreement over one free stack is agreement over another that is the
 same outside the reserved bytes. -/
@@ -513,14 +518,6 @@ theorem WaitAgree.congr {E : ECtx} {R : Nat → Bool} {F F' : Nat → Prop} {M :
     (hA : WaitAgree E R F M m) (hF : ∀ x, R x = false → (F x ↔ F' x)) : WaitAgree E R F' M m :=
   ⟨fun x hx => ⟨fun h => (hA x hx).1 ((hF x hx).2 h), fun h => (hA x hx).2 fun h' => h ((hF x hx).1 h')⟩,
     hA.mapped⟩
-
-/-- `WaitAgree.snapAt` at today's free stacks: the target's below `sp`
-(as `Match` has it) and the source's (`ECtx.O`), with the same bottom. -/
-theorem WaitAgree.snapAt_below {E : ECtx} {stk : List Mx.Frame} {sp : Nat} {h : Bridge.Flat.Heap}
-    {M : DataMem} {m : Mx.FMem}
-    (hA : WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) M m)
-    (hlo : E.FL.stackLo = E.I.base.stackLo) : Mx.SnapAt E.O stk sp h m (byte M) :=
-  WaitAgree.snapAt (hA.congr fun x _ => by simp [ECtx.O, hlo])
 
 theorem MemAgree.wait {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hA : MemAgree E h R M m) (F : Nat → Prop) : WaitAgree E R F M m :=
@@ -616,20 +613,79 @@ def PFault (E : ECtx) (s : MachineState) (ctl : List Open.Ctl) : Prop :=
     E.I.base.stackLo ≤ (s.data.regs.get64 .rsp).toNat ∧ (s.data.regs.get64 .rsp).toNat + 8 ≤ E.I.base.top ∧
     (s.data.regs.get64 .rsp).toNat + 8 < E.I.base.stackLo + (Frame.ofFunc f (E.al f)).size
 
+/-- The outermost frame base of a chain of activations whose innermost
+one has frame base `B`, on call stack `stk` (`Mx.chainBase`, by the
+base alone). -/
+def chainTop (B : Nat) : List Mx.Frame → Nat
+  | .internal c .. :: stk => chainTop c.base stk
+  | _ => B
+
+theorem chainBase_eq : ∀ (a : Mx.Act) (stk : List Mx.Frame), Mx.chainBase a stk = chainTop a.base stk
+  | _, [] => rfl
+  | _, .internal c .. :: stk => chainBase_eq c stk
+  | _, .pending .. :: _ => rfl
+
+/-- **The source's live allocations while it runs**: those of the target
+but for some the source forgot (`Bridge.Flat.heapDrop`, at a return to
+the running chain or a call in, which the target keeps), in order (the
+two record and free alike), and none in the stack below the chain's
+outermost frame base (where the chain's frames, and so the argument
+windows of its calls out, lie). -/
+structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) : Prop where
+  sub : a.heap.Sublist h
+  clear : ∀ x, Bridge.Flat.inHeap a.heap x = true → E.FL.stackLo ≤ x → x < chainTop a.base stk → False
+  /-- The activation's frame lies in the chain's stack. -/
+  base : a.base ≤ chainTop a.base stk
+  lo : E.FL.stackLo ≤ a.sp
+
+/-- `HeapOK` sees the activation's frame and allocations only. -/
+theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
+  ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
+
+/-- The running activation's reserved bytes are bytes its accesses may
+not touch: no live allocation of the source lies in its frame. -/
+theorem HeapOK.acc_of_reserved {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {x : Nat} (hr : a.reserved x = true) : Mx.accReserved E.FL a stk x = true := by
+  have hb := hh.base; have hl := hh.lo
+  simp only [Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at hr
+  simp only [Mx.accReserved, Mx.Act.reserved, Bool.and_eq_true, decide_eq_true_eq, hr, Bool.or_eq_true,
+    true_or, Bool.not_eq_true', Bool.and_eq_false_iff, true_and]
+  cases hx : Bridge.Flat.inHeap a.heap x
+  · exact .inl rfl
+  · exact absurd (hh.clear x hx (by omega) (by omega)) id
+
+theorem HeapOK.res_false {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {x : Nat} (hx : Mx.accReserved E.FL a stk x = false) : a.reserved x = false := by
+  cases hr : a.reserved x
+  · rfl
+  · rw [hh.acc_of_reserved hr] at hx; cases hx
+
+/-- Outside the bytes the running activation's accesses may not touch,
+the suspended frames' reserved bytes lie in a pending call's argument
+window, covered by a live allocation. -/
+theorem accReserved_false {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {x : Nat}
+    (hx : Mx.accReserved FL a stk x = false) :
+    (a.reserved x || Mx.stkReserved stk x) = false ∨
+      (Bridge.Flat.inHeap a.heap x = true ∧ Bridge.Flat.inWindows FL.top (Mx.pendSps stk) x = true) := by
+  simp only [Mx.accReserved, Bool.and_eq_false_iff, Bool.not_eq_false', Bool.and_eq_true] at hx
+  exact hx
+
+
 /-- **The simulation relation** of emission. -/
 def Match (E : ECtx) : Open.OState → Mx.State → Prop
   | _, .wrong => True
   | _, .envWrong => True
   | .run s ctl h, .run a code term stk m =>
-      a.heap = h ∧ s.data.df = false ∧
-      MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m ∧
+      HeapOK E a stk h ∧ s.data.df = false ∧
+      MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m ∧
       ∃ l b k, a.fn.block l = some b ∧ code = b.body.drop k ∧ term = b.term ∧ k ≤ b.body.length ∧
         (BodyAt E s a l k stk ctl ∨ EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl)
   | .wait s ctl h, .wait stk m sp hp =>
       Pend E s.data.dmem stk ctl ∧
-        WaitAgree E (Mx.stkReserved stk) (Bridge.Flat.below E.I.base.stackLo sp) s.data.dmem m ∧
+        WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk sp hp) s.data.dmem m ∧
         sp = Open.bound E.I ctl ∧
-        hp = h
+        hp.Sublist h
   | .run s ctl _, .fault => PFault E s ctl
   | .fault, .fault => True
   | .halted, .halted => True
@@ -812,7 +868,7 @@ pending, the same memory, the top of the stack. -/
 theorem init_match (E : ECtx) (htop : E.FL.top = E.I.base.top) (s₀ : MachineState)
     (hi : MemShape E.I s₀.data.dmem) :
     Match E (Open.init s₀) (Mx.init E.FL (flatOf s₀)) :=
-  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, rfl⟩
+  ⟨.nil, MemAgree.wait (h := []) ⟨fun _ _ => rfl, fun x h1 h2 => hi.2.1 x h1 h2⟩ _, htop, .slnil⟩
 
 /-- The context of a link of emitted units. -/
 def ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (L : Link.Linked)
@@ -931,7 +987,7 @@ def EmitCorrectStatement : Prop :=
     Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
     Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, []⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
-      (Mx.lts ms (Emit.layout L objs st) (.below (Emit.layout L objs st))) (Mx.init (Emit.layout L objs st) (flatOf s₀))
+      (Mx.lts ms (Emit.layout L objs st) (.windows (Emit.layout L objs st))) (Mx.init (Emit.layout L objs st) (flatOf s₀))
 
 /-- **The reduction**: `Emit.correct` follows from a placement with the
 obligations for every link of emitted units. The obligations may assume

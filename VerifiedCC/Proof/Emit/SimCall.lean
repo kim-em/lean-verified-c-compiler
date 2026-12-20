@@ -687,8 +687,8 @@ theorem entry_match {E : ECtx} (hC : CallPlaced E) (hN : SlotsNodup E) (hV : AlV
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {u : Nat} {un : Mx.Unit} {fn : Mx.Func} {fr : Bridge.FrameLayout} {b' : Mx.Block} {args : List Mx.Arg}
     {RA : BitVec 64} {T : Int64}
-    (hshape : MemShape E.I d.dmem) (hdf : d.df = false) (hhp : a.heap = h)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
+    (hshape : MemShape E.I d.dmem) (hdf : d.df = false) (hhp : HeapOK E a stk h)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hhomes : ActHomes E a d.regs.get64 d.dmem)
     (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k)
@@ -839,8 +839,8 @@ theorem pend_match {E : ECtx} (hV : AlValid E) {d : MachineData}
     {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {k : Nat} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
     {RA : BitVec 64} {T : Int64}
-    (hshape : MemShape E.I d.dmem) (hhp : a.heap = h)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m)
+    (hshape : MemShape E.I d.dmem) (hhp : HeapOK E a stk h)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) d.dmem m)
     (hsp : (d.regs.get64 .rsp).toNat = a.sp) (hlo : E.I.base.stackLo + 8 ≤ a.sp)
     (hhomes : ActHomes E a d.regs.get64 d.dmem) (hrest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl)
     (hcs : CallSite a l k ret is t) (hRA : RA = contAddr E a l k) (hco : callsOut a.fn = true) :
@@ -1162,7 +1162,7 @@ structure CallState (E : ECtx) (h : Open.Heap) (a : Mx.Act) (stk : List Mx.Frame
   rsp : (d.regs.get64 .rsp).toNat = a.sp
   shape : MemShape E.I d.dmem
   df : d.df = false
-  agree : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) d.dmem m
+  agree : MemAgree E h (Mx.accReserved E.FL a stk) d.dmem m
   homes : ActHomes E a d.regs.get64 d.dmem
   rest : Rest E d.dmem a (callerView E a d.regs.get64 d.dmem) stk ctl
   /-- The INTEGER arguments in their registers (`argMoves`). -/
@@ -1388,7 +1388,7 @@ theorem ev_call_direct {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hpc : t.pc = E.I.base.exe.addrOf jc)
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.call f args ret))
-    (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data)
+    (hhp : HeapOK E a stk h) (hst : CallState E h a stk ctl m args t.data)
     (hfit : ∀ u fn, Mx.findDirect E.P a.unit f = some (u, fn) → Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true)
     (hco : f.internal = false → Mx.findDirect E.P a.unit f = none → callsOut a.fn = true) :
     Ev E.EM (Open.lts E.I) E.src (Match E) (.run a (.call f args ret :: is) term stk m) 2 (.run t ctl h) := by
@@ -1679,7 +1679,7 @@ theorem callState_of {E : ECtx} (hV : AlValid E) {s : MachineState} {ctl : List 
     {l : IR.Label} {k : Nat} {stk : List Mx.Frame} {m : Mx.FMem} {args : List Mx.Arg} {d : MachineData}
     {rs : List Reg64} (hrs : ∀ r ∈ rs, r ≠ .rsp ∧ r ∉ allocatable)
     (hi : OInv E.I (.run s ctl h)) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hbody : BodyAt E s a l k stk ctl) (he : StoreEffect a s.data d rs)
     (hlow : ∀ q ∈ (intArgs args).zip Backend.X64.argRegs,
       Mx.low q.1.w (d.regs.get64 q.2) = Mx.low q.1.w (a.regs q.1.reg))
@@ -1722,8 +1722,8 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {f : SymRef} {args : List Mx.Arg}
     {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hi : OInv E.I (.run s ctl h)) (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hcode : b.body.drop k = .call f args ret :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) :
     SimAt E (.run s ctl h) (.run a (.call f args ret :: is) term stk m) := by
@@ -1827,7 +1827,7 @@ theorem ev_call_indirect {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ex
     (hpc : t.pc = E.I.base.exe.addrOf jc)
     (hcont : E.pl.cont a.unit (fidx E a) l k = jc + 1)
     (hcs : CallSite a l k ret is term) (hcall : CallIn E a.unit (.callInd g args ret))
-    (hhp : a.heap = h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
+    (hhp : HeapOK E a stk h) (hst : CallState E h a stk ctl m args t.data) (hr10 : t.data.regs.get64 .r10 = a.regs g)
     (hco : callsOut a.fn = true)
     (hsrc : (∃ sym u fn, Mx.symAt E.P E.FL (a.regs g).toNat = some sym ∧ Mx.findDef E.P sym = some (u, fn) ∧
         Mx.argsFit fn.params fn.pflt (Mx.abiArgs a.regs args) = true) ∨
@@ -1897,8 +1897,8 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
     {s : MachineState} {ctl : List Open.Ctl} {h : Open.Heap} {a : Mx.Act} {g : Mx.VReg} {args : List Mx.Arg}
     {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {term : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem}
     {l : IR.Label} {b : Mx.Block} {k : Nat}
-    (hi : OInv E.I (.run s ctl h)) (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    (hi : OInv E.I (.run s ctl h)) (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hcode : b.body.drop k = .callInd g args ret :: is) (hterm : term = b.term)
     (hbody : BodyAt E s a l k stk ctl) :
     SimAt E (.run s ctl h) (.run a (.callInd g args ret :: is) term stk m) := by

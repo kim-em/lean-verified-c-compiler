@@ -108,8 +108,8 @@ theorem termEdges_of_ok {E : ECtx} (hOk : UnitsOk E) :
 moves, the push, the callee's entry or the boundary's call out). -/
 def CallBodySim (E : ECtx) : Prop :=
   ∀ s ctl h a i is term stk m l b k, ((∃ f args ret, i = .call f args ret) ∨ ∃ g args ret, i = .callInd g args ret) →
-    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    a.fn.block l = some b → b.body.drop k = i :: is → term = b.term → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → BodyAt E s a l k stk ctl → SimAtI E (.run s ctl h) (.run a (i :: is) term stk m)
 
 /-- **Every body position simulates** (`BodySim`): the instructions

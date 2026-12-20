@@ -355,8 +355,8 @@ jump run to the target block's first body position, matching the
 source's `jmp` step. -/
 theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineState} {ctl : List Open.Ctl}
     {h : Open.Heap} {a : Mx.Act} {e : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem} {l : IR.Label}
-    {b : Mx.Block} (hhp : a.heap = h) (hdf : s.data.df = false)
-    (hMA : MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m)
+    {b : Mx.Block} (hhp : HeapOK E a stk h) (hdf : s.data.df = false)
+    (hMA : MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m)
     (hb : a.fn.block l = some b) (hterm : b.term = .jmp e)
     (hbody : BodyAt E s a l b.body.length stk ctl) (hms : MemShape E.I s.data.dmem) :
     SimAt E (.run s ctl h) (.run a [] (.jmp e) stk m) := by
@@ -536,8 +536,8 @@ terminator's body position, which is the reduction owed by the entry and
 continuation simulation (not proved in this file). -/
 def EntryContSim (E : ECtx) (term : Mx.Term) : Prop :=
   ∀ s ctl h a stk m l b k, a.fn.block l = some b → b.term = term → b.body.drop k = [] →
-    k ≤ b.body.length → a.heap = h → s.data.df = false →
-    MemAgree E h (fun x => a.reserved x || Mx.stkReserved stk x) s.data.dmem m →
+    k ≤ b.body.length → HeapOK E a stk h → s.data.df = false →
+    MemAgree E h (Mx.accReserved E.FL a stk) s.data.dmem m →
     OInv E.I (.run s ctl h) → (EntryAt E s a l k stk ctl ∨ ContAt E s a l k stk ctl) →
     SimAtI E (.run s ctl h) (.run a [] term stk m)
 
@@ -620,7 +620,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
 /-- A branch whose operand reads `wrong` goes wrong silently (`brWrong`). -/
 theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c : Mx.Cond} {x : Mx.VReg}
     {y : Mx.Opnd} {e₁ e₂ : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem}
-    (hw : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y = .wrong) :
+    (hw : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y = .wrong) :
     SimAt E t (.run a [] (.br w c x y e₁ e₂) stk m) := by
   have hs : E.src.step (.run a [] (.br w c x y e₁ e₂) stk m) none .wrong := Mx.Step.brWrong hw
   have := Star.step hs (Star.refl (L := E.src) .wrong)
@@ -633,16 +633,16 @@ it has arguments, to the target block); the operand reading `wrong` is
 theorem emitSim_br {E : ECtx}
     (hnst : ∀ s ctl h a w c x y e₁ e₂ stk m,
       Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
-      Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y ≠ .stuck)
+      Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y ≠ .stuck)
     (hok : ∀ s ctl h a w c x y e₁ e₂ stk m v,
       Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
-      Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y = .ok v →
+      Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y = .ok v →
       SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m)) :
     ∀ s ctl h a w c x y e₁ e₂ stk m,
       Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
       SimAt E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) := by
   intro s ctl h a w c x y e₁ e₂ stk m hm
-  cases hr : Mx.readOp E.FL (fun z => a.reserved z || Mx.stkReserved stk z) a m w y with
+  cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
   | wrong => exact simAt_br_wrong hr
   | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
