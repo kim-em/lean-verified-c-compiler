@@ -75,6 +75,9 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | call _ f sig _ =>
     rcases sig with ⟨ps, _ | ⟨⟨w, s⟩ | _ | fm⟩⟩ <;> cases f <;> (try cases w) <;> (try cases s) <;>
       (try cases fm) <;> simp only [sigOf] <;> exact mem_fixed (by decide)
+  | @vload t _ _ _ _ | @vstore t _ _ _ =>
+    rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
+      exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
@@ -602,44 +605,22 @@ one kept, a tie keeps the earlier. -/
 theorem larger_fold :
     [("a", 1), ("b", 3), ("c", 3), ("d", 2)].foldl (larger (·.2)) none = some ("b", 3) := by decide
 
-/-! ### Volatile accesses: their own signatures and patterns -/
+/-! ### Volatile accesses: fixed signatures, no table rule -/
 
 def vlI : IR.Instr := .vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
 def ldI : IR.Instr := .load (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 4 .plain
 def vsI : IR.Instr := .vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
 def stI : IR.Instr := .store (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 4
 
-/-- A volatile load and store have their own table signatures, not the
-ordinary load's and store's ... -/
-theorem vol_sigs : sigOf vlI = .table (.vload .cint) ∧ sigOf vsI = .table (.vstore .cint) ∧
+/-- A volatile load and store have their own fixed signatures (c-1b-ii),
+not the ordinary load's and store's table ones, so no table rule,
+optional or baseline, matches one ... -/
+theorem vol_sigs : sigOf vlI = .fixed (.vload .cint) ∧ sigOf vsI = .fixed (.vstore .cint) ∧
     sigOf vlI ≠ sigOf ldI ∧ sigOf vsI ≠ sigOf stI := by decide
 
-/-- ... and their own patterns: each matches its instruction, binding
-the alignment, and not the ordinary one, nor the ordinary patterns
-them. -/
-theorem vol_pats :
-    ((Pat.vload .cint .expr).matchI vlI).map (·.metas) = some [.nat 4] ∧
-    ((Pat.vstore .cint .expr .expr).matchI vsI).map (·.metas) = some [.nat 4] ∧
-    (Pat.vload .cint .expr).matchI ldI = none ∧ (Pat.load .cint .expr).matchI vlI = none ∧
-    (Pat.vstore .cint .expr .expr).matchI stI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- The alignment bound is the instruction's, not the type's: at
-alignment 1 an `int` access binds `.nat 1`. -/
-theorem vol_pats_align :
-    ((Pat.vload .cint .expr).matchI (.vload (t := .cint) ⟨0⟩ (.temp ⟨1⟩) 1 .plain)).map (·.metas) = some [.nat 1] ∧
-    ((Pat.vstore .cint .expr .expr).matchI (.vstore (t := .cint) (.temp ⟨1⟩) (.temp ⟨2⟩) 1)).map (·.metas) =
-      some [.nat 1] :=
+/-- ... nor does the ordinary load's or store's pattern. -/
+theorem vol_pats : (Pat.load .cint .expr).matchI vlI = none ∧ (Pat.store .cint .expr .expr).matchI vsI = none :=
   ⟨rfl, rfl⟩
-
-/-- A pattern matches only its scalar type: an `unsigned int` pattern
-matches no `int` access of the same width, either way round. -/
-theorem vol_pats_type :
-    (Pat.vload (.int .b32 false) .expr).matchI vlI = none ∧
-    (Pat.vstore (.int .b32 false) .expr .expr).matchI vsI = none ∧
-    (Pat.vload .cint .expr).matchI (.vload (t := .int .b32 false) ⟨0⟩ (.temp ⟨1⟩) 4 .plain) = none ∧
-    (Pat.vstore .cint .expr .expr).matchI (.vstore (t := .int .b32 false) (.temp ⟨1⟩) (.temp ⟨2⟩) 4) = none :=
-  ⟨rfl, rfl, rfl, rfl⟩
 
 /-- `Mx`'s volatile accesses are not straight-line instructions, so no
 rule's code (`List Mx.Straight`) contains one; a load and a store are. -/

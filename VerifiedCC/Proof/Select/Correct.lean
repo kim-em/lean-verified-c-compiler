@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Terms
+import VerifiedCC.Proof.Select.Vol
 
 /-!
 # `Select.correct`
@@ -34,7 +35,8 @@ a return resumes the caller under its own saved witness.
 
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of
-  `Proof/Select/Calls.lean`, the terminators of
+  `Proof/Select/Calls.lean`, the volatile accesses of
+  `Proof/Select/Vol.lean`, the terminators of
   `Proof/Select/Terms.lean`.
 * Inside a tile (`R.run` before the end of `stut`) and inside the
   selected entry block (`R.entry`), `Mx` steps silently, the index (the
@@ -72,7 +74,9 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
-    · exact item_instr hgs hB fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩
+    · cases hv : Cfg.isVol i
+      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+      · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/
 theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) {k : Nat} {a : Act} {code : List Mx.Instr}
