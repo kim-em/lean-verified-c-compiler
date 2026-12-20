@@ -123,7 +123,7 @@ theorem stmt_of (hO : Objs X ret) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
   | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr => by
-    simp only [Slice.checkStmt, Slice.checkStmts, rej_append, isEmpty_append] at hc; replace hc := hc.1
+    simp only [Slice.checkStmt, Slice.checkStmts] at hc
     simp only [Slice.compStmt, Slice.compStmts] at hm
     simp only [C.stmtRefs, C.stmtArrRefs] at hr
     cases hw with
