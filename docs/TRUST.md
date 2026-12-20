@@ -816,19 +816,27 @@ and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), arrays of
-floating types as objects and floating element accesses, pointers to
-floating types, qualified floating types, the run-time floating
+`sizeof`, stays in), qualified floating types (a `const double`
+object, element or pointee), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
 and `sqrt` from `<math.h>` are ordinary external calls), floating
 trailing arguments of a variadic call, and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
-any pragma in a function body (`slice.pragma`). Inside it: a structure's
-or a union's floating array member as storage, defined and initialised
-(`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
-need a pointer to a floating type; an automatic initialisation whose
-path meets an array of arrays is refused, `slice.init`, as for any
-element type, `Slice.rowsOnPath`), and, when the frontend elaborates it,
+any pragma in a function body (`slice.pragma`). Inside it: since #869,
+arrays of unqualified `float` and `double`, to any depth, and pointers
+to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
+`QualType.object?`, `QualType.elem?`), with their element accesses, and
+a structure's or a union's floating array member, defined, initialised
+and subscripted (`struct S { double a[2]; } s = {{1.0, 2.0}};`, then
+`s.a[0]`; an automatic initialisation whose path meets an array of
+arrays is refused, `slice.init`, as for any element type,
+`Slice.rowsOnPath`). These types are flag-independent, so the integer
+slice (`checkAt false`) admits them too, as storage and addresses
+only: every floating value needs the flag (`Typed.nodeF`), and so does
+every floating element's designator, even under `&` (`Slice.checkExpr`
+checks it with `checkObjTy`): `&a[1]` and `&*p` are refused there, `a + 1`
+and `p` admitted. And, when
+the frontend elaborates it,
 a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
 `FE_DYNAMIC`, both leaving the default rounding. The frontend itself
 rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS ON`
