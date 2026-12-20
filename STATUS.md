@@ -196,6 +196,11 @@ All open unless marked.
 
 ## Waiting for Kim
 
-- `docs/design/AARCH64.md` section 8, the milestone 13 plan's questions.
-- `docs/design/HARDENING.md` section 9, the milestone 11 plan's open
-  questions.
+- Five principles for the tracker sample theorems, from #900's section 13:
+  what a printed fact means when output fails, premises about library state,
+  corollaries that wait on #645, tracker-row changes and third-party ASTs,
+  and C17 conditions the library contracts can't see.
+
+The milestone 13 plan's questions (`docs/design/AARCH64.md` section 8) and
+the milestone 11 plan's (`docs/design/HARDENING.md` section 9) are
+answered: Kim accepted the recommendations on 19 Dec.
