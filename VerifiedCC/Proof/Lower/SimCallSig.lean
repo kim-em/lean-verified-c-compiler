@@ -16,11 +16,13 @@ to agree with the parameters (`C.CallStep.internal`: `Linked.CompatTy`,
 `ArgsOK`). Compatibility alone does not fix the lowered parameter types
 (a type without a prototype is compatible with a prototype without an
 ellipsis whose parameter types are unchanged by the default argument
-promotions and whose result type is compatible, C17 6.7.6.3p15), but
-both types are prototyped here (`Typed.funTypeOk`, and `Typed.func`
-for the definition's), and compatible prototyped function types have
-compatible parameter and result types (C17 6.7.6.3p15), so the same
-lowered signature (`call_sig`, `Common.sigOf?_compatIn`, across units
+promotions and whose result type is compatible, C17 6.7.6.3p15). When
+both types are prototyped (`call_sig`'s explicit premise), compatible
+prototyped function types have compatible parameter and result types
+(C17 6.7.6.3p15), so the same lowered signature; a call without a
+prototype of a static K&R definition instead lowers at the call type,
+compatible with the definition's entry type (`Slice.defType`,
+`Slice.CallDefOK`: `call_sig_def`) (`call_sig`, `Common.sigOf?_compatIn`, across units
 through their enumerated types' tables). It holds at the flag `fl` of
 the floats slice (`sigOf?` and the typing at `fl`): compatible floating
 types are the same floating type.
@@ -246,22 +248,35 @@ theorem ret_agree {r r' : QualType} (hc : C.qtCompat r r' = true)
   · exact .inl ⟨void_of_isVoidTy hr, void_of_isVoidTy hr'⟩
 
 /-- **The lowered signatures agree.** A call through the prototyped
-function type `fty` (`funTypeOk`) to a definition with the typing facts
-of `Typed.func` (so prototyped too), with C's compatibility of the two
-types: the lowered definition's signature is the call's. -/
+function type `fty` (`funTypeOk`) to a definition whose type is
+prototyped too, with C's compatibility of the two types: the lowered
+definition's signature is the call's. -/
 theorem call_sig {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (htf : Typed.func Target.x86_64_linux P d body fl = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
     (hft : Typed.funTypeOk fty fl = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf
-  have proto : ∀ {f : FunType}, Typed.funTypeOk f fl = true → f.prototyped = true := fun h => by
-    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at h <;> exact h.1.1.2
-  have hdp : d.type.prototyped = true := proto (Progress.func_funType htf)
-  have hfp : fty.prototyped = true := proto hft
+  rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
+  have hfp : fty.prototyped = true := by
+    cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
   exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc hdp hfp hfs hsig
+
+/-- **The lowered signatures agree**, for a call of a definition whose
+type, at which it is entered (`Slice.defType`), is compatible with the
+type the call passes its arguments as (`Slice.CallDefOK`'s second case:
+a call without a prototype, or of a function without one). -/
+theorem call_sig_def {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig}
+    (hf : Lower.func Target.x86_64_linux P d body fl = .ok fn)
+    (hc : C.funCompat (Frontend.Slice.defType d body) (Frontend.Slice.callType fty cargs) = true)
+    (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf
+  rw [VerifiedCC.Proof.Common.sigOf?_compatAt _ fl hc (by simp) (by simp)] at hfs
+  exact Option.some.inj (hfs.symm.trans hsig)
 
 end VerifiedCC.Proof.Lower

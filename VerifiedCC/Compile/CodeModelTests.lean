@@ -35,7 +35,7 @@ int f(int x) { return g(x) + st(x) + imp(x); }
 
 /-- The options of a unit tagged `tag` under the code model `cm`. -/
 def opts (cm : VerifiedAsm.CodeModel) (tag : String) : Opts :=
-  { debugLines := false, unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := cm }
+  { debugLines := false, debugPrefixMap := [], unitTag := tag, profile := VerifiedCC.C.Profile.base, codeModel := cm }
 
 /-- The source `s` (by default `src`) compiled under the code model `cm`
 with tag `tag`, as the lines of its assembly, or one diagnostic line. -/
@@ -507,7 +507,7 @@ def idxGlobSrc : String := "long w[4];\nlong at(long i) { return w[i]; }"
 
 /-- The compiler API's default level is `-O0` (`Opts.optLevel`): options
 that leave it out select no optional rule. -/
-example : ({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts).optLevel = .O0 := rfl
-example : Backend.X64.rulesFor ({ debugLines := false, unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts) = [] := rfl
+example : ({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts).optLevel = .O0 := rfl
+example : Backend.X64.rulesFor ({ debugLines := false, debugPrefixMap := [], unitTag := "u", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } : Opts) = [] := rfl
 
 end VerifiedCC.Compile.CodeModelTests
