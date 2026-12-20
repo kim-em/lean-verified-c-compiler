@@ -38,9 +38,12 @@ the bytes of a frame that are not slots: return address, spill slots,
 saved registers; `pending`: a pending external call's alignment pad),
 unless the byte lies in a pending call's argument window inside a live
 allocation of the environment (a stack buffer it announced there,
-`accReserved`; the byte must still be mapped); an ordinary access (not
-`vexec`'s) to a volatile byte of the units' static objects
-(`FlatLayout.vols`, `ordReserved`, as `Cfg.ordReserved`); a store
+`accReserved`; the byte must still be mapped); an ordinary access to a
+volatile byte of the units' static objects (`FlatLayout.vols`,
+`ordReserved`, as `Cfg.ordReserved`): every access but a `vload`'s read
+and a `vstore`'s write of its destination (`vexec`'s volatile access,
+checked against `accReserved` only), a `vstore`'s memory source
+included, an ordinary read; a store
 to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
