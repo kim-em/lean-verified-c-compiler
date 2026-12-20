@@ -100,7 +100,9 @@ docs/design/SLICES.md).
   conversion in a value and another value that may read an object or have
   a side effect, nor one with a value naming the object that may read or
   modify an object beyond what `compSelfUseAt?` and `selfReadAt?` allow
-  (`int a[2] = {1, a[0]};`, in layout order and with no zero step): see
+  (`int a[2] = {1, a[0]};`, in layout order and with no zero step), nor
+  one with such a value naming the object beside a zero or string step
+  (`int a[3] = {1, (a[0] = 9, 2)};`, whose `a[2]` gets a zero step): see
   `checkInitOrder`),
   blocks, `if`,
   `while`, `do`, `for` (its clause-1 declaration is a block around it, in
@@ -2029,7 +2031,9 @@ keeps them), so from then on a value naming `x` must read nothing. A
 value that does not name `x` cannot reach it (`Expr.mentionsLocal`). For
 an object with a structure or union in it `compSelfUseAt?` refuses
 every value naming it that may read or modify an object first, so the
-structure examples here are refused by it (`checkInitOrder`); the rules
+structure examples here that read, write or pass the object's address
+on are refused by it (`checkInitOrder`; `&s.x + 32`, which reads
+nothing, is accepted by both); the rules
 hold for them too. -/
 def selfReadAt? (x : String) : Bool → List (List SubobjectStep) → List InitStep → Option (SrcPos × String)
   | _, _, [] => none
