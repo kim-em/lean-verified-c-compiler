@@ -417,6 +417,7 @@ import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
 import VerifiedCC.Proof.CallSpec.EnvClosed
+import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.Static
