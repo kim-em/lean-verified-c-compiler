@@ -2787,7 +2787,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-5`) and the AST record carry the visibility, and the
+  (`vcc-unit-6`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4014,7 +4014,40 @@ relocations against `.text`. These unwind tables are
   emission has no dynamic allocation, so every frame `compileObj` emits
   has the size `Frame.ofFunc` fixes when the function is compiled; the
   dynamic allocations (variable-length arrays, `alloca`) are milestone
-  11's S2, with milestone 9's slice for them. The guarantee proved is
+  11's S2, with milestone 9's slice for them. Until S2b a unit with a
+  dynamic allocation compiled under the flag is refused by a trusted
+  driver gate (`CUnit.dynAllocGate`, of `VerifiedCC.C.hasDynAlloc` in
+  `VerifiedCCSpec/C/Vla.lean`: a `Stmt.vlaAlloc` or a recognised
+  `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
+  the totality statements and `Correctness.lean` are unchanged. The
+  setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
+  `vcc-unit-6`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  record (`config.codegen.stackClashProtection`), and every path that
+  compiles or replays a unit re-runs the gate from the setting it
+  compiles or replays under (the compile, the frozen compile, a note's
+  replay by the checked link and `--check-image`, explicit `--c-unit`s,
+  an AST record's check; docs/DRIVER.md, *The rule*); a note of an
+  earlier format, with no field for it, is refused by every path that
+  decodes the note for replay (not by an explicit `--c-unit` check,
+  which compiles under the flags given and reads no note, nor by an
+  unchecked hosted link, which gives no guarantee). The gate is vacuous
+  for every compiled body until milestone 9's admission PR (7b): the
+  driver profile, the intake (`slice.vla`) and the frontend
+  (`unsupported.builtin`) keep every dynamic allocation out of them (a
+  frozen unit, or a supplied AST record of either producer, can still
+  carry one in an inline definition of `sharedFunctions`, which neither
+  the frozen intake nor the record's replay checks, #880, and which
+  neither the semantics nor the lowering reads; the gate refuses it under
+  the flag); 7b keeps it and adds the no-dynamic-allocation premise
+  (`¬ hasDynAlloc`) to `compileObj_stackProbed` and
+  `Main.StackFrontierStatement`, and a no-dynamic-frame premise on the
+  `Mx.Unit`, connected through lowering, to `emit_stackProbed` and S1b2's
+  `emit` corollary. The gate and the
+  records are trusted (unproved driver code, regression-tested in
+  `tests/lean/DriverTests.lean`, `FrozenTests.lean` and
+  `tests/driver/flags.sh`, `frozen-ast.sh`); `hasDynAlloc` is
+  trusted specification, mutation-checked (`vla-dynalloc-vla`,
+  `VerifiedCC/C/SemTestsVla.lean`). The guarantee proved is
   this state-local frontier: `Open.CodeAt` and the unmapped guard are
   premises of the statement, not derived from linking (`LinkedFrom`,
   `LinkLoaded`), and whether the states of an execution meet its

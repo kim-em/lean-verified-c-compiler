@@ -641,4 +641,13 @@ theorem vol_pats_type :
     (Pat.vstore .cint .expr .expr).matchI (.vstore (t := .int .b32 false) (.temp ⟨1⟩) (.temp ⟨2⟩) 4) = none :=
   ⟨rfl, rfl, rfl, rfl⟩
 
+/-- `Mx`'s volatile accesses are not straight-line instructions, so no
+rule's code (`List Mx.Straight`) contains one; a load and a store are. -/
+theorem vol_not_straight :
+    (Mx.Instr.vload .b8 ⟨0⟩ { base := .slot 0 }).straight = false ∧
+    (Mx.Instr.vstore .b8 { base := .slot 0 } (.imm 0)).straight = false ∧
+    (Mx.Instr.mov .b8 ⟨0⟩ (.mem { base := .slot 0 })).straight = true ∧
+    (Mx.Instr.store .b8 { base := .slot 0 } (.imm 0)).straight = true :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
 end VerifiedCC.Backend.X64.RulesTests

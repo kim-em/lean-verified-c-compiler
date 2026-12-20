@@ -332,7 +332,7 @@ theorem step_IS {E : EnvSpec} {log : List Event} (ha : Inc ⟨L, a⟩ m lhs inc 
     refine ⟨rfl, _, _, rfl, ?_⟩
     have hl : Good ⟨L, a⟩ m lhs := by
       obtain ⟨rr, t, l, rfl, hb, -⟩ := ha.var
-      exact .inr ⟨rr, t, l, rfl, by simp [hb]⟩
+      exact .inr (.inl ⟨rr, t, l, rfl, by simp [hb]⟩)
     cases hred with
     | unfold hk =>
       simp [kidsOf] at hk; subst hk

@@ -6,7 +6,10 @@
 #
 # [[theorem]]
 #   program     a programs.toml name, built from one bench/run.py
-#               workload of one source of this repository
+#               workload of one source of this repository, or a classic
+#               that is no workload, one source of this repository
+#               compiled with no other argument (theorem-ast.py's
+#               repo_source)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
 #               (scripts/tracker/theorem-ast.py writes it)
@@ -47,4 +50,13 @@ ast = "TrackerTheorems/Hanoi/Program.lean"
 file = "TrackerTheorems/Hanoi/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "27 discs take 134217727 moves"
+proofs = ["c_spec", "machine_spec"]
+
+[[theorem]]
+program = "rgb"
+namespace = "TrackerTheorems.Rgb"
+ast = "TrackerTheorems/Rgb/Program.lean"
+file = "TrackerTheorems/Rgb/Spec.lean"
+statements = ["CSpec", "MachineSpec"]
+summary = "Alpha 0 blend gives pure #0040ff"
 proofs = ["c_spec", "machine_spec"]

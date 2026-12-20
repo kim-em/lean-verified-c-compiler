@@ -394,8 +394,17 @@ frontend's per-definition origins (kim-em/lean-c-frontend#200):
 - **Interim classification**, on the published freeze
   (kim-em/lean-c-frontend#225: `Embed.Included`, its program and its
   `Pinned.Record`): a definition is a system definition when its
-  location's file was read through a system root's search entry, by the
-  record's lookup observations. The pinned frontend takes a file's role
+  location's file is a system file by the record's recorded inclusion
+  searches: in short, every inclusion of it (an include-guard-skipped
+  hit included) is either through a system root's search entry or a
+  beside hit with at least one possible includer, all of which are
+  system files; the file
+  is reached from a system search entry's hit by a chain of beside hits,
+  possibly of length zero; and no included file of its identity is a
+  user file (where the candidate's or the primary file's identity is
+  missing, a read digest equal to the primary file's vetoes it). The
+  full rules are docs/LVCC-COMPILE.md's, *Frozen units*, *The
+  classification*. The pinned frontend takes a file's role
   from the search entry it was found through, but its canonical identity
   from the first root containing its real path, so a header found
   through a system root nested in a user package root can have a
@@ -587,7 +596,7 @@ never by re-elaborating source: it recomputes the post-intake unit as
 compiles it with `compileProgram` under the recorded configuration.
 Each visible note is bound to its replay: the selected sidecar's
 replay must give exactly the note (its whole descriptor: tag, assembly
-hash, PIE level, optimisation level, namespace, root and path): the
+hash, PIE level, optimisation level, stack-clash setting, namespace, root and path): the
 replay against its own object is `Driver.AstRecord.checkFrozen`'s note
 comparison, and the binding in an image is `CheckImage.sidecarOf`'s
 replay looked up by the image note's whole descriptor (a source unit's
