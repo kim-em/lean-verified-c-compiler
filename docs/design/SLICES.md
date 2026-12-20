@@ -453,7 +453,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);

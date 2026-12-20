@@ -6140,7 +6140,10 @@ after Codex round 1), and `Typed.node'` types it (`Typed.aggAssignOk`).
 Quake Q5 PR A), nonempty array and such structure members (no
 `long double`, enumerated, atomic or complex one) and
 checks a structure's size against `maxCopySize` before its bytes. Each mutant was run once (`scripts/mutation_check.py
--j 4`, without the artifact cache). Not mutated: `copyOk`'s `0 < n`
+-j 4`, without the artifact cache), except `agg-b-copy-float` and
+`agg-b-copy-double` (Quake Q5 PR A), not yet run (the weekly hosted run
+takes them; each removes one case that an `agg_copy_ty` assertion
+expects). Not mutated: `copyOk`'s `0 < n`
 (an empty structure is outside `compOk`) and `copyTyOk`'s
 `layoutSize`-is-some conjunct (every type the other conjuncts admit has
 a size), which no table `compOk` admits can tell apart.

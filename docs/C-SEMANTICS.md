@@ -954,7 +954,15 @@ copies `p`'s fragment 0 into `out` while `local` lives, and the read of
 `out.c` after `local` dies gives `undef`, where C17 gives `out.c` the
 byte `before` read, so the comparison gives 1 (6.2.6.1p4, 6.5.16.1p2;
 `SemTestsLostFragAgg.agg_frag_copy`, whose copy gives `lost_frag_copy`'s
-memory). <a id="c17-143"></a>*Less
+memory). Since the Quake Q5 PR A (#949) the copied structure's member
+may be a `float` or a `double` too, whose load after the death is
+`mixed` (`Decode.flt`): with `struct D { double d; } out; union U { int
+*p; struct D s; } u;`, `{ int x = 0; u.p = &x; out = u.s; } return out.d
+!= out.d;` goes `wrong` at the comparison, where C17 keeps the `double`
+the copied bytes represent (a finite one for a user-space address), and
+so returns 0; `struct F { unsigned tag; float f; }` reaches it through the
+pointer's high four bytes (tests/lean/StructsTests.lean
+`agg_frag_intake`). <a id="c17-143"></a>*Less
 defined than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
 indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
 decode through `Mem.intBytes` of a pointer-fragment byte (integer, at

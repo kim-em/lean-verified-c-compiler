@@ -1205,6 +1205,7 @@ theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct s { char c[4096]; } x, y; void f(void) { x = y; }") true
   -- float and double members, at any depth and in arrays (a Quake vertex)
   run_tac expectEq (accepted "typedef float vec3_t[3]; struct v { vec3_t p; }; struct w { int f[6]; int k; float r; }; struct d { double a; struct v v[2]; long n; } x, y; struct v a[4]; struct w b[2]; void f(int i) { a[i] = a[0]; b[1] = b[0]; x = y; }") true
+  run_tac expectEq (accepted "struct s { double a[2]; } x, y; void f(void) { x = y; }") true
   run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
@@ -1257,10 +1258,13 @@ theorem agg_assign_placed : True := by
 (docs/C-SEMANTICS.md; `VerifiedCC/C/SemTestsLostFragAgg.lean` pins their
 semantics): a copy out of a union's structure member over a pointer
 member, made before and after the pointee's lifetime ends, is admitted
-until #267's C2 lands. -/
+until #267's C2 lands, with a `double` or `float` member too. -/
 theorem agg_frag_intake : True := by
   run_tac expectEq (accepted "struct B { unsigned char c; }; union U { int *p; struct B b; } u; struct B out; int main(void) { unsigned char before; { int local = 0; u.p = &local; before = u.b.c; out = u.b; } return out.c == before; }") true
   run_tac expectEq (accepted "struct D { unsigned n; }; union U { int *p; struct D d; } u; struct D out; int main(void) { { int local = 0; u.p = &local; } out = u.d; return out.n + 1u == 0u; }") true
+  -- floating members (Quake Q5 PR A, #949): the copy made while the pointee lives
+  run_tac expectEq (accepted "struct D { double d; } out; union U { int *p; struct D s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.d != out.d; }") true
+  run_tac expectEq (accepted "struct F { unsigned tag; float f; } out; union U { int *p; struct F s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.f != out.f; }") true
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/
