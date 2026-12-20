@@ -2232,8 +2232,8 @@ format has no rule). -/
   `va_arg` on it is undefined (7.16.1.1p2: `ap` initialised by
   `va_start` or `va_copy`, 7.16.1.3p2), and so is one whose
   `reg_save_area` has no provenance (null, as in a `static va_list` never
-  started; `va_start` and `va_copy` leave it pointing at a register save
-  area): `Mem.PtrAdd` has no step from an address. -/
+  started; the units' `va_start` leaves it pointing at a register save
+  area, and `va_copy` preserves the source's bytes): `Mem.PtrAdd` has no step from an address. -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →

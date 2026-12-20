@@ -1359,8 +1359,10 @@ batches, without a review cycle of their own (coordinator, 2026-12-17).
 
 ### Other in-flight work on `Mem`
 
-The abi-match task (decision 50:b) removes `Mem.vaSlots`, `Mem.vaLive`
-and the System V `va_list` layout; this task never touches them. PR 4
+Historical: the abi-match task (decision 50:b) was to remove
+`Mem.vaSlots`, `Mem.vaLive` and the System V `va_list` layout; that
+removal is superseded (docs/design/ABI-MATCH.md §8's note of
+2026-12-20), and they stay. This task never touches them. PR 4
 adds one `Mem` field (`undefNext`); whichever lands second reconciles
 the fields and the transitions both touch (`Red.vaEnd`, the save-area
 allocations).

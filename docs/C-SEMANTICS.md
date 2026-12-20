@@ -6744,8 +6744,7 @@ activation has none.
   may leave `gp_offset` unwritten, as an SSE `va_arg` does not need it
   (`VaListGetFp`); `va_copy` of it then has no step, though C17 asks
   only an initialised `src` (7.16.1.2p2) and GCC's `va_copy` copies the
-  24 bytes without interpreting the fields (in two loads, neither asking
-  a determinate `gp_offset`). <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
+  24 bytes without interpreting the fields. <a id="c17-167"></a>*Less defined than C17 (7.16.1.2p2): kept out by* `slice.expr` (the varargs builtins are refused; tests/intake/reject/va-copy-env.c), with the fix filed as [#975](https://github.com/kim-em/lean-verified-c-compiler/issues/975).
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -6764,7 +6763,7 @@ the case as unreachable, and some forbid more, as said:
   ignoring the other bank's register offset), so a `double` read while
   an earlier INTEGER argument is unread, or the converse, reads the next
   argument of its own class (`va_arg_double_skips_int`; from the
-  overflow area, after six named `long`s, `(2.5, 7)` lets `va_arg(ap,
+  overflow area, after six named `long`s, `(2.5, 7, 1.5)` lets `va_arg(ap,
   int)` read the `7` first, `va_arg_int_then_double_no_step`), as GCC's
   expansion does. C17 makes it undefined: the type is not compatible with
   the actual next argument's (7.16.1.1p2). The condition is that
@@ -6870,7 +6869,7 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet` or `VaListGetFp`, as every read
-  of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks no provenance of `src`'s pointers: an external variadic
   function with no variadic argument may leave both unwritten
   (`va_copy_env_empty`, `va_copy_env_twice`), or leave the null pointers
@@ -12793,7 +12792,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Variadic functions](#c17-52) | 7.16.1.4p4 | treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable |
 | [Variadic functions](#c17-53) | 7.16.1.1p2, 7.16.1.3p2 | treating `va_arg` on a byte copy as unreachable, or `va_end` on one that `VaListGet` and `VaStarted` recognise though no `va_start` or `va_copy` initialised it (`Red.vaEnd`), and keeping a `va_list`'s state anywhere but its bytes (registers, say) when they can be copied so |
 | [Variadic functions](#c17-54) | 7.16p3 | keeping the caller's cursor in registers across a call that is given `ap` (the caller's next `va_arg` must see the callee's advance), and treating that `va_arg` as unreachable |
-| [Variadic functions](#c17-55) | 7.16.1.1p2 | treating a `va_arg` from the environment's list as unreachable when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
+| [Variadic functions](#c17-55) | 7.16.1.1p2 | treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read) |
 | [Variadic functions](#c17-56) | 7.16.1.2p2 | treating a `va_copy` of a list that was not started as unreachable |
 | [Volatile accesses](#c17-57) | 6.7.9p19 | moving the implicit zeroing of a subobject away from its place among the stores (right after the explicit step that precedes it in layout), for volatile objects (where it is an event) and ordinary ones alike: in `int a[2] = { (a[1] = 9, 1) };` the zero of `a[1]` comes after the store of `a[0]`, whose value writes 9 to `a[1]`, so `a[1]` ends as 0, and moved first it would end as 9 (the intake refuses this list, `Slice.checkInitOrder`) |
 | [Volatile accesses](#c17-58) | 6.7.9p23 | an earlier element's initialisation write between two sequence points of a later initialiser's evaluation, or after the evaluation of a later initialiser with an implicit conversion as if by assignment (`convAtWrite`) ([#812](https://github.com/kim-em/lean-verified-c-compiler/issues/812); narrowed by #688, which lifted the list-order restriction on the evaluations, `Step.initEarly`; the writes' places stay fixed, [c17-57](#c17-57)) |

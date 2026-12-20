@@ -218,7 +218,7 @@ def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat × Nat) × Nat
     | .ret (some (.mk (.call _ args fty _) _ _ _)) => some (args.size - fty.params.length)
     | _ => none
   let some n := ss.findSome? n? | .error "no call"
-  .ok (vaFixed Target.x86_64_linux 0 48 0 (body.params.toList.map (·.incoming.ty)), n)
+  .ok (vaFixed Target.x86_64_linux 0 48 0 (body.params.toList.map (·.incoming.ty.nonAtomic)), n)
 
 /-- **Seven named integer parameters take the six registers and 8 bytes
 of the stack** (`vaFixed` gives `gp_offset` 48 and the overflow cursor at
