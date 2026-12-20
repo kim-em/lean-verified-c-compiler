@@ -23,9 +23,21 @@ assembled and their decoded line table compared with GCC's
 does (the host's PIE default when no code-model flag is given), elaborates
 `FILE.c` (`Driver.frontendSliceFull`) and runs the compiler's pipeline
 (`Compile.compileWith`'s stages) with the selected unit's `lines` set,
-then writes the printed assembly to `OUT.s`. It also checks, and fails
-otherwise, that the assembly without its `.file` and `.loc` lines is
-`compileUnit`'s, byte for byte: the rows change nothing else.
+then writes the printed assembly to `OUT.s` (which must not be
+`FILE.c`). It also checks, and fails otherwise:
+
+* that the assembly without its `.file` and `.loc` lines is
+  `compileUnit`'s, byte for byte, and the sections' model (their kinds,
+  start labels, alignments and directives' sizes) is the same: the rows
+  change nothing else;
+* that no row repeats the current one (coalescing), and each function's
+  first instruction has a row of its own;
+* that each function's position table is the shape of its blocks
+  (`Mx.Func.posAligned`) and `codePos` gives one position per directive
+  of its code (`emitFunc`).
+
+tests/lines/run.sh runs it over the intake's accepted programs, as well
+as on its fixtures.
 
 It is a test tool, not `lean-cc`: the driver reaches the compiler only
 through `compileProgram` (scripts/main-compiler.txt).
@@ -35,13 +47,49 @@ open VerifiedCC VerifiedCC.Compile VerifiedCC.Backend
 
 namespace LineRows
 
-/-- `compileWith x64`, with the selected unit's line rows asked for. -/
-def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
+/-- The prepared unit of `compileWith x64`'s stages that produce the
+assembly (not its pass report), with its line rows asked for. -/
+def prepLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Mx.Unit := do
   let lc ← lower p
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
   checkLinearised x64 r.1
-  X64.emit o (X64.prepare { X64.selectFor o r.1 with lines := true }) X64.place
+  return X64.prepare { X64.selectFor o r.1 with lines := true }
+
+/-- What the model of a section is made of: its kind, start label,
+alignment, and its directives' sizes (the directives themselves are the
+assembly's, compared byte for byte). -/
+def secKey (s : X64.ObjSection) : Target.Link.SecKind × String × Nat × List Nat :=
+  (s.kind, s.start, s.align, s.dirs.map (·.size))
+
+/-- Each `.loc` line changes the current row, within a function (a line
+ending in `:` that starts with neither `.` nor a tab is a function's
+label): emission coalesces the rows. -/
+def coalesced (asm : String) : Bool := Id.run do
+  let mut cur := ""
+  for l in asm.splitOn "\n" do
+    if l.endsWith ":" && !l.startsWith "." && !l.startsWith "\t" then cur := ""
+    if l.startsWith "\t.loc " then
+      if l == cur then return false
+      cur := l
+  return true
+
+/-- The functions whose first instruction has no row of its own: a row
+between its label and it (an instruction is a line starting with a tab
+and no `.`). -/
+def noFirstRow (asm : String) : List String := Id.run do
+  let mut out : Array String := #[]
+  let mut fn : Option String := none
+  let mut seen := false
+  for l in asm.splitOn "\n" do
+    if l.endsWith ":" && !l.startsWith "." && !l.startsWith "\t" && !l.startsWith "__vcc_" then
+      fn := some l; seen := false
+    else if l.startsWith "\t.loc " then seen := true
+    else if l.startsWith "\t" && !l.startsWith "\t." then
+      if let some f := fn then
+        unless seen do out := out.push f
+      fn := none
+  return out.toList
 
 /-- The assembly without its `.file` and `.loc` lines. -/
 def dropRows (s : String) : String :=
@@ -79,7 +127,10 @@ def main (args : List String) : IO UInt32 := do
                        profile := { o.codegen.profile with std := o.cProfile.std },
                        codeModel := Driver.CUnit.codeModelOf o.pieLevel o.picLevel,
                        hiddenDefault := o.codegen.hidden, optLevel := o.codegen.optLevel }
-  let obj ← match compileLines opts ik.unit with
+  let u ← match prepLines opts ik.unit with
+    | .ok u => pure u
+    | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
+  let obj ← match X64.emit opts u X64.place with
     | .ok obj => pure obj
     | .error e => throw (IO.userError s!"vcc-line-rows: {reprStr e}")
   let plain ← match compileUnit opts ik.unit with
@@ -88,6 +139,20 @@ def main (args : List String) : IO UInt32 := do
   let asm := obj.asm.print
   unless dropRows asm == plain.asm.print do
     throw (IO.userError "vcc-line-rows: the assembly without its rows is not compileUnit's")
+  unless obj.sections.map secKey == plain.sections.map secKey do
+    throw (IO.userError "vcc-line-rows: the sections' model differs with rows")
+  unless coalesced asm do
+    throw (IO.userError "vcc-line-rows: a row repeats the current one")
+  unless (noFirstRow asm).isEmpty do
+    throw (IO.userError s!"vcc-line-rows: functions whose first instruction has no row: {noFirstRow asm}")
+  let fns := X64.funcNames u
+  for (f, fi) in u.funcs.zipIdx do
+    unless f.posAligned do
+      throw (IO.userError s!"vcc-line-rows: {f.name.name}: its position table is not the shape of its blocks")
+    unless (X64.codePos opts fns fi f (X64.place f)).length == (X64.emitFunc opts fns fi f (X64.place f)).length do
+      throw (IO.userError s!"vcc-line-rows: {f.name.name}: not one position per directive of its code")
+  if (← IO.FS.realPath path) == (← IO.FS.realPath out <|> pure (out : System.FilePath)) then
+    throw (IO.userError s!"vcc-line-rows: {out}: the input file")
   Driver.CUnit.writeFileChecked out asm.toUTF8
   return 0
 

@@ -1,5 +1,5 @@
 int g(int);
-int h(int, int);
+int h(int, int); int k(int);
 
 int
 sum(int n)
@@ -14,7 +14,7 @@ sum(int n)
               1);
   switch (n) {
   case 1:
-    s = g(s);
+    s = k(s);
     break;
   default:
     s = 0;

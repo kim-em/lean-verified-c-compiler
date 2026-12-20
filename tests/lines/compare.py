@@ -4,12 +4,18 @@ compare.py rows OBJ: print the decoded rows of OBJ, one per line, as
 "file line address" (readelf --debug-dump=decodedline; the end of a
 sequence has line "-").
 
-compare.py gcc FIXTURE LEVEL LEAN.o GCC.o: compare lean-cc's rows (from
-vcc-line-rows) with GCC's for a multi-line fixture (FIXTURES below):
+compare.py calls OBJ: print the row of each call of OBJ, in address
+order, as "callee file line".
 
-* each function's first row is its definition's line (the declarator's:
+compare.py gcc FIXTURE LEVEL LEAN.o GCC.o: compare lean-cc's rows (from
+vcc-line-rows) with GCC's for a multi-line fixture (FIXTURES below).
+A row is its file and line:
+
+* each function's first row is its definition's (the declarator's line:
   GCC gives the prologue the opening brace's line instead);
-* each call has the row of GCC's call, matched by callee in address order;
+* lean-cc's calls are FIXTURES' (each callee, its calls' count and their
+  rows), and each callee GCC calls too has GCC's rows (GCC inlines a
+  static callee at -O1);
 * at -O0, every line lean-cc has a row for is one GCC has a row for, or
   a definition's line; every line GCC has a row for that lean-cc has none
   for is a line FIXTURES lists (an opening or closing brace, or a
@@ -22,11 +28,14 @@ import re
 import subprocess
 import sys
 
-# For each fixture: the functions with their definitions' lines, and the
-# lines only GCC has a row for at -O0.
+# For each fixture: its file, the functions with their definitions' lines,
+# each callee with its calls' lines (in address order, as lean-cc lays
+# them out), and the lines only GCC has a row for at -O0.
 FIXTURES = {
-    "two": {"funcs": {"f": 3, "h": 12}, "gcc_only": {4, 10}},
-    "multi": {"funcs": {"sum": 5, "twice": 26, "use": 32},
+    "two": {"file": "two.c", "funcs": {"f": 3, "h": 12}, "calls": {"g": [5]},
+            "gcc_only": {4, 10}},
+    "multi": {"file": "multi.c", "funcs": {"sum": 5, "twice": 26, "use": 32},
+              "calls": {"g": [11], "h": [13], "k": [17], "twice": [35]},
               "gcc_only": {6, 18, 23, 27, 29, 33, 38}},
 }
 
@@ -40,46 +49,57 @@ def rows(obj):
     """The decoded rows: (address, line or None, file)."""
     out = []
     for l in run(["readelf", "--debug-dump=decodedline", obj]).splitlines():
-        m = re.match(r"^(\S+)\s+(\d+|-)\s+(0x[0-9a-f]+|0)(\s|$)", l)
+        # The name may hold spaces: the line and address are read from
+        # the right of it.
+        m = re.match(r"^(.*?\S)\s+(\d+|-)\s+(0x[0-9a-f]+|0)(\s+\d+)?(\s+x)?\s*$", l)
         if m:
             out.append((int(m.group(3), 16), None if m.group(2) == "-" else int(m.group(2)), m.group(1)))
     return out
 
 
-def line_at(rs, addr):
-    """The line of the row whose range holds addr."""
+def row_at(rs, addr):
+    """The row (file, line) whose range holds addr: the last row at or
+    before it, in table order; None past the end of its sequence."""
     best = None
-    for a, line, _ in sorted(rs, key=lambda r: r[0]):
+    for a, line, f in rs:
         if a <= addr:
-            best = line
+            best = None if line is None else (f, line)
     return best
 
 
+def base(name):
+    """A symbol's name without the unit's tag (an internal function's
+    label is `tag.name`)."""
+    return name.rsplit(".", 1)[-1]
+
+
 def symbols(obj):
-    """Function symbols defined in .text: name -> address."""
+    """Function symbols defined in .text: name (without a tag) -> address."""
     out = {}
     for l in run(["nm", obj]).splitlines():
         p = l.split()
         if len(p) == 3 and p[1] in "tT":
-            out[p[2]] = int(p[0], 16)
+            out[base(p[2])] = int(p[0], 16)
     return out
 
 
 def calls(obj):
-    """(address, callee) of each call, in address order: by its relocation,
-    or its resolved target."""
+    """(address, callee) of each call, in address order: by the relocation
+    on the line after it, or else its resolved target (without a tag)."""
     out, pending = [], None
     for l in run(["objdump", "-dr", "--no-show-raw-insn", obj]).splitlines():
-        m = re.match(r"^\s+([0-9a-f]+):\s+call\s+([0-9a-f]+)?\s*(<([\w.]+)(\+0x0)?>)?", l)
+        m = re.match(r"^\s+[0-9a-f]+: R_X86_64_\w+\s+([\w.]+)", l)
         if m:
             if pending is not None:
-                out.append(pending)
-            pending = (int(m.group(1), 16), m.group(4))
+                out.append((pending[0], base(m.group(1))))
+                pending = None
             continue
-        m = re.match(r"^\s+[0-9a-f]+: R_X86_64_\w+\s+([\w.]+)", l)
-        if m and pending is not None:
-            out.append((pending[0], m.group(1)))
+        if pending is not None:
+            out.append(pending)
             pending = None
+        m = re.match(r"^\s+([0-9a-f]+):\s+call\s+([0-9a-f]+)?\s*(<([\w.]+)(\+0x0)?>)?", l)
+        if m:
+            pending = (int(m.group(1), 16), base(m.group(4)) if m.group(4) else None)
     if pending is not None:
         out.append(pending)
     return out
@@ -90,31 +110,43 @@ def main(argv):
         for a, line, f in rows(argv[2]):
             print(f, "-" if line is None else line, hex(a))
         return 0
+    if argv[1:2] == ["calls"]:
+        rs = rows(argv[2])
+        for a, callee in calls(argv[2]):
+            r = row_at(rs, a)
+            print(callee, *(r if r else ("-", "-")))
+        return 0
     _, _, fixture, level, lean, gcc = argv
     fx = FIXTURES[fixture]
     bad = []
     lr, gr = rows(lean), rows(gcc)
     if not lr:
         bad.append("lean-cc's object has no rows")
-    # An internal function's label is qualified by the unit's tag (`tag.name`).
-    syms = {n.rsplit(".", 1)[-1]: a for n, a in symbols(lean).items()}
+    syms = symbols(lean)
     for fn, line in fx["funcs"].items():
         if fn not in syms:
             bad.append(f"no function {fn}")
-        elif line_at(lr, syms[fn]) != line:
-            bad.append(f"{fn}'s first row is line {line_at(lr, syms[fn])}, not its definition's {line}")
-    def call_lines(obj, rs):
+        elif row_at(lr, syms[fn]) != (fx["file"], line):
+            bad.append(f"{fn}'s first row is {row_at(lr, syms[fn])}, not its definition's {line}")
+    def call_rows(obj, rs):
         out = {}
         for a, callee in calls(obj):
-            out.setdefault(callee, []).append(line_at(rs, a))
+            out.setdefault(callee, []).append(row_at(rs, a))
         return out
-    lc, gc = call_lines(lean, lr), call_lines(gcc, gr)
-    # A static callee GCC inlined at -O1 has no call in GCC's object.
-    for callee in sorted(set(lc) & set(gc)):
-        if sorted(lc[callee]) != sorted(gc[callee]):
-            bad.append(f"the calls of {callee}: lines {lc[callee]}, GCC's {gc[callee]}")
-    if not set(lc) & set(gc):
-        bad.append("no call compared")
+    lc, gc = call_rows(lean, lr), call_rows(gcc, gr)
+    want = {c: [(fx["file"], l) for l in ls] for c, ls in fx["calls"].items()}
+    if lc != want:
+        bad.append(f"lean-cc's calls {lc}, expected {want}")
+    for callee in sorted(gc):
+        if callee not in want:
+            bad.append(f"GCC calls {callee}, which the fixture does not list")
+        elif sorted(gc[callee]) != sorted(want[callee]):
+            bad.append(f"the calls of {callee}: GCC's rows {gc[callee]}, lean-cc's {want[callee]}")
+    if not gc:
+        bad.append("GCC has no call to compare")
+    files = {f for _, _, f in lr + gr}
+    if files != {fx["file"]}:
+        bad.append(f"rows in files {sorted(files)}, not just {fx['file']}")
     if level == "-O0":
         ll = {l for _, l, _ in lr if l is not None}
         gl = {l for _, l, _ in gr if l is not None}

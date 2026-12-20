@@ -1255,8 +1255,9 @@ sketched:
   does not, such as `#line 1 ""`) is kept out of the table, and a line
   it refuses affects only that row, never the file's entry; neither
   refuses the program, and a refused row ends the previous row's
-  range there, so the instructions are not attributed to the preceding
-  location. On the pinned path a line-0 row cannot do this (the
+  range there (unless the previous row is itself the placeholder's,
+  below: consecutive refused rows are one), so the instructions are not
+  attributed to the preceding location. On the pinned path a line-0 row cannot do this (the
   companion's checker refuses line 0, and `as` 2.41 drops a `.loc` with
   line 0), so the rejected row is replaced by a reserved, representable
   placeholder file and line (documented in docs/DRIVER.md), needing no
@@ -1285,8 +1286,11 @@ sketched:
   shape of its blocks (`Mx.Func.posAligned`) gets the definition's row
   only. A trampoline (a conditional branch's edge moves, after the
   blocks) has no position, so it continues the last block's row. The
-  rows have no column. The file table is the positions' names the asm
-  library's checker accepts, in order of first appearance, then the
+  rows have column 0 (no column). The file table is the positions' names
+  the asm library's checker accepts, each once, in order of first
+  appearance in the functions in unit order, each function's
+  definition's name first, then its position table's in table order
+  (not code order), then the
   placeholder (`<unknown>`, line 1; docs/DRIVER.md, *Line tables*) when
   a row is its; the placeholder's entry is its own even if a presumed
   name is `<unknown>` too. `Proof.Emit.Emit.total'` covers the rows and

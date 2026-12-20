@@ -1339,7 +1339,7 @@ def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, e
 theorem emitUnit_asm : (emitUnit o m a).asm =
     { sections := (uParts o m a).map (uSection o m a),
       symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a,
-      files := filesOf (lineTbl m) (textItems o m a) } := by
+      files := if m.lines then filesOf (lineTbl m) (textItems o m a) else [] } := by
   simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
   rfl
 

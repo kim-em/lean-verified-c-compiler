@@ -276,7 +276,8 @@ structure Unit where
   /-- Whether emission writes line rows (`.loc` items) and their file
   table from the functions' positions (`Backend/X64/Lines.lean`, D1b2).
   No semantics reads it, and the object model passes over the rows
-  (`itemsModel`). Nothing sets it yet: `-g` in the driver is D1b3's. -/
+  (`itemsModel`). Nothing in `lean-cc` sets it yet (`-g` in the driver is D1b3's);
+  the test tool `vcc-line-rows` (tests/lean/LineRows.lean) does. -/
   lines : Bool := false
   deriving Repr
 

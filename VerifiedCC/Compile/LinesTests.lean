@@ -23,14 +23,23 @@ read off the printed assembly:
   kept out of the table, its rows the placeholder's; after the largest
   line a `.loc` takes (`# 2147483647 "big.c"`), that line's row kept and
   the next line's the placeholder's, with `big.c`'s entry kept;
-* a function whose table is not the shape of its blocks, and one with no
-  definition position: one row, the definition's, or the placeholder's;
+* a function whose table is not the shape of its blocks: one row, its
+  definition's (or the placeholder's, with no definition position); one
+  with no definition position but a table of its blocks' shape: the
+  placeholder's row up to its first positioned code, then that code's;
+* a terminator's code has the terminator's position, not the previous
+  instruction's row;
+* positions in several files: the table in order of first appearance,
+  a definition's file kept for a function whose table is not used, a
+  name the table cannot hold (ending in `/`) the placeholder's;
+* two functions on one line: each its own first row;
 * the pipeline's default writes no row and no file table;
-* over the intake's accepted programs (as `PosTests`' corpus), at `-O0`
-  and `-O1`: emission with rows succeeds (the asm library's checker
-  accepts the rows and the table), its model is the same as without rows,
-  its assembly without its `.loc` and `.file` lines is the same, and
-  `codePos` gives one position per directive of each function's code.
+* `fileNameOk`, `lineOk` and `rowOf` at their boundaries.
+
+The intake's accepted programs are compiled with rows, and their
+assembly and model compared with the default's, by the test tool
+`vcc-line-rows` (tests/lean/LineRows.lean), which tests/lines/run.sh
+runs over them.
 
 The checks run when the file is elaborated (`run_tac`); an exception
 fails the build.
@@ -111,8 +120,8 @@ def coalesced (asm : String) : Bool := Id.run do
       cur := l
   return true
 
-/-- The pipeline of `compileWith x64`, with the selected unit's rows asked
-for (`Mx.Unit.lines`). -/
+/-- The stages of `compileWith x64` that produce the assembly (not its
+pass report), with the selected unit's rows asked for (`Mx.Unit.lines`). -/
 def compileLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
   checkLowered p lc
@@ -165,6 +174,11 @@ def checkFixture1 (l : OptLevel) : IO Unit := do
   check ((fr.filter (·.2.startsWith "call")).map (·.1.2) == [5]) s!"fixture 1 {reprStr l}: the call's rows {fr}"
   check (((fr.filter (·.2 == "ret")).map (·.1.2)).mergeSort == [8, 9]) s!"fixture 1 {reprStr l}: the returns' rows {fr}"
   check (lineSet fr == [3, 5, 6, 8, 9]) s!"fixture 1 {reprStr l}: f's lines {lineSet fr}"
+  -- Each return by its code: at `-O0`, `return y + 1`'s addition is line
+  -- 8's, `return 0`'s constant line 9's.
+  if l == .O0 then
+    check ((fr.filter (·.2 == "addl %ecx, %eax")).map (·.1.2) == [8]) s!"fixture 1: the addition's rows {fr}"
+    check ((fr.filter (·.2 == "movq $0, %rax")).map (·.1.2) == [9]) s!"fixture 1: return 0's rows {fr}"
   -- Every row is written just before an instruction.
   check (obj.asm.sections.all fun s => X64.locsFollowed s.items) s!"fixture 1 {reprStr l}: a row not followed"
   -- The rows change nothing else.
@@ -229,46 +243,104 @@ def checkFixture3 : IO Unit := do
   let obj ← emitChanged id (fun _ => none)
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 3: no f")
   check (fr.head?.map (·.1) == some (2, X64.placeholderLine)) s!"fixture 3: f's first row {fr.head?}"
+  check ((fr.filter (·.2.startsWith "call")).map (·.1) == [(1, 5)]) s!"fixture 3: f's call's row {fr}"
   check (obj.asm.files == ["test.c", X64.placeholderFile]) s!"fixture 3: files {obj.asm.files}"
   -- No definition position and a misaligned table: one row, the placeholder's.
   let obj ← emitChanged (· ++ [(1000000, default)]) (fun _ => none)
   let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 3: no f")
   check (!fr.isEmpty && fr.all (·.1 == (2, X64.placeholderLine))) s!"fixture 3: f's rows {fr}"
 
-/-! ### The corpus -/
+/-! ### Fixture 4: terminators, several files, one line -/
 
-/-- What the model of a section is made of: its kind, start label,
-alignment, and its directives' sizes. (The directives themselves are
-the assembly's, compared above.) -/
-def secKey (s : X64.ObjSection) : Target.Link.SecKind × String × Nat × List Nat :=
-  (s.kind, s.start, s.align, s.dirs.map (·.size))
+/-- Each position of a table with its file renamed by `fb` (a body's) and
+`ft` (a terminator's), and the terminators' lines `tl`. -/
+def renamed (fb ft : String) (tl : Nat) (t : PosTable) : PosTable :=
+  t.map fun (l, bp) => (l, { body := bp.body.map (·.map fun p => { p with file := fb }),
+                             term := bp.term.map fun _ => { file := ft, line := tl } })
 
-def checkCorpus : IO Unit := do
-  let dir : System.FilePath := "tests/intake/accept"
-  let cs := (← dir.readDir).filter (·.path.extension == some "c")
-  if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
-  let mut n := 0
-  for f in cs do
-    let src ← IO.FS.readFile f.path
-    if (src.splitOn "\n").any (fun l => (l.dropWhile Char.isWhitespace).startsWith "#") then continue
-    let p ← get s!"{f.path}" (parse src)
-    for l in [OptLevel.O0, .O1] do
-      let o := optsAt l
-      let a ← getObj s!"{f.path} {reprStr l}" (compileUnit o p)
-      let b ← getObj s!"{f.path} {reprStr l}: with rows" (compileLines o p)
-      check (dropRows b.asm.print == a.asm.print) s!"{f.path} {reprStr l}: the assembly differs without its rows"
-      check (a.sections.map secKey == b.sections.map secKey) s!"{f.path} {reprStr l}: the model differs with rows"
-      check (!(locLines b.asm.print).isEmpty || (b.asm.print.splitOn "\n\tret").length == 1)
-        s!"{f.path} {reprStr l}: code without rows"
-      check (coalesced b.asm.print) s!"{f.path} {reprStr l}: a row repeats the current one"
-      let s ← get s!"{f.path}" (stages o p)
-      let fns := X64.funcNames s.prep
-      for (fn, fi) in s.prep.funcs.zipIdx do
-        check fn.posAligned s!"{f.path} {reprStr l}: {fn.name.name} misaligned"
-        check ((X64.codePos o fns fi fn (X64.place fn)).length == (X64.emitFunc o fns fi fn (X64.place fn)).length)
-          s!"{f.path} {reprStr l}: {fn.name.name}: not one position per directive"
-      n := n + 1
-  if n == 0 then throw (IO.userError "no program compared")
+def checkFixture4 : IO Unit := do
+  -- Every terminator at line 77: each return's code (its epilogue and
+  -- `ret`) has line 77's row, not the last statement's.
+  let obj ← emitChanged (renamed "test.c" "test.c" 77) id
+  let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 4: no f")
+  let rets := fr.filter (·.2 == "ret")
+  check (rets.length == 2 && rets.all (·.1 == (1, 77))) s!"fixture 4: the returns' rows {fr}"
+  check (fr.any (·.1 == (1, 5))) s!"fixture 4: the call's row {fr}"
+  -- The definition in `d.c`, the bodies in `b.h`, the terminators in a
+  -- name the table cannot hold: the table is `d.c`, `b.h`, then `h`'s
+  -- `test.c`, then the placeholder.
+  let obj ← emitChanged (renamed "b.h" "x/" 77) (·.map fun p => { p with file := "d.c" })
+  check (obj.asm.files == ["d.c", "b.h", "test.c", X64.placeholderFile]) s!"fixture 4: files {obj.asm.files}"
+  let rows := rowsOf obj.asm.print ["f", "h"]
+  let some fr := rows.lookup "f" | throw (IO.userError "fixture 4: no f")
+  let some hr := rows.lookup "h" | throw (IO.userError "fixture 4: no h")
+  check (fr.head?.map (·.1) == some (1, 3)) s!"fixture 4: f's first row {fr.head?}"
+  check ((fr.filter (·.2.startsWith "call")).map (·.1) == [(2, 5)]) s!"fixture 4: the call's row {fr}"
+  check ((fr.filter (·.2 == "ret")).all (·.1 == (4, X64.placeholderLine))) s!"fixture 4: the returns' rows {fr}"
+  check (hr.all (·.1 == (3, 12))) s!"fixture 4: h's rows {hr}"
+  -- The same table not used (misaligned): the bodies' file is not in the
+  -- table, the definition's is.
+  let obj ← emitChanged (fun t => renamed "b.h" "x/" 77 t ++ [(1000000, default)]) (·.map fun p => { p with file := "d.c" })
+  check (obj.asm.files == ["d.c", "test.c"]) s!"fixture 4: misaligned files {obj.asm.files}"
+  let some fr := (rowsOf obj.asm.print ["f"]).lookup "f" | throw (IO.userError "fixture 4: no f")
+  check (!fr.isEmpty && fr.all (·.1 == (1, 3))) s!"fixture 4: misaligned f's rows {fr}"
+  -- Two functions on one line: the second's first instruction has its
+  -- own row, though it is the first's last.
+  let p ← get "fixture 4" (parse "int p(void) { return 1; } int q(void) { return 2; }\n")
+  let obj ← getObj "fixture 4" (compileLines (optsAt .O1) p)
+  check (locLines obj.asm.print == ["\t.loc 1 1 0", "\t.loc 1 1 0"]) s!"fixture 4: one line's rows {locLines obj.asm.print}"
+  let rows := rowsOf obj.asm.print ["p", "q"]
+  check ((rows.map (·.2.head?.map (·.1))) == [some (1, 1), some (1, 1)]) s!"fixture 4: one line's functions {rows}"
+
+/-! ### Names, lines and rows at their boundaries -/
+
+def checkNames : IO Unit := do
+  check (X64.fileNameOk "a.c" && !X64.fileNameOk "" && !X64.fileNameOk "dir/" && !X64.fileNameOk "a\x00b")
+    "fileNameOk"
+  check (X64.lineOk 1 && X64.lineOk (2 ^ 31 - 1) && !X64.lineOk 0 && !X64.lineOk (2 ^ 31)) "lineOk"
+  let idx := X64.fileIndex ["a.c", "b.h"]
+  check (X64.rowOf idx 2 { file := "b.h", line := 4 } == (2, 4)) "rowOf: a listed file"
+  check (X64.rowOf idx 2 { file := "c.c", line := 4 } == (3, X64.placeholderLine)) "rowOf: an unlisted file"
+  check (X64.rowOf idx 2 { file := "a.c", line := 0 } == (3, X64.placeholderLine)) "rowOf: line 0"
+  check (X64.rowOf idx 2 { file := "a.c", line := 2 ^ 31 } == (3, X64.placeholderLine)) "rowOf: line 2 ^ 31"
+  check (X64.rowOf idx 1 { file := "b.h", line := 4 } == (2, X64.placeholderLine)) "rowOf: past the table's length"
+
+/-! ### A hand-built function: an unlisted block, a trampoline -/
+
+/-- `tr(a, b)`: block 0 (lines 10 and 11) branches on `a < b` to block 1
+(not in the table) or, through a trampoline that moves its edge
+argument, to block 2 (line 13). Its definition is line 9. -/
+def trF : X64.Mx.Func where
+  name := { name := "tr" }
+  sig := { params := [.cint, .cint], ret := some .cint }
+  slots := []
+  params := [(.b32, ⟨0⟩), (.b32, ⟨1⟩)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.mov .b32 ⟨2⟩ (.imm 5)],
+          term := .br .b32 .l ⟨0⟩ (.reg ⟨1⟩) { target := 1, args := [] } { target := 2, args := [⟨2⟩] } }),
+    (1, { params := [], body := [], term := .ret (some (.b32, ⟨0⟩)) }),
+    (2, { params := [⟨3⟩], body := [], term := .ret (some (.b32, ⟨3⟩)) })]
+  pos := [(0, { body := [some ⟨"t.c", 10⟩], term := some ⟨"t.c", 11⟩ }), (2, { term := some ⟨"t.c", 13⟩ })]
+  declPos := some ⟨"t.c", 9⟩
+
+def checkHand : IO Unit := do
+  check trF.posAligned "hand-built: the table is the shape of the blocks"
+  let o := optsAt .O0
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [trF], lines := true }
+  let obj ← getObj "hand-built" (X64.emit o u X64.place)
+  let asm := obj.asm.print
+  let some fr := (rowsOf asm ["tr"]).lookup "tr" | throw (IO.userError s!"hand-built: no tr:\n{asm}")
+  -- The rows in code order: the prologue the definition's, block 0's body
+  -- and branch theirs, block 1 (unlisted) continuing the branch's, block
+  -- 2 its own, and the trampoline (after the blocks) continuing it.
+  check ((fr.map (·.1.2)).eraseDups == [9, 10, 11, 13]) s!"hand-built: rows {fr}"
+  check ((fr.filter (·.2 == "ret")).map (·.1.2) == [11, 13]) s!"hand-built: the returns' rows {fr}"
+  check (fr.getLast?.map (·.1.2) == some 13 && (fr.getLast?.map (·.2.startsWith "jmp")) == some true)
+    s!"hand-built: the trampoline's row {fr}"
+  let fns := X64.funcNames u
+  check ((X64.codePos o fns 0 trF (X64.place trF)).length == (X64.emitFunc o fns 0 trF (X64.place trF)).length)
+    "hand-built: one position per directive"
 
 def main : IO Unit := do
   checkLocate
@@ -276,7 +348,9 @@ def main : IO Unit := do
     checkFixture1 l
   checkFixture2
   checkFixture3
-  checkCorpus
+  checkFixture4
+  checkNames
+  checkHand
 
 /-- Every check above, run when the file is elaborated. -/
 theorem line_rows : True := by

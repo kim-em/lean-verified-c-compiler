@@ -295,9 +295,10 @@ def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignm
   else []
 
 /-- The presumed file names of a unit's positions that the file table
-can hold (`fileNameOk`), each once, in order of first appearance: each
-function's definition's, then those of its code (for a function whose
-table is the shape of its blocks, `Mx.Func.posAligned`). -/
+can hold (`fileNameOk`), each once, in order of first appearance in
+the functions in unit order: each function's definition's, then those
+of its position table in table order, not code order (for a function
+whose table is the shape of its blocks, `Mx.Func.posAligned`). -/
 def lineFiles (u : Mx.Unit) : List String :=
   (dedupNames (u.funcs.flatMap fun f =>
     f.declPos.toList.map (·.file) ++
@@ -550,7 +551,7 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
       { name := g.name.name, func := false, size := g.size })
-  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := filesOf (lineTbl u) textItems }
+  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if u.lines then filesOf (lineTbl u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
     writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size) }

@@ -6215,15 +6215,9 @@ if area lines; then
 # --- The line rows (tests/lines/run.sh, M11 D1b2): the rows of
 #     vcc-line-rows' assembly, assembled by GNU as and decoded, compared
 #     with gcc -g's; the placeholder and the file table.
+#     Its last line is its trailer, "lines: N results" (sub_harness).
 "$root/tests/lines/run.sh" > "$out/lines.log" 2>&1; lrc=$?
-grep -E '^(PASS|FAIL) ' "$out/lines.log"
-passes=$((passes + $(grep -c '^PASS ' "$out/lines.log")))
-fails=$((fails + $(grep -c '^FAIL ' "$out/lines.log")))
-if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/lines.log"; then
-  fail "lines tests exited $lrc: $(tail -3 "$out/lines.log")"; fi
-# The area has no skip path: a run with no result is a failure.
-if ! grep -qE '^(PASS|FAIL) ' "$out/lines.log"; then
-  fail "lines tests reported no result: $(tail -3 "$out/lines.log")"; fi
+sub_harness "lines tests" lines "$out/lines.log" "$lrc"
 fi # lines
 
 if area regalloc; then

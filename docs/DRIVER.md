@@ -1423,7 +1423,7 @@ one row per pass its level ran, in pass order; rows are grouped by
 
 ### Line tables
 
-`-g` at a level above 0 is refused (above); D1b3 (docs/design/HARDENING.md,
+C code generation with `-g` at a level above 0 is refused (above); D1b3 (docs/design/HARDENING.md,
 *D: debug information*) accepts it. The verified backend can already
 write line rows (`.loc file line 0`) and their file table (`.file N
 "name"`), from each function's presumed source positions, when a unit
@@ -1436,7 +1436,7 @@ does. The rules (`VerifiedCC/Backend/X64/Lines.lean`):
   function's first instruction always has a row, the definition's
   position when its code has none (the prologue), so no row runs on from
   one function into the next. That is the declarator's line, where GCC
-  gives a prologue the opening brace's.
+  11.5 at `-O0 -g` gives a prologue the opening brace's.
 - **The placeholder.** A position the line table cannot hold gets the
   reserved placeholder row: file `<unknown>`, line 1. The positions it
   replaces are a presumed name GNU `as` or the asm library's checker
