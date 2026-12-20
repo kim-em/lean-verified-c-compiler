@@ -1402,8 +1402,9 @@ names another, and that PR may refine, merge or replace them.
   the source's later snapshot and environment reads would disagree with
   the machine's. At the C level the drop loses nothing: `C.RetBreach`
   refuses a return that leaves an announcement in `[lo, sp)`, the C
-  state's own stack above the witness holds none (the environment's
-  area excludes it, `C.EnvSpec.area`, and `StackOwn`), and
+  state's own stack above the witness holds none (it lies in the
+  environment's area `C.EnvSpec.area` while the call is suspended, where
+  an announcement is refused, and `StackOwn` holds it), and
   `C.Mem.EnvMeets` refuses a call in after which one meets `[lo, top)`.
   The machine keeps the forgotten records; emission relates the source's
   allocations to a sublist of the target's.

@@ -112,8 +112,9 @@ nonempty; an empty range drops nothing): the environment's stack buffers
 where the units' frames go when they resume (`Cfg.FStep.extRet`,
 `Cfg.FStep.callIn`). In the block semantics none is live there: at a
 return one below the call out's witness is the environment's violation
-(`C.RetBreach`) and the stack the chain holds above it is outside the
-environment's area (`C.EnvSpec.area`); at a call in one meeting the
+(`C.RetBreach`), and the stack the chain holds above it lies in the
+environment's area (`C.EnvSpec.area`, where it may not allocate), so
+none was announced there; at a call in one meeting the
 callee's range is a violation (`C.Mem.EnvMeets`). The flat machine
 forgets them. -/
 def heapDrop (lo hi : Nat) (h : Heap) : Heap :=

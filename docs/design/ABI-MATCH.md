@@ -551,9 +551,11 @@ Notes:
   `MemAgree` while the program runs, `WaitAgree` outside `E.O.free`
   while the environment has control, the snapshot `SnapAt`); one the
   source forgot at a return to the chain or a call in
-  (`Bridge.Flat.heapDrop`) is reserved again while the program runs, and
-  the machine's bytes there may differ; at a later call out it is the
-  environment's free stack again, where only the mapping must agree. The compiler's bound follows: at
+  (`Bridge.Flat.heapDrop`) is no longer an allocation: its bytes are
+  what the current reservations make them (right after the return, the
+  resumed frame's reserved bytes, where the machine's may differ; later,
+  agreeing outside every frame, or, in a later wait's free stack, only
+  in the mapping). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types

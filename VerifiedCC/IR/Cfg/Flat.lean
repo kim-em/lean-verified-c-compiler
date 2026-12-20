@@ -640,7 +640,8 @@ inductive FStep : FState → Option C.Event → FState → Prop
   (`heapDrop`): the chain's frames grow there. In the block semantics
   none is live: one below the call out's witness is the environment's
   violation (`C.RetBreach`), and none lies above it, in the stack the
-  chain holds (the environment's area excludes it, `C.EnvSpec.area`). -/
+  chain holds (it lies in the environment's area, `C.EnvSpec.area`,
+  where the environment may not allocate). -/
   | extRet {a dst ret f rest term stk m sp h r ops m' res temps} :
       EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m h ops m' → ofAbiRet ret r = some res →
       setDst a.temps dst res = some temps →
