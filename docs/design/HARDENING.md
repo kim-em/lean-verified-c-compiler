@@ -1915,7 +1915,9 @@ scheduled; the repin is that PR's predecessor (section 5,
   modified type name was erased from a `sizeof` operand whose own type
   is not a variable length array type (a pointer result such as
   `sizeof(int (*)[++n])` included; VLA.md section 3.4), and, by
-  lean-c-frontend #403, from a folded array dimension, so the slice can refuse it on the source
+  lean-c-frontend #403 (a second capability, so that a #386-only
+  document is refused), from a folded array dimension; both producer
+  changes are prerequisites of 7b, so the slice can refuse it on the source
   and frozen paths (frozen intake then refuses every input from an
   older, pre-marker producer, since one can erase the only VLA-related
   construct); the request includes a capability visible on every
