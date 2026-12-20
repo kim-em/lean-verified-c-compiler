@@ -1484,94 +1484,44 @@ assumes of the other code in the process:
   argument shapes, is the C semantics' (`C.CallInTarget`,
   `C.CallInShape`); where the arguments are is `AbiMatch`'s
   (`ArgsInAt`).
-- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).** (Sketch; the definitions are normative: `C.retInMem` in `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs` (`mem`), `C.InArgsDecode`, `C.inShapes`, `C.CallInShape`, `C.EnvRespOK`, `C.Step.retOutMem`, `retOutMemMissing`, `retOutMemShareUB` and `retOutMemGone` in `VerifiedCCSpec/C/Step.lean`.) A
-  call in to a covered definition (`C.DefCovered`, whose result part
-  `C.retInMem` satisfies; its parameter and variadicity checks still
-  apply) whose result is a complete structure of more
-  than 16 bytes (`C.retInMem`: the part of the psABI's MEMORY class the
-  semantics supports; a union of that class, or a structure of at most
-  16 bytes the psABI puts there, one with an unaligned member, say, is
-  outside the domain, `C.DefCovered`) passes first, in the INTEGER class
-  (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
-  `C.inShapes`); the parameters' arguments follow. The environment must
-  provide there, for the whole call, an aligned span of the result's
-  size inside a live, exposed, writable block (`Mem.Resolve`; the block
-  may be larger), none of the span's bytes volatile (a restriction of the model on
-  the foreign caller, not one C17 makes: the callee's stores are no
-  volatile accesses, so to comply with the model the caller of
-  `vdst = f()` or `volatile struct S r = f();` must pass a temporary
-  and copy it, where GCC may pass `&r` itself): one it announced (`EnvOp.alloc`), outside what the
-  executable's footprint reserves (`Open.footprint`); a block present at
-  startup (`InitMem`): on the loaded image's executions (`Correctness`,
-  whose startup memory has no block of the environment's own static
-  storage) only a foreign object a unit declares (`InitBlock.objEnv`),
-  in the standalone semantics also an extra block of the environment's
-  static storage (`EnvStatic`); or one of the units' it can reach.
-  The semantics checks the volatility where it records it, from the
-  units' declarations (`VolHit` of `Block.volatile` over the result's
-  bytes; a foreign object a unit declares volatile is checked,
-  `InitBlock.objEnv`; a volatile sibling elsewhere in the block does
-  not matter): for an announced object, or foreign storage no unit
-  declares, whose volatility the semantics does not see, it stays this
-  premise's obligation. A call in of
-  the right shapes (`C.CallInShape`), whose operations take place, and
-  whose first argument is no such address is the environment's
-  violation (no `InArgs`, `EnvViolation`); one of other shapes is
-  impossible, as any is, and one whose operations fail at placement
-  with no outcome at all (`Mem.EnvPlaceFail` and no `Mem.EnvOps`) is
-  `Step.envPlaceUB`'s, judged in the memory before the operations,
-  which skips only the lookup of the object: the address and the
-  parameters must still decode (`InArgsDecode`), and the target,
-  coverage, shapes and contract are checked as before (so with such
-  operations even a null or misaligned address is `Step.envPlaceUB`'s).
-  So is a value's return the environment's violation when that object
-  can no longer be stored into: the environment freed it while the
-  activation was suspended (a call out, or a permitted memory-accessing
-  `asm`'s `Mem.AsmOps.free`), or it was an alias of memory the
-  environment also gave the units, which they freed (`Step.retOutMemGone`,
-  `.envWrong`; the space is the caller's, for the result alone). A
-  definition that returns no value skips the check of the object at its
-  return (its sharing closure and snapshot still apply), stores
-  nothing and gives the environment any INTEGER bits, not necessarily
-  the address (`Step.retOutMemMissing`; an allowance of the model, since
-  C17 6.9.1p12 lets the caller not use the result). The premise also has what the semantics
-  does not check: the space must not overlap any data the callee can
-  reach by another name (psABI §3.2.3), so a caller lowering `g = f()`
-  must not pass `&g` when `f` can read `g`; the semantics stores the
-  result where it is given, whatever else aliases it. And, on an
-  executable's executions, foreign space on the modelled stack cannot
-  be used: the executable's footprint reserves the whole stack
-  (`Open.footprint`, below), so the environment cannot announce an
-  object there, and a caller that passes a buffer of its own frame
-  (`%rsp`, as GCC does for `struct S r = f();`) is the environment's
-  violation, a restriction this premise inherits from that footprint.
-  A live, aligned, writable object of the units there (a local whose
-  address they gave the environment) needs no announcement and stays a
-  good address; a shared object's caller may announce its stack's
-  objects outside our frames. At a return with a value, the callee
-  stores the value there while its objects live, exposing the block of
-  every live pointer fragment it stores, as a result in registers does
-  (`Mem.ExposeFrags`), and returns the address in `%rax`, an INTEGER
-  result (`Step.retOutMem`; the snapshot agrees with the final memory,
-  `Mem.SnapOK`, so shows the stored bytes where their integer value is
-  defined, `c17-143` for a fragment copied while its pointee lived
-  that has died since, `c17-144` for a pointer-valued member whose own
-  value is indeterminate or a byte first copied from a pointer object
-  after its pointee died). The store of a
-  return with a value needs the result type's padding layout
-  (`PadStore`, `LaidOut`): with a member of no layout there (an
-  enumeration, say), such a return has no step unless a fallback applies
-  (`Step.retOutMemGone` for a gone object, `Step.retNoreturnUB`), which
-  PR C1b must close before the slice admits
-  structure results (#972 records the stuck store). The relation is
-  unchanged: such a call is one with one more INTEGER argument and an
-  INTEGER result (`Abi.AbiMatch`, `RetAt`). The slice admits no such
-  definition yet (it refuses structure results until PR C1b), so the
-  premise constrains no execution of the current units. AArch64, when
-  AAPCS64 classifies the result as indirect (a homogeneous aggregate of
-  three `double`s, say, returns in `v0`–`v2` instead), passes the address
-  in `x8`, no argument register: a later branch
-  (docs/design/AARCH64.md).
+- **A result returned in memory (psABI §3.2.3; Quake Q5 PR C1a-i).**
+  Sketch; the definitions are normative: `C.retInMem` in
+  `VerifiedCCSpec/C/AbiDomain.lean`; `C.InArgs`, `C.InArgsDecode`,
+  `C.inShapes`, `C.Step.retOutMem`, `C.Step.retOutMemMissing` and
+  `C.Step.retOutMemGone` in `VerifiedCCSpec/C/Step.lean`. A call in to a
+  covered definition whose result `C.retInMem` puts in memory passes the
+  address of the space for the result as its first, INTEGER, argument,
+  and a return with a value stores the result there and returns the
+  address as an INTEGER result. The relation is unchanged
+  (`Abi.AbiMatch`, `RetAt`). The environment must provide the object
+  `C.InArgs.mem` describes, for the whole call; a call in without one
+  is its violation (`EnvViolation`), and so is a return after the
+  object is gone (`C.Step.retOutMemGone`; the space is the caller's, for
+  the result alone). The premise also has what the semantics does not
+  check:
+  - None of the result's bytes may be volatile where the semantics
+    records no volatility (an announced object, or foreign storage no
+    unit declares). This is a restriction of the model on the foreign
+    caller: GCC may pass `&r` itself for `volatile struct S r = f();`,
+    where a complying caller passes a temporary and copies it.
+  - The space must not overlap any data the callee can reach by another
+    name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
+    `&g` when `f` can read `g`; the semantics stores the result where it
+    is given.
+  - On an executable's executions, foreign space on the modelled stack
+    cannot be used: the executable's footprint reserves the whole stack
+    (`Open.footprint`, below), so a caller that passes a buffer of its
+    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
+    environment's violation. A live, aligned, writable object of the
+    units there (a local whose address they gave the environment) stays
+    a good address.
+
+  A return with a value can have no step when the store has no padding
+  layout (#972); PR C1b closes that before the slice admits structure
+  results. The slice admits no such definition yet, so the premise
+  constrains no execution of the current units. On AArch64, AAPCS64
+  passes the address of an indirect result in `x8`, no argument
+  register: a later branch (docs/design/AARCH64.md).
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's incoming list (its

@@ -6213,24 +6213,9 @@ a size), which no table `compOk` admits can tell apart.
 
 ## Quake Q5 PR C1a-i: a structure result returned in memory
 
-(Sketch; the definitions are normative: `C.retInMem`, `C.InArgs`,
-`C.InArgsDecode`, `C.EnvRespOK` and the `C.Step.retOutMem*` rules.)
-A covered definition (`DefCovered`, whose result check `retInMem`
-satisfies; its parameter and variadicity checks still apply) whose
-result is a complete structure of more than 16 bytes, on x86-64, returns
-it through storage the caller provides (the environment's, or a units'
-object it can reach)
-(`C.retInMem`, psABI §3.2.3): a call in reads the object's address
-first (`InArgs.mem`, `inShapes`), the activation keeps it
-(`Act.resDest`), and a return with a value stores it there
-(`Step.retOutMem`; one that reached `}` stores nothing,
-`Step.retOutMemMissing`); `Step.retOut` and its fallbacks require
-`resDest = none`, and one gone by a return with a value is the environment's
-violation (`Step.retOutMemGone`). For a call in whose operations fail
-at placement with no `EnvOps` outcome (`Step.envPlaceUB`), `EnvRespOK` skips only the lookup of
-the result object (`InArgsDecode`; its operations may be what announce
-it): the address and the parameters must still decode, and the target,
-coverage, shapes and contract are checked as before. The twelve
+The rules mutated here are `C.retInMem`, `C.DefCovered`, `C.inShapes`,
+`C.InArgs`, `C.EnvRespOK` (through `C.InArgsDecode`) and the
+`C.Step.retOutMem*` rules; see their definitions. The twelve
 mutations below, of a bound, a premise or a case, are not yet run (the
 weekly hosted run takes them); each changes a rule one assertion of
 `VerifiedCC/C/SemTestsRetMem.lean` rejects.
@@ -6245,13 +6230,11 @@ shapes or `DefCovered`'s result clause (`c-r2-callin-ub-event`,
 `rf-envresp-decode-callin`, `cv-callin-before`, `cv-callinvol-before`,
 `cv-callinub-before`, `atom-callin-nonatomic` and the eight
 `cs-admits-*`), to `InArgs` and `Act.startIn`, with unchanged tests.
-The three reads of a call in's arguments as the parameters' non-atomic
-types (`Step.callIn`, `Step.callInVol`, `EnvViolation.callIn`; `Step.callInUB`
-needs `InArgs` too) are now,
-for a result not returned in memory, one, `InArgs.scalar`'s (`InArgs.mem`
-reads them too, after the address), so `atom-callin-nonatomic` mutates it for all of
-them and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic`, which
-mutated the other two, are withdrawn.
+The separate reads of a call in's arguments as the parameters'
+non-atomic types are now `InArgs.scalar`'s one, so
+`atom-callin-nonatomic` mutates it for every rule that uses `InArgs`,
+and `atom-envviol-nonatomic` and `atom-callinvol-nonatomic` are
+withdrawn.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

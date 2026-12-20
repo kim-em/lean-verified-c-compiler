@@ -108,8 +108,7 @@ announcement meets after the operations (`Mem.EnvMeets`) takes no
 `callIn` rule: it is the environment's violation (`envBad`, by the
 `.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
 in that outcome (at the target `SymAddr` gives: a covered definition,
-`DefCovered`, and its incoming shapes, `inShapes`: its parameters',
-after a result returned in memory's address), which `CallInTotal`
+`DefCovered`, and its incoming shapes, `inShapes`), which `CallInTotal`
 excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
@@ -139,9 +138,8 @@ are still private, in the memory the return step closes over; a scalar
 result that is no pointer to a block, a null pointer for one, exposes
 nothing; an aggregate result, once its padding is chosen
 (`PadStore`), exposes the live blocks its remaining pointer fragments
-point to, `ToAbi.agg`, and a structure result returned in memory does
-the same for the bytes it stores, then exposes its object as the
-INTEGER address it returns, `Step.retOutMem`).
+point to, `ToAbi.agg`; see `Step.retOutMem` for a result returned in
+memory).
 
 There is no separate visibility configuration parameter: the per-unit
 profile is part of `Linked` (`srcOf` copies the units' ASTs and the
@@ -300,9 +298,7 @@ body). It is vacuous at a target `u d body` unless that target is a
 `CallInTarget` at `fa` in an outcome `m₁` of the operations
 (`Mem.EnvOps`; the target is judged after them, as the `callIn` steps
 judge it, #487), `DefCovered` holds of it, and the arguments decode in `m₁`
-(`InArgs`: the parameters' `OfAbiList`, after the address of the result
-object for a result returned in memory, `retInMem`, which the binding's
-activation keeps, `Act.startIn`); it constrains such a target whether or not a call in is
+(`InArgs`); it constrains such a target whether or not a call in is
 taken there (the environment's contract may forbid it). `m₁` is the
 memory `Step.callIn`, `Step.callInVol` and `Step.callInUB` decode in:
 the outcome of the operations, which is `m` when they change nothing

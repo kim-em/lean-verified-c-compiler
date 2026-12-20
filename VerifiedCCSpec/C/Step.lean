@@ -731,44 +731,16 @@ def Act.startIn (u : Nat) (d : FunctionDecl) (body : FunctionBody) (dest : Optio
   { Act.start u d body with resDest := dest }
 
 /-- **The arguments of a call in** to the definition `d` of unit `u`
-with body `body`, read in memory `m` (`OfAbiList`, giving `m₂` and the
-values `vs` its parameters bind), and the result object the caller
-provided (`dest`). A result that is not returned in memory (`retInMem`)
-has none: the arguments are the parameters' (`scalar`). One that is
-(psABI §3.2.3, `mem`) has the address of the caller's space first, in
-the INTEGER class: it is read as a pointer to the result type (`OfAbi`,
-its provenance as an integer's), which must designate a live object
-the result can be stored into, of its size and alignment (`Resolve`, in
-the memory after `OfAbi`, whose provenance is only that of exposed
-blocks), writable, none of whose bytes is volatile (`VolHit` of the
-block's recorded volatile ranges, `Block.volatile`, over the object's
-bytes: the callee's stores are no volatile accesses, so a volatile
-object is no space for the result: a restriction of the model on the
-foreign caller, not one C17 makes, which lets a caller pass a
-volatile object's own address for `volatile struct S r = f();`; the
-caller's volatile accesses are its own; a volatile sibling elsewhere in the
-block does not matter; the semantics sees only the ranges it records,
-from the units' declarations, a foreign object a unit declares
-included, `InitBlock.objEnv`: for an announced object, or foreign
-storage no unit declares, the volatility stays the environment's
-obligation): an object the environment announced (`EnvOp.alloc`,
-outside what the executable's footprint reserves, `Open.footprint`), a
-block present at startup (`InitMem`: on the loaded image's executions,
-`Correctness`'s startup memory, only a foreign object a unit declares,
-`InitBlock.objEnv`; in the standalone semantics also a block of the
-environment's own static storage, `EnvStatic`), or one of the units'
-objects it can reach; the parameters' arguments follow. A call in whose first argument is no such address has no
-`InArgs`: when its arguments have the right shapes (`CallInShape`;
-otherwise it is impossible) and its operations take place, the
-environment's violation (`EnvViolation`, as for an argument that is no
-value of its parameter's type), an obligation of the environment
-(docs/TRUST.md). For `Step.envPlaceUB`, whose operations fail at
-placement and have no outcome at all (no `Mem.EnvOps`), `EnvRespOK`
-judges the call in the memory before them and skips only the lookup of
-the result object (`InArgsDecode`): the address and the parameters'
-arguments must still decode, so a null or misaligned address passes
-that part (the rule still needs its other premises: the target,
-coverage, shapes and contract in the memory before the operations). -/
+with body `body`, read in memory `m`: the memory `m₂` and values `vs`
+its parameters bind, and the result object `dest` the caller provided.
+For a result not returned in memory (`retInMem`) the arguments are the
+parameters' (`scalar`, no `dest`); for one that is (`mem`, psABI
+§3.2.3), the first is the INTEGER address of the caller's space for the
+result, and the parameters' follow. Sketch; the constructors are
+normative. A covered call in with no `InArgs` is the environment's
+violation (`EnvViolation`); docs/TRUST.md has the obligations the
+semantics does not check. `mem`'s `VolHit` premise is a restriction of
+the model on the foreign caller. -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
@@ -782,12 +754,8 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
       InArgs m u d body (a :: args) m₂ vs (some p)
 
 /-- **The arguments of a call in decode** in memory `m`: `InArgs`
-without its check of the result object, which the environment may
-announce (`EnvOp.alloc`) in the call in's own operations. It is what
-`EnvRespOK` asks of a call in whose operations fail at placement and
-have no outcome (`Step.envPlaceUB`: `Mem.EnvPlaceFail` and no
-`Mem.EnvOps`), so give no memory where the object could be looked
-for. -/
+without the lookup of the result object, which the call in's own
+operations may announce. It is what `EnvRespOK` asks of a call in. -/
 def InArgsDecode (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) (args : List AbiVal) : Prop :=
   if retInMem L.target (L.comps u) d.type.ret.ty then
     ∃ a args' m₀ p m₂ vs, args = a :: args' ∧ OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) ∧
@@ -1334,10 +1302,8 @@ is no violation, so the source cannot pick a response that says nothing
 about the machine's values. A value of the right shape that is no value
 of the type is a violation: a `_Bool` of 2, or an argument the
 environment did not pass (`AbiVal.unread`, which `OfAbi` reads as no
-value), and, for a definition whose result is returned in memory
-(`retInMem`), a first argument that is no address of a live writable
-object of the result's size and alignment none of whose recorded bytes
-is volatile (no `InArgs`, `InArgs.mem`; psABI §3.2.3, docs/TRUST.md). A response whose
+value), or arguments with no `InArgs` (for a result returned in
+memory, see `InArgs.mem`). A response whose
 operations are neither, because a read disagrees with memory before any
 violation, is impossible: it is no violation either, whatever else is
 wrong with it, so that a disagreement about memory is never hidden in an
@@ -1373,11 +1339,8 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
 and arguments are judged in `m`, the memory before the response's
 operations: the rule applies when those operations fail at placement
 (`Mem.EnvPlaceFail`) and have no result (no `Mem.EnvOps`), so there is no
-memory after them (issue #487). So for a call in, of the checks
-`InArgs` makes, only the lookup of the result object (for a result
-returned in memory) is skipped, since its operations may be what
-announce it: the address and the parameters' arguments must still
-decode (`InArgsDecode`). -/
+memory after them (issue #487). So a call in needs `InArgsDecode`, not
+`InArgs`. -/
 def EnvRespOK (stk : List Frame) (m : Mem) : Event → Prop
   | .extRet r _ => RetShape L stk r ∧ ∃ f args hist rt e c k a stk',
       stk = .pending f args hist rt e c k a :: stk' ∧
@@ -2241,23 +2204,12 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
         (m₁.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
   /-- **Returning to the environment a result returned in memory**
-  (psABI §3.2.3; `retInMem`, `InArgs.mem`): the activation's result
-  object `p`, which the call in provided (`Act.resDest`), receives the
-  value, its padding bytes taking unspecified values (`PadStore`,
-  6.2.6.1p6; `Mem.StoreAgg`), while the activation's objects are alive;
-  the block of every live pointer fragment among the stored bytes is
-  exposed (`Mem.ExposeFrags`, as `ToAbi.agg` exposes them for a result
-  returned in registers: the environment reads them as integers); the
-  result is the object's address, as an INTEGER value (`ToAbi` of a
-  pointer: exposing its block), then the activation's objects die and
-  what the environment can reach is shared, the value's pointers
-  included (`ExposeClosure`), as for `retOut`, whose event this is. The
-  snapshot agrees with the final memory (`Mem.SnapOK`): it shows the
-  stored bytes where their integer value is defined there (`intByte`; a
-  fragment copied while its pointee lived, which has died since, may be
-  any byte, docs/C-SEMANTICS.md `c17-143`; a pointer-valued member
-  whose own value is indeterminate, or a byte first copied from a
-  pointer object after its pointee died, is `c17-144`'s). -/
+  (psABI §3.2.3; `retInMem`, `InArgs.mem`): the value is stored into the
+  result object the call in provided (`Act.resDest`), and the event's
+  result is that object's address, an INTEGER value; otherwise as
+  `retOut`, whose event this is. Sketch; the premises are normative. For
+  the snapshot of a stored pointer fragment whose pointee has died, see
+  docs/C-SEMANTICS.md, `c17-143` and `c17-144`. -/
   | retOutMem {v k a stk m p bs bs' n al b off m₁ m₁' m₂ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →
@@ -2266,12 +2218,10 @@ inductive Step : State → Option Event → State → Prop
       (m₂.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut (some r) s)) (.wait (recordEv stk (.retOut (some r) (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   /-- As `retOutMem`, for a definition that reached its closing `}`
-  without returning a value (`.void`, `Step.nullStop`; C11 6.9.1p12: only
-  a use of the value by the caller is undefined): the result object is
-  left as it is, and the environment receives any INTEGER bits, as
-  `ToAbiRet.missing` gives, not necessarily the address psABI §3.2.3
-  has in `%rax` (an allowance of the model: the caller cannot use the
-  result). -/
+  without returning a value (`.void`, `Step.nullStop`): nothing is
+  stored, and the environment receives any INTEGER bits, as
+  `ToAbiRet.missing` gives, not necessarily the address (an allowance of
+  the model). -/
   | retOutMemMissing {k a stk m p w m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → (m.freeAll k.scopes).ExposeClosure [] m₃ → m₃.SnapOK s →
       Step (.ret .void k a stk m) (some (.retOut (some (.mk 64 w)) s))
@@ -2292,19 +2242,11 @@ inductive Step : State → Option Event → State → Prop
       (¬ ∃ m₁' m₂ r m₃, m₁.ExposeFrags bs' m₁' ∧
         ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
         (m₂.freeAll k.scopes).ExposeClosure [v] m₃) → Step (.ret v k a stk m) none .wrong
-  /-- The result object the call in provided is no longer one the value
-  can be stored into (`Resolve` fails, or its block is not writable:
-  its lifetime ended during the call, the environment freeing what it
-  announced while the activation was suspended (a call out, or a
-  permitted memory-accessing `asm`'s `Mem.AsmOps.free`), or freed
-  through an alias of it the environment also gave the units, when the
-  space is the caller's, for the result alone): the environment broke its
-  obligation to provide the space for the whole call (psABI §3.2.3;
-  docs/TRUST.md), so the execution is the environment's violation, as
-  a bad address at the call in is (`InArgs`, `EnvViolation`). This is
-  for a return with a value: a definition that returns no value stores
-  none and skips the check of the result object (`retOutMemMissing`;
-  its sharing closure still applies, `retOutMemMissingShareUB`). -/
+  /-- A return with a value whose result object can no longer be stored
+  into (the last premise) is the environment's violation: the space is
+  the caller's, for the whole call and for the result alone
+  (docs/TRUST.md). A return with no value skips this check
+  (`retOutMemMissing`). -/
   | retOutMemGone {v k a stk m p n al} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       a.resDest = some p → v ≠ .void →
       objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n → objAlign L.target (L.comps a.unit) a.fn.type.ret.ty = some al →

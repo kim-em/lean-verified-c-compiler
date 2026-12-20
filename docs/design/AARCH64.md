@@ -302,21 +302,13 @@ construct must be refused on AArch64:
   `_Alignas(16) char a[15]`, alignment 16 on both targets, so a rule
   that recomputes natural alignment for short arrays is caught; C17
   6.2.8, 6.7.5p7). x86-64's value is unchanged.
-- **A structure result returned in memory** (`C.retInMem`,
-  `C/AbiDomain.lean`; Quake Q5 PR C1a-i; sketch, the definitions are
-  normative: `C.InArgs`, `C.Step.retOutMem`, `C.Step.retOutMemMissing`). On `x86_64_linux` a call in
-  to a covered definition (`C.DefCovered`) whose result is a complete
-  structure of more than 16 bytes passes the address of the result's space as its first INTEGER
-  argument (`C.InArgs.mem`, psABI §3.2.3), and a return with a value
-  gives the address back (`C.Step.retOutMem`; one that reached `}`, any
-  INTEGER bits, `C.Step.retOutMemMissing`). `retInMem` holds only when
-  `vaList = .sysvX86_64`, so on `aarch64_linux` such a definition is
-  outside the covered domain (`DefCovered`), as before. When AAPCS64
-  classifies the result as indirect (a homogeneous aggregate of three
-  `double`s returns in `v0`–`v2` instead), it passes the address in
-  `x8`, which is no argument register (AAPCS64, *Result return*): its
-  rule needs an input outside `InArgs`' argument list, a
-  later branch of its own.
+- **A structure result returned in memory** (Quake Q5 PR C1a-i). On
+  `x86_64_linux` its address is a call in's first argument
+  (`C.retInMem`, `C.InArgs.mem`, `C.Step.retOutMem`). `C.retInMem` is
+  false on `aarch64_linux`, so such a definition stays outside the
+  covered domain there. AAPCS64 passes an indirect result's address in
+  `x8`, which is no argument register, so its rule needs an input
+  outside `InArgs`' argument list: a later branch of its own.
 - **Variadic definitions on AArch64.** On `aarch64_linux`
   (`vaList = .aapcs64`), the semantics is explicitly outside its domain
   at a call to a variadic function of our units (`C.VaCallOut`,

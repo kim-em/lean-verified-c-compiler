@@ -11,7 +11,7 @@ import VerifiedCCSpec.C.Value
 result are scalars of the slice: integers, enumerations and pointers
 (class INTEGER), and `float` and `double` (class SSE), atomic or not,
 and, for a call in, a structure result returned in memory (`retInMem`),
-whose hidden address crosses as an INTEGER argument and result.
+whose address crosses as an INTEGER argument and result.
 This file is the one place the domain is stated (docs/design/ABI-MATCH.md,
 section 4): `SigCovered .outbound` for a call out, through the callee's
 type, and `DefCovered` for a call in, through the definition it reaches
@@ -33,8 +33,7 @@ instead, with any arguments (`CallInShape`), if its operations are
 admissible (a read that disagrees with memory before any violation makes
 any response impossible, `EnvViolation`). They also read the shapes of the values the
 environment passes (`AbiShape`, `tyShape`): a response whose values do
-not have the shapes of the callee's incoming list (`inShapes`: its
-parameters', after a result returned in memory's address) or the
+not have the shapes of the callee's incoming list (`inShapes`) or the
 pending call's result is impossible, not a violation, so that the source cannot choose
 an ill-shaped response that the ABI relation would match to any machine
 state (section 4, the shape rule). The compiler refuses a call out of a
@@ -141,33 +140,13 @@ def RetCovered (T : Target) (es : Array EnumInfo) (r : QualType) : Bool :=
   | .void => true
   | t => abiScalar T es t
 
-/-- **A result returned in memory** (psABI §3.2.3, class MEMORY): on
-System V x86-64 (`Target.vaList = .sysvX86_64`, as `CallStep.internalVa`
-tells the target), a structure of the unit's table `cs`, complete, of
-more than 16 bytes (more than two eightbytes, none of class SSEUP: the
-types have no vector members). The caller provides the space for the
-value and passes its address as if it were the first argument, in
-`%rdi`; the callee stores the value there and returns the address, in
-`%rax`. So the C semantics takes the address as the first argument of a
-call in to such a definition, when it is covered (`retInMem` satisfies
-only the result's part of `DefCovered`: a by-value structure parameter,
-say, still leaves it uncovered, a `callInUncovered`), and, at a return
-with a value, returns
-it as an INTEGER result (`Step.callIn`, `InArgs.mem`, `Step.retOutMem`;
-a definition that reaches its `}` returns any INTEGER bits and stores
-nothing, `Step.retOutMemMissing`), and the ABI relation
-sees only scalars. This is the part of the MEMORY class the semantics
-supports, not the whole class: a union, and a structure of at most 16
-bytes, are not, though the psABI puts some there (a union of more than
-16 bytes, a structure with an unaligned member); no other type is. They
-are outside the domain (`DefCovered`; the register classification is a
-later step). A return with a value also needs the type's padding layout
-(`PadStore`), which a member of no layout there, an enumeration, say,
-lacks (`Step.retOutMem`; #972); a fallthrough does not
-(`Step.retOutMemMissing`). AArch64, when AAPCS64 classifies the result as
-indirect (not, say, a homogeneous aggregate of three `double`s, which
-returns in `v0`–`v2`), passes the address in `x8`, which is no argument
-register: a later branch of its own (docs/design/AARCH64.md). -/
+/-- **A result returned in memory** (psABI §3.2.3, class MEMORY): the
+caller provides the space for the value and passes its address as the
+first argument; the callee stores the value there and returns the
+address. This is only the part of the MEMORY class the semantics
+supports (sketch; the definition is normative); the rest is outside the
+domain (`DefCovered`). Its rules are `InArgs.mem`, `Step.retOutMem` and
+`Step.retOutMemMissing`. -/
 def retInMem (T : Target) (cs : Array Composite) : CType → Bool
   | .composite c =>
     T.vaList == .sysvX86_64 &&
