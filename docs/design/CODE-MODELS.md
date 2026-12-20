@@ -92,12 +92,13 @@ relocation, which the reader refuses).
 
 ## 2. GOT accesses and PLT calls
 
-**Calls of external functions** go through the PLT, as in the non-PIE
+**Calls of shared-library functions** go through the PLT, as in the non-PIE
 dynamic link (docs/design/LINKING.md, *Dynamically linked executables*).
 A PIE's `.plt`/`.plt.sec` entries are the same `jmp *G(%rip)` through a
 `R_X86_64_JUMP_SLOT` field, so `Elf.File.pltSymbols` reads them
-unchanged. The boundary intercepts the call at the entry, as `extCall`
-of the function, with its contract. Eager binding (`-z now`) stays
+unchanged. When control reaches the entry, outside our code,
+`Open.Step.callOut` takes a call out there, and `Abi.AbiMatch` relates
+it to the source's `extCall` of the function (section 10). Eager binding (`-z now`) stays
 required.
 
 **External objects need no GOT either.** For `extern char **environ;`,
@@ -1136,14 +1137,11 @@ names another, and that PR may refine, merge or replace them.
   caller's local. So the D4 statement takes each call's stack top from
   the caller's stack pointer at that call. Calls nest: an export may
   call a host function that creates a buffer and passes it to a second
-  export. So ownership is per call. The footprint's stack is, for each
-  active call into our units, the range from that call's top down to
-  its live frames' lowest point: the current stack pointer while it
-  runs, and the call out's witness (`rsp + 8 + Open.argWindow`, cut at
-  the stack's top, below) while it is suspended. (That is the D4
-  draft's machine-side geometry; the shipped source rule, for a C state
-  with no stack pointer, is `C.ActiveCall.Holds`.) Space that a completed internal helper used below that
-  point is dead and is not ours. A foreign callee may put a buffer
+  export. So ownership is per call. The stack each active call into our
+  units holds is `C.ActiveCall.Holds`'s: while it waits on a call out,
+  from that call out's witness up to the call's top. Space that a
+  completed internal helper used below the witness is dead and is not
+  ours. A foreign callee may put a buffer
   there and pass it to a callback. While a nested call runs, the
   outer call's live frames are suspended but stay ours: the environment
   cannot allocate over them, and makes no unlisted change to them. It
@@ -1210,8 +1208,8 @@ names another, and that PR may refine, merge or replace them.
   proposed for Kim with the D4 text. As shipped, the source does the
   test (`C.EnvSpec.area`, `C.RetBreach`, `C.Mem.EnvMeets`, PR C2a), the
   machine's `Open.Ops.alloc` checks no frame range, its `Scribble`
-  spares the live recorded allocations (PR C1), and the simulation
-  relates the two (PR C2b-i).
+  spares the live recorded allocations (PR C1), and the composed
+  simulation (`Main/Compose.lean`) relates the two.
 
   PLAN.md asks for the environment to be specified at the source
   level, and a C state has neither the caller's `%rsp` nor the lowest
@@ -1256,8 +1254,10 @@ names another, and that PR may refine, merge or replace them.
   addresses. Since PR C2a the source's ownership checks read it
   (`C.EnvViolation`, below), so the choice can decide whether a
   response is the environment's violation. Two runs with
-  the same trace and witness give the environment the same freedom,
-  and the contracts see the same log whatever the witness. In the
+  the same trace and witness hold the same stack (`C.ActiveCall.Holds`,
+  in `C.EnvSpec.area`); the rest of an operation's verdict reads the
+  memory (`C.Mem.EnvOps`, `C.Mem.EnvBadOps`) and the contract's inputs.
+  The contracts see the same log whatever the witness. In the
   draft the machine checks frame ranges too, its `alloc` and `Scribble`
   guards testing the same ranges, read off the machine's state at each
   event. As shipped, the source checks announcements against its
@@ -1275,7 +1275,7 @@ names another, and that PR may refine, merge or replace them.
   stays out of `Contract.pre` and `Contract.allowed`, but refinement
   compares it. A target trace matches a source trace only with the same
   witness, both for ordinary traces and for the bad prefixes that
-  `Beh.Improves` uses to excuse a target continuation. Otherwise a
+  `Beh.ImprovesBy` uses (through `Abi.EvMatch`) to excuse a target continuation. Otherwise a
   source run could pick another call-out bound, treat a valid caller
   buffer's announcement as `envBad`, and so permit any target
   behaviour. With matching witnesses, lifetimes and memory permissions
@@ -1353,12 +1353,13 @@ names another, and that PR may refine, merge or replace them.
   stack argument starts at `%rsp + 8`, which is the caller's pre-call
   `%rsp`, and the argument area is the callee's during the call
   (docs/design/ABI-MATCH.md, "The callee owns its stack arguments").
-  Calls into our units take stack parameters since #755 (`Bounds`: up
-  to 22 parameters, the seventh on in the area), so a call in's
+  Calls into our units take stack parameters since #755
+  (`Bounds.maxParams`: up to 22 INTEGER parameters, the seventh on in
+  the area, and `Slice.maxSseArgs` SSE ones, all in registers), so a call in's
   incoming argument area is not empty in general: it runs from the
   pre-call `%rsp` up by the call's stack-argument size (eight bytes per
   INTEGER parameter past the sixth; one eightbyte for a callback with
-  seven), and ends there. In the draft that incoming footprint, the one
+  seven INTEGER parameters), and ends there. In the draft that incoming footprint, the one
   this premise concerns, is a second bound kept apart from the first:
   no live announcement may intersect it either, and its end is that
   area's end, not the pre-call `%rsp`. As shipped, `C.Mem.EnvMeets`
@@ -1392,8 +1393,8 @@ names another, and that PR may refine, merge or replace them.
   `Contract.pre` sees which shared blocks are live (`Mem.sharedView`,
   whose blocks are the live shared ones). So lifetime
   ends are source-visible operations. The environment ends its
-  announcements explicitly, in the operations that the return event
-  carries, as it makes them. The witness only checks the result: at
+  announcements explicitly, in its responses' operations (an
+  `envStep`'s or the return's), as it makes them. The witness only checks the result: at
   the return, no live announcement may remain in the stack below the
   resumed call out's witness (its `rsp + 8 + Open.argWindow`, cut at
   the top as `Open.envBound` is), the space the resumed activation may
@@ -1415,9 +1416,7 @@ names another, and that PR may refine, merge or replace them.
   (in `[rsp + 8, envBound)` of the pending call out), call back while
   the announcement is live, and then end it before the return, which is
   allowed, or leave it live at the return, which is refused: the case
-  only the window's cutoff decides. This is
-  the proposed shape of the statement, not settled text: it changes the
-  loading premises, and it goes to Kim with the D4 statement text. A
+  only the window's cutoff decides. A
   fixture passes a buffer the caller owns to an export. A reentrant
   fixture has an export call a host function, which passes its own
   local buffer to a second export, and then checks the first export's
@@ -1490,8 +1489,9 @@ weak symbols are outside the slice).
   through the PLT (`call g@PLT`), so it is interposable; GCC binds some
   calls locally itself, such as a recursive one (`call g.localalias`;
   docs/DRIVER.md, `semanticInterposition`). With
-  `-fno-semantic-interposition` it is `call f.localalias` instead, with
-  `.set f.localalias,f`: it binds locally, with no linker flag.
+  `-fno-semantic-interposition` a call that is not inlined is
+  `call g.localalias` instead, with `.set g.localalias,g`: it binds
+  locally, with no linker flag.
 
 The assembly library has the hooks this needs: `LinkModel`'s `pre`,
 `got`, `plt`, `inUnit`, `localBound` and `interpose` with their
@@ -1514,13 +1514,14 @@ separately, and the PLT interception rule does not by itself connect
 that proof to a lowering theorem of the link model. PR 3 makes the
 connection. Its emission proofs cover the PIC mode's calls, the same
 `jumpWp_callRel` proof at `l`, and it states the code model's call
-lowering theorem: a call to an import lands at the import's PLT entry,
-where the boundary takes it over. That theorem, connected to the
+lowering theorem (`importCall_lowering`): a call to an import lands at
+the address the link gives its name (`Image.addr`; its PLT entry when
+the image gives it a PLT symbol), where the boundary takes it over. That theorem, connected to the
 emitted program, is what PLAN.md's code-model criterion counts. The bridge from
 that call to the boundary is the PIE one (section 2). `ld` routes the
 call through a PLT entry, `Elf.File.pltSymbols` reads that entry's
 `jmp *G(%rip)` through its checked `R_X86_64_JUMP_SLOT` slot, and
-the machine's call at the entry, outside our code, is a call out
+reaching the entry, outside our code, enables a call out
 (`Open.Step.callOut`), which `Abi.AbiMatch` relates to the source's
 `extCall` of the import. That is the first slice's exit criterion for the lowering
 theorem: PR 3's call lowering theorem over the `SimCall` proof, the
@@ -1836,8 +1837,6 @@ PLT-specific exception.
 
 * `Open.lean` gets no exclusions specific to the PLT: a PLT call
   resolves through the link's symbol addresses.
-* \#171's model of attributes covers GCC 11's non-PIE profile only, so a
-  PIC link with an attributed unit is refused until #171's follow-up.
 
 ### Open
 
@@ -2082,18 +2081,18 @@ Each PR is reported before it starts.
    So is what glibc rereads when `dlclose` unloads it: `.dynamic`, with
    its `DT_FINI`, `DT_FINI_ARRAY` and `DT_FINI_ARRAYSZ` tags, and the
    `DT_FINI_ARRAY` table. The check validates the targets of both
-   tables. The
-   open boundary states it: those ranges join the ones that
-   `Open.Private` and `Open.Scribble` must preserve, like
-   `Image.visible`, and no listed write (an update to an announced
-   buffer) may touch them either, so a trace that changes them, by a
-   listed write or an unlisted one, is outside the guarantee. They are
+   tables. Their preservation is a premise on the concrete environment,
+   not a check of `Open`: a metadata byte outside `Image.visible` and
+   the code can satisfy `Open.Private`. A trace that changes those
+   ranges, by a listed write or an unlisted one, is outside the
+   guarantee. They are
    reserved against announcements too, as a premise on the concrete
    environment; it is not one of the allocation guards
    (`C.Mem.EnvOps.alloc` over `C.EnvSpec.area`, and `Open.Ops.alloc`).
    Where those guards hold, both models admit an announcement of the
-   bytes of a `.dynsym` outside RELRO, which `Elf.File.rawSections`
-   omits and `Image.readOnly` does not reserve; this premise excludes
+   bytes of a `.dynsym` in a read-only, non-executable load outside
+   RELRO and the `.rodata` hull, which `Elf.File.rawSections` omits and
+   `Image.readOnly` does not reserve; this premise excludes
    it, and so, for a physically read-only page, does the general
    premise that announcements are of storage the process can write
    (docs/TRUST.md).
