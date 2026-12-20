@@ -17,7 +17,7 @@ semantics (`RuleSound`), that an instruction rule's code is never empty
 (`code_ne_nil`), that the code names only the slots and symbols of the
 match (`RefsOk`), and that each register it writes is written once and
 read only after it is written (`Rule.ScratchSsa`). A rule's code is
-straight-line (`Mx.Straight`: no call).
+straight-line (`Mx.Straight`: no call, no volatile access).
 
 The baseline rules (`Backend/X64/Rules/Baseline.lean`) are today's tiles,
 one per typed signature of the IR (`TSig`); calls, the lifetime
@@ -60,15 +60,17 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Not a call: the instructions a rule's code may contain. -/
+/-- Neither a call nor a volatile access: the instructions a rule's
+code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
-volatile access (`vload`, `vstore`: its step has an event, which `exec`,
-the rules' semantics, does not run; volatile part (c)). -/
+volatile access (`vload`, `vstore`: its step, when it succeeds, has an
+event, and `exec`, the rules' semantics, does not run it; volatile part
+(c)). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/
@@ -81,7 +83,8 @@ def Opnd.refSyms : Opnd → List SymRef
   | .mem a => a.refSyms
   | _ => []
 
-/-- The symbols a straight-line instruction names (its addresses). -/
+/-- The symbols an `Mx` instruction names: its addresses' (a volatile
+access's included) and a direct call's target. -/
 def Instr.refSyms : Instr → List SymRef
   | .mov _ _ src | .movx _ _ _ src => src.refSyms
   | .store _ a src => a.refSyms ++ src.refSyms

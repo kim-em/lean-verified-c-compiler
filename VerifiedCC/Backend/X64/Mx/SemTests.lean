@@ -35,10 +35,14 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `vstore_mem_src_unmapped_wrong`, `vload_wide_retaddr_wrong`,
   `vstore_wide_unmapped_wrong`, `vstore_wide_readonly_wrong`,
   `vstore_narrow_heap_ok` (each byte of a wide access checked),
+  `vol_unresolved_wrong` (an address with no symbol's),
   `vol_slots_checked` (`Func.check` sees their slots), `exec_vol_stuck`
   (`exec` has no step for one); at the boundary, `volStep` (a successful
   access's step is labelled with its event, a failed one's silent),
-  `vload_unmapped_step`, `vstore_readonly_step`;
+  `vload_unmapped_step`, `vstore_readonly_step`, `*_steps_labelled` and
+  `*_steps_silent` (no other step), `vol_no_caller_ok`,
+  `vload_caller_retaddr_step`, `vstore_caller_retaddr_step` (a suspended
+  caller's reserved bytes);
 * writable bytes (`writable`): `store_global_ok`, `store_declared_ok`,
   `store_stack_ok`, `store_heap_ok`; and not: `store_rodata_wrong`,
   `store_padding_wrong` (padding after a read-only object),
@@ -267,11 +271,15 @@ def vrun := vrunM memV
 
 /-- The event of a volatile access (write, address, width, value), the
 register `d`'s value and the memory's bytes at `x` and `x + 1` after it. -/
-def volAfter (ρ : Regs) (i : Instr) (d : VReg) (x : Nat) :
+def volOf (r : Res (C.Event × Regs × FMem)) (d : VReg) (x : Nat) :
     Option ((Bool × Nat × Nat × Nat) × BitVec 64 × Option (BitVec 8) × Option (BitVec 8)) :=
-  match vrun ρ i with
+  match r with
   | .ok (.vol wr p (.mk n v), ρ', m') => some ((wr, p, n, v.toNat), ρ' d, m' x, m' (x + 1))
   | _ => none
+
+def volAfter (ρ : Regs) (i : Instr) (d : VReg) (x : Nat) :
+    Option ((Bool × Nat × Nat × Nat) × BitVec 64 × Option (BitVec 8) × Option (BitVec 8)) :=
+  volOf (vrun ρ i) d x
 
 /-- A 16-bit volatile load of slot 0 reads the bytes `0x12, 0x93`
 little-endian, zero-extends them over the destination's old bits (not
@@ -299,7 +307,8 @@ theorem vload_wide_unmapped_wrong :
 
 /-- ... and its first byte alone, mapped, is read. -/
 theorem vload_narrow_mapped_ok :
-    isWrong (vrunM memHole (regs2 0 0) (.vload .b8 (r 1) { base := .slot 0 })) = false := by decide
+    volOf (vrunM memHole (regs2 0 0xFFFFFFFFFFFFFFFF) (.vload .b8 (r 1) { base := .slot 0 })) (r 1) 0x3F0 =
+      some ((false, 0x3F0, 8, 0x12), 0x12, some 0x12, none) := by decide
 
 theorem vstore_readonly_wrong :
     isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .sym { name := "k" } } (.imm 0))) = true := by decide
@@ -341,9 +350,19 @@ theorem vstore_wide_readonly_wrong :
 
 /-- ... and its first byte alone is written. -/
 theorem vstore_narrow_heap_ok :
-    isWrong (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
+    volOf (vexec [UW] FLW (fun _ => false) { act0 (regs2 0x1FFF 0) with heap := [(0x1FF0, 0x2000)] }
       (fun x => if 0x1FF0 ≤ x ∧ x < 0x2000 then some 0 else memW x)
-      (.vstore .b8 { base := .reg (r 0) } (.imm 0))) = false := by decide
+      (.vstore .b8 { base := .reg (r 0) } (.imm 0x5A))) (r 0) 0x1FFF =
+      some ((true, 0x1FFF, 8, 0x5A), 0x1FFF, some 0x5A, some 0) := by decide
+
+/-- An address that does not resolve (a symbol with no address) goes
+wrong: a load's, a store's, a store's memory source's (its destination
+valid). -/
+theorem vol_unresolved_wrong :
+    isWrong (vrun (regs2 0 0) (.vload .b8 (r 1) { base := .sym { name := "nosuch" } })) = true ∧
+    isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .sym { name := "nosuch" } } (.imm 0))) = true ∧
+    isWrong (vrun (regs2 0 0) (.vstore .b8 { base := .slot 0 } (.mem { base := .sym { name := "nosuch" } }))) =
+      true := by decide
 
 /-- A function of the one instruction `i`, with slot 0 declared. -/
 def oneF (i : Instr) : Func :=
@@ -358,6 +377,7 @@ theorem vol_slots_checked :
     (oneF (.vload .b8 (r 0) { base := .slot 1 })).check = false ∧
     (oneF (.vstore .b8 { base := .slot 1 } (.imm 0))).check = false ∧
     (oneF (.vstore .b8 { base := .slot 0 } (.mem { base := .slot 1 }))).check = false ∧
+    (oneF (.vload .b8 (r 0) { base := .slot 0 })).check = true ∧
     (oneF (.vstore .b8 { base := .slot 0 } (.mem { base := .slot 0 }))).check = true := by
   decide
 
@@ -399,6 +419,56 @@ theorem vload_unmapped_step :
 
 theorem vstore_readonly_step :
     L.step (.run (act0 (regs2 0 0)) [.vstore .b8 { base := .sym { name := "k" } } (.imm 0)] (.ret none) [] memV)
+      none .wrong :=
+  Step.volWrong (eq_wrong_of_isWrong (by decide))
+
+/-- Every step of a successful volatile access is labelled, and every
+step of a failed one is silent, to `.wrong` (no other rule runs them). -/
+theorem vload_ok_steps_labelled :
+    ∀ ev s', L.step (.run (act0 (regs2 0 0)) [.vload .b16 (r 1) { base := .slot 0 }] (.ret none) [] memV) ev s' →
+      ev.isSome := by
+  intro ev s' h
+  cases h <;> first | rfl | (rename_i h; cases h)
+
+theorem vstore_ok_steps_labelled :
+    ∀ ev s', L.step (.run (act0 (regs2 0 0)) [.vstore .b8 { base := .slot 0 } (.imm 1)] (.ret none) [] memV) ev s' →
+      ev.isSome := by
+  intro ev s' h
+  cases h <;> first | rfl | (rename_i h; cases h)
+
+theorem vload_wrong_steps_silent :
+    ∀ ev s', L.step (.run (act0 (regs2 0 0)) [.vload .b16 (r 1) { base := .slot 0 }] (.ret none) [] memHole) ev s' →
+      ev = none ∧ s' = .wrong := by
+  intro ev s' h
+  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
+
+theorem vstore_wrong_steps_silent :
+    ∀ ev s', L.step (.run (act0 (regs2 0 0)) [.vstore .b8 { base := .sym { name := "k" } } (.imm 0)] (.ret none) []
+      memV) ev s' → ev = none ∧ s' = .wrong := by
+  intro ev s' h
+  cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)
+
+/-- A callee (frame base `0x3D0`) below `act0`'s suspended frame: a
+16-bit access at `0x3F7`, the caller's slot 0 then its return address,
+is defined with no frame below ... -/
+def callee (x : BitVec 64) : Act := { act0 (regs2 x 0) with base := 0x3D0, outSP := 0x3D0 }
+
+def callerStk : List Frame := [.internal (act0 (regs2 0 0)) none [] (.ret none)]
+
+theorem vol_no_caller_ok :
+    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
+      (.vload .b16 (r 1) { base := .reg (r 0) })) = false ∧
+    isWrong (vexec [U] FL (fun x => (callee 0x3F7).reserved x || stkReserved [] x) (callee 0x3F7) memV
+      (.vstore .b16 { base := .reg (r 0) } (.imm 0))) = false := by decide
+
+/-- ... and goes wrong, silently, under the suspended caller, whose
+return address is reserved (`stkReserved`). -/
+theorem vload_caller_retaddr_step :
+    L.step (.run (callee 0x3F7) [.vload .b16 (r 1) { base := .reg (r 0) }] (.ret none) callerStk memV) none .wrong :=
+  Step.volWrong (eq_wrong_of_isWrong (by decide))
+
+theorem vstore_caller_retaddr_step :
+    L.step (.run (callee 0x3F7) [.vstore .b16 { base := .reg (r 0) } (.imm 0)] (.ret none) callerStk memV)
       none .wrong :=
   Step.volWrong (eq_wrong_of_isWrong (by decide))
 

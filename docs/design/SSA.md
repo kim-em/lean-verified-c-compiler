@@ -1321,8 +1321,9 @@ structure Rule where
 ```
 
 **Straight-line code.** `Mx.Straight` is the subtype of `Mx.Instr`
-without `call` and `callInd` (terminators are not instructions). So a
-tile, optional or baseline, contains no call, even for a source whose
+without `call`, `callInd` and the volatile accesses `vload` and
+`vstore` (terminators are not instructions). So a tile, optional or
+baseline, contains no call and no volatile access, even for a source whose
 evaluation is undefined. Emission's checks on calls (argument counts)
 can then never refuse a tile, and an optional rule cannot introduce a
 compile-time failure (PLAN.md's totality requirement). Calls are

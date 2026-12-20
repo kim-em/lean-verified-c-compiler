@@ -693,13 +693,19 @@ the target of its simulation).
   (kim-em/lean-verified-asm#5); until then they are this lane's, behind
   `Backend/X64/Frame.lean`, so the switch is local.
 * **Relation** (generalising `Spike/CodegenProof/Sim.lean`): at each
-  `Mx` instruction boundary `rsp` is the flat stack pointer, each
+  `Mx` instruction boundary (`BodyAt`) `rsp` is the flat stack pointer, each
   virtual register's value is at its location (`Assignment.loc`), the
   machine's mapped data bytes are the flat memory's except the frame's
   own bytes (spill slots, saved registers), the `pc` is the address of
   the instruction's sequence, the callee-saved registers and the
-  pending boundary crossings (`ctl`) are related as in the spike; index
-  = Kraken instructions left in the current sequence.
+  pending boundary crossings (`ctl`) are related as in the spike. At a
+  function's entry (`EntryAt`) the parameters are where the call put
+  them, before the prologue stores them into their homes; just after a
+  call returns or a volatile load's access (`ContAt`) the result, if the
+  instruction has a destination, is in `rax` (or `%xmm0`), its home
+  still to be written by `callRet`, every other home current. The index
+  bounds the target steps left to complete the current source step (for
+  a `vload`, up to its read).
   When the source's `vexec` succeeds, a volatile access's sequence
   makes one machine access for its volatile access, of its width at the
   operand's address (when it fails, the source goes wrong first): a `vstore` is
@@ -734,8 +740,9 @@ the target of its simulation).
   (Open.init s₀) (Mx.lts ms FL) (Mx.init FL (flatOf s₀))` (up to the ABI
   event relation, with no volatile ranges: a machine `.mem` label's
   accesses match a block of source `.vol` events in order, possibly
-  empty, as each ordinary access is erased; a successful `vload` or
-  `vstore` is a block of one) with `FL := Emit.layout L objs st`; the
+  empty, as each ordinary access is erased; the simulation erases every
+  ordinary access and chooses the one-event match, `AccsMatch.vol`, at
+  a successful `vload` or `vstore`) with `FL := Emit.layout L objs st`; the
   layout's well-formedness is not part of it. `Emit.data` (our data bytes are the `DataItem`s'
   encodings at `L`'s addresses); `Assignment.Valid (spillAll f)` and
   `Assignment.Valid (place f)` (`place_valid`).

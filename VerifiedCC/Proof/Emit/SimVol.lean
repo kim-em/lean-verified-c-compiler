@@ -6,9 +6,10 @@ import VerifiedCC.Proof.Emit.SimInstr
 import VerifiedCC.Proof.Emit.OpenAccess
 
 /-!
-# Emission proof: code whose last instruction completes the source step
+# Emission proof: code whose designated instruction completes the source step
 
-Volatile part (c). A volatile access's code runs quietly (a prefix)
+Volatile part (c). When the source's `vexec` succeeds (a failed one
+goes wrong at the source first), a volatile access's code runs quietly (a prefix)
 up to a designated instruction, the access's, whose step is labelled by
 the access (`OpenAccess.lean`) and completes the source's labelled step
 there (`simAt_body_last`); code may follow it (a suffix), unlike

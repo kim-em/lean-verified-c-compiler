@@ -105,6 +105,7 @@ bytes little-endian):
 a := vol read16(p + 2)        -- zero-extended to 64 bits
 vol write8(p, low8(a))
 q := vol read64(p)
+vol write16(p + 5, read16(p + 4))   -- a memory source, read first; overlapping
 c := vol read32(&vcount)      -- zero-extended to 64 bits
 return q + c + a              -- 64-bit wrapping additions
 ```
@@ -117,6 +118,7 @@ def volx : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := [.vload .b16 (v 1) { base := .reg (v 0), disp := 2 },
     .vstore .b8 { base := .reg (v 0) } (.reg (v 1)), .vload .b64 (v 2) { base := .reg (v 0) },
+    .vstore .b16 { base := .reg (v 0), disp := 5 } (.mem { base := .reg (v 0), disp := 4 }),
     .vload .b32 (v 3) { base := .sym { name := "vcount", internal := true } },
     .alu .add .b64 (v 4) (v 2) (.reg (v 3)), .alu .add .b64 (v 5) (v 4) (.reg (v 1))], term := .ret (some (.b64, v 5)) })]
 

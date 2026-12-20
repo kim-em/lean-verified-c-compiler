@@ -306,6 +306,12 @@ volx:
 	movq 48(%rsp), %rcx
 	movq (%rcx), %rax
 	movq %rax, 32(%rsp)
+	movq 48(%rsp), %rcx
+	lea 4(%rcx), %rcx
+	movzwl (%rcx), %eax
+	movq 48(%rsp), %rcx
+	lea 5(%rcx), %rcx
+	movw %ax, (%rcx)
 	lea u1.vcount(%rip), %rcx
 	movl (%rcx), %eax
 	movl %eax, %eax

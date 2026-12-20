@@ -45,9 +45,11 @@ This file reduces it to per-step obligations, and proves the reduction.
   before its result's store, `ContSite`): the program counter at the placed code
   (`Placement`, from the link), `rsp` at the frame, every virtual
   register's home holding its value (`HomeIn`, as `HomeVal`; at
-  `EntryAt` and `ContAt`, every home but a pending destination's: a
-  call's or a volatile load's result is in its register, still to be
-  stored into its home by `callRet`, if it has a destination), the frames
+  `EntryAt` the parameters are where the call put them, in argument
+  registers or stack slots, and the prologue stores them into their
+  homes; at `ContAt` every home but the destination's, if the call or
+  volatile load has one: its result is in `rax` (or `%xmm0`), and
+  `callRet` stores it into its home), the frames
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
@@ -291,7 +293,8 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 `I.base.exe.program`) of the code of instruction `k` of block `l` of
 function `fi` of unit `u` (`k` the body's length: the terminator's code),
 of a function's code (its first entry label), and of the code just after the `call` instruction
-of the call that is instruction `k`. That the code emission gives each
+of the call that is instruction `k` (or, for a volatile load there, just
+after its access: where its `callRet` begins). That the code emission gives each
 is placed there (`PlacedAt`, `Runnable`) is the link's and emission's
 placement lemma, owed by the obligations' proofs. -/
 structure Placement where

@@ -8,7 +8,8 @@ import VerifiedCC.Proof.Emit.SeqMov
 /-!
 # Emission proof toolkit: the accesses of one load or store
 
-Volatile part (c): a volatile access (`Mx.Instr.vload`, `vstore`) is a
+Volatile part (c): a successful volatile access (`Mx.Instr.vload`,
+`vstore`; a failed one goes wrong at the source, silently) is a
 `.vol` event of the source, which the target must perform as the one
 labelled step of the access's instruction (`loadAt`, `storeAt`: a load
 or store through `[rcx]`), matched through `Abi.AccsMatch.vol`. The
