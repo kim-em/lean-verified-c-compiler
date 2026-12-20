@@ -99,3 +99,11 @@ import TrackerTheorems.Ptrdiff.PrintBody
 import TrackerTheorems.Ptrdiff.PrintCall
 import TrackerTheorems.Ptrdiff.PrintFacts
 import TrackerTheorems.Ptrdiff.Print
+import TrackerTheorems.Ptrdiff.Start
+import TrackerTheorems.Ptrdiff.FindSpec
+import TrackerTheorems.Ptrdiff.MainBody
+import TrackerTheorems.Ptrdiff.MainFacts
+import TrackerTheorems.Ptrdiff.MainSpec
+import TrackerTheorems.Ptrdiff.Whole
+import TrackerTheorems.Ptrdiff.Theorem
+import TrackerTheorems.Ptrdiff.Machine
