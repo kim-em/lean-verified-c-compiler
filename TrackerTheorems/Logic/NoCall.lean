@@ -266,7 +266,7 @@ theorem litHold_nc {v : Val} {e : Ast.Expr} : ∀ {sts : List InitStep} {hs : Li
     rcases hr with rfl | hr
     · exact hh _ List.mem_cons_self
     · exact litHold_nc (fun r hr => hh r (List.mem_cons_of_mem _ hr)) r hr
-  | [], hs, hh | _ :: _, [], hh => by simp [litHold]
+  | [], hs, hh | _ :: _, [], hh => by simp_all [litHold]
 
 set_option maxHeartbeats 8000000 in
 theorem red_nc {X : Ctx} {r : RExpr} {m : Mem} {r' : RExpr} {m' : Mem} (h : Red X r m r' m') (hr : rNC r = true) :
