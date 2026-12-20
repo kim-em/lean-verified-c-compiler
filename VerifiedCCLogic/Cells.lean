@@ -41,7 +41,9 @@ def intsOf : List AByte → Option (List (BitVec 8))
 
 /-- A block that a scalar integer access of `n` bytes at offset 0, with
 alignment `al`, reads and writes as an integer object: its declared
-type has no `const` bit (`blockConstFree`). -/
+type has no `const` bit (`blockConstFree`: neither the type, at any
+array depth, nor a member of a structure or union an object of it
+contains; other composites of the unit are not read). -/
 def CellOK (blk : Block) (n al : Nat) : Prop :=
   0 < n ∧ blk.alive = true ∧ blk.kind = .object true ∧ n ≤ blk.size ∧ al ∣ blk.align ∧ 0 < al ∧
     blk.volatile = [] ∧ blockConstFree blk = true
