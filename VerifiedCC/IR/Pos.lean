@@ -36,7 +36,13 @@ The positions are those of full expressions: every instruction of a full
 expression's code has that expression's position, and a statement with
 no expression (`break`, `goto`, a bare `return`) has the position of the
 nearest enclosing statement that has one, or, with none, the
-definition's (until D1b4). An expression's position is its frontend
+definition's (until D1b4). An initialisation has its first stored
+value's position, else (a string literal's, whose step has no position
+in the frontend, or only zeroing) its declarator's. A `for` has its
+condition's position, else its step's, else, with a first clause, the
+clause's (an expression's, or a declaration's first object's
+initialisation's, else that object's declarator's), and that is the
+position its body's statements without an expression see. An expression's position is its frontend
 `loc` after the frontend's normalisation: a `_Generic` or
 `__builtin_expect` has its surviving expression's (the selected
 association's, the first argument's), and a GNU `return e;` in a `void`

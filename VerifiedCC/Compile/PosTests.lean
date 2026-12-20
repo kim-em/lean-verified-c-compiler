@@ -321,6 +321,8 @@ def src4 : String := "void f(int x)
          3;;) {
     break;
   }
+  char t[] =
+    \"ho\";
 }
 "
 
@@ -339,7 +341,9 @@ def checkFixture4 : IO Unit := do
   check (19 ∈ jumps && !(18 ∈ jumps)) s!"fixture 4: jump lines {jumps}"
   -- The string's stores have the declarator's line, 9.
   check (9 ∈ cfgLines g) s!"fixture 4: lines {cfgLines g}"
-  check ((cfgLines g).all (· ∈ [1, 3, 6, 9, 10, 11, 14, 15, 19])) s!"fixture 4: lines {cfgLines g}"
+  check ((cfgLines g).all (· ∈ [1, 3, 6, 9, 10, 11, 14, 15, 19, 22])) s!"fixture 4: lines {cfgLines g}"
+  -- A string literal on the line after its declarator: the declarator's, 22.
+  check (22 ∈ cfgLines g && !(23 ∈ cfgLines g)) s!"fixture 4: lines {cfgLines g}"
   -- The functions' own checks refuse a table with an entry for no block.
   let bad := { g with pos := g.pos ++ [(999, ({ body := [] } : BlockPos))] }
   check (!bad.posAligned && bad.posMisaligned == some 999) s!"fixture 4: Cfg.Func.posAligned accepts an entry for no block"
@@ -517,6 +521,23 @@ def main : IO Unit := do
   checkDefPos
   checkAligned
   checkCorpus
+
+/- The compiled code runs the tail-recursive position walkers (their
+`@[csimp]` lemmas), so long bodies and many blocks do not grow the
+native stack (as `Mx/SelectTests.lean` checks for the code's own). -/
+open Lean in
+theorem compiled_walkers_tail_recursive : True := by
+  run_tac show Elab.Tactic.TacticM _root_.Unit from do
+    let has (s p : String) : Bool := (s.splitOn p).length > 1
+    for (caller, impl, spec) in [
+        (``X64.Select.selPosBlock, "Select.selPosBodyImpl ", "Select.selPosBody "),
+        (``X64.Select.selFunc, "Select.selPosBlocksImpl ", "Select.selPosBlocks "),
+        (``X64.Destruct.dBlockPos, "Destruct.dropSelfPosImpl ", "Destruct.dropSelfPos ")] do
+      let some d := Lean.IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
+      let code := toString (format d)
+      unless has code impl && !has code spec do
+        throwError "the compiled {caller} does not call {impl}only:\n{code}"
+  trivial
 
 /-- Every check above, run when the file is elaborated. -/
 theorem positions_through_passes : True := by

@@ -1181,7 +1181,8 @@ sketched:
   expression's presumed file and line (`SrcPos`) carried through `Lc`,
   `Cfg` and `Mx` as annotations no semantics reads; statements without
   an expression (a bare `return`, `break`, `goto`) get the position of
-  the nearest enclosing one, or, with none (`void f(void) { return; }`),
+  the nearest enclosing one (a `for` with no condition or step having
+  its first clause's), or, with none (`void f(void) { return; }`),
   the function declaration's, until D1b4.
   *Status:* implemented (`VerifiedCC/IR/Pos.lean`). The positions are
   per full expression: all the code of a full expression has its
@@ -1195,9 +1196,13 @@ sketched:
   as `go`, `goP_erase`), selection's from `selPosBlocks` (one per
   instruction of each tile), and register assignment and SSA
   destruction keep them (a parallel move and a block on an edge have
-  none). The function declaration's position is the defining
-  declaration's (the last `DeclLoc` with status `definition`), and the
-  prologue selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
+  none). The full rule, with its exceptions (an initialisation with no
+  stored value, a string literal's, has its declarator's position; a
+  `for` with no condition or step has its first clause's), is in
+  `VerifiedCC/IR/Pos.lean`. The function declaration's position is the
+  defining declaration's (the last `DeclLoc` with status `definition`),
+  else, an AST with none recorded, `FunctionDecl.loc`; the prologue
+  selection adds has none. `Mx.Func.posAligned` is the check D1b2 calls
   before writing rows.
 - **D1b2. Line rows and the file table.** Needs D1a and D1b1. One `.loc`
   before the first instruction of each sequence that has one, coalesced,
