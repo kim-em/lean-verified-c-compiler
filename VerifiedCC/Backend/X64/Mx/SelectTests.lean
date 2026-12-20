@@ -42,14 +42,19 @@ function.
   `bin_const_left_all` and `cmp_const_left_all` (every integer type,
   every operator and every comparison, against tables written out in
   the tests); `cmp_const_left_wide` (a constant above 32 bits);
-  `swap_two_literals` (only the right literal moved); `nested_swaps` (a swap tile under a swap tile: order,
+  `swap_two_literals` (only the right literal moved);
+  `set64_copy`, `set64_conv`, `set64_computed`, `set64_narrow`,
+  `set64_widen` (a 32-bit value set by one 64-bit `mov` of its
+  register, OPT.md B1), `set64_copy_baseline` (the 32-bit `mov` with no
+  optional rule), `set64_const` (an immediate: the baseline),
+  `set64_narrow_types_baseline` (`char` and `short`: the baseline); `nested_swaps` (a swap tile under a swap tile: order,
   scratch registers and the next index); `optU` (`#guard`s): the pipeline's selection at `-O1`
   (`selectFor`, which is `select` at every nonzero level) picks the `lea`,
   the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
   baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
   is empty (`rfl`) there and `Rules.opt` at every other level (proved);
-* `all_select_ok` (a `#guard`): a function using every instruction and every
-  expression former selects to a unit `Mx.Unit.check` accepts;
+* the `#guard (select allU).check`: a function using every instruction but `init`, `copy`
+  and the floating ones, and every integer and pointer expression former, selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
   signedness (for emission's extension of 8- and 16-bit arguments);
 * `regs_disjoint`: temporaries of different types get different
@@ -111,14 +116,23 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-#guard selFunc [] incF = incMx
+#guard (selFunc [] incF).erasePos = incMx
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
-/-- `select incU`, as `inc_select` checks. -/
-def incMxU : Mx.Unit := { select incU with funcs := [incMx] }
+/-- The baseline's selection of `incU` (`selectWith []`, `-O0`), as
+`inc_select` checks. -/
+def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
 
-#guard (select incU).funcs = incMxU.funcs
+#guard (selectWith [] incU).funcs.map Mx.Func.erasePos = incMxU.funcs
+-- With the optional rules (`select`, every level but `-O0`): the same
+-- code but for the last copy, at 64 bits (`set64`, OPT.md B1).
+#guard (select incU).funcs.map Mx.Func.erasePos = [{ incMx with
+  blocks := [(1, { params := [], body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
+    (0, { params := [],
+          body := [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 0 }),
+            .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b64 (tempReg (ti 1)) (.reg (tmpReg 0))],
+          term := .ret (some (.b32, tempReg (ti 1))) })] }]
 
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
 def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
@@ -129,7 +143,7 @@ def FL : FlatLayout :=
 
 def mem0 : FMem := fun x => if 0x100 ≤ x ∧ x < 0x400 then some 0 else none
 
-def L := lts [incMxU] FL (.below FL)
+def L := lts [incMxU] FL (.windows FL)
 
 def ρin : Regs := fun x => if x = paramReg 0 then 41 else 0
 
@@ -147,7 +161,7 @@ theorem star_some {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : L.st
 
 /-- The selected `inc` returns 42 for 41. -/
 theorem inc_select_runs : ∃ m', Star L (init FL mem0)
-    [.callIn 0x1000 [.mk 32 41] [] 0 0, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [.mk 32 41] [] 0x100 0x400, .retOut (some (.mk 32 42)) m'] (.wait [] m' 0x400 []) := by
   have hb : incMx.block 1 = some ⟨[], [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
@@ -215,7 +229,7 @@ def undefMx : Mx.Func :=
       (1, { params := [], body := [.mov .b32 (tempReg (ti 0)) (.imm 0)], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
-#guard selFunc [] undefF = undefMx
+#guard (selFunc [] undefF).erasePos = undefMx
 
 /-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
 entry through the edge, `t1` is the successor's parameter, which the
@@ -255,16 +269,16 @@ def FLu : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "u"⟩ then some 0x1000 else none,
     frame := fun s => if s = ⟨none, "u"⟩ then some fr else none, stackLo := 0x100, top := 0x400 }
 
-def Lu := lts [undefU] FLu (.below FLu)
+def Lu := lts [undefU] FLu (.windows FLu)
 
 /-- The environment calls in with 7 in the temporary's register. -/
 def ρ7 : Regs := fun x => if x = tempReg (ti 0) then 7 else 0
 
 /-- The selected function returns 0, not the 7 its register held. -/
 theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
-    [.callIn 0x1000 [] [] 0 0, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
+    [.callIn 0x1000 [] [] 0x100 0x400, .retOut (some (.mk 32 0)) m'] (.wait [] m' 0x400 []) := by
   have hb : undefMx.block 1 = some ⟨[], [.mov .b32 (tempReg (ti 0)) (.imm 0)], .jmp ⟨0, []⟩⟩ := rfl
-  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0 0)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
+  refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
     (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
@@ -493,6 +507,105 @@ example (l : Compile.OptLevel) (h : l ≠ .O0) : rulesFor (optsAt l) = Rules.opt
   | .mov _ _ (.imm 5) => true
   | _ => false
 
+/-! ### 32-bit values set by a 64-bit copy (`set64`, OPT.md B1) -/
+
+def x32 : Temp (.int .b32 true) := ⟨20⟩
+def y32 : Temp (.int .b32 true) := ⟨21⟩
+def ux32 : Temp (.int .b32 false) := ⟨22⟩
+def uy32 : Temp (.int .b32 false) := ⟨23⟩
+
+/-- A 32-bit copy: one 64-bit `mov` of the source's register. -/
+theorem set64_copy : (selInstr Rules.opt (.set x32 (.temp y32)) 0).1 =
+    [.mov .b64 (tempReg x32) (.reg (tempReg y32))] := by decide +kernel
+
+/-- The same at `-O0` (no optional rule): the baseline's 32-bit `mov`. -/
+theorem set64_copy_baseline : (selInstr [] (.set x32 (.temp y32)) 0).1 =
+    [.mov .b32 (tempReg x32) (.reg (tempReg y32))] := by decide +kernel
+
+/-- A same-width conversion, at each pair of signednesses: the 64-bit
+copy of the operand's register (`convCode` passes it through). -/
+theorem set64_conv :
+    (selInstr Rules.opt (.set ux32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg ux32) (.reg (tempReg y32))] ∧
+    (selInstr Rules.opt (.set x32 (.conv (.temp uy32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg uy32))] ∧
+    (selInstr Rules.opt (.set x32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg y32))] ∧
+    (selInstr Rules.opt (.set ux32 (.conv (.temp uy32))) 0).1 =
+      [.mov .b64 (tempReg ux32) (.reg (tempReg uy32))] := by decide +kernel
+
+/-- A computed value: its tile into a scratch register, then the 64-bit
+copy (the baseline: a 32-bit `mov`). -/
+theorem set64_computed : (selInstr Rules.opt (.set x32 (.bin .sub (.temp y32) (.temp y32))) 0).1 =
+    [.alu .sub .b32 (tmpReg 0) (tempReg y32) (.reg (tempReg y32)), .mov .b64 (tempReg x32) (.reg (tmpReg 0))] := by
+  decide +kernel
+
+/-- A narrowing conversion of a 64-bit temporary: its register, copied at
+64 bits (the low 32 are the value). -/
+theorem set64_narrow : (selInstr Rules.opt (.set x32 (.conv (.temp (⟨24⟩ : Temp (.int .b64 true))))) 0).1 =
+    [.mov .b64 (tempReg x32) (.reg (tempReg (⟨24⟩ : Temp (.int .b64 true))))] := by decide +kernel
+
+/-- A widening conversion of a `char`: the `movx` into a scratch register,
+then the 64-bit copy. -/
+theorem set64_widen : (selInstr Rules.opt (.set x32 (.conv (.temp (⟨25⟩ : Temp (.int .b8 true))))) 0).1 =
+    [.movx .sign .b8 (tmpReg 0) (.reg (tempReg (⟨25⟩ : Temp (.int .b8 true)))),
+      .mov .b64 (tempReg x32) (.reg (tmpReg 0))] := by decide +kernel
+
+/-- A constant, and a same-width or narrowing conversion of one, whose
+tiles are immediates: the side condition (`setRegSide`) leaves them to
+the baseline's one 32-bit `mov` of the immediate. -/
+theorem set64_const :
+    (selInstr Rules.opt (.set x32 (.const 5)) 0).1 = [.mov .b32 (tempReg x32) (.imm 5)] ∧
+    (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 32) : Expr (.int .b32 false)))) 0).1 =
+      [.mov .b32 (tempReg x32) (.imm 5)] ∧
+    (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 64) : Expr (.int .b64 true)))) 0).1 =
+      [.mov .b32 (tempReg x32) (.imm 5)] ∧
+    (selInstr Rules.opt (.set ux32 (.conv (.const (0x1234567800000005 : BitVec 64) : Expr (.int .b64 false)))) 0).1 =
+      [.mov .b32 (tempReg ux32) (.imm 0x1234567800000005)] := by decide +kernel
+
+/-- `char` and `short` keep the baseline at `-O1`, at both destination
+signednesses, for a copy and for a same-width change of signedness (the
+scope of OPT.md's B1, 32-bit types only). -/
+theorem set64_narrow_types_baseline :
+    (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.conv (.temp (⟨27⟩ : Temp (.int .b8 false))))) 0).1 =
+      [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨27⟩ : Temp (.int .b8 false))))] ∧
+    (selInstr Rules.opt (.set (⟨28⟩ : Temp (.int .b16 false)) (.conv (.temp (⟨29⟩ : Temp (.int .b16 true))))) 0).1 =
+      [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨29⟩ : Temp (.int .b16 true))))] ∧
+    (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.temp (⟨30⟩ : Temp (.int .b8 true)))) 0).1 =
+      [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨30⟩ : Temp (.int .b8 true))))] ∧
+    (selInstr Rules.opt (.set (⟨28⟩ : Temp (.int .b16 false)) (.temp (⟨31⟩ : Temp (.int .b16 false)))) 0).1 =
+      [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨31⟩ : Temp (.int .b16 false))))] ∧
+    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.conv (.temp (⟨33⟩ : Temp (.int .b8 true))))) 0).1 =
+      [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨33⟩ : Temp (.int .b8 true))))] ∧
+    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.temp (⟨34⟩ : Temp (.int .b8 false)))) 0).1 =
+      [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨34⟩ : Temp (.int .b8 false))))] ∧
+    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.conv (.temp (⟨36⟩ : Temp (.int .b16 false))))) 0).1 =
+      [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨36⟩ : Temp (.int .b16 false))))] ∧
+    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.temp (⟨37⟩ : Temp (.int .b16 true)))) 0).1 =
+      [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨37⟩ : Temp (.int .b16 true))))] := by
+  decide +kernel
+
+-- Through the pipeline (`optU` at `-O1`): `5 + a`'s value is set by the
+-- 64-bit copy of the scratch register the add wrote, the next
+-- instruction; at `-O0`, by the 32-bit `mov` of the baseline add's.
+/-- At `-O1`: the swapped add `ti 0 + 5` (the immediate) is followed at
+once by the 64-bit copy of its destination into `ti 1`. -/
+def swappedAddThenCopy : List Mx.Instr → Bool
+  | .alu .add .b32 s a (.imm 5) :: .mov .b64 d (.reg r) :: rest =>
+      (a == tempReg (ti 0) && d == tempReg (ti 1) && r == s) || swappedAddThenCopy (.mov .b64 d (.reg r) :: rest)
+  | _ :: rest => swappedAddThenCopy rest
+  | [] => false
+/-- At `-O0`: 5 into a register, the add of `ti 0` to it, then the 32-bit
+copy of the add's destination into `ti 1`, consecutively. -/
+def baseAddThenCopy : List Mx.Instr → Bool
+  | .mov .b64 c (.imm 5) :: .alu .add .b32 s c' (.reg a) :: .mov .b32 d (.reg r) :: rest =>
+      (c == c' && a == tempReg (ti 0) && d == tempReg (ti 1) && r == s) ||
+        baseAddThenCopy (.alu .add .b32 s c' (.reg a) :: .mov .b32 d (.reg r) :: rest)
+  | _ :: rest => baseAddThenCopy rest
+  | [] => false
+#guard swappedAddThenCopy optCode
+#guard !optCode.any fun
+  | .mov .b32 d (.reg _) => d == tempReg (ti 1)
+  | _ => false
+#guard baseAddThenCopy optCode0
+
 /-- A full-width left constant: the swapped 64-bit `setcc` with the
 mirrored condition, the constant as the immediate. -/
 theorem cmp_const_left_wide :
@@ -572,7 +685,10 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 #guard (scratchDefs (selFunc [] incF)).Nodup
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
-#guard (select allU).funcs.getLast? = some incMx
+#guard (selectWith [] allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
+-- With the optional rules too: `allU`'s second function is selected as
+-- `incU` is, from `tmpReg 0`.
+#guard (select allU).funcs.getLast? = (select incU).funcs.head?
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] allF)).length ≥ 2
 

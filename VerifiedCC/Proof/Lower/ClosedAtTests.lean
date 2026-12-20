@@ -118,7 +118,7 @@ def cLcs : List Lc.Unit := match [cUnit].mapM (lowerAt true) with | .ok u => u |
 theorem cUnit_ok : ([cUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
 
 /-- The lowering without the floats slice refuses it. -/
-theorem cUnit_refused : (lower cUnit).isOk = false := by decide +kernel
+theorem cUnit_refused : (lowerAt false cUnit).isOk = false := by decide +kernel
 
 theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
   have h := cUnit_ok
@@ -258,7 +258,7 @@ def dLcs : List Lc.Unit := match [dUnit].mapM (lowerAt true) with | .ok u => u |
 
 /-- The lowering at `true` accepts it and the lowering without the
 floats slice refuses it. -/
-theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lower dUnit).isOk = false := by
+theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lowerAt false dUnit).isOk = false := by
   have h : ([dUnit].mapM (lowerAt true)).isOk = true := by decide +kernel
   refine ⟨?_, by decide +kernel⟩
   unfold dLcs
@@ -305,11 +305,14 @@ example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
   rw [cUnit_lowers] at h
   exact ⟨q, Except.ok.inj h, hok⟩
 
-/-- At `false`, `total` is the theorem without the floats slice: its
-flag-indexed premises are `InSlice` and `Typed` (with `Bounds`, `Names`
-and `Scoped`), and its lowering is `lower`. -/
+/-- At `true`, `total` is the theorem of the compiler's pins (#692,
+S3b): its flag-indexed premises are `InSlice` and `Typed` (with `Bounds`,
+`Names` and `Scoped`), and its lowering is `lower` (`lowerAt_true`). -/
 example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
-    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q :=
-  total (fl := false) h1 h2 hn h3 h4
+    (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
+  rw [← lowerAt_true]; exact total (fl := true) h1 h2 hn h3 h4
+
+/-- The lowering, the compiler's, accepts the unit of the floats slice. -/
+theorem cUnit_lower : (lower cUnit).isOk = true := by decide +kernel
 
 end VerifiedCC.Proof.Lower.ClosedAtTests

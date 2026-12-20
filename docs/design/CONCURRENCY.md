@@ -459,7 +459,7 @@ anyway; section 5.3 and 7.2 give the argument.
     machine takes that reading: unordered accesses through overlapping
     union members, at least one a write and one not atomic, are a data
     race. No implementation gives the literal reading. The C-SEMANTICS
-    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-assign.c`, `struct-param.c`, `struct-return.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
+    entry that the implementing PR writes for this verdict is tagged **"UB by interpretation"**; so is the whole-span journal of a typed aggregate load, store or initialisation (`Mem.LoadAgg`, `StoreAgg`, `InitAgg`), padding included, which 6.2.6.1p6 and footnote 51 let omit padding: unreachable while intake refuses structure values (`tests/intake/reject/struct-copyinit.c`, `struct-param.c`, `struct-return.c`) but the structure assignment of the aggregates unblocker's PR B, which only admits a structure with no padding byte (`Slice.copyOk`, `tests/intake/reject/struct-assign.c`), the profile's dependency, and an explicit `memcpy` accesses it (7.24.2.1p2). The two notions answer
     different questions (5.1.2.4p4 and 6.5p2) and are kept separate; the
     race check does not use `Touch.Same`. The alternative, per-object
     locations from effective types, is decision D12.
@@ -3937,9 +3937,23 @@ Steps:
   The step runs through the existing lifting's interpreter
   (`Target/Lift.lean`: `Out`, permissions checked, faults kept
   apart from unsupported instructions, all choices quantified). It
-  collects the write spans from the `require_write_access` hooks that
-  Kraken's `MachineData.store` issues, in order, and reads the written
-  bytes from the resulting memory. Then:
+  collects every granted data access in order, through the overlay, as
+  `Target.OutA` lists them (a hook the step refused contributes no
+  span): the read spans from the `require_read_access` hooks and the write spans from the
+  `require_write_access` hooks that Kraken's loads and
+  `MachineData.store` issue (`Target.OutA`), and reconstructs their
+  bytes as the sequential lifting does (`Abi.liftAccesses`), with the
+  overlaid memory as the step's input: a read's bytes are those the
+  memory holds at that access, after the instruction's own earlier
+  writes (a forward two-iteration `rep movsb` from `a` to `a + 1` reads
+  at `a + 1` the byte its first iteration wrote), a write's those it
+  left, and a byte the lifting cannot determine, on a fault path say,
+  stays undetermined, which makes the whole access's payload `none`, its
+  address and width kept (a forward `rep movsw` from `a - 2` to `a + 1`
+  whose third write faults). So a load forwarded from the buffer is still a
+  read access, with the buffered bytes, and a volatile load so forwarded
+  makes its event.
+  Then:
   - if the instruction is **locked** (`lock` is set, or it is `xchg`
     with a memory operand) or is **`mfence`**, the step is possible only
     with `t`'s buffer empty, and the writes go straight to `mem`. Locked
@@ -4812,7 +4826,29 @@ statements are stated the same way, over thread-tagged events:
   their `X64Event` counterparts, which `AbiMatch` relates by identity;
 - the relation is the **thread-aware lift** `Abi.TEvMatch X live (t, x)
   cs`. It holds when every event of `cs` is tagged `t` and
-  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, except that until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
+  `Abi.EvMatch (X.withVols live) x (cs.map Prod.snd)` holds, with two
+  exceptions. First, a machine memory event `mem xchg pc accs` of thread
+  `t` matches the whole block `cs.map Prod.snd`, as in `Abi.EvMatch`,
+  when `Abi.AccsMatch` over `X.withVols live` consumes it with its
+  existing constructors (`nil`, which ends it, `vol`, `xchg`, `skip`,
+  and `forbidden`, which consumes the `.forbidden` marker; any other C
+  event in the block is rejected), with `skip` extended only to the
+  accesses that the image's checked table of inline atomic instructions
+  names for the instruction at `pc`: those of its memory operand, at the
+  address the TSO step reports in `accs` (the matcher has no registers
+  to compute it from; the simulation relates it to the source access)
+  and the width the table records, of
+  the kinds the checked machine instruction makes (the
+  write of a `mov` store, the read of a `mov` load, and both the read and
+  the write of a memory `xchg`, including one that implements a
+  `seq_cst` store or a flag clear; another admitted inline
+  read-modify-write instruction by its lowering, its retry obligation
+  kept separately) (the checked atomic exception,
+  below; the per-thread proof obligation still ties each erased
+  committing access to the source step's atomic operation, while the
+  separately stated retry obligation, 7.1, covers samples and failed
+  attempts with no source step); every other machine event
+  matches as in `Abi.EvMatch`. Second, until C6's concurrent snapshot relation a C `retOut v mem` matches a machine `retOut d` by `RetAt v d` alone (the snapshot erased, above; `TEvMatch` is the concurrency statements' relation only, and the sequential statements' `Abi.EvMatch` keeps #493's snapshot comparison), where `X.withVols live` adds `live` to the context's fixed image ranges and does not replace them: a static `volatile` load stays observable (5.1.2.3p6) with no live TLS range and after a child's ranges change, and a control checks both. That is,
   one machine event of thread `t` matches the C events of the same
   thread, as in the sequential relation;
 - **`live` is the set of volatile ranges of every TLS instance live at
@@ -4838,7 +4874,8 @@ statements are stated the same way, over thread-tagged events:
   erased span is the one the source step used is a **simulation
   obligation** of the per-thread proof (7.2), which relates each inline
   atomic instruction to its source atomic step and their spans (5.2),
-  so the matcher checks the PC and span against the table only.
+  so the matcher checks the PC, the span's width and the access kind
+  against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s
   check admits a PC only if it is an instruction the lowering emitted
   for an inline atomic node (never `volatile`, N1), and the statements take the table through

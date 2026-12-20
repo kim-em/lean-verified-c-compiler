@@ -110,12 +110,28 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 
 /-! ### Well-formedness -/
 
+/-- The function may call out of the units: it has an indirect call, or
+a direct call of a symbol of external linkage other than itself (the
+external-boundary cases of the back end's `Frame.callsOut`, which also
+gives the outgoing area to a direct call of more than six arguments; a
+call of another unit's function counts, as the unit cannot tell). -/
+def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
+  f.blocks.any fun (_, b) => b.body.any fun
+    | .op (.call _ (.direct g) _ _) => !g.internal && g != f.name
+    | .op (.call _ (.indirect _) _ _) => true
+    | _ => false
+
 /-- A frame layout is well formed for the function `f`: a whole number of
 16-byte units (so that every frame base is 16-byte aligned, System V),
 with room for the return address at `B - 8`; every slot of `f` has an
 offset, lies inside the frame below the return address, is aligned to
 its alignment from every 16-byte-aligned base, and is disjoint from the
-other slots. -/
+other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
+the bottom `Flat.argWindow` bytes of its frame free of slots and below
+its return address (the back end's outgoing argument area,
+`Frame.outArea`): while its call out is
+pending they are the environment's argument window (`Flat.inWindow`),
+where the environment may announce storage. -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
   retAddr : 8 ≤ fl.size
@@ -123,6 +139,8 @@ structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
     0 < d.align ∧ 16 % d.align = 0 ∧ o % d.align = 0
   disjoint : ∀ d ∈ f.slots, ∀ d' ∈ f.slots, d.id ≠ d'.id → ∀ o o', fl.slotOff d.id = some o →
     fl.slotOff d'.id = some o' → ¬ Meets (fl.size - o) d.size (fl.size - o') d'.size
+  out : f.callsOut = true → Flat.argWindow + 8 ≤ fl.size ∧
+    ∀ d ∈ f.slots, ∀ o, fl.slotOff d.id = some o → o + Flat.argWindow ≤ fl.size
 
 /-- The layout is well formed for the units `gs`:
 * the stack `[stackLo, top)` is 16-byte aligned at both ends, with room

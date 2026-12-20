@@ -11,7 +11,8 @@ The step of the target from `return e` once the expression's lowered
 code has run (`FullRAt.ret` with no code left for the operand match), for
 `StepPartsAt.done`. C catches up on what has no lowered code
 (`MRAt.catchUp`) and returns the value (`C.Step.retV`), or goes wrong. The
-lowered `ret` returns the same value (`Lc.Step.retSome`, `retNone`), and
+lowered `ret` returns the same value (`Lc.Step.retSome`; the result is one,
+`FullRAt.ret`), and
 the returns match (`MSAt.ret`): both return states hold the same
 runtime value, which satisfies `RetVal` for the function's lowered
 result type (`RetR`, which `FullRAt.ret` keeps). A missing non-`void`
@@ -30,11 +31,9 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- A value of the lowered result, of the result type `rt` (`RetR`), is
 a value of `rt`. -/
-theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : Option AExpr} {rt : Option Sty}
-    (hr : RetR r rt) (hv : ValR G ρ v r) : RetVal rt v := by
-  cases r with
-  | none => cases hr; exact hv
-  | some r => cases hr; exact hv.2
+theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : AExpr} {rt : Option Sty}
+    (hr : RetR (some r) rt) (hv : ValR G ρ v (some r)) : RetVal rt v := by
+  cases hr; exact hv.2
 
 /-- **`return e`, its code done**: the lowered `ret` returns the value C
 returns, with `RetVal` (of the function's lowered result type; possibly
@@ -55,12 +54,13 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with
-  | ret hrr hk =>
+  | ret hrr hsome hk =>
     obtain ⟨rfl, -⟩ := cfg_consD hT hns
+    obtain ⟨r, rfl⟩ := Option.isSome_iff_exists.mp hsome
     have hsc : k.scopes = K.scopes := by rw [lowK_scopes hk, scopes_kflat K]; exact congrArg _ hB.symm
     rcases hcu with ⟨v, fp, hs, hv⟩ | hw
-    · have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := .inl ⟨v, fp, hs, hv⟩
-      have hms : ∀ {w}, ValR (a'.ctx us) a'.temps w r →
+    · have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m (some r) := .inl ⟨v, fp, hs, hv⟩
+      have hms : ∀ {w}, ValR (a'.ctx us) a'.temps w (some r) →
           MSAt (exprMatchAt fl us) ps us fl i (.ret w K a' stk' m') (.ret w k a stk m) := fun hw =>
         .ret hx.act hsc (retVal_of hrr hw) hx.stk hx.dst hx.mem
       cases hst with
@@ -73,10 +73,6 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
       | retSomeUB he =>
         have h₁ := hv.1
         rw [he] at h₁; cases h₁
-      | retNone =>
-        rcases full_ret_none (E := E) (stk := stk) (log := log) (k := k) hcu with hp | hb
-        · exact .inr ⟨i, _, .inl hp, .inl (hms rfl)⟩
-        · exact .inl hb
     · obtain ⟨K', _, _, hK', hs, hw⟩ := hw
       exact .inl (silentBad_of_redWrong (E := E) (c := .ret) (k := k) (stk := stk) (log := log) hK' hs hw)
 

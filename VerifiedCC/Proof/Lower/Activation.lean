@@ -71,10 +71,10 @@ theorem ActRAt.atomR {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     rw [hr.unit]
     exact resolve_strAt (T := Target.x86_64_linux) h hr.prog hs
 
-theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {P : Program}
-    {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
+theorem ActR.atomR {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt false) = .ok us)
+    {P : Program} {a : C.Act} {a' : Lc.Act} (hr : ActR ps us P a a') :
     AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a :=
-  ActRAt.atomR (fl := false) h hr
+  ActRAt.atomR h hr
 
 /-- Setting temporaries keeps the relation. -/
 theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps) :

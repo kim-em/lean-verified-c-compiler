@@ -40,7 +40,7 @@ unit's level `gs₁ = middles os lcs` (`middleAt`, `Opt.run`),
 optional rules of its options, `rulesOf`), the allocated, destructed
 units `as = ms.map prepare`, the objects `objs` and the layout `FL`
 emission gives the linked image (each `Mx.lts` with today's share of the
-stack for the environment, `Mx.EnvStack.below FL`):
+stack for the environment, `Mx.EnvStack.windows FL`):
 
 ```
 Open.lts (image L st F)  ⊑  Mx.lts as FL         Emit.correct      (lane E: a RefinesBy up to

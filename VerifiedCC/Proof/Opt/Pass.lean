@@ -16,8 +16,9 @@ import VerifiedCC.Bridge.Inv
 
 docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
 `VerifiedCC/Compile/Opt/Pass.lean`) must prove to join the schedule
-(`Pass.Correct`), and the schedule's guarantee from it
-(`run_refines`).
+(`Pass.Correct`), and the guarantee of passes that meet it
+(`runOn_refines`; for the schedule, `run_refines` in
+`Proof/Opt/Schedule.lean`).
 
 * `Pre`: what every pass may assume of each unit and must keep: `Cfg.Ok`,
   the blocks' parameters without duplicates, `ProgCommon`, the
@@ -43,11 +44,13 @@ docs/design/OPT.md, section 2.1. What a middle-end pass (`Opt.Pass`,
   matched by the source's own `ub tr`, is no escape and is always
   allowed.
 * `Some`: a pass applied to some of the units of a link (mixed levels).
-* `Pass.Correct`: the contract. `schedule_correct`: every pass of the
-  schedule meets it. `run_refines`: the schedule, each unit at its own
-  level, refines its input: `Sem.Refines` unconditionally (the conjunct
-  `Main/Compose.lean` consumes), and `Opt.Refines (ModelOnly gs)` under
-  `NoModelOnly` of the input, for `gs` the input units.
+* `Pass.Correct`: the contract. `runOn_refines`: passes that meet it,
+  each unit at its own level, refine their input: `Sem.Refines`
+  unconditionally, and `Opt.Refines (ModelOnly gs)` under `NoModelOnly`
+  of the input, for `gs` the input units. The schedule's instances
+  (`schedule_correct`, `run_refines`, the conjunct `Main/Compose.lean`
+  consumes) are in `Proof/Opt/Schedule.lean`, which imports each pass's
+  proof.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -141,11 +144,16 @@ theorem foreignCallB_iff (g : Cfg.Unit) (r : SymRef) :
 /-! ## The startup memory -/
 
 /-- A function with its blocks dropped: its header (`Header`) and an
-entry label of 0. -/
-def funcHead (f : Func) : Func := { f with entry := 0, blocks := [] }
+entry label of 0, without its source positions (`pos`, `declPos`:
+annotations `Header` leaves out). -/
+def funcHead (f : Func) : Func := { f with entry := 0, blocks := [], pos := [], declPos := none }
 
 /-- A unit with its functions' blocks dropped. -/
 def unitHead (g : Cfg.Unit) : Cfg.Unit := { g with funcs := g.funcs.map funcHead }
+
+/-- The units' symbols are their headers'. -/
+theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms gs := by
+  simp only [Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
@@ -192,10 +200,6 @@ structure _root_.VerifiedCC.Compile.Opt.Pass.Correct (P : Pass) : Prop where
   /-- **The new link of the chain**, for every mixture of levels. -/
   correct : ∀ gs gs' E m₀, (∀ g ∈ gs, Pre g) → Start gs m₀ → P.Some gs gs' →
     Opt.Refines (ModelOnly gs) (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, [])
-
-/-- **Every pass of the schedule meets the contract.** -/
-theorem schedule_correct : ∀ P ∈ schedule, P.Correct := by
-  intro P h; simp [schedule] at h
 
 /-! ## The schedule's guarantee -/
 
@@ -321,30 +325,5 @@ theorem runOn_pre (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g
 theorem runOn_refs (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (o : Opts) {g : Cfg.Unit} {k : RefKey}
     (h : Refs (runOn ps o g) k) : Refs g k :=
   foldl_refs _ (fun P hP => hps P (List.mem_filter.mp hP).1) g k h
-
-/-- **`Opt.run_pre`**: the schedule, at the level of options `o`, keeps
-`Pre` (`run_refines`' first conjunct, for one unit). -/
-theorem run_pre (o : Opts) {g : Cfg.Unit} (h : Pre g) : Pre (Opt.run o g).1 := by
-  rw [run_eq_runOn]; exact runOn_pre schedule schedule_correct o h
-
-/-- **`Opt.run_refs`**: the schedule, at the level of options `o`, adds no
-reference: every reference of its output is one of its input's, so
-every fact of emission's that holds of each reference of the input
-(`Proof/Emit/TotalSource.lean`, `KeyGood`) holds of the output's. -/
-theorem run_refs (o : Opts) {g : Cfg.Unit} {k : RefKey} (h : Refs (Opt.run o g).1 k) : Refs g k := by
-  rw [run_eq_runOn] at h; exact runOn_refs schedule schedule_correct o h
-
-/-- **`Opt.run_refines`**: the schedule, each unit at its own level
-(`Opt.run`), refines its input. -/
-theorem run_refines (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
-    (hpre : ∀ p ∈ us, Pre p.2) (hst : Start (us.map (·.2)) m₀) :
-    (∀ p ∈ us, Pre (Opt.run p.1 p.2).1) ∧
-      Sem.Refines (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
-        (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, []) ∧
-      (NoModelOnly (Cfg.lts (us.map (·.2)) E) (ModelOnly (us.map (·.2))) (.wait [] m₀, []) →
-        Opt.Refines (ModelOnly (us.map (·.2))) (Cfg.lts (us.map fun p => (Opt.run p.1 p.2).1) E) (.wait [] m₀, [])
-          (Cfg.lts (us.map (·.2)) E) (.wait [] m₀, [])) := by
-  simp only [run_eq_runOn]
-  exact runOn_refines schedule schedule_correct us E m₀ hpre hst
 
 end VerifiedCC.Proof.Opt

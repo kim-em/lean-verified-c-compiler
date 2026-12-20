@@ -37,12 +37,11 @@ statement relations at that flag (`LowSAt`, `LowKAt`, `CondRAt`);
 The step lemmas once the expression's own code has run: the C
 expression catches up on what has no lowered code (`CU`), then takes its
 full-expression step (`full_discard`, `full_cond`, `full_forStep`,
-`full_ret`, `full_ret_none`, `full_init`); `ptrTruth_ready` is the truth value of a pointer condition,
+`full_ret`, `full_init`); `ptrTruth_ready` is the truth value of a pointer condition,
 which C takes in the same step as the branch (`TruthAgree`).
 
-`return` of an expression with no lowered result is `full_ret_none`:
-the lowered `ret none` returns `.void`, which is C's value of it
-(`ValR`).
+`return e` has a lowered result (`FullRAt.ret`): `Typed` gives `return
+e` a function of a result type that is not `void`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -56,11 +55,12 @@ open VerifiedCC.Proof.CStep VerifiedCC.Sem
 (`CompTy.conv`). -/
 theorem compoundConv_of_srcT {fe : Bool} {Y : Frontend.Typed.Ctx} {o k l r ct tc fc ty c lc}
     (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc fe) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · simp only [Frontend.Typed.expr, Frontend.Typed.node', Bool.and_eq_true] at h
     exact h.2.1
   · simp [Frontend.Typed.lvalue] at h
   · simp [Frontend.Typed.callee] at h
+  · simp [AggSrcT] at h
 
 /-- The lowered test of a loop condition: branch out of the loop when
 false. -/
@@ -98,8 +98,9 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   the `for` is lowered to follows. -/
   | forStep {X cond e body k r n n₀ body' n' K fi} : LowSAt fl X (.for cond (some e) body fi) n₀ (.loop body') n' →
       LowKAt fl X k (kflat K).1 (kflat K).2 → FullRAt fl G rt X (.forStep cond (some e) body fi) k r n [] (.loop body' K)
-  /-- `return e`, whose result has the function's result type. -/
-  | ret {X k r n L B} : RetR r rt → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
+  /-- `return e`, whose result has the function's result type, which is
+  not `void` (`Typed`'s check of `return e`). -/
+  | ret {X k r n L B} : RetR r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`), of a type the slice stores to (`initTy`): its
   address, then the initialising store (`Instr.init`), then the object's
@@ -230,20 +231,6 @@ theorem full_ret {e : C.RExpr} {r : AExpr} {k : C.Cont} {v : C.Val} (hcu : CU L 
       · exact .inl (.retV fun _ => hr)
       · exact .inr (.retMissingUB (by simpa using hr))
     · exact .inl (.retV fun h => absurd h hvd)
-
-/-- **`return e`** of an expression with no lowered result (a `void`
-one): the lowered `ret none` returns `.void`, the value C returns
-(`ValR`), or C returns it from a non-`void` function, which is
-undefined. -/
-theorem full_ret_none {e : C.RExpr} {k : C.Cont} (hcu : CU L a G ρ e m none) :
-    Plus (C.openLTS L E) (.expr e .ret k a stk m, log) [] (.ret .void k a stk m, log) ∨
-      SilentBad (C.openLTS L E) (.expr e .ret k a stk m, log) :=
-  cu_then hcu fun w _ hw => by
-    change w = .void at hw
-    subst hw
-    by_cases hr : C.isVoid a.fn.type.ret.ty = true
-    · exact .inl (.retV fun _ => hr)
-    · exact .inr (.retMissingUB (by simpa using hr))
 
 /-- **An initialiser**: the lowered initialising store into the
 subobject is C's initialisation of it with the value. -/
