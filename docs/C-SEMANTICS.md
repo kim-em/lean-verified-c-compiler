@@ -13971,6 +13971,27 @@ profile refusal):
   is admitted (the builtin's node, which it would refuse, is gone), and
   `a[__builtin_expect(i, (hint = 1, 0L))] = a[0]` loses the store to
   `hint` in the same way.
+  Milestone 9 adds three routes into this entry (coordinator ruling, 20
+  Dec; docs/design/VLA.md section 3.4), each with a pinning test in the
+  PR that admits it. The fix must cover the erased boundary and the
+  dropped hint, VLA routes included.
+  - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
+    1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
+    here (the elaborated `a[0] = a[0]++`, 6.5p2), where GCC 11.5
+    returns 1 (6.5.2.2p10, 6.5.16p3).
+  - *A VLA bound setter in a dropped hint* (7b): in `int n = 1;
+    (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L)); return
+    n;` GCC evaluates the hint and its bound (6.5.3.4p2, 6.7.6.2p5) and
+    returns 2; here the hint and its setter are dropped, and the result
+    is 1.
+  - *An `alloca` in a dropped hint while a VLA is live* (7c): in
+    `(void)__builtin_expect(x, (use(__builtin_alloca(8)), 0L));` inside
+    a VLA's scope, GCC runs both calls; the frontend leaves no node, so
+    neither the model nor the compiled code allocates or calls `use`.
+    The model and the compiled code agree, so this is a refusal gap of
+    the mixed-lifetime rule (`slice.vla-alloca`, which works on the
+    AST), not a run-time divergence between them; the divergence from
+    GCC is this entry's dropped hint.
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
