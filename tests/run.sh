@@ -3350,9 +3350,9 @@ for f in "$root"/tests/intake/accept/*.c; do
   # Two representative units whose code the optional rules (`Rules.opt`)
   # change, also at -O1, the level that selects them (others, memcpy.c
   # among them, have eligible accesses too; the -O1 harness over every
-  # fixture is PR 1b's), and float-arrays.c, whose floating element
-  # accesses (#869) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays)
+  # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
+  # floating element accesses (#869, #870) the same rules see.
+  case $n in const-left|ptr-scaled|float-arrays|float-quals)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;

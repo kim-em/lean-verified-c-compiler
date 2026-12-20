@@ -1451,7 +1451,7 @@ theorem sigTy_of_par {q : QualType} (h : ParTy q) : Slice.sliceQuals q.quals = t
   · exact ⟨slice_quals' h, sigTy_of_slice h⟩
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
     obtain ⟨hq, ht, -⟩ := flt_parts hk
-    exact ⟨by rw [hq]; rfl, .inr (.inr (.inr (.inr ⟨k, ht⟩)))⟩
+    exact ⟨hq, .inr (.inr (.inr (.inr ⟨k, ht⟩)))⟩
 
 theorem ParTy.fltTy {q : QualType} (h : ParTy q) : FltTy q := by
   intro k ht

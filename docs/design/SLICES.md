@@ -241,7 +241,11 @@ semantics does not yet track `const` per member (docs/C-SEMANTICS.md,
 defined there, though C17 6.7.3p6 makes it undefined. A semantics PR
 for per-member `const` lifts the refusal. Also `volatile` at any level
 (`tests/intake/reject/volatile.c`; `volatile void *` and `const volatile
-void *`: VoidPtrTests `voidptr_qualified`) and qualified floating types.
+void *`: VoidPtrTests `voidptr_qualified`), `volatile` floating types
+among them (#1004). Since #870 `const` and `restrict` floating types are
+in, as the integer ones are (`Slice.QualType.flt?`, `elem?` and
+`object?` take `sliceQuals`); a `const` floating member is refused as
+every `const` member is.
 
 Tests: `tests/intake/accept/const.c` (replacing the rejection fixture
 `const.c`; with calls through prototypes whose parameters' qualifiers

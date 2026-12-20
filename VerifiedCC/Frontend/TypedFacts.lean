@@ -101,13 +101,13 @@ theorem Typed.func_noVariadicAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
     exact h.1.1.1.1.1.2.1.1.1
 
 /-- A floating type of the slice is not `volatile` (`QualType.flt?`
-asks plain qualifiers). -/
+asks the slice's qualifiers, `sliceQuals`). -/
 theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = true) : t.quals.volatile = false := by
   obtain ⟨t, qs, w⟩ := t
   show qs.volatile = false
   cases t <;> simp [Slice.QualType.flt?] at h
   rename_i k
-  cases k <;> simp [Slice.plainQuals, Quals.isNone] at h <;> exact h.1.1.2
+  cases k <;> simp [Slice.sliceQuals] at h <;> exact h.1
 
 /-- `Typed.func_noVolParam` at either flag: a floating parameter's type
 is unqualified (`QualType.flt?`). -/

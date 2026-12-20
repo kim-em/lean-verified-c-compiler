@@ -122,7 +122,7 @@ theorem compObject_quals {q : QualType} (h : (Slice.QualType.compObject? q).isSo
   all_goals simp [Slice.QualType.compObject?] at h
 
 theorem ObjTy.quals {q : QualType} (h : ObjTy q) : Slice.sliceQuals q.quals = true :=
-  h.elim object_quals fun h => h.elim compObject_quals fun h => by rw [flt_quals h]; rfl
+  h.elim object_quals fun h => h.elim compObject_quals flt_quals
 
 theorem checkObjTy_ok {loc : SrcPos} {w : String} {q : QualType}
     (h : (Slice.checkObjTy loc w q true).rejections.isEmpty = true) : ObjTy q := by

@@ -8043,4 +8043,8 @@ on the PR.
 | `fl869-elem-double` | Frontend/Slice | QualType.elem?: `double` is no element, so a pointer to `double` is refused | tests/lean/IntakeTests `flt_ptr_slice` | the floating-pointer `#guard`s |
 | `fl869-object-double` | Frontend/Slice | QualType.object?: an array of `double` is no object type | tests/lean/IntakeTests `flt_array_object` | the floating-array `#guard`s |
 | `fl869-object-count` | Frontend/Slice | QualType.object?: an array of `float` counts one element | tests/lean/IntakeTests `flt_array_object` | not measured |
+| `fl870-flt-plain` | Frontend/Slice | QualType.flt?: a `const double` is no floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the qualified-floating `#guard`s |
+| `fl870-flt-vol` | Frontend/Slice | QualType.flt?: a `volatile float` is a floating type of the slice | tests/lean/IntakeTests `flt_quals_slice` | the `volatile` floating `#guard`s |
+| `fl870-elem-vol` | Frontend/Slice | QualType.elem?: a `volatile float` is an element, so a pointer to `volatile float` is admitted | tests/lean/IntakeTests `flt_quals_slice` | not measured |
+| `fl870-object-vol` | Frontend/Slice | QualType.object?: an array of `volatile double` is an object type | tests/lean/IntakeTests `flt_quals_slice` | not measured |
 | `fl869-size` | Frontend/Slice | Ty.size: a floating element has size 1, so `checkAlign` refuses its type's alignment | tests/lean/IntakeTests `flt_array_align` | the floating-array `#guard`s |

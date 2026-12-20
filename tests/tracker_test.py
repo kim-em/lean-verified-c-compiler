@@ -55,7 +55,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "dnorm": ("dnorm.c", "floats"),
+    "dprint": ("dprint.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
@@ -76,7 +76,7 @@ DEMOS = {
 # pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
 # #692's S3b; dsum: arrays of double and pointers to them, #869;
 # heapsort: structure assignment, #771).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "dsum", "heapsort"]
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "dsum", "dnorm", "heapsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).

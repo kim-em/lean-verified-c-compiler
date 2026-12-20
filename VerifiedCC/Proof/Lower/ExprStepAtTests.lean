@@ -211,16 +211,17 @@ example {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {A B : Lc.Stmt}
 /-! ### A floating initialiser -/
 
 /-- **A `double` subobject is matched by an initialiser's step at the
-flag only**, and an unqualified `float` one too; a `const` or
+flag only**, and a `float` one too, `const` or not (since #870); a
 `volatile` `double` or `float` is not, nor a `double` of an explicit
-alignment (`flt?` takes unqualified floating types of default
-alignment), and without the flag neither a `double` nor a `float` is. -/
+alignment (`flt?` takes floating types with the slice's qualifiers,
+`sliceQuals`, of default alignment), and without the flag neither a
+`double` nor a `float` is. -/
 example : initTy true dblTy = true ∧ initTy false dblTy = false ∧
     initTy true (.mk (.float .float) {} none) = true ∧
-    initTy true (.mk (.float .double) { const := true } none) = false ∧
+    initTy true (.mk (.float .double) { const := true } none) = true ∧
     initTy true (.mk (.float .double) { volatile := true } none) = false ∧
     initTy false (.mk (.float .float) {} none) = false ∧
-    initTy true (.mk (.float .float) { const := true } none) = false ∧
+    initTy true (.mk (.float .float) { const := true } none) = true ∧
     initTy true (.mk (.float .float) { volatile := true } none) = false ∧
     initTy true (.mk (.float .double) { align := 16 } none) = false := by decide
 

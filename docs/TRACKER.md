@@ -787,7 +787,8 @@ back to a pointer to a structure of a stricter alignment
 S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
 subscript takes, and `dsum.c`, once the slice took those (#869), by
 `dnorm.c`, a pointer to `const double` (a qualified floating type,
-#870).
+#870), and `dnorm.c`, once the slice took those (#870), by `dprint.c`,
+a `double` passed as a trailing argument of `printf` (#868).
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,

@@ -317,9 +317,10 @@ results of structures and unions, bit-field accesses (the semantics has them, *B
 for volatile ones),
 floating point beyond the floats slice in the intake (since #692's S3b
 the intake admits unqualified `float` and `double` scalars, and since
-#869 arrays of them, their element accesses and pointers to them; `long
-double` values and standalone objects (not a member that only occupies
-storage), qualified floating types, the floating
+#869 arrays of them, their element accesses and pointers to them, and
+since #870 all of these with the slice's qualifiers, `const` and
+`restrict`; `long double` values and standalone objects (not a member
+that only occupies storage), `volatile` floating types (#1004), the floating
 builtins and floating variadic trailing arguments stay refused (an
 automatic initialisation through an
 array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the

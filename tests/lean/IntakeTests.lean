@@ -2706,16 +2706,32 @@ theorem range_float_op_rejected : True := by
 #guard idsAt? true "double f(double *p, int i) { double a[3] = {1.0, 2.0, 3.0}; p[i] = a[1]; return *p; }" == some []
 #guard idsAt? true "int f(double *p, double *q) { return (int)(q - p) + (p < q); }" == some []
 #guard idsAt? true "double f(void) { double m[2][2]; double (*r)[2] = m; r[1][0] = 1.0; return m[1][0]; }" == some []
--- Not yet: a qualified floating pointee or element (#870), `long double`.
-#guard (idsAt? true "int f(const double *p) { return 0; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Since #870 a floating pointee, element or scalar with the slice's
+-- qualifiers (`sliceQuals`: `const`, `restrict`) is in the floats slice.
+#guard idsAt? true "int f(const double *p) { return 0; }" == some []
+#guard idsAt? true "const double a[2] = {1.0, 2.0}; int f(void) { return 0; }" == some []
+#guard idsAt? true "int f(const float *p) { return 0; }" == some []
+#guard idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }" == some []
+#guard idsAt? true "double f(const double *p, int n) { double s = 0.0; for (int i = 0; i < n; i++) s += p[i]; return s; }" == some []
+#guard idsAt? true "double f(const double x) { const double y = x * 2.0; return y; }" == some []
+#guard idsAt? true "float f(const float *restrict p) { return *p; }" == some []
+#guard idsAt? true "static const double t[2] = {0.5, -0.5}; double f(int i) { return t[i]; }" == some []
+-- A `const` member stays refused at every member type (`Slice.memberOk`,
+-- docs/design/SLICES.md, *Writability*), a floating one included.
+#guard (idsAt? true "struct A { const double p; char c; }; double f(struct A *a) { return a->p; }").map (·.isEmpty) == some false
+-- A floating member read through a pointer to a `const` structure.
+#guard idsAt? true "struct A { double p; char c; }; double f(const struct A *a) { return a->p; }" == some []
+#guard idsAt? true "const double *f(double *p) { return p; }" == some []
+-- Still refused: `volatile` floating types (#1004), an aligned floating
+-- typedef, and `long double`.
 #guard (idsAt? true "int f(long double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "long double a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
--- Each format on its own: a qualified `float` pointee or element, and a
--- zero-length innermost dimension (GNU C), of either.
-#guard (idsAt? true "int f(const float *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
-#guard (idsAt? true "const float a[2] = {1.0f, 2.0f}; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "double f(void) { volatile double x = 1.0; return x; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "int f(const volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
+#guard (idsAt? true "typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- A zero-length innermost dimension (GNU C), of either format.
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "float a[0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
@@ -2757,7 +2773,7 @@ theorem range_float_op_rejected : True := by
   let bad (d : Diagnostic) := d.severity == .error && d.id == "unsupported.pragma"
   ds.any bad || ds'.any bad
 #guard idsAt? true "int f(double *p) { return 0; }" == some []
-#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some ["slice.type", "slice.type"]
+#guard idsAt? true "const double c = 2.0; double f(void) { return c; }" == some []
 #guard idsAt? true "double f(double x) { return __builtin_fabs(x); }" == some ["slice.expr"]
 -- `fabsf` and `fabsl` are the same node at `float` and `long double`
 -- (lean-c-frontend#230), refused as `fabs` is (`slice.expr`,
@@ -2947,15 +2963,18 @@ theorem float_unit_rejected :
 
 /-- **Pointers to floating types** (#869): `double *`, `float **` and
 `double (*)[3]` are slice types (`QualType.elem?`'s floating case);
-`long double *` and `const double *` are not. -/
+and since #870 `const double *`; `long double *` and `volatile double *`
+are not. -/
 theorem flt_ptr_slice :
     (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer dblQ) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice?
         (.mk (.pointer (.mk (.pointer (.mk (.float .float) {} none)) {} none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.array dblQ (.fixed 3)) {} none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .longDouble) {} none)) {} none),
-      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none)) =
-      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none, none) := by
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { volatile := true } none)) {} none)) =
+      (some (.ptr (.flt .double)), some (.ptr (.ptr (.flt .float))), some (.ptr (.arr (.flt .double) 3)), none,
+        some (.ptr (.flt .double)), none) := by
   decide
 
 /-- **Arrays of floating types** (#869): `double [2]` and `float [2][3]`
@@ -2968,6 +2987,28 @@ theorem flt_array_object :
       VerifiedCC.Frontend.Slice.QualType.object? dblQ,
       VerifiedCC.Frontend.Slice.QualType.object? (.mk (.array (.mk (.float .longDouble) {} none) (.fixed 2)) {} none)) =
       (some (.flt .double, 2), some (.flt .float, 6), none, none) := by
+  decide
+
+/-- **Qualified floating types** (#870): a floating scalar, element or
+pointee with the slice's qualifiers (`sliceQuals`: `const`, `restrict`)
+is in the floats slice, its kind and element type those of the
+unqualified type; `volatile` (#1004) and an alignment of an aligned
+typedef are not. -/
+theorem flt_quals_slice :
+    (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { const := true } none) == some .double &&
+      VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, restrict := true } none) == some .float &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { volatile := true } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { volatile := true } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { align := 16 } none)).isNone) = true ∧
+    (VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { volatile := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .double) { volatile := true } none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { volatile := true } none)) {} none)) =
+      (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) := by
   decide
 
 /-- An array object of a floating type (a global or a standalone local,

@@ -461,10 +461,11 @@ args = ["hello", "lean-cc"]
 # our own, each written to be refused by lean-cc for its `witness` alone,
 # so that when that unblocker lands the row can turn green whatever order
 # the others land in (that it then compiles is to be seen, not promised:
-# later stages may refuse it). dnorm, the floats demo since #869 (dsum,
-# the demo before it, compiles, as mandel, the one before that, does since
-# #692's S3b), relies on the intake naming the pointer to const double it
-# is refused for; a result with aggregates for it is a regression.
+# later stages may refuse it). dprint, the floats demo since #870 (dnorm,
+# the demo before it, compiles, as dsum since #869 and mandel since #692's
+# S3b do), relies on the intake naming the double it passes as a trailing
+# argument of printf (#868); a result with another unblocker for it is a
+# regression.
 
 [[program]]
 name = "collatz"
@@ -553,6 +554,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["dnorm.c"]
+link = true
+run = true
+
+[[program]]
+name = "dprint"
+title = "Powers of 1.5 printed with printf's %f"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["dprint.c"]
 link = true
 run = true
 witness = "floats"

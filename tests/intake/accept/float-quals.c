@@ -1,0 +1,84 @@
+/* In the slice since #870: qualified floating types (const and restrict,
+   not volatile), compared with gcc (original work, Apache-2.0). Const
+   double and const float globals, arrays, locals and parameters; reads
+   through pointers to const double and const float, a restrict one
+   included; the implicit qualification conversion from double * to
+   const double * (C17 6.3.2.3p2) and an explicit cast removing const
+   from a pointer to an object not defined const, written through
+   (6.7.3p6 does not apply); floating members read through a pointer to
+   a const structure; pointers to const floating types and const-qualified
+   floating values passed to and returned from foreign code
+   (float-quals.c in accept-env) in both directions; a NaN's and -0.0's
+   bits kept through a const object. Prints the bits with putchar only,
+   so that it also links freestanding. */
+int putchar(int c);
+double env_dot(const double *a, const double *b, int n);
+const float *env_max(const float *p, int n);
+double env_scale(const double x, const float k);
+double env_cb(void);
+
+/* Called back from the foreign component. */
+double unit_head(const double *p) { return *p; }
+float unit_twice(const float x) { return x + x; }
+
+static const double cg[4] = {0.5, 1.25, -2.0, 4.0};
+const float cf[3] = {1.5f, -0.25f, 2.75f};
+static const double cnegz = -0.0;
+struct P { double x; float y; };
+static const struct P cp = {6.5, -3.0f};
+
+static void hex(unsigned long long v, int digits) {
+  for (int i = digits - 1; i >= 0; i--) {
+    int d = (int)((v >> (4 * i)) & 15);
+    putchar(d < 10 ? '0' + d : 'a' + d - 10);
+  }
+  putchar('\n');
+}
+
+static unsigned long long dbits(double d) {
+  unsigned long long u = 0;
+  const unsigned char *s = (const unsigned char *)&d;
+  for (int i = 7; i >= 0; i--) u = (u << 8) | s[i];
+  return u;
+}
+
+static unsigned long long fbits(float f) {
+  unsigned long long u = 0;
+  const unsigned char *s = (const unsigned char *)&f;
+  for (int i = 3; i >= 0; i--) u = (u << 8) | s[i];
+  return u;
+}
+
+static double sum(const double *restrict p, int n) {
+  double s = 0.0;
+  for (int i = 0; i < n; i++) s += p[i];
+  return s;
+}
+
+static double member_sum(const struct P *p) { return p->x + p->y; }
+
+int main(void) {
+  double w[4] = {1.0, 2.0, 3.0, 4.0};
+  const double *cw = w;
+  hex(dbits(sum(cg, 4)), 16);
+  hex(dbits(sum(cw, 4)), 16);
+  hex(dbits(env_dot(cg, w, 4)), 16);
+  hex(fbits(*env_max(cf, 3)), 8);
+  hex(dbits(env_scale(cg[1], cf[1])), 16);
+  hex(dbits(env_cb()), 16);
+  const double k = cg[2] * 2.5;
+  const float kf = cf[0] / 4.0f;
+  hex(dbits(k), 16);
+  hex(fbits(kf), 8);
+  double *back = (double *)cw;
+  back[3] = -0.5;
+  hex(dbits(*(cw + 3)), 16);
+  hex(dbits(cnegz), 16);
+  hex(dbits(member_sum(&cp)), 16);
+  const double z = 0.0;
+  const double nan = z / z;
+  const double nan_copy = nan;
+  putchar(dbits(nan_copy) == dbits(nan) ? 'y' : 'n');
+  putchar('\n');
+  return 0;
+}
