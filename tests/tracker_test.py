@@ -59,7 +59,7 @@ DEMOS = {
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
+        ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
         ("visit", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
@@ -75,8 +75,8 @@ DEMOS = {
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
 # pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
 # fn-ptr F3a; qsort: a function-pointer parameter, fn-ptr F3b-i; mandel:
-# double scalars, #692's S3b).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "mandel"]
+# double scalars, #692's S3b; heapsort: structure assignment, #771).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "mandel", "heapsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).

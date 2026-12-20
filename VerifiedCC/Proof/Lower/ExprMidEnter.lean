@@ -84,7 +84,7 @@ theorem Ent.wrongs {k : C.RExpr} (h : Ent L a k m (fun _ => False)) : Wrongs L a
   · exact h.elim
 
 theorem Wrongs.of_redWrong {x : C.RExpr} (h : C.RedWrong ⟨L, a⟩ x m) : Wrongs L a x m :=
-  ⟨fun x => x, x, m, IsCtx.id, .refl, h⟩
+  ⟨fun x => x, x, m, IsCtx.id, .refl, .inl h⟩
 
 /-- What the load of a combined redex gives, at the redex with its
 operands' values. -/
@@ -303,12 +303,14 @@ theorem enter_fincDec {fe pre inc : Bool} {lv ak ct ty q fp n₀ a' al n₁ f mL
 /-- The typing of a node of the integer slice at the flag (`node'`). -/
 theorem tr_nodeAt {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y fl (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
-    (hf : Typed.fltNode ty nd = false) : Typed.node' Y ty nd fl = true := by
+    (hf : Typed.fltNode ty nd = false)
+    (ha : ∀ c l, ¬ AggSrcT Y fl (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) : Typed.node' Y ty nd fl = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
-  rcases hst with h | h | h
+  rcases hst with h | h | h | h
   · cases fl <;> simpa [Typed.expr, hf] using h
   · rw [hl] at h; cases h
   · rw [hc] at h; cases h
+  · exact (ha c l h).elim
 
 /-- A type of a lowered integer type is no floating type of the floats
 slice. -/
@@ -326,7 +328,7 @@ theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : Float
     tc = .usualArith ∧ fc = .assign := by
   obtain ⟨t, qs, w⟩ := ct
   change t = _ at hct; subst hct
-  rcases h with h | h | h
+  rcases h with h | h | h | h
   · cases hf : Slice.QualType.flt? ⟨.float fk, qs, w⟩ with
     | some k =>
       simp only [Typed.expr, Typed.fltNode, hf, Option.isSome_some, ite_true, Typed.nodeF, Bool.and_eq_true] at h
@@ -337,6 +339,7 @@ theorem fcomp_kinds {Y : Typed.Ctx} {op ak lv rv ct tc fc fe ty c l} {fk : Float
         Slice.CType.slice?] at h
   · simp [Typed.lvalue] at h
   · simp [Typed.callee] at h
+  · simp [AggSrcT] at h
 
 variable {X : ECtx} {Y : Typed.Ctx} in
 /-- **A combined head's load**: the head's own code starts with the
@@ -484,7 +487,7 @@ theorem own_enter {fl : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL} (hAt : Ato
   | cond hc => cases hc <;> exact hcomb.elim
   | ptrConv hc => cases hc <;> exact hcomb.elim
   | ovf hc => cases hc <;> exact hcomb.elim
-  | copy hc => cases hc; exact hcomb.elim
+  | copy hc => cases hc <;> exact hcomb.elim
   | _ => exact hcomb.elim
 
 end

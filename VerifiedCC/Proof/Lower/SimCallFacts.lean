@@ -61,17 +61,19 @@ theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr
   refine ⟨actY P a, ?_⟩
   cases fl with
   | false =>
-    rcases hs with h | h | h
+    rcases hs with h | h | h | h
     · simp only [Typed.expr, Typed.node', Bool.and_eq_true] at h
       exact ⟨h.1.2, h.1.1.1.1.2⟩
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | true =>
-    rcases hs with h | h | h
+    rcases hs with h | h | h | h
     · simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ite_false, Typed.node', Bool.and_eq_true] at h
       exact ⟨h.1.2, h.1.1.1.1.2⟩
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
 theorem typed_funDefIn {fl : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat}

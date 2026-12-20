@@ -621,6 +621,16 @@ root = "scripts/tracker/classics"
 srcs = ["heapsort.c"]
 link = true
 run = true
+
+[[program]]
+name = "inssort"
+title = "Insertion sort of padded records (structure assignment)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["inssort.c"]
+link = true
+run = true
 witness = "aggregates"
 
 [[program]]

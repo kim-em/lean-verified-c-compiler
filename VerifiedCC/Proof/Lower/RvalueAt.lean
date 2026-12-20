@@ -387,7 +387,7 @@ theorem nodeF_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l tr
   simp only [Typed.nodeF, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hl, hf, hr, hrl, -⟩ := h
   obtain ⟨k, hk⟩ := isFlt_of hf
-  rw [rvalueNode]
+  rw [rvalueNode_assign fun _ h => by rw [flt?_ty hk] at h; cases h]
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
   subst ht
   refine Succ.bindF (ihr hr) ((fltOf_eq hrl).trans hk) fun _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_
@@ -613,6 +613,33 @@ theorem expr_node {n : ExprNode} {ty : QualType} {c l} (h : Typed.expr Y (.mk n 
     · exact .inr ⟨rfl, h⟩
     · exact .inl h
 
+/-- A scalar assignment's operands' typing facts, at either flag (a
+structure assignment is excluded by the lvalue's type). -/
+theorem expr_assignScalar {lv rv : Ast.Expr} {ty : QualType} {c l}
+    (h : Typed.expr Y (.mk (.assign lv rv) ty c l) fl = true) (hk : ∀ k, lv.ty.ty ≠ .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.expr Y rv fl = true := by
+  rcases expr_node h with h' | ⟨rfl, h'⟩
+  · obtain ⟨g₁, -, g₂, -⟩ := node'_assignScalar h' hk
+    exact ⟨g₁, g₂⟩
+  · simp only [Typed.nodeF, Bool.and_eq_true] at h'
+    exact ⟨h'.1.1.1.1, h'.1.1.2⟩
+
+/-- A structure assignment's typing facts, at either flag (the floats
+slice's assignment is of a floating lvalue). -/
+theorem expr_assignAgg {lv e : Ast.Expr} {cf fe : Bool} {rty : QualType} {c' l'} {ty : QualType} {c l} {k : Nat}
+    (h : Typed.expr Y (.mk (.assign lv (.mk (.conv .lvalue e cf fe) rty c' l')) ty c l) fl = true)
+    (hk : lv.ty.ty = .composite k) :
+    Typed.lvalue Y lv fl = true ∧ Typed.lvalue Y e fl = true ∧
+      Typed.aggAssignOk Y lv (.mk (.conv .lvalue e cf fe) rty c' l') ty fl = true := by
+  rcases expr_node h with h' | ⟨rfl, h'⟩
+  · exact node'_assignAgg h' hk
+  · exfalso
+    obtain ⟨ln, ⟨t, q, w⟩, lc, ll⟩ := lv
+    simp only [Ast.Expr.ty, QualType.ty] at hk
+    subst hk
+    simp only [Typed.nodeF, Bool.and_eq_true] at h'
+    exact Bool.false_ne_true h'.1.1.1.2
+
 mutual
 /-- **Expressions**: lowering a `Typed` expression succeeds, at either
 flag. -/
@@ -726,7 +753,8 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_cond hc (ihT_of hc (rvalue_ok hc c true)) (ihT_of hc (rvalue_ok hc a true)) (ihT_of hc (rvalue_ok hc b true)) hF
   | _, .comma a b, fl, h => h.elim (fun h => Succ.triv (node_comma (ih_of hc (rvalue_ok hc a fl)) (ih_of hc (rvalue_ok hc b fl)) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_comma (ihT_of hc (rvalue_ok hc a true)) (ihT_of hc (rvalue_ok hc b true)) hF
-  | _, .assign l r, fl, h => h.elim (fun h => Succ.triv (node_assign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl)) h)) fun hF => by
+  | _, .assign l r, fl, h => h.elim (fun h => Succ.triv (node_assign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl))
+      (fun e _ _ _ _ _ _ => lvalue_succ hc e fl) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_assign hc (lvalue_succ hc l true) (ihT_of hc (rvalue_ok hc r true)) hF
   | _, .compoundAssign _ _ l r _ _ _ _, fl, h => h.elim (fun h => Succ.triv (node_compoundAssign hc (lvalue_succ hc l fl) (ih_of hc (rvalue_ok hc r fl)) h)) fun hF => by
       obtain ⟨rfl, hF⟩ := hF; exact nodeF_compoundAssign hc (lvalue_succ hc l true) (ihT_of hc (rvalue_ok hc r true)) hF
