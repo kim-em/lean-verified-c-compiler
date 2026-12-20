@@ -208,6 +208,11 @@ def Instr.retReg (ret : Option (Bits × Bool × Option VReg)) : Option (Bits × 
 /-- Whether a call's result is of class SSE (returned in `%xmm0`). -/
 def Instr.retFlt (ret : Option (Bits × Bool × Option VReg)) : Bool := ret.any (·.2.1)
 
+/-- Is the instruction a volatile access (`vload`, `vstore`)? -/
+def Instr.isVol : Instr → Bool
+  | .vload .. | .vstore .. => true
+  | _ => false
+
 structure Edge where
   target : Label
   args : List VReg
