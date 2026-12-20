@@ -518,7 +518,7 @@ def wAligned : GlobalVar := { wDecl with type := .mk (.int .int) { align := 8 } 
 def LNullAl : Linked := LOf [unitOf #[wDecl] #[useW], unitOf #[wAligned] #[useWg]]
 
 theorem null_aligned_resolves : LNullAl.ResolveOK (undefEnv "w") noInl := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -680,7 +680,7 @@ theorem al_unit' {u : Nat} {P : Program} (h : LAl.units[u]? = some P) :
 requirement, so `LAl'` is a resolution of it (`Linked.Resolves`). -/
 theorem alias_resolves : LAl.Resolves LinkEnv.plain LAl' := by
   refine ⟨noInl, ?_, rfl⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -1352,7 +1352,7 @@ theorem mix_fun {P : Program} {f : FunctionDecl} (hP : P = U0 ∨ P = U1) (h : f
 copies. -/
 theorem mix_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LMix.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (mix_glob (mix_unit hP) hg).elim,
     fun P hP g hg => (mix_glob (mix_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (mix_glob (mix_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1464,7 +1464,7 @@ theorem var_fun {P : Program} {f : FunctionDecl}
 /-- `LVar` meets the requirements for both choices. -/
 theorem var_ok (ch : LinkChoice) (hch : ch = allInl ∨ ch = noInl) : LVar.ResolveOK LinkEnv.plain ch := by
   have hc : ch.copy = fun _ f => f ++ "@inline" := by rcases hch with rfl | rfl <;> rfl
-  refine ⟨fun _ h => Bool.false_ne_true h.1,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, fun P hP g hg _ => (var_glob (var_unit hP) hg).elim,
     fun P hP g hg => (var_glob (var_unit hP) hg).elim, ?_, ?_, ?_, ?_, fun u P hP g hg => (var_glob (var_unit' hP) hg).elim,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩
@@ -1726,7 +1726,7 @@ theorem typed_kept_inline_resolves :
     (LTypedSq.resolveWith LinkEnv.plain allInl).resolve 0 "sq" ≠ none ∧
     LTypedSq.Resolves LinkEnv.plain (LTypedSq.resolveWith LinkEnv.plain allInl) := by
   refine ⟨by decide, by decide, by decide, allInl, ?_, rfl⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -1926,7 +1926,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun hP h => by obtain rfl := hidden_unit hP; exact List.not_mem_nil h
   have hu : ∀ {u : Nat} {P : Program}, LHidden.units[u]? = some P → P ∈ LHidden.units :=
     fun h => List.mem_of_getElem? h
-  refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, fun P hP f h => (hf hP h).elim,
+  refine ⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, fun P hP f h => (hf hP h).elim,
     fun u P hP => ⟨fun g h _ _ hb => (by obtain rfl := hg (hu hP) h; exact absurd hb (by decide)),
       fun f h => (hf (hu hP) h).elim⟩, ?_, ?_, ?_,
     fun u P hP f h => (hf (hu hP) h).elim,
@@ -1943,6 +1943,7 @@ theorem hidden_static_ok : LHidden.ResolveOK LinkEnv.plain noInl := by
     fun _ P hP => ⟨fun g h _ => by obtain rfl := hg hP h; decide, fun f h => (hf hP h).elim⟩,
     fun u P hP g h _ hdr => by obtain rfl := hg (hu hP) h; simp [Linked.dropped, xHidden, gv] at hdr,
     deadInit_of (by decide), by decide, by decide, by decide⟩
+  · intro P hP g h hc; obtain rfl := hg hP h; exact absurd hc (by decide)
   · intro P hP g h _ _ n hn; obtain rfl := hg hP h; cases hn
   · intro P hP; obtain rfl := hidden_unit hP; decide
   · intro P hP; obtain rfl := hidden_unit hP; decide
@@ -2054,9 +2055,10 @@ theorem noop_attrs_dropped :
     LNoop.ResolveOK LinkEnv.plain noInl ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDefs ⟨none, "d"⟩).map (·.1) = [0] ∧
       ((LNoop.resolveWith LinkEnv.plain noInl).objDecls ⟨none, "d"⟩).all (fun d => decide (d.2.attrs = {})) := by
-  refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨⟨fun _ h => Bool.false_ne_true h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, by decide, by decide⟩,
     by decide, by decide⟩
+  · intro P hP g hg hc; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg; exact absurd hc (by decide)
   · intro P hP g hg _ _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_glob hg
     cases hn; decide
   · intro P hP f hf _ n hn; obtain rfl := noop_unit hP; obtain rfl := noop_fun hf; cases hn
@@ -2586,7 +2588,7 @@ theorem lpt_unit {P : Program} (h : P ∈ LPackTls.units) :
 theorem pack_tls_resolves :
     LPackTls.Resolves (undefEnv "w") (LPackTls.resolveWith (undefEnv "w") noInl) := by
   refine ⟨noInl, ?_, rfl⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -2752,7 +2754,7 @@ resolution drop the dead static `p.0` (`Linked.deadSym`). -/
 theorem pack_static_resolves :
     LPackStatic.Resolves LinkEnv.plain (LPackStatic.resolveWith LinkEnv.plain noInl) := by
   refine ⟨noInl, ?_, rfl⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -2934,7 +2936,7 @@ theorem dead_unit' {u : Nat} {P : Program} (h : LDead.units[u]? = some P) : P = 
 no check sees the dead statics, which resolution drops. -/
 theorem dead_matrix_resolves : LDead.Resolves envWM (LDead.resolveWith envWM noInl) := by
   refine ⟨noInl, ?_, rfl⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide
@@ -3149,7 +3151,7 @@ theorem lp_unit' {u : Nat} {P : Program} (h : LP.units[u]? = some P) : P = unitO
 
 /-- `int *p = &w;` with `w` weak and undefined resolves. -/
 theorem weak_p_ok : LP.ResolveOK (undefEnv "w") noInl := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals first
     | decide

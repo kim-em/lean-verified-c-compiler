@@ -59,13 +59,16 @@ would be the entry).
   reference to their linker-made bounds (`__start_S`, `__stop_S`), and
   a visibility other than the default only on a symbol a unit defines.
 * A common symbol (`GlobalVar.common`: GCC's `common` attribute, or
-  `-fcommon`): no rewriting here. It is a definition as strong as any
-  other (it makes a weak definition be dropped, `defsExt`, and the
-  environment's storage for it is refused, `LinkEnv.overrides`,
+  `-fcommon`): no rewriting here, but a link with one is resolved (not
+  `Linked.plain`), so that resolution's checks apply to it: a non-empty
+  assembler template, which may enlarge or define it, is refused
+  (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
+  and a weak common symbol (`commonWeak`). It is a definition as strong
+  as any other (it makes a weak definition be dropped, `defsExt`, and
+  the environment's storage for it is refused, `LinkEnv.overrides`,
   `envStrong`), and the common definitions of a name in several units
   are one object of the linked units themselves (`Linked.objDefs`, C17
-  J.5.11). A link with one and a non-empty assembler template is
-  refused (`Linked.plain`, `asmPlain`).
+  J.5.11).
 * An inline-only definition (C99: every file-scope declaration of the
   function in its unit is `inline` and none has the storage class for
   external linkage; or GNU's `inline` with that storage class and
@@ -103,12 +106,16 @@ symbol resolution sees it:
 * `overrides s`: an object file of the environment linked into the
   executable has a strong definition of `s`, which prevails over a weak
   definition in the units (a shared library's prevails over no other),
-  or a component of the environment gives storage to a common symbol `s`
-  of the units: a common symbol of its own of that name, which the
-  linker merges with theirs (and may make larger or more aligned), or a
-  shared library's definition, which prevails over a common one (GNU ld
-  makes the executable's `s` a copy of it, `R_X86_64_COPY`, with its
-  initial bytes). A unit's common definition is strong (`defsExt`), so
+  or storage the link selects from the environment supplies, or merges
+  with, a common symbol `s` of the units: a common symbol of its own of
+  that name, which the linker merges with theirs (and may make larger or
+  more aligned), or a shared library's strong definition that prevails
+  over the common one (GNU ld then binds the executable's references to
+  the library's object, through a copy of it, `R_X86_64_COPY`, or through
+  its address, `R_X86_64_GLOB_DAT`; observed for a non-weak library
+  definition, while a library's weak one left the common allocated and
+  zero-filled). Whether it does is a fact of the link, which `overrides`
+  records. A unit's common definition is strong (`defsExt`), so
   `ResolveOK.envStrong` refuses each of these.
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
@@ -823,6 +830,23 @@ def Linked.inertFun (L : Linked) (u : Nat) (P : Program) (f : FunctionDecl) : Bo
   decide (f.definition = .none) && (!(typedRefs P).contains f.symbol &&
     !L.syms.contains (symOf u f.symbol f.linkage))
 
+/-- No unit has a symbol attribute (other than on a declaration of no
+symbol of the link, `Linked.inertObj`, `Linked.inertFun`, and not an
+alias), a common symbol or an inline-only definition: there is nothing
+to resolve. -/
+def Linked.plain (L : Linked) : Bool :=
+  L.units.zipIdx.all fun (P, u) =>
+    -- Every object: a dead static comes with an inline-only definition, so its unit is not plain anyway.
+    P.globals.toList.all (fun g =>
+      (decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) && !g.common) &&
+    P.functions.toList.all (fun f =>
+      (decide (f.attrs = {}) || (L.inertFun u P f && f.attrs.aliasOf.isNone)) && decide (f.definition ≠ .inlineOnly))
+
+/-- The units resolved with the choice `ch`: those without anything to
+resolve unchanged. -/
+def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
+  if L.plain then L else { L with units := L.units.zipIdx.map fun (P, u) => L.resolveUnit LE ch u P }
+
 /-! ### What resolution requires -/
 
 /-- A section name that has no effect on the C semantics (an allowlist):
@@ -980,35 +1004,15 @@ def stmtListAsms : List Stmt → List String
 end
 
 /-- The assembler templates of unit `P`: of its file-scope `asm`s and of
-the `asm` statements of every function body, kept or not. -/
+the `asm` statements of every function body, kept or not, those of
+`sharedFunctions` included (another C name's inline definition of a
+symbol, which GCC may emit, and its template with it, though no call
+reaches it). -/
 def asmTemplates (P : Program) : List String :=
   P.fileAsms.toList.map (·.template) ++
-    P.functions.toList.flatMap fun f => match f.body with
+    (P.functions.toList ++ P.sharedFunctions.toList).flatMap fun f => match f.body with
       | some b => stmtAsms b.body
       | none => []
-
-/-- No unit has a symbol attribute (other than on a declaration of no
-symbol of the link, `Linked.inertObj`, `Linked.inertFun`, and not an
-alias) or an inline-only definition, and the units do not have both a
-non-empty assembler template (`asmTemplates`) and a common symbol: there
-is nothing to resolve. A common symbol needs no resolution
-(`Linked.objDefs`), but an assembler template may add to it (with
-`.comm c,8,32`, GNU ld makes `c` 8 bytes, aligned to 32) or define it,
-which the AST does not show: such a link is resolved, and so refused
-(`ResolveOK.asmPlain`). -/
-def Linked.plain (L : Linked) : Bool :=
-  (L.units.zipIdx.all fun (P, u) =>
-    -- Every object: a dead static comes with an inline-only definition, so its unit is not plain anyway.
-    P.globals.toList.all (fun g =>
-      decide (g.attrs = {}) || (L.inertObj u P g && g.attrs.aliasOf.isNone)) &&
-    P.functions.toList.all (fun f =>
-      (decide (f.attrs = {}) || (L.inertFun u P f && f.attrs.aliasOf.isNone)) && decide (f.definition ≠ .inlineOnly))) &&
-  !((L.units.any fun P => (asmTemplates P).any (· != "")) && L.units.any fun P => P.globals.toList.any (·.common))
-
-/-- The units resolved with the choice `ch`: those without anything to
-resolve unchanged. -/
-def Linked.resolveWith (LE : LinkEnv) (ch : LinkChoice) (L : Linked) : Linked :=
-  if L.plain then L else { L with units := L.units.zipIdx.map fun (P, u) => L.resolveUnit LE ch u P }
 
 /-- A unit's body refers to `s` as its external identifier (not a
 `static` of that unit with the same name, another entity, 6.2.2); the
@@ -1248,6 +1252,14 @@ choice (docs/C-SEMANTICS.md, *Linkage attributes and inline definitions*,
 structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop where
   /-- The environment does not both define and leave undefined a symbol. -/
   env : ∀ s, ¬ (LE.undefined s = true ∧ LE.overrides s = true)
+  /-- No common symbol is weak: GCC would emit both `.comm c` and
+  `.weak c`, which GNU as refuses. The frontend's typed check refuses
+  such an entry, but its elaboration can merge an alternate name's
+  `weak` (`int c __attribute__((common)); extern int wc __asm__("c")
+  __attribute__((weak));`) onto the common entry, and resolution would
+  then erase the attribute and keep the common. Every object: a
+  block-scope `static` is never common. -/
+  commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false
   /-- Sections only of the allowed names (`sectionOK`), and none for a
   thread-local object: GCC makes the named section a TLS section
   (flags `WAT`, refusing an ordinary object in it as a "section type
@@ -1328,8 +1340,8 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   (`__start_S`), neither of which the AST shows. The text cannot be
   searched (an assembler macro forms names from pieces, `.include` reads
   another file), so every such link is refused (**model
-  restriction**), and so is one that also has a common symbol, which the
-  text may enlarge or define (`Linked.plain`). -/
+  restriction**), one with a common symbol among them, which the text
+  may enlarge or define, included (`Linked.plain`). -/
   asmPlain : (L.units.any fun P => (asmTemplates P).any (· != "")) = true → L.plain = true
   /-- An external symbol with a visibility other than the default is
   defined by a unit (GCC ignores the visibility of an internal one): what a hidden or protected reference binds to depends on which
@@ -1634,20 +1646,21 @@ def LinkChoice.none : LinkChoice := ⟨fun _ _ => "", fun _ _ => false⟩
 theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK LinkEnv.plain L LinkChoice.none := by
   have h0 := h
   have hres : L.resolveWith LinkEnv.plain LinkChoice.none = L := by simp only [Linked.resolveWith, h0, ite_true]
-  simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true,
+  simp only [Linked.plain, List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
     decide_eq_true_eq] at h
-  replace h := h.1
   have h' : ∀ (u : Nat) P, L.units[u]? = some P →
-      (∀ g ∈ P.globals.toList, g.attrs = {} ∨ (L.inertObj u P g = true ∧ g.attrs.aliasOf.isNone = true)) ∧
+      (∀ g ∈ P.globals.toList, (g.attrs = {} ∨ (L.inertObj u P g = true ∧ g.attrs.aliasOf.isNone = true)) ∧
+        g.common = false) ∧
       (∀ f ∈ P.functions.toList, (f.attrs = {} ∨ (L.inertFun u P f = true ∧ f.attrs.aliasOf.isNone = true)) ∧
         f.definition ≠ .inlineOnly) :=
     fun u P hP => h (P, u) (List.mem_zipIdx_iff_getElem?.2 hP)
   have hidx : ∀ P ∈ L.units, ∃ u, L.units[u]? = some P := fun P hP => List.mem_iff_getElem?.1 hP
-  have hg : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs = {} ∨ (g.status = .declaration ∧
-      g.attrs.aliasOf.isNone = true) := by
+  have hg : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, (g.attrs = {} ∨ (g.status = .declaration ∧
+      g.attrs.aliasOf.isNone = true)) ∧ g.common = false := by
     intro P hP g hg'
     obtain ⟨u, hu⟩ := hidx P hP
-    have h1 := (h' u P hu).1 g hg'
+    obtain ⟨h1, h2⟩ := (h' u P hu).1 g hg'
+    refine ⟨?_, h2⟩
     rcases h1 with h1 | ⟨hi, ha⟩
     · exact .inl h1
     · simp only [Linked.inertObj, Bool.and_eq_true, decide_eq_true_eq] at hi; exact .inr ⟨hi.1, ha⟩
@@ -1669,7 +1682,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       cases h : f.attrs.aliasOf <;> simp_all
   have hgd : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.status ≠ .declaration → g.attrs = {} := by
     intro P hP g hg' hd
-    rcases hg P hP g hg' with h | ⟨hi, -⟩
+    rcases (hg P hP g hg').1 with h | ⟨hi, -⟩
     · exact h
     · exact absurd hi hd
   have hfd : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.definition ≠ .none → f.attrs = {} := by
@@ -1680,7 +1693,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   have hgi : ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, L.inertObj u P g = false →
       g.attrs = {} := by
     intro u P hP g hg' hd
-    rcases (h' u P hP).1 g hg' with h | ⟨hi, -⟩
+    rcases ((h' u P hP).1 g hg').1 with h | ⟨hi, -⟩
     · exact h
     · rw [hd] at hi; cases hi
   have hfi : ∀ (u : Nat) P, L.units[u]? = some P → ∀ f ∈ P.functions.toList, L.inertFun u P f = false →
@@ -1691,7 +1704,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
     · rw [hd] at hi; cases hi
   have hga : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.aliasOf = none := by
     intro P hP g hg'
-    rcases hg P hP g hg' with h | ⟨-, h⟩
+    rcases (hg P hP g hg').1 with h | ⟨-, h⟩
     · rw [h]
     · simpa using h
   have hfa : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.aliasOf = none := by
@@ -1712,6 +1725,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
       · simp [hd, hfd P hP f hf' hd]
   constructor
   · intro s hs; exact Bool.false_ne_true hs.1
+  · intro P hP g hg' hc; rw [(hg P hP g hg').2] at hc; cases hc
   · intro P hP g hg' _ hd n hn; rw [hgd P hP g hg' hd] at hn; cases hn
   · intro P hP f hf' hd n hn; rw [hfd P hP f hf' hd] at hn; cases hn
   · intro u P hP
@@ -1746,7 +1760,7 @@ theorem resolveOK_plain {L : Linked} (h : L.plain = true) : Linked.ResolveOK Lin
   · intro P _ g _ _ _ _; simp [Linked.nullSym, LinkEnv.plain]
   · intro P hP
     refine ⟨fun g hg' t ht => ?_, fun f hf' t ht => ?_⟩
-    · rcases hg P hP g hg' with e | ⟨-, e⟩
+    · rcases (hg P hP g hg').1 with e | ⟨-, e⟩
       · rw [e] at ht; cases ht
       · rw [ht] at e; cases e
     · rcases (hf P hP f hf').1 with e | ⟨-, e⟩

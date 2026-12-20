@@ -10590,9 +10590,11 @@ its definition, and each later one is a declaration of it
 (`Linked.objDefs`, `keepFirstCommon`). In a well-formed link the choice
 does not matter (`Linked.WF.commons`, `sameSize`): the definition not
 kept would give the same startup block (`Linked.commonDefs_agree`,
-`common_choice_irrelevant`, `common_block`). They need no resolution
-(`Linked.plain`), and one prevails over a weak definition of its name,
-as a strong definition does (`defsExt`, `common_drops_weak`). Refused
+`common_choice_irrelevant`, `common_block`). Units with one go through
+resolution (they are not `Linked.plain`), which keeps them as they are
+(`common_resolves`), so its checks apply to them; and one prevails over
+a weak definition of its name, as a strong definition does (`defsExt`,
+`common_drops_weak`). Refused
 (**model restriction**): a common definition together with a definition
 of its name that is not common and that resolution keeps
 (`Linked.WF.oneDef`: two definitions; the linker would let the other
@@ -10602,11 +10604,26 @@ would take the largest, `common_align_refused`) or of different volatile
 bytes (a flexible array member against an array of one element,
 `common_vol_refused`); storage the environment gives a common symbol of
 the units (`LinkEnv.overrides`: another component's common symbol of
-the name, which the linker merges in, or a shared library's definition,
-which GNU ld copies into the executable with its initial bytes;
-`ResolveOK.envStrong`, `common_env_refused`); and a common symbol in
-units with a non-empty assembler template, which may enlarge or define
-it (`Linked.plain`, `ResolveOK.asmPlain`, `common_asm_refused`). Tests:
+the name, which the linker merges in, or a shared library's definition
+that prevails over it, whose initial bytes the program then sees;
+`ResolveOK.envStrong`, `common_env_refused`); a common symbol in units
+with a non-empty assembler template, which may enlarge or define it
+(`ResolveOK.asmPlain`, `common_asm_refused`); one named by an
+assembler name GNU ld's script assigns, such as `_edata`
+(`ResolveOK.ldAssign`, `common_ld_name_refused`); and a weak one
+(`ResolveOK.commonWeak`, `common_weak_refused`: GNU as refuses `.comm`
+with `.weak`). The semantics without attributes (`openInit`,
+`closedInit`, with `Linked.WF` alone) does not check the units'
+assembler text or the environment's storage for a common symbol: it
+takes them as premises. The attribute-aware semantics checks them
+(above); on the main theorems' path, the intake refuses every `asm`,
+and the linked-image check is to refuse the environment's storage for
+a unit's common symbol before the intake admits commons (issue #960).
+Alignments are the AST's (`GlobalVar.align`): GCC may emit a common
+symbol with a stronger alignment than the AST records (`.comm c,64,32`
+for a 64-byte object recorded with alignment 1 or 16), which the merge
+and `Linked.commonDefs_agree` do not see; a block aligned more than the
+model's is only more constrained. Tests:
 `VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
@@ -10737,7 +10754,7 @@ shared library's `main` when no unit defines one (GCC 11 links and runs
 such a non-PIE executable), would be the program's entry, and the closed
 semantics boots a unit's `main` (`main_overridden_no_closed_start`,
 `foreign_main_no_closed_start`). Every resolution is included, so the behaviours are those of all
-the choices resolution leaves open (below). Take units with no
+the choices resolution leaves open (below). Take units with no common symbol, no
 inline-only definition, and no attribute other than (non-alias)
 attributes on declarations of no symbol of the link: nothing defines
 the symbol, and nothing in the unit refers to it (`Linked.plain`;
@@ -10796,8 +10813,8 @@ with the units' external symbols, as far as resolution sees it.
   strong definition of `s`, which prevails over a weak definition in
   the units. A shared library's definition prevails over no other
   definition of the executable (the dynamic linker searches the
-  executable first) but a common one, which GNU ld makes a copy of the
-  library's (`R_X86_64_COPY`): `overrides` covers that case, and any
+  executable first) but a common one, over which GNU ld may let a
+  library's definition prevail: `overrides` covers that case, and any
   other storage the environment gives a common symbol of the units
   (`LinkEnv`). Such
   a definition must not meet a strong definition of the units
@@ -11263,7 +11280,9 @@ resolution drops them.
   ordinary `f` weak, so GNU ld keeps another unit's weak `f`), and its
   text does not show which symbols it reaches: a GNU assembler macro
   forms `__start_\s` from its argument, and `.include` reads another
-  file. So units with a non-empty template, file-scope or in a body,
+  file. So units with a non-empty template, file-scope or in a body (of
+  `functions` or `sharedFunctions`, whose inline definitions GCC may
+  emit with their templates),
   may have nothing to resolve (`Linked.plain`): every such link with an
   attribute (other than on a declaration that is inert, `Linked.inertObj`,
   `Linked.inertFun`: a declaration, not an alias, whose symbol the link
@@ -11696,7 +11715,7 @@ A weak symbol has external linkage (`ResolveOK.weakExt`,
 records `weak` on a block-scope `static` (`frontend_weak_static`).
 
 **Refusals.** Units that fail `Linked.ResolveOK` have no resolution,
-and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
+and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those of common symbols in `SemTestsCommon.lean`):
 
 | Refused | Field | Test |
 |---|---|---|
@@ -11728,6 +11747,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean`:
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
+| a common symbol that is weak (after the frontend merges another C name's attributes onto it) | `commonWeak` | `common_weak_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |

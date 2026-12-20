@@ -328,9 +328,11 @@ is gone: *Totality's link conjunct*, below):
   and symbols (`Object.Models`, `VerifiedCCSpec/Target/X64/Obj.lean`,
   decision 53):
   - the program names each section once (the assembler would
-    concatenate two of one name) and has no common symbols (which the
-    assembler records with a size and an alignment, in no section, and
-    whose storage the linker allocates);
+    concatenate two of one name) and has no common symbols (a global
+    `.comm`, which the assembler records as an ELF `SHN_COMMON` symbol
+    with a size and an alignment, in no section, and whose storage the
+    linker allocates; nor a local one, `.local` with `.comm`, which the
+    assembler allocates in `.bss` itself);
   - each model section is the program section of the same index and
     kind, opened by its start label, which is a defined local symbol
     (so the assembler keeps it), and its alignment is the largest of its

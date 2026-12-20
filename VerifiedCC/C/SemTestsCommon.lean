@@ -14,8 +14,8 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   order is its definition (`common_one_def`, and in either order of two
   that differ only in their source position, `common_one_def_order`),
   both stay its declarations (`common_decls`), the link is well formed
-  (`common_wf`), needs no resolution (`common_plain`,
-  `common_resolves`), and its startup block is the kept definition's,
+  (`common_wf`), is not `Linked.plain` but resolves, keeping the
+  common definitions (`common_plain`, `common_resolves`), and its startup block is the kept definition's,
   zero-filled (`common_block`, here of `_Alignas(16) long c[3];`);
   keeping the other would give the same block
   (VerifiedCC/C/SemTestsCommonAgree.lean);
@@ -26,8 +26,10 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   alignments (`common_align_refused`) or volatile bytes
   (`common_vol_refused`), a common definition with an initialiser
   (`common_init_refused`), an environment's storage for a common symbol
-  (`common_env_refused`), and a common symbol with an assembler template
-  (`common_asm_refused`);
+  (`common_env_refused`), a common symbol with an assembler template
+  (`common_asm_refused`, `common_shared_asm_refused`), one with a name GNU ld assigns
+  (`common_ld_name_refused`), and a weak common symbol
+  (`common_weak_refused`);
 * a common definition prevails over a weak one, whose initialiser
   resolution discards (`common_drops_weak`).
 
@@ -82,11 +84,55 @@ theorem common_wf : LC2.WF := by
     exact ⟨⟨fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩,
       fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩
 
-/-- Common symbols need no resolution: the units are `Linked.plain`. -/
-theorem common_plain : LC2.plain = true := by decide
+/-- Common symbols go through resolution (they are not `Linked.plain`,
+so its checks apply to them: `ResolveOK.asmPlain`, `ldAssign`,
+`envStrong`, `commonWeak`), which leaves them as they are. -/
+theorem common_plain : LC2.plain = false := by decide
 
-/-- Their only resolution, in the plain environment, is themselves. -/
-theorem common_resolves : LC2.Resolves LinkEnv.plain LC2 := (resolves_plain common_plain).2 rfl
+/-- The units resolve in the plain environment (`ResolveOK`), and the
+resolved units keep the first common definition as the definition. -/
+theorem common_resolves : LC2.ResolveOK LinkEnv.plain LinkChoice.none ∧
+    (LC2.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(0, gc)] := by
+  refine ⟨?_, rfl⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  all_goals first
+    | decide
+    | (unfold Linked.LdEnvOK; decide)
+    | (intro P hP; simp only [LC2, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hP
+       rcases hP with rfl | rfl <;> decide; done)
+    | (intro u P hP; rcases u with _ | _ | u <;> simp [LC2, LOf] at hP <;> subst hP <;> decide; done)
+    | exact deadInit_of (by decide)
+    | skip
+  · intro s ⟨h1, _⟩; cases h1
+  · intro u P hP g hg t ht; rcases u with _ | _ | u <;> simp [LC2, LOf] at hP <;> subst hP <;>
+      simp [unitOf] at hg <;> subst hg <;> simp [gc, gv] at ht
+  · intro u P hP f hf; rcases u with _ | _ | u <;> simp [LC2, LOf] at hP <;> subst hP <;> simp [unitOf] at hf
+  · intro s h; cases h
+  · intro P hP g hg _ i hi; simp only [LC2, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil,
+      or_false] at hP
+    rcases hP with rfl | rfl <;> simp [unitOf] at hg <;> subst hg <;> simp [gc, gv] at hi
+  · intro u P' hP' s hs _
+    have : ∀ Q ∈ (LC2.resolveWith LinkEnv.plain LinkChoice.none).units, typedRefs Q = [] := by decide
+    rw [this P' (List.mem_of_getElem? hP')] at hs; cases hs
+  · have key : ∀ x ∈ LC2.syms, x.unit = none → x ∉ (LC2.resolveWith LinkEnv.plain LinkChoice.none).syms →
+        LC2.objDecls x = [] ∨ LC2.funDecls x = [] := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact key _ h1 rfl h2
+    · rw [funAliasDef_false (L := LC2) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LC2.syms, x.unit = none → x ∉ (LC2.resolveWith LinkEnv.plain LinkChoice.none).syms →
+        False := by decide
+    intro s h1 h2; rcases h1 with h1 | h1
+    · exact (key _ h1 rfl h2).elim
+    · rw [funAliasDef_false (L := LC2) (by decide) s] at h1; cases h1
+  · have key : ∀ x ∈ LC2.syms, x.unit = none →
+        x ∈ (LC2.resolveWith LinkEnv.plain LinkChoice.none).syms := by decide
+    intro s h1 _ _ _; rcases h1 with h1 | h1
+    · exact key _ h1 rfl
+    · rw [funAliasDef_false (L := LC2) (by decide) s] at h1; cases h1
+  · intro P hP f hf; simp only [LC2, LOf, List.mem_cons, List.mem_singleton, List.not_mem_nil,
+      or_false] at hP
+    rcases hP with rfl | rfl <;> simp [unitOf] at hf
 
 /-- `int c;` with `_Alignas(16)`, common. -/
 def gc16 : GlobalVar := { gc with align := 16 }
@@ -146,12 +192,14 @@ definition is dropped, and resolution makes it a declaration with no
 initialiser, so the common one is the only definition. -/
 theorem common_drops_weak :
     LWeak.dropped LinkEnv.plain 0 "c" .external { weak := true } = true ∧
-      (LWeak.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(1, gc)] := by
-  exact ⟨by decide, rfl⟩
+      (LWeak.resolveWith LinkEnv.plain LinkChoice.none).objDefs ⟨none, "c"⟩ = [(1, gc)] ∧
+      ((LWeak.resolveWith LinkEnv.plain LinkChoice.none).objDecls ⟨none, "c"⟩).map
+        (fun d => (d.1, d.2.status, d.2.init.isNone)) = [(0, .declaration, true), (1, .tentative, true)] := by
+  exact ⟨by decide, rfl, rfl⟩
 
 /-- **Refused**: the environment's storage for a common symbol of the
-units (`LinkEnv.overrides`: here a shared library's definition, which
-GNU ld would copy into the executable with its initial bytes), by
+units (`LinkEnv.overrides`: say a shared library's definition that
+prevails over it), by
 `ResolveOK.envStrong`. -/
 theorem common_env_refused :
     ¬ ∃ ch, (LOf [unitOf #[gc] #[]]).ResolveOK ⟨fun _ => false, fun s => s == "c", fun _ => false⟩ ch := by
@@ -159,13 +207,50 @@ theorem common_env_refused :
   exact absurd (h.envStrong "c" rfl) (by decide)
 
 /-- **Refused**: a common symbol in units with a non-empty assembler
-template (`.comm c,8,32` would make `c` 8 bytes, aligned to 32): the
-units are not `Linked.plain`, so `ResolveOK.asmPlain` refuses them. -/
+template (here another unit's `.comm c,8,32`, with which GNU ld would
+make `c` 8 bytes, aligned to 32): the units are not `Linked.plain`, so
+`ResolveOK.asmPlain` refuses them. -/
 theorem common_asm_refused :
-    ¬ ∃ ch, (LOf [{ unitOf #[gc] #[] with fileAsms := #[{ template := ".comm c,8,32", loc := default }] }]).ResolveOK
+    ¬ ∃ ch, (LOf [unitOf #[gc] #[],
+      { unitOf #[] #[] with fileAsms := #[{ template := ".comm c,8,32", loc := default }] }]).ResolveOK
       LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
   exact absurd (h.asmPlain (by decide)) (by decide)
+
+/-- A unit with a common `c` whose only template is in an inline
+definition of `sharedFunctions` (another C name's, which GCC may emit
+with its template, `.globl c` and `c: .long 7`, though no call reaches
+it). -/
+def sharedAsmUnit : Program :=
+  { unitOf #[gc] #[] with
+    sharedFunctions := #[mainFd { mainRet0 with
+      body := .asm { template := ".globl c\nc: .long 7", volatile := true, clobbers := #[] } #[] #[] }] }
+
+/-- **Refused**: the template of a `sharedFunctions` body counts
+(`asmTemplates`), so `ResolveOK.asmPlain` refuses the link. -/
+theorem common_shared_asm_refused : ¬ ∃ ch, (LOf [sharedAsmUnit]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.asmPlain (by decide)) (by decide)
+
+/-- **Refused**: a common symbol named by an assembler name GNU ld's
+script assigns (`int x __asm__("_edata") __attribute__((common));`: ld
+would give `_edata` its own address, which another object may share),
+by `ResolveOK.ldAssign`. -/
+theorem common_ld_name_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gc with symbol := "_edata" }] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.ldAssign (by decide) _ (List.mem_singleton_self _)).1 { gc with symbol := "_edata" }
+    (by simp [unitOf]) (by decide)
+  exact absurd this (by decide)
+
+/-- **Refused**: a common symbol that is also weak (as the frontend's
+elaboration can merge an alternate name's `weak` onto it; GNU as refuses
+`.comm c` with `.weak c`), by `ResolveOK.commonWeak`. -/
+theorem common_weak_refused :
+    ¬ ∃ ch, (LOf [unitOf #[{ gc with attrs := { weak := true } }] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  exact absurd (h.commonWeak _ (List.mem_singleton_self _) { gc with attrs := { weak := true } }
+    (by simp [unitOf]) rfl) (by decide)
 
 /-- `volatile char`. -/
 def vcharTy : QualType := .mk (.int .char) { volatile := true } none

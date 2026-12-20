@@ -613,8 +613,10 @@ structure Linked.WF (L : Linked) : Prop where
   (C17 J.5.11 leaves definitions that disagree undefined; GCC's linker
   would merge different alignments into the largest). The volatile bytes
   may differ between compatible types of one size: a flexible array
-  member and an array of one element (6.7.2.1p18), or an enumerated
-  type and its compatible integer type (6.7.2.2p4). -/
+  member and an array of one element (6.7.2.1p18), or a volatile member
+  of an enumerated type and one of its compatible integer type
+  (6.7.2.2p4), through `volRanges`'s approximation of the former (it
+  takes the bytes up to the next member, `compRanges`; issue #956). -/
   commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
     d.2.status = .tentative ∧ d.2.init = none ∧ ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
       ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧

@@ -12,8 +12,8 @@ import VerifiedCCSpec.C.LinkAttrs
 proves that, under the premises below, symbol resolution
 (`Linked.resolveWith`) computes the same units whether the attributes
 are there or erased. It does read whether an entry has attributes:
-`Linked.plain` (no attribute but on inert declarations, no inline-only
-definition, not both a common symbol and an assembler template) selects a resolution that keeps the
+`Linked.plain` (no attribute but on inert declarations, no common
+symbol, no inline-only definition) selects a resolution that keeps the
 units as they are, so the theorems assume the units are not plain (a
 plain unit with an inert attributed declaration keeps the attribute):
 
@@ -259,9 +259,9 @@ not constrained) is a visibility, default or hidden
 (`SymbolAttrs.visOnly`), with no inline-only definition, and every
 flattened initialiser has its zero runs merged (as the frontend makes
 them, `DataItem.zeros`). Not excluded: a common object
-(`GlobalVar.common`), which resolution leaves common, though it may
-erase its visibility (`Linked.objDefs` keeps one of the common
-definitions of a name). -/
+(`GlobalVar.common`), which resolution leaves common (it may erase its
+visibility) and `ResolveOK.commonWeak` refuses weak (`Linked.objDefs`
+keeps one of the common definitions of a name). -/
 structure Linked.VisOnly (L : Linked) : Prop where
   objAttrs : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.attrs.visOnly = true
   funAttrs : ∀ P ∈ L.units, ∀ f ∈ P.functions.toList, f.attrs.visOnly = true
