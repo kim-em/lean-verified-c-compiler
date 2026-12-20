@@ -52,6 +52,29 @@ first four bytes `[0x402000, 0x402004)`, with two 4-byte reads: `adj` of
   the ranges, through `wpA_ld64` and `oreach_of_seqWpA`),
   `two_second_overlaps` (with the second load across the range's start,
   the sequence has no `SeqWpA`, though the first load avoids it).
+* `choiceRev_not_accA`: the machine choice reversed (adjacent on `false`,
+  Kraken's default; across the range on `true`) fails too.
+* `later_range_label`: `ovl`'s label matches the empty block against a
+  range it avoids, and not once the range it touches is appended.
+* `quiet_two`: an adjacent read and a disjoint write lift in order and
+  match the empty block (`ECtx.quiet`).
+* `refused_read_then`, `refused_write_then`, `readOnly_write_then`: a
+  refused request across the range stops the tree although its follow-on,
+  a request of the range itself, would be granted and alone fails `AccA`.
+* `read_at_top_wpA`, `wrap_none_wpA`: the split through `wpA_read` (one
+  granted span ending at `2 ^ 64`) and through `wpA_read_none` and
+  `wpA_write_none` (the wrapping request's only fault is the refusal of
+  its first span, and it grants nothing).
+* `stack_top_range`: with a nonempty range starting at `top` and no
+  volatile byte in the stack, a span ending at `top` avoids the ranges
+  (`spanAvoid_of_volB`), the one crossing into the range does not.
+* `narrow_loads`: at `0x401fff`, `wpA_ldzx8` avoids the range, while
+  `wpA_ldzx16` and `wpA_ld32` grant 2- and 4-byte spans, which overlap it.
+* `store_adj`: a 32-bit store just past the range, through `wpA_st`,
+  grants that write, whose label matches the empty block; two bytes lower
+  it does not.
+* `twoL_ev`: a placed load, inert label and load complete a one-step
+  source step (`ev_of_seqWpA` with `ECtx.quiet`).
 -/
 
 namespace VerifiedCC.Proof.Emit.QuietInTests
@@ -434,5 +457,262 @@ theorem two_second_overlaps {I : Image} {l : Kraken.Label} {pc : Int64} {s : Mac
   simp only [get64_set64_other _ (show Reg64.rsi ≠ .rax by decide)] at hav
   rw [hrsi, dX_volRanges] at hav
   revert hav; unfold SpanAvoid; decide
+
+/-! ### Second review round -/
+
+/-- The choice reversed: adjacent on `false` (Kraken's default), across
+the range on `true`. -/
+def choiceRev (s : MachineData) : Kraken.Effects MachineData :=
+  .undefined (α := Bool) fun b => .require_read_access (if b then ovl.span else adj.span) fun _ => .done ⟨s, 0⟩
+
+theorem choiceRev_not_accA (s : MachineData) : ¬ AccA allP (SpanAvoid dX.volRanges) (choiceRev s) :=
+  fun h => ovl_not_avoid ((h true) trivial).1
+
+/-- A boundary context with the ranges `R`. -/
+def ctxR (R : List (Nat × Nat)) : Abi.Ctx := ⟨Open.addrNat dL, R⟩
+
+/-- `ovl`'s label matches the empty block against a range it avoids, and
+not once the range it touches is appended. -/
+theorem later_range_label (I : Open.Image) (s : MachineState) (m' : Option DataMem) :
+    LblBy (Abi.EvMatch (ctxR [(0x500000, 0x500004)])) (Open.memLabel I s m' [ovl]) [] ∧
+      ¬ LblBy (Abi.EvMatch (ctxR [(0x500000, 0x500004), (0x402000, 0x402004)])) (Open.memLabel I s m' [ovl]) [] := by
+  refine ⟨quietIn_lblBy (memLabel_quietIn I s m' fun a ha => by
+    rw [List.mem_singleton] at ha; subst ha; exact later_range.1), fun h => ?_⟩
+  have ha : (Abi.liftAccess s.data.dmem m' [ovl] [] ovl).addr = 0x402002 := rfl
+  have hw : (Abi.liftAccess s.data.dmem m' [ovl] [] ovl).width = 4 := rfl
+  change Abi.EvMatch (ctxR _) (.mem _ [Abi.liftAccess s.data.dmem m' [ovl] [] ovl]) [] at h
+  cases h with
+  | mem h =>
+    cases h with
+    | skip hn _ =>
+      exact hn ⟨(0x402000, 0x402004), by simp [ctxR], by decide, by rw [hw]; decide, by rw [ha]; decide,
+        by rw [ha, hw]; decide⟩
+
+/-- An adjacent read and a disjoint write: both lifted, in order, and the
+label matches the empty block. -/
+theorem quiet_two (al : Mx.Func → Assignment) (pl : Placement) (s : MachineState) (m' : Option DataMem) :
+    Open.memLabel (dE al pl).I s m' [adj, wr 0x500000 4] =
+        some (.mem (Open.xchgAt (dE al pl).I.base s.pc)
+          [Abi.liftAccess s.data.dmem m' [adj, wr 0x500000 4] [] adj,
+           Abi.liftAccess s.data.dmem m' [adj, wr 0x500000 4] [adj] (wr 0x500000 4)]) ∧
+      LblBy (dE al pl).EM (Open.memLabel (dE al pl).I s m' [adj, wr 0x500000 4]) [] := by
+  refine ⟨rfl, ECtx.quiet (E := dE al pl) (memLabel_quietIn (R := (dE al pl).X.volRanges) _ s m' fun a ha => ?_)⟩
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl
+  · exact adj_avoid
+  · show SpanAvoid dX.volRanges _
+    rw [dX_volRanges]; unfold SpanAvoid wr; decide
+
+theorem readBytes_none_of {m : Nat → Option (BitVec 8)} {a n k : Nat} (hk : k < n) (hb : m (a + k) = none) :
+    readBytes m a n = none := by
+  cases h : readBytes m a n with
+  | none => rfl
+  | some bs =>
+    obtain ⟨hl, hk'⟩ := mapM_range_some n bs h
+    have := hk' k hk
+    rw [hb, List.getElem?_eq_getElem (by omega)] at this; cases this
+
+/-! ### Refusals with a follow-on that would be granted -/
+
+/-- A refused read across the range's end, then a read of the range
+itself, which is mapped: the refusal stops the tree, though the follow-on
+alone is granted and fails avoidance. -/
+theorem refused_read_then (I : Image) {m : DataMem} (hu : byte m 0x402005 = none)
+    (hm : ∀ a, 0x402000 ≤ a → a < 0x402004 → (byte m a).isSome) (k : Unit → Effects) :
+    AccA (I.perms m) (SpanAvoid dX.volRanges)
+        (.require_read_access ovl.span fun _ => .require_read_access (rd 0x402000 4).span k) ∧
+      (∀ o accs, OutA (I.perms m) (.require_read_access ovl.span fun _ =>
+          .require_read_access (rd 0x402000 4).span k) o accs → o = .fault (.noRead ovl.span) ∧ accs = []) ∧
+      (I.perms m).read (rd 0x402000 4).span ∧
+      ¬ AccA (I.perms m) (SpanAvoid dX.volRanges) (.require_read_access (rd 0x402000 4).span k) := by
+  have hn : ¬ (I.perms m).read ovl.span := fun h => by
+    have := h 0x402005 (by decide) (by decide); rw [hu] at this; cases this
+  have hg : (I.perms m).read (rd 0x402000 4).span := fun a h1 h2 => hm a h1 h2
+  have hov : ¬ SpanAvoid dX.volRanges (rd 0x402000 4) := by rw [dX_volRanges]; unfold SpanAvoid rd; decide
+  refine ⟨fun h => absurd h hn, fun o accs h => ?_, hg, fun h => hov (h hg).1⟩
+  cases h with
+  | readOk hp _ => exact absurd hp hn
+  | readBad _ => exact ⟨rfl, rfl⟩
+
+/-- The write analogue, with `[0x402000, 0x402004)` mapped and writable. -/
+theorem refused_write_then (I : Image) (hro : I.readOnly = []) {m : DataMem} (hu : byte m 0x402005 = none)
+    (hm : ∀ a, 0x402000 ≤ a → a < 0x402004 → (byte m a).isSome) (k : Unit → Effects) :
+    AccA (I.perms m) (SpanAvoid dX.volRanges)
+        (.require_write_access ovl.span fun _ => .require_write_access (wr 0x402000 4).span k) ∧
+      (∀ o accs, OutA (I.perms m) (.require_write_access ovl.span fun _ =>
+          .require_write_access (wr 0x402000 4).span k) o accs → o = .fault (.noWrite ovl.span) ∧ accs = []) ∧
+      (I.perms m).write (wr 0x402000 4).span ∧
+      ¬ AccA (I.perms m) (SpanAvoid dX.volRanges) (.require_write_access (wr 0x402000 4).span k) := by
+  have hn : ¬ (I.perms m).write ovl.span := fun h => by
+    have := h.1 0x402005 (by decide) (by decide); rw [hu] at this; cases this
+  have hg : (I.perms m).write (wr 0x402000 4).span :=
+    ⟨fun a h1 h2 => hm a h1 h2, Image.spanWritable_of_nil hro _⟩
+  have hov : ¬ SpanAvoid dX.volRanges (wr 0x402000 4) := by rw [dX_volRanges]; unfold SpanAvoid wr; decide
+  refine ⟨fun h => absurd h hn, fun o accs h => ?_, hg, fun h => hov (h hg).1⟩
+  cases h with
+  | writeOk hp _ => exact absurd hp hn
+  | writeBad _ => exact ⟨rfl, rfl⟩
+
+/-- `[0x402000, 0x402008)` mapped, its upper four bytes read-only: the
+write across `0x402004` is refused (though its span is readable), and the
+follow-on write of `[0x402000, 0x402004)` would be granted. -/
+theorem readOnly_write_then (I : Image) {m : DataMem}
+    (hm : ∀ a, 0x402000 ≤ a → a < 0x402008 → (byte m a).isSome) (k : Unit → Effects) :
+    let J : Image := { I with readOnly := [(0x402004, 0x402008)] }
+    (J.perms m).read ovl.span ∧ ¬ (J.perms m).write ovl.span ∧ (J.perms m).write (wr 0x402000 4).span ∧
+      AccA (J.perms m) (SpanAvoid dX.volRanges)
+        (.require_write_access ovl.span fun _ => .require_write_access (wr 0x402000 4).span k) ∧
+      (∀ o accs, OutA (J.perms m) (.require_write_access ovl.span fun _ =>
+          .require_write_access (wr 0x402000 4).span k) o accs → o = .fault (.noWrite ovl.span) ∧ accs = []) ∧
+      ¬ AccA (J.perms m) (SpanAvoid dX.volRanges) (.require_write_access (wr 0x402000 4).span k) := by
+  intro J
+  have l1 : ovl.span.lower.val = 0x402002 := rfl
+  have u1 : ovl.span.upper.val = 0x402006 := by decide
+  have l2 : (wr 0x402000 4).span.lower.val = 0x402000 := rfl
+  have u2 : (wr 0x402000 4).span.upper.val = 0x402004 := by decide
+  have hr : (J.perms m).read ovl.span := fun a h1 h2 => hm a (by rw [l1] at h1; omega) (by rw [u1] at h2; omega)
+  have hn : ¬ (J.perms m).write ovl.span := fun h =>
+    h.2 0x402004 (by decide) (by decide) ⟨_, List.mem_singleton_self _, by decide, by decide⟩
+  have hg : (J.perms m).write (wr 0x402000 4).span := by
+    refine ⟨fun a h1 h2 => hm a (by rw [l2] at h1; omega) (by rw [u2] at h2; omega),
+      fun a h1 h2 ⟨r, hr', h3, h4⟩ => ?_⟩
+    simp only [J, List.mem_singleton] at hr'; subst hr'
+    rw [u2] at h2; simp at h3; omega
+  have hov : ¬ SpanAvoid dX.volRanges (wr 0x402000 4) := by rw [dX_volRanges]; unfold SpanAvoid wr; decide
+  refine ⟨hr, hn, hg, fun h => absurd h hn, fun o accs h => ?_, fun h => hov (h hg).1⟩
+  cases h with
+  | writeOk hp _ => exact absurd hp hn
+  | writeBad _ => exact ⟨rfl, rfl⟩
+
+/-! ### The split, through the access lemmas -/
+
+/-- A mapped read ending at `2 ^ 64`, through `wpA_read`: its one granted
+span is `accSpan` of its 4 bytes. -/
+theorem read_at_top_wpA (I : Image) {m : DataMem} (t : MachineState)
+    (hr : (readBytes (byte m) (BitVec.ofNat 64 (2 ^ 64 - 4)).toNat 4).isSome) :
+    WpA I m (· = .read (accSpan (BitVec.ofNat 64 (2 ^ 64 - 4)) 4)) (fun _ => False) (· = t)
+      (Kraken.require_access .require_read_access (BitVec.ofNat 64 (2 ^ 64 - 4)) 4 fun _ => .done t) :=
+  wpA_read _ 4 hr rfl ⟨rfl, trivial⟩
+
+/-- The wrapping read and write from `2 ^ 64 - 2`, with the top byte
+unmapped: through `wpA_read_none` and `wpA_write_none`, under an access
+condition no span meets and a fault condition that admits only the
+refusal of the first span. -/
+theorem wrap_none_wpA (I : Image) {m : DataMem} (hu : byte m (2 ^ 64 - 1) = none) (ok : Unit → Effects) :
+    let first : Std.Rco Kraken.AddressBound := ⟨(BitVec.ofNat 64 (2 ^ 64 - 2)).toFin.castSucc, Fin.last _⟩
+    WpA I m (fun _ => False) (· = .noRead first) (fun _ => False)
+        (Kraken.require_access .require_read_access (BitVec.ofNat 64 (2 ^ 64 - 2)) 4 ok) ∧
+      WpA I m (fun _ => False) (· = .noWrite first) (fun _ => False)
+        (Kraken.require_access .require_write_access (BitVec.ofNat 64 (2 ^ 64 - 2)) 4 ok) := by
+  intro first
+  have hr : readBytes (byte m) (BitVec.ofNat 64 (2 ^ 64 - 2)).toNat (4 : UInt64).toNat = none :=
+    readBytes_none_of (k := 1) (by decide) (by rw [show (BitVec.ofNat 64 (2 ^ 64 - 2)).toNat + 1 = 2 ^ 64 - 1 by decide]; exact hu)
+  have he : accSpan (BitVec.ofNat 64 (2 ^ 64 - 2)) (4 : UInt64).toNat = first := by
+    simp only [accSpan, first, Std.Rco.mk.injEq, true_and]; apply Fin.ext; decide
+  exact ⟨wpA_read_none _ 4 hr hu (by rw [he]) ok, wpA_write_none _ 4 hr hu (by rw [he]) ok⟩
+
+/-! ### A range starting at `top` -/
+
+/-- With a nonempty volatile range starting at `top` and no volatile byte
+in the stack (`volsOff`'s condition), a span ending at `top` avoids the
+ranges (`spanAvoid_of_volB`); the span crossing into the range does not. -/
+theorem stack_top_range (FL : Bridge.FlatLayout) {lo top : Nat} (hlt : lo + 4 ≤ top) (htop : top + 4 < 2 ^ 64)
+    (hoff : ∀ x, lo ≤ x → x < top → FL.volB x = false) (hR : (top, top + 4) ∈ FL.vols) :
+    SpanAvoid FL.vols (rd (top - 4) 4) ∧ ¬ SpanAvoid FL.vols (rd (top - 4) 8) := by
+  have h1 : (BitVec.ofNat 64 (top - 4)).toNat = top - 4 := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  refine ⟨spanAvoid_of_volB fun x hx1 hx2 => hoff x ?_ ?_, fun hA => ?_⟩
+  · simp only [rd, DataAccess.span, accSpan_lower, h1] at hx1; omega
+  · simp only [rd, DataAccess.span, accSpan_upper, h1] at hx2; omega
+  · have := hA _ hR (by simp) (by simp only [rd, DataAccess.span, accSpan_lower, accSpan_upper, h1]; omega)
+    simp only [rd, DataAccess.span, accSpan_lower, accSpan_upper, h1] at this
+    omega
+
+/-! ### Narrow loads and a store -/
+
+/-- The 1-byte load at `0x401fff` avoids the range; the 2- and 4-byte
+loads there are granted spans of 2 and 4 bytes, which overlap it. -/
+theorem narrow_loads [Kraken.Labels] [SymbolResolver] {I : Image} {s : MachineData} {p : Std.Rco Int64}
+    {f : MachineData → MachineState} {jmp : Int64 → MachineData → Effects} {a : AddrExpr} {R : Reg64}
+    {b1 b2 b4 : List (BitVec 8)} (hp : I.canExec p) (ha : eaddr s a p = BitVec.ofNat 64 0x401fff)
+    (h1 : readBytes (byte s.dmem) 0x401fff 1 = some b1) (h2 : readBytes (byte s.dmem) 0x401fff 2 = some b2)
+    (h4 : readBytes (byte s.dmem) 0x401fff 4 = some b4) :
+    WpA I s.dmem (SpanAvoid dX.volRanges) (fun _ => False) (fun _ => True)
+        (Directive.interp (i64 (w := .W32) (.movzx (w' := .W8) (.reg (r32 R)) (.mem a))) s p
+          (fun d => .done (f d)) jmp) ∧
+      WpA I s.dmem (· = .read (accSpan (BitVec.ofNat 64 0x401fff) 2)) (fun _ => False) (fun _ => True)
+        (Directive.interp (i64 (w := .W32) (.movzx (w' := .W16) (.reg (r32 R)) (.mem a))) s p
+          (fun d => .done (f d)) jmp) ∧
+      WpA I s.dmem (· = .read (accSpan (BitVec.ofNat 64 0x401fff) 4)) (fun _ => False) (fun _ => True)
+        (Directive.interp (i64 (w := .W32) (.mov (.reg (r32 R)) (.mem a))) s p (fun d => .done (f d)) jmp) ∧
+      SpanAvoid dX.volRanges (.read (accSpan (BitVec.ofNat 64 0x401fff) 1)) ∧
+      ¬ SpanAvoid dX.volRanges (.read (accSpan (BitVec.ofNat 64 0x401fff) 2)) ∧
+      ¬ SpanAvoid dX.volRanges (.read (accSpan (BitVec.ofNat 64 0x401fff) 4)) := by
+  have e : (BitVec.ofNat 64 0x401fff).toNat = 0x401fff := by decide
+  have hav1 : SpanAvoid dX.volRanges (.read (accSpan (BitVec.ofNat 64 0x401fff) 1)) := by
+    rw [dX_volRanges]; unfold SpanAvoid; decide
+  refine ⟨wpA_ldzx8 hp ha (by rw [e]; exact h1) hav1 ⟨trivial, trivial⟩,
+    wpA_ldzx16 hp ha (by rw [e]; exact h2) rfl ⟨trivial, trivial⟩,
+    wpA_ld32 hp ha (by rw [e]; exact h4) rfl ⟨trivial, trivial⟩, hav1, ?_, ?_⟩ <;>
+    (rw [dX_volRanges]; unfold SpanAvoid; decide)
+
+/-- A mapped, writable 32-bit store to `[0x402004, 0x402008)`, through
+`wpA_st`: its one granted access is that write, and the step's label
+matches the empty block; two bytes lower, the write overlaps the range. -/
+theorem store_adj [Kraken.Labels] [SymbolResolver] (al : Mx.Func → Assignment) (pl : Placement) {I : Image}
+    {s : MachineData} {p : Std.Rco Int64} {f : MachineData → MachineState} {jmp : Int64 → MachineData → Effects}
+    {a : AddrExpr} {R : Reg64} {old : List (BitVec 8)} (hp : I.canExec p)
+    (ha : eaddr s a p = BitVec.ofNat 64 0x402004) (hr : readBytes (byte s.dmem) 0x402004 4 = some old)
+    (hW : ∀ x, 0x402004 ≤ x → x < 0x402008 → ¬ I.ReadOnlyAt x) (t : MachineState) (m' : Option DataMem) :
+    WpA I s.dmem (fun x => x = wr 0x402004 4 ∧ SpanAvoid dX.volRanges x) (fun _ => False) (fun _ => True)
+        (Directive.interp (i64 (w := .W32) (.mov (.mem a) (.reg (.low R .W32)))) s p (fun d => .done (f d)) jmp) ∧
+      LblBy (dE al pl).EM (Open.memLabel (dE al pl).I t m' [wr 0x402004 4]) [] ∧
+      ¬ LblBy (dE al pl).EM (Open.memLabel (dE al pl).I t m' [wr 0x402002 4]) [] := by
+  have e : (BitVec.ofNat 64 0x402004).toNat = 0x402004 := by decide
+  have hav : SpanAvoid dX.volRanges (wr 0x402004 4) := by rw [dX_volRanges]; unfold SpanAvoid wr; decide
+  refine ⟨wpA_st (w := .W32) hp ha (by rw [e]; exact hr) (by rw [e]; exact hW) ⟨rfl, hav⟩ ⟨trivial, trivial⟩,
+    ECtx.quiet (E := dE al pl) (memLabel_quietIn (R := (dE al pl).X.volRanges) _ t m' fun x hx => by
+      rw [List.mem_singleton] at hx; subst hx; exact hav), fun h => ?_⟩
+  have ha' : (Abi.liftAccess t.data.dmem m' [wr 0x402002 4] [] (wr 0x402002 4)).addr = 0x402002 := rfl
+  have hw' : (Abi.liftAccess t.data.dmem m' [wr 0x402002 4] [] (wr 0x402002 4)).width = 4 := rfl
+  change Abi.EvMatch dX (.mem _ [Abi.liftAccess t.data.dmem m' [wr 0x402002 4] [] (wr 0x402002 4)]) [] at h
+  cases h with
+  | mem h =>
+    cases h with
+    | skip hn _ =>
+      refine hn ?_
+      rw [dX_volRanges]
+      exact ⟨(0x402000, 0x402004), List.mem_singleton_self _, by decide, by rw [hw']; decide, by rw [ha']; decide,
+        by rw [ha', hw']; decide⟩
+
+/-! ### A placed sequence completing a source step -/
+
+/-- A load, an inert label, then a load. -/
+def twoL (l : Kraken.Label) : List (Kraken.Sized Directive) := sized [ldAt .rax .rcx, .label l, ldAt .rdx .rsi]
+
+/-- **The placed run completes a one-step source step** (`ev_of_seqWpA`
+with `ECtx.quiet` of the context for `dL`, whose ranges are `dX`'s): the
+loads just past and just before the range are quiet in it. -/
+theorem twoL_ev (al : Mx.Func → Assignment) (pl : Placement) {I : Open.Image} (hG : ExeGood I.base)
+    {ctl : List Open.Ctl} {h : Open.Heap} {j : Nat} {l : Kraken.Label} {s : MachineState} {b1 b2 : List (BitVec 8)}
+    {σ : Type} {S : LTS σ C.Event} {s₀ s₁ : σ} (hsrc : S.step s₀ none s₁)
+    (hP : PlacedAt I.base j (twoL l)) (hR : ORunnable I ctl j (twoL l)) (hpc : s.pc = I.base.exe.addrOf j)
+    (hS : Spans I.base (I.base.exe.addrOf j) (twoL l))
+    (hrcx : s.data.regs.get64 .rcx = BitVec.ofNat 64 0x402004) (hrsi : s.data.regs.get64 .rsi = BitVec.ofNat 64 0x401ff8)
+    (h1 : readBytes (byte s.data.dmem) 0x402004 8 = some b1) (h2 : readBytes (byte s.data.dmem) 0x401ff8 8 = some b2) :
+    ∃ n, Ev (dE al pl).EM (Open.lts I) S (fun _ s' => s' = s₁) s₀ n (.run s ctl h) := by
+  letI := I.base.exe.labels; letI := I.base.exe.resolver
+  refine ev_of_seqWpA (R := (dE al pl).X.volRanges) (Q := fun _ => True) (ECtx.quiet (E := dE al pl)) hG hP hR
+    ⟨_, _, rfl, rfl⟩ hpc ?_ fun t _ _ => ⟨s₁, Plus.step (l := none) hsrc (Star.refl _), rfl⟩
+  obtain ⟨hS1, -, hS2, -⟩ := hS
+  show SeqWpA I.base (fun _ => False) (SpanAvoid dX.volRanges) _ _ _ _
+  refine wpA_ld64 hS1 (eaddr_atReg0 _ _ _) (by rw [hrcx, bv_toNat_lit _ (by decide)]; exact h1) ?_
+    ⟨⟨rfl, ⟨rfl, ?_⟩, trivial⟩, trivial⟩
+  · rw [hrcx, dX_volRanges]; unfold SpanAvoid; decide
+  refine wpA_ld64 (bs := b2) hS2 (eaddr_atReg0 _ _ _) ?_ ?_ ⟨⟨rfl, trivial⟩, trivial⟩
+  · simp only [get64_set64_other _ (show Reg64.rsi ≠ .rax by decide)]
+    rw [hrsi, bv_toNat_lit _ (by decide)]; exact h2
+  · simp only [get64_set64_other _ (show Reg64.rsi ≠ .rax by decide)]
+    rw [hrsi, dX_volRanges]; unfold SpanAvoid; decide
 
 end VerifiedCC.Proof.Emit.QuietInTests
