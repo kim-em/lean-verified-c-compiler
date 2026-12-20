@@ -10744,14 +10744,14 @@ under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
 lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
 `section` attribute, for instance), as long as no attribute the frontend
 discards or does not see changes GCC's choice. *Sketch; the driver's
-rules are normative:* the placement attributes `noinit`, `retain` and
-`persistent`, and the symbol attributes written after a pointer
-declarator's `*` (`common`, `nocommon`, `section`, `weak` and others,
+rules are normative:* for instance `noinit` or `retain`, or a symbol
+attribute written after a pointer declarator's `*` (`common`,
+`nocommon`, `section`, `weak` and others,
 `Driver.PlacementAttr.pointerAttrs`), with which GCC and the frontend
-may disagree on whether the object is common; the driver
-refuses them on its source path (*Refusals kept for agreement with
-GCC*), and a client of the source semantics alone must exclude them
-itself. GNU ld then lets an ordinary
+may disagree on whether the object is common. The driver refuses these
+on its source path, with other placement attributes (*Refusals kept for
+agreement with GCC*), and a client of the source semantics alone must
+exclude them itself. GNU ld then lets an ordinary
 definition of another unit prevail over it; the model refuses that pair
 (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
