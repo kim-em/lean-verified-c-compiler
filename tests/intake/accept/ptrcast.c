@@ -29,10 +29,8 @@ static int same(int *p, struct span *s, byte **pp) {
 int main(void) {
   struct span s = { 3, 5 };
   fill((byte *)buf, &s, 7);
-  int sum = 0;
   for (int i = 0; i < 32; i++)
-    sum += buf[i];
-  if (sum != 35 || buf[2] != 0 || buf[3] != 7 || buf[7] != 7 || buf[8] != 0) return 1;
+    if (buf[i] != (i >= 3 && i <= 7 ? 7 : 0)) return 1;
   int x = 41;
   byte *b = buf;
   if (!same(&x, &s, &b) || x != 42 || s.count != 6 || b != buf + 1) return 2;

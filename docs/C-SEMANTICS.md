@@ -12303,7 +12303,9 @@ numbers here are C17's (unchanged from C11).
 Constructs with small rules of their own. The intake refuses each of them
 (`Slice`: `slice.type`, `slice.expr`, `slice.pragma`, `slice.function`,
 `slice.range`, `slice.goto-back`), so they are for the semantics, not
-yet for the compiler, with one exception: the intake checks only the
+yet for the compiler, except the identity casts of object pointers,
+which the intake admits since #808 (function pointers' stay refused),
+and one more exception: the intake checks only the
 declarations a unit uses (`Slice.check`), so an unused `_Noreturn`
 prototype in one unit passes it, and makes a return from the function
 another unit defines undefined (`Linked.NoreturnFn`,
@@ -12330,8 +12332,9 @@ undefined). Model choices are marked *(choice)*.
   compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
-  `cast` conversion, not `pointerToPointer`) is the value itself
-  (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
+  `cast` conversion, not `pointerToPointer`; the intake admits it for an
+  object pointer of the slice since #808, `Slice.identityPtrCast`) is
+  the value itself (`Conv.castPtr`, 6.3p2), also to a pointer to an atomic or complex
   type (`cast_ptr_identity_atomic`, `cast_ptr_identity`: `tyCompat`
   relates these types to themselves since 6.2.7p1 is followed, *Type
   compatibility*). So is GNU's cast

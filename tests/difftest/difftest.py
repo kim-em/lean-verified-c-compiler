@@ -141,12 +141,11 @@ class Config:
         check, or None. Under voidptr the lexical check admits a cast to
         `int *` or `void *` of any operand but a standalone nonzero integer
         literal:
-        it cannot tell an identity pointer cast from the permitted
-        conversions, so a reducer could
-        turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
-        intake refused before #808, and keep a cut-compile-fail for the
-        wrong reason: a +voidptr case is reduced under the real slice
-        check only (kept since #808, which admits that cast). So is
+        it does not know the operand's type, so it passes casts the
+        intake refuses, such as `*(int *)(void *)(k ? &x : p)` with `int
+        *p`, whose arms the intake classifies differently (`slice.expr`),
+        and a reducer could keep a cut-compile-fail for the wrong reason:
+        a +voidptr case is reduced under the real slice check only. So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
         `sizeof LIT` call in an array bound, a declaration jumped over)."""

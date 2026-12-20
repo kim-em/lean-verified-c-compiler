@@ -217,7 +217,7 @@ stays refused, and so does the alignment of an aligned typedef.
     (`[conv.discards-qualifiers]`). A write
     through the cast pointer is defined when the object was not
     defined `const` (6.7.3p6; `accept/const.c`). An identity `cast` (to the same type, qualifiers
-  included) stays refused.
+  included) of an object pointer is admitted since #808 (*`void *`*).
 * `Typed` compares slice types, so it is unchanged: the operands of an
   assignment, the arguments of a call and the parameters of a definition
   have one slice type whatever their qualifiers. The totality proof from

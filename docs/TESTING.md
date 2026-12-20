@@ -778,11 +778,10 @@ hold:
   rejects for being outside the slice (under the lexical one it can, see
   below; a
   `+voidptr` case is reduced only under the real check: the lexical one
-  cannot tell an identity pointer cast from a permitted pointer
-  conversion, as it does not know the operand's type (for the
-  operands of the casts `--allow voidptr` admits, see `check_slice.py`), so the identity cast
-  `*(int *)&x`, which the intake refused before #808 admitted identity
-  casts of object pointers, would pass it; so is a
+  does not know a cast operand's type (for the operands of the casts
+  `--allow voidptr` admits, see `check_slice.py`), so it passes casts
+  the intake refuses, such as `*(int *)(void *)(k ? &x : p)` with `int
+  *p`, whose arms the intake classifies differently (`slice.expr`); so is a
   `+strinit` case, see `difftest.Config.lexical_unreducible`);
 - the reference still compiles under the `-Werror` set;
 - the reference terminates;

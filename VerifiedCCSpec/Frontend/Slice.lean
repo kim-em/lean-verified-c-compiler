@@ -2692,8 +2692,7 @@ mutual
 /-- The typed static initialiser the frontend keeps beside the flattened
 bytes (PR 10, second review): its scalar expressions are checked like an
 automatic initialiser's (`checkExpr`), so a conversion or form outside the
-slice is rejected even when its value flattens to allowed bytes (`int a;
-int *p = (int *)&a;`, an identity cast, is the address of `a`). A
+slice is rejected even when its value flattens to allowed bytes. A
 pointer-to-integer conversion the frontend retains in a static
 initializer, as it does of an address (`unsigned long t = (unsigned
 long)&x;`, which C17 6.6p10 leaves to the implementation and GCC

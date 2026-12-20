@@ -59,8 +59,8 @@ other than `cast` applied to a pointer. -/
 def convOk (k : ConvKind) (e : Expr) : Bool := !(Typed.intConv k && k != .cast && Typed.isPtr e)
 
 mutual
-/-- Every local `e` names is in `B`, and no integer conversion kind is
-applied to a pointer in it. -/
+/-- Every local `e` names is in `B`, and no integer conversion kind other
+than `cast` is applied to a pointer in it (`convOk`). -/
 def scE (B : List String) : Expr → Bool
   | .mk n _ _ _ => scN B n
 

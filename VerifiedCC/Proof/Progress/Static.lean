@@ -437,8 +437,9 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (.globalVar (hc.resolve f h hf))
   · cases h
 
-/-- An integer conversion kind, which `Scoped` admits on integers only,
-and as a `cast` on a pointer, `Typed`'s identity pointer cast
+/-- An integer conversion kind. `Scoped` refuses its kinds other than
+`cast` on a pointer operand; `Typed` gives the operand and result types:
+integers, or for a `cast` of a pointer the identity pointer cast
 (`Slice.identityPtrCast`, `C.CastSame`). -/
 theorem ge_convInt {fl cf fe : Bool} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
     (ih : IHE L a P B fl e) (hk : Typed.intConv k = true)
