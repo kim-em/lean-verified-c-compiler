@@ -205,7 +205,8 @@ def linkL0 (cs : List Component) (envRet : Label) : Linked :=
     envRet
     symbols := wins.map (·.2)
     vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
-    relro := [] }
+    relro := []
+    profile := .exe }
 
 /-- The linked program a successful `link` returns: its `let`-bound `L`
 (`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
