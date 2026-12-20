@@ -97,8 +97,8 @@ section
 variable {L : Linked} {E : EnvSpec} {u bp bc : Nat}
 
 /-- **`print_long`'s body makes the calls of `putchar` for
-`longText v`** (`PrintSpec`), given the value of `-v` (`hneg`), by
-induction on `|v|` (module documentation). -/
+`longText v`** (`PrintSpec`), given the value of `-v` (`hneg`,
+`pureVal_negL`), by induction on `|v|` (module documentation). -/
 theorem printSpec_of (hL : PlLink L E u bp bc)
     (hneg : ∀ {b : BlockId} {M : Mem} {x : Int}, cellVal M b 8 true 8 = some x → -2 ^ 63 < x → x < 2 ^ 63 →
       ∀ l, pureVal (plCtx L u b) M (negL l) = some (-x)) :
@@ -254,6 +254,15 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
     have hi : PlInv L E u m n (plEntry m v) := ⟨he.ok, he.ext, he.pe, he.cv.trans (by rw [e]), he.vblk⟩
     have := tail [] _ [] htext .nil hi
     rwa [List.append_nil] at this
+
+/-- **`print_long`'s body makes the calls of `putchar` for
+`longText v`** (`PrintSpec`). -/
+theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc :=
+  printSpec_of hL fun hc h0 h1 l => pureVal_negL hL.target hc h0 h1 l
 end
+
+/-- **`print_long`'s specification holds** (`PrintSpecOK`: of every link
+and environment with `PlLink`). -/
+theorem printSpecOK : PrintSpecOK := fun hL => printSpec hL
 
 end TrackerTheorems.Ptrdiff

@@ -9,7 +9,8 @@ import TrackerTheorems.Ptrdiff.PrintBody
 
 Its activation, the x86-64 layout of `long`, and the values of the
 body's pure expressions with the parameter's cell holding `x`: the
-conditions `v < 0` and `v >= 10`, and, for `x = n` non-negative, the
+conditions `v < 0` and `v >= 10`, the negation `-v` of a `v` other than
+`LONG_MIN`, and, for `x = n` non-negative, the
 argument `v / 10` of the recursive call and the argument
 `'0' + (int)(v % 10)` of the call of `putchar`, the code of `n`'s last
 decimal digit (signed division and remainder truncate, C17 6.5.5p6,
@@ -72,6 +73,14 @@ theorem pureVal_condNeg (l : List SrcPos) :
     pureVal (plCtx L u b) M (condNeg l) = some (if x < 0 then 1 else 0) := by
   rw [pureVal, pureVal_rdL hT hc, pureVal_cL hT (by decide) (by decide)]
   simp (config := { decide := true }) [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
+
+/-- `-v`, for `v` not `LONG_MIN`. -/
+theorem pureVal_negL (h0 : -2 ^ 63 < x) (h1 : x < 2 ^ 63) (l : List SrcPos) :
+    pureVal (plCtx L u b) M (negL l) = some (-x) := by
+  rw [pureVal, pureVal_rdL hT hc]
+  simp (config := { decide := true }) only [intTy, Ast.Expr.ty, QualType.ty, QualType.quals, arithIntOf, ↓reduceIte,
+    intUnary, checkS]
+  rw [ite_eq_left (show FitsSigned 64 (-x) from ⟨by omega, by omega⟩)]
 
 /-- `v >= 10`. -/
 theorem pureVal_condGe (l : List SrcPos) :
