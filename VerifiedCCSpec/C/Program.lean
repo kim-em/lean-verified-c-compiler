@@ -475,6 +475,22 @@ model, that follow-up may model a PIE profile instead of refusing it). -/
 def ldAssigned : List String :=
   ["__bss_start", "_edata", "_end", "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "__GNU_EH_FRAME_HDR"]
 
+/-- The C names (`FunctionDecl.name`) of an external symbol are one when
+any declaration of it is `_Noreturn` (or has GNU's `noreturn`
+attribute): over every unit's functions, its entries and the other C
+names of their symbols (`sharedFunctions`), with external linkage.
+`Linked.NoreturnFn` finds the promise by symbol, while GCC keeps it on
+the declarations of the identifier, and C17 6.2.2p2 makes one function
+only of the declarations of one identifier: with `int f(int)` declared
+`noreturn` in one unit and `int r(int) __asm__("f")` defined in another,
+a return of `r` called as `r` is defined in GNU C, and would be
+undefined in the model (`Step.retNoreturnUB`). Such a link is refused
+(`Linked.WF.noreturnNames`; **model restriction**, issue #875). -/
+def Linked.noreturnNamesOK (L : Linked) : Bool :=
+  let ext := L.units.flatMap fun P =>
+    (P.functions.toList ++ P.sharedFunctions.toList).filter (·.linkage == .external)
+  ext.all fun f => !f.noreturn || ext.all fun g => g.symbol != f.symbol || g.name == f.name
+
 /-- What linking requires of the units (and the slice's restrictions on
 declarations, docs/C-SEMANTICS.md, *Linking* and *Restrictions*). -/
 structure Linked.WF (L : Linked) : Prop where
@@ -652,6 +668,9 @@ structure Linked.WF (L : Linked) : Prop where
     ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
       ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
         volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type
+  /-- An external symbol that a unit declares `_Noreturn` has one C name
+  in the units (`Linked.noreturnNamesOK`). -/
+  noreturnNames : L.noreturnNamesOK = true
 
 @[simp] theorem keepFirstCommon_nil : keepFirstCommon [] = [] := rfl
 

@@ -555,14 +555,56 @@ def Linked.resolveGlobal (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (g :
   { g with symbol := r.ren g.symbol, attrs := {}, status := if drop then .declaration else g.status,
            init := if drop then none else g.init.map (mapInit r) }
 
+/-- The C name of the function definition of symbol `s` in the units
+(the first external one with a body that is not an alias), or `s` if
+there is none. -/
+def Linked.defCName (L : Linked) (s : String) : String :=
+  (L.units.findSome? fun P => (P.functions.toList.find? fun g =>
+    g.symbol == s && g.linkage == .external && g.body.isSome && g.attrs.aliasOf.isNone).map (·.name)).getD s
+
+/-- The C name of the first function alias definition of the external
+symbol `s` in the units, if any. When the units have two with different
+C names (a weak one that a later definition overrides, say), both are
+redirected to the target, and whichever this picks, the other is a
+second C name of the target's symbol (`Linked.noreturnNamesOK`), unless
+it is spelled as the target's own identifier. -/
+def Linked.aliasCName (L : Linked) (s : String) : Option String :=
+  L.units.findSome? fun P => (P.functions.toList.find? fun f =>
+    f.linkage == .external && f.symbol == s && f.attrs.aliasOf.isSome).map (·.name)
+
+/-- The C name of a function entry of a unit, resolved. An alias denotes
+its target, so a declaration of the identifier of an alias definition of its symbol
+(`aliasCName`: the alias's own, or another declaration of that
+identifier, in any unit and under any assembler name, C17 6.2.2p2),
+which resolution redirects to the target, takes the C name of the
+target's definition (`defCName`; the name `Linked.noreturnNamesOK`
+compares: an alias is not a second C name of its target's symbol,
+`ResolveOK.aliasNoreturn` checks its promise). Any other identifier
+declared with the alias's symbol keeps its own C name: a second one,
+unless it is spelled as the target's own identifier, which is the same
+function (C17 6.2.2p2). -/
+def Linked.resolvedName (L : Linked) (r : RefMap) (f : FunctionDecl) : String :=
+  if r.ren f.symbol != f.symbol && L.aliasCName f.symbol == some f.name then L.defCName (r.ren f.symbol)
+  else f.name
+
 /-- A function of unit `u`, resolved: without attributes; a declaration
 if it is a dropped weak definition, an alias, or an inline-only
-definition; its symbol and body rewritten. -/
+definition; its symbol, C name (`resolvedName`) and body rewritten. -/
 def Linked.resolveFun (LE : LinkEnv) (L : Linked) (u : Nat) (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
   let drop := (f.definition == .external &&
     (L.dropped LE u f.symbol f.linkage f.attrs || f.attrs.aliasOf.isSome)) || f.definition == .inlineOnly
   { f with symbol := r.ren f.symbol, attrs := {}, definition := if drop then .none else f.definition,
+           name := L.resolvedName r f,
            body := if drop then none else f.body.map fun b => { b with body := mapStmt r b.body } }
+
+/-- Another C name of a symbol of a unit (`sharedFunctions`), resolved:
+its symbol rewritten as an entry's (`resolveFun`), so that
+`Linked.noreturnNamesOK` compares it with the declarations of the symbol
+it denotes. Its C name stays: it is not the entry's, so it is a second C
+name of that symbol unless it is spelled as the target's resolved C name
+(then the same identifier, C17 6.2.2p2, `noreturn_alias_target_spelling`). -/
+def Linked.resolveShared (r : RefMap) (f : FunctionDecl) : FunctionDecl :=
+  { f with symbol := r.ren f.symbol }
 
 /-- The reference map that marks every direct call of `f` as one of
 `f ++ "()"` (no identifier has that spelling), and changes nothing else. -/
@@ -801,7 +843,8 @@ after the others, so that the target's own entry is the one found by
 symbol (`declLinkage`, `Linked.funDefIn`); the inline copies come last,
 none for an inline-only definition GCC emits nothing for (`bodyDead`),
 whose block-scope statics are dropped (`deadStatic`), or for one using
-`__builtin_va_arg_pack`, which no call uses (`inlineUsable`). -/
+`__builtin_va_arg_pack`, which no call uses (`inlineUsable`). The other
+C names of its symbols are redirected too (`resolveShared`). -/
 def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (P : Program) : Program :=
   let r := L.refMap LE ch u P
   let live := liveFns P
@@ -813,7 +856,8 @@ def Linked.resolveUnit (LE : LinkEnv) (L : Linked) (ch : LinkChoice) (u : Nat) (
     functions := ⟨(P.functions.toList.filter (fun f => r.ren f.symbol == f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter (fun f => r.ren f.symbol != f.symbol)).map (L.resolveFun LE u r) ++
       (P.functions.toList.filter fun f => f.definition == .inlineOnly && !bodyDeadIn live f && !usesVaPack f).map
-        (inlineCopy ch u r)⟩ }
+        (inlineCopy ch u r)⟩,
+    sharedFunctions := ⟨P.sharedFunctions.toList.map (Linked.resolveShared r)⟩ }
 
 /-- The typed initialisers' references of what GCC emits (`liveProg`): a
 block-scope `static` of an inline-only body GCC emits nothing for is

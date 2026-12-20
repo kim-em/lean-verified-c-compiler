@@ -61,13 +61,14 @@ def c99 : C.Profile := C.Profile.ofStd .c99
 
 -- The optimisation level each replay compiled at, and the default
 -- visibility of a frozen compile: the options returned are the replay's
--- (an -O1 unit is not handed on at the default -O0).
+-- (an -O1 unit is not handed on at the default -O0), and a frozen unit's
+-- line rows are off (`debugLines`, D1b3a).
 #guard (do
     let a ← p1
     let rs := [← replayOf a "t0" 0 .O1, ← replayOf a "t1" 0 .O0, ← replayOf a "t2" 2 .Os]
     let l ← (ImageCert.check [← entryOf a, ← entryOf a, ← entryOf a] rs).toOption
-    return l.map fun (o, _) => (o.optLevel, o.hiddenDefault)) ==
-  some [(.O1, false), (.O0, false), (.Os, false)]
+    return l.map fun (o, _) => (o.optLevel, o.hiddenDefault, o.debugLines)) ==
+  some [(.O1, false, false), (.O0, false, false), (.Os, false, false)]
 
 -- Another program is refused, and so it is when the lookup key collides
 -- (`key` giving every text one digest): the structural comparison decides.

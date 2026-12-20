@@ -300,6 +300,7 @@ theorem linked_wf : (linked o).WF where
     intro s hs d hd hc
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
     cases hc
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 

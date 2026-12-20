@@ -315,6 +315,7 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨name, hn, rfl, rfl, -⟩ := objDecls_cases o hs hd
     have : (staticDef name).common = false := by rcases hn with rfl | rfl <;> rfl
     rw [this] at hc; cases hc
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 end
 

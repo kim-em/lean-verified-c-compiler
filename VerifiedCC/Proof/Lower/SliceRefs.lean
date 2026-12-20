@@ -409,7 +409,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.2, h.1.1.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
@@ -480,23 +480,21 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
     rw [if_pos hc'] at this; exact this
 
-/-- A checked function's type is prototyped. -/
-theorem checkFunction_prototyped {fl : Bool} {f : FunctionDecl} (h : (checkFunction f fl).rejections.isEmpty = true) :
-    f.type.prototyped = true := by
+theorem checkFunction_prototyped {f : FunctionDecl} {fl : Bool} (h : (checkFunction f fl).rejections.isEmpty = true) :
+    f.type.prototyped = true ∨ (f.linkage = .internal ∧ f.body.isSome = true) := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.1
-  unfold checkFunType at this
-  simp only [rej_append, isEmpty_append] at this
-  have := this.1.1
+  have := h.1.1.1.1.2
   split at this
-  · assumption
+  · next hc =>
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hc
+    exact hc.imp id fun h' => ⟨by have h1 := h'.1; clear h' h; revert h1; cases f.linkage <;> decide, h'.2⟩
   · exact nomatch this
 
 /-- **A function the unit uses and does not define has a prototype.** -/
 theorem used_decl_prototyped {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
-    (hu : f.symbol ∈ C.usedSyms p) : f.type.prototyped = true :=
-  checkFunction_prototyped (used_decl_checked h hf hu)
+    (hu : f.symbol ∈ C.usedSyms p) (hb : f.body = none) : f.type.prototyped = true :=
+  (checkFunction_prototyped (used_decl_checked h hf hu)).resolve_right fun h => by simp [hb] at h
 
 /-- **A used function without external linkage is defined** (`checkStaticDecl`). -/
 theorem linkage_defined {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)

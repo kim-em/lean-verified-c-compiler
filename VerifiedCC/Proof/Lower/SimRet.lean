@@ -93,7 +93,7 @@ theorem retTyR_ofAt {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86
 
 /-- **`RetsOKAt` holds**, at either flag. -/
 theorem retsOKAt (fl : Bool) (ps : List Program) : RetsOKAt fl ps :=
-  fun _ _ _ _ _ _ hf => retTyR_ofAt (func_inv hf).2.1
+  fun _ _ d b _ _ hf => Frontend.Slice.defType_ret d b ▸ retTyR_ofAt (func_inv hf).2.1
 
 /-- What the overall relation needs of the expression match at the
 return of an internal call: a suspended expression, its hole filled
@@ -147,8 +147,9 @@ theorem retInternal_step (hU : Progress.UnitsAt fl (srcL ps)) (hres : ResumesInt
       refine ⟨_, hst, .inr (.inr ⟨meas .skip K', .expr (hA'.setDst dst v) hX hV
         (hres X e c k' a₀ dst _ _ a'' fp e' v _ _ hsusp hpl (passable_not_indet hp) (dstOK_of hdc.1 hrv) hfm)
         (Nat.le_refl _) hs₀ (hdc.2.setDst dst v), ?_⟩)⟩
-      exact InvAt.step hU hst hinv fun m₃ h₃ => by
-          cases h₃; exact objPos_freeAll _ (ret_objPos hinv)
+      exact InvAt.step hU hst hinv (fun m₃ h₃ => by
+          cases h₃; exact objPos_freeAll _ (ret_objPos hinv)) fun m₃ h₃ => by
+          cases h₃; exact noVolMem_freeAll _ (hinv.novol _ rfl)
     · exact ⟨_, .retIndetUB hp, .inl rfl⟩
 
 /-- Returning an indeterminate value into the units. -/
@@ -181,9 +182,13 @@ theorem retOut_step (hU : Progress.UnitsAt fl (srcL ps)) (hR : RetsOKAt fl ps) {
       C.Step.retOut (L := srcL ps) (E := E) (log := log) (hs.notInternal hn) hr' hx' (hsn.ext _)
     refine ⟨_, hst, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn r).recordEv _)
       (memEq_withExt m₃.recordRet m.extDefs), ?_⟩)⟩
-    exact InvAt.step hU hst hinv fun m₄ h₄ => by
+    exact InvAt.step hU hst hinv (fun m₄ h₄ => by
       cases h₄
-      exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs))
+      exact (objPos_exposeClosure hx' (objPos_freeAll _ (objPos_toAbiRet hr' (ret_objPos hinv))) : ObjPos (m₃.withExt m.extDefs)))
+      fun m₄ h₄ => by
+      cases h₄
+      exact (noVolMem_exposeClosure hx' (noVolMem_freeAll _ (noVolMem_toAbiRet hr' (hinv.novol _ rfl))) :
+        NoVolMem (m₃.withExt m.extDefs))
 
 /-- A value `Lc` cannot pass to the environment (no `Cfg.ToAbiRet`): C
 cannot either, and goes wrong. -/
