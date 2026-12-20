@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCC.IR.Pos
+import VerifiedCC.Target.PrefixMap
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -56,25 +57,20 @@ open VerifiedCC.Target
 /-- A line row: a file number into the file table (from 1) and a line. -/
 abbrev Row := Nat × Nat
 
-/-- The placeholder file's name (docs/DRIVER.md, *Line tables*): the
-file of a row whose position the line table cannot represent. It has an
-entry of its own, after the positions' files, even if a position's file
-has the same name. -/
-def placeholderFile : String := "<unknown>"
-
 /-- The placeholder row's line. -/
 def placeholderLine : Nat := 1
 
-/-- A file name the asm library's checker accepts in the file table
-(`Check.fileErrors`): nonempty, not ending in `/` (`as` splits a name at
-its last `/`, and an empty base name ends the DWARF file table), and
-without a NUL. -/
-def fileNameOk (f : String) : Bool := !f.isEmpty && !f.endsWith "/" && !f.toList.contains '\x00'
+-- `placeholderFile` and `fileNameOk` are `Target`'s (Target/PrefixMap.lean),
+-- which the driver also reads (the compilation unit's name, `.file 0`).
+export VerifiedCC.Target (placeholderFile fileNameOk)
 
 /-- A line the asm library's checker accepts in a `.loc` (`Check.itemErrors`,
 `badLocLine`): from 1 (`as` writes no row for line 0) and below `2 ^ 31`
 (`as` reads it as signed). -/
 def lineOk (l : Nat) : Bool := decide (0 < l) && decide (l < 2 ^ 31)
+
+/-- A position with its file name under the debug prefix maps `maps` (`Target.mapName`). -/
+def mapPos (maps : List (String × String)) (p : LinePos) : LinePos := { p with file := Target.mapName maps p.file }
 
 /-- The index of each name of a file table (its first entry's). -/
 def fileIndex (tbl : List String) : Std.HashMap String Nat :=

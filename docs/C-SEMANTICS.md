@@ -57,23 +57,25 @@ sentences are the inventory, as far as the decision-72 audit has tagged
 it (later finds are added in batches: docs/design/C17-PROFILE.md, *Open
 for the inventory*).
 
-**Anchors.** A tagged entry carries an HTML anchor, `<a id="c17-N"></a>`,
-which the summary tables and other entries link to (`(#c17-N)`). Each
-number names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
+**Anchors.** A tagged entry carries an HTML anchor, `<a id="c17-N"></a>`
+or, for new ones, the scoped `c17-<PR>-<k>` below, which the summary
+tables and other entries link to (`(#c17-N)`). Each
+anchor names one entry: `scripts/doc_anchors.py` (tests/run.sh, the
 `scripts` area), which scans the Markdown files under `docs/` and at
 the top of the repository (a link's destination may be elsewhere in
 the tree), fails when an `id` appears twice in a document or an
-untitled inline Markdown link to `#c17-N` (in the same file or a
+untitled inline Markdown link to `#c17-N` or `#c17-<PR>-<k>` (in the same file or a
 Markdown file of the tree, a bare destination or one in angle
 brackets, possibly wrapped across lines, and also in an example in a
 code span) names no anchor; a link with a title or a query, a
-reference-style link or a prose mention is not checked. Two pull
-requests that take the next free number in parallel for different
-entries collide, so a pull request that adds anchors says which
-numbers it takes in its body when it opens, after those on main and in
-the open pull requests, and the one that merges second takes new ones
-(two pull requests making the same edit to the same entry do not
-collide).
+reference-style link or a prose mention is not checked. A new anchor
+is scoped to the pull request that adds it: `c17-<PR>-<k>`, the pull
+request's number, then 1, 2, … for its entries in turn (`c17-991-1`,
+linked as `(#c17-991-1)`), so two pull requests in flight cannot take
+the same one. The numbered anchors already on main, and the numbers
+open pull requests had already taken before this form, keep their
+numbers; no anchor is ever renumbered or its name reused for another
+entry.
 
 The memory model is the one fixed by the milestone-2 spike
 (`docs/design/MEMORY-SPIKE.md`, `VerifiedCCSpec/Spike/Mem.lean`), generalised
@@ -6349,7 +6351,7 @@ A call node whose operands are all evaluated is either:
   and the arguments must agree with the parameters as the definition
   receives them (`ArgsOK`, 6.5.2.2p6: as many, of compatible types; for a
   call without a prototype to a K&R definition, also the two exceptions of
-  6.5.2.2p6). Every argument must be passable (`Passable`: not
+  6.5.2.2p6). <a id="c17-170"></a>*More defined than C17 (6.5.2.2p6, 6.2.7p3–p4): forbids* treating as undefined a call without a prototype, of a K&R definition with a prototype visible at it, whose arguments meet only 6.5.2.2p6's exceptions (the definition's composite type has a prototype, so C17 gives none; the model enables them by `!fty.prototyped && body.knr`); the intake refuses both merged-prototype forms (`knr-proto.c`, `knr-later-proto.c`). Every argument must be passable (`Passable`: not
   indeterminate, not a dangling pointer; restriction) and no missing
   value of a call (6.9.1p12): no parameter is bound to one (`Mem.encode`
   has no bytes for it), and as a variadic argument it has no layout

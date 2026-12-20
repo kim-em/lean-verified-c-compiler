@@ -270,11 +270,11 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- `emitText_eq`), as `-c`'s `compileToAsm` uses.
   -- No line rows: a frozen compile has no debug setting (`--compile-frozen`
   -- refuses `-g`).
-  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel false unit
+  let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel false [] unit
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel,
-                     debugLines := false },
+                     debugLines := false, debugPrefixMap := [] },
            note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie,
                      level := s.optLevel, stackClash := s.stackClashProtection, ns, root, path } }
 

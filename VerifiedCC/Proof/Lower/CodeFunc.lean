@@ -35,7 +35,7 @@ theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : lift
 /-- **Functions**: what `func` produced. -/
 theorem func_inv {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P f body fl = .ok fn) :
-    fn.name = refOf f.symbol f.linkage ∧ sigOf? T f.type fl = some fn.sig ∧
+    fn.name = refOf f.symbol f.linkage ∧ sigOf? T (Frontend.Slice.defType f body) fl = some fn.sig ∧
       (funcVars body).zipIdx.mapM (fun (v, i) => do
         let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
         pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v, type := v.type } : SlotDecl)) = .ok fn.slots ∧
