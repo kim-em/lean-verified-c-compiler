@@ -16,6 +16,10 @@ it writes.
 * `memcpy_s1_a`, `no_memcpy_s1_b`: `__builtin_memcpy` into `struct S1 {
   int a; const int b; }` (`Red.memcpy`): a copy of `a`'s 4 bytes steps, and
   one of 5, reaching `b`'s first byte, has no step.
+* `memcpy_zero_amb_const_lo`: an empty copy through a pointer ambiguous
+  between the end of an object of kind `object true` `const` at every bit
+  and the start of a writable one picks the writable one
+  (`Mem.ZeroPick`).
 * `env_write_s1_a`, `env_write_s1_b_bad`: the environment's write of a byte
   of a shared `struct S1` at address 4096 (`EnvOps.write`,
   `EnvBadOps.writeBad`).
@@ -60,6 +64,48 @@ theorem no_memcpy_s1_b : ¬ ∃ r m', Red ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.
     exact Block.not_writableBytes_of_constAt (blk := s1Blk) (j := 4) (k := 0) (by decide) (by decide) (by decide)
       ⟨by decide, s1_b_const (by decide) (by decide) (by decide)⟩ hw
   | memcpyZero _ hn => simp at hn
+
+/-! ### An empty copy through a pointer between a `const` object and a writable one -/
+
+/-- `SemTestsMemcpy.mcMem` with block 1 of kind `object true` whose
+declared type is `const unsigned char[16]`, so `const` at every bit;
+block 2, after it, writable. -/
+def mcC : Mem :=
+  { SemTestsMemcpy.mcMem with
+    blocks := fun b => if b = 1 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) true [] (SemTestsMemcpy.buf16 false false))
+      else SemTestsMemcpy.mcMem.blocks b }
+
+theorem mcC_lo_bad (p : Ptr) : ¬ Mem.ZeroDst mcC p 1 := by
+  rintro ⟨_, _, hb, _, hn⟩
+  simp only [mcC, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  refine hn ⟨by decide, fun j hj k hk => ⟨hj, ?_⟩⟩
+  exact VerifiedCC.C.constAt_array1 (m := 16) (e := .mk (.int .uchar) { const := true } none) (qa := {}) (w := none)
+    (by decide +kernel) (by intro c h; cases h) (by intro e l h; cases h) (sz := 1) (by decide +kernel) rfl
+    (by simpa [SemTestsMemcpy.obj16] using hj) hk
+
+theorem mcC_norm : mcC.norm (.amb 1 2 0) = .amb 1 2 0 := by
+  simp [Mem.norm, Mem.choiceOf, mcC, SemTestsMemcpy.mcMem, Mem.aliveB, SemTestsMemcpy.obj16]
+
+/-- **An empty copy through `p`, ambiguous between the end of the
+`const` block 1 and the start of the writable block 2, picks block 2**
+(`Mem.ZeroPick.hi`), in every step: block 1, though of kind `object
+true`, is `const` at every bit, so no valid destination
+(`Mem.ZeroDst`). -/
+theorem memcpy_zero_amb_const_lo :
+    (∃ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0) (.blk 0 0) 0) mcC r m') ∧
+      ∀ r m', Red ctxA (SemTestsMemcpy.mcR (.amb 1 2 0) (.blk 0 0) 0) mcC r m' → m' = mcC.commit (.amb 1 2 0) true := by
+  refine ⟨⟨_, _, .memcpyZero SemTestsMemcpy.noConflict_nil3 rfl
+    (by rw [mcC_norm]; exact .hi (mcC_lo_bad _) ⟨.ambHi rfl rfl rfl, _, rfl, (by zero_dst)⟩)
+    (SemTestsMemcpy.zs rfl rfl rfl (by decide))⟩, fun r m' h => ?_⟩
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | memcpy _ hn => simp at hn
+  | memcpyZero _ _ hd hs =>
+    rw [mcC_norm] at hd
+    cases hd with
+    | both h₁ => exact absurd h₁ (mcC_lo_bad _)
+    | lo h₁ => exact absurd h₁ (mcC_lo_bad _)
+    | hi => cases hs; rfl
 
 /-! ### The environment's writes -/
 
