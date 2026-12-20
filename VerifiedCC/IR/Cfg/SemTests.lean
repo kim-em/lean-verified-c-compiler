@@ -510,8 +510,8 @@ theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
 /-- A size: a constant of type `size_t`. -/
 def sz (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 
-/-- A function with the slots of `fn`, the writable dynamic slots 3 and
-4, and the read-only dynamic slot 6 (a `const` array). -/
+/-- A function with the slots of `fn`, the dynamic slots 3, 4 and 6
+(untyped, so writable, `.object true`). -/
 def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [⟨3⟩, ⟨4⟩, ⟨6⟩] }
 
 /-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/

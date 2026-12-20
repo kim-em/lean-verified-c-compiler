@@ -1744,7 +1744,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
   layout to know the foreign writable data. A declaration (not a
   definition) of a `const` object, `const volatile` included, is
-  read-only in `Lc.Global`, as its C block is (`C.objKind`): a store to
+  read-only in `Lc.Global`, as its C block is (`InitBlock.objEnv`, or its
+  declared type, `C.ConstAt`): a store to
   it is undefined in C and refused by `Mx`, and a foreign definition in
   read-only memory satisfies it. Only a `const` object is read-only
   (`Lower.global`: a `const` type, `C.constObj`, and the frontend's

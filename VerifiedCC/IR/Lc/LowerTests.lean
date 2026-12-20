@@ -1225,7 +1225,7 @@ theorem lower_const_decl :
   decide
 
 /-- Only a `const` object is read-only: the frontend's placement flag on a
-definition whose type is not `const` (writable in C, `C.objKind`) is
+definition whose type is not `const` (writable in C: no bit of it is `C.ConstAt`) is
 ignored, so the object is not placed in `.rodata`; on a `const`
 definition it is kept. -/
 theorem lower_readonly_nonconst :

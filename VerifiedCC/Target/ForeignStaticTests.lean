@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.C.WritableFacts
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -156,13 +157,13 @@ theorem announce_source :
   · rw [alloc_x]
     change Mem.EnvOps _ mA _ _
     rw [h0]
-    refine .write (shared_x [] 4096 (by decide)) rfl ?_
+    refine .write (shared_x [] 4096 (by decide)) (by writable_bytes) ?_
     rw [write_x [] 4096 7 rfl]
-    refine .write (shared_x _ 4097 (by decide)) rfl ?_
+    refine .write (shared_x _ 4097 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4097 0 rfl]
-    refine .write (shared_x _ 4098 (by decide)) rfl ?_
+    refine .write (shared_x _ 4098 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4098 0 rfl]
-    refine .write (shared_x _ 4099 (by decide)) rfl ?_
+    refine .write (shared_x _ 4099 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4099 0 rfl]
     exact .nil
 

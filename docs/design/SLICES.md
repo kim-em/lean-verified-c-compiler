@@ -178,8 +178,8 @@ stays refused, and so does the alignment of an aligned typedef.
   "const or not, not volatile".
 * `const` changes no value, size, alignment or access (C17 6.2.5p26),
   and the semantics already reads it from the declared type: an object
-  defined with a `const` type is read-only (`C.objKind`,
-  `C.localKind`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
+  defined with a `const` type is read-only (its block's declared type,
+  `C.Block.ConstAt`, `Block.WritableAt`), a store to it is undefined (6.7.3p6, `Mem.Store`), and
   its initialiser is an initialisation (`Mem.Initialise`), which a
   read-only object admits (docs/C-SEMANTICS.md, *Accesses*). The
   lowering already followed it: a `const` global is a read-only object
@@ -193,8 +193,8 @@ stays refused, and so does the alignment of an aligned typedef.
   relocation in `.data` instead of a copy relocation, and the checked
   link fails with `LinkError.undefinedRef` (docs/design/CODE-MODELS.md,
   section 1). A `const`
-  local's slot is read-only (`SlotDecl.writable`) and its initialiser an
-  `init`, not a `store`. Writing through a cast to a `const` object is
+  local's slot is read-only by its declared type (`SlotDecl.type`) and
+  its initialiser an `init`, not a `store`. Writing through a cast to a `const` object is
   undefined; the compiler does not detect it.
 * `restrict` is ignored by the semantics (docs/C-SEMANTICS.md: a
   violation is undefined, 6.7.3.1p4, so running the program as if the
