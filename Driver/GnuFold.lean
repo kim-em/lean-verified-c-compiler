@@ -30,10 +30,15 @@ the frontend fixes its case.
   only (`*(char *)g`, `*(long *)&g`, `*((char *)g + 1)`, whose type is
   not a function type, so neither GCC nor the frontend takes the
   function's alignment; an integer cast, `*((int)0 + g)`, is no such
-  cast), and `__real__` is looked through. Refused too, although the
+  cast), and `__real__` and `__extension__` (with the cast expression
+  after it) are looked through. A parenthesis that opens a name some
+  `typedef` declaration of the unit declares, where that name may not be
+  a type name everywhere (a block-scope typedef name, `(K) g`), is taken
+  as a possible cast whose operand is unknown. Refused too, although the
   value is right, because the scan sees neither types nor scopes: an
   indirection of another shape that GCC does not fold to the function
-  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`); an operand that
+  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`); a subscript of
+  such a cast (`((char *)g)[1]`, `0[(char *)g]`); an operand that
   names the function only in an index (`a[sizeof(&g)]`) or in an
   unselected generic association; and a name of a block-scope object
   that hides the function. A function's alignment is that of all its
@@ -52,15 +57,22 @@ the frontend fixes its case.
   (`*(p = q)`), the indirection's type is that target, and the values
   agree. The scan does not tell an integer assignment converted to a
   pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
-  both, nor the assignment of a null pointer (`*(char *)(p = 0)`: 1 for
-  both); it also refuses an assignment in the left operand of a comma
+  both, nor the assignment of a null pointer or of an object's address
+  (`*(char *)(p = 0)`, `*(char *)(p = &y)`: 1 for both), nor an offset
+  with a side effect (`*(char *)(p += (i = 0))`: 1 for both), and it
+  refuses a nonzero subscript (`((char *)(p = q))[1]`, `1[(char *)(p =
+  q)]`: 1 for both) as it does a zero one; it also refuses an assignment in the left operand of a comma
   under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
-  frontend 8, another wrong value). It pairs the assignment with any cast
-  before it at a smaller depth, and takes a parenthesis after a `)` for a
-  cast's operand, so it also refuses some right values in which the cast
+  frontend 8, another wrong value). It pairs the assignment with any
+  possible cast before it at a smaller depth (`Scan.maybeCast`: a
+  parenthesis that is no call's, keyword's or compound literal's and opens
+  a type name, or a keyword or a name some `typedef` declaration declares
+  with an operand after it, which takes in block-scope typedef names, `(T)
+  &*(p = q)`), so it also refuses some right values in which the cast
   converts something else (`*((long)0 + (p = q))`, an assignment in an
-  index) or the parenthesis is a call's (`*(char *)(fn)(p = q)`), and
-  one in an unselected generic association. `__real__` is looked
+  index) or the parenthesis after the cast is a call's
+  (`*(char *)(fn)(p = q)`), and one in an unselected generic
+  association. `__real__` is looked
   through (`__real__ *(char *)(p = q)`).
 * `driver.stmt-expr-decl` (`Scan.stmtExprDeclAt`): a statement expression
   whose last block item (past null statements, static assertions and
@@ -178,6 +190,28 @@ def binaryOp : TokKind → Bool
     | _ => false
   | _ => false
 
+/-- The token can start a cast expression's operand (a name, a constant,
+a parenthesis, a unary operator, or `sizeof`, an alignof, `__extension__`
+or `_Generic`). -/
+def operandStart : TokKind → Bool
+  | .ident _ | .int _ | .float _ | .char _ | .str _ => true
+  | .punct p => match p with
+    | .lparen | .star | .amp | .plus | .minus | .tilde | .bang | .inc | .dec => true
+    | _ => false
+  | .kw k => match k with
+    | .sizeof | .alignof | .gnuAlignof | .extension | .generic | .real | .imag => true
+    | _ => false
+  | _ => false
+
+/-- A name that some `typedef` declaration of the unit may declare
+(`tdNames`) but that `types` does not take as a type name everywhere: in
+a block it may name a type (a block-scope typedef, or a file-scope one
+that a local object hides elsewhere), so a parenthesis it opens may be a
+cast's. -/
+def maybeTypedef (s : Scan) : TokKind → Bool
+  | .ident n => s.tdNames.contains n && !s.types.contains n
+  | _ => false
+
 end Scan
 
 /-- What an alignof operand is, as far as the scan can tell. -/
@@ -219,13 +253,21 @@ partial def postfixExpr (s : Scan) (i b : Nat) : Nat × Form :=
       -- A compound literal, `(T){...}`.
       else if s.typeStart (s.kind (i + 1)) && s.kind (c + 1) == .punct .lbrace then
         (s.mateOf (c + 1) + 1, .value)
+      -- A parenthesis that may be a cast's, `(K) g` with a block-scope
+      -- `typedef void (*K)(void);`: its operand is taken in, and the
+      -- form is unknown.
+      else if s.maybeTypedef (s.kind (i + 1)) && operandStart (s.kind (c + 1)) then
+        ((s.castExpr (c + 1) b).1, .unknown)
       else (c + 1, s.form (i + 1) c)
     | .kw .generic =>
       if s.kind (i + 1) == .punct .lparen then (s.mateOf (i + 1) + 1, .generic) else (i, .unknown)
     | .kw .builtinVaArg | .kw .builtinOffsetof | .kw .builtinTypesCompatibleP =>
       if s.kind (i + 1) == .punct .lparen then (s.mateOf (i + 1) + 1, .value) else (i, .unknown)
     | _ => (i, .unknown)
-  if e == i || e > b then (min e b, .unknown) else postOps s e b f
+  if e == i || e > b then (min e b, .unknown) else
+  -- The postfix operators extend an unknown form, but leave it unknown.
+  let (e', f') := postOps s e b f
+  (e', if f == .unknown then .unknown else f')
 
 /-- The postfix operators from `e`, after an expression of form `f`. -/
 partial def postOps (s : Scan) (e b : Nat) (f : Form) : Nat × Form :=
@@ -255,8 +297,9 @@ partial def unary (s : Scan) (i b : Nat) : Nat × Form :=
   | .kw .sizeof | .kw .alignof | .kw .gnuAlignof =>
     if s.typeParen (i + 1) then (s.mateOf (i + 1) + 1, .value)
     else ((s.unary (i + 1) b).1, .value)
-  -- `__extension__` is looked through.
-  | .kw .extension => s.unary (i + 1) b
+  -- `__extension__` is looked through; a cast expression follows it,
+  -- as in the frontend's parser and GCC's.
+  | .kw .extension => s.castExpr (i + 1) b
   | _ => s.postfixExpr i b
 
 /-- The end and form of the cast expression at `i`, within `b`: a cast's
@@ -328,9 +371,14 @@ def keywordTypeName (s : Scan) (a b : Nat) : Bool := Id.run do
 cast to a pointer whose type name `keywordTypeName` takes (after the
 parentheses that enclose all of it): the indirection's type is not a
 function type. -/
-def derefKeywordCast (s : Scan) (star e : Nat) : Bool :=
-  let (a, b) := s.strip (star + 1) e
-  s.typeParen a && s.mateOf a < b && s.keywordTypeName (a + 1) (s.mateOf a)
+partial def derefKeywordCast (s : Scan) (star e : Nat) : Bool :=
+  go (star + 1) e
+where
+  /-- `[a, b)`, past enclosing parentheses and `__extension__`s. -/
+  go (a b : Nat) : Bool :=
+    let (a, b) := s.strip a b
+    if a < b && s.kind a == .kw .extension then go (a + 1) b
+    else s.typeParen a && s.mateOf a < b && s.keywordTypeName (a + 1) (s.mateOf a)
 
 /-- `driver.alignof-function` at the alignof at `i`: the module docstring. -/
 def alignofFunction (s : Scan) (i : Nat) : Bool :=
@@ -358,21 +406,20 @@ def plainParen (s : Scan) (o : Nat) : Bool :=
     | _ => true
   | _ => true
 
-/-- The parenthesis group `[o, c]` may be a cast: it opens a type name, or
-what follows it may be a cast's operand (a name, a constant, a
-parenthesis or a unary operator; this takes a typedef name `typeStart`
-does not know, `(T *)(p = q)`, for a cast). -/
+/-- The parenthesis group `[o, c]` may be a cast: it is no call's or
+keyword's (`plainParen`: not `getp()`, `sizeof(int)`), no compound
+literal's (no `{` follows it), and it opens a type name, or it starts with
+a keyword or with a name some `typedef` declaration of the unit declares
+(`tdNames`, so a block-scope typedef name, `(T)(p = q)`) and a cast's
+operand may follow it (`operandStart`). A parenthesised name that no
+typedef declares, `(p) + (i = 0)`, is none. -/
 def maybeCast (s : Scan) (o c : Nat) : Bool :=
-  s.typeStart (s.kind (o + 1)) ||
-  match s.kind (c + 1) with
-  | .ident _ | .int _ | .float _ | .char _ | .str _ => true
-  | .punct p => match p with
-    | .lparen | .star | .amp | .plus | .minus | .tilde | .bang | .inc | .dec => true
-    | _ => false
-  | .kw k => match k with
-    | .sizeof | .alignof | .gnuAlignof | .extension | .generic => true
-    | _ => false
-  | _ => false
+  s.plainParen o && s.kind (c + 1) != .punct .lbrace &&
+  (s.typeStart (s.kind (o + 1)) ||
+    (match s.kind (o + 1) with
+      | .ident n => s.tdNames.contains n
+      | .kw _ => true
+      | _ => false) && operandStart (s.kind (c + 1)))
 
 /-- `[a, b)` has an assignment (`=`, `+=`, `-=`) that a possible cast
 (`maybeCast`) converts: one enclosed only by plain parentheses

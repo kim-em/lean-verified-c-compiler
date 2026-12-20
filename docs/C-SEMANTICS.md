@@ -14623,8 +14623,9 @@ refusal.
   result folds to the outer type's alignment (`__alignof__(*(char *)(p =
   q))` with `long *p, *q` is 1, GCC 8); and `sizeof` of a statement
   expression whose body ends in a declaration that creates no object
-  is `sizeof (void)`, 1 (GCC skips the declaration: 8; a different
-  result type, which also changes `__alignof__` and `_Generic`). The
+  is `sizeof (void)`, 1 (`sizeof (({ 1L; typedef int T; }))`; GCC skips
+  the declaration and takes `1L`'s type: 8; a different result type,
+  which also changes `__alignof__` and `_Generic`). The
   semantics takes the folded constants as written; the driver refuses
   them, #980 (`driver.alignof-function`, `driver.alignof-assign` and
   `driver.stmt-expr-decl`, `Driver/GnuFold.lean`, whose docstring gives

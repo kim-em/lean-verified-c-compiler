@@ -1515,14 +1515,23 @@ theorem gnu_fold_alignof_function : True := by
     "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
     "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)",
     "__alignof__(*((int)0 + g))", "__alignof__(*((char)0 + g))", "__alignof__(*((long)0 + &g))",
-    "__alignof__(*((int)1 + g - 1))"]
+    "__alignof__(*((int)1 + g - 1))", "__alignof__ * __extension__ (void (*)(void)) g",
+    "__alignof__ * __extension__ (void (*)(void)) &g",
+    "({ typedef void (*K)(void); __alignof__ * (K) g; })",
+    "({ typedef void (*K)(void); __alignof__(*(K) &g); })",
+    "({ typedef long K; __alignof__ * (void (*)(void)) (K) g; })"]
     (some "alignof-function")) true
+  -- A file-scope typedef name that a local object hides elsewhere.
+  run_tac expectEq (gnuFoldAll (gfPre1 ++ "\ntypedef long K;\nvoid u(void) { int K; (void)K; }")
+    ["__alignof__ * (void (*)(void)) (K) g"] (some "alignof-function")) true
   run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
     "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
     "__alignof__(*((char *)0, g))", "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
     "__alignof__(0, g)", "__alignof__(g + 0)", "__alignof__(g())", "__alignof__(({ g; }))",
     "__alignof__(f)", "__alignof__(*f)", "__alignof__(*&f)", "__alignof__(k)",
-    "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)"] none) true
+    "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)",
+    "__alignof__(__extension__ (void *)g)", "__alignof__(__extension__ (long)0, g)",
+    "__alignof__(*(__extension__ (char *)g))", "__alignof__(*__extension__ (char *)g)"] none) true
   -- Located at the `__alignof__`.
   run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
   trivial
@@ -1546,11 +1555,18 @@ theorem gnu_fold_alignof_assign : True := by
     "__alignof__(*(char *)(__extension__ (p = q)))", "__alignof__(_Generic(0, int: *(char *)(p = q)))",
     "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))",
     "__alignof__(__real__ *(char *)(p = q))", "__alignof__(__real__ (*(int *)(p = q)))",
-    "__alignof__(__real__ ((char *)(p -= 1))[0])"] (some "alignof-assign")) true
+    "__alignof__(__real__ ((char *)(p -= 1))[0])",
+    "__alignof__ * __extension__ (char *) __extension__ (p = q)",
+    "__alignof__ (* __extension__ (char *) &*(p = q))",
+    "({ typedef char *T; __alignof__(*(T) &*(p = q)); })",
+    "({ typedef char *T; __alignof__ * (T) &*(p = q); })",
+    "({ typedef char *T; __alignof__ * (T) __extension__ (p = q); })"] (some "alignof-assign")) true
   run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
     "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
     "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
-    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))"] none) true
+    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))", "__alignof__(__imag__ *(char *)(p = q))",
+    "__alignof__(*((p) + (l = 0)))", "__alignof__(*(p + sizeof(int) + (l = 0)))",
+    "__alignof__(*(p + (int){0} + (l = 0)))", "__alignof__(*(fn(p) + (l = 0)))"] none) true
   run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
   trivial
 
