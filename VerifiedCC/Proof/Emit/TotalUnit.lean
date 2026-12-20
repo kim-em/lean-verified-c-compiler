@@ -813,7 +813,8 @@ theorem find_mem {α : Type} {l : List α} {P : α → Bool} {a : α} (h : l.fin
 /-- **Every symbol the source's definitions name is one of the selected
 unit's**, by its linkage (`SymGood`): the first object of that symbol, or
 else its function, defined or a used declaration (of a signature, by
-`Typed.usedDeclsOk`). -/
+`Typed.usedDeclsOk`); and the internal object of each of the unit's
+string literals (`P.strings`) is one of its globals. -/
 theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p = .ok q) :
     ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (selectWith opt (middleAt oa q)) := by
   rintro _ (⟨s, ln, rfl, hl, hs⟩ | ⟨d, hd, rfl⟩)

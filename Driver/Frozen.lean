@@ -127,7 +127,9 @@ frozen interface takes (docs/design/IMAGE-CHECK.md section 5, *Accepted
 configurations*): the PIE level, required; the optimisation level, which
 the unit is compiled at (`Compile.Opts.optLevel`: at `-O0` no optional
 selection rule, `X64.rulesFor`) and which its record and note name, so
-that the check replays it; and the section flags, which the driver takes
+that the check replays it; the stack-clash setting, which changes no code
+and under which the dynamic-allocation gate runs (`CUnit.dynAllocGate`),
+named by the record and the note, so that every replay re-runs it; and the section flags, which the driver takes
 as provenance (they select nothing in the backend, docs/DRIVER.md,
 *Code-generation settings*). The
 visibility is the default one, the only one a frozen unit is compiled
@@ -142,12 +144,17 @@ structure Settings where
   optLevel : OptLevel := .O0
   functionSections : Bool := false
   dataSections : Bool := false
+  /-- `-f[no-]stack-clash-protection`, the last given: changes no code,
+  and the dynamic-allocation gate (`CUnit.dynAllocGate`) refuses a unit
+  with a dynamic allocation under it; the note names it
+  (`FrozenNote.stackClash`), so that every replay re-runs the gate. -/
+  stackClashProtection : Bool := false
 
 /-- The driver's code-generation settings of `s` (the default visibility),
 as a record writes them (`AstRecord.codegenJson`). -/
 def Settings.codegen (s : Settings) : Codegen :=
   { optLevel := s.optLevel, pie := some s.pie, functionSections := s.functionSections,
-    dataSections := s.dataSections }
+    dataSections := s.dataSections, stackClashProtection := s.stackClashProtection }
 
 /-- Why `compile` does not take the settings `s`, if it does not: a PIE
 level other than 0, 1 or 2. -/
@@ -261,12 +268,15 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- compile (`FnAddr.noPieRefusal`), as `-c` makes it; a frozen unit is
   -- never PIC.
   if let some e := FnAddr.addrRefusal false (CUnit.codeModelOf s.pie 0 == .nonPic) unit then throw e
+  -- The dynamic-allocation gate under `-fstack-clash-protection`.
+  CUnit.dynAllocGate what s.stackClashProtection unit
   -- The driver's one emission function (`CUnit.emitText`, pinned by
   -- `emitText_eq`), as `-c`'s `compileToAsm` uses.
   let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel unit
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel },
-           note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie, level := s.optLevel, ns, root, path } }
+           note := { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), pie := s.pie,
+                     level := s.optLevel, stackClash := s.stackClashProtection, ns, root, path } }
 
 end Driver.Frozen

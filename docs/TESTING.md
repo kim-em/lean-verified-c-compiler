@@ -115,7 +115,7 @@ intake (the `hiddenLibrarySymbol` refusal of a library symbol under
 `-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
-reject an out-of-slice one (a `long` function) with a `[slice.*]`
+reject an out-of-slice one (a `double` function) with a `[slice.*]`
 diagnostic. `--slice auto` (the default) uses it when it is available and
 otherwise falls back to `check_slice.py`, a lexical approximation
 (keywords, literals, punctuators, casts, function-pointer declarators);
@@ -688,10 +688,18 @@ result keeps it: a compile-only file, which is not run, has none, and a case cla
 process's exit status, `-N` for its
 death by signal N, `"timeout"`, or `"launch-error"` when it could not be
 started.
-Nothing exported quotes a corpus file: the summary, a failing case's
-`meta.json` and the log record the file by path and checksum, its class,
-the reason without the diagnostics or output it quoted, and the exit
-statuses. Compiler diagnostics quote source lines and observations are
+Nothing exported quotes a corpus file. The summary lists each selected
+file by path and checksum, with its origin, its class and its exit
+statuses, and no reason (an absent origin is `null` there). A failing
+case's `meta.json` records the file's corpus, path, checksum and class,
+its origin when it has one, the statuses, and, when the case has them,
+the interpreter's status (`interp`) and the reason (the three-way
+result is set only on agreement, so it is counted in the summary, not
+in a failing case), without the diagnostics or output the reason quoted (the text up to its first `: `, at most 200
+characters, `difftest.redact`); and the log prints each failing or
+noted file's path, class and that reason, without the `statuses` map
+(a reason can itself name a status, `reference compiler failed (status
+timeout)`). Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the

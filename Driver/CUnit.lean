@@ -153,6 +153,45 @@ def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Ba
   | some n => .error (hiddenLibraryRefusal path n)
   | none => .ok ob
 
+/-- **The dynamic-allocation gate** (docs/design/HARDENING.md section 5,
+S2a; docs/DRIVER.md, *The rule*): the refusal of the
+unit `p` of the C file `path` compiled under `-fstack-clash-protection`
+(`stackClash`) when it has a dynamic allocation
+(`VerifiedCC.C.hasDynAlloc`: a variable length array's allocation or a
+`__builtin_alloca` call). The stack-frontier guarantee of the flag
+(`Main.StackFrontierStatement`) covers static frames only until S2b, so
+such a unit is not compiled under it. Trusted driver code, not a refusal
+of `compileObj`'s: the totality statements (`Accepted`, `TotalStatement`)
+and `Correctness.lean` are unchanged. Every path that compiles a unit or
+replays one runs it, from the setting of the compile or the one its unit
+record names (`UnitRecord.Record.stackClash`, `FrozenNote.stackClash`):
+`-S` and `-c` (`compileToAsm`, `compileC`), the frozen compile
+(`Frozen.compile`), the replay of a record (`compileRecorded`, for the
+checked link and `--check-image`), the standalone check's compile
+(`compileCSrc`) and the checks of an AST record (`AstRecord`). Vacuous
+for every compiled body today: the driver profile's VLA refusal
+(`Driver.frontendProfile`), the intake's `slice.vla` and the frontend's
+refusal of `__builtin_alloca` (`unsupported.builtin`) keep every dynamic
+allocation out of the bodies that are compiled. One kind of unit
+reaches it (#880): a unit with a VLA (or, in a supplied AST, an embedder
+`alloca`) in an inline definition of `sharedFunctions`, which neither
+the frozen intake nor the replay of an AST record of either producer
+(`AstRecord.checkSource` does not reapply the elaborator's profile)
+checks, and which neither the semantics nor the lowering reads, so
+nothing dynamic is compiled; frozen compilation is the route that writes
+such a unit today. The gate refuses it under the flag all the same.
+Milestone 9's admission PR (7b) lifts those refusals and keeps it. -/
+def dynAllocRefusal (path : String) (stackClash : Bool) (p : LeanCFrontend.Ast.Program) : Option String :=
+  if stackClash && VerifiedCC.C.hasDynAlloc p then
+    some s!"lean-cc: {path}: a dynamic allocation (a variable length array or __builtin_alloca) is not compiled under -fstack-clash-protection: its guarantee covers static frames only (docs/TRUST.md, The finite stack); compile without -fstack-clash-protection, or without the dynamic allocation"
+  else none
+
+/-- `dynAllocRefusal` as a check. -/
+def dynAllocGate (path : String) (stackClash : Bool) (p : LeanCFrontend.Ast.Program) : Except String Unit :=
+  match dynAllocRefusal path stackClash p with
+  | some e => .error e
+  | none => .ok ()
+
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the elaborated source, or say why it cannot be. `o` are
 the driver options whose frontend options (`frontendOptions`: `-D`, `-U`,
@@ -178,7 +217,9 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
   | .ok p =>
     -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
     if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
-    return ((compileProgram path (uniqueTag used (← canonical path)) o.cProfile
+    let tag := uniqueTag used (← canonical path)
+    return ((dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
+      (compileProgram path tag o.cProfile
       (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind (checkHiddenLibrary path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
@@ -205,7 +246,8 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
     -- The driver's PIC refusal (`Driver.FnAddr`), as at the compile.
     if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) (codeModelOf o.pieLevel o.picLevel == .nonPic) p then return .error e
     let tag := uniqueTag [] (← canonical path)
-    return (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
+    return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
+      (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel p).bind
       fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
@@ -263,7 +305,7 @@ def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
   pure { path, canonical := ← canonical path, cwd, tag,
          hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
-         level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         stackClash := o.codegen.stackClashProtection, level, cppArgs := o.cppArgs.toList, cpath, cIncludePath }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -380,12 +422,13 @@ def resolveHostCC (cc : String) : IO String := do
   -- review).
   return abs r.stdout
 /-- The driver options of the record `r`: its preprocessor arguments, its
-dialect (and so the edition of its profile, `Options.withStd`), `-w`
-and its PIE and PIC levels. -/
+dialect (and so the edition of its profile, `Options.withStd`), `-w`,
+its PIE and PIC levels, and its stack-clash setting, under which the
+replay re-checks the dynamic-allocation gate (`dynAllocGate`). -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],
-     codegen := { pie := some r.pie, pic := r.pic } } : Options).withStd (if r.std.isEmpty then none else some r.std)
+     codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash } } : Options).withStd (if r.std.isEmpty then none else some r.std)
 
 /-- The frontend's options for the record `r`: its options decoded and
 validated as the driver validates a compile's (`frontendOptions`, the
@@ -547,6 +590,9 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
     match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
     | .error e => return .error e
     | .ok p =>
+      -- The dynamic-allocation gate, under the recorded setting.
+      if let .error e := dynAllocGate r.path (replayDriverOptions r).codegen.stackClashProtection p then
+        return .error e
       -- The profile of its dialect (as `compileCSrc`), at its level.
       match compileProgram r.path r.tag (replayDriverOptions r).cProfile (codeModelOf r.pie r.pic) r.hidden r.level p with
       | .error e => return .error e
