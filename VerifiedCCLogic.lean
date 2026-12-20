@@ -20,6 +20,9 @@ import VerifiedCCLogic.PtrStmt
 import VerifiedCCLogic.Cond
 import VerifiedCCLogic.Tactic
 import VerifiedCCLogic.FunSpec
+import VerifiedCCLogic.IncCmp
+import VerifiedCCLogic.PEAvoid
+import VerifiedCCLogic.IncAsg
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -81,4 +84,14 @@ only.
   and `||`; their `while`, `for`, `if` and `return` rules.
 * `FunSpec`: specifications of function bodies, reused across units
   only when the bodies and their resolved bindings are equal.
+* `exec_cmpInc`, `exec_whileInc`: `I op c` for `I` a `++`/`--` on an
+  integer variable and `c` an integer constant (`while (d-- > 0)`), its
+  store made at once or deferred (`IncCmp`).
+* `PEAvoid`: the accesses a step of a pure expression adds (a read of an
+  object an lvalue it converts may designate, `red_PE_touched`), and its
+  forms in a memory where its subexpressions have the same values
+  (`PE.agree`).
+* `exec_asgInc`, `exec_asgIncStmt`: `*(O + I) = R` (`out[len++] = c`),
+  `O` and `R` pure and reading nothing of `I`'s variable, each store
+  made at once or deferred (`IncAsg`).
 -/
