@@ -1255,15 +1255,26 @@ theorem goto_back_past_decl_accepted :
 
 /-- A jump back to before a declaration without an initialiser, in its
 block, is refused: the jump reaches the declaration again (C17 6.8p3),
-also from a nested block, and from past a second declaration; and so is
+also from a nested block, and across a second declaration past the
+label (`goto_back_to_decl_nested_rejected`: from an `if` arm or a loop
+body, and across a labelled declaration); and so is
 one back inside a block with an object that has no declaration among
 its items (`.block #["x"] #[]`), whose place is not known. -/
 theorem goto_back_to_decl_rejected :
     (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .goto "L"]])),
       idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .block #[] #[.goto "L"]]])),
-      idsOf (check (inBody #[.block #["x", "y"] #[.label "L" .null, declX, .init "y" #[], .goto "L"]])),
+      idsOf (check (inBody #[.block #["x", "y"] #[declX, .label "L" .null, .init "y" #[], .goto "L"]])),
       idsOf (check (inBody #[.block #["x", "y"] #[.init "y" #[], .label "L" .null, .goto "L"]]))) =
       (["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"]) := by
+  decide +kernel
+
+/-- As `goto_back_to_decl_rejected`, with the `goto` in an `if` arm or a
+loop body, and across a labelled declaration. -/
+theorem goto_back_to_decl_nested_rejected :
+    (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .ite i0 (.goto "L") .null]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, .label "M" declX, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .while i0 (.goto "L")]]))) =
+      (["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"]) := by
   decide +kernel
 
 theorem goto_rejected :

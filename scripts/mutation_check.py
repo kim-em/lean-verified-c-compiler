@@ -5366,7 +5366,7 @@ MUTATIONS += [
          hunks=[("      match g.uninits.find? (fun x => x ∉ l.uninits && x ∈ l.scope) with", "      match g.uninits.find? (fun x => x ∉ l.uninits) with")],
          test=(INTAKE_TESTS, "goto_back_past_decl_accepted")),
     dict(id="m4-slice1-goto-back-forward",
-         what="Slice.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back",
+         what="Slice.gotoProblems: a forward goto inside a block with an object that has no declaration among its items is refused as going back",
          file=SLICE,
          hunks=[("    (if l.pos < g.pos then\n      match g.uninits.find?", "    (if true then\n      match g.uninits.find?")],
          test=(INTAKE_TESTS, "goto_accepted")),
@@ -7848,7 +7848,7 @@ EVAL_EXEMPT = {
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 725, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 728, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "

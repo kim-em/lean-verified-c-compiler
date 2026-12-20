@@ -2395,10 +2395,11 @@ end
 the slice relies on it), the jump enters the scope of an object past its
 initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
-back to before the declaration of an object declared without an
-initialiser whose block stays (declared before the `goto`, not before
-the label, and in scope at the label), which C makes indeterminate again
-when the jump reaches its declaration again (6.8p3; the semantics does
+back, in source order, across the declaration of an object declared
+without an initialiser whose block stays (declared before the `goto`,
+not before the label, and the object's block encloses the label), which
+C makes indeterminate again if the jump then reaches its declaration
+again (6.8p3; the semantics does
 too, `C.Step.initIndet`, but the slice has not been checked against it,
 so it keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
 declaration reached again*), or goes back (its label at or before it)
@@ -2420,7 +2421,7 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
     (if l.pos < g.pos then
       match g.uninits.find? (fun x => x ∉ l.uninits && x ∈ l.scope) with
       | some x => reject "slice.goto-back" loc
-          s!"'goto {g.name}' jumps back to before the declaration of '{x}', declared without an initialiser, in a block it stays in, which the jump reaches again (C17 6.8p3 makes it indeterminate again), outside the slice"
+          s!"'goto {g.name}' jumps back to before the declaration of '{x}', declared without an initialiser, in a block it stays in, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
       | none =>
         if l.blocks.any (· ∈ g.blocks) then
           reject "slice.goto-back" loc

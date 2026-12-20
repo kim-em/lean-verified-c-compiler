@@ -5069,12 +5069,13 @@ integers.
   value (*Bytes and the uninitialised-read rule*). The first slice
   (`Slice.checkGotos`) refuses such a jump all the same (the lowering
   has not been checked against `initIndet`). A `goto` whose label is at
-  or before it in source order is refused (`slice.goto-back`) if it
-  reaches such a declaration again: the declaration is in a block around
-  both, after the label and before the `goto` among the block's items
-  (`Slice.JumpSite.uninits`). So a jump back to a label past the
+  or before it in source order is refused (`slice.goto-back`) if, in
+  source order, a declaration without an initialiser of a block that
+  encloses both lies after the label and before the `goto` among that
+  block's items (`Slice.JumpSite.uninits`), whether or not execution
+  from the label would reach it. So a jump back to a label past the
   declarations, as in `int c; again: c = *s++; if (c == ' ') goto again;`,
-  is in the slice: it reaches no declaration again. A `goto` whose label
+  is in the slice: it can reach no declaration again. A `goto` whose label
   is at or before it is also refused if a block around both has an
   object with no `init` statement among its items (`Slice.declNames`),
   whose declaration's place is not known. Only a backward `goto`
