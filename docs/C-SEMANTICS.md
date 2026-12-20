@@ -313,11 +313,19 @@ this implementation, not of C:
 TODO (later slices): copies, arguments and results of structures and
 unions, bit-field accesses (the semantics has them, *Bit-fields*, but
 for volatile ones),
-floating point in the intake (the semantics has its rules: *Floating
-point*; the intake refuses it), variadic definitions in the intake (the
+floating point beyond the floats slice in the intake (since #692's S3b
+the intake admits unqualified `float` and `double` scalars; `long
+double` values and standalone objects (not a member that only occupies
+storage), arrays of floating types as objects and floating element
+accesses, pointers to floating types, qualified ones, the floating
+builtins and floating variadic trailing arguments stay refused, a
+structure's or a union's floating array member being admitted as
+storage, defined and initialised (an automatic initialisation through an
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), variadic definitions in the intake (the
 semantics has their rules: *Variadic functions*; direct calls of
-variadic functions are in the slice, with at most 22 integer or
-pointer arguments in all, `slice.call`), volatile objects in the intake
+variadic functions are in the slice, with at most 22 arguments of class
+INTEGER and 8 of class SSE, counted apart, the SSE ones only for named
+parameters, `slice.call`, `Typed.callArity`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), compound literals and
@@ -902,9 +910,10 @@ pointer is 0 (on the pinned little-endian target it is the top byte of
 `local`'s address, which is below 2^56), a valid `_Bool`
 representation, and `return flag;` after `local` dies reads `undef`
 (`SemTestsLostFrag.bool_dead`). A floating load is the same, `mixed`
-(`Decode.flt` needs every byte's integer value; `float_dead`), though
-the compiler's default intake refuses floating objects and loads today
-(`slice.type`). A later copy of such a byte carries the
+(`Decode.flt` needs every byte's integer value; `float_dead`,
+`double_dead`), and since #692's S3b it is reachable from source, the
+copy made into a structure whose member is a `float` or a `double`
+(tests/lean/StructsTests.lean's floating `c17-143` guards). A later copy of such a byte carries the
 fragment on: with `unsigned char first, again;` outliving `local`,
 `__builtin_memcpy(&first, q, 1)` while `local` lives and
 `__builtin_memcpy(&again, &first, 1)` after it dies, the read of `again`
@@ -1822,7 +1831,8 @@ without a rule the varargs builtins, `__builtin_va_arg_pack` and
 (`__builtin_complex` has its own rule, `Red.builtinComplex`, under
 *Complex types*). The intake still refuses these builtin nodes
 (`Frontend/Slice`: `slice.builtin` for the object sizes and the overflow
-predicates, `slice.expr` for `fabs` and `sqrt`), so no compiled program
+predicates, `slice.expr` for the `__builtin_fabs` and `__builtin_sqrt`
+nodes; `<math.h>`'s `fabs` and `sqrt` are ordinary external calls), so no compiled program
 reaches their rules yet. A checking function itself
 (`__builtin___printf_chk`, which the frontend makes a call of the
 external `__printf_chk`) is an ordinary external call, in the slice
@@ -3276,10 +3286,12 @@ undefined:
   overflow and invalid operations have their IEEE results (F.3, replacing
   the undefined behaviour of 6.5p5 and 6.5.5p5 for floating operands;
   `1.0 / -0.0` is `-∞`, `div_negZero`). A NaN result may be any quiet
-  NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an operation
-  with a signalling-NaN operand may give any result (F.2.1, the library's
-  reading; `snan_any`). Where there is no NaN or signalling operand the
-  result is the correctly rounded one (`permitted_det`). <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. `%` has no
+  NaN (`0.0 / 0.0` is either sign's, `zero_div_zero`), and an arithmetic
+  operation with a signalling-NaN operand may give any result (F.2.1, the
+  library's reading; `snan_any`). Where the reference result is a number
+  and no operand is a signalling NaN, the result is the correctly
+  rounded one (`permitted_det`); a NaN result (as of `0.0 / 0.0`, with
+  no NaN operand) is any quiet NaN. <a id="c17-30"></a>*More defined than C17 (6.5p5, 6.5.5p5): forbids* treating a floating division by zero, an overflow or an invalid operation as unreachable. <a id="c17-159"></a>*More defined than C17 (F.2.1, not adopted, leaves signalling NaNs undefined): forbids* treating an arithmetic operation (`+ - * /`, `snan_any`) or a conversion between the floating formats (`convert_snan`) with a signalling-NaN operand as unreachable: the operation itself has a result, unconstrained, any bit pattern, and what follows depends on the result chosen (in `i += x` with `int i`, the conversion back of a numeric result steps, and of a NaN is undefined, 6.3.1.4p1, 6.5.16.2p3; `SemTestsFltCompound`). The other admitted operations are exact on one: `-x` flips only the sign bit, the comparisons are as for any NaN (`x != x` is true), the truth value is 1, a same-format conversion keeps every bit, and a conversion to an integer type other than `_Bool` is undefined, as for any NaN (*Floating to integer*). (The modelled `__builtin_sqrt`, outside the intake, permits any result on one too, *Floating builtins*.) `%` has no
   floating form (6.5.5p2: a constraint), so it is no node of the slice
   (`slice_no_fmod`).
 * **Unary minus** (6.5.3.3p3, `fltNeg`): the sign bit flipped, NaNs
@@ -3295,10 +3307,11 @@ undefined:
   implementation-defined choice; `fromInt`). Always defined. From
   `__int128` and `unsigned __int128` (`wideToFlt`) and back (`fltToWide`)
   the conversions are *Small constructs*' (`int128_toFlt_not_low64`).
-* **Floating to integer** (6.3.1.4p1, `fltToInt`): the value truncated
+* **Floating to integer** (6.3.1.4p1, `fltToInt`), to an integer type
+  other than `_Bool` (to `_Bool`, below): the value truncated
   toward zero if that is in the type's range, otherwise undefined, and
-  for a NaN or an infinity (C11 4p2: 6.3.1.4p1 defines the conversion
-  of finite values only). Ordinary C, not Annex F's unspecified value
+  for a NaN or an infinity (6.3.1.4p1: neither has an integral part
+  that can be represented in the integer type). Ordinary C, not Annex F's unspecified value
   (F.4; docs/PROFILE.md, *Out-of-range float→integer conversion*). The
   range is the type's: `(unsigned)-0.9` is 0 (the footnote's range of
   portable values, `(-1, UINT_MAX + 1)`), `(int)2147483648.0` and
@@ -3309,7 +3322,8 @@ undefined:
   (6.3.1.8p1, `usualArith_not_toInt`).
 * **Between the floating types** (6.3.1.5, `FltConv`): any result the C
   view permits. To the same format it is the identity, bit for bit,
-  signalling NaNs included (6.5.4; IEEE 754-2019 §5.5.1); `float` to
+  signalling NaNs included (6.5.4; IEEE 754-2019 §5.5.1); to the other
+  format a signalling NaN gives any result (`c17-159`); `float` to
   `double` is exact for numbers; `double` to `float` rounds to nearest
   and overflows to an infinity (F.3, replacing the undefined behaviour of
   6.3.1.5p1 for values out of range: `(float)1e300` is `+∞`, `convert`). <a id="c17-31"></a>*More defined than C17 (6.3.1.5p1): forbids* treating a `double` to `float` conversion out of range as unreachable.
@@ -3336,13 +3350,15 @@ undefined:
   environment's violation (`CallInShape`, `callIn_dbl_readable`). A `double` function that reached its
   closing `}` returns any SSE bits (`ToAbiRet.missingFlt`).
 
-Restrictions (later PRs of the slice): the intake refuses floating point
-(no program of the theorems' domain has a floating value yet); `long
+Restrictions (later PRs of the slice): the intake admits `float` and
+`double` parameters, results and arguments since #692's S3b, at most 8
+of class SSE per call, all in `%xmm0`-`%xmm7`, but no floating trailing
+argument of a variadic call (`Slice.checkVaArgs`); `long
 double` has no ABI value (`noAbiTy`, `abiFmt`), by the slice's policy
 (PLAN.md), whatever its format: on the default target it is of class
 X87 (an argument passed in memory and a result returned in `%st(0)`,
-psABI §3.2.3, neither of which the slice models) and the frontend
-refuses its values; on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
+psABI §3.2.3, neither of which the slice models) and the compiler's
+intake refuses its values (`slice.type`); on `x86_64_linux_ldbl64` (GCC's `-mlong-double-64`,
 which passes it as SSE) it is still excluded, so a callback with a
 `long double` parameter there is outside the domain whether or not its
 parameters can be placed. So a call of a function of the environment
@@ -3994,8 +4010,8 @@ type with a modelled target format (`fltFmt`), the node has the floating rules, 
     sum back to `int` toward zero (6.3.1.4p1): from `0`, the result is
     `1` (`fcompound_int_trunc`). If the truncated sum is out of `int`'s
     range, or is a NaN or an infinity, the conversion back is undefined
-    (6.3.1.4p1; C11 4p2 for NaNs and infinities, which it does not
-    define), so the redex, a node of the slice, has no step:
+    (6.3.1.4p1: a NaN or an infinity has no integral part that can be
+    represented), so the redex, a node of the slice, has no step:
     `i += 3e9` and `i += INFINITY` are undefined
     (`fcompound_int_range_ub`, `fcompound_int_inf_ub`). Ordinary C, not
     Annex F's unspecified value (F.4; *Floating point*). Where the
@@ -4088,9 +4104,9 @@ refusal, not a claim about C):
 The `fenvAccess` flag of the nodes is ignored, as for `arith`: a
 floating operation in the scope of `#pragma STDC FENV_ACCESS ON` is
 refused by the intake (`slice.fenv`), and the profile's dialect has the
-default environment (*Floating point*). The intake refuses floating
-types altogether for now, so no program of the theorems' domain reaches
-these rules yet.
+default environment (*Floating point*). Since #692's S3b the intake
+admits `float` and `double` scalars, so programs of the theorems' domain
+reach these rules.
 
 ## Enumerated types and the floating types (`EnumFloat.lean`, `Red.convEnumFlt`, `RedUB.enumFlt`)
 
@@ -4130,7 +4146,8 @@ frontend records it as `EnumInfo.compatible`, and
   `double_to_wenum`), as GCC gives. Otherwise the integral part cannot
   be represented by the type, which is undefined (6.3.1.4p1): `(enum
   U)-1.0`, `enum U e = 0x1p32;`, `256.0` to the packed enumeration; so
-  are a NaN and an infinity (4p2) and, by the model's rule for
+  are a NaN and an infinity (6.3.1.4p1: neither has an integral part
+  that can be represented) and, by the model's rule for
   indeterminate values, an indeterminate value (`negOne_to_enum_ub`,
   `two32_to_enum_ub`, `two56_to_penum_ub`, `nan_to_enum_ub`,
   `undef_to_enum_ub`). The range is the compatible type's, not the
@@ -4169,7 +4186,8 @@ imaginary part `+0` to the complex type and discarded from it (6.3.1.7):
 `(enum U)(2.9 + 1i)` is `2` (`enum_to_cplx`, `senum_to_cplx`,
 `cplx_to_enum`, `frontend_enum_cplx_conv`). The real part is truncated
 toward zero first and only the integral part is checked (6.3.1.7p2,
-6.3.1.4p1, and 4p2 for an infinity or a NaN; `fltToInt`): it is undefined when that integral part is out
+6.3.1.4p1, an infinity or a NaN having no integral part that can be
+represented; `fltToInt`): it is undefined when that integral part is out
 of the compatible type's range, or the real part is an infinity or a NaN,
 as from a real floating type (`cplx_to_enum_ub`), so for an enum
 compatible with `unsigned int` a real part `-0.5` converts to `0`. From a complex type to a C23 `enum
@@ -6684,9 +6702,12 @@ definitions: the intake refuses a variadic definition
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
 trailing arguments' types; `Typed.funTypeOk` asks that type, which is
-not variadic), with at most 22 integer or pointer arguments in all
+not variadic), with at most 22 arguments of class INTEGER and 8 of
+class SSE, counted apart, the SSE ones only for named parameters
 (`Slice.checkVaArgs`, `slice.call` and `slice.type`; `Typed.callArity`:
-six in registers, the rest on the stack, docs/design/ABI-MATCH.md 4),
+six INTEGER ones in registers, the rest on the stack,
+docs/design/ABI-MATCH.md 4; the SSE ones in `%xmm0`-`%xmm7`, with
+`%al` set to their number),
 and is an ordinary external call (`CallStep.external`) of those
 arguments (docs/design/SLICES.md, *Calls of variadic functions*).
 
@@ -7723,7 +7744,7 @@ A floating read-modify-write of the slice through a nonvolatile lvalue
 normal step, if a result the floating operation permits for the loaded
 value (`FltArith`; several for a NaN operand, F.3) has no conversion
 back to an integer object other than a `_Bool` (a truncated value out of
-range, 6.3.1.4p1; a NaN or an infinity, 4p2); the premises are
+range, or a NaN or an infinity, 6.3.1.4p1); the premises are
 `AtomicUBSome.farithBack`'s and `Step.atomicUBSome`'s (`rmw_snan_ub`), as
 `RedUB.fcompoundBack` has it for the non-atomic operator; the result of
 the operation is not angelic.
@@ -12508,6 +12529,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Bit-fields](#c17-29) | 6.5p2 | treating an unsequenced character access to a byte holding a bit-field, in either direction, as undefined when the character lvalue is the structure's representation |
 | [Floating point](#c17-30) | 6.5p5, 6.5.5p5 | treating a floating division by zero, an overflow or an invalid operation as unreachable |
 | [Floating point](#c17-31) | 6.3.1.5p1 | treating a `double` to `float` conversion out of range as unreachable |
+| [Floating point](#c17-159) | F.2.1 (not adopted) | treating an arithmetic operation or a conversion between the floating formats with a signalling-NaN operand as unreachable |
 | [Floating point](#c17-32) | 7.6.1p2 | discarding a path because it tests status flags or sets control modes with `FENV_ACCESS` off (reading the rounding mode, `fegetround`, or clearing flags, `feclearexcept`, is not undefined on that ground), and treating as undefined a function of a unit whose `FENV_ACCESS` state is off, entered from a foreign caller under a non-default mode (`Step.callIn` does not check the mode, and `FltArith` evaluates in the default one; docs/PROFILE.md's concrete-execution premise keeps that callback out of the theorem, not out of the source relation) |
 | [Deferred stores and early reads](#c17-33) | 6.5.16p3, 6.5p2 | treating as undefined an execution whose conflict arises only in the order that uses a store's value through an unresolved ambiguous pointer before the store (`u.bytes[(*p = 1) - 1]` with `p` possibly designating `u.i` cannot read the old byte), and returning the old byte in that order: with `u.i` zero and `p` committing to `u.i`, the read sees the new low byte, 1, never the old 0 (`Red.defer` cannot let the dependent read run before the store) |
 | [Unsequenced accesses (6.5p2)](#c17-34) | 6.5p2 | treating the character read as undefined, and, in this dependent form, deferring the field's postfix store past the read: `Red.bfIncDec` commits the store before the old value selects the byte, so the read sees the updated byte |
@@ -12655,7 +12677,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Bytes and the uninitialised-read rule](#c17-148) (GNU C: a local whose only address use is a memory `asm` operand the frontend erases, in a statement expression that is not evaluated) | J.5.10 (GCC's memory operands), 6.3.2.1p2 | blocking: lean-c-frontend#312, a frontend change that marks the object of an erased `asm` operand whose constraint needs memory (`SemTestsIndet.frontend_regLike_erased_asm` pins today's behaviour) |
 | [Bytes and the uninitialised-read rule](#c17-146) (a character member read of an uninitialised `register`-like structure or union, on the path where its byte stays `.undef` (not `Step.initAgg`'s zero), loads `.undef`, with no pick, and a volatile member's read goes `wrong` for its event (`VolAbi`, 5.1.2.3p6); a use that needs its value is then undefined, where C17 gives an unspecified value, though copying or discarding it is not where no read or write in the operation needs a determinate value: a volatile member's read, or a copy into a volatile object, does, for its event, as under `c17-2`) | 6.3.2.1p2, 6.5.2.3p3, 6.7.2.1p1 | `slice.init` (`Slice.checkCompInit`, for a `register`-like object; tests/intake/reject/struct-uninit-reglike.c, `comp_init`'s `sRegLv` conjunct); `SemTestsIndet.regLike_member_read_only` pins today's `undef` |
 | [Alignment](#c17-129) (a checked pointer conversion, of any pointee (scalar, structure, union, array or atomic aggregate, for example), whose alignment an unrevealed block may or may not meet; since #755 PR 2 also the direct `(T *)q` between two pointer types of the slice, `q`'s pointee not `void` and `T` an integer or pointer type of a larger `Ty.size`, which `Slice.checkBackCast`'s scalar size check refused, and since #755 PR 3 the direct conversion to a structure or union pointer from a less aligned pointee, which `Slice.checkCompCast` refused, each with no step where some permitted placement misaligns the value) | 6.3.2.3p7 | blocking: the choice-oracle work (docs/design/CHOICE-ORACLE.md, #267's design, the mechanism; its Correctness.lean changes await ledger item 82) and [#433](https://github.com/kim-em/lean-verified-c-compiler/issues/433), the compiler's instance (`σ_gcc`) |
-| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are refused by the compiler's default intake today, `slice.type`), or into a pointer object or subobject (for the reads that should see the copied byte, for example a character or boundary read, and the pointer load of a destination that stays a determinate pointer in C17, which gives `mixed`, `Mem.Decode.ptrIndet` or `Mem.Decode.fnIndet`; where C17 makes the destination indeterminate, 6.2.4p2, the case is `c17-144`'s): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, and the shared view masks it (`SharedView.byte`, which an external precondition reads), for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the byte values, whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the byte obligation in section 9, *Deferred to PR 4*), and the further obligations recorded on #514, which those sections do not state: the shared view's projection of the copied byte, and, for the pointer load of a determinate pointer destination, the destination's pointer value with its provenance (*Subtraction in the intake*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
+| [Pointers through bytes](#c17-143) (a byte `__builtin_memcpy` copied, while the pointee lives, from a pointer's fragment, or a later copy of such a byte, also after the death, into storage outside any pointer object or subobject, character data or, for example, an `unsigned`, a `_Bool` or a `float` (floating objects and loads are in the compiler's default intake since #692 S3b, so this path is reachable from source, through a structure's floating member, a pointer to a floating type being refused, `slice.type`, #869: tests/lean/StructsTests.lean's floating `c17-143` guards, `SemTestsLostFrag.float_dead`, `double_dead`), or into a pointer object or subobject (for the reads that should see the copied byte, for example a character or boundary read, and the pointer load of a destination that stays a determinate pointer in C17, which gives `mixed`, `Mem.Decode.ptrIndet` or `Mem.Decode.fnIndet`; where C17 makes the destination indeterminate, 6.2.4p2, the case is `c17-144`'s): once the fragment's pointer, normalised, is into a dead block, a non-volatile read of the byte still holding the fragment here loses the determinate value (`Mem.Load`; a volatile read, a plain lvalue conversion at a type with an access (`accessOf`), goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type; a character read gives `undef`; a `_Bool` read of a copied byte 0 or 1 gives `undef` too; a wider integer or floating load of a destination holding it, such as an `unsigned` or a `float`, gives `mixed`), so a use that needs it, such as `==`, is undefined, and an environment read or a return's snapshot of it (`Mem.ReadOK`, `Mem.AsmOps.read`, `Mem.SnapOK`) may see a byte other than the one copied, and the shared view masks it (`SharedView.byte`, which an external precondition reads), for example on these paths) | 6.2.6.1p4, 7.24.1p3 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9) for the byte values, whose result the per-bit PR 4 keeps (docs/design/C17-PROFILE.md, section 5.1, rule 3, and section 5.2, *Boundaries*; the byte obligation in section 9, *Deferred to PR 4*), and the further obligations recorded on #514, which those sections do not state: the shared view's projection of the copied byte, and, for the pointer load of a determinate pointer destination, the destination's pointer value with its provenance (*Subtraction in the intake*); [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.lost_frag_dead`, `lost_frag_use_no_step`, `wide_dead`, `bool_dead`, `float_dead`, `double_dead`); the intake refuses `&*` or a subscript applied to an inline cast of `&p` by its dereference check (`slice.pun`); refuses a bare `void *` destination or a bare `const void *` source (`slice.expr`, the operand-shape check); refuses a count that is not one of `Slice.memcpyLen?`'s forms or is outside 0 through 4096 (`slice.expr`); and, since #440 PR 3 lifted `slice.ptr-bytes` and with it the pointer-specific type and range checks, admits the rest (*The decision-72 refusals*, *Lifted by #440 PR 3*; decision (b): no refusal by origin), when the operand and count checks pass (the surrounding expression checks still apply: the builtin's result must be discarded, *Builtins*); the exact rule is the operand check `Slice.checkMemcpyPtr` and the count check `Slice.memcpyLen?`, with tests/lean/StructsTests.lean's `c17-143` guards |
 | [Pointers through bytes](#c17-144) (a read of a pointer object's own byte, still the pointer's fragment, after its pointee's lifetime ends (including a byte copied into it while the pointee lived, where its bytes then represent a pointer to or just past the pointee), or of a copy of it `__builtin_memcpy` made then, while the copy still holds the fragment, once the fragment's pointer, normalised, is into a dead block: a non-volatile character read gives `undef` here (`Mem.Load`), where C17 gives an unspecified byte; a wider scalar read of such a copy that decodes through `Decode.indet`, such as an `unsigned`, gives `mixed` here, where C17 gives an unspecified value; a use that needs either is undefined here; a volatile read, a plain lvalue conversion, goes `wrong` at the read, `Step.volUB`, or `RedUB.volCplxLoad` for a complex type) | 6.2.4p2, 6.2.6.1p4, p5 | blocking: C2 of #267's indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9, `indet.charRead`), [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514) (`SemTestsLostFrag.own_bytes_dead`, `own_copy_dead`); the inline `((unsigned char *)&p)[0]` is refused by `slice.pun` (tests/lean/StructsTests.lean, the `c17-144` guards), a read through a character pointer held in a variable is not, nor, since #440 PR 3 lifted `slice.ptr-bytes` (*Lifted by #440 PR 3*), a read through a union's character member over the pointer member, `u.bytes[0]` over `u.p`, or a wider one, `u.n` over `u.p`, or a direct copy, `__builtin_memcpy(&saved, &p, 1)` |
 | [Foreign startup pointers](#c17-154) (a use that needs a live pointer, such as an equality comparison, a test against null or for truth, a conversion to an integer or passing or returning it, or a read of a copied byte that still holds a fragment of it, of a foreign startup pointer to or just past a foreign private object, once the block that a unit's load rebuilt it into, as normalised at the use, has died) | 6.2.4p2, 6.5.9p6, 6.2.6.1p4 | blocking: [#818](https://github.com/kim-em/lean-verified-c-compiler/issues/818) (`SemTestsRebuiltNull.rebuilt_null_after_death_stuck`); intake cannot see it (the pointer is in foreign bytes); outside the theorems by TRUST's premises for foreign startup pointers |
 | [Bytes and the uninitialised-read rule](#c17-127) | N1256 6.7.8p10, 6.2.6.1p3 (C99 units only) | blocking: the widening milestone, which defines these uses in C99 units or excludes them from the domain of the internal bridge, the widened statements and the external C99 bridge (docs/design/CHOICE-ORACLE.md, section 9); a deliberate C99-only departure, which the pre-PR-3 indeterminate-read fix keeps |

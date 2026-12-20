@@ -49,10 +49,11 @@ What a reviewer should check:
 - Core's `Format` parameters for binary32 and binary64 are the IEEE ones:
   8/23 and 11/52 exponent and mantissa bits, and biases 127 and 1023.
 
-lean-cc emits no floating-point instructions yet, so the code it compiles
-never runs these operations. The change matters for what the target
-semantics says about any code that does run them, and it will matter for
-lean-cc's own code once the floating-point slice lands.
+When this repin landed, lean-cc emitted no floating-point instructions,
+so the code it compiled never ran these operations. Since #692's S3b it
+does (`double f(double x) { return x + 1.0; }` gives an SSE signature
+and `addsd`), so the change now matters for lean-cc's own code as well
+as for any other code that runs them.
 
 ## Lifting Kraken's effects (`Target/Lift.lean`)
 
@@ -1609,8 +1610,8 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six
   INTEGER ones (the link's arity gate, `LinkError.arity`, which counts
   INTEGER parameters, until abi-match PR C3) and eight SSE ones (the
-  image check's `sseProblems`); the C pipeline admits no floating
-  signature until floats S3 switches floats on. Only during a
+  image check's `sseProblems`); the C pipeline admits floating
+  signatures since #692's S3b. Only during a
   pending call out may the environment change that area
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate

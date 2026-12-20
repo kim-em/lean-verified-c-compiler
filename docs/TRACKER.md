@@ -782,7 +782,10 @@ definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took
 that conversion (#755 PR 2), by `records.c`, a byte pointer converted
 back to a pointer to a structure of a stricter alignment
-(`Slice.checkCompCast`, removed by #755 PR 3).
+(`Slice.checkCompCast`, removed by #755 PR 3); and `mandel.c`, the
+`floats` demo until the slice took `float` and `double` scalars (#692's
+S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
+subscript takes.
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
