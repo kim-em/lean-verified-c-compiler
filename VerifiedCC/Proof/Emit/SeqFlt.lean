@@ -636,4 +636,160 @@ theorem instr_ftest {f : C.FFmt} {dst a : Mx.VReg} {x : BitVec 64}
 
 end Instr
 
+/-! ### Granted accesses (issue #998)
+
+The floating cores make no data access (`NoAccCode`); the `A` forms of the
+instructions take `HomeAv` of their homes. -/
+
+section Granted
+variable {Av : DataAccess → Prop}
+
+theorem noAcc_fbinCore (f : C.FFmt) (op : IR.FBin) : NoAccCode (fbinCore f op) := by
+  cases f <;> cases op <;> simp only [fbinCore] <;> noacc_code
+
+theorem noAcc_fnegCore (f : C.FFmt) : NoAccCode (fnegCore f) :=
+  NoAccCode.append (noAcc_ldImm _ _) (noAcc_aluCore _ _)
+
+theorem noAcc_fcvtCore (f f' : C.FFmt) : NoAccCode (fcvtCore f f') := by
+  cases f <;> cases f' <;> simp only [fcvtCore] <;> first | exact noAcc_zext _ _ | noacc_code
+
+theorem noAcc_itofCore (w : IR.Bits) (sg : Bool) (f : C.FFmt) : NoAccCode (itofCore w sg f) := by
+  unfold itofCore
+  split
+  · exact NoAccCode.append (noAcc_sextRax _) (by cases f <;> noacc_code)
+  · split
+    · cases f <;> simp only [u64ToFltCore] <;> noacc_code
+    · exact NoAccCode.append (noAcc_zext _ _) (by cases f <;> noacc_code)
+
+theorem noAcc_ftoiCore (f : C.FFmt) (w : IR.Bits) (sg : Bool) : NoAccCode (ftoiCore f w sg) := by
+  unfold ftoiCore
+  split
+  · simp only [fltToU64Core]
+    refine NoAccCode.append (NoAccCode.append (NoAccCode.append (NoAccCode.append (by noacc_code)
+      (noAcc_ldImm _ _)) (by cases f <;> noacc_code)) (noAcc_ldImm _ _)) (by cases f <;> noacc_code)
+  · exact NoAccCode.append (by cases f <;> noacc_code) (noAcc_zext _ _)
+
+theorem noAcc_fsetccCore (f : C.FFmt) (op : IR.Cmp) : NoAccCode (fsetccCore f op) := by
+  unfold fsetccCore
+  refine NoAccCode.append (NoAccCode.append ?_ ?_) (noAcc_zext _ _)
+  · cases f <;> cases op <;> simp only [fcmpSwap, ite_true, ite_false, Bool.false_eq_true] <;> noacc_code
+  · cases op <;> simp only [fcmpSet] <;> noacc_code
+
+section Instr
+variable {Q : MachineData → Prop} {pc : Int64} {s : MachineData} {c : SCtx} {vs : List Mx.VReg}
+
+theorem instr_fbinA {f : C.FFmt} {op : IR.FBin} {dst a b : Mx.VReg} {x y : BitVec 64}
+    (hS : Spans I pc (sized (c.instr (.fbin f op dst a b))))
+    (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.fbin f op dst a b).vregs, v ∈ vs)
+    (hx : HomeVal c.toFCtx s a x) (hy : HomeVal c.toFCtx s b y) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.fbin f op dst a b).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (Mx.fput (IR.farithBits op f (Mx.fget f x) (Mx.fget f y))) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.fbin f op dst a b))) s := by
+  have heq : c.instr (.fbin f op dst a b) =
+      (c.ldOp .b64 .rcx (.reg b) ++ c.ldV .rax a ++ fbinCore f op) ++ c.stV dst .rax := by
+    simp [SCtx.instr, SCtx.ldOp, List.append_assoc]
+  rw [heq] at hS ⊢
+  have hout : HomeOut c.toFCtx a [.rcx, .rdx] :=
+    hsafe.homeOut (c := c.toFCtx) (hvs a (by simp [Mx.Instr.vregs])) (by simp [scratchRegs])
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld2_coreA (by simp [scratchRegs]) (noAcc_fbinCore f op) hS1 hy trivial
+    hx hout (hav b (by simp [Mx.Instr.vregs])) (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 h2 hp => fbinCore_ok f op x y m pc' h1 h2 hp) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_fnegA {f : C.FFmt} {dst a : Mx.VReg} {x : BitVec 64} {v : BitVec f.bits}
+    (hv : (C.fltNeg f (IR.fltVal f (Mx.fget f x))).bind (IR.fltBits f) = some v)
+    (hS : Spans I pc (sized (c.instr (.fneg f dst a))))
+    (hx : HomeVal c.toFCtx s a x) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.fneg f dst a).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (Mx.fput v) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.fneg f dst a))) s := by
+  have heq : c.instr (.fneg f dst a) = (c.ldV .rax a ++ fnegCore f) ++ c.stV dst .rax := by
+    simp [SCtx.instr, List.append_assoc]
+  rw [heq] at hS ⊢
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld1_coreA (by simp [scratchRegs]) (noAcc_fnegCore f) hS1 hx
+    (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 hp => SeqWp.mono (fun d ⟨h, he⟩ => ⟨h.trans (fneg_val f x hv), he⟩)
+      (fnegCore_ok f x m pc' h1 hp)) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_fcvtA {f f' : C.FFmt} {dst a : Mx.VReg} {x : BitVec 64}
+    (hS : Spans I pc (sized (c.instr (.fcvt f f' dst a))))
+    (hx : HomeVal c.toFCtx s a x) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.fcvt f f' dst a).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (Mx.fput (IR.fconvBits f f' (Mx.fget f x))) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.fcvt f f' dst a))) s := by
+  have heq : c.instr (.fcvt f f' dst a) = (c.ldV .rax a ++ fcvtCore f f') ++ c.stV dst .rax := by
+    simp [SCtx.instr, List.append_assoc]
+  rw [heq] at hS ⊢
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld1_coreA (by simp [scratchRegs]) (noAcc_fcvtCore f f') hS1 hx
+    (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 hp => fcvtCore_ok f f' x m pc' h1 hp) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_itofA {w : IR.Bits} {sg : Bool} {f : C.FFmt} {dst a : Mx.VReg} {x : BitVec 64} {v : BitVec f.bits}
+    (hv : IR.fltBits f (IR.intToFltS sg f (IR.ival sg (Mx.low w x))) = some v)
+    (hS : Spans I pc (sized (c.instr (.itof w sg f dst a))))
+    (hx : HomeVal c.toFCtx s a x) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.itof w sg f dst a).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (Mx.fput v) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.itof w sg f dst a))) s := by
+  have heq : c.instr (.itof w sg f dst a) = (c.ldV .rax a ++ itofCore w sg f) ++ c.stV dst .rax := by
+    simp [SCtx.instr, List.append_assoc]
+  rw [heq] at hS ⊢
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld1_coreA (by simp [scratchRegs]) (noAcc_itofCore w sg f) hS1 hx
+    (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 hp => itofCore_ok w sg f x m pc' hv h1 hp) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_ftoiA {f : C.FFmt} {w : IR.Bits} {sg : Bool} {dst a : Mx.VReg} {x : BitVec 64} {t : Int}
+    (ht : IR.fltToIntS w sg f (IR.fltVal f (Mx.fget f x)) = some t)
+    (hS : Spans I pc (sized (c.instr (.ftoi f w sg dst a))))
+    (hx : HomeVal c.toFCtx s a x) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.ftoi f w sg dst a).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst ((BitVec.ofInt w.n t).setWidth 64) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.ftoi f w sg dst a))) s := by
+  have heq : c.instr (.ftoi f w sg dst a) = (c.ldV .rax a ++ ftoiCore f w sg) ++ c.stV dst .rax := by
+    simp [SCtx.instr, List.append_assoc]
+  rw [heq] at hS ⊢
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld1_coreA (by simp [scratchRegs]) (noAcc_ftoiCore f w sg) hS1 hx
+    (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 hp => ftoiCore_ok f w sg x m pc' ht h1 hp) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_fsetccA {f : C.FFmt} {op : IR.Cmp} {dst a b : Mx.VReg} {x y : BitVec 64}
+    (hS : Spans I pc (sized (c.instr (.fsetcc f op dst a b))))
+    (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.fsetcc f op dst a b).vregs, v ∈ vs)
+    (hx : HomeVal c.toFCtx s a x) (hy : HomeVal c.toFCtx s b y) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.fsetcc f op dst a b).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (BitVec.ofNat 64 (fcmpK f op (Mx.fget f x) (Mx.fget f y)).toNat) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.fsetcc f op dst a b))) s := by
+  have heq : c.instr (.fsetcc f op dst a b) =
+      (c.ldOp .b64 .rcx (.reg b) ++ c.ldV .rax a ++ fsetccCore f op) ++ c.stV dst .rax := by
+    simp [SCtx.instr, SCtx.ldOp, List.append_assoc]
+  rw [heq] at hS ⊢
+  have hout : HomeOut c.toFCtx a [.rcx, .rdx] :=
+    hsafe.homeOut (c := c.toFCtx) (hvs a (by simp [Mx.Instr.vregs])) (by simp [scratchRegs])
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld2_coreA (by simp [scratchRegs]) (noAcc_fsetccCore f op) hS1 hy
+    trivial hx hout (hav b (by simp [Mx.Instr.vregs])) (hav a (by simp [Mx.Instr.vregs]))
+    (fun m pc' h1 h2 hp => fsetccCore_ok f op x y m pc' h1 h2 hp) hk) hd (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+theorem instr_ftestA {f : C.FFmt} {dst a : Mx.VReg} {x : BitVec 64}
+    (hS : Spans I pc (sized (c.instr (.ftest f dst a))))
+    (hsafe : HomesSafe c.a vs) (hvs : ∀ v ∈ (Mx.Instr.ftest f dst a).vregs, v ∈ vs)
+    (hx : HomeVal c.toFCtx s a x) (hd : HomeWritable c.toFCtx I s dst)
+    (hav : ∀ v ∈ (Mx.Instr.ftest f dst a).vregs, HomeAv c.toFCtx Av s v)
+    (hQ : ∀ e, InstrPost c.toFCtx s e dst (BitVec.ofNat 64 (fcmpK f .ne (Mx.fget f x) 0).toNat) → Q e) :
+    SeqWpA I F Av Q pc (sized (c.instr (.ftest f dst a))) s := by
+  have heq : c.instr (.ftest f dst a) =
+      (c.ldOp .b64 .rcx (.imm 0) ++ c.ldV .rax a ++ fsetccCore f .ne) ++ c.stV dst .rax := by
+    simp [SCtx.instr, SCtx.ldOp, List.append_assoc]
+  rw [heq] at hS ⊢
+  have hout : HomeOut c.toFCtx a [.rcx, .rdx] :=
+    hsafe.homeOut (c := c.toFCtx) (hvs a (by simp [Mx.Instr.vregs])) (by simp [scratchRegs])
+  have h0 : Mx.fget f 0 = 0 := by simp [Mx.fget]
+  exact seq_then_stVA hS (fun hS1 hk => seq_ld2_coreA (rs := [.rax, .rcx]) (by simp [scratchRegs])
+    (noAcc_fsetccCore f .ne) hS1 (rfl : OpVal c I s .b64 (.imm 0) 0)
+    trivial hx hout trivial (hav a (by simp [Mx.Instr.vregs])) (fun m pc' h1 h2 hp => by
+      have := fsetccCore_ok (F := F) f .ne x 0 m pc' h1 h2 hp; rwa [h0] at this) hk) hd
+    (hav dst (by simp [Mx.Instr.vregs])) hQ
+
+end Instr
+
+end Granted
+
 end VerifiedCC.Proof.Emit

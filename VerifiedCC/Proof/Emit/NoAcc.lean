@@ -26,14 +26,16 @@ theorem accA_undefined {P : Perms} {A : DataAccess → Prop} {α : Type} [Kraken
 
 macro "noacc" : tactic => `(tactic| (
   intro L R P s p f g
-  simp only [movImm, movReg, leaLabel, Directive.interp, Instr.interp, i64, Operation.interp, Operand.interp,
-    RegOrMem.interp, Reg.interp,
-    MachineData.set, MachineData.setReg, r64, set_low64, get_low64]
+  simp only [isse, toX, fromX, ofX, fbinOp, ucomiOp, cvtsiOp, cvttOp, x13, x14, x15, movImm, movReg, leaLabel,
+    Directive.interp, Instr.interp, i64, Operation.interp, Operand.interp, AvxOperation.interp,
+    AvxRegOrMem.interpScalar, MachineData.sseScalar, MachineData.setAvxLegacyReg,
+    RegOrMem.interp, Reg.interp, MachineData.set, MachineData.setReg, r64, set_low64, get_low64]
   repeat' (first
     | (rw [accA_exec]; intro _)
     | (rw [accA_undefined]; intro _)
     | (rw [accA_ite]; exact ⟨fun _ => ?_, fun _ => ?_⟩)
     | (rw [accA_done]; exact trivial)
+    | exact trivial
     | split)))
 
 /-- Every directive of the code makes no data access. -/
@@ -48,7 +50,7 @@ theorem NoAccCode.append : ∀ {a b : Code}, NoAccCode a → NoAccCode b → NoA
 macro "noacc_code" : tactic => `(tactic| (
   simp only [NoAccCode, List.cons_append, List.nil_append, List.append_nil, and_true]
   and_intros
-  all_goals noacc))
+  all_goals first | trivial | noacc))
 
 /-! ### Lifting register-only code to `SeqWpA` -/
 
