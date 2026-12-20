@@ -22590,7 +22590,7 @@ MUTATIONS += [
          file=C_EXPR,
          hunks=[("      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Initialise c al (.blk b off) v b off m' →",
                  "      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →\n      m.Store c al (.blk b off) v b off m' →")],
-         test=(C_TESTS_WRS, "const_lit_inits")),
+         test=(C_TESTS_WR, "const_lit_inits")),
 ]
 
 # --- Floats S2b2b (#692): parameters and arguments counted per register class (F16) ---

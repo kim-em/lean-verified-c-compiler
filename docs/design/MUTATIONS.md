@@ -8074,20 +8074,24 @@ it (`Mem.Initialise`). The tests are `VerifiedCC/C/SemTestsWritable.lean`.
 PR 3c also retargets `c-r3-const-local`, `vla-alloc-kind`,
 `c-r4-tentative-const` and `c-r4-extern-const` (the kinds `localKind`,
 `vlaKind` and `objKind` they mutated are gone): each now makes the
-block untyped, or the environment object writable, and is killed by the
-same test.
+block untyped, or the environment object writable; the first three are
+killed by the same test as before, `c-r4-extern-const` by
+`objEnv_all_const` (below). It also retargets `vla-const-depth` (its
+`vlaConst` is gone) at `snapLens`, killed by the new
+`vla_alloc_const_2d` step test.
 
-The tests are split in two: `VerifiedCC/C/SemTestsWritable.lean` imports
-no larger fixture, so that a mutant of a rule the fixtures of
-`SemTestsMemcpy`, `SemTestsVarargs` or `SemTestsCompLit` also use reaches
-its test, and `VerifiedCC/C/SemTestsWritableSteps.lean` holds the tests
-that need those fixtures. `wr-writableat-const` is killed by the lemma
-`Block.not_writableBytes_of_constAt` (`VerifiedCC/C/WritableFacts.lean`,
-whose test tactics live in `WritableTactics.lean`), which states the
-property it breaks. On 2026-12-20, `wr-bfwritable-mask`,
-`wr-vaarg-gp-bytes` and `wr-shkind-const` were killed by the test they
-name; the others were rejected first elsewhere before the split, and are
-being rerun after it.
+The tests are in `VerifiedCC/C/SemTestsWritable.lean`, whose imports
+hold no step proof through `BindParams` or `Red.litStore` (the fixtures
+it needs are in `SemTestsR1Base.lean` and `SemTestsCompLitBase.lean`), so
+that a mutant of a rule other fixtures also prove a step of reaches the
+test that names it, and in `SemTestsWritableSteps.lean`, which uses the
+fixtures of `SemTestsVarargs` and `SemTestsR3`. `wr-writableat-const` is
+killed by the lemma `Block.not_writableBytes_of_constAt`
+(`VerifiedCC/C/WritableFacts.lean`, whose test tactics live in
+`WritableTactics.lean`), which states the property it breaks. Of the
+retargeted mutants, `c-r4-extern-const` names
+`SemTestsWritable`'s `objEnv_all_const`. All nine were run on
+2026-12-20, and each was killed by the test it names.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -8099,7 +8103,7 @@ being rerun after it.
 | `wr-shkind-const` | C/Env | Block.shKind: a const declared type writable to a contract | C/SemTestsWritable `shKind_const_obj` | not measured |
 | `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
 | `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
-| `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritableSteps `const_lit_inits` | not measured |
+| `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 
