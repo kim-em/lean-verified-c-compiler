@@ -4420,6 +4420,12 @@ MUTATIONS += [
 C_TESTS_STRUCTS = "VerifiedCC/C/SemTestsStructs.lean"
 STRUCTS_TESTS = "tests/lean/StructsTests.lean"
 MUTATIONS += [
+    dict(id="m4s-incomplete-members",
+         what="checkIncomplete: an incomplete table entry that lists members is admitted",
+         file=SLICE,
+         hunks=[("  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with\n",
+                 "  match p.composites.toList.find? fun d => !d.complete && false with\n")],
+         test=(STRUCTS_TESTS, "incomplete_with_members")),
     dict(id="m4s-compsize-complete",
          what="compSize: an incomplete structure has a size (its table entry's 0), so an object of it is allocated",
          file=C_VAL,
