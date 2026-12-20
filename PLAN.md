@@ -541,6 +541,10 @@ reading the proofs. Every constant the statements depend on is reachable
 from `docs/C-SEMANTICS.md` and `docs/TARGET-SEMANTICS.md`. A CI script
 lists that set of constants, and fails if it changes without a matching
 change to the documentation.
+*Dated note, 21 Dec 2026:* the script (`scripts/statement-deps.sh`) now
+compares the set with the committed golden files (`tests/statement-deps`).
+A change that also regenerates the goldens passes it, so the matching
+documentation change is enforced by review, not by the script.
 
 1. **Refinement.**
    - **Environments:** the statements quantify over environments that
@@ -665,6 +669,8 @@ overflow-checking and atomic builtins, `bswap`, `clz`/`ctz`, `sqrt`,
 **Not supported** (rejected by the frontend): `long double` values
 (including `long double _Complex`), `_BitInt` and decimal floating point. `setjmp`/`longjmp` and
 signals compile as external calls outside the theorem; document this.
+*Dated note, 21 Dec 2026:* the pinned frontend now elaborates `long double`
+values; the verified intake is what refuses them (`Slice`, `slice.type`).
 
 ## The compiler
 
@@ -901,7 +907,8 @@ which may be vendored (see *Ground rules*, ledger 170 Q4).
      and its `lean_float_array_uget` and `lean_float_array_uset`
      dereference `double *`, which the floats slice refuses
      (`docs/design/FLOATS.md`); the small EmitC fixture does not wait for
-     them. The test does not wait for milestone 14's other parts
+     them. *Dated note, 21 Dec 2026:* the intake now admits `double *`
+     (#869, merged in #927). The test does not wait for milestone 14's other parts
      (frozen-AST replay, Lake's shared-library checks).
    - The emitted C of pinned Lean programs is already a software-tracker
      target (`lean-binarytrees`, `lean-deriv` and `lean-rbmap` in
@@ -1616,6 +1623,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         `AsmContract.allowed` extension); #239 moves `CallSpec` and
         `CallEntry` to the shared view, with the same domain; #238
         owns the contract libraries.
+        *Dated note, 21 Dec 2026:* the 20 Dec 2026 ruling replaced PR F's
+        abstract `va_list` cursor with the concrete layout, so the
+        projection is now the slot-record view, `VaSlotView`
+        (`VerifiedCCSpec/C/Env.lean`).
       - `CImplementsFrom`'s permission premise is per outcome
         (coordinator ruling), while `Inv`, `CallAdmits` and `SymAddr`
         stay obligations of every outcome.
@@ -2096,6 +2107,10 @@ frontend, report it to `lean-c-frontend` as an issue.
         (`-fPIC` is accepted since PIC PR 6a); the slice that accepts
         `-g` makes a successful build with `-g` in the recorded
         invocations its exit criterion.
+        *Dated note, 21 Dec 2026:* the driver now accepts `-g` (#939, M11
+        D1b3a), and `tests/build-systems/run.sh` now requires Meson's
+        default build to succeed, with `-g` in every recorded compile of
+        its C sources.
         CFI is metadata outside the theorem (decision
         63): `docs/TRUST.md` lists it as unverified, and an unwind test
         unwinds through every compiled frame of the test corpus, with

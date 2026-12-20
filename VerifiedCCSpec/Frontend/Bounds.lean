@@ -95,7 +95,9 @@ def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .cond c a b | .vmPtrAdd c a b _ | .vmPtrDiff c a b | .atomicCompareExchange c a b _ _ _ _ _
   | .vmPtrCompoundAssign c a b _ =>
       checkExpr c ++ checkExpr a ++ checkExpr b
-  | .call fn args fty _ => tooMany loc "a call" fty ++ checkExpr fn ++ checkArgs args
+  -- A call without a prototype, at the arguments' types (`Slice.callType`).
+  | .call fn args fty _ => tooMany loc "a call" (if fty.prototyped then fty else Slice.callType fty args) ++
+      checkExpr fn ++ checkArgs args
   | .builtin _ args _ _ => checkArgs args
   | .compoundLit _ _ | .stmtExpr _ _ _ => #[]
 
@@ -198,7 +200,7 @@ positive power of two. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" f.type ++ checkStmt b.body
+    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ checkStmt b.body
     | none =>
       -- A declaration the unit uses (as `Lower.unit` keeps it), whether
       -- called or not: an initialiser may take its address.

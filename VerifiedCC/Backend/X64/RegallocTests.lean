@@ -797,7 +797,7 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
           -- recorded, and the default `-O0`'s (no optional rule), checked
           -- alike but not counted. Both levels are given explicitly (the
           -- default is checked in `Compile/CodeModelTests.lean`).
-          let o0 : Compile.Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := .O0 }
+          let o0 : Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic, optLevel := .O0 }
           for (o, opt) in [({ o0 with optLevel := .O1 }, true), (o0, false)] do
             let m := selectFor o g
             let lvl := if opt then "-O1" else "-O0"
@@ -838,7 +838,7 @@ def checkCorpus (load : System.FilePath → IO (Except String LeanCFrontend.Ast.
   return (checked, counts)
 
 /-- The options the corpus fixtures compile with (the default level, `-O0`). -/
-def allocOpts : Compile.Opts := { debugLines := false, unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def allocOpts : Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "ra", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 /-- A source compiled by `Compile.compileUnit`, the compiler the main
 theorems are about (which runs the allocator between selection and
@@ -932,7 +932,7 @@ def frameTables (src : String) : Except String
     (List (String × Nat × List (Option Nat)) × List (String × Nat × List (Option Nat)) ×
       List (String × Nat × List (Option Nat)) × Bool) := do
   let p ← VerifiedCC.IR.Lc.LowerTests.parse src
-  let o : Compile.Opts := { debugLines := false, unitTag := "fs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+  let o : Compile.Opts := { debugLines := false, debugPrefixMap := [], unitTag := "fs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   let lc ← (Compile.lower p).mapError reprStr
   let a ← (Compile.compileUnit o p).mapError reprStr
   let m := selectFor o (Compile.middle lc)
@@ -966,7 +966,7 @@ it), as assembly, for tests/regalloc-corpus.sh. -/
 def mxAsm : Except String String := do
   let m := prepare mxUnit
   unless m.check do throw "the allocated, destructed unit fails Mx.Unit.check"
-  match emit { debugLines := false, unitTag := "mx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
+  match emit { debugLines := false, debugPrefixMap := [], unitTag := "mx", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } m place with
   | .error e => throw s!"the allocated, destructed unit does not emit: {reprStr e}"
   | .ok o => return o.asm.print
 
