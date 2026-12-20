@@ -39,8 +39,8 @@ That layer is built in three PRs. P1 has landed (#910, with rgb):
   decay was already covered (`Logic/FnDecay.lean`);
 - **P2,** pointer equality and inequality (`==`, `!=` within a live
   block; `Cond.lean`'s `condVal` gives `none` for the ordered
-  comparisons) and subtraction and reads of pointer variables, with ptrdiff (branch `tracker-group-a-ptrdiff`, under
-  review). It also supplies short-circuit `&&` and `||`
+  comparisons) and subtraction and reads of pointer variables, with
+  ptrdiff (#924, landed at 81f487c83). It also supplies short-circuit `&&` and `||`
   (`VerifiedCCLogic/Cond.lean`), `CallN.ArgVals` over `List Val`, and an
   internal call with pointer arguments and a pointer result
   (`Ptrdiff/FindCall.lean`, `find(p, end, v)`; `Logic/CallArg.lean`'s
@@ -75,8 +75,8 @@ This note does not redesign either one. It builds on them:
 - the library-call form (section 8) is proved through #884, extended as
   section 8.4 says.
 
-Section 12's order and sizes count P2 and P3 as done first; #884 has
-landed.
+Section 12's order and sizes count P3 as done first; P2 (#924) and #884
+have landed.
 
 ## 2. What exists today
 
@@ -98,7 +98,7 @@ landed.
   - `c_exec` (`VerifiedCCLogic`) handles internal silent steps, with loops
     cut by `exec_loop` (an invariant and a variant).
   - `TrackerTheorems/Logic` has the call rules for internal calls with
-    integer arguments (`CallN.ArgVals`) and for `putchar` (`Putchar.lean`,
+    arguments (`CallN.ArgVals`, over `List Val` since P2) and for `putchar` (`Putchar.lean`,
     `PutcharCall.lean`). These rules assume `EnvSpec.PreTrue`: every
     contract's precondition holds of every call.
 - **Function specifications.** `C.CallSpec` and `C.CImplements`
@@ -195,8 +195,8 @@ zero-parameter definition is `main`) is replaced by the target derived
 from `SymsAt` and the entry address, so a unit with a `static int
 helper(void)` can supply `Top.Facts`. The entry's activation is built in
 the unit that defines `main` (from `CallInTarget`), not unit 0, so a
-driver in position 1 (bcon-md5's `md5-driver.c`) works. All three rows use that
-interface. Under section 3.5's headroom alternative, a `.main` world with an
+driver in position 1 (bcon-md5's `md5-driver.c`) works. All four
+published rows (fib, hanoi, rgb, ptrdiff) use that interface. Under section 3.5's headroom alternative, a `.main` world with an
 exposure gets a stricter hosted caller, selected by the program's
 exposures rather than by the world record (arena's, fib's and rgb's
 records are alike, and only arena exposes); section 3.5 lists that
@@ -1125,7 +1125,8 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
 **The renderer.** `Fmt.render` is computable, over extracted byte lists
 (`Fmt.Arg.str`). The contract relates the view to them through
 `BytesAt`, after `pre`'s `StrAt` (section 4.1, rule 4).
-It is a relation, since `SharedView.byte` is one. `Fmt.render` is
+`BytesAt` is the relation (since `SharedView.byte` is one); on fixed
+pieces and arguments `Fmt.render` returns one result. `Fmt.render` is
 trusted as part of the contract. Its specification is:
 
 - decimal rendering (`Nat.toDigits 10`), with a leading `-` for a
@@ -1460,8 +1461,12 @@ types and the units' memory. They hold when:
   `printf`'s conversions, so `printf("%u", (int)7)` fails;
 - the rendering at those types is at most `INT_MAX` bytes;
 - for a non-zero length, the call accesses no volatile object that the
-  source semantics represents (a foreign or `EnvOp.alloc` block records
-  no volatile ranges; docs/C-SEMANTICS.md, c17-60), judged as
+  source semantics represents (an `EnvOp.alloc` block, and an
+  `EnvStatic` object with no linked symbol, record no volatile ranges,
+  docs/C-SEMANTICS.md, c17-60; a foreign object with a linked symbol,
+  such as another component's `extern volatile char v`, records its
+  ranges through `InitBlock.objEnv` and is checked, with a fixture
+  pairing a one-byte read of each), judged as
   the builtin judges it (`volCopy`): by the object the argument
   designates where the semantics records it, so that copying an ordinary
   union member is accepted though a volatile sibling occupies the same
@@ -1575,8 +1580,8 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   call lemmas; the top-level wait under `hostedTopAt` and the new
   obligations are new proofs (section 3.1, PR 2).
 
-This changes the meaning of the three published statements (fib's,
-hanoi's and rgb's). Today, after a
+This changes the meaning of the four published statements (fib's,
+hanoi's, rgb's and ptrdiff's). Today, after a
 failed `putchar`, the later attempts still count; the new form cuts at
 the first failure. Kim chose one written-bytes `Says` for every row
 (section 13, Q1 a); the alternative not taken kept the attempt-based
@@ -2484,14 +2489,19 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
      the startup domain and `Top.Facts.start`), PR 2 lands on the
      current callers and the PR that implements the headroom premise
      revises them;
-   - rgb's math module stops importing `TrackerTheorems.Common`, and
+   - rgb's math module stops importing `TrackerTheorems.Common`;
      fib's `output_line38` and hanoi's `output_first`, with their model
      dependencies, move out of the proof modules that import
-     `Top.Program` into math modules, so all three pass the import check
-     of section 10.1;
+     `Top.Program` into math modules; and ptrdiff's `output_line9`
+     (`Ptrdiff.Output`, which imports `TrackerTheorems.Decimal` and
+     through it `Common` and `VerifiedCCSpec`) moves to a math module,
+     with the pure decimal definitions and lemmas it needs behind a
+     semantics-free import. All four then pass the import check of
+     section 10.1, and both of ptrdiff's proofs and its positive
+     attachment fixture are rechecked;
    - every theorem row registered at PR 2's base migrated, with a
-     positive fixture each: fib, hanoi and rgb today, and ptrdiff and
-     the P3 rows (cells, words, records) once those land first, as
+     positive fixture each: fib, hanoi, rgb and ptrdiff today, and the
+     P3 rows (cells, words, records) once those land first, as
      section 1.3 orders. Their published attempt-based facts change
      meaning in the same way under Q1;
    - `Text.lean`, and those rows restated, with their new
@@ -2585,7 +2595,9 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
     argument and calls `strlen`), and the ordered comparison of two
     pointers into the same array (`while (s < e)`, C17 6.5.8p5), which
     P2's condition evaluator leaves undecided: the strrev PR adds that
-    rule, tested on the true case and the loop-ending false case. The
+    rule, tested with offsets below, equal to and above the other
+    operand (an odd-length argument ends with `s > e`, an even-length one
+    with `s == e`). The
     strrev PR first lands section 6's TRUST.md §3 sentence, the Lean test
     and the gdb check.
 
