@@ -6142,8 +6142,9 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
 # The merge gate's re-run planner (scripts/regate_plan.py): its rules on
-# planted repositories, and tests/area-inputs.toml naming exactly this
-# script's areas.
+# planted repositories, and tests/area-inputs.toml naming exactly the
+# areas of this script's area_list declaration (the one form the planner
+# reads; it refuses any other assignment to the list).
 python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
 sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
 fi # scripts

@@ -3,7 +3,10 @@
 #
 # A check or area C is re-run on a merge of main into a pull request only
 # when both sides changed one of C's inputs since the base B the PR's full
-# gate passed on. The argument: C's result is a function of its inputs. If
+# gate passed on (with exceptions that re-run more: a changed pin, R0,
+# re-runs everything; files the merge itself made count as R1 says; an
+# area without an entry here always runs). The argument: C's result is
+# a function of its inputs. If
 # main's changes since B miss them, C's inputs on the merge are the PR
 # head's, which the gate at B checked; if the PR's changes miss them, they
 # are main's, and main is green. So each list here must over-approximate:
@@ -80,8 +83,9 @@ comment_lean = true
 
 # scripts/statement-deps.sh: the constants the statements depend on, in the
 # import closure of the theorem lists' modules and of the tool's own
-# imports, and the golden files. The non-Lean files all stay inputs (a
-# module of the closure may read one while it elaborates).
+# imports, and the golden files. The non-Lean files all stay inputs but
+# the documents and .github (a module of the closure may read one while it
+# elaborates).
 [[check]]
 name = "deps"
 paths = ["**"]
@@ -102,9 +106,10 @@ paths = ["**"]
 exclude = ["**/*.md", "tests/statement-deps/**"]
 include = ["docs/design/MUTATIONS.md", "**/*.lean"]
 
-# The documents' anchors (scripts/doc_anchors.py): every Markdown file
-# under docs/ and at the top, the existence of every file a link names
-# (under docs/ or at the top), and the links among them.
+# The documents' anchors (scripts/doc_anchors.py): it scans every Markdown
+# file under docs/ and at the top, and reads the anchors of every Markdown
+# file a link names (which can lie elsewhere: every Markdown file is
+# listed) and checks that it exists.
 [[check]]
 name = "docs"
 paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
@@ -114,7 +119,9 @@ symlinks = true
 #
 # The end-to-end areas run lean-cc (Driver.Main and its import closure), the
 # test executables and the modules the test scripts build or name
-# (closure_auto), the Lean files under tests/ and scripts/, and their own
+# (closure_auto), the Lean files under tests/ and directly under scripts/
+# (lean_paths; the automatic closure follows the imports of every Lean
+# file under scripts/), and their own
 # scripts and fixtures. They read no Markdown document (checked by reading
 # the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
 # the mutation harness. Every other non-Lean file stays an input, subject
