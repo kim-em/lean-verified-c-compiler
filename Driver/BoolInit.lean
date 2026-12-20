@@ -170,10 +170,13 @@ scan; its pointer members get no scan of their own, as a pointer
 object's initialiser gets none (the keyword check covers the whole
 aggregate, pointer members included), and in an object holding a
 pointer (or another non-integer) anywhere, neither does a source
-element no typed scalar survives from (one later initialisers overrode
-wholly, designated or positional, C17 6.7.9p17 to p19: a GNU range's
-element with a surviving integer copy gets the integer scan), whose
-member is not known. A compound literal as a
+element no typed scalar is matched to, whose member is not known: one
+later initialisers overrode wholly, designated or positional (C17
+6.7.9p17 to p19; a GNU range's element with a surviving integer copy
+gets the integer scan), for one; a string (a character array's, held
+as `.string`) and a compound literal (a GNU zero one, `(struct T){}`,
+expanded to `.zero`) have no matched scalar either and get their own
+rules (`strElem`, `compLitPos`). A compound literal as a
 structure's whole initialiser or as an element (`struct S s = (struct
 S){7};`, `{ (T){7} }`, a GNU extension; or an ISO C17 one, whose object
 is static at file scope, its address the element, `{ (int *[1]){0} }`,
@@ -1148,9 +1151,14 @@ def bracketMatch (ts : Array Token) : Std.HashMap Nat Nat :=
 `(T){7}`, in parentheses or not and after `__extension__` or not: the
 literal's own `(`, refused whatever the member's type. The frontend
 takes two paths: in its GNU dialects `compoundAsList?` expands a
-literal whose type is compatible with the member's (a structure, union,
-array or scalar member; in parentheses or not, which it unwraps:
-`((struct T){7})`) as the list initialising it, a GNU extension;
+literal as the list initialising the member, a GNU extension, when the
+type name as written is compatible with the member's type, an array of
+unknown bound matching an array of any bound of a compatible element
+type, compared before the literal's bound is completed (so `.a =
+(int[]){7}` for an `int a[2]` member expands, though the literal's
+completed `int[1]` is not compatible, C17 6.5.2.5p6 and 6.7.6.2p6, and
+GCC rejects it); a structure, union, array or scalar member; in
+parentheses or not, which it unwraps (`((struct T){7})`);
 otherwise (another type, a C17 dialect, or after `__extension__`, which
 `elabRaw` peels) it elaborates the literal as an expression, an ISO C17
 compound literal, whose object has static storage at file scope and
@@ -1158,12 +1166,15 @@ automatic storage in a block (6.5.2.5p5): a file-scope one is constant
 only as an address (6.6p9), by array-to-pointer conversion, `{
 (__extension__ (int *[1]){0}) }` (6.3.2.1p3); its object's value is not
 a constant (`{ (int){7} }` in C17 mode, `init.not-constant`, given
-before this scan runs), nor is a block-scope one in a static object's
-initialiser, but for one later initialisers override wholly, whose
-value is gone before the fold (`static struct { int x; } s = { .x =
-(int){7}, .x = 1 };` in a function, elaborated with no diagnostic and
-with no object of the literal's for the object scan, Codex round 13 on
-PR #848). This lexical check refuses each whole-element literal that
+before this scan runs), nor is a block-scope one's, automatic, in a
+static object's initialiser, overridden or not: C17 6.7.9p4's
+constraint covers every initialiser of a static object, though 6.7.9p19
+lets an overridden one go unevaluated. The pinned frontend checks
+constancy only on the elements that survive, so it accepts a wholly
+overridden one with no diagnostic (`static struct { int x; } s = { .x
+= (int){7}, .x = 1 };` in a function, which GCC's `-pedantic-errors`
+diagnoses), and no object of the literal's reaches the object scan
+(Codex rounds 13 and 14 on PR #848). This lexical check refuses each whole-element literal that
 elaborates, whatever its storage, an overridden one included
 (Codex rounds 7 and 8 on PR #848) (Codex round 3 on PR #848: a pointer first in it hid
 an integer member). The literal must be the whole element, its list's
@@ -1229,16 +1240,19 @@ that fails its check, the earliest in source order of:
   motivated by character and wide arrays, C17 6.7.9p14 and p15), is not
   scanned; one
   the typed initialiser places as a scalar (a `_Bool` member's `"x"`)
-  gets its member's scan. Any other element no scalar is placed in, one later
-  initialisers overrode wholly, designated or positional (C17 6.7.9p17
-  to p19: `{ .p = &x, .a = 1, 0 }` overrides `.p`), is scanned as an integer's when
+  gets its member's scan. Any other element no scalar is placed in
+  (one later initialisers overrode wholly, designated or positional,
+  C17 6.7.9p17 to p19: `{ .p = &x, .a = 1, 0 }` overrides `.p`; or a
+  compound literal expanded to `.zero`, which `compLitPos` refuses
+  anyway) is scanned as an integer's when
   the object's type holds only integers (`ni` false), and not scanned
   otherwise: its member is not known, and may be a pointer (`.buf =
   buf0, .buf = buf1`, Claude stand-in for Codex round 2 on PR #848), so
   an overridden integer member of such an object goes unscanned
   (docs/C-SEMANTICS.md, c17-156);
 * each element that is a compound literal, GNU (expanded as the list
-  initialising a compatible member) or ISO C17 (at file scope a static
+  initialising the member when the written type name is compatible
+  with it, `compLitPos`) or ISO C17 (at file scope a static
   object whose address the element is, `{ (int *[1]){0} }` for an `int
   **` member, 6.5.2.5p5 and 6.6p9; in a block an automatic one, as an
   overridden element), as the whole element, whatever its storage: its `(` (`compLitPos`, Codex rounds

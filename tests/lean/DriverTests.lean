@@ -1466,8 +1466,8 @@ def parseError (src : String) : String :=
 /-- The identifiers of every diagnostic the frontend gives `src`,
 warnings included (`LowerTests.parse` lets warnings through: Codex round
 9 on PR #848). -/
-def frontendDiags (src : String) : List String :=
-  let opts : LeanCFrontend.Options := {}
+def frontendDiags (src : String) (d : LeanCFrontend.Dialect := ({} : LeanCFrontend.Options).dialect) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := d }
   let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull opts.dialect "test.c" src
   let (_, ds') := LeanCFrontend.Elab.elaborate opts sys tu
   (ds ++ ds').toList.map (·.id)
@@ -1572,6 +1572,11 @@ is dropped from it (6.7.9p19, c17-156), and in an object holding only
 integers it is scanned and refused anyway. -/
 theorem bool_init_typed_only_refs : True := by
   run_tac expectEq (typedOnlyRefs "int a[2];\n_Bool f = a + 100;") (some ["a"])
+  -- A declaration-only symbol (Lean sources may not spell the storage
+  -- class `ri-922` uses, so a function's declaration stands in): its
+  -- typed-only reference, and the refusal (Codex round 14 on PR #848).
+  run_tac expectEq (typedOnlyRefs "int a(void);\n_Bool f = a;") (some ["a"])
+  run_tac expectEq (boolInitCols "int a(void);\n_Bool f = a;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;") (some [(2, 11)])
   run_tac expectEq (typedOnlyRefs "int a[2];\nstruct { int *p; } s = { a + 100 };") (some [])
   run_tac expectEq (boolInitCols "int a[2];\nstruct { int *p; } s = { a + 100 };") (some [])
@@ -2037,6 +2042,7 @@ theorem bool_init_comp : True := by
   -- C17, and refused by the whole-element check (Codex round 13 on PR
   -- #848).
   run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }") (some [(1, 51)])
+  run_tac expectEq (frontendDiags "int f(void) { static struct { int x; } s = { .x = (int){7}, .x = 1 }; return s.x; }" { std := .c17, gnu := false }) []
   -- An element a later positional initialiser overrides (C17 6.7.9p17
   -- to p19: `.a = 1` sets the position, the final `0` overrides `.p`;
   -- Codex round 12 on PR #848), as a designated override is treated.
