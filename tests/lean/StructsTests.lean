@@ -1210,6 +1210,9 @@ theorem agg_assign_source : True := by
   -- float and double members, at any depth and in arrays (a Quake vertex)
   run_tac expectEq (accepted "typedef float vec3_t[3]; struct v { vec3_t p; }; struct w { int f[6]; int k; float r; }; struct d { double a; struct v v[2]; long n; } x, y; struct v a[4]; struct w b[2]; void f(int i) { a[i] = a[0]; b[1] = b[0]; x = y; }") true
   run_tac expectEq (accepted "struct s { double a[2]; } x, y; void f(void) { x = y; }") true
+  -- the same without the floats slice's flag (`checkAt false`, both checks)
+  run_tac expectEq ((elab? "struct S { float f[2][2]; double d; } x, y; void g(void) { x = y; }").map (fun p =>
+    (Slice.checkAt false p).isEmpty && Typed.checkAt false p)) (some true)
   run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (idsNF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
@@ -1284,6 +1287,7 @@ lands. -/
 theorem agg_indet_float_intake : True := by
   run_tac expectEq (accepted "struct F { float f; }; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; return in.f >= 0.0f; }") true
   run_tac expectEq (accepted "struct F { float f; } out; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; out = in; return out.f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct D { double d; }; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; return in.d >= 0.0; }") true
   run_tac expectEq (accepted "struct D { double d; } out; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; out = in; return out.d >= 0.0; }") true
   trivial
 

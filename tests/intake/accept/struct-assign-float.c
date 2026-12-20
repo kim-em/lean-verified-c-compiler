@@ -63,7 +63,10 @@ int main(void) {
   putchar(same((unsigned char *)&fv[2], (unsigned char *)&fv[0], (int)sizeof fv[0]) ? 'g' : '?');
   putchar(fv[2].v[5] == 7 && fv[2].flags == 3 && fv[2].reserved == 2.375f ? 'h' : '?');
   putchar('\n');
-  ra = r0; ra.v[1] = w;
+  ra = r0;
+  putchar(same((unsigned char *)&ra, (unsigned char *)&r0, (int)sizeof r0) ? 'i' : '?');
+  ra.v[1] = w;
+  putchar(same((unsigned char *)&ra.v[1], (unsigned char *)&w, (int)sizeof w) ? 'i' : '?');
   rb = ra;
   putchar(same((unsigned char *)&rb, (unsigned char *)&ra, (int)sizeof ra) ? 'i' : '?');
   ra.v[1].p.x = 9.0f;

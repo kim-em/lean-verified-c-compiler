@@ -705,12 +705,17 @@ one and the one through a union, stay admitted until #574 lands
 (ledger 104, option a). A floating read is the same: a plain lvalue
 conversion at `float` or `double` of an object any of whose bytes is
 indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
-arithmetic on it has no step, where C17 gives the value an unspecified
-value (every bit pattern of these formats is a value on this target).
-With `struct F { float f; } in; unsigned char *p = (unsigned char *)&in;
-p[2] = 0x80; p[3] = 0x3f;`, every completion of the low two bytes is a
-positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1, and
-the semantics has no step for the comparison. The intake admits it on a
+arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
+automatic object never initialised whose address is not taken, where
+the read itself is undefined: `float f; return f >= 0.0f;`), C17 gives
+the value an unspecified value (every bit pattern of these formats is a
+value on this target, 6.2.6.1p5). With `struct F { float f; } in;
+unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,
+whose address is taken, every completion of the low two bytes is a
+positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
+`Step.initIndet` path of the declaration the semantics has no step for
+the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
+the bytes are those of `1.0f` and it gives 1. The intake admits it on a
 member of a structure without an initialiser, as here, and, since #949,
 on a member read after a structure assignment copies the indeterminate
 bytes (`out = in; return
