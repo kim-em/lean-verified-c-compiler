@@ -179,3 +179,9 @@ import TrackerTheorems.Records.Main
 import TrackerTheorems.Records.Whole
 import TrackerTheorems.Records.Theorem
 import TrackerTheorems.Records.Machine
+import TrackerTheorems.Lcg.Program
+import TrackerTheorems.Lcg.Spec
+import TrackerTheorems.Roman.Program
+import TrackerTheorems.Roman.Spec
+import TrackerTheorems.Arena.Program
+import TrackerTheorems.Arena.Spec
