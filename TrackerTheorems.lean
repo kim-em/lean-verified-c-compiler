@@ -206,3 +206,7 @@ import TrackerTheorems.Lcg.Theorem
 import TrackerTheorems.Lcg.Machine
 import TrackerTheorems.Roman.Program
 import TrackerTheorems.Roman.Spec
+import TrackerTheorems.Roman.Output
+import TrackerTheorems.Roman.PrintBody
+import TrackerTheorems.Roman.PrintFacts
+import TrackerTheorems.Roman.Print
