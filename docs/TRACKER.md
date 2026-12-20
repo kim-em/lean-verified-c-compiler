@@ -925,17 +925,43 @@ program has:
   record is the stream `stdout`'s (the contract's reading, so a buffered
   C library keeps it: call by call, the bytes each call wrote to the
   stream, not what reaches the file, which a later write error may
-  lose); startup and `exit` list no reads of modeled memory, `stdout` is
-  open and of byte or no orientation, as at startup, its buffer is the
-  library's own, no foreign code runs inside the library's startup,
-  `putchar` or `exit` (a constructor or `atexit` handler, a signal
-  handler, a stream with user callbacks; the toolchain's ordinary C runtime hooks,
-  such as GCC's `crtbegin.o`, count as the library's: so `exit`, if it is called, is
-  called with `main`'s value; whether it then ends the process, or blocks
-  in its flush, the theorems do not say), all the state of the library that `putchar`
-  touches (the stream's control object, buffer and error indicator) is
-  outside the memory the operations model, and no signal ends the process during a call, at
-  startup or in `exit`'s flush (premises of the contracts: `putchar`'s
+  lose); the premises of the contracts (`VerifiedCCSpec/C/Libc.lean`)
+  are: `stdout` is open and of byte or no orientation, as at startup;
+  its buffer is not memory the operations model, so not a modeled array
+  (a unit's, one of foreign code the units' memory includes, or one the
+  environment announced) that the library uses after `setvbuf(stdout,
+  buf, …)` or `setbuf(stdout, buf)` supplied it (defined C17 when made
+  first on the stream, but for an unsuccessful `setvbuf`, with a
+  writable array of the size passed, or `BUFSIZ`, that lives until the
+  stream is closed, 7.21.5.6p2, 7.21.5.5p2), which `putchar` would then write, or read to flush it:
+  outside the contract from the first such access (the programs call no
+  `setvbuf`); foreign code may run inside the library's startup and
+  `exit` (a constructor or `atexit` handler, a signal handler, code the
+  toolchain's ordinary C runtime hooks, such as GCC's `crtbegin.o`,
+  dispatch) only if it reads no modeled memory (startup and `exit` list
+  no reads), enters no unit (one call in, and no other), changes neither
+  the exit value nor how the process ends as the contract sees them (the
+  only response after the call in is `.exit`, once `main` has returned,
+  with `main`'s value: no `_Exit` from a constructor, no `_Exit` with
+  another value or `abort()` ending the process abnormally from an
+  `atexit` handler; so an `.exit` response carries the value `main`
+  returned; `exit`'s flush may instead block after `main` returns, and
+  the trace then ends at the return with no `.exit`; whether the
+  process ends, the theorems do not say), and makes only operations the environment may
+  make (`Mem.EnvOps`: it starts no thread, among others); foreign code
+  that runs inside a call of `putchar` (a signal handler, a stream with
+  user callbacks) adds no operation the model lists to the call's own
+  (no access to modeled memory, no input or output), enters no unit,
+  does not end the process, and changes neither the call's return value
+  nor the byte it writes (the response stays one the contract allows:
+  the byte written and returned, or `EOF` with that byte written or
+  nothing); the rest of the library's state that `putchar` touches (the
+  pointer object `stdout`, the stream's control object and its error
+  indicator) is not modeled memory when `putchar` touches it (no block
+  covers it: no unit uses a declaration of it, and the environment
+  announced none of it); and no
+  signal ends the process during a call, at
+  startup or in `exit`'s processing, its handlers and its flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
   in as a function the startup can call with no arguments, which for each
