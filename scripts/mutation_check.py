@@ -7564,6 +7564,9 @@ EVAL_EXEMPT = {
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 75, "#eval checkGap"):
         "an IO check of one program that throws on a failure; adds no declaration",
+    ("tests/lean/LogicTests.lean", 1321, "run_elab do"):
+        "runs c_exec's condShape and pureShape screens on six pointer operands and throws if one is "
+        "screened wrongly; adds no declaration",
 }
 
 
