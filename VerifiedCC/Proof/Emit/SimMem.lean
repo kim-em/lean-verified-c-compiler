@@ -229,6 +229,41 @@ theorem actHomes_congrRW {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK
   show a.sp + outAreaOf a.fn ≤ a.sp + (Frame.ofFunc a.fn (E.al a.fn)).spillOff k + i
   rw [spillOff_eq]; omega
 
+mutual
+/-- The reserved bytes of the frames below `a` lie at or above `a`'s
+frame base, in the stack. -/
+theorem Rest.reserved_above {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) (y : Nat)
+    (hy : Mx.stkReserved stk y = true) : E.I.base.stackLo ≤ y ∧ a.base ≤ y ∧ y < E.I.base.top := by
+  cases h with
+  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
+    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hr.frameOK
+    simp only [Mx.stkReserved, Bool.or_eq_true] at hy
+    rcases hy with hy | hy
+    · have := reserved_frame hr.frameOK hy; omega
+    · have := Rest.reserved_above hr y hy; omega
+  | env hok hra hni hsv hsp hout hfr hbo hp =>
+    have := Pend.reserved_above hp y hy; omega
+
+/-- The reserved bytes of the pending calls and the frames below them lie
+at or above the bound of the boundary's calls, in the stack. -/
+theorem Pend.reserved_above {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (y : Nat) (hy : Mx.stkReserved stk y = true) :
+    E.I.base.stackLo ≤ y ∧ Open.bound E.I ctl ≤ y ∧ y < E.I.base.top := by
+  cases h with
+  | nil => simp [Mx.stkReserved] at hy
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    have halign := sp_aligned hok
+    rw [bound_ext, hsp]
+    simp only [Mx.stkReserved, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hy
+    rcases hy with (hy | hy) | hy
+    · have := reserved_frame hok hy; omega
+    · rw [halign] at hy; omega
+    · have := Rest.reserved_above hr y hy; omega
+end
+
 /-- No argument window starting at or above `B` holds a byte below `B`. -/
 theorem inWindow_false {top s B y : Nat} (hs : B ≤ Bridge.Flat.frameBase s) (hy : y < B) :
     Bridge.Flat.inWindow top s y = false := by
