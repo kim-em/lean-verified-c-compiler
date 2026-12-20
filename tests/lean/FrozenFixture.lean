@@ -5,7 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import Driver.Frozen
 
 /-!
-# `vcc-frozen-fixture`: frozen-AST inputs for tests/driver/frozen-ast.sh
+# `vcc-frozen-fixture`: frozen-AST inputs for tests/driver/frozen-ast.sh and image-ast.sh, and system files for scripts/intake-lean-h.py
 
 `vcc-frozen-fixture MANIFEST FILE OUT` elaborates the primary file `FILE`
 (a path in the manifest's source root) in the pinned environment of

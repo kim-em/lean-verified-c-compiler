@@ -140,10 +140,17 @@ theorem prune_eq (sys : String → Bool) (p : Program) : pruneArr sys p = prune 
 theorem fenvPragmas_eq (floats : Bool) (p : Program) : fenvPragmasArr floats p = fenvPragmas floats p := by
   cases floats <;> simp [fenvPragmas, fenvPragmasArr]
 
-theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
-  simp only [checkAt, checkAtArr, checkComps, checkCompsArr, checkD72, checkD72Arr, fenvPragmas_eq,
-    Array.foldl_toList, Array.contains_toList]
+theorem checkD72_eq (p : Program) (used : String → Bool) : checkD72Arr p used = checkD72 p used := by
+  simp only [checkD72, checkD72Arr, Array.foldl_toList]
   rfl
+
+theorem checkComps_eq (p : Program) (used : String → Bool) (floats : Bool) :
+    checkCompsArr p used floats = checkComps p used floats := by
+  simp only [checkComps, checkCompsArr, Array.foldl_toList]
+
+theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
+  simp only [checkAt, checkAtArr, checkComps_eq, checkD72_eq, fenvPragmas_eq,
+    Array.foldl_toList, Array.contains_toList]
 
 /-- **The intake is the one over the arrays.** -/
 theorem intake_eq (sys : String → Bool) (p : Program) :

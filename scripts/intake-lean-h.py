@@ -28,7 +28,8 @@ revision pins it).
 The fixture tool is the repository's own vcc-frozen-fixture, which this
 script builds first (`lake build vcc-frozen-fixture`), so that it is the
 pinned frontend's (the clean checkout of the revision the lakefile
-requires and lake-manifest.json locks). With --check, the committed module
+requires and lake-manifest.json locks, in .lake/packages, with no
+package override). With --check, the committed module
 is left as it is (the check builds the tool and elaborates in a scratch
 directory), and the result is one line:
   FAIL if the committed module's header is malformed (each input line
@@ -59,6 +60,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 
 sys.dont_write_bytecode = True
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -113,11 +115,15 @@ def repo_inputs():
     if len(revs) != 1 or not isinstance(revs[0], str) or not revs[0]:
         raise Failure("lake-manifest.json does not pin LeanCFrontend once")
     rev = revs[0]
+    # The frontend is the lock's, in the default place, with no override.
+    if lock.get("packagesDir") != ".lake/packages":
+        raise Failure("lake-manifest.json puts the packages elsewhere than .lake/packages")
+    if os.path.lexists(os.path.join(REPO, ".lake", "package-overrides.json")):
+        raise Failure(".lake/package-overrides.json overrides the packages Lake uses")
     # The lakefile's requirement is the lock's (Lake builds the locked
     # revision, with only a warning, when they differ).
-    with open(os.path.join(REPO, "lakefile.toml")) as f:
-        req = re.findall(r'^\[\[require\]\]\nname = "LeanCFrontend"\n(?:[a-z]+ = "[^"]*"\n)*?rev = "([0-9a-f]+)"$',
-                         f.read(), re.M)
+    with open(os.path.join(REPO, "lakefile.toml"), "rb") as f:
+        req = [r.get("rev") for r in tomllib.load(f).get("require", []) if r.get("name") == "LeanCFrontend"]
     if req != [rev]:
         raise Failure(f"lakefile.toml requires LeanCFrontend at {req or 'no revision'}, lake-manifest.json locks {rev}")
     return sha256(os.path.join(PKG, "lean.json")), rev, toolchain
@@ -157,11 +163,13 @@ System headers: {len(heads)}
 def build_tool(rev):
     """The repository's vcc-frozen-fixture, built now from the clean
     frontend checkout at `rev`."""
-    run(["lake", "build", "vcc-frozen-fixture"])
+    # `lake query` builds the target and prints its artifact, wherever the
+    # build directory is.
+    out = run(["lake", "query", "vcc-frozen-fixture"]).strip().splitlines()
     frontend_checkout(rev)
-    tool = os.path.join(REPO, ".lake", "build", "bin", "vcc-frozen-fixture")
-    if not os.access(tool, os.X_OK):
-        raise Failure(f"lake build vcc-frozen-fixture gave no {tool}")
+    tool = out[-1] if out else ""
+    if not os.path.isabs(tool) or not os.access(tool, os.X_OK):
+        raise Failure(f"lake query vcc-frozen-fixture gave no executable: {tool!r}")
     return tool
 
 
@@ -259,17 +267,19 @@ HEAD = re.compile(r"^    (?:([0-9a-f]{64})|" + re.escape(FRONTEND_HEADER) + r" *
 def committed_header(text, ast):
     """The committed module's inputs and headers [(path, SHA-256 or None)],
     or Failure if its header is malformed."""
+    opener = ("/-\nCopyright (c) 2026 Lean FRO, LLC.\nReleased under the Apache License 2.0; see LICENSE and NOTICE.\n-/\n"
+              "import TrackerTheorems.Embed\n\n/-!\n# The lean.h unit (generated; do not edit)\n")
     doc_end = text.find("\n-/\n\nnamespace IntakeLeanH\n")
-    if not text.startswith("/-\n") or doc_end < 0:
+    if not text.startswith(opener) or doc_end < 0 or "-/" in text[len(opener):doc_end]:
         raise Failure(f"{OUT_REL}: not the generated module's layout")
-    lines = text[:doc_end + 3].splitlines()
+    lines = text[len(opener):doc_end + 3].splitlines()
     got = {}
     for k, rx in INPUT.items():
         ms = [m for m in map(rx.match, lines) if m]
-        if len(ms) != 1 or sum(l.startswith(k + ":") for l in lines) != 1:
+        if len(ms) != 1 or sum(l.lstrip().startswith(k + ":") for l in lines) != 1:
             raise Failure(f"{OUT_REL}: the header does not name its {k.lower()} once")
         got[k] = ms[0].group(1)
-    counts = [i for i, l in enumerate(lines) if l.startswith("System headers:")]
+    counts = [i for i, l in enumerate(lines) if l.lstrip().startswith("System headers:")]
     if len(counts) != 1 or not COUNT.match(lines[counts[0]]):
         raise Failure(f"{OUT_REL}: the header does not give its count of system headers once")
     n = int(COUNT.match(lines[counts[0]]).group(1))
