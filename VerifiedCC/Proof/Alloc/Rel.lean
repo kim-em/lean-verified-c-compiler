@@ -99,6 +99,16 @@ theorem pendSps_rel {stk' stk : List Frame} (h : StkRel S stk' stk) : pendSps st
     | internal h => exact ih
     | pending h => simp only [pendSps]; rw [h.same.sp, ih]
 
+theorem chainBase_rel {stk' stk : List Frame} (h : StkRel S stk' stk) :
+    ∀ {a' a : Act}, a'.base = a.base → chainBase a' stk' = chainBase a stk := by
+  induction h with
+  | nil => intro a' a hb; exact hb
+  | cons hf _ ih =>
+    intro a' a hb
+    cases hf with
+    | internal h => exact ih h.same.base
+    | pending h => exact hb
+
 theorem envReserved_rel {FL : Bridge.FlatLayout} {stk' stk : List Frame} (h : StkRel S stk' stk) :
     envReserved FL stk' = envReserved FL stk := by
   funext x; simp only [envReserved, stkReserved_rel h, pendSps_rel h]

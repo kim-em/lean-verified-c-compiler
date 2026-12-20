@@ -217,6 +217,18 @@ theorem StkRel.pendSps {gs : List Cfg.Unit} {FL : FlatLayout} :
       | internal ha _ => exact ih
       | pending ha _ _ => simp only [Mx.pendSps, Cfg.pendSps, ha.sp, ih]
 
+theorem StkRel.chainBase {gs : List Cfg.Unit} {FL : FlatLayout} :
+    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →
+      ∀ {a : Act} {fa : Cfg.FAct}, a.base = fa.base → Mx.chainBase a stk = Cfg.chainBase fa fstk := by
+  intro stk fstk hs
+  induction hs with
+  | nil => intro a fa hb; exact hb
+  | cons hf _ _ ih =>
+      intro a fa hb
+      cases hf with
+      | internal ha _ => exact ih (by first | exact ha.on.base | exact ha.on.base.symm)
+      | pending ha _ _ => exact hb
+
 theorem StkRel.envReserved {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
     (hs : StkRel gs FL stk fstk) : Mx.envReserved FL stk = Cfg.envReserved FL fstk := by
   funext x; simp only [Mx.envReserved, Cfg.envReserved, hs.reserved, hs.pendSps]

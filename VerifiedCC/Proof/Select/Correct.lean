@@ -252,9 +252,10 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         obtain ⟨res, hres⟩ := ofAbiRet_of_fits hfits
         rcases resp_widen (.cons (.pending hA hbody hdst) hrest hout) hresp with hr | hr
         · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hres
-          refine ⟨_, _, R.rs <| R.bnd (opt := optp) (k := kk) (a := { a with regs := ρ, heap := heapAfter h ops }) ?_,
+          refine ⟨_, _, R.rs <| R.bnd (opt := optp) (k := kk) (a := { a with regs := ρ, heap := Flat.heapDrop FL.stackLo (Mx.chainBase a stk') (heapAfter h ops) }) ?_,
             Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
-          exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs) rfl, body := hbody,
+          exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs)
+                    (congrArg (fun T => Flat.heapDrop FL.stackLo T _) (hrest.chainBase (by first | exact hA.on.base | exact hA.on.base.symm))), body := hbody,
                   srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl hr⟩)⟩
@@ -268,7 +269,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
     · have htop' : sp' ≤ FL.top := Nat.le_trans hsp.2.2 (Nat.le_trans (envTop_le _ _) htop)
-      have hainv : ActInv FL (enter u (selFunc (O u) fn) fr sp' sp ρ (heapAfter h ops)) stk :=
+      have hainv : ActInv FL (enter u (selFunc (O u) fn) fr sp' sp ρ (Flat.heapDrop FL.stackLo sp' (heapAfter h ops))) stk :=
         ⟨hnest.mono hsp.2.2, fun _ => ⟨hnest, htop⟩⟩
       obtain ⟨m₂, blk, hbp, hblk', hR⟩ := entry_R (csp := sp) hgs hwf (findByAddr_mem hfind') hfr hlo htop' hs hi
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl

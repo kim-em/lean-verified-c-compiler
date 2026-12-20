@@ -394,7 +394,7 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
         | pending hs =>
           rw [hs.eret, resultFits_rename] at h1
           obtain ⟨ρ, hρ, hag⟩ := resultIn_back hS hs h3
-          exact ⟨_, Step.extRet h1 h2 hρ, .run (runRel_resume hs _ _ rfl hag) hstk'⟩
+          exact ⟨_, Step.extRet h1 h2 hρ, .run (runRel_resume hs _ _ (by rw [chainBase_rel hstk' hs.same.base]) hag) hstk'⟩
     | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
       rw [envResp_rel P FL hstk] at h1
       rw [EnvSP_rel hstk] at h5

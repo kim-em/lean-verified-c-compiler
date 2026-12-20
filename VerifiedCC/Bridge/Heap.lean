@@ -134,6 +134,22 @@ theorem HeapInv.blocks {ta : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m
     fun b blk x h' => h.homeW b blk x (hb ▸ h'), fun b blk x h' => h.apart b blk x (hb ▸ h'),
     fun b blk h' => h.revealed b blk (hb ▸ h')⟩
 
+/-- Forgetting the recorded allocations that meet `[lo, hi)` keeps the
+heap invariant when no live allocation of the environment meets it. -/
+theorem HeapInv.drop {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) {lo hi : Nat}
+    (hno : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
+      0 < blk.size → x + blk.size ≤ lo ∨ hi ≤ x) :
+    HeapInv gs FL ta m (heapDrop lo hi H) :=
+  { h with
+    recorded := fun b blk x hb hal how hta => by
+      refine List.mem_filter.2 ⟨h.recorded b blk x hb hal how hta, ?_⟩
+      simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      by_cases hz : blk.size = 0
+      · exact .inr (by omega)
+      · rcases hno b blk x hb hal how hta (by omega) with h1 | h1
+        · exact .inl (.inl (by omega))
+        · exact .inl (.inr (by omega)) }
+
 /-! ### The environment's operations -/
 
 theorem mem_unrecord {a : Nat} {r : Nat × Nat} (hr : r.1 ≠ a) : ∀ {H : Heap}, r ∈ H → r ∈ unrecord a H

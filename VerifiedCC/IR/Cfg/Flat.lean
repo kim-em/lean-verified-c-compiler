@@ -142,6 +142,15 @@ def pendSps : List FFrame → List Nat
   | .internal .. :: stk => pendSps stk
   | .pending a .. :: stk => a.sp :: pendSps stk
 
+/-- The frame base of the outermost activation of `a`'s chain on call
+stack `stk`: `a`, or the outermost of the internal callers above it (the
+top of the stack the chain holds, `C.ActiveCall`'s `top`). When the
+chain resumes after a call out (`FStep.extRet`), the environment's stack
+buffers below it are forgotten (`heapDrop`). -/
+def chainBase : FAct → List FFrame → Nat
+  | _, .internal c .. :: stk => chainBase c stk
+  | a, _ => a.base
+
 /-- The bytes a program access may not touch while activation `a` runs
 on call stack `stk`: the reserved bytes (`runReserved`), except those of
 a pending call's argument window that a live allocation of the
@@ -618,22 +627,27 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- A trap (`Cfg.Step.trap`). -/
   | trap {a stk m} : FStep (.run a [] .trap stk m) none .trapped
   -- The environment.
-  /-- The innermost external call returns. -/
+  /-- The innermost external call returns. The environment's stack
+  buffers below the stack its chain holds (`chainBase`) are forgotten
+  (`heapDrop`): the chain's frames grow there (in the block semantics
+  a live one is the environment's violation, `C.RetBreach`). -/
   | extRet {a dst ret f rest term stk m sp h r ops m' res temps} :
       EnvResp gs FL (.pending a dst ret f rest term :: stk) sp m h ops m' → ofAbiRet ret r = some res →
       setDst a.temps dst res = some temps →
       FStep (.wait (.pending a dst ret f rest term :: stk) m sp h) (some (.extRet r ops))
-        (.run { a with temps, heap := heapAfter h ops } rest term stk m')
+        (.run { a with temps, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } rest term stk m')
   /-- The environment calls a function of the units, with a stack pointer
   `sp'` of its choice; returning gives control back with the free-stack
-  bound `sp`. -/
+  bound `sp`. The environment's stack buffers below `sp'` are forgotten
+  (`heapDrop`; in the block semantics a live one is the environment's
+  violation, `C.Mem.EnvMeets`). -/
   | callIn {stk m sp h sp' f args ops u fn m₁ vs fl m' blk} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
       FStep (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter h ops⟩ blk.body blk.term stk m')
+        (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter h ops)⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h sp' f args ops u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →

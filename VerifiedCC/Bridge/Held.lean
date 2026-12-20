@@ -66,6 +66,14 @@ theorem callsOf_head {out : Option Nat} :
     refine ⟨b, _, rfl, Nat.le_refl _, ?_⟩
     simp only [stkSp, fframeAct, FAct.sp] at hb; omega
 
+/-- The innermost call in progress of a chain of activations reaches
+the chain's outermost frame base (`chainBase`). -/
+theorem callsOf_chainBase {out : Option Nat} :
+    ∀ (a : FAct) (stk : List FFrame), ∃ rest, callsOf FL out a.base stk = ⟨FL.stackLo, chainBase a stk, out⟩ :: rest
+  | _, [] => ⟨[], rfl⟩
+  | _, .internal c .. :: stk => callsOf_chainBase c stk
+  | _, .pending .. :: _ => ⟨_, rfl⟩
+
 /-- A pending call's witness is at or below its frame base, when the
 activation has room for its window. -/
 theorem outWit_le {a : FAct} (hr : a.Room) (hle : a.fl.size ≤ a.base) : outWit FL a.sp ≤ a.base := by

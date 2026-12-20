@@ -376,7 +376,7 @@ theorem back_wait {stk' stk : List Frame} {m : FMem} {sp : Nat} {h : Bridge.Flat
       | pending hs =>
         rw [hs.eret] at h1 h3
         obtain ⟨ρ, hρ, hag⟩ := resultIn_agree hs.regs h3
-        obtain ⟨n, hr⟩ := sr_resume FL hs hag _ _ rfl hstk' _
+        obtain ⟨n, hr⟩ := sr_resume FL hs hag _ _ (congrArg (fun T => Bridge.Flat.heapDrop FL.stackLo T _) (chainBase_rel hstk' hs.same.base)) hstk' _
         exact ⟨n, _, Step.extRet h1 h2 hρ, hr⟩
   | callIn h1 h2 h3 h4 h5 h6 h7 h8 =>
     rw [envResp_rel FL P hstk] at h1

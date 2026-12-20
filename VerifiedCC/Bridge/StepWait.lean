@@ -1352,7 +1352,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hres : ofAbiRet ret r = some res) (hset : setDst fa.temps dst res = some temps)
     (hv : ¬ EnvViolation gs E log stk m (.extRet r ops)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.extRet r ops))
-      (.run { fa with temps, heap := heapAfter H ops } rest term fstk f') := by
+      (.run { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } rest term fstk f') := by
   have hsh : RetShape stk r := by
     obtain ⟨-, -, hsr, -⟩ := hI.rel
     cases hsr with
@@ -1393,7 +1393,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   have hk₂ : Kept m₁ m₂ := Kept.ofBlocks hb₂
   have hg := hI.geo.2
   -- the calls in progress: the innermost one runs again
-  obtain ⟨T, crest, hhead, -, -⟩ := callsOf_head (FL := FL) (out := some (outWit FL fa.sp)) hg.2
+  obtain ⟨T, crest, hhead, -, hTtop⟩ := callsOf_head (FL := FL) (out := some (outWit FL fa.sp)) hg.2
     (show fa.base ≤ stkSp FL fstk from Nat.le_trans hg.1.caller hg.1.hi)
   have hcalls : activeCalls log = ⟨FL.stackLo, T, some (outWit FL fa.sp)⟩ :: crest :=
     (show activeCalls log = callsOf FL (some (outWit FL fa.sp)) fa.base fstk from hI.calls).trans hhead
@@ -1415,12 +1415,38 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
           rw [hhead]; exact List.mem_cons_self) (show outWit FL fa.sp ≤ x + i ∧ x + i < T from ⟨by omega, hh'.2⟩)
       · exact hnh i hi c (show _ ∈ callsOf FL (some (outWit FL fa.sp)) fa.base fstk by
           rw [hhead]; exact List.mem_cons_of_mem _ hc) hh
-  have ha' : ActRel FL ta₁ m₂ (a.setDst dst v) { fa with temps, heap := heapAfter H ops } := by
+  have ha' : ActRel FL ta₁ m₂ (a.setDst dst v) { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } := by
     rw [setDst_eq a dst v]; exact actRel_temps (hk₂.actRel ha₁ he₂) hTR _
   have hs' := hk₂.stackRel he₂ hs₁
-  have hf' : Fits FL { fa with temps, heap := heapAfter H ops } (stkSp FL fstk) :=
+  have hf' : Fits FL { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) } (stkSp FL fstk) :=
     ⟨hg.1.base16, hg.1.lo, hg.1.caller, hg.1.hi⟩
-  have hH₂ := hH₁.blocks hb₂
+  have hT : T = chainBase fa fstk := by
+    obtain ⟨crest', hcb⟩ := callsOf_chainBase (FL := FL) (out := some (outWit FL fa.sp)) fa fstk
+    have h2 := hhead.symm.trans hcb
+    simp only [List.cons.injEq, ActiveCall.mk.injEq, true_and] at h2
+    exact h2.1.1
+  obtain ⟨tr', hr'⟩ := reach_step hI.reach hs
+  have hnotenv : ∀ b ∈ stkLive (.pending fname args hist ret' dst rest term a :: stk'), ∀ blk,
+      m₁.blocks b = some blk → blk.owner ≠ .envHeap := by
+    intro b hb blk hblk
+    have hlv : (a.setDst dst v).live ++ stkLive stk' = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
+      cases dst <;> simp [stkLive, frameAct, Cfg.Act.setDst]
+    exact hlu tr' _ _ hr' b (show b ∈ (a.setDst dst v).live ++ stkLive stk' by rw [hlv]; exact hb) blk
+      (show m₂.blocks b = some blk by rw [hb₂]; exact hblk)
+  have hno : ∀ b blk x, m₂.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta₁ b = some x →
+      0 < blk.size → x + blk.size ≤ FL.stackLo ∨ chainBase fa fstk ≤ x := by
+    intro b blk x hb hal how hta hpos
+    rw [hb₂] at hb
+    rw [← hT]
+    rcases hown₁ b blk x hb hal hta with hout | hl | ⟨-, hlo, -, hnh⟩
+    · unfold OutStack at hout; omega
+    · exact absurd how (hnotenv b hl blk hb)
+    · have hw := env_above hI₁ hH₁ hbr' hb hal how hta hlo hpos
+      have := hnh 0 hpos ⟨FL.stackLo, T, some (outWit FL fa.sp)⟩
+        (show _ ∈ callsOf FL (some (outWit FL fa.sp)) fa.base fstk by rw [hhead]; exact List.mem_cons_self)
+      simp only [ActiveCall.Holds, Nat.add_zero] at this
+      omega
+  have hH₂ := (hH₁.blocks hb₂).drop hno
   have hown₃ : StackOwn FL ta₁ m₂ ((a.setDst dst v).live ++ stkLive stk') (callsOf FL none fa.base fstk) := by
     have hlv : (a.setDst dst v).live ++ stkLive stk' = stkLive (.pending fname args hist ret' dst rest term a :: stk') := by
       cases dst <;> simp [stkLive, frameAct, Cfg.Act.setDst]
@@ -1429,7 +1455,7 @@ theorem extRet_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   refine .inr ⟨_, .inr (.inr ⟨ta₁, ?_⟩), plus1 hs⟩
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₂, hsym₁.ext he₂, ha', hs',
       ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown₃ ha' hs'
-        (accReserved_heap (a := { fa with temps, heap := heapAfter H ops }) hH₂ hf' hg.2 hI.room.1.2),
+        (accReserved_heap (a := { fa with temps, heap := heapDrop FL.stackLo (chainBase fa fstk) (heapAfter H ops) }) hH₂ hf' hg.2 hI.room.1.2),
         hfi₂.readOnly, hfi₂.covered⟩⟩,
     ⟨hf', hg.2⟩, hown₃, funInv_blocks hb₂ hfn₁, ?_, hmap₁, hH₂, ?_, hI.room.1.2⟩
   · have := hI.code
@@ -1493,7 +1519,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params vs = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops FL.stackLo sp')) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops FL.stackLo sp'))
-      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ blk.body blk.term fstk f') := by
+      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops)⟩ blk.body blk.term fstk f') := by
   have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, -, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
@@ -1573,7 +1599,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     rw [hid, ho] at ho'; cases ho'
     exact ⟨hdm, hid, h1, h2⟩
   -- the new activation
-  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs) ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ := by
+  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs) ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops)⟩ := by
     refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h), trivial⟩, hσ₃,
       fun b hb => ?_, hnd, fun s b hsb => ?_⟩
     · obtain ⟨s, -, hσs, d, blk', o, hd, hb', hal, hk, -, hsz, -, -⟩ := hns b hb
@@ -1584,7 +1610,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         exact ⟨blk', hb', fun _ => hb⟩
   have hs' : StackRel FL ta₃ m₃ (recordEv stk (.callIn fname args ops FL.stackLo sp')) fstk :=
     stackRel_recordEv (hk₁₃.stackRel he₁₃ hsr₁)
-  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩ (stkSp FL fstk) := ⟨hsp.1, hlo, hsp'sp, hg.1⟩
+  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops)⟩ (stkSp FL fstk) := ⟨hsp.1, hlo, hsp'sp, hg.1⟩
   -- the calls in progress: the call in starts one
   have hcin : callsOf FL none sp' fstk = ⟨FL.stackLo, sp', none⟩ :: waitCalls FL fstk :=
     callsOf_none_of_notInternal hni
@@ -1607,8 +1633,8 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
         · exact hnh i (by rw [← e1]; exact hi) c hc hh
     · exact .inr (.inl (List.mem_append_left _ hbs))
   -- the environment's heap
-  have hH₃ : HeapInv gs FL ta₃ m₃ (heapAfter H ops) := by
-    obtain ⟨tr', hr'⟩ := reach_step hI.reach hs
+  obtain ⟨tr', hr'⟩ := reach_step hI.reach hs
+  have hH₃₀ : HeapInv gs FL ta₃ m₃ (heapAfter H ops) := by
     refine hH₁.step fun b blk hb hal => ?_
     rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, e5, e6, eta⟩ | ⟨hbs, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
     · exact .inl ⟨blk₁, hb₁, e3 ▸ hal, e1, e5, e4, eta, e6⟩
@@ -1616,6 +1642,16 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       rw [hta'] at hx; cases hx
       obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho
       omega
+  have hno : ∀ b blk x, m₃.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta₃ b = some x →
+      0 < blk.size → x + blk.size ≤ FL.stackLo ∨ sp' ≤ x := by
+    intro b blk x hb hal how hta hpos
+    rcases hown' b blk x hb hal hta with hout | hl | ⟨-, hlo', -, hnh⟩
+    · unfold OutStack at hout; omega
+    · exact absurd how (hlu tr' _ _ hr' b hl blk hb)
+    · have := hnh 0 hpos ⟨FL.stackLo, sp', none⟩ (by rw [hcin]; exact List.mem_cons_self)
+      simp only [ActiveCall.Holds, Nat.add_zero] at this
+      omega
+  have hH₃ := hH₃₀.drop hno
   have hcalls : activeCalls log = waitCalls FL fstk := hI.calls
   refine .inr ⟨_, .inr (.inr ⟨ta₃, ?_⟩), plus1 hs⟩
   refine ⟨reach_step hI.reach hs, ⟨rfl, rfl, hI₃, hsym₁.ext he₁₃, ha', hs', ?_⟩,
@@ -1623,7 +1659,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       stkCode_recordEv _ hI.code⟩, hmap₃, hH₃, ?_, hI.room.1⟩
   · -- the frame invariant
     refine ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown' ha' hs'
-      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter H ops⟩) hH₃ hf' hg.2 hI.room.1),
+      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops)⟩) hH₃ hf' hg.2 hI.room.1),
       fun b blk a i hb hal ho hw hta hi => ?_, fun b blk a hb hal hadd hta i hi => ?_⟩
     · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
       · rw [eta] at hta

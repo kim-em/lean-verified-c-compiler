@@ -91,7 +91,7 @@ Owner: lane D.
 namespace VerifiedCC.Backend.X64.Mx
 
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge
-open VerifiedCC.Bridge.Flat (frameBase FrameMem Scribble Heap heapAfter EnvOps EnvBadOps touches readBytes writeBytes
+open VerifiedCC.Bridge.Flat (frameBase FrameMem Scribble Heap heapAfter heapDrop EnvOps EnvBadOps touches readBytes writeBytes
   inHeap covers inWindows EnvFree)
 
 /-- Flat memory: the mapped bytes (`Bridge.Flat.FMem`). -/
@@ -180,6 +180,13 @@ def pendSps : List Frame → List Nat
   | [] => []
   | .internal .. :: stk => pendSps stk
   | .pending a .. :: stk => a.sp :: pendSps stk
+
+/-- The frame base of the outermost activation of `a`'s chain on call
+stack `stk` (as `Cfg.chainBase`): `a`, or the outermost of the internal
+callers above it. -/
+def chainBase : Act → List Frame → Nat
+  | _, .internal c .. :: stk => chainBase c stk
+  | a, _ => a.base
 
 /-- The reserved bytes the environment's listed operations may not touch
 at a wait state with call stack `stk` (as `Cfg.envReserved`): the
@@ -748,21 +755,23 @@ inductive Step : State → Option C.Event → State → Prop
   | trap {a stk m} : Step (.run a [] .trap stk m) none .trapped
   -- The environment.
   /-- The pending external call returns, after the environment's use of
-  the free stack and its operations. -/
+  the free stack and its operations, forgetting the environment's stack
+  buffers below the stack its chain holds (as `Cfg.FStep.extRet`). -/
   | extRet {a ret is t stk m sp h v ops m' ρ} : resultFits ret v = true →
       EnvResp P FL O (.pending a ret is t :: stk) sp m h ops m' → ResultIn a.regs ρ ret v →
       Step (.wait (.pending a ret is t :: stk) m sp h) (some (.extRet v ops))
-        (.run { a with regs := ρ, heap := heapAfter h ops } is t stk m')
+        (.run { a with regs := ρ, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, where `O` lets it call in (`EnvSP`). -/
+  a return address, where `O` lets it call in (`EnvSP`), forgetting the
+  environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →
       findByAddr P FL f = some (u, fn) → argsFit fn.params fn.pflt args = true → FL.frame (Cfg.symOfRef u fn.name) = some fr →
       EnvSP FL O stk sp (heapAfter h ops) sp' → FL.stackLo + fr.size ≤ sp' →
       fn.block fn.entry = some b → ArgsIn fn.params args ρ →
       Step (.wait stk m sp h) (some (.callIn f args ops FL.stackLo sp'))
-        (.run (enter u fn fr sp' sp ρ (heapAfter h ops)) b.body b.term stk m')
+        (.run (enter u fn fr sp' sp ρ (heapDrop FL.stackLo sp' (heapAfter h ops))) b.body b.term stk m')
   /-- A call in with too little stack for the callee's frame. -/
   | callInFault {stk m sp h f args ops m' u fn fr sp'} :
       EnvResp P FL O stk sp m h ops m' →

@@ -103,6 +103,23 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, .free a :: ops => heapAfter (unrecord a h) ops
   | h, _ :: ops => heapAfter h ops
 
+/-- The live allocations `h` without those meeting `[lo, hi)` (both
+nonempty): the environment's stack buffers where the units' frames go
+when they resume (`Cfg.FStep.extRet`, `Cfg.FStep.callIn`). The block
+semantics makes a live one there the environment's violation
+(`C.RetBreach`, `C.Mem.EnvMeets`); the flat machine forgets it. -/
+def heapDrop (lo hi : Nat) (h : Heap) : Heap :=
+  h.filter fun r => !(decide (lo < r.2) && decide (r.1 < hi) && decide (r.1 < r.2))
+
+theorem inHeap_heapDrop {lo hi : Nat} {h : Heap} {x : Nat} (hx : inHeap (heapDrop lo hi h) x = true) :
+    inHeap h x = true ∧ (x < lo ∨ hi ≤ x) := by
+  simp only [inHeap, heapDrop, List.any_eq_true, List.mem_filter, Bool.and_eq_true, decide_eq_true_eq,
+    Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at hx ⊢
+  obtain ⟨r, ⟨hr, hd⟩, h1, h2⟩ := hx
+  exact ⟨⟨r, hr, h1, h2⟩, by omega⟩
+
+theorem heapDrop_sublist (lo hi : Nat) (h : Heap) : (heapDrop lo hi h).Sublist h := List.filter_sublist
+
 /-- The bytes `[lo, sp)`: the geometric free stack below the bound `sp`,
 the environment's while it has control in today's semantics. With the
 same bottom and bound it contains `Target.Open.FreeStack`, which also

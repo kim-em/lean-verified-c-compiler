@@ -437,6 +437,16 @@ theorem StkEq.pendSps {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
     | internal h => obtain ⟨t, rfl, -⟩ := h; exact ih
     | pending h => obtain ⟨t, rfl, -⟩ := h; exact congrArg (_ :: ·) ih
 
+theorem StkEq.chainBase {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
+    ∀ {a a' : FAct}, a.base = a'.base → Cfg.chainBase a stk = Cfg.chainBase a' stk' := by
+  induction h with
+  | nil => intro a a' hb; exact hb
+  | cons hf _ ih =>
+    intro a a' hb
+    cases hf with
+    | internal h => obtain ⟨t, rfl, -⟩ := h; exact ih rfl
+    | pending h => exact hb
+
 theorem StkEq.envReserved {FL : FlatLayout} {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
     Cfg.envReserved FL stk' = Cfg.envReserved FL stk := by
   funext x; simp only [Cfg.envReserved, h.reserved, h.pendSps]
@@ -776,7 +786,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
         | pending hc =>
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
-          exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', rfl, hc'.mono fun _ => liveAt_of_after⟩ hk⟩
+          exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', by congr 2 <;> first | rfl | (refine (hk.chainBase ?_).symm; rfl), hc'.mono fun _ => liveAt_of_after⟩ hk⟩
   | callIn hn hf he hv hsp hfl hlo hb hblk =>
     cases hS with
     | wait hk =>
