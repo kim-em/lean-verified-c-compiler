@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import LeanCFrontend.Frontend
+import VerifiedCC.Compile.Lower
 import Lean.Elab.Tactic
 
 /-!
@@ -217,6 +218,40 @@ theorem frontend_mixed_designators : True := by
           throwError m!"type {repr ty}"
         unless stepPaths steps == want do
           throwError m!"steps {repr steps}"
+  trivial
+
+/-! ### A cyclic table reaches no slot as volatile
+
+No C program has a structure that contains itself (C17 6.7.2.1p3), but
+the intake judges the frontend's table, and `Slice.checkComps` accepts
+one whose member was made a by-value copy of its own structure. Its
+local's slot must still have no volatile byte: an ordinary `v.x = 1` is
+an access the C semantics defines (6.5.2.3p3: the member's own type), so
+an all-bytes mask (`volTable`'s old fuel-out base) would make the
+target's ordinary store (`IR.NoVolHit`) go wrong where the source does
+not (#962). -/
+
+/-- Make member 1 of composite 1 (`struct S`) a `struct S` at offset 0. -/
+def cyc (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.modify 1 fun d => { d with members := d.members.modify 1 fun m => { m with type := .mk (.composite 1) {} none, offset := 0 } } }
+
+/-- The tag of composite 1, the intake's verdict and the lowered slots'
+volatile ranges, for `cyc` of the program. -/
+def cycSlots (src : String) : Except String (Option (Option String) × Bool × List (List (List (Nat × Nat)))) :=
+  match parse src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p =>
+    let q := cyc p
+    let ok := match VerifiedCC.Compile.sourceCheck q with | .ok _ => true | .error _ => false
+    match VerifiedCC.Compile.lower q with
+    | .ok u => .ok (q.composites[1]?.map (·.tag), ok, u.funcs.map fun f => f.slots.map (·.volatile))
+    | .error _ => .error "the lowering refused it"
+
+/-- The intake accepts the cyclic table, and the local `v` lowers to a
+slot with no volatile range. -/
+theorem cyclic_table_slot_not_volatile : True := by
+  run_tac do
+    expectOk (cycSlots "struct S { unsigned x; unsigned y; }; void f(void) { struct S v; v.x = 1; }") (some (some "S"), true, [[[]]])
   trivial
 
 end VerifiedCC.C.SemTestsVolatileFrontend

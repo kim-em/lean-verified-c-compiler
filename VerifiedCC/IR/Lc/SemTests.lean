@@ -1249,4 +1249,49 @@ undefined, `C.VolAbi` giving it none). -/
 theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef memArr x :=
   .indet (by simp [VolDef])
 
+/-! ### An ordinary access is undefined on a volatile byte (`NoVolHit`)
+
+`a` is an `int[4]` whose second element (bytes 4 to 8) is volatile. An
+ordinary load of `a[1]` has no step (C17 6.7.3p7: only a volatile access
+may touch it), while the load of its neighbour `a[0]` does: a widened or
+speculated access that reaches a volatile byte goes wrong. -/
+
+/-- `arr` holding `int 7` at `a[0]`, with bytes `[4, 8)` volatile. -/
+def arrV : Block := { Mem.setBytes arr 0 ((bytesOfInt 4 7).map .int) with volatile := [(4, 8)] }
+
+def memV : Mem := { memArr with blocks := fun b => if b = 0 then some arrV else none }
+
+theorem memV_aligned (off : Nat) (h : off % 4 = 0) : Mem.Aligned memV (.blk 0 off) 4 := by
+  intro pl ⟨hc, _⟩
+  have := (hc.1 0 arrV (by simp [memV])).1
+  simp only [arrV, Mem.setBytes, arr] at this
+  simp only [Mem.locOf]
+  omega
+
+/-- The ordinary load of `a[1]`, a volatile `int`, has no step. -/
+theorem lc_load_volatile_stuck :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load he hl hnv =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at he; cases he
+    cases hl with
+    | mk hr _ _ =>
+      cases hr
+      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+
+/-- The ordinary load of its neighbour `a[0]` steps, reading `7`. -/
+theorem lc_load_beside_volatile :
+    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
+  have hb : memV.blocks 0 = some arrV := by simp [memV]
+  refine ⟨_, .load (q := .blk 0 0) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 0 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+  · intro blk h ⟨_, r, hr, h1, h2, _⟩
+    rw [hb] at h; cases h
+    simp [arrV] at hr; subst hr; exact absurd h1 (by decide)
+  · decide
+
 end VerifiedCC.IR.Lc.SemTests
