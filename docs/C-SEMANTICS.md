@@ -10376,16 +10376,11 @@ kept other name's own body, `sharedFunctions`, is not checked, a call
 through that name being refused). A typed static
 initialiser through another name is not resolved by the rules; lifting
 the refusal needs [#407](https://github.com/kim-em/lean-verified-c-compiler/issues/407).
-The frontend merges another name's `weak` onto the symbol's entry when
-it counts a reference through that name, dead ones included
-(`GlobalVar.ownAttrs`). Resolution reads the merged `attrs.weak`, where
-GCC binds the symbol by the references that survive its folding and
-inlining, which can depend on `-O`. So outside common symbols
-(`ResolveOK.commonWeak`) resolution can keep a definition GNU ld drops,
-or let a reference be null where the link fails. The intake refuses all
-such units (`slice.attribute` on the merged attributes, `slice.asm-shared`),
-so no statement is affected. The proposed refusal in resolution is
-[#992](https://github.com/kim-em/lean-verified-c-compiler/issues/992).
+Resolution reads the `weak` the frontend merges from another name
+(`GlobalVar.ownAttrs`), which GCC's binding can contradict; the intake
+refuses such units, and
+[#992](https://github.com/kim-em/lean-verified-c-compiler/issues/992)
+proposes a refusal in resolution.
 
 **The profile of each unit** (`Profile.lean`, `Linked.profile`; decision
 51; the design is docs/design/C17-PROFILE.md, PR #228). Each unit has a profile: the choices
@@ -10436,8 +10431,8 @@ from a header neither needs a type of the slice nor a startup block
 program, used or not, takes part in the compatibility check below.
 
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
-symbol in the program (6.9p5), counting the definitions `Linked.objDefs`
-keeps (one of a symbol's common definitions: *Common symbols*); a symbol is an object or a function, not
+symbol in the program (6.9p5), as `Linked.objDefs` counts them
+(*Common symbols*); a symbol is an object or a function, not
 both; all declarations of a symbol have compatible types (6.2.7p2), with
 identical qualifiers for objects (6.7.3p10); objects are declared with a
 type of the slice, or as an array of scalars of unknown length (6.7.6.2p4,
@@ -10734,83 +10729,36 @@ not record the definition's parameters); the linking check does
 too (`ArgsOK`).
 
 **Tentative definitions.** The frontend merges the tentative definitions
-of one unit into one definition (6.9.2p2), zero-initialised unless the
-unit also has an external definition of the identifier with an
-initialiser (`int x; int x = 7;` defines `x` as 7). Two units that each
-have a definition of the same symbol are undefined in ISO C (6.9p5), and
-GCC's default `-fno-common` rejects two ordinary ones. GCC still makes
-an external tentative definition with the `common` attribute common
-under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
-lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
-`section` attribute, for instance), as long as no attribute the frontend
-discards or does not see changes GCC's choice. *Sketch; the driver's
-rules are normative:* for instance `noinit` or `retain`, or a symbol
-attribute written after a pointer declarator's `*` (`common`,
-`nocommon`, `section`, `weak` and others,
-`Driver.PlacementAttr.pointerAttrs`), with which GCC and the frontend
-may disagree on whether the object is common. The driver refuses these
-on its source path, with other placement attributes (*Refusals kept for
-agreement with GCC*), and a client of the source semantics alone must
-exclude them itself. GNU ld then lets an ordinary
-definition of another unit prevail over it; the model refuses that pair
-(a **model restriction**). The definitions:
-`Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
-definitions: *Linkage attributes and inline definitions*; common
-symbols: below); a link it refuses has no semantics.
+of one unit into one definition (6.9.2p2). Two units that each have a
+definition of the same symbol do not link (6.9p5: undefined in ISO C;
+GCC's default `-fno-common` rejects it too), so they have no semantics
+(`Linked.WF.oneDef`; common definitions: *Common symbols*).
+The attributes with which GCC and the frontend may disagree on whether
+an object is common are refused by the driver
+(`Driver.PlacementAttr`; *Refusals kept for agreement with GCC*); a
+client of the source semantics alone must exclude them itself.
 
 **Common symbols** (C17 J.5.11, an extension; GCC's `-fcommon` and
-`common` attribute). Which tentative definitions are common
-(`GlobalVar.common`) is the frontend's rule: lean-c-frontend
-`docs/AST.md`, *Objects* (the pinned frontend does not elaborate
-`-fcommon` yet). The definitions: `Linked.objDefs` and
-`keepFirstCommon` (which definition is kept), `Linked.WF.commons` and
-`sameSize` (what the common definitions of a name must agree on),
-`Linked.commonDefs_agree` (VerifiedCC/C/ObjDefs.lean: why the choice
-does not matter), `Linked.plain`, `defsExt`, and the `ResolveOK` fields
-`commonWeak`, `asmPlain`, `ldAssign`, `envStrong` with
-`LinkEnv.overrides` (VerifiedCCSpec/C/LinkAttrs.lean, its overview's
-common-symbol item). *Sketch; the definitions are normative:* the
-common definitions of a name in several units are one object, the
-first in link order being its definition, the others declarations of
-it; a link with a common symbol is resolved, and refused if a common
-symbol meets a non-common definition that survives resolution,
-disagrees with another common definition, is weak, has a weak
-alternate name in its unit, or meets a definition of its name that is
-weak only by another name's `weak`, has a name GNU ld assigns, shares the link with a non-empty assembler template, or is given
-storage by the environment (all **model restrictions**). A weak
-definition a common symbol drops is dropped as against any strong one,
-with the same guarantee GCC does not always give for a weak `const`
-object (*Linkage attributes and inline definitions*, the item on dropped
-weak definitions).
-
-The semantics without attributes (`openInit`, `closedInit`, with
-`Linked.WF`) takes the units' assembler text and the environment's
-storage for a common symbol as premises; the attribute-aware semantics
-checks the templates it sees and the storage its `LinkEnv` reports.
-Both refuse a common symbol GNU ld's script assigns and one with a weak
-alternate name in its unit (`Linked.WF.commons`, `ldAssigned`;
-`common_wf_ld_name_refused`, `common_wf_weak_alt_refused`). On
-the main theorems' path, the compiled code carries no assembler template
-of the units (the intake refuses every `asm` in the bodies it compiles,
-and compiles no `sharedFunctions` body, *Names sharing a symbol*),
-and the linked-image check is to refuse the environment's storage for a
-unit's common symbol before the intake admits commons (issue #960).
-Alignments are the AST's (`GlobalVar.align`), the ones the compiler is
-to emit for its common symbols; GCC's stronger alignment of its own
-(`.comm c,32,32` for `char c[32]`, recorded with 16) is not modelled, an
-object GCC compiles being the environment's. That is not less defined
-than C17: `char c[32]` is guaranteed only the alignment of `char`
-(6.2.8), so a conversion relying on more is undefined in C17 too
-(6.3.2.3p7). Tests: `VerifiedCC/C/SemTestsCommon.lean`,
-`SemTestsCommonAgree.lean`.
+`common` attribute). Which tentative definitions are common is the
+frontend's rule (`GlobalVar.common`; lean-c-frontend `docs/AST.md`,
+*Objects*). The definitions: `Linked.objDefs` (`keepFirstCommon`),
+`Linked.WF.commons`, `sameSize`, `Linked.commonDefs_agree`
+(VerifiedCC/C/ObjDefs.lean), and the `ResolveOK` fields `commonWeak`,
+`asmPlain`, `ldAssign` and `envStrong` (VerifiedCCSpec/C/LinkAttrs.lean,
+its overview's common-symbol item). *Sketch; the definitions are
+normative:* the common definitions of a name are one object, the first
+in link order its definition; the refusals are **model restrictions**.
+The semantics without attributes takes the units' assembler text and the
+environment's storage for a common symbol as premises; the linked-image
+check is to refuse foreign storage before the intake admits commons
+(#960). GCC's own stronger alignment of a common symbol is not
+modelled; C17 guarantees only the type's (6.2.8). Tests:
+`VerifiedCC/C/SemTestsCommon.lean`, `SemTestsCommonAgree.lean`.
 <a id="c17-164"></a>*More defined than C17 (6.9p5, J.5.11): forbids*
 treating as undefined a program whose units each have a common
-tentative definition of one object, of compatible types (6.2.7p2), that
-meet `Linked.WF.commons` and `sameSize`: the common definitions do not
-make the link ill-formed (`Linked.WF.oneDef`), and they are one
-zero-filled object, where the link meets its other premises. The
-compiler's intake still refuses common symbols (`Slice.checkGlobal`), as
-it emits none.
+tentative definition of one object that meet `Linked.WF`: they are one
+zero-filled object. The intake still refuses common symbols
+(`Slice.checkGlobal`).
 
 **Visibility and interposition.** `Linked.WF` rejects symbol attributes
 (weak, alias, section, used, and the visibilities `protected` and
@@ -10882,19 +10830,15 @@ into the executable can, which over-approximates a shared library
 the source semantics (`Main.srcOf`): it changes the visibility of
 unannotated external definitions only, which changes neither the
 admission of a link (`visDef` reads attributes) nor its steps.
-`Linked.objDefs` keeps one of the common definitions of a name
-(`GlobalVar.common`, *Common symbols* above), and `Linked.WF` decides
-whether the link admits them; the intake refuses a common symbol
+Common symbols: *Common symbols* above; the intake refuses them
 (`Slice.checkGlobal`). The link is an executable, PIE or not, or a
 shared object (the profile `lib`; docs/design/CODE-MODELS.md, section
 10), and its units may be compiled under any code model (`nonPic`,
 `pie`, or `pic` for `-fpic` and `-fPIC` objects; a shared object the
 driver's `-shared` links has `pic` units alone, a requirement of the
 driver's, not of the `lib` profile or the standalone check); a definition in the executable binds every reference from
-the executable: no other component can interpose it (a common symbol
-aside, over which a shared library's definition prevails where the
-static link selects the library's storage, refused:
-*Common symbols* above). In a shared object
+the executable: no other component can interpose it (but for a common
+symbol: `LinkEnv.overrides`). In a shared object
 the driver links (`-shared`, with `-Bsymbolic-functions`), a call of a
 function the library defines binds to that definition whatever another
 object defines (D1), so the source's one binding of each external
@@ -10909,15 +10853,10 @@ The frontend's units record GCC's symbol attributes (`SymbolAttrs`:
 (`GlobalVar.common`) and whether a function definition is only an
 inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
-the attributes on the entries of the link's symbols (`Linked.syms`: a
-declaration no unit uses or defines takes no part, *Visibility and
-interposition*), but for an explicit default or hidden visibility
-(`SymbolAttrs.visOnly`, with `Linked.WF.visDef`: *Visibility and
-interposition*), and inline-only definitions among a unit's `functions`
-(`Linked.WF`; `sharedFunctions` is not looked at). Common
-symbols (`GlobalVar.common`): *Common symbols*, under *Linking*; the
-intake rejects them.
-Units that have the attributes get their meaning from **symbol
+the attributes on the entries of `Linked.syms` but for
+`SymbolAttrs.visOnly` (`Linked.WF.visDef`), and inline-only
+definitions among `functions`. Common symbols: *Common symbols*, under
+*Linking*. Units that have the attributes get their meaning from **symbol
 resolution** (`Linked.Resolves LE L L'`), which does what the static
 linker does and maps them to units without attributes. Those units then
 run in the existing semantics. This is a model choice: resolution is a
@@ -10993,33 +10932,11 @@ with the units' external symbols, as far as resolution sees it.
   the static and shared libraries) defines `s`. Only a weak reference
   may stay undefined (`ResolveOK.weakRefs`: an undefined strong
   reference does not link).
-* `overrides s` (the `LinkEnv` docstring is normative): a foreign
-  object file's strong definition, whether or not the units have a
-  strong one (with which the link does not succeed), or its common one
-  where the units have only weak definitions of `s`, which then
-  prevails over them. A foreign common symbol that meets an ordinary
-  definition of the units does not override: the unit's definition
-  supplies the storage. A shared library's definition prevails over no
-  ordinary or weak definition of the executable (the dynamic linker
-  searches the executable first), but GNU ld may select a shared
-  library's definition over a unit's common one (a default-visible one;
-  a hidden or protected common keeps the executable's storage): whether
-  it does is the fact `overrides` records (below, and *Visibility and
-  interposition*). For a common symbol of the units, `overrides` also
-  records storage the environment supplies to it or merges with it.
-  `ResolveOK.envStrong` refuses `overrides s` when
-  the units have a strong definition of `s`: a foreign strong
-  definition and an ordinary one of the units do not link, and foreign
-  storage for a unit's common symbol is a **model restriction**
-  (resolution counts that common definition as strong). The
+* `overrides s`: the `LinkEnv` docstring (normative). `ResolveOK.envStrong`
+  refuses it where the units have a strong or common definition of `s`
+  (for a common one, a **model restriction**). The
   environment does not both define a symbol and leave it undefined
   (`ResolveOK.env`).
-
-  *Sketch, not exhaustive; the `LinkEnv` docstring is normative.*
-  Foreign storage can reach a common symbol of the units through a
-  foreign common symbol of the name, through a foreign object's
-  definition of the name, or through a shared library's definition of
-  the name.
 
 `LinkEnv` is a fact about the foreign components, as the contracts
 (`EnvSpec`) are. A symbol that is neither undefined nor overriding, and
@@ -11479,16 +11396,13 @@ resolution drops them.
   text does not show which symbols it reaches: a GNU assembler macro
   forms `__start_\s` from its argument, and `.include` reads another
   file. So units with a non-empty template, file-scope or in a body (of
-  `functions` or `sharedFunctions`, whose inline definitions GCC may
-  emit with their templates),
+  `functions` or `sharedFunctions`),
   may have nothing to resolve (`Linked.plain`): every such link with an
   attribute (other than on a declaration that is inert, `Linked.inertObj`,
   `Linked.inertFun`: a declaration, not an alias, whose symbol the link
   does not have and no typed initialiser of its unit names), an
-  inline-only definition among `functions` or a common symbol, that is,
-  every link that is not `Linked.plain` (a template may enlarge a common
-  symbol, with GNU as's `.comm c,8,32`, or define it), is refused (**model
-  restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
+  inline-only definition among `functions` or a common symbol (every link
+  that is not `Linked.plain`), is refused (**model restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`,
   `frontend_asm_bound`, `common_asm_refused`). One section of a unit holds one kind of
   entity: code, modifiable data, or read-only data (`sectionUses`: of the
@@ -11514,19 +11428,11 @@ section of the units (`LinkEnv.bounds`, `ResolveOK.envBounds`,
 `env_bounds_refused`). It could reach the section's contents through
 them, which the semantics does not model.
 
-**`common`**: `GlobalVar.common` (which tentative definitions the
-frontend marks: lean-c-frontend `docs/AST.md`, *Objects*); its semantics
-is in *Common symbols*, under *Linking*. *Sketch; the definitions are
-normative:* resolution keeps a common symbol common (it may erase its
-visibility, as any other's), and the `common` attribute on a definition
-with an initialiser (`int x __attribute__((common)) = 1;`) makes no
-common symbol. The AST records which tentative definitions are common,
-not the compiler flag that made them so: the pinned frontend elaborates
-units as under GCC's default `-fno-common`, and `lean-cc` accepts only
-`-fno-common`, refusing `-fcommon` (docs/DRIVER.md), so its units are
-elaborated as their objects are compiled; that units given to the
-semantics otherwise are elaborated so is a requirement on the inputs,
-not a check.
+**`common`**: *Common symbols*, under *Linking*. The AST records which
+tentative definitions are common, not the compiler flag; `lean-cc`
+accepts only `-fno-common` (docs/DRIVER.md), and that other units are
+elaborated as their objects are compiled is a requirement on the
+inputs, not a check.
 
 **Inline-only definitions** (6.7.4p7). By 6.7.4p7, a definition of a
 function with external linkage is an inline definition when every
@@ -11943,7 +11849,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
-| a common symbol that is weak (only in an AST that has not passed the frontend's typed check), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
+| a weak common symbol, one with a weak alternate name in its unit, or one whose name has a definition weak only by another name's `weak` | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |
@@ -12874,7 +12780,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Thread-local storage](#c17-70) | 6.9.2p2, 6.9p5 | treating a use of a bare file-scope `_Thread_local` object with no other definition as unreachable for lack of an external definition (the intake refuses thread-local objects today, `intake_refuses_tls`, so no compiled program pays it) |
 | [Inline assembly](#c17-71) | 6.2.7p2, 6.7.1p3 | treating an execution as undefined only because the declarations of a symbol that no unit uses or defines disagree, a disagreement no execution can observe |
 | [String literals](#c17-72) | 6.4.5p7 | merging identical string literals and tail merging (`-fmerge-constants`, GCC's default when optimising); decision 49:d's mergeable storage lifts it |
-| [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition (`GlobalVar.common`: the `common` attribute, or `-fcommon` elaboration) of one object, of compatible types, meeting `Linked.WF.commons` and `sameSize`: they are one zero-filled object, where the link meets its other premises |
+| [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |

@@ -293,19 +293,12 @@ status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
 **Refused by the link check: common definitions with a volatile part**
-(#979). The definitions: `Driver.CLinkCheck.commonsOKB` (with
-`commonDecls`, `volPartB`), its diagnostic in `coreProblemWith`, and the
-tests `link_commons_vol`, `link_common_vol_alone`, `link_commons_big`
-and the diagnostic guards in `tests/lean/StructsTests.lean`. *Sketch;
-the definitions are normative:* the check tests a sufficient condition for `C.Linked.WF.commons`,
-which includes equal volatile bytes (`volRanges`), but compares two or
-more common definitions of a symbol only when none has a volatile part
-at any depth, and otherwise refuses the link. This is a limit of the
-check, not of the semantics: the check's `true` answer is the one
-proved, and links it refuses, such as two common `volatile int c;`,
-may satisfy `WF.commons`. The intake refuses common symbols today
-(`Slice.checkGlobal`). #979 records the exact comparison that would
-lift the limit.
+(#979). `Driver.CLinkCheck.commonsOKB` (with `volPartB`) checks a
+sufficient condition for `C.Linked.WF.commons`: links it refuses, such
+as two common `volatile int c;`, may satisfy it. Tests:
+`link_commons_vol`, `link_common_vol_alone` in
+`tests/lean/StructsTests.lean`. #979 records the exact comparison that
+would lift the limit.
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
