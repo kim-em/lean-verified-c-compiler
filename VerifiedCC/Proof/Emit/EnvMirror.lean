@@ -338,8 +338,8 @@ theorem scribble_mirror {E : ECtx} (hEA : EnvAgree E) (R : Nat → Bool) {h hs :
 `EnvAgree`): the target's, over its free stack `Ft` (`TEnvMem`) with its
 live allocations `h`, is the source's over its share of the stack `O`
 (`Mx.EnvResp`) with its live allocations `hs`, some of the target's in
-order (`hsub`), when outside the bytes the source's operations may not
-touch (`Mx.envReserved`) `Ft` is included in `O.free` (`hF`) and a byte
+order (`hsub`), when outside the bytes the source's reads and writes
+may not touch (`Mx.envReserved`) `Ft` is included in `O.free` (`hF`) and a byte
 of `O.free` outside `Ft` is not private to the target's environment
 (`hFP`), each for every pair of allocations, the source's some of the
 target's (the two `Scribble`s see the heaps before and after the
@@ -391,7 +391,8 @@ windows), where the bytes in `[sp, B)` lie in a pending call's
 argument window (`hwin`; the current callers use the innermost
 call's), and the windows at or above the
 guard's bottom (`hwlo`). In the response branch (`Mx.EnvResp`), the
-target keeps the reserved bytes at `B` and above. -/
+target keeps the bytes at `B` and above that are `Mx.envReserved` (an
+older pending call's window above `B` may still change). -/
 theorem envMirror_windows {E : ECtx} (hEA : EnvAgree E) {stk : List Mx.Frame} {m : Mx.FMem} {sp : Nat}
     {M : DataMem} {h hs : Open.Heap} (hsub : hs.Sublist h) {ops : List C.EnvOp} {M' : DataMem} {h' : Open.Heap}
     (hres : ∀ y, Mx.envReserved E.FL stk y = true → E.I.base.guardLo ≤ y ∧ y < E.I.base.top)

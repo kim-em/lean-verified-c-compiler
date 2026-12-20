@@ -80,14 +80,15 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
 
-/-- The bytes the environment may not touch are reserved bytes of the
-stack. -/
+/-- The bytes the environment's reads and writes may not touch are
+reserved bytes of the stack. -/
 theorem envRes_stk {FL : Bridge.FlatLayout} {stk : List Mx.Frame} {y : Nat}
     (h : Mx.envReserved FL stk y = true) : Mx.stkReserved stk y = true := by
   simp only [Mx.envReserved, Bool.and_eq_true] at h; exact h.1
 
 /-- A reserved byte of a pending frame above its argument window, outside
-every argument window below, is one the environment may not touch. -/
+every argument window below, is one the environment's reads and writes
+may not touch. -/
 theorem envRes_pend {FL : Bridge.FlatLayout} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)}
     {is : List Mx.Instr} {t : Mx.Term} {stk' : List Mx.Frame} {y : Nat}
     (hs : Mx.stkReserved (.pending c ret is t :: stk') y = true) (h1 : c.sp + Bridge.Flat.argWindow ≤ y)

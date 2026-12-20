@@ -193,7 +193,8 @@ registers and spills there), with the mapping unchanged. -/
 def FrameMem (lo hi : Nat) (m m' : FMem) : Prop :=
   ∀ a, (lo ≤ a ∧ a < hi → (m' a).isSome = (m a).isSome) ∧ (¬ (lo ≤ a ∧ a < hi) → m' a = m a)
 
-/-- The environment's operations, in order (`R`: reserved bytes; `O`:
+/-- The environment's operations, in order (`R`: reserved bytes, which
+reads and writes may not touch; `O`:
 bytes the units own; `W`: bytes the environment may not write, the
 units' read-only objects). A read sees the mapped byte, as left by the
 earlier writes; a write hits a mapped, writable byte; an allocation

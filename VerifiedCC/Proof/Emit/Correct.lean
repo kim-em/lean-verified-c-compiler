@@ -513,7 +513,8 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
 has control with free stack `F` (whichever the caller supplies: `Match`
 the source's `ECtx.O.free`, the free stack and the pending calls'
 argument windows outside the source's live allocations, with `R` the
-bytes the environment may not touch, `Mx.envReserved`): on
+bytes the environment's reads and writes may not touch,
+`Mx.envReserved`): on
 the free stack only the mapping (the environment may change those bytes;
 in today's `Match` at a pending call out, the target's `call` has
 written its return address there), elsewhere the bytes. -/

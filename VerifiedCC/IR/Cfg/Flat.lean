@@ -163,8 +163,8 @@ as its callee's stack parameter, which it may pass to a callback). -/
 def accReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
   runReserved a stk x && !(inHeap a.heap x && inWindows FL.top (pendSps stk) x)
 
-/-- The reserved bytes the environment's listed operations may not
-touch at a wait state with call stack `stk`: the suspended frames'
+/-- The reserved bytes the environment's listed reads and writes may
+not touch at a wait state with call stack `stk`: the suspended frames'
 reserved bytes outside every pending call's argument window
 (`inWindows`). The windows leave the return addresses reserved for the
 layouts `Bridge.FrameLayout.WF.out` admits (a function that calls out

@@ -1392,7 +1392,7 @@ names another, and that PR may refine, merge or replace them.
   flat and `Mx` semantics give the environment the free stack and every
   pending call's argument window, outside the live allocations
   (`Flat.EnvFree`, `Mx.EnvStack.windows`), so an announced stack buffer
-  keeps its bytes. At a return to a resuming chain they forget the
+  keeps its bytes except for listed writes. At a return to a resuming chain they forget the
   recorded allocations that meet the stack below the chain's top,
   `[stackLo, chainBase)`, and at a call in those that meet the stack
   below the callee's `sp'` (`Bridge.Flat.heapDrop`). Without the drop

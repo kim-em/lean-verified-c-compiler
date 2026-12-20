@@ -234,7 +234,8 @@ theorem wait_live_held {ta : TA} {m : Mem} {stk : List Cfg.Frame} {fstk : List F
     · exact stk_live_held hs' hn' hr' (out := some (outWit FL fa.sp)) (by omega)
         (fun w h => by cases h; exact outWit_le hra (by omega)) hb hblk hta i hi
 
-/-- **A reserved byte the environment may not touch is held** by a call
+/-- **A reserved byte the environment's reads and writes may not touch
+is held** by a call
 in progress. -/
 theorem envReserved_held {fstk : List FFrame} (hn : Nested FL fstk) (hr : PendRoom fstk) (hni : NotInternal fstk)
     {y : Nat} (h : envReserved FL fstk y = true) : ∃ c ∈ waitCalls FL fstk, c.Holds y := by

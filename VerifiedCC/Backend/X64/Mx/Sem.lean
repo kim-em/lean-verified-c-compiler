@@ -189,8 +189,8 @@ def chainBase : Act → List Frame → Nat
   | _, .internal c .. :: stk => chainBase c stk
   | a, _ => a.base
 
-/-- The reserved bytes the environment's listed operations may not touch
-at a wait state with call stack `stk` (as `Cfg.envReserved`): the
+/-- The reserved bytes the environment's listed reads and writes may
+not touch at a wait state with call stack `stk` (as `Cfg.envReserved`): the
 suspended frames' reserved bytes outside every pending call's argument
 window. The windows leave the return addresses and the saved registers
 reserved only for frames whose outgoing area lies at their bottom, below

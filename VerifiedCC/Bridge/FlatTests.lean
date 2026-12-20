@@ -300,7 +300,9 @@ def FLC : FlatLayout where
 
 /-- An outbound call with an INTEGER and an SSE argument, in order and of
 their classes (`.mk 64 5`, then the signalling NaN's bits as `.sse 64`),
-and an SSE result that the caller keeps in its temporary and returns:
+and an SSE result that the caller keeps in its temporary and returns (a
+capped raw-semantics fixture: its 16-byte frame puts the return address
+in the argument window, outside `FrameLayout.WF.out`):
 the environment's `.sse 64` bits come back out unchanged (`FVal.abi`,
 `ofAbiRet`, `setDst`). -/
 theorem flt_ext_call_roundtrip : ∃ m, Star (flatLTS [unitC] FLC) (flatInit FLC m1)
@@ -530,7 +532,9 @@ theorem internal_call_base : ∃ m', (flatLTS [unit1] FL1).step (.run hAct hBody
 
 /-- `h`'s call of the external `e` with argument 7 is the event
 `extCall "e" [7 as 32 bits]`, and the environment then has control at
-`h`'s stack pointer. -/
+`h`'s stack pointer (a capped raw-semantics fixture: its 16-byte frame
+puts the return address in the argument window, outside
+`FrameLayout.WF.out`). -/
 theorem ext_call_event : (flatLTS [unit1] FL1).step (.run hAct [hCallE] hTerm [] m1)
     (some (.extCall "e" [.mk 32 7] 0x20000))
     (.wait [.pending hAct (some ⟨.cint, ti 1⟩) (some .cint) "e" [] hTerm] m1 (0x20000 - 16) []) :=

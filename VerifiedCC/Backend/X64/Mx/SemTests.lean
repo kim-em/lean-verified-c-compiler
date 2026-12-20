@@ -572,7 +572,9 @@ def pendDisc : State := .wait [.pending (actP (regs2 0 0)) (some (.b32, false, n
 stack below the resuming chain's top (`heapDrop`): the chain's frames
 reuse those bytes (the buffer `[0x370, 0x380)` lies in the call's
 argument window, above the wait bound `0x368`); an allocation outside
-the stack is kept. -/
+the stack is kept. The kept range is a check of the raw filter only:
+it lies over the read-only global `k`, which no machine announcement
+may cover (`Open.Ops.alloc`). -/
 theorem extRet_drops_stack_buffers :
     L.step (.wait [.pending (actP (regs2 0 0)) none [] (.ret none)] mem0 0x368 [(0x370, 0x380), (0x2000, 0x2008)])
       (some (.extRet none []))
