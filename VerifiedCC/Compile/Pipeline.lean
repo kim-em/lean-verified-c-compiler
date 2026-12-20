@@ -78,8 +78,9 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   is 16-byte aligned, so emission can align no slot more:
   `FrameLayout.WF`), every call agreeing with its signature, every
   returned value of the function's result type; and the dynamic slots'
-  discipline (`Cfg.DynOk`, decided by `DynOk.checkUnit` on a pruned,
-  well-formed (`Cfg.Ok`) unit, `Proof.Prune.checkUnit_prune_iff`; a
+  discipline (`Cfg.DynOk`, decided by `DynOk.checkUnit` on a `Cfg.Ok`
+  unit whose dynamic functions have `AllReach`, `DynOk.checkUnit_iff`,
+  which the prune establishes, `Proof.Prune.checkUnit_prune_iff`; a
   static unit passes by its fast path). Linearisation keeps the
   instructions and returns of an `Lc.Ok` unit, whose `Stmt.check` asks
   the calls' agreement with their signatures and the returned values'

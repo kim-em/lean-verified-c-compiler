@@ -76,8 +76,8 @@ PR named in section 8. Lean names are provisional until that PR.
    │     each Cfg → Cfg, proved on Cfg.lts:
    │     constant folding, slot promotion, SCCP, DCE, GVN, LICM, inlining, …
    │  Cfg.prune                                     milestone 9, after the last pass
-   │  checkLinearised (B.ready, i.e. ShapeExtra,    after the second prune
-   │    then progExtra, then DynOk.checkUnit)
+   │  checkLinearised (B.ready, for x86-64          after the second prune
+   │    ShapeExtra; then progExtra; then DynOk.checkUnit)
    │  (memory bridge: a proof step between the two semantics, no code)
    ▼
  Cfg.Unit, flat memory
@@ -142,11 +142,17 @@ violation, holds when no model-only failure is reachable.
   construction's lemmas are stated over it, and it is the schedule's
   input; since PR 1b-ii-a the bridge is stated over the units after the
   passes, `middles`, section 2.1).
-  `checkLinearised` stays where it is, after the last pass, so its two
-  rows in `docs/COMPLETENESS.md` (8 and 9) stay, and totality owes their
-  checks through every pass (section 2.4). PR 1 updates those rows'
-  stage (`Opt.run o (ssa (linearise lc))`) and proof references (the
-  passes' preservation lemmas).
+  `checkLinearised` stays where it is, after the last pass and
+  milestone 9's second prune (`Cfg.prune`, docs/design/VLA.md section
+  4.3; a first prune runs between linearisation and SSA), so its rows in
+  `docs/COMPLETENESS.md` stay and totality owes their checks through
+  every pass (section 2.4): `B.ready` (row 8; x86-64's `ShapeExtra`),
+  `progExtra` (row 9), and, since milestone 9's PR 1c, the dynamic
+  slots' discipline `DynOk.checkUnit` (row 9a), discharged on x86-64
+  from `ShapeExtra`, which admits no dynamic form
+  (`checkUnit_of_shapeExtra`). PR 1 updated rows 8 and 9's stage
+  (`Opt.run o (ssa (linearise lc))`) and proof references (the passes'
+  preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
   `-O1` and `-O2` (docs/DRIVER.md, *Code generation, recorded in `Codegen`*). Before PR 1a the

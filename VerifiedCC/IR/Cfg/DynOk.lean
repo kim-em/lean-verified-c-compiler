@@ -39,8 +39,13 @@ premise instead (`AllReach` in `check_iff`), established by `Cfg.prune`
   the terminator). The size of `dynAlloc s n` cannot name `s` directly:
   an `Expr .size` names no slot (`slotsOf_exprRefs_int`), so a size
   computed from the slot's own address goes through an ordinary
-  instruction (`ptrToInt`, a load), which this rule rejects before the
-  allocation;
+  instruction (`ptrToInt`, a load) that uses `Expr.slot s`, which this
+  rule rejects when that instruction runs while `s` is not live. The
+  rule is about the direct use only: an integer saved from the address
+  while `s` was live (C17 6.3.2.3p6) is an ordinary value, and a loop
+  that converts the live slot's address, frees the slot and carries the
+  integer into the next trip's size is accepted (6.2.4p2 makes only
+  the pointer value indeterminate at the lifetime's end);
 * **`alloca` alone**: an `Inst.alloca` occurs only where the stack is
   empty (V1's refusal, seen in the IR).
 
@@ -53,13 +58,17 @@ every block against the recorded stacks, which compares them at every
 other edge into a block (joins and back edges). The worklist terminates
 on the number of blocks not yet recorded and its own length (no fuel).
 
-`DynOk.check_iff` decides `DynOk` under `Cfg.FuncOk f` (a premise:
-with `dyns = []`, `dynAlloc unknown; ret []` passes the conditions above
-and is rejected by `Cfg.Ok`), for a function whose blocks are all
-reachable when it has a dynamic form (`AllReach`); outside that, the
-checker's acceptance is sound (`check_sound`) and it rejects every
-dynamic function with an unreached block (`check_unreached`).
-`checkUnit_iff` lifts the decision to a unit with `Cfg.Ok`.
+`DynOk.check_iff` decides `DynOk` for a function with `Cfg.FuncOk f`
+and `AllReach f` whenever `f.hasDyn` holds (`Cfg.prune` is one way to
+establish `AllReach`, `Proof.Prune.pruneFunc_allReach`; a hand-built
+function can have it already). `FuncOk` is a premise of completeness: a
+dynamic function whose entry `dynAlloc 1; jump 5` targets a label with
+no block satisfies `DynOk` (the stack map gives the missing label `[1]`)
+but is rejected, the checker reading a label it never recorded as `[]`
+(`DynOkTests.dangling_dynOk`). Outside the premises the checker's
+acceptance is still sound (`check_sound`), and it rejects every dynamic
+function with an unreached block (`check_unreached`). `checkUnit_iff`
+lifts the decision to a unit with `Cfg.Ok`.
 -/
 
 namespace VerifiedCC.IR.Cfg
@@ -540,16 +549,18 @@ theorem check_complete {f : Func} (hf : FuncOk f) (hr : f.hasDyn = true → AllR
         exact hget _ (contains_of_path hent r4 (.step hp ⟨lb.2, hb, e, he, rfl⟩) ⟨b', hb'⟩)
 
 /-- **The decision theorem** (docs/design/VLA.md section 4.3): for a
-well-formed function (`Cfg.FuncOk`) whose blocks are all reachable when
-it has a dynamic form (the output of `Cfg.prune`: `Proof.Prune.pruneFunc_allReach`),
-the checker accepts exactly the functions that are `Cfg.DynOk`. -/
+well-formed function (`Cfg.FuncOk`) with `AllReach` whenever it has a
+dynamic form (`Cfg.prune` is one way to establish it,
+`Proof.Prune.pruneFunc_allReach`), the checker accepts exactly the
+functions that are `Cfg.DynOk`. -/
 theorem check_iff {f : Func} (hf : FuncOk f) (hr : f.hasDyn = true → AllReach f) : check f = true ↔ DynOk f :=
   ⟨check_sound, check_complete hf hr⟩
 
-/-- **Rejection of an unpruned function**: on a function with a dynamic
-form, the checker rejects whenever some block is unreached (so the
-decision is stated on pruned inputs only, and outside them acceptance is
-sound, `check_sound`). -/
+/-- **Rejection outside `AllReach`**: on a function with a dynamic form,
+the checker rejects whenever some block is unreached, whether or not the
+function satisfies `Cfg.DynOk` (so the decision, `check_iff`, assumes
+`AllReach` when `hasDyn` holds; pruning is one way to establish it, and
+outside it acceptance is still sound, `check_sound`). -/
 theorem check_unreached {f : Func} (hd : f.hasDyn = true) (hu : ∃ l b, (l, b) ∈ f.blocks ∧ ¬ Reachable f l) :
     check f = false := by
   obtain ⟨l, b, hlb, hn⟩ := hu

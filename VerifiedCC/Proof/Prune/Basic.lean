@@ -20,8 +20,11 @@ Milestone 9, docs/design/VLA.md section 4.3 (`Cfg.prune`,
   (`pruneFunc_block_some`); when it has a dynamic form, every one of its
   blocks is reachable (`pruneFunc_allReach`), which `DynOk.check_iff`
   asks (a static function keeps its unreachable blocks);
-* a dynamic slot named by a kept block keeps its declaration
-  (`pruneFunc_dynDecl_named`);
+* a dynamic slot named by a kept block keeps its declaration: any name
+  of the kept blocks (`slotNames`: an instruction's slot operand or
+  `Expr.slot`, a terminator's expressions, a return's `first`),
+  `pruneFunc_dynDecl_names`; for an instruction's slot operands,
+  `pruneFunc_dynDecl_named`;
 * the prune keeps `Cfg.Ok` (`prune_ok`), the import rule's foreign pairs
   (`prune_foreign`), and the symbols, declarations and functions by name
   the semantics reads (`syms_prune`, `funcIn_prune`).
@@ -347,9 +350,10 @@ theorem pruneFunc_dynDecl_some {s : SlotId} {d : DynDecl} (h : (pruneFunc f).dyn
     · exact h
     · cases h
 
-/-- **A dynamic slot a kept block names keeps its declaration.** -/
-theorem pruneFunc_dynDecl_named {l : Label} {b : Block} (hb : f.block l = some b) (hr : Reachable f l)
-    {i : Inst} (hi : i ∈ b.body) {s : SlotId} (hs : s ∈ i.slots ∨ s ∈ i.dynSlots) :
+/-- **A dynamic slot the kept blocks name keeps its declaration**: any
+name of the kept blocks (`slotNames`: an instruction's slot operand or
+`Expr.slot`, a terminator's expressions, a return's `first`). -/
+theorem pruneFunc_dynDecl_names {s : SlotId} (hn : (slotNames f.pruneBlocks).contains s = true) :
     (pruneFunc f).dynDecl s = f.dynDecl s := by
   cases hd : f.hasDyn with
   | false => rw [pruneFunc_static hd]
@@ -357,8 +361,16 @@ theorem pruneFunc_dynDecl_named {l : Label} {b : Block} (hb : f.block l = some b
     rw [pruneFunc_dyn hd]
     change IR.dynDecl (f.dyns.filter _) s = _
     rw [dynDecl_filter]
-    simp only [slotNames_inst (mem_pruneBlocks hb hr) hi hs, ↓reduceIte]
+    simp only [hn, ↓reduceIte]
     rfl
+
+/-- **A dynamic slot an instruction of a kept block names keeps its
+declaration** (`pruneFunc_dynDecl_names` for an instruction's slot
+operands, the form the simulation uses). -/
+theorem pruneFunc_dynDecl_named {l : Label} {b : Block} (hb : f.block l = some b) (hr : Reachable f l)
+    {i : Inst} (hi : i ∈ b.body) {s : SlotId} (hs : s ∈ i.slots ∨ s ∈ i.dynSlots) :
+    (pruneFunc f).dynDecl s = f.dynDecl s :=
+  pruneFunc_dynDecl_names (slotNames_inst (mem_pruneBlocks hb hr) hi hs)
 
 /-! ## Paths and reachability of the prune -/
 
@@ -587,7 +599,9 @@ theorem prune_allReach : ∀ f ∈ (prune g).funcs, f.hasDyn = true → AllReach
   obtain ⟨f₀, -, rfl⟩ := List.mem_map.mp hf
   exact pruneFunc_allReach hd
 
-/-- **On a pruned well-formed unit, the checker decides `Unit.DynOk`.** -/
+/-- **The checker decides `Unit.DynOk` of the prune of a well-formed
+unit**: `DynOk.checkUnit_iff`, whose `AllReach` premise the prune
+establishes (`prune_allReach`); the prune is one way to meet it. -/
 theorem checkUnit_prune_iff (h : Cfg.Ok g) : DynOk.checkUnit (prune g) = true ↔ (prune g).DynOk :=
   DynOk.checkUnit_iff (prune_ok h) prune_allReach
 

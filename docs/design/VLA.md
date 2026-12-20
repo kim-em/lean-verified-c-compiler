@@ -896,9 +896,12 @@ so the order of frees is observable in the memory).
 
 ### 4.3 `Cfg.DynOk`, a proved checker
 
-Linearisation can leave blocks no path from the entry reaches (code
-after a `return`, kept because a label in it is a `goto` target that
-is itself unreachable), and can drop a declaration's straight-line
+Linearisation can leave blocks no path from the entry reaches: it emits
+a block for every labelled statement whether or not a `goto` names the
+label, so code after a `return` that a label begins is kept (C17
+6.8.1p4: the label leaves control flow unchanged, and 6.8.6.4p2: the
+`return` has already left; `return; dead: side();` keeps the block), and
+it can drop a declaration's straight-line
 allocation while keeping such a block (`int f(int n) { return 0; int
 a[n]; dead: a[0] = 7; return a[0]; }`). So the pipeline first prunes
 the blocks unreachable from the entry (`Cfg.prune`, a proved pass: no
@@ -919,8 +922,10 @@ checker's model through the PLT entry of a direct call, which GNU `ld`
 makes only for a used symbol. So removing the last reference,
 `dead: (void)puts("x");`, could turn an accepted link into
 `foreignMissing` when no separately linked object defines `puts` (one
-that does keeps the link accepted either way). Each kind the removed
-blocks held keeps a witness, so the image keeps the evidence the
+that does keeps the link accepted either way). Each (symbol, kind) pair
+the removed blocks held keeps a witness, unless a kept block of the
+unit still refers to that pair or the unit defines the symbol (as
+stated below), so the image keeps the evidence the
 source body gave it (C17 6.9p5). The claim covers the references still
 present in the linearised CFG (in `return a[0]; if (c) puts("x");`
 `Linearise.go` can materialise the unlabelled branch body, whose call
@@ -931,9 +936,10 @@ today's outcome (a checked link can report `foreignMissing`; the
 existing limitation, recorded on #781, is not changed here; tested as
 such). The prune records each (symbol, kind)
 pair that only removed blocks referenced, that no kept block of the unit
-references, and whose symbol the unit does not define (a removed call to
-a function or an object definition of the same unit records nothing:
-the link resolves it within the unit, with no PLT entry to keep), in
+references, and whose symbol the unit does not define (a removed direct call to a
+function the unit defines records nothing, nor does a removed address
+of an object the unit defines, `&obj` in a dead block: the link
+resolves either within the unit, with no PLT entry to keep), in
 the unit's import witnesses, which the middle end's `imports` rule counts and emission
 emits as a local stub with a reference of that kind, unreachable along
 compiled control flow (an environment call-in at its address is a
@@ -970,10 +976,15 @@ covers both cases; the static dead-label example is pinned through
 `slots` and `dyns` are distinct; every `dynAlloc s` has `s ∈ dyns`;
 every identifier of a `free` is in `slots` or `dyns`; a `Term.ret`'s
 `first` is in `dyns`; no static `alloc` names a dynamic slot (`Lc.Ok`
-checks that no `scope` does, `Cfg` having no `scope`). `Cfg.Ok` is a premise of `DynOk`'s decision theorem (with `dyns
-= []`, `dynAlloc unknown; ret []` passes the conditions below and is
-rejected by `Cfg.Ok`), and the tests check declaration failures
-(`dynAlloc unknown`, `free [unknown]`) at the `Cfg.Ok` boundary. For a function with a dynamic form, `Cfg.DynOk f` asks
+checks that no `scope` does, `Cfg` having no `scope`). `Cfg.Ok` is a premise of `DynOk`'s decision theorem, for completeness:
+a dynamic function whose entry `dynAlloc 1; jump 5` targets a label
+with no block satisfies `Cfg.DynOk` (the stack map gives the missing
+label `[1]`) and is rejected by the checker, which reads a label it
+never recorded as `[]`; `Cfg.Ok` rejects the dangling edge. Separately,
+the tests check declaration failures at the `Cfg.Ok` boundary
+(`dynAlloc unknown`, `free [unknown]`): with `dyns = []`, `dynAlloc
+unknown; ret []` passes the conditions below and the checker, and
+`Cfg.Ok` rejects it. For a function with a dynamic form, `Cfg.DynOk f` asks
 the following; the site count is over every block of the function,
 reachable or not, and the stack rules (a stack per point, uses while
 live, `alloca` alone) are over its reachable blocks only, so removing

@@ -13,10 +13,15 @@ import VerifiedCC.Proof.Opt.Pass
 Milestone 9, docs/design/VLA.md sections 4.3 and 10 (PR 1's row), on
 hand-built functions:
 
-* `Cfg.Ok`'s declaration facts (`checkFunc`): a `dynAlloc` or a `free`
-  of an undeclared slot, a dynamic slot declared twice, and
-  `dynAlloc unknown; ret []` with no dynamic slots, are rejected, which
-  `DynOk.check` alone would not see;
+* `Cfg.Ok`'s declaration facts (`checkFunc`), the declaration boundary:
+  a `dynAlloc` or a `free` of an undeclared slot, a dynamic slot
+  declared twice, and `dynAlloc unknown; ret []` with no dynamic slots
+  (which `DynOk.check` alone accepts: with `dyns = []` the site count
+  is vacuous; with `dyns = [2]` instead, the missing site of 2 fails it
+  independently), are rejected;
+* the decision's `FuncOk` premise: a jump to a label with no block,
+  after a `dynAlloc`, satisfies `Cfg.DynOk` (`dangling_dynOk`) and is
+  rejected by the checker, and by `checkFunc`;
 * the checker (`DynOk.check`) on well-formed functions: the order of
   `free` and of a return's `first` (a top segment of the stack, top
   first), `alloca` only at an empty stack, one site per slot, uses only
@@ -74,9 +79,34 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- A `free` of a slot declared neither way.
 #guard !checkFunc (one [] [.free [5]])
 -- `dynAlloc unknown; ret []` with no dynamic slots: the checker alone
--- would accept it (one site per declared slot holds vacuously), so
--- `Cfg.Ok` is the decision theorem's premise.
+-- accepts it (one site per declared slot holds vacuously), and so does
+-- `Cfg.DynOk`; `Cfg.Ok` rejects the undeclared operand (the declaration
+-- boundary).
 #guard !checkFunc (one [] [.dynAlloc 1 n8]) && DynOk.check (one [] [.dynAlloc 1 n8])
+
+-- The decision's `FuncOk` premise: `dynAlloc 1; jump 5` with no block 5.
+-- `Cfg.DynOk` holds (the stack map gives the missing label `[1]`, and
+-- no block there is constrained), while the checker, reading a label it
+-- never recorded as `[]`, rejects; `checkFunc` rejects the edge.
+def dangling : Func := fn [1] [(0, ⟨[], [.dynAlloc 1 n8], jmp 5⟩)]
+
+theorem dangling_dynOk : DynOk dangling := by
+  refine .inr ⟨?_, fun l => if l = 0 then [] else [1], rfl, ?_⟩
+  · intro s hs
+    simp only [dangling, fn, Func.dynIds, List.map, List.mem_singleton] at hs
+    subst hs
+    rfl
+  · intro l b hb _
+    simp only [Func.block, dangling, fn, List.lookup] at hb
+    split at hb
+    · cases hb
+      rename_i h
+      simp only [beq_iff_eq] at h
+      subst h
+      rfl
+    · cases hb
+
+#guard !checkFunc dangling && !DynOk.check dangling
 -- A return freeing first a slot that is not dynamic, and an `alloc` of a
 -- dynamic slot, and a dynamic slot with a static slot's identifier.
 #guard !checkFunc (one [] [] [0])
@@ -101,6 +131,10 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- Two slots freed together in the wrong order (`freeAll` stamps each
 -- death), and in the right one.
 #guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1, 2]])
+-- A dynamic slot named twice, in a `free` and in a return's `first`,
+-- with the stack `[1]`: not a top segment; once, accepted.
+#guard !DynOk.check (one [1] [.dynAlloc 1 n8, .free [1, 1]]) && accepts (one [1] [.dynAlloc 1 n8, .free [1]])
+#guard !DynOk.check (one [1] [.dynAlloc 1 n8] [1, 1]) && accepts (one [1] [.dynAlloc 1 n8] [1])
 #guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2, 1]])
 -- A `free` of static slots names no dynamic one: mixed with a dynamic
 -- one, and alone above a live dynamic slot.
@@ -128,6 +162,11 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- computes it uses the slot before its allocation.
 #guard rejects (one [1] [.op (.ptrToInt (tsz 3) (.slot 1)), .dynAlloc 1 (.temp (tsz 3)), .free [1]])
 #guard rejects (one [1] [.op (.load (tsz 3) (.slot 1) 8 .plain), .dynAlloc 1 (.temp (tsz 3)), .free [1]])
+-- An integer saved from the live slot's address, after its free,
+-- carried into the next trip's size: accepted (only the direct use of
+-- `Expr.slot s` is checked, and here it runs while `s` is live).
+#guard accepts (fn [1] [(0, ⟨[], [], jmp 1⟩),
+  (1, ⟨[], [.dynAlloc 1 (.temp (tsz 3)), .op (.ptrToInt (tsz 3) (.slot 1)), .free [1]], jmp 1⟩)])
 -- From another live slot's address: accepted.
 #guard accepts (one [1, 2] [.dynAlloc 2 n8, .op (.load (tsz 3) (.slot 2) 8 .plain), .dynAlloc 1 (.temp (tsz 3)),
   .free [1], .free [2]])
@@ -285,6 +324,17 @@ def exprOnly : Func :=
   checkFunc f && (pruneFunc f).dynIds == [1] && (pruneFunc f).blocks.length == 1 &&
     checkFunc (pruneFunc f) && !DynOk.check (pruneFunc f) && !DynOk.oneSiteB (pruneFunc f)
 
+-- A kept terminator's expression as the only name: a returned value, and
+-- a jump argument.
+def retOnly : Func :=
+  retsPtr (fn [1] [(0, ⟨[], [], .ret (some ⟨.ptr, .slot 1⟩) []⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)])
+def argOnly : Func :=
+  fn [1] [(0, ⟨[], [], .jump ⟨2, [⟨.ptr, .slot 1⟩]⟩⟩), (2, ⟨[⟨.ptr, ⟨4⟩⟩], [], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
+
+#guard [retOnly, argOnly].all fun f =>
+  checkFunc f && (pruneFunc f).dynIds == [1] && (pruneFunc f).blocks.length + 1 == f.blocks.length &&
+    checkFunc (pruneFunc f) && !DynOk.check (pruneFunc f) && !DynOk.oneSiteB (pruneFunc f)
+
 -- Reachable blocks other than the entry are kept: both successors of a
 -- branch, and not a block no edge reaches.
 def branchy : Func :=
@@ -345,6 +395,11 @@ def callsDead (kept : Bool) : Func :=
 -- Witnesses already recorded are not repeated, nor a pair that several
 -- removed references name.
 #guard (prune { unitOf [callsDead false] with imports := [(side, .call)] }).imports == [(side, .call)]
+-- The plan does not skip a pair because it is in the field: with both a
+-- recorded witness and a block calling `side`, it names that call's
+-- site, the first (block 0, position 0).
+#guard (Opt.planOf { unitOf [callsDead true] with imports := [(side, .call)] }).any fun w =>
+  w.sym == side && w.call && w.label == 0 && w.index == 0
 #guard (prune (unitOf [fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [callSide, callSide], ret⟩)]])).imports ==
   [(side, .call)]
 
@@ -392,6 +447,17 @@ def deadDynOut : Cfg.Unit := prune (Opt.runPasses Opt.schedule (ssa (prune (unit
 #guard (prune (unitOf [deadDyn])).imports == [(side, .call)] &&
   (prune (unitOf [deadDyn])).funcs.all (fun f => !f.hasDyn && f.blocks.length == 1)
 #guard deadDynOut.imports == [(side, .call)] && deadDynOut.funcs.all (fun f => !f.hasDyn && f.blocks.length == 1)
+-- An address witness through SSA and a pass that changes the function
+-- (constant folding of a kept `2 + 3`): the field is kept, and the
+-- import rule still counts the address pair.
+def addrFold : Func :=
+  fn [] [(0, ⟨[], [.op (.set (⟨5⟩ : Temp .cint) (.bin .add (.const 2) (.const 3))), .alloca ⟨7⟩ n8], ret⟩),
+    (1, ⟨[], [addrOf side], ret⟩)]
+def addrFoldOut : Cfg.Unit × List (String × Nat × Nat × Nat) :=
+  Opt.runPasses Opt.schedule (ssa (prune (unitOf [addrFold])))
+
+#guard (prune (unitOf [addrFold])).imports == [(side, .addr)] && addrFoldOut.1.imports == [(side, .addr)] &&
+  addrFoldOut.2 == [("fold", 1, 0, 0)] && decide (VerifiedCC.Proof.Opt.Foreign addrFoldOut.1 (side, .addr))
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []

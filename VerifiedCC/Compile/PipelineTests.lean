@@ -103,8 +103,10 @@ def checkPipeline : IO PUnit := do
 docs/design/VLA.md section 4.3: a static unit whose function keeps an
 unreachable labelled block, which alone calls `side`, passes the
 prunes unchanged (no import witness recorded), passes the checks after
-the middle end (`Cfg.DynOk`'s fast path), and compiles to the object
-emitted from the middle end's output without the prunes; that object
+the middle end (`Cfg.DynOk`'s fast path), and compiles to an object whose
+printed assembly and definitions (`asm.print`, `defs`; not its frame
+metadata or pass counts) equal those of the object emitted from the
+middle end's output without the prunes; that object
 still makes the dead block's call of `side` and reserves the outgoing
 area it needs (`callsOut`'s 128 bytes, with the frame's alignment
 `subq $136, %rsp`; docs/design/VLA.md section 5.1). -/

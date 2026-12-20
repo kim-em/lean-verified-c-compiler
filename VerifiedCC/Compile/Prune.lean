@@ -18,13 +18,13 @@ drop a declaration's straight-line allocation while keeping such a block
 `Cfg.DynOk` applies its stack rules (`DynOkWith`) to the reachable blocks
 only, and its site count (`OneSite`) to every block, so removing an
 unreachable block can change it (a second `dynAlloc s` there breaks the
-count). Its checker decides it only for a dynamic function whose blocks
-are all reachable
-(the premise `AllReach` of `DynOk.check_iff`), and rejects one with an
-unreached block (`DynOk.check_unreached`). So the pipeline first prunes
-those blocks (`Cfg.prune`), after linearisation and again after the
-middle end's passes, which establishes that premise for every dynamic
-function (`Proof.Prune.pruneFunc_allReach`):
+count). Its checker decides it for a well-formed function (`FuncOk`)
+with `AllReach` whenever it has a dynamic form (`DynOk.check_iff`), and
+rejects a dynamic function with an unreached block
+(`DynOk.check_unreached`). The prune is one way to establish
+`AllReach` (`Proof.Prune.pruneFunc_allReach`), so the pipeline prunes
+(`Cfg.prune`) after linearisation and again after the middle end's
+passes:
 
 * only a function with a dynamic form (`Func.hasDyn`: a `DynDecl`, a
   `dynAlloc` or an `alloca`) is pruned; a static function is returned
