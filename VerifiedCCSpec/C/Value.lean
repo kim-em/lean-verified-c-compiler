@@ -1053,10 +1053,14 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   environment sees there is unspecified. The fragment of a pointer to a
   dead object, in a member byte, is the byte of the pointer's address
   (`ExposeFrags.fragDead` reveals the block if needed, `Mem.intByte`,
-  #555): for a byte copied from a pointer while its pointee lived,
-  outside any pointer subobject, the value C17 keeps (6.2.6.1p4,
-  6.5.2.2p4); for a byte of a pointer subobject, whose pointer value is
-  indeterminate (6.2.4p2), one of the bytes C17 allows. -/
+  #555). Where C17 keeps the byte's value, that is the value it keeps: a
+  byte copied from a pointer while its pointee lived, outside any pointer
+  subobject, or a byte of a pointer subobject that in C17 still
+  represents a live pointer (one of its bytes overwritten by an equal
+  byte of another pointer; 6.2.6.1p4, 7.24.2.1p2, 6.5.2.2p4). Where the
+  pointer the subobject represents is itself to the dead object, so that
+  its value is indeterminate (6.2.4p2), it is one of the bytes C17
+  allows. -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
       ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)

@@ -760,10 +760,13 @@ def ownCopied : Mem := ownDead.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes p
 gives the destination with the read of `q` as its footprint, settled by
 the call, and `ownCopied`, where `saved` holds `p`'s dead fragment; the
 lvalue conversion of `saved` there gives `0x34`, the byte of `x`'s
-address, and nothing else. In C17 the copy is indeterminate (DR 451) and
-its character read gives an unspecified byte (6.2.6.1p5), which may
-differ at each read; the fixed byte is one of those, and that it is the
-same at every read is more defined than DR 451 (`c17-145`). -/
+address, and nothing else. In C17 the pointer's value is indeterminate
+once `x` dies (6.2.4p2), and a character read of a byte of its
+representation gives an unspecified byte (6.2.6.1p4, p5, the character
+exception); on this repository's reading of DR 451's proposed response
+the copy is indeterminate too and its reads may differ. The fixed byte
+is one of those C17 allows, and that it is the same at every read is
+more defined than that reading (`c17-145`). -/
 theorem own_copy_dead :
     Red ctxA (mcR (.blk 1 0) (.blk 0 0) 1 [] [qTouch]) ownDead
         (.val (.ptr (.blk 1 0)) qSettled) ownCopied ∧

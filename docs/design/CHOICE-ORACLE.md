@@ -874,8 +874,9 @@ it should meet:
   exceeds C17 too (the indeterminate-read fix's C1 removes it for a
   character read of a byte stored as `.undef` in a block whose `regLike`
   is false; it stays for a `register`-like block's byte that is still
-  `.undef`, through any member's lvalue, `c17-146`, and for a byte holding a dead pointer's
-  fragment, C2).
+  `.undef`, through any member's lvalue, `c17-146`; a byte holding a dead pointer's
+  fragment reads as its address byte since C2a, and C2b covers the
+  snapshot and shared-view observations of it).
 
 The C99-only departure (`c17-127`: in C99 units, the uses that need a
 determinate value of an uninitialised `unsigned char` object in the
@@ -941,7 +942,7 @@ completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s
-  `intByte = none` branch (VerifiedCCSpec/C/Env.lean),
+  `intByte = none` branch (VerifiedCCSpec/C/Mem.lean; its callers in Env.lean),
   `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (VerifiedCCSpec/C/Asm.lean;
   the latter before `Step.asmBad` classifies a response),
   `EnvPlaceFail.readClosure` (Env.lean), and `Mem.SnapOK` at a return
@@ -986,12 +987,19 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 > σ_gcc's "unchanged" outcome lies within `C17.padding.member` and
 > `C17.padding.memberEnclosing` by definition: the sound half follows
 > from the definitions. What stays less defined than C17 is not the
-> choice but the reads: a non-character read of such a `.undef` byte is
-> undefined, where 6.2.6.1p6 and p7 leave the bytes unspecified, so that
-> C17 defines the read whenever the representation it reads is a value
-> of the read's type (one that is not, such as a `_Bool` byte other
-> than 0 or 1, is undefined in C17 too, 6.2.6.1p5), a known case
-> tracked by #574 and fixed by C3 (section 10's note).
+> choice but the reads. A non-volatile non-character load of bytes
+> that include such a `.undef` byte steps, but gives an indeterminate
+> result (`Mem.Decode.indet`, `mixed` for an integer), which can be
+> copied or discarded (6.3.2.2) but not used where an operation needs
+> its value (arithmetic, a comparison, a conversion, a truth test),
+> where the model goes `wrong`; a volatile load, whose event needs a
+> determinate value (`VolAbi`), is undefined (`Step.volUB`). C17 makes the padding bytes
+> unspecified (6.2.6.1p6, p7), so it defines the value whenever the
+> representation read is a value of the load's type (one that is not,
+> such as a `_Bool` byte other than 0 or 1, is undefined in C17 too,
+> 6.2.6.1p5): those uses of the result, and the volatile load, are the
+> known less-defined case tracked by #574 and fixed by C3 (section
+> 10's note).
 
 The direction principle makes each of these a bug to fix, not a choice
 to keep.

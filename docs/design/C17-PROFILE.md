@@ -1162,9 +1162,9 @@ each:
   `wide_dead`, `float_dead`, `double_dead`; a resolved `_Bool` byte of
   0 or 1 decodes, any other fails `Decode.bool`'s check,
   `bool_dead_invalid`) and on the boundary reads that expose a byte's
-  fragments first (`Mem.ReadOK`, `Mem.AsmOps.read`,
-  `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`, `AbiBytes`;
-  `bnd_read_only`), its second (C2b) on `Mem.SnapOK` and the shared
+  fragments first (`Mem.ReadOK`, which `bnd_read_only` pins,
+  `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
+  `AbiBytes`), its second (C2b) on `Mem.SnapOK` and the shared
   view (`SharedView.byte`) for a dead pointee that still has no
   recorded address when they look, and on the aggregate argument's view
   (`byteView`), which gives a dead block's fragment no address

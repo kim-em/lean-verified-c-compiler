@@ -561,7 +561,8 @@ whole (`Mem.wholePtr`), whose decoding depends on nothing else. Other bytes
 read as a pointer are an integer's (`Mem.Decode.ptrInts`,
 `Mem.Decode.fnInts`), whose decoding depends on the memory when it is
 made: on the bytes' own fragments, whose referents, for a fragment
-whose normalised pointer designates a block, must be alive and placed
+whose normalised pointer designates a block, must be placed (a live one
+placed and exposed, a dead one placed if it has no recorded address)
 for the bytes to have an integer value (`RevealFrags`, `intBytes`; a
 fragment of a bare address gives its byte directly), and on the candidates for the resulting pointer (the
 objects, or for a function pointer the functions, exposed and alive, and
