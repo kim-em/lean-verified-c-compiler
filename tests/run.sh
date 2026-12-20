@@ -4878,23 +4878,27 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
 # _Bool one): they pass under both; the fallback's own case is
 # ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
-# ri-block-td's.
-for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
-         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+# ri-block-td's. Since lean-c-frontend#357 the frontend refuses null and
+# out-of-bounds arithmetic itself, an overflowing index is its
+# const.overflow, and an offsetof index outside its array is its
+# expr.offsetof-bounds (#341), so these forms use zero offsets and
+# in-bounds addresses and indexes, which it still folds.
+for t in 'ri-null|enum { I = 0 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483646 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
          'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
          'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
-         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
-         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
-         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
-         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 1 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 1);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 1);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);|4:14' \
          'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
          'ri-lit|long t = (long)(int *)0;|1:22' \
-         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
-         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
-         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }|2:70' \
+         'ri-pragma|enum { I = 0 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
