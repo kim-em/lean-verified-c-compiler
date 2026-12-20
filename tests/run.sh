@@ -4377,6 +4377,31 @@ nr_refused() {  # NAME SOURCE (with backslash escapes, printf %b)
   elif has -F -- "[slice.noreturn-attribute]" < "$out/s1.err"; then pass "intake: $1 is refused (slice.noreturn-attribute)"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
+# Since lean-c-frontend d2e1ee7 (#379, in the pin since a467f1b8, PR
+# #978) the frontend records only the noreturn GCC 14 applies: where GCC
+# ignores the promise, so does the frontend, with GCC's warning, and the
+# unit has no promise to refuse. Such a unit is admitted; GCC (the host's)
+# warns the same, and a program with a main exits as GCC's does.
+nr_ignored() {  # NAME SOURCE (with backslash escapes, printf %b)
+  printf '%b' "$2" > "$out/nr-ign.c"
+  if ! "$cc" -fsyntax-only "$out/nr-ign.c" 2>"$out/s1.err"; then
+    fail "intake: $1 must be admitted (the frontend ignores the promise, as GCC does): $(head -3 "$out/s1.err")"; return
+  fi
+  if ! has "ignoring attribute 'noreturn'" < "$out/s1.err"; then
+    fail "intake: $1: the frontend does not say it ignores the promise: $(head -3 "$out/s1.err")"; return
+  fi
+  if ! gcc -fsyntax-only "$out/nr-ign.c" 2>&1 | has -E "ignoring attribute .{1,3}noreturn"; then
+    fail "intake: $1: GCC does not ignore the promise here"; return
+  fi
+  if grep -q 'int main' "$out/nr-ign.c"; then
+    rm -f "$out/nr-ign-l" "$out/nr-ign-g"
+    if "$cc" "$out/nr-ign.c" -o "$out/nr-ign-l" 2>"$out/s1.err" && gcc -w "$out/nr-ign.c" -o "$out/nr-ign-g"; then
+      local l=0 g=0; "$out/nr-ign-l" || l=$?; "$out/nr-ign-g" || g=$?
+      [ "$l" = "$g" ] && pass "intake: $1 is admitted, the promise ignored as GCC does (exit $l, as GCC's)" \
+        || fail "intake: $1: exits $l, GCC's program $g"
+    else fail "intake: $1: does not build: $(head -3 "$out/s1.err")"; fi
+  else pass "intake: $1 is admitted, the promise ignored as GCC does"; fi
+}
 nr_admitted() {  # NAME SOURCE (with backslash escapes, printf %b)
   printf '%b' "$2" > "$out/nr-attr.c"
   if "$cc" -fsyntax-only "$out/nr-attr.c" 2>"$out/s1.err"; then pass "intake: $1 is admitted"
@@ -4386,18 +4411,18 @@ for a in pure const returns_twice malloc warn_unused_result 'alloc_size(1)' 'all
   nr_refused "noreturn after $a" "int *g(int n) __attribute__(($a, noreturn));\n"
   nr_refused "noreturn before $a" "int *g(int n) __attribute__((__noreturn__, $a));\n"
 done
-nr_refused "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
+nr_ignored "a redeclaration with pure of a noreturn function" "int g(void) __attribute__((__pure__));\nint g(void) __attribute__((noreturn));\n"
 nr_refused "a redeclaration with const of a _Noreturn function" "_Noreturn int g(void);\nint g(void) __attribute__((const));\n"
 nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void));\n"
-nr_refused "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
-nr_refused "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
+nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
+nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_refused "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
-nr_refused "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
-nr_refused "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
-nr_refused "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
-nr_refused "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
+nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
+nr_ignored "pure before a union body in the declaration" "__attribute__((pure)) union U { int x; } *f(void);\nunion U *f(void) __attribute__((noreturn));\n"
+nr_ignored "pure before a compound literal in an initialiser" "int g(void) {\n  __attribute__((pure)) int n = (int){0}, f(void);\n  return f() + n;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_refused "noreturn on the built-in realloc (alloc_size, warn_unused_result)" "__attribute__((noreturn)) void *realloc(void *, unsigned long);\n"
 nr_refused "_Noreturn on the explicit built-in __builtin_realloc" "_Noreturn void *__builtin_realloc(void *, unsigned long);\n"
 nr_refused "noreturn through a typedef name with warn_unused_result" "typedef int Fn(void) __attribute__((warn_unused_result));\nFn f __attribute__((noreturn));\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
@@ -4406,8 +4431,8 @@ nr_refused "noreturn through __typeof__ of a pure function" "int orig(void) __at
 nr_refused "noreturn through __typeof__ of realloc" "void *realloc(void *, unsigned long);\n__typeof__(realloc) f __attribute__((noreturn));\n"
 # Feature queries on noreturn or a conflicting attribute: the frontend's
 # answer can differ from GCC's, hiding a conflict or adding a promise.
-nr_refused "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
-nr_refused "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
+nr_ignored "a conflict selected by __has_attribute(pure)" "#if __has_attribute(pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
+nr_ignored "a conflict selected by __has_attribute(__pure__)" "#if __has_attribute(__pure__)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a conflict selected by __has_c_attribute(gnu::pure)" "#if __has_c_attribute(gnu::pure)\n__attribute__((pure)) int f(void);\n#endif\n__attribute__((noreturn)) int f(void);\n"
 nr_refused "a promise selected by __has_c_attribute(noreturn)" "#if __has_c_attribute(noreturn)\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\nint main(void) { return f() != 7; }\n"
 nr_refused "a promise selected by __has_attribute(noreturn) == 1" "#if __has_attribute(noreturn) == 1\n__attribute__((noreturn)) int f(void);\n#endif\nint f(void) { return 7; }\n"
