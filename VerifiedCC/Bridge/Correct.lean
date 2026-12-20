@@ -13,7 +13,9 @@ state is related to a source state if the source silently reaches
 undefined behaviour or a contract violation (after which the target is
 unconstrained), if it is the fault state (a fault is permitted after any
 trace the source produces), or if the invariant `Inv` holds. The index
-is unused: every flat step is matched by at least one source step.
+is unused: every flat step is matched by at least one source step, or
+the source silently reaches undefined behaviour or a contract violation
+(`StepGoal`'s `SilentBad` branch).
 
 This file proves the simulation's obligations about final, undefined,
 contract-violating and stuck states, and reduces `Bridge.correct` to the

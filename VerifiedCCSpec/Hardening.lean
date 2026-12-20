@@ -32,9 +32,14 @@ immediate cannot wrap, as `top ≤ 2 ^ 47`).
 Its domain is that of today's compiler, the static frames: emission
 has no dynamic allocation (a function's frame size is fixed when it is
 compiled), and every frame is probed whatever the setting of
-`-fstack-clash-protection`, which the driver records and which changes
-no code (docs/DRIVER.md, *The rule*). The dynamic allocations
-(variable-length arrays, `alloca`) are milestone 11's S2.
+`-fstack-clash-protection`, which changes no emitted code (docs/DRIVER.md,
+*The rule*). Since milestone 9's 7a the driver records the setting in
+both unit notes (`UnitRecord.Record.stackClash`, `FrozenNote.stackClash`)
+and the AST record, and under it every compile and replay path refuses
+a unit with a dynamic allocation (`Driver.CUnit.dynAllocRefusal`): a
+driver refusal, not the compiler's, so this statement is unchanged. The
+dynamic allocations (variable-length arrays, `alloca`) are milestone
+11's S2.
 The statement is about one state: whether the states of an execution
 satisfy its premises (`%rsp` in the stack, the guard still unmapped) is
 not part of it.

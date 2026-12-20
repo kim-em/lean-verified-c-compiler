@@ -214,9 +214,13 @@ STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
   distance moves and probes nothing), then probes after each of its
   full-page steps; its final partial decrement has no probe at its new
   `%rsp`;
-  `dynAllocProg_spec` proves the probe loop for a reservation that fits
-  its contract (a size that would wrap takes a `ud2` path the contract
-  excludes rather than proves); `Frame.alloca`, `Frame.mark`/`release`;
+  `dynAllocProg_spec` (`Frame/Dynamic.lean`) proves the probe loop for a
+  reservation that fits its contract (the `Reserve d C` its
+  precondition owns), so it says nothing of a reservation that crosses
+  into a guard, where the final partial step can land without a probe
+  (a size that would wrap takes a `ud2` path the contract excludes
+  rather than proves);
+  `Frame.alloca`, `Frame.mark`/`release`;
 - the stack protector building blocks: a canary slot above every slot
   and below the saves, the store from `%fs:0x28`, the check, the
   `__stack_chk_fail` path; proved `canaryStore_spec`,
@@ -369,7 +373,13 @@ metadata that assumption does not cover.
     section `emit` produces from an assignment that keeps values out of
     `%rsp` is `StackProbed` (with a used value homed in `%rsp`,
     `emit` can succeed and emit a `mov rsp, …`), and so every code section
-    `compileObj` produces, whose assignment is `place`'s.
+    `compileObj` produces, whose assignment is `place`'s. Its domain is
+    today's static frames: from milestone 9's admission PR (7b, not yet
+    landed; 7a has) until S2b, a successful dynamic emission restores
+    `%rsp` from `%rbp` (`mov %rbp, %rsp`) or a saved mark, outside
+    `StackProbed`, so these results, and the guarantee below, carry the
+    no-dynamic-allocation premise (`¬ hasDynAlloc`) and their `emit`
+    forms a no-dynamic-frame premise on the `Mx.Unit` (section 5, S2a).
   - *The guarantee, trusted:* `StackFrontier`, over the target semantics,
     for a placed and runnable image with the stack premises
     (`Open.Boundary.guard` and the modelled stack `[stackLo, top)`, with
@@ -377,11 +387,15 @@ metadata that assumption does not cover.
     guard's width (`Open.Boundary.guard`) is not enough, and
     `X64.Loaded.guard` speaks of the initial state: the statement
     requires the guard unmapped in the *current* state, either as a
-    premise on it (the memory in the modelled shape, `MemShape`, as
-    `grow_fault` has it) or by reachability from a loaded state with the
-    mapping invariant derived; and the executable well-formed
-    (`ExeGood`, as `grow_fault` takes it besides `PlacedAt`, `ORunnable`
-    and `MemShape`: those can hold of the placed fragment while a
+    premise on it or by reachability from a loaded state with the
+    mapping invariant derived. The landed state-local form
+    (`Main.StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`,
+    which lists its premises: the section's placement, `Open.CodeAt`,
+    the guard width and the current-state premises) has no separate
+    `ExeGood` premise.
+    `ExeGood` is a premise of the prologue-fault result `grow_fault`
+    (besides `PlacedAt`, `ORunnable` and the memory in the modelled
+    shape, `MemShape`, which can hold of the placed fragment while a
     zero-size non-inert directive outside it shares its first
     instruction's address). For a state at an instruction of our code
     with `stackLo ≤ %rsp ≤ top` and the guard unmapped: if the step succeeds, either the new
@@ -390,12 +404,16 @@ metadata that assumption does not cover.
     step from the new state is a fault at an address in the guard; a
     step that faults is terminal and no `%rsp` is claimed for it. This
     state-local form is for the static forms. A dynamic frame's restore
-    reloads `%rsp` from a saved mark, which a state with `%rsp` in the
-    stack and the guard unmapped can hold below the guard, so for S2b's
-    dynamic forms the single-step statement adds an invariant as a
-    premise (every saved mark of a live dynamic frame lies in the
-    modelled stack, and a probe loop's state is the allocation
-    sequence's), established along related reachable states; the
+    reloads `%rsp` from a saved mark, or, in the epilogue, from the
+    frame anchor `%rbp`, either of which a state with `%rsp` in the
+    stack and the guard unmapped can hold below the guard (a function
+    with only `alloca` allocations has no saved mark, and its epilogue
+    restores from `%rbp`), so for S2b's dynamic forms the single-step
+    statement adds an invariant as a premise (each restore's operand
+    holds the live mark or the current frame's anchor, whichever it
+    restores from, and that lies in the modelled stack; and a probe
+    loop's state is the allocation sequence's), established along
+    related reachable states; the
     whole-execution form below carries it by reachability. (With
     `%rsp ≤ top ≤ 2 ^ 47`, an `add` of a nonnegative 64-bit immediate
     cannot wrap, at equality too.) The whole-execution form: on a covered
@@ -832,8 +850,15 @@ design note before its first PR*.
   `alloca` compiler slice (its allocation sequence), after their C
   semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
-  arithmetic, exact-page boundaries, an allocation that does not fit
-  reaching the witnessed guard fault, and restoration on the scope exits
+  arithmetic, exact-page boundaries, a request the source semantics
+  allocates (`Step.vlaAllocV` and the `alloca` rule, whose fresh block
+  must fit, `Block.Fits`; a hand-built request such as `UINT64_MAX`
+  does not) whose reservation does not fit the machine stack reaching
+  the witnessed guard fault, including one larger than `%rsp` itself,
+  on which the companion's `dynHead` borrows and traps at `ud2` before
+  any probe: S2a's sequence must reach the guard fault there too, or S2a
+  revises the domain and justifies it, and its boundary tests include
+  the case, and restoration on the scope exits
   it supports, under both lifetime rules: a VLA's storage ends when
   execution leaves its declaration's scope, C17 6.2.4p7, while `alloca`
   storage lives until the function returns, including storage
@@ -913,7 +938,7 @@ design note before its first PR*.
   (with the same exactness and their own negative witnesses; the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
   extended to dynamic frames, over related reachable states (section
-  3's saved-mark and probe-loop invariant as the single-step premise;
+  3's restore-operand and probe-loop invariant as the single-step premise;
   the static forms keep the state-local lemma), both premise levels are
   removed, and 7a's gate refusal is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
@@ -1089,7 +1114,10 @@ and mixed units (section 2).
   refused, in either merge order: P3 installs that refusal, as a driver
   gate like S2a's (not a refusal inside `compileObj`, so the totality
   statements are unchanged), over the dynamic-allocation forms whether or not
-  milestone 9 has admitted them yet (vacuous until then), recorded and
+  milestone 9 has admitted them yet (vacuous for every compiled body
+  until then; #880's unchecked inline definition in `sharedFunctions`,
+  frozen or in a supplied AST record, can reach it before 7b, as it
+  reaches S2a's gate), recorded and
   replayed with the protector setting (section 6), and milestone 9's
   admission PR keeps it. The gate sees only the driver's path, so the
   compiler entry is made safe on its own: until P4, `compileObj` under a
@@ -1243,8 +1271,8 @@ sketched:
   instruction interval with no position (a function's prologue, before
   its first positioned statement) gets one: the enclosing function's
   declaration position (its declarator's line; GCC 11.5 at `-O0 -g`
-  gives the prologue the opening brace's line instead, so the two differ
-  when the brace is on another line), so no row's range runs
+  gives the first prologue row the opening brace's line instead, which
+  can be a later line or, after a `#line`, in another presumed file), so no row's range runs
   on from one function into the next function's unpositioned code (GNU
   `as` 2.41, with two functions in one `.text` and no row between, gives
   the first function's last row the second's prologue; DWARF 5 §6.2);

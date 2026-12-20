@@ -99,11 +99,21 @@ a covered definition, binds the parameter list, so the call is no
 `callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
-(docs/design/IMAGE-CHECK.md, the invariant-relative handoff). It quantifies over every
+(docs/design/IMAGE-CHECK.md, the invariant-relative handoff). The
+outcomes of `ContractOK` and `Inv` are those over the area after the
+trace (`E.area log`, as the `callIn` steps take them); `SymAddr`'s and
+`CallAdmits`'s are those over the image's area (`E.imageArea`), which
+include them. A permitted outcome whose layout witness a live
+announcement meets after the operations (`Mem.EnvMeets`) takes no
+`callIn` rule: it is the environment's violation (`envBad`, by the
+`.callIn` arm of `EnvViolation`) when the response meets `CallInShape`
+in that outcome (at the target `SymAddr` gives: a covered definition,
+`DefCovered`, and its parameters' argument shapes), which `CallInTotal`
+excuses, and otherwise no step takes the event through it. It quantifies over every
 waiting configuration whose top frame is no internal one (`CallerStack`)
 and whose memory is well formed (`MInv`, which every state reachable
 from startup has in a program whose units meet `UnitsAt`, `SInvAt.star`), and every memory after whose call operations satisfies `Inv` (every
-outcome `EnvOps` permits), not only
+outcome `EnvOps` permits over the area after the trace, `E.area log`), not only
 over reachable ones: reachability enters through `StartupEstablishes`
 and what `KeepsInv` re-establishes. A proof therefore needs the facts
 about memory the function relies on, which may come from the
@@ -446,7 +456,8 @@ and `trap` receive, `invView`), (`SymAddr`, judged in every
 outcome of the call's operations, as `Step.callIn` judges the target) from a waiting
 configuration whose top frame is no internal one, whose memory is
 well formed (`MInv`), and every memory after
-whose call operations (every outcome `EnvOps` permits) satisfies `Inv`, whose response the environment's
+whose call operations (every outcome `EnvOps` permits over the area
+after the trace, `E.area log`) satisfies `Inv`, whose response the environment's
 contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
 the operations), and that satisfies `spec.pre` and the scalar admission
@@ -460,7 +471,13 @@ the contract does not permit can only be the environment's violation
 (`Step.envBad`, to `envWrong`, which `CallInTotal` excuses): the
 `callIn` rules check `ContractOK` on the outcome they take. So the
 guarantee is about the executions through the permitted outcomes, and
-holds as soon as one exists. `Inv` and `CallAdmits` remain obligations
+holds as soon as one exists. A permitted outcome whose layout witness
+a live announcement then meets (`Mem.EnvMeets`) leads to `envWrong`
+when the response meets `CallInShape` there (at the target: a covered
+definition, `DefCovered`, and its parameters' argument shapes; the
+`.callIn` arm of `EnvViolation`), and otherwise starts no execution, so
+the totality obligations about executions through it hold vacuously.
+`Inv` and `CallAdmits` remain obligations
 of every outcome. The configurations are any such, not only reachable ones
 (module documentation). `MInv` is assumed as a uniform premise under which a return's snapshot always exists
 (`Step.retOut`'s `Mem.SnapOK`, checked of the memory after the return

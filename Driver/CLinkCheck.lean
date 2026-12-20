@@ -1153,11 +1153,18 @@ theorem problem_eq_none (progs : List Program) :
     cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
-main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the
-two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
-calls the global `main` with no arguments, so a `main(int argc, char
-**argv)` would read whatever the argument registers hold (PR 21's fifth
-review). The definition must be one of the units checked here (compiled
+main(void)` (or `int main()`): `some` message unless the checked units
+define a function of external linkage whose `FunctionDecl.symbol` (its
+assembler name) is `main`, and every such definition has no parameters,
+returns `int` and is not variadic. This is the freestanding driver's
+own restriction, not the target's (`Open.CStep.boot` asks nothing of
+`main`'s type): the freestanding startup (`Driver.startupAsm`) calls
+the global `main` with no arguments, so a `main(int argc, char **argv)`
+would read whatever the argument registers hold (PR 21's fifth review).
+`int main() { ... }` passes this check (no parameters, C17 6.7.6.3p14),
+but intake also needs a prototype (`Slice.checkFunType`), which a
+compatible zero-parameter declaration in the unit gives it through the
+frontend's composite type. The definition must be one of the units checked here (compiled
 in this invocation, or replayed as a checked unit: from an object's unit
 record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would
