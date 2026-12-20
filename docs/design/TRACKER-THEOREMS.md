@@ -191,9 +191,10 @@ to the world's environment, and its `funDefIn_main` (every
 zero-parameter definition is `main`) is replaced by the target derived
 from `SymsAt` and the entry address, so a unit with a `static int
 helper(void)` can supply `Top.Facts`. All three rows use that
-interface. Under section 3.5's headroom alternative, a world with an exposure
-gets a variant of the hosted caller that admits no entry allocation
-(PR 1a); the other worlds keep `hostedTopAt`. The selection is by the
+interface. Under section 3.5's headroom alternative, a `.main` world with an
+exposure gets a variant of the hosted caller that admits no entry
+allocation (PR 1a), and an `.argv` world keeps its `argc + 1`
+allocations under the rule that they leave the reservation (section 6); the other worlds keep `hostedTopAt`. The selection is by the
 program's exposures, from the linked units `envOf` receives, not by the
 world record, which arena's, fib's and rgb's share (`.main`, no stdin,
 `putchar` only) though arena exposes `arena_words`; the test runs one
@@ -411,8 +412,10 @@ Fib, hanoi and rgb prove it from the call inventory of their derivations.
 
 **The corollary's proof keeps today's route.** `Main.compile_safe` holds
 for every environment `E` whose image area covers the footprint, so it
-takes the world's environment unchanged. It needs the source safe, with
-every behaviour having the fact, from every `ImageStart` state. A state
+takes the world's environment unchanged. Its premise (`SafeAt`) is the
+source safe from every `ImageStart` state; it returns a source witness
+and a matching behaviour, and the tracker proof then applies the fact
+to that behaviour (`image_outcome`, `TrackerTheorems/Top/Program.lean`). A state
 reached by `ImageStart` is not an `openInit` state in general: its memory
 has the image's placements recorded (`Main.pin`).
 
@@ -474,9 +477,13 @@ the corollary's proof keeps that case. A
 response with no source step at all is not a violation: one of the wrong
 ABI shape (`RetShape`; a call-in's shape, checked as rule 1 of section
 4.1 says), one whose read disagrees with memory before any violating
-operation whatever placements its exposures take, or a refused one
-whose read's exposure has no placement (rule 1 of section 4.1 states the
-quantifier). `EnvViolation`'s design makes it impossible rather
+operation whatever placements its exposures take, or a read whose
+pointer fragment has no `ExposeFrags` outcome on any execution of the
+operations before it: a refused response whose exposure finds no
+placement, or, whatever the contract, a fragment whose offset is past
+its block (`PtrToInt.blk` needs `off ≤ size`, and `EnvPlaceFail`'s
+`FragsInBlock` then fails too, so not even an accepting contract gives
+`envPlaceUB`). Rule 1 of section 4.1 states the quantifier. `EnvViolation`'s design makes it impossible rather
 than `envBad`, so that the source cannot pick a response that says
 nothing about the machine's values. So it ends no guarantee: the
 matching relation still has to cover the machine run there.
@@ -518,9 +525,10 @@ fact. Two repairs are implementable:
   - the top-level caller's allocations. `hostedTopAt` and `hostedTopS`,
     like `hostedTop`, admit read-free allocations in the entry, which
     could take the last interval a later exposure (times' `row`) needs.
-    So under this alternative the hosted callers of worlds that need
-    the reservation (a row with an exposure) admit no allocation in the
-    entry, a separate caller variant; other worlds, fib's, hanoi's and rgb's
+    So under this alternative the `.main` caller of a world that needs
+    the reservation (a row with an exposure) admits no allocation in the
+    entry, a separate caller variant (an `.argv` caller keeps its
+    argument allocations, which must leave the reservation, below); other worlds, fib's, hanoi's and rgb's
     among them, keep `hostedTopAt` with its entry allocations, so their
     admitted executions do not change. And
     the `argv` and library callers' allocations must leave the reserved
@@ -719,8 +727,10 @@ PR 2's design, under its own review. `theorem-ast.py` is generalised
 beyond its two current paths (a bench workload, and `repo_source`'s
 one-source classic, which stay) to multi-unit, fetched and generated
 programs.toml rows, compiling each unit as
-collect.py does (`lean-cc -O1 -std=gnu17 DEFS -I… -c`, with the row's
-include directories and generation directory), reading a fetched
+collect.py does, by reusing `Program.compile_cmd`'s ordered arguments
+(the row's include directories before its `defs`, the compiler-specific
+flags, `FLAGS_STR` where it is defined, and `-x c`) rather than a
+spelling of its own, at `-O1`, reading a fetched
 record's sources from `$BENCH_CACHE` after bench/fetch.sh's digest
 check. The requirements:
 
@@ -880,10 +890,16 @@ The rules every contract follows:
      `read 0x1000 1`, disagrees on the first placement and is a bad read
      on the second, so a refused response of that form steps to
      `envBad` (a fixture with both placements). With that, the no-step
-     cases are a read that disagrees with memory before any bad
-     operation on every outcome, or a read whose exposure has no
+     cases are judged per execution of the operation prefix, and each
+     execution may fail for its own reason: a read that disagrees with
+     memory before any bad operation; a read whose exposure finds no
      placement (`Step.envPlaceUB` applies only to a response the
-     contract accepts). A call in whose
+     contract accepts); or a read of a fragment whose offset is past its
+     block, which has no `ExposeFrags` outcome and is no bad-address
+     read, and which no contract turns into `envPlaceUB`
+     (`VerifiedCC/C/SemTestsDeep.lean`'s `mOob_no_expose`,
+     `env_read_oob_not_ub`). The no-step verdict holds when every
+     execution fails in one of these ways. A call in whose
      reads make a private zero-parameter function callable, passing it
      one argument, is no breach (`VerifiedCC/C/SemTestsCallInVis.lean`).
      The tests take the same two operations, a bad write and a
@@ -1011,8 +1027,9 @@ The rules every contract follows:
    reading is described by the behaviour that omits them. A run whose
    environment reports a read-only response anyway is `envBad` there when
    its reads complete (`EnvOps`) on some outcome, and the guarantee ends
-   before it; when on every outcome a read disagrees with memory, or an
-   exposure has no placement, it has no source step (rule 1). The tests
+   before it; when every execution of its operations fails in one of
+   rule 1's no-step ways (a disagreeing read, an exposure with no
+   placement, a fragment past its block), it has no source step. The tests
    include all three.
 
 ### 4.2 `putchar`, and `stdout` as an object
@@ -1165,8 +1182,10 @@ trusted as part of the contract. Its specification is:
 The rejections are tested on `Fmt.parse` and `pre` directly, with no
 reference: `%05d` and `%2%` (no parse), a format outside the subset, and
 a missing argument (`pre` fails). The length bound is tested
-symbolically at `INT_MAX` (accepted) and `INT_MAX + 1` (refused), with
-and without an early output error.
+symbolically at `INT_MAX` (accepted) and `INT_MAX + 1`, which
+`CallsOK` refuses (section 4.10), with and without an early output
+error; the early negative return at `INT_MAX + 1` is still accepted by
+`allowed`, so the test asserts the two verdicts separately.
 
 ### 4.4 `puts`
 
@@ -1838,9 +1857,10 @@ snapshot satisfies `Mem.SnapOK`, three cases: a byte of a live shared
 object with an integer value is `some` of that value; a byte of a live
 shared object with no integer value (indeterminate) is `some v` for an
 unconstrained `v`, never `none`; an address outside live shared storage
-is unconstrained. So a missing digest store shows as `some wrongByte`,
-not `none`, and the snapshot fixture includes that indeterminate-byte
-case (C17 7.22.3.4p2 distinguishes indeterminate allocated storage from
+is unconstrained. So with a missing digest store, `SnapOK` admits both
+`some 0x90` (the expected byte) and `some 0x91`, and excludes `none`;
+the fixture admits both `some` choices, rejects `none`, and uses the
+wrong choice as the counterexample to `BufIs` (C17 7.22.3.4p2 distinguishes indeterminate allocated storage from
 absent storage). A `BufIs` fact names bytes of a live shared buffer, and the
 proof shows each has an integer value. So the fact about the memory at
 the return carries to the snapshot.
@@ -1884,6 +1904,16 @@ function block of the static `utf8_decode` that the exported wrapper
 calls. So `Inv` is:
 
 - `EnvClosed`, which the bridge needs;
+- no stored pointer, in any block that is or can become shared, names a
+  block number at or above `m.next`: otherwise a whole pointer to a
+  future block `k` in shared storage passes `MInv`, `ConsBelow` and
+  `EnvClosed` (block `k` is not alive), and once the body allocates `k`
+  as a local, `Mem.Reachable` follows it and the next `memcpy`'s
+  `ExposeClosure` must share that local too, beyond the reserved
+  context. Preservation across allocation is proved (a fresh block
+  takes `m.next`, which no stored pointer names), and an
+  arbitrary-entry fixture puts such a pointer in shared storage. This is
+  also what gives the frame proof's `WordsShared` (`CallSlot.of_memOK`);
 - the link's function blocks and bindings that the body's calls reach,
   present as `C.InitMem` makes them;
 - every private static object the body reads, an inventory per body
@@ -1975,8 +2005,8 @@ headroom premise:
   states, and by a separate pinned-start lemma for `ImageStart`'s, whose
   constraint lists `Main.pin` makes non-empty (`InitMem.constraints` is
   `[]`, so `StartupEstablishes` does not apply to them directly);
-- it carries `Clocked` (no dead block's `died` equal to the memory
-  clock), from startup through the entry and yields, since the existing
+- it carries `Clocked` (every dead block's `died` strictly below the
+  memory clock, `d < m.clock`), from startup through the entry and yields, since the existing
   frame proof needs it (`MemOK`, `CallSlot.of_memOK`) and `MInv` with
   `ConsBelow` does not give it;
 - it is re-established at the return, since the functions do not write
@@ -2232,8 +2262,11 @@ describe it, and that PR records the source it uses.
   permit the environment to read (the format, `%s`'s, `puts`'s,
   `fputs`'s and `strlen`'s strings, and `stdout`'s 8 bytes at `so` in a
   world with `fputs`, which even `putcharS` may read) is no such fragment, or that the
-  closure holds after its exposure, as `CallsOK` already requires of a
-  `memcpy` source; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
+  closure holds after its exposure; a read the lemma constructs needs an
+  `ExposeFrags` outcome as well as the closure from its result. `memcpy`
+  is stronger: `CallsOK` requires its source bytes to be integer bytes,
+  so its read obligation is discharged through that branch alone, and a
+  revealed fragment whose closure would succeed still fails it; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
   `readClosure` failure. A compliant return still steps to `.wrong` when a
   linked declaration of F is `_Noreturn` (`Step.extRetNoreturnUB`, C17
   6.7.4p8), which a compatible type does not rule out, so each lemma
@@ -2539,8 +2572,9 @@ Each program PR waits for the contracts and tools it uses.
 below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 
 - PR 1a: `hostedTopAt` and the `CallIn` descriptor; under section 3.5's
-  headroom alternative, also the hosted caller variant that admits no
-  entry allocation, selected by `envOf` for worlds with an exposure,
+  headroom alternative, also the `.main` caller variant that admits no
+  entry allocation, selected by `envOf` for `.main` worlds with an
+  exposure,
   with the paired verdict as its test (fib's world accepts a read-free
   entry allocation, times' refuses it);
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
