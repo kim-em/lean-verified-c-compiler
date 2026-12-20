@@ -132,6 +132,11 @@ theorem toReg_selExpr_slots {t : Sty} (e : Expr t) (k : Nat) :
 private theorem sub_l {a b : List SlotId} : ∀ s ∈ a, s ∈ a ++ b := fun _ hs => List.mem_append_left _ hs
 private theorem sub_r {a b : List SlotId} : ∀ s ∈ b, s ∈ a ++ b := fun _ hs => List.mem_append_right _ hs
 
+/-- An expression tile's result operand is no memory operand, so it
+names no slot. -/
+theorem resOK_slots {k : Nat} {o : Mx.Opnd} (h : ResOK k o) : o.slots = [] := by
+  cases o <;> simp_all [ResOK, Mx.Opnd.slots]
+
 theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
@@ -143,8 +148,23 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt i k).1 (
           rw [selInstr_indirect]
           exact (((toReg_selExpr_slots p k).mono sub_l).append ((selArgs_slots args _).mono sub_r)).append
             (.single (by simp [Mx.Instr.slots]))
+  | vload x p al q =>
+    rw [selInstr_vload]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    exact (CodeIn.slotsIn h.1).append (.single (by simpa [Mx.Instr.slots] using h.2.1))
+  | vstore p v al =>
+    rw [selInstr_vstore]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    have hv := selExpr_in (S := (· ∈ exprSlots v)) (G := fun _ => True) opt v (selAddr (ET opt) p k).2.2
+      (exprIn_slots fun _ h => h)
+    refine (((CodeIn.slotsIn h.1).mono sub_l).append ((CodeIn.slotsIn hv).mono sub_r)).append (.single ?_)
+    intro s hs
+    simp only [Mx.Instr.slots, List.mem_append] at hs
+    rcases hs with hs | hs
+    · exact sub_l s (h.2.1 s hs)
+    · rw [resOK_slots (selExpr_resOK opt v _)] at hs; cases hs
   | _ =>
-    rw [selInstr_tile opt (fun _ _ _ _ h => by cases h)]
+    rw [selInstr_tile opt (fun _ _ _ _ h => by cases h) rfl]
     exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩ k)
 
 theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
@@ -343,13 +363,12 @@ def scaleOkB : IR.Instr → Bool
   | _ => true
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
-scale is in range, a call agrees with its signature (`Instr.sigOk`:
+scale is in range, and a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
-type), and the instruction is no volatile access (`Cfg.isVol`: until
-volatile part (c)'s selection, its tile is `load`'s or `store`'s, which
-makes no event). -/
+type). A volatile access is selected by its fixed rule since volatile
+part (c)'s c-1b-ii. -/
 def instExtra : Cfg.Inst → Bool
-  | .op i => scaleOkB i && i.sigOk && !Cfg.isVol i
+  | .op i => scaleOkB i && i.sigOk
   | .alloc _ | .free _ => true
 
 /-- A branch passes only temporaries to its blocks' parameters: both

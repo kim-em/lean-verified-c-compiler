@@ -1729,7 +1729,15 @@ removed to pay for it without a measurement.
   decides their discharge and disposition.
 * **Volatile.** No pass changes the volatile accesses an execution
   performs or their order (PLAN.md, *Volatile accesses*); the volatile
-  slice states the obligation in detail.
+  slice states the obligation in detail. Peepholes and every other pass
+  over `Mx` code treat a volatile instruction (`Mx.Instr.vload`,
+  `vstore`) as opaque: none is fused into another instruction's memory
+  operand, merged with another access, removed, duplicated or moved
+  across another memory access. Selection emits each by its fixed rule,
+  outside the table that optional rules match. `SelectTests` checks
+  selection's part: no fusion (`vol_no_fusion`), no merging or dropping
+  (`vol_not_merged`, `vol_not_merged_block`), and no move across an
+  ordinary store (`vol_ordered`); a future `Mx` pass owes its own.
 * **Debug information (milestone 11).** A pass that moves or removes
   where a variable's value lives records it in its PR (PLAN.md, *Testing*
   item 5); milestone 11 designs the mapping.
