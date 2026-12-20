@@ -53,10 +53,13 @@ This file reduces it to per-step obligations, and proves the reduction.
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
-  the same live allocations of the environment, and memory equal outside
-  the reserved bytes (`MemAgree`; the environment's private bytes
-  included). Waiting states match with the pending calls (`Pend`), the
-  same live allocations, the bound `sp` at `Open.bound`, and memory
+  the source's live allocations of the environment a sublist of the
+  target's (the source forgets a stack buffer, `heapDrop`, that the
+  target keeps) and none in the stack the running chain holds
+  (`HeapOK`), and memory equal outside the reserved bytes (`MemAgree`;
+  the environment's private bytes included). Waiting states match with
+  the pending calls (`Pend`), the source's live allocations a sublist of
+  the target's, the bound `sp` at `Open.bound`, and memory
   equal outside the bytes the environment may not touch
   (`Mx.envReserved`) but for the source's share of the stack (`ECtx.O`:
   the free stack below `sp` and the pending calls' argument windows,

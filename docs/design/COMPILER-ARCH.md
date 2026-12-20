@@ -654,13 +654,15 @@ the target of its simulation).
   The environment's responses are not the same: `Mx.EnvResp` protects
   none of the units' memory from allocation (its `EnvOps` has no owned
   bytes), while `Cfg.EnvResp` refuses an allocation over `Cfg.Owned`
-  (the stack and the 16 bytes below it, the extents of the units'
-  defined objects and their functions' entry addresses), so an
-  allocation of a mapped byte of the stack is an `Mx`
-  response and bad flat operations (`Cfg.EnvRespBad`), whether or not the
-  byte is reserved: `Mx`'s reserved bytes (`stkReserved`) bind its
-  reads and writes, and its allocation rule asks only for mapped bytes
-  outside the empty owned area (`Flat.EnvOps.alloc`). Selection's
+  (the 16 bytes below the stack, the extents of the units' defined
+  objects and their functions' entry addresses; not the stack, whose
+  free part the environment may announce, `env_alloc_free_stack_ok` in
+  `Bridge/FlatTests.lean`), so an allocation of a mapped byte of a
+  defined object is an `Mx` response and bad flat operations
+  (`Cfg.EnvRespBad`). `Mx`'s listed reads and writes are bound by
+  `Mx.envReserved` (the suspended frames' reserved bytes outside every
+  pending call's argument window), and its allocation rule asks only
+  for mapped bytes outside the empty owned area (`Flat.EnvOps.alloc`). Selection's
   proof maps each `Mx` response's operations to flat ones that are
   permitted or bad (`Cfg.EnvResp ∨ Cfg.EnvRespBad`, `resp_widen`,
   `Proof/Select/Correct.lean`); whether an event carrying them is a

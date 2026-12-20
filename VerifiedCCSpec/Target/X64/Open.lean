@@ -57,7 +57,12 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`). Its source steps are the `C.Step` rules for the
+  `C.CallInShape`). A call in to a target the C semantics may call in
+  to but `Abi.AbiMatch`'s domain does not cover matches
+  `C.Event.callInUncovered` instead, the environment's violation in the
+  cases `C.EnvViolation` gives (`envBad` is its only rule; a bundled read can make such a callee
+  callable, `C.SemTestsCallInVis.uncovered_after_reads`). For a
+  `C.Event.callIn`, the source steps are the `C.Step` rules for the
   event. It enters its target (`callIn`, `callInVol`), or goes wrong
   because its parameters cannot be placed (`callInUB`), when its
   operations are permitted (`C.Mem.EnvOps`) and the rule's other

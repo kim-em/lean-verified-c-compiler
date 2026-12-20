@@ -1407,13 +1407,18 @@ Which accesses make events is the
 profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)):
 the initialisation of a volatile structure or union object, for one,
-zeroes it with no event (`Step.initAgg`), and a scalar member's store
+by an initialiser list zeroes it with no event (`Step.initAgg`); one by
+a single expression for the whole object (`dst = src`, `C.wholeInit`,
+C17 6.7.9p13) is not zeroed (`Step.initS`), and its store has no rule
+(`Step.initAggV` asks for no volatile part); and a scalar member's store
 is an event only when the member's own type is volatile
 (`Step.initVol`: the enclosing object's qualifier is not inherited,
 `subobject`); a structure or union member's store there has no rule
 (`Step.initStore`, `volAbove`). *Matching* below has no case for
 `volRMW`, so no machine event matches it; the intake refuses every
-atomic operation (`slice.atomic`). An ordinary and a volatile access
+atomic operation (`slice.atomic` on the AST, and on the source path
+the driver's frontend profile, `profile.atomics`, before the slice
+check; tests/intake/reject/atomic-buffer.c). An ordinary and a volatile access
 can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target
 does not try: every data access of ours is in a machine event (*Labels*
 above), and the trusted relation decides which accesses are the source's

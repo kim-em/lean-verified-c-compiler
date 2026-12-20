@@ -12868,17 +12868,20 @@ justified*):
    reporting a shared byte's wrong value), is no step, and the
    allocation is never reached; an earlier violation (an invalid `free`,
    say) makes the response `envBad` itself (*The decision-72
-   refusals*). The main statements and the bridge ask the image's
-   fixed area, `E.imageArea`, to cover the whole stack (`Open.footprint`
-   includes `[stackLo - 16, top)`; `Bridge.Correct`, `ImageAreaOK`; the
-   trace's held ranges do not count toward it), so a foreign function's
-   automatic object that it shares with
+   refusals*). The main statements ask the image's fixed area,
+   `E.imageArea`, to cover the whole stack (`Open.footprint` includes
+   `[stackLo - 16, top)`; the trace's held ranges do not count toward
+   it), so a foreign function's automatic object that it shares with
    the units (passing its address to a callback) ends the guarantee at
    that allocation, although System V lets the environment use the
-   stack below the stack pointer. TODO: leave the stack out of what the
-   statements and `ImageAreaOK` ask `E.imageArea` to cover, so that the
-   held ranges of `EnvSpec.area log` alone keep allocations off the
-   units' frames, with the flat machine's `Owned` to match.
+   stack below the stack pointer. The bridge already asks less: since
+   #914, `ImageAreaOK` covers only `Owned ∨ InSym`, whose stack part is
+   the 16 bytes below `stackLo` (`Bridge.Correct`, `Cfg.Owned`), so an
+   announcement in the free stack succeeds in the flat model
+   (`env_alloc_free_stack_ok`). TODO: leave the stack out of the
+   footprint the statements ask `E.imageArea` to cover (#645 PR C2b),
+   so that the held ranges of `EnvSpec.area log` alone keep
+   allocations off the units' frames.
 7. **A pointer that a foreign component stores in its data at startup**
    (restricting the guarantee, not the semantics; PR 21's second
    review). The semantics lets a foreign object's startup bytes hold a
@@ -14159,15 +14162,16 @@ that is no remainder node of an elaborated function body
 `ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
 initialiser of an integer object outside an allowlist of tokens
 (`Driver/BoolInit.lean`, PR #53). The elaborated unit has two
-representations of a static initialiser: the flattened bytes
-(`GlobalInit.flat`), which hold the folded value, and the typed
+representations of a static initialiser: the flattened data items,
+relocations included (`GlobalInit.flat`), which hold the folded value, and the typed
 initialiser (`GlobalInit.typed`), whose expressions `C.InitExprsOK`
 evaluates, asking that no reachable reduction of them be undefined
 (`StaticExprUB`, `RedWrong`), not that they reduce to a value. A conversion of a pointer to `_Bool` that is the whole
 initialiser of a `_Bool` scalar (an object, or a `_Bool` member or
 element of an aggregate) stays in the typed part (since
 kim-em/lean-c-frontend#68), with its pointer operand's pointer
-additions, pointer conversions, decays and `&` (`foldPtrConds`): `int
+additions, pointer conversions, decays and `&` (`foldPtrConds`), but
+for the erasures below: `int
 a[2]; _Bool f = a + 100;` has the flattened byte 1 and the typed
 `(_Bool)(a + 100)`, whose 6.5.6p8 violation `InitExprsOK` sees, and so
 does `struct S { _Bool b; }; struct S s = { a + 100 };`. That needs a block for `a`: the symbols a
@@ -14184,14 +14188,17 @@ keeps its additions). What the frontend erases, in both
 representations and without checking its pointer arithmetic (6.5.6p8)
 or its index's overflow, is every evaluated operand it reduces to a
 number: an operand of `StaticInit.evalArith` (a conversion to `_Bool`
-below the top included), and, in a kept pointer operand, an index, an
-integer converted to a pointer, or a conditional's condition, the
-conditional becoming its selected arm (`foldPtrConds`). So `int x =
+below the top included), and, in a kept pointer operand, an index, a
+constant integer converted to a pointer, or a conditional's condition, the
+conditional becoming its selected arm, while an integer converted to a
+pointer that computes an address is rebuilt as the pointer of that
+address from its witness (`foldPtrConds`, `addrSum`: `(int *)((unsigned
+long)a + ((a + 100) - (a + 100)))` becomes `a`, both additions lost). So `int x =
 (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
 (_Bool)(a + 100) ? a + 1 : a;` would hide undefined behaviour; an
 operand that is not evaluated has none to hide (C17 6.5.13p4,
 6.5.14p4, 6.5.15p4) (the elaborated
-program has the folded value, not the 6.5.6p8 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923)); a `_Bool`'s initialiser may have only integer and character
+program has the folded value, not the 6.5.6p8 violation). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`

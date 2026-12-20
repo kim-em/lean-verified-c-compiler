@@ -40,7 +40,12 @@ The bytes of the frame that are not slots (the return address, spill
 slots, saved registers, the outgoing argument area) are the back end's
 own: the flat semantics treats them as reserved, so neither the units
 nor the environment may access them (`Cfg.FAct.reserved`,
-`Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`).
+`Cfg.stackReserved`, `IR/Cfg/Flat.lean`; the spike's `StackReserved`),
+but for a pending call's argument window: the environment's listed
+reads and writes may touch it (`Cfg.envReserved`), and a program access
+may touch a byte of it that a live allocation of the environment covers
+(`Cfg.accReserved`: a stack buffer it announced there, such as its
+callee's stack parameter passed to a callback).
 The outgoing argument area differs from the other reserved homes on
 the target. It
 is the frame's bottom (`Backend.X64.outArea` bytes), which the back end
