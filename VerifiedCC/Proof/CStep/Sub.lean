@@ -38,8 +38,12 @@ theorem typedSize_of_objSize {T : Target} {cs : Array Composite} {es : Array Enu
       simp only [objSize, scalarSize, typedSize, layoutSize, Option.map_eq_some_iff] at h ⊢
       obtain ⟨_, _, rfl⟩ := h; rfl
   | .atomic b sz al, _, h => by
-      simp only [objSize, scalarSize, typedSize, layoutSize] at h ⊢
-      split at h <;> simp_all
+      simp only [objSize, scalarSize] at h
+      split at h
+      · cases h
+        simp only [typedSize, Option.map_eq_some_iff]
+        cases b <;> simp_all [atomicScalarOk, typedSize, layoutSize, scalarSize]
+      · cases h
   | .void, _, h => by simp [objSize, scalarSize] at h
   | .int _, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h
   | .enum _, _, h => by simp [objSize, scalarSize] at h

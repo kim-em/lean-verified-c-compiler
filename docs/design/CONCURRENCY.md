@@ -3573,7 +3573,8 @@ converts that static's address to an integer, 6.3.2.3p6), as does a
 peer's commitment of a pointer ambiguity (an unresolved pointer
 argument with two candidates projects to one block once a peer's use
 commits the choice, `Mem.norm` reading `ambChoice` and `ambRep`).
-`AsmContract.pre` sees `Mem.envView`, which erases only `extDefs`.
+`AsmContract.pre` sees `Mem.envView`, which erases `extDefs` and each
+block's `ty` and `eff`.
 PR C3 keeps `journal` out of both, with lemmas that each ignores it
 (`env_view_ignores_journal` for `envView`). Otherwise a contract could distinguish two
 byte-identical memories by a silent load. The alternative is to change `Step`'s signature to return the

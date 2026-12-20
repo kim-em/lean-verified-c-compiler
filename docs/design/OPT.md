@@ -376,7 +376,7 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.params)` (F7);
+  `(f.name, f.sig, f.slots, f.tables, f.params)` (F7);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for

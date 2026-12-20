@@ -267,7 +267,11 @@ keeps giving no size for `.enum`. `typedSize` sizes a complex type by
 the target's complex layout, as `objSize` and `sizeof` do (`layoutSize`'s
 twice the real type's size is the padding rules' view; the two agree on
 x86-64 but not on every `Target`), so that every size `objSize` gives,
-`typedSize` gives too. `Subobject.lean` keeps its computable `subobject` and
+`typedSize` gives too. An atomic type has its recorded size only once
+its base has a size: an atomic type whose base is never completed
+records size 0 (lean-c-frontend `docs/AST.md`) and is incomplete, as
+its base is (6.2.5p27), so it is no complete declaration for an
+environment object. `Subobject.lean` keeps its computable `subobject` and
 `bfSubobject` for the initialisation steps; an untrusted lemma ties them
 to the relation `Sub` below (`sub_of_subobject_root`,
 `sub_of_bfSubobject_root`, `VerifiedCC/Proof/CStep/Sub.lean`): the
@@ -379,7 +383,7 @@ the leaves: the scalar and bit-field subobjects of `Sub`, plus explicit
 representation witnesses for padding and for the bits of a union that a
 shorter alternative leaves uncovered, so every bit of the type's own
 bytes, and of each whole flexible array element past them, has at least
-one leaf (6.2.6.1p4, p6, p7; a partial trailing element has none) and no universal qualifier check
+one leaf (6.2.6.1p4, p6, p7; the bytes past both the type's own and the last whole element have none) and no universal qualifier check
 holds vacuously inside the object:
 
 ```lean
@@ -462,8 +466,9 @@ it holds no value (6.7.2.1p12), so `union { const unsigned c; unsigned
 byte past the type's size (`Leaf.tail`) is only for a type of no bytes,
 the reserved byte of section 4.5's zero-size VLA. So every bit of the
 type's own bytes has a leaf, and so does every bit of each whole
-flexible element past them; a partial trailing element has none, and no
-attribute holds there. The block-level forms (`Block.ConstAt` and the
+flexible element past them; a byte past both the type's own bytes and
+the last whole element (a partial trailing element's, outside the
+structure's own padding) has none, and no attribute holds there. The block-level forms (`Block.ConstAt` and the
 others) hold only for bytes of the block, so a declared type larger than
 its block (an environment object's, sized by a declaration the
 size-premises cannot size) says nothing past it.
@@ -506,12 +511,12 @@ and the block-level forms, with the untyped case:
 
 ```lean
 def Block.ConstAt (blk : Block) (j k : Nat) : Prop :=
-  match blk.ty with | .declared O => C.ConstAt O blk.size j k | .untyped | .unknown => False
+  match blk.ty with | .declared O => j < blk.size ∧ C.ConstAt O blk.size j k | .untyped | .unknown => False
 /-- The bits `mask j` of each byte `j` in `[off, off + n)` may be written
 (`mask j = 255` for a byte store, the field's bits for a bit-field). -/
 def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
   blk.kind = .object true ∧ ∀ j k, off ≤ j → j < off + n → (mask j).getLsbD k → ¬ blk.ConstAt j k
--- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc
+-- likewise Block.VolatileAt, Block.AtomicAt, Block.MemLoc, each for a byte j < blk.size
 ```
 
 These are `Prop`s defined by inductive relations, so no fuel is needed,

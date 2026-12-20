@@ -289,8 +289,12 @@ also of an enumerated type, through the enum table `es`: the size of its
 compatible integer type once it is complete (C17 6.7.2.2p4), to any
 depth of arrays, and of a complex type, the target's complex layout, as
 `scalarSize` and the frontend's `sizeof` give it (`layoutSize`'s twice the
-real type's size is the padding rules' view). `layoutSize` gives no size
-for an enumerated type; the typed attributes need one. -/
+real type's size is the padding rules' view), and of an atomic type, the
+frontend's recorded size once its base has a size (an atomic type whose
+base is never completed records size 0 and is incomplete, as its base
+is: C17 6.2.5p27; lean-c-frontend `docs/AST.md`, *Atomic types*).
+`layoutSize` gives no size for an enumerated type; the typed attributes
+need one. -/
 def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (typedSize T cs es t).map (n * ·)
   | .enum e =>
@@ -298,6 +302,7 @@ def typedSize (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType 
       | some d => if d.complete then some (T.intLayout d.compatible).size else none
       | none => none
   | .complex k => some (T.complexLayout k).size
+  | .atomic b sz _ => (typedSize T cs es b).map fun _ => sz
   | t => layoutSize T cs t
 
 /-- The size of the object type `t` in the tables of `O`. -/
@@ -315,7 +320,7 @@ union member an alternative, 6.7.2.1p16), so an intermediate aggregate
 (`a[1]` of type `struct Inner` in `struct Outer { struct Inner a[2];
 }`) is one. A bit-field is no subobject here (its bits are leaves,
 `Leaf.bitField`). The elements of an array of unknown size (a flexible
-array member, or an array declared with no size, `int a[];`) are those
+array member, or an array declared with no size and never completed, as an object defined in another unit may be) are those
 that fit in the `n` bytes (`famElem`), and for an array deeper in the object (`famElemIn`, a
 flexible array member of a structure that is a union's member) those
 that also fit in that structure's own size: for a flexible array member this is more

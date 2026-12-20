@@ -9121,8 +9121,9 @@ included. `Lc` and `Cfg` check their top-level responses the same way
 milestone 14 plan, #236, *Memory-aware contracts*). The contracts of external calls
 (`pre`, `allowed`) and of the top-level caller (`topLevel`) see memory
 only through a projection onto the live blocks the units share with the
-environment. `Mem.envView`, which erases only `extDefs` and still shows
-every private block, is not this projection. `AsmContract.pre` keeps
+environment. `Mem.envView`, which erases `extDefs` and each block's declared type
+and effective-type tags and still shows every private block, is not
+this projection. `AsmContract.pre` keeps
 `Mem.envView`, and `AsmContract.allowed` sees no memory, as before
 (*Inline assembly*). The view:
 

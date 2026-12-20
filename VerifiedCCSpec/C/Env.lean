@@ -392,7 +392,8 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases only `extDefs` and still shows every private block. The
+which erases `extDefs` and each block's `ty` and `eff` and still shows
+every private block. The
 projection:
 
 * shows no private block: a block the units have not shared, or a dead

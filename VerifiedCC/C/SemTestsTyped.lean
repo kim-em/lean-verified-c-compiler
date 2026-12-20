@@ -230,6 +230,23 @@ size is also 16; what `typedSize`'s complex arm decides for every target
 is pinned by `typedSize_of_objSize` (`VerifiedCC/Proof/CStep/Sub.lean`). -/
 theorem typedSize_cdouble : typedSize T cs #[] (.complex .double) = some 16 := by decide +kernel
 
+/-- `struct S;` never completed. -/
+def sInc : Composite :=
+  { tag := some "S", isUnion := false, complete := false, hasFlexibleArray := false, packed := false,
+    size := 0, align := 0, members := #[] }
+
+/-- `_Atomic struct S` of a never-completed `S` records size 0 and has no
+size: it is incomplete, as `S` is (C17 6.2.5p27), so a declaration of
+that type is no complete declaration for `InitBlock.objEnv`. -/
+theorem typedSize_atomic_incomplete : typedSize T #[sInc] #[] (.atomic (.composite 0) 0 0) = none := by
+  decide +kernel
+
+/-- `_Atomic int` and `_Atomic struct P` have their recorded sizes. -/
+theorem typedSize_atomic_complete :
+    typedSize T cs #[] (.atomic (.int .int) 4 4) = some 4 ∧
+      typedSize T cs #[] (.atomic (.composite 0) 12 4) = some 12 := by
+  decide +kernel
+
 def cdTy : QualType := .mk (.complex .double) {} none
 
 theorem sub_cd1 :

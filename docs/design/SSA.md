@@ -433,7 +433,7 @@ conditions, decidable and local (`Ssa.Consistent f f' cert live`):
   startup-memory block at its position in that list, so reordering it
   would make unchanged code read another global), globals,
   declarations and functions in the same order, and each output
-  function the input's `name`, `sig`, `slots`, `params` and `entry`:
+  function the input's `name`, `sig`, `slots`, `params`, `tables` and `entry`:
   renaming touches temporaries and block parameters only, so which
   function a call or the environment finds is unchanged.
 
