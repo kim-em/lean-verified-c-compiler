@@ -779,6 +779,14 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "unsigned char saved; int f(void) { int local = 0; int *p = &local; __builtin_memcpy(&saved, (unsigned char *)&p, 1); return 0; }" ==
   some []
 #guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
+-- c17-143's floating loads, admitted since #692 S3b: one byte of a pointer
+-- copied into a structure whose member is a `float` or a `double`, the
+-- member read once the pointee is dead (`&g` of a floating `g` is
+-- refused, `slice.type`, #869). The semantics' load gives `mixed`
+-- (`SemTestsLostFrag.float_dead`, `double_dead`, which flip with C2 of
+-- #267's indeterminate-read fix).
+#guard accepted "struct F { float g; }; int f(void) { struct F s = { 0.0f }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
+#guard accepted "struct D { double g; }; int f(void) { struct D s = { 0.0 }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
 -- The operand-shape check: an operand not converted to `void *` gets
 -- `slice.expr`; a variable index into a member of a structure holding a
 -- pointer is admitted since #440 PR 3; `&*` and a subscript applied to an

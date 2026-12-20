@@ -261,7 +261,8 @@ the target of its simulation).
   depend on the order.
 * **Relation.** `Lower.Rel` (`Proof/Lower/Rel.lean`): see it.
 * **Proof shape.** A `BSim` of `Lc.lts lcs E` against the C semantics
-  (`Lower.bsim`, `Proof/Lower/Assemble.lean`; see its premises), from
+  (`Proof.Lower.bsimAt`, `Proof/Lower/StmtAt.lean`, at the flag `true`
+  in `Proof/Lower/Final.lean`; see its premises), from
   which `Lower.correct` (`Proof/Lower/Final.lean`) proves
   `Lower.CorrectStatement` (`Proof/Lower/Statement.lean`: see it for
   the premises and the `Refines`). Each Lc step is matched as
@@ -286,8 +287,10 @@ the target of its simulation).
   either value of the lowering's flag `fl`:
   `Slice.InSliceAt fl p → Frontend.Bounds p → Frontend.Names p →
   Frontend.TypedAt fl p → Progress.Scoped p → ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q`.
-  At `false` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
-  (definitionally); `true` is the floats slice's (docs/design/FLOATS.md).
+  At `true` these are `Slice.InSlice`, `Frontend.Typed` and `lower`
+  (`Proof.Lower.lowerAt_true`; the pins `Slice.check := checkAt true`
+  and `Typed.check := checkAt true` since #692's S3b): the floats slice
+  (docs/design/FLOATS.md). `false` is the integer slice.
   `Frontend.Typed` is a decidable predicate on the AST (see its
   definition), and `WellTyped Target.x86_64_linux p → Slice.InSlice p →
   Frontend.Typed p` is `WellTyped.typed_of`; `Typed` is about the AST,
@@ -331,9 +334,9 @@ the target of its simulation).
   passes the first six INTEGER arguments in the integer argument
   registers and the rest in eightbytes on the stack, where `AbiMatch`'s
   `ArgsAt` and `ArgsInAt` place them; the emitter places SSE ones in
-  `%xmm0`-`%xmm7`, but the shipped intake admits no floating type until
-  floats S3 switches floats on, so a definition such as
-  `int f(double x)` is refused there; a direct call of a variadic function is bounded to 22 INTEGER arguments,
+  `%xmm0`-`%xmm7`, and since #692's S3b the shipped intake admits
+  `float` and `double`, so a definition such as `int f(double x)` is
+  accepted, with `x` in `%xmm0`; a direct call of a variadic function is bounded to 22 INTEGER arguments,
   the seventh on in the stack, and eight SSE ones, by `Slice.checkVaArgs` and
   `Typed.callArity` instead, docs/design/ABI-MATCH.md §4; a definition's
   prologue loads its stack parameters at their widths), size limits on the globals it checks, and
@@ -583,10 +586,10 @@ the target of its simulation).
   code), outside the checked domain: `Backend.ready` refuses a unit
   with one before selection runs (`instExtra`, until volatile part
   (c)'s c-1b-ii).
-  The `fltFree_*` lemmas tie the floating operations' table signatures
-  and the floating parameter or result types in a call's signature to
-  `exprFltFree` and `instrFltFree`, the lowering's invariant at the flag off
-  (`Proof.Lower.IOk`) until #692's S3b. The check before selection
+  Until #692's S3b the `fltFree_*` lemmas tied the floating operations'
+  table signatures to the lowering's invariant at the flag off
+  (`exprFltFree`, `instrFltFree`); the lowering takes the floats slice
+  since, and both are gone. The check before selection
   (`checkLinearised`, `ShapeExtra.check`) has no floating condition since
   S3a.
 * **Rules** (milestone 7, docs/design/SSA.md 6). Each tile is a rule

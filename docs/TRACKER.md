@@ -778,7 +778,10 @@ definitions took stack parameters, by `words.c`, a byte pointer
 converted back to a word pointer, and `words.c`, once the intake took
 that conversion (#755 PR 2), by `records.c`, a byte pointer converted
 back to a pointer to a structure of a stricter alignment
-(`Slice.checkCompCast`, removed by #755 PR 3).
+(`Slice.checkCompCast`, removed by #755 PR 3); and `mandel.c`, the
+`floats` demo until the slice took `float` and `double` scalars (#692's
+S3b), by `dsum.c`, an array of `double` and the pointer to `double` its
+subscript takes.
 The intake's remaining limits, which no collected program reaches
 (`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
 a variadic call of more than 22 arguments the slice counts as INTEGER,
@@ -834,11 +837,17 @@ otherwise unlinked, and it says so), and says
 "no proof named yet" when `theorems.toml` names no proofs; a program with
 no row shows a dash. The summary is required: 1 to 120 printable
 characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
-39088169" (counting from 0, as `Common.Piece` does), and for hanoi, "27
-discs take 134217727 moves". The Theorem row of the program's own page
+39088169" (counting from 0, as `Common.Piece` does), for hanoi, "27
+discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
+#0040ff". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
-program module records: the program's workloads, its one source path,
+program module records: the program's workloads (or, for a classic that
+is no workload, a build from this repository's files with none, by the
+plain recipe: its recorded build names that one repository file and the
+same defines, and records no include directories, `FLAGS_STR`,
+generation step, driver or extra link arguments, so a row given any of
+these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is
@@ -870,7 +879,8 @@ or its correctness theorems import depends on it
   elaborator, the frontend's decoder and the freezer, which the kernel
   does not check. `scripts/tracker/theorem-ast.py` writes it, with the
   defines of the program's `bench/run.py` workload (for fib,
-  `-DFIB_MAX=38`); the module records the SHA-256 of the source and of
+  `-DFIB_MAX=38`), or none, for a classic of one source of this
+  repository that is no workload (rgb); the module records the SHA-256 of the source and of
   its document, which the check compares on every host, and lists the SHA-256 of the system
   headers the record names (the presumed names of the system files the
   unit's tokens come from, each refused unless an existing absolute file;
@@ -885,7 +895,9 @@ or its correctness theorems import depends on it
   the calls attempt) have the property (for fib, `Common.Piece '\n' 38
   "39088169"`: line 38, counting from 0, is `39088169`; for hanoi,
   built with `-DDISCS=27`, `Common.Piece ' ' 0 "134217727"`: the first
-  number, the moves for 27 discs, is `2 ^ 27 - 1`), or, where the
+  number, the moves for 27 discs, is `2 ^ 27 - 1`; for rgb,
+  `Common.Piece ' ' 0 "#0040ff"`: the first colour, the blend at weight
+  0, is the second colour exactly), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing
@@ -929,10 +941,12 @@ or its correctness theorems import depends on it
   execution reaches a final state through states of an invariant, but for
   the environment's waits), composed one function at a time, with the
   program logic (`VerifiedCCLogic`) and the library's own lemmas
-  (`TrackerTheorems/Logic`); the corollary from it and
+  (`TrackerTheorems/Logic`), the part that does not depend on the program
+  stated once (`TrackerTheorems/Top`: a program supplies its link facts,
+  facts of its startup memory, and `main`'s proof, `Top.Facts`); the corollary from it and
   `Main.compile_safe`, with the image's placement of the startup blocks
   consistent (`Main.pin_consistent`) and the C theorem's start
-  (`reach_init`) taken from a startup memory with the image's placement
+  (`Top.reach_init`) taken from a startup memory with the image's placement
   facts recorded.
 
 `tests/run.sh`'s `theorems` area checks that each program module is the

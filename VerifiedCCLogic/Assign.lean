@@ -323,7 +323,7 @@ theorem step_AS {E : EnvSpec} {log : List Event} (ha : Asg ⟨L, a⟩ m lhs rhs 
     refine ⟨rfl, _, _, rfl, ?_⟩
     have hl : Good ⟨L, a⟩ m lhs := by
       obtain ⟨r, t, l, rfl, hb, -⟩ := ha.var
-      exact .inr ⟨r, t, l, rfl, by simp [hb]⟩
+      exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
     have hr : Good ⟨L, a⟩ m rhs := .inl (by simp [ha.val])
     cases hred with
     | unfold hk =>
