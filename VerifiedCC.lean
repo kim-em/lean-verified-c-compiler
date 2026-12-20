@@ -430,6 +430,7 @@ import VerifiedCC.Proof.Progress.Stmt
 import VerifiedCC.Proof.CStep.Alloc
 import VerifiedCC.Proof.CStep.Size
 import VerifiedCC.Proof.Progress.Frames
+import VerifiedCC.Proof.Progress.StmtExpr
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
