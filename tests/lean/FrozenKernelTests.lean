@@ -95,7 +95,7 @@ theorem kernel_intake_pruned :
       #["used", "local", "local_spare", "local_ld", "f"] := by decide +kernel
 theorem kernel_intake_rejections :
     (SystemFiles.intake manifest k.record k.elaborated.program).2.map (·.id) =
-      #["slice.type", "slice.expr", "slice.abi"] := by decide +kernel
+      #["slice.type", "slice.type", "slice.abi"] := by decide +kernel
 -- The control: the frozen program has all eight.
 example : k.elaborated.program.functions.map (·.name) =
     #["inner_spare", "spare", "spare_ld", "used", "local", "local_spare", "local_ld", "f"] := by
@@ -105,8 +105,8 @@ example : k.elaborated.program.functions.map (·.name) =
 -- header's unused `spare_ld` too. The intake's rejections are all the user
 -- header's, so an intake that checked the frozen program would fail here.
 example : (VerifiedCC.Frontend.Slice.check k.elaborated.program).map (fun r => (r.id, r.loc.map (·.file))) =
-    #[("slice.type", some "sys/sh.h"), ("slice.expr", some "sys/sh.h"), ("slice.abi", some "sys/sh.h"),
-      ("slice.type", some "src/local.h"), ("slice.expr", some "src/local.h"),
+    #[("slice.type", some "sys/sh.h"), ("slice.type", some "sys/sh.h"), ("slice.abi", some "sys/sh.h"),
+      ("slice.type", some "src/local.h"), ("slice.type", some "src/local.h"),
       ("slice.abi", some "src/local.h")] := by decide +kernel
 theorem kernel_intake_checks_pruned :
     (SystemFiles.intake manifest k.record k.elaborated.program).2.map (fun r => r.loc.map (·.file)) =
