@@ -975,7 +975,7 @@ design note before its first PR*.
   in the sense of `Beh.HasPrefixBy (abiRel …)` (not a complete `Chop`
   of a target prefix: if one machine event matches `[e₁, e₂]` and the
   source fails after `e₁`, `HasPrefixBy` admits the failure, and the
-  execution is not covered; pinned at the relation boundary); every state
+  execution is not covered; pinned at the relation boundary); every running state
   of a covered execution, silent machine steps included, satisfies the
   dynamic frontier property, and an execution with such a matched
   behaviour is not covered at all (the guarantee is conditional on the
@@ -1033,7 +1033,7 @@ design note before its first PR*.
   that statement quantifies over every instruction of it, so in a mixed
   unit it would reach a dynamic restore whose operand its state premises
   leave unconstrained; a mixed unit is covered instead by the dynamic
-  whole-execution statement, for every state of a covered execution,
+  whole-execution statement, for every running state of a covered execution (`Open.StackFrontier` takes a running state; a step into the guard leads to the permitted fault),
   static functions included. Tests: a mixed unit, for which the
   section-wide statement's premise fails and the dynamic statement
   applies. 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
