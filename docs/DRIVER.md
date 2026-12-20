@@ -1421,6 +1421,34 @@ two units. A compilation's rows share its `compilation`,
 one row per pass its level ran, in pass order; rows are grouped by
 `compilation`, not by `(unit, tag)`.
 
+### Line tables
+
+`-g` at a level above 0 is refused (above); D1b3 (docs/design/HARDENING.md,
+*D: debug information*) accepts it. The verified backend can already
+write line rows (`.loc file line 0`) and their file table (`.file N
+"name"`), from each function's presumed source positions, when a unit
+asks for them (`Mx.Unit.lines`); nothing in `lean-cc` does yet, and the
+test tool `vcc-line-rows` (tests/lean/LineRows.lean, tests/lines/run.sh)
+does. The rules (`VerifiedCC/Backend/X64/Lines.lean`):
+
+- one row per run of instructions with a new position, coalesced, with
+  no column; code with no position continues the previous row; a
+  function's first instruction always has a row, the definition's
+  position when its code has none (the prologue), so no row runs on from
+  one function into the next. That is the declarator's line, where GCC
+  gives a prologue the opening brace's.
+- **The placeholder.** A position the line table cannot hold gets the
+  reserved placeholder row: file `<unknown>`, line 1. The positions it
+  replaces are a presumed name GNU `as` or the asm library's checker
+  refuses (empty, ending in `/`, or with a NUL, as `#line 1 ""` gives;
+  the name is kept out of the file table) and a line of 0 or from
+  `2 ^ 31` (a `.loc` cannot take it: after `#line 2147483647`, the next
+  line is 2147483648). A refused line affects only its row: its file's
+  entry stays, for the file's other rows. The placeholder has its own
+  entry, after the positions' files, only when a row is its, even if a
+  presumed name is also spelled `<unknown>` (the two are then not told
+  apart in the decoded table).
+
 ## Lean's Lake
 
 `lean-cc` can be Lake's C compiler for the C files of an `extern_lib`

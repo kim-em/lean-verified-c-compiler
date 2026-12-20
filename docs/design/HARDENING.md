@@ -750,7 +750,7 @@ metadata that assumption does not cover.
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, which `lean-cc` does not ask for yet) implemented; D1b3 (`-g` in the driver, records and replay) and D1b4 (statement positions) not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
@@ -1242,7 +1242,9 @@ sketched:
   never left pending after a sequence that emits nothing. An
   instruction interval with no position (a function's prologue, before
   its first positioned statement) gets one: the enclosing function's
-  declaration position, as GCC gives a prologue, so no row's range runs
+  declaration position (its declarator's line; GCC 11.5 at `-O0 -g`
+  gives the prologue the opening brace's line instead, so the two differ
+  when the brace is on another line), so no row's range runs
   on from one function into the next function's unpositioned code (GNU
   `as` 2.41, with two functions in one `.text` and no row between, gives
   the first function's last row the second's prologue; DWARF 5 §6.2);
@@ -1269,6 +1271,30 @@ sketched:
   presumed name, the largest valid `#line` operand (2147483647) followed
   by two emitting statements (both decoded ranges asserted), and a
   sequence with no instructions.
+  *Status:* implemented (`VerifiedCC/Backend/X64/Lines.lean`, with
+  `codePos`, `lineFiles` and `funcLines` in `Backend/X64/Emit.lean`).
+  Emission writes the rows when the `Mx` unit asks for them
+  (`Mx.Unit.lines`), which nothing in `lean-cc` does until D1b3 accepts
+  `-g`, so compile output is unchanged; the test tool `vcc-line-rows`
+  (tests/lean/LineRows.lean) asks, for tests/lines/run.sh (the `lines`
+  area). A row is written just before an instruction whose position
+  differs from the current row, and a function's first instruction
+  always gets one, its own position's or, with none, the definition's
+  (`Mx.Func.declPos`, else the placeholder's); code with no position
+  continues the current row, and a function whose table is not the
+  shape of its blocks (`Mx.Func.posAligned`) gets the definition's row
+  only. A trampoline (a conditional branch's edge moves, after the
+  blocks) has no position, so it continues the last block's row. The
+  rows have no column. The file table is the positions' names the asm
+  library's checker accepts, in order of first appearance, then the
+  placeholder (`<unknown>`, line 1; docs/DRIVER.md, *Line tables*) when
+  a row is its; the placeholder's entry is its own even if a presumed
+  name is `<unknown>` too. `Proof.Emit.Emit.total'` covers the rows and
+  the table: `CheckOk` now admits `.loc` items in `.text` naming a file
+  of the table at a line the checker accepts, each followed at once by
+  an instruction, and file names the checker accepts
+  (`Proof/Emit/TotalOk.lean`). The mapped spelling (prefix maps) is
+  D1b3's.
 - **D1b3. TRUSTED: `-g` in the driver, records and replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
   D1b1–D1b4 implement it on its behalf, D1b3 (the slice that accepts
