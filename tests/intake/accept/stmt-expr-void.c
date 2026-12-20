@@ -2,8 +2,8 @@
    statement position (Stmt.voidStmtExpr?), with no objects and no value:
    as the whole expression statement, under a conversion to void, and in
    the form glibc's assert takes in a GNU dialect, a comma after a
-   (void) sizeof constant (the CHECK macro below is <assert.h>'s,
-   spelled out, with its own failure function). Their statements are an
+   (void) sizeof constant (<assert.h>'s expansion, written out, with
+   its own failure function: the fixtures are preprocessed text). Their statements are an
    if, loops, blocks with no objects, null statements and expression
    statements, another such statement expression among them. Its output
    is fixed (stmt-expr-void.stdout, exit 0). */
@@ -17,9 +17,6 @@ static void fail(int line) {
   putchar('0' + line % 10);
   putchar('\n');
 }
-
-#define CHECK(expr) \
-  ((void) sizeof ((expr) ? 1 : 0), __extension__ ({ if (expr) ; else fail(__LINE__); }))
 
 static void put_int(int v) {
   if (v < 0) { putchar('-'); v = -v; }
@@ -41,8 +38,8 @@ int main(void) {
   line(x);
   (void)({ if (x == 2) x = 10; else x = 20; });
   line(x);
-  CHECK(x == 10);
-  CHECK(x == 11);
+  ((void) sizeof ((x == 10) ? 1 : 0), __extension__ ({ if (x == 10) ; else fail(1); }));
+  ((void) sizeof ((x == 11) ? 1 : 0), __extension__ ({ if (x == 11) ; else fail(2); }));
   ({ ({ x++; ; }); { x *= 2; } for (; x < 25; ) x++; ; });
   line(x);
   line(sum_to(4));
