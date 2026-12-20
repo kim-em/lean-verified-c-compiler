@@ -38,15 +38,21 @@ That layer is built in three PRs. P1 has landed (#910, with rgb):
   (`Logic/CallArg.lean`, `CallCond.lean`). A function designator's
   decay was already covered (`Logic/FnDecay.lean`);
 - **P2,** pointer comparison and subtraction and reads of pointer
-  variables, with ptrdiff;
+  variables, with ptrdiff (branch `tracker-group-a-ptrdiff`, under
+  review). It also supplies short-circuit `&&` and `||`
+  (`VerifiedCCLogic/Cond.lean`), `CallN.ArgVals` over `List Val`, and an
+  internal call with pointer arguments (`Ptrdiff/FindCall.lean`,
+  `find(p, end, v)`), and registers ptrdiff's theorem row;
 - **P3,** members, stores through a pointer, local arrays and aggregate
   initialisers, with cells, words and records.
 
-Not yet covered by either: `&`, `&&` and `||`, and pointer arguments to
-internal calls (section 7). PR 7 (section 12) takes all of them:
-listsort needs `tail = &head` and `fast && fast->next`, which must skip
-the dereference when `fast` is null (C17 6.5.3.2p3, 6.5.13p4,
-6.5.14p4).
+Not covered by P1–P3, as far as their branches show: `&` of a local
+(listsort's `tail = &head`, C17 6.5.3.2p3), pointer-valued truth tests
+(`fast && fast->next`, whose right operand reads a member and is skipped
+when `fast` is null, 6.5.13p4), heap predicates for pointer results, and
+eventful internal calls (section 7). PR 7 (section 12) takes these; its
+inventory is checked against P2 and P3 as they land, so that it starts
+from their interfaces.
 
 ### 1.2 The call-in bridge
 
@@ -184,7 +190,17 @@ from `SymsAt` and the entry address, so a unit with a `static int
 helper(void)` can supply `Top.Facts`. All three rows use that
 interface. Under section 3.5's headroom alternative, a world with an exposure
 gets a variant of the hosted caller that admits no entry allocation
-(PR 1a); the other worlds keep `hostedTopAt`.
+(PR 1a); the other worlds keep `hostedTopAt`. The selection is by the
+program's exposures, from the linked units `envOf` receives, not by the
+world record, which arena's, fib's and rgb's share (`.main`, no stdin,
+`putchar` only) though arena exposes `arena_words`; the test runs one
+read-free entry allocation in arena's and fib's worlds. Under that
+alternative the hosted proof interface changes too: `Top.Facts.start`
+proves `Pre` from every `InitMem` and every read-free `EnvOps` sequence,
+which, for times, includes the allocation taking `row`'s last interval.
+So `Facts.start` receives the qualified startup and the caller's actual
+entry permission, ordinary and pinned, and `Facts.main` the resulting
+reservation.
 
 **Only the listed contracts are installed.** So a world that lists only
 `putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi and rgb are restated as
@@ -762,9 +778,10 @@ check. The requirements:
 6. **Committed rows keep today's predicates.** Fib and hanoi (a `bench`
    workload, a committed AST) and rgb (a plain repository row, a
    committed AST) attach as they do now, by their own two predicates,
-   with none of the generated-row evidence. Real fib, hanoi and rgb
-   collections are positive migration fixtures, and rgb with a changed
-   plain recipe is a negative one. A statement link at a revision keeps today's
+   with none of the generated-row evidence, as does every other
+   committed row registered at PR 2's base (ptrdiff, the P3 rows). Real
+   collections of each are positive migration fixtures, and rgb with a
+   changed plain recipe is a negative one. A statement link at a revision keeps today's
    checks, with the manifest committed there in place of a committed AST
    for a generated row.
 7. **Section 2's gap is fixed.** collect.py extends the ordered digest
@@ -1669,11 +1686,13 @@ are needed, beyond naming each callee's unit and bindings
 (`VerifiedCCLogic/FunSpec.lean`'s `bindingsOf`). They are a PR of their
 own (section 12, PR 7), before listsort and group C:
 
-- **Pointer arguments and results.** `CallN.ArgVals` holds integer
-  values. A call such as `md5_update(&c, abc, 3)` passes two pointers,
-  and listsort's `merge(a, b)` passes and returns them. The
-  internal-call rules gain pointer arguments and results, with the
-  memory predicates of P1–P3 for what they point to.
+- **Pointer arguments and results.** P2 brings `CallN.ArgVals` over
+  `List Val` and a call with pointer arguments (`find(p, end, v)`). What
+  remains: a call such as `md5_update(&c, abc, 3)` passes the address of
+  a local, and listsort's `merge(a, b)` passes and returns heap
+  pointers, so the rules gain `&` of a local, pointer results, and the
+  heap predicates of what they point to, with the memory predicates of
+  P1–P3.
 - **Eventful function specifications.** `FunSpec.Holds` ends in a silent
   `Exec` in every environment. A library function that calls `memset`,
   or listsort's `free_list`, emits events, and its result depends on the
@@ -2343,6 +2362,17 @@ separator (hanoi's published fact uses a space).
 The library calls' libc needs are from the candidate list, and each PR
 confirms them against the unit's AST.
 
+The candidate list is as of 20 December 2026. Rows that compile later
+are follow-ups, assigned when they do. One already is: **mandel**
+(`scripts/tracker/classics/mandel.c`, compiling since #878, #692's
+S3b), a runnable `putchar` program whose `escape(double, double)` needs
+binary64 arithmetic and comparisons in the proof layer (docs/PROFILE.md's
+floating-point dialect: C17 5.2.4.2.2p9, 6.4.4.2p3, 6.5p8), which none
+of the integer and pointer prerequisites supply. Its PR brings those
+rules, picks a one-line fact checked against `tests/tracker_test.py`'s
+`mandel_ref`, and takes Kim's approval of the summary (ledger 167), as
+every row does.
+
 ## 12. Order and sizes
 
 The sizes are in lines of Lean, excluding generated program modules, with
@@ -2373,7 +2403,12 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      names fib and hanoi; rgb, landed since, is affected the same way);
    - rgb's math module stops importing `TrackerTheorems.Common`, so it
      passes the import check of section 10.1;
-   - `Text.lean`, and fib, hanoi and rgb restated, with their new
+   - every theorem row registered at PR 2's base migrated, with a
+     positive fixture each: fib, hanoi and rgb today, and ptrdiff and
+     the P3 rows (cells, words, records) once those land first, as
+     section 1.3 orders. Their published attempt-based facts change
+     meaning in the same way under Q1;
+   - `Text.lean`, and those rows restated, with their new
      obligations proved: `WF`, `WorldFits`, `CallsOK`, and a returning
      execution for `Realizable`, which their `c_run` does not give (it is
      universal) and is built from the same derivation with an empty
@@ -2419,8 +2454,9 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 6. **TRUSTED: getchar with a fixed stdin**, with its tools (about 600),
    then **wc** (about 1000), which also needs PR 4's `printf` rules.
 7. **Internal calls with pointers, and eventful function specifications**
-   (section 7), with the expression rules for `&`, `&&` and `||`
-   (section 1.1). About 1500 lines.
+   (section 7): what P2 and P3 leave, namely `&` of a local, pointer
+   results and heap predicates, pointer-valued truth tests, and eventful
+   calls (section 1.1). About 1500 lines.
 8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
    and `BytesAt` `strlen` uses). Its `memcpy` is the tracker-only
    `Libc.memcpyT` (section 4.8), not PLAN.md's shared contract, with
