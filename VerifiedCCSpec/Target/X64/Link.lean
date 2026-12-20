@@ -233,9 +233,8 @@ Codex's second review of PR #142) that is no symbol `c` defines (a
 symbol's label is erased when its definition is preempted, `erase`, and
 the name would then resolve to the winner's address; Codex's first
 review). Any other label of the link is distinct
-(`LinkError.duplicateLabel`). The other entries are dropped, so their
-instructions are no volatile accesses, and one of theirs that touches a
-volatile range has no step. -/
+(`LinkError.duplicateLabel`). The other entries are dropped from the
+link's table. -/
 def ownVols (c : Component) : List (Label × VolAcc) :=
   c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 

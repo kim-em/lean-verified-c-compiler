@@ -539,7 +539,7 @@ theorem bodyFrom_ok {R : String → Prop} {c : SCtx} {l : IR.Label}
       CodeOk R (c.bodyFrom l j is)
   | _, [], _ => CodeOk_nil
   | j, i :: is, hs => by
-    simp only [SCtx.bodyFrom, CodeOk_append]
+    simp only [SCtx.bodyFrom_cons, CodeOk_append]
     exact ⟨instrAt_ok (hs i (.head _)) ha, bodyFrom_ok ha (j + 1) is fun i' hi' => hs i' (.tail _ hi')⟩
 
 /-! ## A function's code -/
@@ -1293,7 +1293,7 @@ theorem bodyFrom_labs (c : SCtx) (l : IR.Label) : ∀ (j : Nat) (is : List Mx.In
     have hr : List.range' j (i :: is).length = j :: List.range' (j + 1) is.length := by
       simp [List.range'_succ]
     rw [hr]
-    simp only [SCtx.bodyFrom, labs_append, instrAt_labs, h]
+    simp only [SCtx.bodyFrom_cons, labs_append, instrAt_labs, h]
     cases i.isVol
     · exact ⟨J, hJ.cons _, by simp⟩
     · exact ⟨j :: J, hJ.cons_cons _, by simp⟩

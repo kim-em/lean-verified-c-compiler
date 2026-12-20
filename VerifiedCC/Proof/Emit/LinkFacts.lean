@@ -457,7 +457,7 @@ theorem blockVols_spec {o : Opts} {fi : Nat} {l : IR.Label} {lab : String} {acc 
       ∃ k i, is[k]? = some i ∧ lab = volLabel o fi l (j + k) ∧ volAccOf i = some acc
   | _, [], h => by simp [blockVols] at h
   | j, i :: is, h => by
-    simp only [blockVols, List.mem_append] at h
+    simp only [blockVols_cons, List.mem_append] at h
     rcases h with h | h
     · cases hv : volAccOf i with
       | none => simp [hv] at h
@@ -492,12 +492,12 @@ theorem bodyFrom_vol (c : SCtx) (l : IR.Label) {acc : Link.VolAcc} :
   | j, 0, i :: is, i₀, h, hv => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
     obtain ⟨pre, i', post, he, hacc⟩ := instrAt_vol c l j hv
-    exact ⟨pre, i', post ++ c.bodyFrom l (j + 1) is, by simp [SCtx.bodyFrom, he], hacc⟩
+    exact ⟨pre, i', post ++ c.bodyFrom l (j + 1) is, by simp [SCtx.bodyFrom_cons, he], hacc⟩
   | j, k + 1, i :: is, i₀, h, hv => by
     obtain ⟨pre, i', post, he, hacc⟩ := bodyFrom_vol c l (j := j + 1) (k := k) (by simpa using h) hv
     refine ⟨c.instrAt l j i ++ pre, i', post, ?_, hacc⟩
     rw [show j + (k + 1) = j + 1 + k by omega]
-    simp [SCtx.bodyFrom, he]
+    simp [SCtx.bodyFrom_cons, he]
 
 theorem blocksCode_vol (c : SCtx) {lab : String} {acc : Link.VolAcc} :
     ∀ {n : Nat} {bs : List (IR.Label × Mx.Block)}, (lab, acc) ∈ bs.flatMap (fun lb => blockVols c.o c.fi lb.1 0 lb.2.body) →

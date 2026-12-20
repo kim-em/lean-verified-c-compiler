@@ -444,10 +444,16 @@ def volAccOf : Mx.Instr → Option Link.VolAcc
 /-- The entries of the instructions `is` of block `l` of function `fi`,
 the first numbered `j`: each volatile access's label (`volLabel`, which
 `SCtx.instrAt` puts just before its access instruction) with its
-access. -/
-def blockVols (o : Opts) (fi : Nat) (l : IR.Label) : Nat → List Mx.Instr → List (String × Link.VolAcc)
-  | _, [] => []
-  | j, i :: is => ((volAccOf i).map fun acc => (volLabel o fi l j, acc)).toList ++ blockVols o fi l (j + 1) is
+access (a `filterMap` over `zipIdx`, tail-recursive in the compiled
+code; `blockVols_cons` is its recursion equation). -/
+def blockVols (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) (is : List Mx.Instr) : List (String × Link.VolAcc) :=
+  (is.zipIdx j).filterMap fun p => (volAccOf p.1).map fun acc => (volLabel o fi l p.2, acc)
+
+theorem blockVols_cons (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
+    blockVols o fi l j (i :: is) =
+      ((volAccOf i).map fun acc => (volLabel o fi l j, acc)).toList ++ blockVols o fi l (j + 1) is := by
+  simp only [blockVols, List.zipIdx_cons, List.filterMap_cons]
+  cases volAccOf i <;> rfl
 
 /-- The table of a unit's volatile accesses (`Link.Component.vols`):
 every volatile access of every block of every function, in code order. -/

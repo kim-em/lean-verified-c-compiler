@@ -55,7 +55,7 @@ theorem instrAt_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (hv : i.is
 @[simp] theorem bodyFrom_nil (c : SCtx) (l : IR.Label) (j : Nat) : c.bodyFrom l j [] = [] := rfl
 
 theorem bodyFrom_cons (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
-    c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := rfl
+    c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := SCtx.bodyFrom_cons c l j i is
 
 theorem bodyFrom_cons_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (is : List Mx.Instr)
     (hv : i.isVol = false) : c.bodyFrom l j (i :: is) = c.instr i ++ c.bodyFrom l (j + 1) is := by

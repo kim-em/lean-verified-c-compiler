@@ -309,6 +309,25 @@ theorem place_vols : True := by
   run_tac expectEq (placedVols []) (some [])
   trivial
 
+/-- `aux` with a local label just before its `ret`, as emission labels an
+access instruction, and a table naming it and a label `aux` lacks. -/
+def auxLabelled : CompiledUnit :=
+  { ImageUnits.aux with
+    pieces := ImageUnits.aux.pieces.map fun p =>
+      { p with dirs := p.dirs.flatMap fun d =>
+          if d.directive == .instr ImageUnits.retI then [⟨.label ".Lvaux_0_v0v0", 0⟩, d] else [d] }
+    vols := [(".Lvaux_0_v0v0", ⟨false, 1⟩), (".Lvaux_0_v9v9", ⟨true, 1⟩)] }
+
+/-- Of the placed component's table, the link keeps the entry at an
+instruction of the unit (`Component.ownVols`) and drops the other. -/
+def placedOwnVols : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010] auxLabelled).map
+    (·.ownVols)).toOption
+
+theorem place_ownVols : True := by
+  run_tac expectEq placedOwnVols (some [(".Lvaux_0_v0v0", ⟨false, 1⟩)])
+  trivial
+
 theorem place_ambiguous : True := by
   run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symLocal "aux_data" 0x403010]) (true, false)
   trivial

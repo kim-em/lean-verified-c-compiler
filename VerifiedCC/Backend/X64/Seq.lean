@@ -491,10 +491,17 @@ def SCtx.instrAt (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
   | i => c.instr i
 
 /-- The code of the instructions `is` of block `l`, the first numbered
-`j`. -/
-def SCtx.bodyFrom (c : SCtx) (l : IR.Label) : Nat → List Mx.Instr → Code
-  | _, [] => []
-  | j, i :: is => c.instrAt l j i ++ c.bodyFrom l (j + 1) is
+`j` (a `flatMap` over `zipIdx`, both tail-recursive in the compiled
+code, so a long block does not deepen the host stack;
+`SCtx.bodyFrom_cons` is its recursion equation). -/
+def SCtx.bodyFrom (c : SCtx) (l : IR.Label) (j : Nat) (is : List Mx.Instr) : Code :=
+  (is.zipIdx j).flatMap fun p => c.instrAt l p.2 p.1
+
+@[simp] theorem SCtx.bodyFrom_nil (c : SCtx) (l : IR.Label) (j : Nat) : c.bodyFrom l j [] = [] := rfl
+
+theorem SCtx.bodyFrom_cons (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
+    c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := by
+  simp [SCtx.bodyFrom, List.zipIdx_cons]
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

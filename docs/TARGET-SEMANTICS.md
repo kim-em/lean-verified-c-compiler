@@ -1425,14 +1425,15 @@ symbol the component defines (`ownVols`): a symbol's label is erased when
 its definition is preempted, and the name then resolves to the winner, so
 an entry there would mark another instruction; every other label of the
 link is distinct. Labels are resolved like every other, so the table
-follows the code through relocation. The table is carried by the model
-link only: the linked-image check (`Target.ImageCheck`, the driver's
-`CompiledUnit`) does not carry or check it, so a passing check says
-nothing about a table; it carries the table (`CompiledUnit.vols`)
-unchecked. The compiler labels each volatile access just before its
-access instruction (`Emit.volLabel`, `SCtx.instrAt`) and lists the label
-with the access's kind and width (`Emit.unitVols`). `emit_vols` proves
-that every entry labels such an instruction.
+follows the code through relocation. The linked-image check
+(`Target.ImageCheck`) carries the table it is given (`CompiledUnit.vols`,
+from `Obj.vols` by `CUnit.unitOfObj`) into the components it places,
+but does not validate its entries, so a passing check says nothing about
+a table. The compiler labels each volatile access just before its access
+instruction (`Seq.volLabel`, `SCtx.instrAt`) and builds the table from
+every access of every block in code order, with its kind and width
+(`Emit.unitVols`; `emit_vols_eq`: an emitted object's table is it);
+`emit_vols` proves that every entry present labels such an instruction.
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
 `Abi.Ctx.volRanges`). The interface lists the globals whose type has a
@@ -1488,8 +1489,9 @@ accs` event is matched to a block of the source's events, in order:
   read-modify-write instruction (`add [m], 1`) makes a read and a write,
   and so matches the two events of `v += 1`;
 - an `xchg`'s read and then write of one span match one volatile write
-  of the bytes written, only with the tag set (`xchg`): a volatile atomic
-  store GCC lowers to `xchg`;
+  of the bytes written, only with the tag set (`xchg`): a sequentially
+  consistent volatile atomic store, which GCC lowers to `xchg` (a relaxed
+  or release one it lowers to a plain `mov`);
 - an access that performs no event matches when it touches no range of
   `Ctx.volRanges` (`skip`);
 - an access that performs no event and touches a range ends the block
@@ -1537,8 +1539,11 @@ through a non-volatile `_Atomic` lvalue of a volatile object
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
 types and operations, so no accepted program makes one.
 
-Until volatile part (c)'s c-2 the compiler emits no volatile access, so
-its tables are empty, and it lowers no object with a volatile part (`Lower.global`; the intake's
+Until volatile part (c)'s c-2, compiling C through the intake and the
+lowering emits no volatile access, so the tables of objects compiled
+from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
+nonempty one, as the emission tests' does), and the lowering lowers no
+global object with a volatile part (`Lower.global`; the intake's
 `Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
 boundary relation has no volatile range (`NoVol`), and every access is
 `skip`ped.

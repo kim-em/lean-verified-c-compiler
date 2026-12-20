@@ -312,7 +312,8 @@ the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
 adapters that choose its input (PR #96's fourth review):
 `CUnit.unitOfObj`, which makes the check's compiled unit of an object
-(its sections, symbols and writable objects), and `CheckImage.postLink`
+(its sections, symbols, writable objects, hidden symbols and its table of
+volatile accesses, which the check carries unchecked), and `CheckImage.postLink`
 and its callers in `Driver/Main.lean`, which choose the units, the
 foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
@@ -322,17 +323,20 @@ The linked-image check carries each unit's table of volatile accesses
 (`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
 into the placed component by `ImageCheck.place`) but does not verify it:
 nothing compares the table with the image's bytes. The table's
-correctness rests instead on the compiler's proof `emit_vols`
-(`Proof/Emit/LinkFacts.lean`): every entry of an emitted unit's table is
-a label of its `.text` section immediately followed by the access's
-instruction, a read or a write of the entry's width as the entry says.
-The table is how the link model knows which instructions make volatile
-accesses (`Link.Component.ownVols`). A wrong table from a producer other
-than the compiler (a hand-made `CompiledUnit`, or an adapter that passed
-another table) would not be caught by the check. Such a table would mark
-the wrong instructions, or miss some, as volatile accesses, so the
-theorems' account of which machine accesses are volatile events would no
-longer be about the program that runs.
+correctness rests instead on the compiler's proofs
+(`Proof/Emit/LinkFacts.lean`): `emit_vols_eq` (an emitted object's table
+is `Emit.unitVols`, every volatile access of every block in code order),
+and `emit_vols` (every entry present is a label of its `.text` section
+immediately followed by the access's instruction, a read or a write of
+the entry's width as the entry says). A wrong table from a producer
+other than the compiler (a hand-made `CompiledUnit`, or an adapter that
+passed another table) would not be caught by the check, and would give
+the link model wrong metadata (`Link.Component.vols`, `ownVols`) about
+which instructions make volatile accesses. No theorem's event relation
+reads that metadata today: which machine accesses are volatile events is
+decided by the accesses a step makes (`Open.memLabel`) and the volatile
+ranges, which come from the source (`Open.volRangesOf`), not from the
+table.
 
 **Known weakness of the statements** (PR #96's second review; a
 follow-up issue). It predates the specification library (a second,
@@ -2029,8 +2033,9 @@ assumes of the other code in the process:
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
   table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
-  link still carries and the linked-image check does not check (every
-  compiled object's is empty, `compileObj_vols`). The trust is that the
+  link still carries and the linked-image check carries unchecked (until
+  volatile part (c)'s c-2 every object compiled from C has an empty one:
+  the lowering emits no volatile access). The trust is that the
   hardware makes exactly the data accesses Kraken's semantics asks for,
   each once and as one access (an event does not say whether the bus
   splits a misaligned access). Automatic volatile objects have no range
@@ -2600,8 +2605,8 @@ places each of our sections at a multiple of its alignment
 produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
 from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
 objects `compileObj` gives, the components the check places are theirs
-(`place_component`, with the empty volatile-access table every compiled
-object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+(`place_component`; the check carries each object's table of volatile
+accesses into its component unchanged), so the model is a `LinkedFrom compileObj`
 link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
 one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
 where the image places the sections is what the code, data and symbol

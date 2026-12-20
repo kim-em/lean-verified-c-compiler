@@ -361,6 +361,35 @@ def checkHand : IO Unit := do
   check ((X64.codePos o fns 0 trF (X64.place trF)).length == (X64.emitFunc o fns 0 trF (X64.place trF)).length)
     "hand-built: one position per directive"
 
+/-- A volatile store (line 20) and an ordinary instruction after it (line
+21): the store's label (`volLabel`, before its access instruction) takes
+no row, so the store's code keeps line 20 and the next instruction's line 21. -/
+def volF : X64.Mx.Func where
+  name := { name := "vf" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, ⟨0⟩)]
+  entry := 0
+  blocks := [
+    (0, { params := [], body := [.vstore .b32 { base := .reg ⟨0⟩ } (.imm 7), .alu .add .b64 ⟨1⟩ ⟨0⟩ (.imm 1)],
+          term := .ret (some (.b64, ⟨1⟩)) })]
+  pos := [(0, { body := [some ⟨"t.c", 20⟩, some ⟨"t.c", 21⟩], term := some ⟨"t.c", 22⟩ })]
+  declPos := some ⟨"t.c", 19⟩
+
+def checkHandVol : IO Unit := do
+  check volF.posAligned "volatile: the table is the shape of the blocks"
+  let o := optsAt .O0
+  let u : X64.Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [volF], lines := true }
+  let obj ← getObj "volatile" (X64.emit o u X64.place)
+  let asm := obj.asm.print
+  let some fr := (rowsOf asm ["vf"]).lookup "vf" | throw (IO.userError s!"volatile: no vf:\n{asm}")
+  check ((fr.filter (·.2.startsWith "movl %eax, (%rcx)")).map (·.1.2) == [20]) s!"volatile: the store's row {fr}"
+  check ((fr.map (·.1.2)).eraseDups == [19, 20, 21, 22]) s!"volatile: the rows in order {fr}"
+  check (obj.vols.length == 1) s!"volatile: the table {repr obj.vols}"
+  let fns := X64.funcNames u
+  check ((X64.codePos o fns 0 volF (X64.place volF)).length == (X64.emitFunc o fns 0 volF (X64.place volF)).length)
+    "volatile: one position per directive"
+
 def main : IO Unit := do
   checkLocate
   for l in [OptLevel.O0, .O1] do
@@ -370,6 +399,7 @@ def main : IO Unit := do
   checkFixture4
   checkNames
   checkHand
+  checkHandVol
 
 /-- Every check above, run when the file is elaborated. -/
 theorem line_rows : True := by
