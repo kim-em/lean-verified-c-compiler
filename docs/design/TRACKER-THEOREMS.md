@@ -313,6 +313,13 @@ universal conjuncts keep their meaning: every behaviour from every
 startup has the fact, and a run that stops for want of memory is one the
 fact allows.
 
+If Q5 chooses the headroom premise (section 3.5), the universal
+conjuncts quantify only over startups that satisfy it, and `Realizable`'s
+witness startup must satisfy the same premise, proved for the witness,
+the group-D witness included. Otherwise the witness's successful run
+could lie outside the universal guarantee, and a premise no startup
+satisfies would escape the check.
+
 `CallsOK` is section 4.10's conjunct: the C17 conditions on library calls
 and steps that the contracts cannot see. It is part of the template for
 every row, so the checker's statement shape does not vary. It is never
@@ -544,9 +551,14 @@ rows:
 **What a module records.** The AST record names only the system files a
 unit's tokens come from (`intakeInputs`). A quoted header of macros only
 leaves no trace in the AST. So the list of the non-system files a unit's
-preprocessing read comes from the preprocessing that produced the AST: lean-cc's own
-dependency list (`-MD`, written from `Intake.reads`, docs/DRIVER.md), run
-with the same flags and include order. A host `gcc -MD` is not used: it
+preprocessing read comes from the preprocessing that produced the AST:
+the frontend's own reads (`Intake.reads`, what lean-cc's `-MD` writes,
+docs/DRIVER.md), with the same flags and include order. The driver today
+refuses `-fvcc-ast-record=…` together with dependency output
+(`Driver.astRecordRefusal?`), and two separate compiles would lose the
+one-elaboration guarantee. So PR 2 has a driver prerequisite: the AST
+record carries `Intake.reads`, so that one compilation yields both the
+document and its read list. A host `gcc -MD` is not used: it
 predefines other macros (`__OPTIMIZE__` at `-O1`) and reads other
 headers, so it can list a different set. A file only asked about
 (`__has_include`) is not read, and is not listed: adding one can change
@@ -673,9 +685,12 @@ collect.py records the digests of the stdin file and of every dependency
 around every use: each compiler invocation, the reference run, each
 compiler and level's run, and each timing repetition. A compile's own
 dependency list arrives after it, too late for a before-digest of a
-header it first discovers, so each compiler's inventory is taken first
-by a preprocessing-only pass with the same flags (`-M`), and the
-before-digests are of that list. If the compile's own list differs from
+header it first discovers, so each compiler's inventory is taken first,
+by that compiler's own preprocessing: for gcc and clang a `-M` pass with
+the same flags; for lean-cc a preliminary compile whose record gives the
+frontend's reads, since lean-cc's `-M` for C delegates to the host gcc
+and would list other files (under `#ifdef __OPTIMIZE__`, and other
+built-in header paths). The before-digests are of that list. If the compile's own list differs from
 it, the row gets no theorem. As for the sources today (docs/TRACKER.md),
 the guarantee is about the bytes at the sampling points: a file changed
 and restored inside one invocation is not detected. Each compiler's
@@ -1628,12 +1643,16 @@ exception covers an environment response's placement fallback, not a
 unit's failure to expose a call argument. Nor can `spec.pre` hold it:
 `CallEntry.mem` is a `SharedView`, and two memories with the same shared
 blocks, bytes, arguments and operations can differ in private blocks and
-placement constraints. So the capacity is a raw-memory premise: the lemma
-uses `CImplementsFrom` over waiting memories that satisfy a capacity
+placement constraints. And `CImplementsFrom` quantifies over every
+waiting memory with `Inv`, so a hypothesis `R` at the bridge's use would
+not establish it. So, under the headroom alternative, the capacity
 predicate `R` (aligned intervals left for the call's exposures, after
-the entry's operations), with `R` preserved through the body. The entries
-reached from startups that satisfy the world's headroom premise satisfy
-`R`:
+the entry's operations) is a conjunct of the invariant the bridge is
+instantiated with, `Inv ∧ R`, preserved through the body and at each
+yield. `StartupEstablishes` is then not available for that conjunct, and
+the generic lemma takes instead a proof that `Inv ∧ R` holds at every
+entry admitted from a startup that satisfies the world's headroom
+premise:
 
 - that is proved from qualified startups, ordinary and pinned (`Main.pin`
   changes the constraint list), as two lemmas;
@@ -1648,7 +1667,9 @@ reached from startups that satisfy the world's headroom premise satisfy
 - it mentions no allocation counter or other part of memory that the
   caller's allocations and writes change;
 - it includes the ambiguity bookkeeping a fresh decoding needs: `ambNext`
-  fresh (no `ambChoice` or `ambRep` entry at or above it). `MInv` does not
+  fresh: for every index `i ≥ ambNext`, `ambChoice i = none` and `ambRep
+  i = i` (`ambRep` is total, the identity at startup), with existing
+  representatives below `ambNext`. `MInv` does not
   constrain these, and with a stale choice at `ambNext` a decoding of a
   descriptor buffer's address next to another could resolve to the lower,
   one-past block at once. Startup establishes freshness; the body
@@ -1695,7 +1716,13 @@ operations.
 - `CallAdmits` at every admitted entry. It does not show that decoding
   succeeds, only that a successful decoding binds the parameters, which
   excludes `Step.callInUB`. That the descriptor's arguments decode is
-  shown separately, from `WorldFits`' `OfAbiList` check;
+  shown separately. `WorldFits`' check covers the scalars. The pointer
+  arguments decode by `OfAbi.ptr`, through `IntToPtr` in the memory after
+  the entry's operations, and each decoding advances `ambNext` before the
+  next, so the same descriptor decodes to an ordinary pointer under one
+  placement and to an ambiguous one under another (adjacent buffers). So
+  the full `OfAbiList` decoding is derived in sequence from each admitted
+  `EnvOps` outcome, adjacent buffers included;
 - **no placement failure anywhere in the call.** `CallInTotal.safe`
   excuses `EnvPlaceStep` at every step inside the invocation, and
   `CSpecOf` needs `Safe` without that excuse. So the lemma needs a proof
@@ -2000,7 +2027,7 @@ Each `Says` fact is one `Piece` of the whole text, a whole line.
 | fizzbuzz | line 14 = `FizzBuzz` | fputs with `stdout` (4.2, 4.5), `Reach.loop` |
 | wc | line 0 = `4 17 90` (17 words) | getchar with the world's stdin (4.6), printf `%ld` |
 | collatz-100 | line 7 = `    27  111` | printf, locals in a loop body, the `collatz-100` row (10.3) |
-| strrev | line 0 = `olleh` | argv (6), strlen, puts; the corollary depends on #645 |
+| strrev | line 0 = `olleh` | argv (6), strlen, puts; the corollary depends on the argument area being outside the executable's footprint (6) |
 | listsort | line 10 = `20000 81771241 y`, and `Exits 0` | malloc and free (4.7), pointer arguments (7), `Exits` (9) |
 | bcon-md5 | line 1 = `900150983cd24fb0d6963f7d28e17f72` | several units (7), memset (padding path, not taken on these inputs) |
 | bcon-sha1 | line 1 = `a9993e364706816aba3e25717850c26c9cd0d89d` | several units, memset (padding path, not taken on these inputs) |
@@ -2072,7 +2099,9 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
 
    Section 13's Q1, Q2 and Q5 come first.
 4. **Stdio proof tools.** About 2500 lines:
-   - the waiting lemmas and call rules for `printf`, `puts` and `fputs`;
+   - the waiting lemmas and call rules for `printf`, `puts` and `fputs`,
+     and for `putcharS` (fizzbuzz's newlines), generalising
+     `Logic/Putchar.lean`'s, which assumes `Libc.putchar`;
    - the per-call precondition obligation that replaces `PreTrue`;
    - `Seg` composition, `Reach.loop`, and locals in a loop body;
    - the exposure question of section 3.5.
@@ -2084,7 +2113,8 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    then **wc** (about 1000), which also needs PR 4's `printf` rules.
 7. **Internal calls with pointers, and eventful function specifications**
    (section 7). About 1500 lines.
-8. **TRUSTED: memfns, malloc and free.** About 500 lines of contracts,
+8. **TRUSTED: memfns, malloc and free** (lands after PR 3, whose `StrAt`
+   and `BytesAt` `strlen` uses). About 500 lines of contracts,
    with `CallsOK`'s volatile clause for the memory functions' ranges, and
    1500 of tools. Then **listsort**,
    which also needs PR 7 (about 3000; it is recursive, with 20000 heap
@@ -2147,9 +2177,10 @@ part of a sample theorem's statement, and are not trusted spec.
 
 **`Correctness.lean` statement text: none of these PRs changes it.** One
 dependency is flagged. Strrev's machine-code corollary covers the real
-run only once the argument area is outside the footprint, which in
-general is #645's per-call stack ownership. That change's statement text
-goes to Kim's review (section 6, Q3). Section 3.5's semantics-change
+run only once the argument area is outside the executable's footprint:
+a loader boundary below the argument area, or a change to the executable
+footprint. #645's C2b changes only the library footprint. An executable
+footprint change's statement text goes to Kim's review (section 6, Q3). Section 3.5's semantics-change
 alternative would be a second, if Q5 chose it. Each row's `summary`, the
 page's one-line statement of the fact, also needs Kim's approval
 (ledger 167), as for fib and hanoi today. Nothing else in this plan waits
@@ -2213,8 +2244,9 @@ for Kim, apart from Q1–Q5.
 - the exact names, and whether `World` is a structure or the environment
   takes the pieces directly;
 - `homeOf`'s choice among several declaring units (section 3.1);
-- whether the semantics checks alignment by address or by the block's
-  recorded alignment (section 4.7);
+- a test that an access needing alignment 8 or 16 succeeds in an
+  announcement recorded with alignment 1 at a suitably aligned base
+  (section 4.7);
 - the render tests' full format list, and the run time of sieve's
   evaluation (section 10.3);
 - the zero-length cases of the memory functions, with a null and a
