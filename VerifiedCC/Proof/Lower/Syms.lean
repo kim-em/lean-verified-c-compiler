@@ -98,9 +98,8 @@ def sourceRejectionsAt (fl : Bool) (p : Program) : Array Frontend.Slice.Rejectio
 
 /-- **The intake's decision at the flag** `fl`: `sourceCheck` with the
 source predicates and `Typed` at the flag (`sourceRejectionsAt`,
-`Typed.checkAt`), and `Scoped`. At `false` it is `sourceCheck`
-(`sourceCheckAt_false`); the pin flip makes `sourceCheck` this at
-`true`.
+`Typed.checkAt`), and `Scoped`. At `true` it is `sourceCheck`
+(`sourceCheckAt_true`), since the pin flip (#692, S3b).
 
 As for `sourceCheck`, a caller must check the frontend's `WellTyped`
 judgement first (`LeanCFrontend.Check.checkWellTyped`), at either flag:
@@ -123,18 +122,18 @@ theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl 
   simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
     show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
-theorem sourceCheckAt_false : sourceCheckAt false = sourceCheck := rfl
+theorem sourceCheckAt_true : sourceCheckAt true = sourceCheck := rfl
 
 /-- **The lowering of a unit at the flag** `fl`: the intake's decision at
-the flag (`sourceCheckAt`), then `Lower.unit` at the flag. At `false` it
-is `lower` (`lowerAt_false`). Its caller checks `WellTyped` first, as
+the flag (`sourceCheckAt`), then `Lower.unit` at the flag. At `true` it
+is `lower` (`lowerAt_true`). Its caller checks `WellTyped` first, as
 `sourceCheckAt`'s does. -/
 def lowerAt (fl : Bool) (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheckAt fl p with
   | .ok () => Lower.unit Target.x86_64_linux p fl
   | .error e => .error e
 
-theorem lowerAt_false : lowerAt false = lower := rfl
+theorem lowerAt_true : lowerAt true = lower := rfl
 
 /-- What the intake's decision at the flag accepts: the source
 predicates, `TypedAt` and `Scoped`. -/
@@ -174,7 +173,7 @@ theorem lowerAt_scoped {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p
 /-- What a successful lowering gives: the source predicates, `Typed`, and
 the lowered unit. -/
 theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
-    (sourceRejections p).isEmpty = true ∧ Frontend.Typed p ∧ Lower.unit Target.x86_64_linux p = .ok U := by
+    (sourceRejections p).isEmpty = true ∧ Frontend.Typed p ∧ Lower.unit Target.x86_64_linux p true = .ok U := by
   unfold lower at h
   split at h
   · rename_i hc
@@ -216,7 +215,7 @@ theorem lowerAt_strs {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p =
 /-! ### The literals' globals -/
 
 theorem lower_strings {p : Program} {U : Lc.Unit} (h : lower p = .ok U) : Frontend.Slice.stringsOk p = true :=
-  lowerAt_strings (fl := false) h
+  lowerAt_strings (fl := true) h
 
 theorem strGlobal_name (T : Target) (d : StringData) : (Lower.strGlobal T d).name = ⟨d.symbol, true⟩ := rfl
 theorem strGlobal_init (T : Target) (d : StringData) : (Lower.strGlobal T d).init.isSome = true := rfl
@@ -562,7 +561,7 @@ theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : Li
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
     Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s :=
-  resolve_refOfAt (fl := false) h hP hl
+  resolve_refOfAt (fl := true) h hP hl
 
 /-! ### Functions -/
 
@@ -829,19 +828,19 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
 
 theorem funcIn_of_funDefIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body = .ok fn :=
-  funcIn_of_funDefInAt (fl := false) h hd
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body true = .ok fn :=
+  funcIn_of_funDefInAt (fl := true) h hd
 
 theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
-      Lower.func Target.x86_64_linux P d body = .ok fn :=
-  funDefIn_of_funcInAt (fl := false) h hf
+      Lower.func Target.x86_64_linux P d body true = .ok fn :=
+  funDefIn_of_funcInAt (fl := true) h hf
 
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
       ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type = some d.sig ∧ d.variadic = x.2.type.variadic :=
-  decls_protoAt (fl := false) h sym
+        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = x.2.type.variadic :=
+  decls_protoAt (fl := true) h sym
 
 end VerifiedCC.Proof.Lower
