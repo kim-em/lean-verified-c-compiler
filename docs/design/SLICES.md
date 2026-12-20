@@ -1381,8 +1381,9 @@ integer zero for a pointer parameter, `knr-proto-after.c` the prototype
 after the definition), `tests/run.sh`'s parameter bounds of a K&R
 definition and its call (22 `int` parameters compiled and run, the
 seventh and 22nd observed, 23 refused at both), its K&R parameter
-refusals (a `volatile int` for its type alone, a `float` without the
-flag as passed with another type, a `double` not), the merged-prototype
+refusals (a `volatile int` for its type alone, a `float` as passed
+with another type) and its admitted `double` parameter (compiled and
+run, a `2.5` argument observed), the merged-prototype
 diagnostic of `knr-later-proto.c`, `IntakeTests.unproto_call_checked` and `unproto_function_checked`,
 and `VerifiedCC/Proof/Lower/SInvAtTests.lean`'s K&R `float` and `double`
 cases (a direct call passing a `float` as a `double` lowers at the

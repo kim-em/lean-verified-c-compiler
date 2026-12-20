@@ -4351,8 +4351,8 @@ if "$cc" "$out/knr-two-a.c" "$out/knr-two-b.c" -o "$out/knr-two" 2>"$out/s1.err"
 else fail "intake: knr-two: $(head -3 "$out/s1.err")"; fi
 # A K&R parameter's refusal names its cause: a volatile int, passed as an
 # int, is a type outside the slice (slice.type, 'volatile int'), not a
-# parameter passed with another type; without the floats flag a float
-# one, passed as a double, is (slice.function), and a double one is not.
+# parameter passed with another type; a float one, passed as a double,
+# is (slice.function), and a double one is admitted (below).
 knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
   printf '%b' "$2" > "$out/knr-param.c"
   "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
@@ -4367,7 +4367,14 @@ knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
 knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
 knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
 knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
-knr_param "a K&R double parameter" 'static int f(x) double x; { return 0; }\nint main(void) { return 0; }\n' no 'double'
+# A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
+# its own promoted type), so the call is defined and runs; the argument
+# 2.5 is not an integer, so an integer-register or truncating pass fails.
+printf 'static int f(x) double x; { return x == 2.5 ? 7 : 1; }\nint main(void) { return f(2.5) != 7; }\n' > "$out/knr-dbl.c"
+rm -f "$out/knr-dbl"
+if "$cc" "$out/knr-dbl.c" -o "$out/knr-dbl" 2>"$out/s1.err" && "$out/knr-dbl"; then
+  pass "intake: a K&R double parameter is admitted, a double argument reaching it"
+else fail "intake: knr-dbl: $(head -3 "$out/s1.err")"; fi
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the
