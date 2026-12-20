@@ -7,8 +7,11 @@ import TrackerTheorems.Logic.Link
 /-!
 # Link monotonicity: the step transport (#913)
 
-A silent step of a state without calls, whose activation's unit both
-links read alike, is a step of either link.
+A step of a state without calls that satisfies `Good` is a step of
+either link. `Good` asks, of every activation the state runs: that both
+links read its unit alike (`CtxAgree`), that they agree on whether its
+function is `_Noreturn`, that the frames above it are callers
+(`CallerStack`), and that every variadic slot names a unit of `L` (`NB`).
 -/
 
 namespace VerifiedCC.Logic.Link

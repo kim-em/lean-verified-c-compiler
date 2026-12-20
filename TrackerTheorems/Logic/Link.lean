@@ -149,8 +149,8 @@ end Compat
 /-- **`L'` extends `L`** for the call-in bridge (#913, the premises
 agreed there): `L`'s units are a prefix of `L'`'s, with the same target
 and the same profile at every index; `L`'s units resolve their names and
-string literals in `L'` as in `L` (c); and a function of linkage
-`none` symbol that `L` defines has a `_Noreturn` declaration in `L'`
+string literals in `L'` as in `L` (c); and an externally linked function (a
+symbol with no unit, `Sym.unit = none`) that `L` defines has a `_Noreturn` declaration in `L'`
 only if it has one in `L` (b-nr). -/
 structure Extends (E : EnvSpec) (L L' : Linked) : Prop where
   target : L'.target = L.target
@@ -465,7 +465,7 @@ theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs}
     BindParams L' a m ps vs a' m' bs := by
   induction h with
   | nil => exact .nil
-  | _ => 
+  | _ =>
     rename_i ih
     have ih := ih hA
     apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps]) <;> assumption

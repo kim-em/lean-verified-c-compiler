@@ -149,7 +149,12 @@ theorem Mem.CasWriteBack.va {m b off size eb eoff m'} (h : Mem.CasWriteBack m b 
 
 open Lean Elab Tactic Meta in
 /-- Add, for each hypothesis that is a memory relation with a `.va`
-lemma, its `vaSlots` equation; then close the goal with them. -/
+lemma in the built-in list below (or among the lemmas named in
+`va_close [l₁, …]`), its `vaSlots` equation, together with every
+`vaSlots` equation already in context, oriented as written; then close
+the goal by `simp` with them. Fails unless the goal closes. Equations
+are used as rewrite rules, so two equations from a shared predecessor
+(`k.vaSlots = m.vaSlots`, `k.vaSlots = n.vaSlots`) are not combined. -/
 elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
   let lemmas := #[``Mem.Reveal.va, ``Mem.RevealMore.va, ``Mem.Expose.va, ``Mem.Share.va, ``Mem.PtrToInt.va,
     ``Mem.SameObj.va, ``Mem.ZeroPick.va, ``Mem.ExposeFrags.va, ``Mem.RevealPtr.va, ``Mem.RevealFrags.va,
@@ -198,7 +203,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
   withMainContext do
     let args : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) ← ids.mapM fun i =>
       `(Lean.Parser.Tactic.simpLemma| $i:term)
-    evalTactic (← `(tactic| simp [$args,*]))
+    evalTactic (← `(tactic| (simp [$args,*]; done)))
 
 end VerifiedCC.C
 

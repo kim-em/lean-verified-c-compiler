@@ -189,8 +189,9 @@ theorem Extends.bodyOK (hx : Extends E L L') (hnc : L.NoCalls) {spec : CallSpec}
 
 /-- **Link monotonicity of the call-in bridge** (#913): a function whose
 body the bridge proves in `L` (`BodyOK`, as `cImplements_of_exec` asks)
-implements its specification in every extension `L'` of `L`, when `L`'s
-units make no call (B), relative to the baseline invariant and the
+implements its specification in every extension `L'` of `L`, when the
+units of `L` make no call (B; the units `L'` adds may call anything),
+relative to the baseline invariant and the
 bound on the units the variadic slots name (`NB`). -/
 theorem _root_.VerifiedCC.C.CImplementsFrom.link (hx : Extends E L L') (hnc : L.NoCalls) {spec : CallSpec}
     {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat} (hdefs : L.funDefs sym = [(u, d, body)])

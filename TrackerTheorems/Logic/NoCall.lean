@@ -10,13 +10,13 @@ import VerifiedCCSpec.C.Step
 `exprNC`, `stmtNC` and the rest: the code contains no function call node
 (`ExprNode.call`), at any depth, including inside statement expressions
 and initialisers. `Linked.NoCalls L` asks it of every function body of
-every unit of `L`. `State.NC` asks it of everything a state can still run:
+every unit of `L`. `stNC` asks it of everything a state can still run:
 the current expression or statement, the continuations, the activation's
 body (which jumps search) and the internal frames above the first frame
 that is not internal. A loop's `ForInit` is a record that no rule runs,
 and is not checked.
 
-The bridge-only `link` (`Link.lean`) takes `Linked.NoCalls L` as premise (B).
+The bridge-only `link` (`LinkBridge.lean`) takes `Linked.NoCalls L` as premise (B).
 -/
 
 namespace VerifiedCC.Logic.NoCall
