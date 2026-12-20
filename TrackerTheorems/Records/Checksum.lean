@@ -14,7 +14,7 @@ of an array of the 6 records (`RecBlock`) and `bytes_of`'s block live,
 `checksum` returns `sumTo 6`, silently, the caller's memory kept once
 its frame dies (`ckSpec`). The proof is by a loop invariant
 (`ck_loop`, by induction on the passes left): after `j` passes the
-memory `M` is the entry memory with the block of `s` and `i` pushed
+memory `M` is the entry memory with the blocks of `s` and `i` pushed
 (`F`, `Pushed`), then kept (`Keeps F M`): `s` holding `sumTo j`, `i`
 holding `j` (`CkFrame`). A pass declares `b` and `r` (`allocLocals_memOK`),
 calls `bytes_of(&recs[i])`, which returns its argument
@@ -59,7 +59,7 @@ end
 /-! ### The loop's invariant -/
 
 /-- **The memory of `checksum`'s loop after `j` passes**, from the
-caller's `m`: the block of `s` and `i` pushed onto the entry memory
+caller's `m`: the two blocks of `s` and `i` pushed onto the entry memory
 (`F`), then kept (`Keeps F M`: every later block dead, the loop body's),
 the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
 structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
@@ -154,7 +154,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     have hn : cellVal M (m.next + 1) 4 true 4 = some 6 := by
       rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
     refine exec_for (pureVal_ltN hT hA hi hn lc) (fun _ => ?_) (fun h0 => by simp at h0; omega)
-    -- The body's block: `b` and `w` allocated.
+    -- The body's block: `b` and `r` allocated.
     have hloc : ∀ x ∈ ["b", "r"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
       intro x hx
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
@@ -224,7 +224,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     rw [← sumTo_succ] at hst
     refine exec_assignStmt ⟨⟨.local "s", tU, a, rfl, by simp [refBlock, hA'.s], rfl, hA'.declVol (by simp),
       access_tU hT⟩, hcsM₄, hst⟩ (exec_nullSeqEnd (exec_nullEnd ?_))
-    -- The block ends: `b` and `w` die.
+    -- The block ends: `b` and `r` die.
     generalize hv : ((sumTo (j + 1) : Nat) : Int) = v at *
     have hPX : Pushed (storeMem M (m.next + 2) 4 v) (storeMem (storePtrMem (storePtrMem M₁ M.next 0
         (.blk bd (8 * j))) (M.next + 1) 0 (.blk bd (8 * j))) (m.next + 2) 4 v) 2 :=

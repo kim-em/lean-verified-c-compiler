@@ -21,8 +21,11 @@ hexadecimal, most significant digit first, from the table
       putchar(hex[(x >> i) & 15u]);
 
 (`hxLoop`, its first clause a statement before it, as the frontend
-gives it), for `0 < n ≤ 8`, in any function, its counter `i` an `int`
-and `x` an `unsigned`, both local variables with their cells.
+gives it), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
+`hexI 0 0`, the condition is false and no `putchar` call is made, C17
+6.8.5.3p1), in any function, its counter `i` an `int` and `x` an
+`unsigned`, both local variables with their cells, on the target
+`Target.x86_64_linux` (ASCII: `hxBytes` are the table's ASCII codes).
 
 * `hxTable`: `hex`'s block holds the digits (C17 6.7.9p14: the array is
   initialised by the string's characters), passes the decay's check,
@@ -30,9 +33,10 @@ and `x` an `unsigned`, both local variables with their cells.
 * `pureVal_hxDigit`: the argument `hex[(x >> i) & 15u]`, converted to
   `int`, is the code of `hexDigit ((x >>> i) &&& 15)` (C17 6.5.7p5,
   6.5.10p4, 6.5.2.1p2);
-* `hexLoop_spec`: from an invariant the caller chooses (`HexInv`: after
-  `j` passes, the counter `4 (n - 1 - j)`, `x`'s value `v`, the memory
-  sound, `putchar` and `hex` as they were), the loop makes the calls of
+* `hexLoop_spec`: from an invariant `Inv` the caller chooses, with
+  `hinv` projecting its `HexFacts` (after `j` passes, the counter
+  `hexI n j = 4 (n - 1 - j)`, `x`'s value `v`, the memory sound,
+  `putchar` and `hex` as they were), the loop makes the calls of
   `putchar` for `hexText (hexShifts n) v` (`Common.Writes`, each
   answered as the contract allows), then the continuation goes on, or
   the environment idles or breaks its contract during a call.
@@ -99,7 +103,8 @@ abbrev hxLoop (x iv : String) (gnT gT : QualType) (lc ls ld : List SrcPos) (d e 
 
 /-! ### The digits -/
 
-/-- The shifts of an `n`-digit printer's loop, `4 (n - 1), …, 4, 0`. -/
+/-- The shifts of an `n`-digit printer's loop, `4 (n - 1), …, 4, 0`
+(`hexShifts 0 = []`). -/
 def hexShifts (n : Nat) : List Nat := (List.range n).map fun j => 4 * (n - 1 - j)
 
 theorem hexShifts_eight : hexShifts 8 = shifts8 := by decide
@@ -107,10 +112,11 @@ theorem hexShifts_eight : hexShifts 8 = shifts8 := by decide
 /-- The counter's value before pass `j` of an `n`-digit loop. -/
 abbrev hexI (n j : Nat) : Int := 4 * ((n : Int) - 1 - j)
 
-/-- The digit pass `j` prints. -/
+/-- The digit pass `j` prints, for `j < n` (natural subtraction
+saturates beyond). -/
 def hexAtN (n v j : Nat) : Char := hexDigit ((v >>> (4 * (n - 1 - j))) &&& 15)
 
-/-- The digits of the loop's first `j` passes. -/
+/-- The digits of the loop's first `j` passes, for `j ≤ n`. -/
 def hexPreN (n v j : Nat) : List Char := (List.range j).map (hexAtN n v)
 
 theorem hexPreN_succ (n v j : Nat) : hexPreN n v (j + 1) = hexPreN n v j ++ [hexAtN n v j] := by
@@ -143,7 +149,9 @@ theorem hxTable.of_blocks {bh : BlockId} {m m' : Mem} (h : hxTable bh m) (he : m
   obtain ⟨blk, hb, hrest⟩ := h
   exact ⟨blk, he.trans hb, hrest⟩
 
-/-- The bytes of `"0123456789abcdef"`, its terminating null included. -/
+/-- The bytes of `"0123456789abcdef"`, its terminating null included, in
+the ASCII execution character set of `Target.x86_64_linux` (C17 5.2.1
+leaves the codes to the implementation). -/
 def hxBytes : List AByte :=
   ([48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102, 0] : List Nat).map
     fun c => .int (BitVec.ofNat 8 c)
@@ -174,8 +182,9 @@ theorem decayExtent_hxHex {L : Linked} (hT : L.target = Target.x86_64_linux) (a 
 /-! ### The values -/
 
 /-- **The variables of the loop** in the activation `a`: the counter
-`iv`, an `int` in the block `bi`, and the value `x`, an `unsigned` in
-the block `bv`, neither declared `volatile`. -/
+`iv` bound to the block `bi` and the value `x` to the block `bv`,
+neither declared `volatile`. Their access types, `int` and `unsigned`,
+come from the loop's AST constructors, not from this structure. -/
 structure HexVars (L : Linked) (a : Act) (x iv : String) (bv bi : BlockId) : Prop where
   bi : refBlock ⟨L, a⟩ (.local iv) = some bi
   bv : refBlock ⟨L, a⟩ (.local x) = some bv
@@ -292,8 +301,8 @@ structure HexLink (L : Linked) (E : EnvSpec) (u bc bh : Nat) : Prop where
   pre : E.PreTrue
 
 /-- **The invariant's facts the loop reads**, after `j` passes of an
-`n`-digit loop printing `v`: the memory sound, with no definition of
-`putchar` fixed but one the calls may fix (`ExtInv`); the counter's cell
+`n`-digit loop printing `v`: the memory sound, any fixed definition of
+`putchar` one the calls agree with (`ExtInv`); the counter's cell
 `bi` holding `4 (n - 1 - j)`; `x`'s cell `bv` holding `v`; `putchar`'s
 block live; `hex` a table. -/
 structure HexFacts (L : Linked) (E : EnvSpec) (u bc bh bv bi n v j : Nat) (M : Mem) : Prop where
@@ -308,7 +317,7 @@ section
 variable {L : Linked} {E : EnvSpec} {u bc bh : Nat} {P : List Event → Prop} {W Q : State × List Event → Prop}
 
 /-- **The loop makes the calls of `putchar` for the digits**: for an
-`n`-digit loop (`0 < n ≤ 8`) printing `v` from the variable `x` with
+`n`-digit loop (`n ≤ 8`; for `n = 0` no call) printing `v` from the variable `x` with
 the counter `iv` (`HexVars`) in an activation of unit `u`, and an
 invariant `Inv` the caller chooses, holding after `j` passes the facts
 the loop reads (`hinv`) and kept by a pass (`hstep`: the call of

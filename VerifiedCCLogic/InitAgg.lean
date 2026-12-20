@@ -11,17 +11,22 @@ Two declarations of a local object that is not a scalar:
 
 * **No initialiser**, `unsigned data[8];`: an array of scalars is no
   aggregate of structures (`holdsComp` false), so `exec_initNone`
-  applies as for a scalar, with the array's size; the object's bytes stay
-  or become indeterminate (`ResetOf`, C17 6.7.9p10), and its slots stay
-  slots (`slotAt_resetOf`).
-* **`= {0}`**, `struct rec recs[6] = {0};`: the frontend gives the
-  steps a store of `0` into the first scalar and zero steps for the rest
-  (C17 6.7.9p10, p21). `Step.initAgg` first sets every byte of the object
-  to zero, the store writes a zero, and each zero step zero bytes within
-  the object, so every execution ends with the object all zero bytes
-  (`zeroMem`), whether the store's value is evaluated in its turn
-  (`Step.initStore`) or first (`Step.initEarly`, 6.7.9p23)
-  (`exec_initZeroAgg`).
+  applies as for a scalar, with the array's size; the object's bytes are
+  kept as they are or reset to indeterminate (`ResetOf`; C17 6.7.9p10
+  makes its initial value indeterminate), and its slots stay slots
+  (`slotAt_resetOf`).
+* **`= {0}`**, `struct rec recs[6] = {0};`, for a structure, union or
+  array of them (`holdsComp`) whose elaboration is a store of the
+  integer `0` into an integer first scalar and ordinary zero steps
+  (`ZeroStepOK`) for the rest (C17 6.7.9p10, p21): `Step.initAgg` first
+  sets every byte of the object to zero, padding included (the model's
+  prefill; C leaves padding unspecified, 6.2.6.1p6), the store writes a
+  zero, and each zero step zero bytes within the object, so every
+  execution ends with the object all zero bytes (`zeroMem`), on both of
+  the semantics' paths: the store made immediately (`Step.initStore`) or
+  its value held first (`Step.initEarly`) (`exec_initZeroAgg`). Arrays
+  of scalars (`unsigned a[3] = {0};`, `holdsComp` false) and a first
+  scalar that is a pointer are not covered.
 -/
 
 namespace VerifiedCC.Logic
@@ -121,8 +126,10 @@ theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} 
   all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
 
 /-- A zero step of `ZeroStepOK`: its subobject, of `k` bytes at offset
-`off`, inside the object's first `n` bytes, with no volatile part and no
-bit-field. -/
+`off`, inside the object's first `n` bytes, not a bit-field, and with
+`hasVolatile` false of its type (the type's own qualifier, through
+array element types; members of a structure or union are not inspected,
+as the slice has no `volatile` member). -/
 def ZeroStepOK (L : Linked) (a : Act) (ty : QualType) (n : Nat) (s : InitStep) : Prop :=
   ∃ path off sty k, s = .zero path ∧ subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) ∧
     hasVolatile sty = false ∧ objSize L.target (L.comps a.unit) sty.ty = some k ∧ off + k ≤ n ∧
@@ -225,11 +232,14 @@ theorem exec_zeroSlots {a stk} {b : BlockId} {blk : Block} {ty : QualType} {n : 
 theorem notAsm_initHold {b ty pre path e post} : NotAsm (.initHold b ty pre path e post) := by
   intro _ _ _ _ _ h; cases h
 
-/-- **A declaration `T x = {0};` of a local aggregate**: steps a store of
-`0` into an integer subobject (the first scalar) and zero steps
-(`ZeroStepOK`) for the rest. Every execution leaves the object's `n`
-bytes zero (`zeroMem`), whichever order C17 6.7.9p23 lets the store's
-value be evaluated in. -/
+/-- **A declaration `T x = {0};` of a local structure, union or array of
+them** (`holdsComp`; not an array of scalars): steps a store of `0` into
+an integer subobject (the first scalar) and zero steps (`ZeroStepOK`)
+for the rest. Every execution leaves the object's `n` bytes zero
+(`zeroMem`), padding included by `Step.initAgg`'s zero prefill (the
+model's choice for bytes C17 6.2.6.1p6 leaves unspecified), on both the
+immediate-store path (`Step.initStore`) and the held-value path
+(`Step.initEarly`). -/
 theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array SubobjectStep} {e : Ast.Expr}
     {zs : List InitStep} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {b : BlockId} {lv : LocalVar}
     {n : Nat} {blk : Block} {off : Nat} {sty : QualType} {kk : Nat} {sg : Bool} {al : Nat}

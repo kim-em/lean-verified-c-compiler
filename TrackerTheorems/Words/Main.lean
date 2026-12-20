@@ -18,7 +18,8 @@ its contract (`main_spec`). The steps:
 * the fill loop stores `word k` in `data[k]`, silently (`fill_loop`);
 * `s = checksum(data, 8);` stores `sumTo 8` in `s`, silently
   (`exec_asgCallVStmt` with `ckCallee`);
-* `i = 28;` and the hexadecimal loop write the checksum's 8 digits
+* `i = 28;` and the hexadecimal loop attempt to write the checksum's 8
+  digits via `putchar` (each call answered as the contract allows)
   (`hexLoop_spec`, its invariant `WInv` with `s` holding the checksum and
   `i` the shift);
 * `putchar('\n')`, then `return 0`.

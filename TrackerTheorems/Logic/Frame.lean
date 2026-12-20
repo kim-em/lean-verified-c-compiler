@@ -36,12 +36,17 @@ die, then the parameters', and if the body's memory after the entry
 kept the frame's (`Keeps M M₂`), the result keeps the caller's memory
 (`Keeps.frame`, `Keeps.frame_consistent`; a body that compares pointers
 records placement constraints and keeps it only up to them, `KeepsP`, as
-`find`'s does). A block may also hold objects of any type and alignment
-(`LocalObj`: an array, `unsigned data[8];`, of 32 bytes aligned to 16,
-`localAlign`): each is placed at the next slot rounded up to its
-alignment (`alignUp`, `CallSlot.allocAligned`), and the block is entered
-from a stack slot (`allocLocals_slots`) or, at `main`'s entry, from a
-sound memory (`allocLocals_memOK`). `IntVar.x86` gives the x86-64 layout of every integer
+`find`'s does). A block may also hold other automatic objects
+(`LocalObj`: writable, so not `const`, with no `volatile` bytes, of an
+alignment that divides 8 or that 8 divides; an array, `unsigned
+data[8];`, of 32 bytes aligned to 16, `localAlign`): the proof places
+each at the next slot rounded up to its alignment (`alignUp`,
+`CallSlot.allocAligned`; the results expose a `CallSlot` at or above
+the start, not these exact addresses), and the block is entered from a
+stack slot (`allocLocals_slots`) or, at `main`'s entry, from a sound
+memory (`allocLocals_memOK`, with no slot witness). `CallSlot`'s
+placements are `Mem.Consistent` ones; it asks no `Bounded`, so reading
+them as realizable addresses needs a separate bound. `IntVar.x86` gives the x86-64 layout of every integer
 kind of `x86Ints` (the integer types other than `_Bool` and the 128-bit
 kinds), `PtrVar.x86` of every pointer to an object type.
 -/
@@ -542,8 +547,9 @@ theorem CallSlot.of_memOK {m : Mem} (hok : MemOK m) : ∃ pl X, CallSlot m pl X 
 section
 variable {m : Mem} {pl : BlockId → Nat} {X : Nat}
 
-/-- `X` rounded up to a multiple of `al`: the lowest address at or above
-`X` a block aligned to `al` may start at. -/
+/-- `X` rounded up to a multiple of `al`, for `0 < al`: the lowest
+address at or above `X` a block aligned to `al` may start at (`alignUp X
+0` is 0, so the allocation lemmas ask `0 < al`). -/
 def alignUp (X al : Nat) : Nat := (X + al - 1) / al * al
 
 theorem le_alignUp (X : Nat) {al : Nat} (h : 0 < al) : X ≤ alignUp X al := by
@@ -578,8 +584,10 @@ theorem le_slotSize (n : Nat) : n ≤ slotSize n := by unfold slotSize; omega
 /-- **An allocation of any object, placed at `X` rounded up to its
 alignment** (`alignUp`): of `n` bytes aligned to `al`, an alignment that
 divides 8 (a scalar's) or that 8 divides (an array of 16 bytes or more,
-aligned to 16 on x86-64, `localAlign`), its volatile ranges, kind, owner
-and register-likeness any. The next slot is `slotSize n` bytes on. -/
+aligned to at least 16 on x86-64, `localAlign`), its volatile ranges,
+kind, owner and register-likeness any. The next slot is `slotSize n`
+bytes on. The placement is a `Mem.Consistent` one (`CallSlot` asks no
+`Bounded`). -/
 theorem CallSlot.allocAligned (h : CallSlot m pl X) {n al : Nat} (hal : 0 < al) (h8 : al ∣ 8 ∨ 8 ∣ al)
     (hfit : al + n ≤ addrBound) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
     CallSlot (m.alloc n al vr kd o rl).1 (plAt m pl (alignUp X al)) (alignUp X al + slotSize n) := by
@@ -841,13 +849,15 @@ theorem allocLocals_objs : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Bloc
     · simp only [List.length_cons]; rwa [show X + 8 * (xs.length + 1) = X + 8 + 8 * xs.length by omega]
     · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
 
-/-- **An automatic object of any type** declared `lv`, in a unit whose
+/-- **An automatic object** declared `lv`, in a unit whose
 composite table is `cs`: of `n` bytes, its block aligned to `al` (its
 `localAlign`: for an array of at least 16 bytes at least 16, System V
 AMD64 ABI §3.1.2), an alignment that divides 8 or that 8 divides,
-writable, with no volatile bytes, and fitting the address space. A
-scalar object is one (`ObjVar.local`), and so is an array of them:
-`unsigned data[8];` is one of 32 bytes aligned to 16. -/
+writable (so not `const`), with no volatile bytes (so not `volatile`),
+and fitting the address space. A scalar of `ObjVar` (`n` bytes already
+aligned to `n`: not, say, an `_Alignas(8) unsigned`) is one
+(`ObjVar.local`), and so is an array of them: `unsigned data[8];` is
+one of 32 bytes aligned to 16. -/
 structure LocalObj (T : Target) (cs : Array Composite) (lv : LocalVar) (n al : Nat) : Prop where
   size : objSize T cs lv.type.ty = some n
   align : localAlign T cs lv = al
@@ -858,7 +868,8 @@ structure LocalObj (T : Target) (cs : Array Composite) (lv : LocalVar) (n al : N
   dvd8 : al ∣ 8 ∨ 8 ∣ al
   fit : al + n ≤ addrBound
 
-/-- A scalar object is an automatic object, aligned to its size. -/
+/-- A scalar of `ObjVar` (of `n` bytes, aligned to `n`) is an automatic
+object of size and alignment `n`. -/
 theorem ObjVar.local {T : Target} {lv : LocalVar} {n : Nat} (h : ObjVar T lv n) (cs : Array Composite) :
     LocalObj T cs lv n n where
   size := h.objSize cs
@@ -883,11 +894,12 @@ theorem LocalObj.alloc_eq {T : Target} {cs : Array Composite} {lv : LocalVar} {n
       m.alloc n al [] (.object true) .unit rl := by
   rw [h.align, h.vol, h.kind]
 
-/-- **A block of automatic objects of any types entered, placed on the
-stack**: as `allocLocals_objs`, for objects of any size and alignment
-(`LocalObj`, an array of 16 bytes or more among them), each placed at
-the slot rounded up to its alignment (`CallSlot.allocAligned`); the
-stack slot after them is at or above `X`. -/
+/-- **A block of automatic objects entered, placed on the stack**: as
+`allocLocals_objs`, for objects of `LocalObj` (an array of 16 bytes or
+more among them). The proof places each at the slot rounded up to its
+alignment (`CallSlot.allocAligned`); the result exposes only the cells,
+agreement on the old blocks and a stack slot after them at or above
+`X`, a `Mem.Consistent` placement. -/
 theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : BlockId → Nat} {X : Nat},
     (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → CallSlot m pl X →
     ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧
@@ -925,10 +937,10 @@ theorem allocLocals_slots : ∀ {xs : List String} {a : Act} {m : Mem} {pl : Blo
     · have := le_alignUp X hi.alPos; have := le_slotSize n; omega
     · rw [hag' b (by rw [alloc_next]; bomega)]; simp [plAt, show b ≠ m.next by bomega]
 
-/-- **A block of automatic objects of any types entered, in a sound
-memory**: as `allocLocals_slots`, from a memory with `MemOK` (`main`'s
-entry, which has no stack slot to start from), the memory after the
-allocations sound. -/
+/-- **A block of automatic objects entered, in a sound memory**: as
+`allocLocals_slots`, from a memory with `MemOK` (`main`'s entry, which
+has no stack slot to start from), the memory after the allocations
+sound (`MemOK`, with no slot witness). -/
 theorem allocLocals_memOK : ∀ {xs : List String} {a : Act} {m : Mem},
     (∀ x ∈ xs, ∃ lv n al, a.localVar x = some lv ∧ LocalObj L.target (L.comps a.unit) lv n al) → MemOK m →
     ∃ m', AllocLocals L a m xs (bindFrom a xs m.next) m' (List.range' m.next xs.length) ∧

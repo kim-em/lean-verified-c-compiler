@@ -235,8 +235,9 @@ end
 `void f(void) { struct r rs[2] = {0}; unsigned d[3]; }`, as the frontend
 gives it: `rs`'s steps are a store of `0` into `rs[0].k` and zero steps
 for `rs[0].v` and `rs[1]` (`exec_initZeroAgg`: every byte zero after,
-whichever order the store's value is evaluated in), and `d` has none
-(`exec_initNone`, an array of integers). -/
+on both the immediate-store path, `Step.initStore`, and the held-value
+path, `Step.initEarly`), and `d` has none (`exec_initNone`, an array of
+integers). -/
 
 def src3 : String := "struct r { unsigned k; unsigned v; }; void f(void) { struct r rs[2] = {0}; unsigned d[3]; }"
 
@@ -283,7 +284,9 @@ theorem rs_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {
   exact exec_initZeroAgg (lv := lvRs) (off := 0) (sty := tUInt) (kk := 4) (sg := false) (al := 4) rfl rfl rfl rfl rfl rfl
     hblk hok.2.1 hsz rfl rfl rfl rfl hok (by decide) rfl hz (.done rfl)
 
-/-- **`unsigned d[3];`**: its 12 bytes stay or become indeterminate. -/
+/-- **`unsigned d[3];`**: its 12 bytes are kept as they are or reset to
+indeterminate (`ResetOf`; C17 6.7.9p10 makes the initial value
+indeterminate). -/
 theorem d_init {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {m : Mem} :
     Exec L3 E log (fun st => ∃ m', ResetOf m 1 12 m' ∧ st = .stmt .null k a3 stk m') (.stmt (.init "d" #[]) k a3 stk m) :=
   exec_initNone_post (lv := lvD) rfl rfl rfl rfl
@@ -353,13 +356,38 @@ example : alignUp 8 16 = 16 ∧ alignUp 16 16 = 16 ∧ slotSize 32 = 32 ∧ slot
 
 `memberPtr` refuses a structure that does not fit the object from the
 pointer on (C17 6.5.2.3p4 designates a member of an object of the
-structure's type), and `castPtr` a pointer misaligned for the new
-pointee (6.3.2.3p7). Dropping either check makes these fail. -/
+structure's type), even when the selected member alone would fit, and
+`castPtr` a pointer misaligned for the new pointee (6.3.2.3p7), by its
+offset or by its block's recorded alignment, after first trying the
+qualifier-only case (6.3.2.3p2). Dropping any of these checks makes one
+of them fail. -/
 
 /-- A block of 12 bytes holds no `struct s` (16 bytes). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
     (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+
+/-- The first member `int a` (offset 0, 4 bytes) fits a 12-byte block,
+but the whole `struct s` (16 bytes) does not: still refused. -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+
+/-- Offset 0 of a live block whose recorded alignment is 1: no conversion
+of `unsigned char *` to `unsigned *` (the block's alignment check). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0) = none := by
+  have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
+  have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  simp (config := { decide := true }) [h4, hal]
+
+/-- Adding `const` keeps even a misaligned pointer, of any block: the
+qualifier-only case is tried before the alignment check. -/
+example {a : Act} {m : Mem} {b : BlockId} :
+    castPtr ⟨L, a⟩ m tPUInt.ty (.pointer (.mk (.int .uint) { const := true } none)) (.blk b 2) =
+      some (.blk b 2) :=
+  castPtr_addsQuals (by decide)
 
 /-- Offset 2 is misaligned for `unsigned` (4 bytes): no conversion of
 `unsigned char *` to `unsigned *` there. -/

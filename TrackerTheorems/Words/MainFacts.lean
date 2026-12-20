@@ -15,7 +15,8 @@ bytes aligned to 16 (`LocalObj`), `s` an `unsigned`, `i` an `int`. The
 values of the fill loop's expressions: its test `i < 8`
 (`pureVal_ltC`), the location of `data[i]`, `4 i` bytes into `data`'s
 block (C17 6.5.2.1p2, 6.3.2.1p3, 6.5.6p8; `locVal_elemD`), and the value
-stored there, `word i` (C17 6.2.5p9, 6.3.1.3p2; `pureVal_fillR`); and
+stored there, `word i` (C17 6.3.1.3p1 for the conversion of `i + 1`,
+in range; 6.2.5p9 for the wrapping multiplication; `pureVal_fillR`); and
 `data` converted to `const unsigned *`, the start of its block, for the
 call of `checksum` (C17 6.3.2.3p2; `ptrVal_dataArg`).
 -/
@@ -101,7 +102,7 @@ end
 /-! ### `data`'s block -/
 
 /-- **Element `j < 8` of `data`** is a slot of 4 bytes aligned to 4, in a
-block of 32 bytes aligned to 16. -/
+block of at least 32 bytes aligned to a multiple of 16. -/
 theorem slotAt_elem {M : Mem} {b : BlockId} (h : CellAt M b 32 16) {j : Nat} (hj : j < 8) :
     SlotAt M b (4 * j) 4 4 := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := h

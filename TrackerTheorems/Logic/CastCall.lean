@@ -17,11 +17,16 @@ another pointer type,
     static const unsigned char *bytes_of(const unsigned *w) { return (const unsigned char *)w; }
 
 (`CastFn`: the shape of the definition, the conversion a
-`pointerToPointer` one, C17 6.3.2.3p7), meets the generic callee
-interface (`castCallee`, `CalleeSpec`): a call with the argument a
-pointer `.blk b o` into a live block, aligned for the result's pointee
-type (`CastArg`; for a character type, every pointer is), returns the
-same pointer, silently, in a sound memory that keeps the caller's.
+`pointerToPointer` one: C17 6.3.2.3p7 between object pointer types,
+6.3.2.3p2 when it adds qualifiers, 6.3.2.3p1 to or from `void *`), meets
+the generic callee interface (`castCallee`, `CalleeSpec`): a call with
+the argument a block pointer `.blk b o` of a live block, `o` and the
+block's recorded alignment multiples of the alignment `ptrAlign` gives
+for the result's pointee type (`CastArg`; for an ordinary character
+pointee that is 1 on this target, so every offset qualifies), returns
+the same pointer, silently, in a sound memory that keeps the caller's.
+`CastArg` asks no bounds: callers establish those for any later access
+(C17 6.5.3.2p4, 6.5.6p8).
 
 * `ptrVal_rdLocal`: the rvalue of a pointer local is the pointer its
   cell holds;
@@ -42,9 +47,10 @@ theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l�
     ptrVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂) = some q := by
   simp [ptrVal, readPtr, ht, hd, hb, ha, hq]
 
-/-- **`(T *)x`**, for a pointer local `x` holding `.blk b o`, a pointer
-into a live block with `o` and the block's alignment multiples of the
-alignment of `T` (C17 6.3.2.3p7): the same pointer. -/
+/-- **`(T *)x`**, for a pointer local `x` holding `.blk b o`, a block
+pointer of a live block with `o` and the block's recorded alignment
+multiples of the alignment `ptrAlign` gives for `T` (C17 6.3.2.3p7
+between object pointer types): the same pointer. No bounds are asked. -/
 theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q₀ q : QualType} {l₁ l₂ l₃ : SrcPos}
     {f₁ f₂ : Bool} {b bx : BlockId} {o : Nat} {blk : Block}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hbx : refBlock X (.local x) = some bx)
@@ -88,9 +94,11 @@ structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body 
   body_eq : ∃ l₁ l₂ l₃ f₁ f₂, body.body = .block #[] #[castRetS pn tP tR l₁ l₂ l₃ f₁ f₂]
 
 /-- **What a call of the cast function needs of the memory**: its block
-`bf` live, and the argument `.blk b o` a pointer into a live block, `o`
-and the block's alignment multiples of the alignment of `q`, the
-result's pointee type. -/
+`bf` live, and the argument `.blk b o` a block pointer of a live block,
+`o` and the block's recorded alignment multiples of the alignment
+`ptrAlign` gives for `q`, the result's pointee type. No size or bounds
+check: callers establish what a later access needs (C17 6.5.3.2p4,
+6.5.6p8). -/
 def CastArg (L : Linked) (u : Nat) (sym : String) (bf b o : Nat) (q : QualType) (m : Mem) : Prop :=
   (∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) sym) ∧
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ ptrAlign L.target (L.prog u) q ∣ o ∧

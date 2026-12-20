@@ -14,7 +14,7 @@ of an array of the 8 words (`DataBlock`) and `bytes_of`'s block live,
 `checksum` returns `sumTo 8`, silently, the caller's memory kept once
 its frame dies (`ckSpec`). The proof is by a loop invariant
 (`ck_loop`, by induction on the passes left): after `j` passes the
-memory `M` is the entry memory with the block of `s` and `i` pushed
+memory `M` is the entry memory with the blocks of `s` and `i` pushed
 (`F`, `Pushed`), then kept (`Keeps F M`): `s` holding `sumTo j`, `i`
 holding `j` (`CkFrame`). A pass declares `b` and `w` (`allocLocals_memOK`),
 calls `bytes_of(&data[i])`, which returns its argument
@@ -58,7 +58,7 @@ end
 /-! ### The loop's invariant -/
 
 /-- **The memory of `checksum`'s loop after `j` passes**, from the
-caller's `m`: the block of `s` and `i` pushed onto the entry memory
+caller's `m`: the two blocks of `s` and `i` pushed onto the entry memory
 (`F`), then kept (`Keeps F M`: every later block dead, the loop body's),
 the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
 structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where

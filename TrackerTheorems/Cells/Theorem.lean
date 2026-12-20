@@ -80,7 +80,8 @@ the environment's stops, breaches and idles after a prefix of it
 theorem c_run : Common.CSpecOf program (Common.Outcome outputS) := c_run_of main_spec sumSpecOK
 
 /-- **The C theorem** (`Spec.lean`, `CSpec`): line 0 of the characters
-the program passes to `putchar` is `63042`. -/
+the program passes to `putchar` is `63042`, as far as it gets where the
+environment cuts it short (`Common.Says`). -/
 theorem c_spec : CSpec := c_spec_of main_spec sumSpecOK
 
 end TrackerTheorems.Cells

@@ -141,7 +141,10 @@ whose object is the cell `b` (`AsgVar`) and `g` returning the integer
 `v` with its arguments as in `exec_callV` (`CalleeSpec`), from a sound
 memory `m₀` the caller's variables are in, every execution makes the
 call of `g` and stores `v` in the cell, in a sound memory `M` that keeps
-`m₀` (`storeMem M b n v`), the assignment's value `v`. -/
+`m₀` (`storeMem M b n v`), the assignment's value `v`. The right operand
+is the bare call, with no separate assignment conversion in the AST: the
+C reading (C17 6.5.16.1p2, 6.5.16p3) holds when the frontend needs none,
+`v` already of `x`'s type. -/
 theorem exec_asgCallV {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop}
     {lhs : Ast.Expr} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
     {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId}
@@ -299,7 +302,7 @@ theorem exec_asgCallV {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         simp [μa, μ, μl]
 
 /-- **`x = g(e₁, …, eₙ);`**, the statement: `exec_asgCallV`, its value
-discarded. -/
+discarded (with its premise of no separate assignment conversion). -/
 theorem exec_asgCallVStmt {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {Q : State → Prop} {a : Act}
     {I : Mem → Prop} {lhs : Ast.Expr} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos}
     {es : Array Ast.Expr} {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos}

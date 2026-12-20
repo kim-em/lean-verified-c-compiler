@@ -41,13 +41,19 @@ only.
   (as above) of a pure value, with integer conversions and arithmetic,
   signed overflow undefined (the rule's side condition).
 * `Arrays`: the read of an element of a named array, `a[k]`.
-* `Lvalue`: the location of a member (`e.i`, `p->i`) or of `*p`
-  (`locVal`), reads through it, `&e`, and conversions between object
-  pointer types.
+* `Lvalue`: the runtime designator of a member (`e.i`, `p->i`) or of
+  `*p` (`locVal`); integer reads through `*p` and through a member
+  (of integer bytes), pointer reads of a member only (of a whole stored
+  pointer's fragments; no pointer-valued `*p`); `&e`; and conversions
+  between object pointer types in a supported subset (`castPtr`:
+  adding qualifiers, or a block pointer whose offset and block's
+  recorded alignment suit the target; not null pointers).
 * `exec_assignLStmt`: assignment `lhs = e` of an integer or a pointer
   through such an lvalue (`AssignLv`).
-* `exec_initZeroAgg`: `T x = {0};` for a local aggregate, which leaves
-  its bytes zero (`InitAgg`).
+* `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
+  array of them whose first scalar is an integer, which leaves its bytes
+  zero, padding included by the model's prefill (`Step.initAgg`)
+  (`InitAgg`).
 * `Rules`: the statement rules `c_exec` applies.
 * `Cond`: conditions (`condVal`): pointer `==` and `!=` within one live
   block, which ends in an observed memory (`Observed`), and `!`, `&&`

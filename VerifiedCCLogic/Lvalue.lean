@@ -7,16 +7,22 @@ import VerifiedCCLogic.Pure
 /-!
 # Lvalues other than variables: locations, reads, `&` and pointer casts
 
-`locVal` (`Pure`) gives the location an lvalue designates without
+`locVal` (`Pure`) computes the runtime designator of an lvalue without
 evaluating it against `C.Step`: a variable's block at offset 0, `*p` the
-pointer `p` evaluates to, and the member `e.i` (and `p->i`, which the
-frontend gives as `(*p).i`) the location of `e` moved by the member's
-offset (`memberPtr`, C17 6.5.2.3p3, p4, 6.7.2.1p15, p16). `PE` evaluates
-them step by step (`PE.mloc`, `PE.member`) and reads through them
-(`PE.mload`, `PE.mpload`); `&e` is `e`'s location as a pointer value
+pointer `p` evaluates to (which may be null or otherwise not designate
+an object: C17 6.5.3.2p3 permits `&*p` then, p4 forbids the access), and
+the member `e.i` (and `p->i`, which the frontend gives as `(*p).i`) the
+location of `e` moved by the member's offset (`memberPtr`, C17
+6.5.2.3p3, p4, 6.7.2.1p15, p16). Whether the designator can be accessed
+is checked separately, by `memberPtr` for a member and by the read and
+store checks (`ReadOK`) for a load or store. `PE` evaluates them step by
+step (`PE.mloc`, `PE.member`) and reads through them: an integer read of
+`*p` or of a member (`PE.mload`), and a pointer read of a member only
+(`PE.mpload`; there is no pointer-valued read of `*p`, such as `*pp`
+for `long **pp`). `&e` is `e`'s location as a pointer value
 (`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types
-leaves the value unchanged (`PE.pconv`, 6.3.2.3p2, p7) where `castPtr`'s
-alignment check passes.
+leaves the value unchanged (`PE.pconv`, 6.3.2.3p2, p7) in the cases
+`castPtr` supports.
 
 This module gives the equations the program proofs rewrite with:
 
@@ -24,13 +30,19 @@ This module gives the equations the program proofs rewrite with:
   composite table, within a live object;
 * `locVal_var`, `locVal_deref`, `locVal_member`: the three lvalues;
 * `pureVal_memberInt`, `ptrVal_memberPtr`: integer and pointer reads of
-  a member;
+  a member, the first of integer bytes only, the second of the eight
+  fragments of one stored pointer only (`ptrCellAt`: zero bytes, such as
+  `{0}` leaves in a pointer member, are not covered);
 * `ptrVal_addrOf`: `&e`;
 * `castPtr_addsQuals`, `castPtr_aligned`, `ptrVal_pconv`: pointer
   conversions, adding qualifiers (6.3.2.3p2) or to a type the
   pointer is suitably aligned for (6.3.2.3p7);
-* `volFree_member`: a member of a non-`volatile` object, not declared
-  `volatile` itself.
+* `volFree_member`: `volFree` (the `namedObj` check) carries from `e` to
+  `e.i` when the member is not declared `volatile`; this is not the C
+  qualifier of the lvalue (a member reached through a pointer to a
+  `volatile` structure is `volatile`, 6.5.2.3p4, which the reads check
+  instead: `intTy`/`ptrTy` of the lvalue's AST type, and `ReadOK`'s
+  block `volatile` ranges).
 -/
 
 namespace VerifiedCC.Logic
@@ -55,7 +67,9 @@ theorem locVal_var {r : VarRef} {t : QualType} {l : SrcPos} {b : BlockId} (hb : 
     locVal X m (.mk (.var r) t .lvalue l) = some (.blk b 0) := by
   simp [locVal, hb]
 
-/-- The location `*p` designates: the value of `p` (C17 6.5.3.2p4). -/
+/-- The designator `*p` computes: the value of `p` (C17 6.5.3.2p4), which
+need not designate an object (it may be null); the reads and stores
+check access separately. -/
 theorem locVal_deref {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} :
     locVal X m (.mk (.deref p sb) t .lvalue l) = ptrVal X m p := by
   simp [locVal]
@@ -67,7 +81,10 @@ theorem locVal_member {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} 
   cases locVal X m e <;> rfl
 
 /-- **The integer read of a member** `e.i` (or `p->i`), of a type `t`
-whose access is the chunk `.int n s` at alignment `al`. -/
+whose access is the chunk `.int n s` at alignment `al`: `cellValAt`,
+defined only when those `n` bytes are integer bytes (not, for example,
+after a pointer was stored into an overlapping union member, C17
+6.5.2.3p3, footnote 97). -/
 theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat}
     (ht : intTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
@@ -79,7 +96,11 @@ theorem pureVal_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualTy
   simp [ht, hv, hl, hacc]
 
 /-- **The pointer read of a member** `e.i` (or `p->i`), of a pointer type
-`t` whose access is a pointer chunk at alignment `al`. -/
+`t` whose access is a pointer chunk at alignment `al`: `ptrCellAt`,
+defined only when the eight bytes are the fragments of one stored
+pointer. Zero integer bytes (a pointer member of `struct S s = {0};`,
+null under C17 6.7.9p10, p21) are not covered: `C.Step` reads them by
+`Mem.Decode.ptrInts`, which also changes the memory (`ambNext`). -/
 theorem ptrVal_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos} {f₁ f₂ : Bool}
     {ty : QualType} {cat : ValueCat} {l' : SrcPos} {b : BlockId} {off al : Nat}
     (ht : ptrTy t = true) (hv : volFree X (.mk (.member e c i) t .lvalue l) = true)
@@ -100,10 +121,13 @@ theorem castPtr_addsQuals {q₀ q : QualType} {p : Ptr} (h : addsQuals (.pointer
     castPtr X m (.pointer q₀) (.pointer q) p = some p := by
   simp [castPtr, h]
 
-/-- A conversion to a pointer to `q` keeps a pointer into a live block
-when its offset and the block's alignment are multiples of `q`'s
-alignment (C17 6.3.2.3p7: the result is unspecified otherwise, which the
-semantics makes undefined). -/
+/-- A conversion to a pointer to `q` keeps a block pointer of a live block
+when its offset and the block's recorded alignment are multiples of the
+alignment `ptrAlign` gives for `q`. These are sufficient conditions, not
+C's: a pointer can be aligned for `q` with a weaker recorded block
+alignment (a placement that was revealed or forced), which this lemma
+does not cover. A conversion that yields a misaligned pointer is
+undefined (C17 6.3.2.3p7), at the conversion itself. -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
@@ -118,9 +142,13 @@ theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : Va
     ptrVal X m (.mk (.conv .pointerToPointer e f₁ f₂) ty cat l) = castPtr X m e.ty.ty ty.ty p := by
   simp [ptrVal, hp]
 
-/-- **A member of a non-`volatile` object is not `volatile`** when the
-member's own type is not (C17 6.5.2.3p3: the member's type has the
-qualifiers of both). -/
+/-- **`volFree` carries to a member**: if `volFree X e` holds and member `i`
+is not declared `volatile`, then `volFree` holds for `e.i`. `volFree` is
+the `namedObj` check, which finds the object only through named
+variables: this does not prove the C lvalue type unqualified (for
+`volatile struct S *p`, `p->x` is `volatile` under C17 6.5.2.3p4 even
+though this lemma applies); the reads check that through `intTy`/`ptrTy`
+of the lvalue's AST type and `ReadOK`'s block `volatile` ranges. -/
 theorem volFree_member {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos}
     (he : volFree X e = true)
     (hm : ∀ mb, memberOf (X.L.comps X.act.unit) c i = some mb → mb.type.quals.volatile = false) :

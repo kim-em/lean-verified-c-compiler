@@ -343,8 +343,11 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
 
 end
 
-/-- **`main`'s precondition at its entry**: no definition of `putchar`
-fixed, the blocks of `print_long` and `putchar` (`PlBlocks`) and of
+/-- **`main`'s precondition at its entry**: any fixed definition of
+`putchar` one the calls agree with (`ExtInv`, which also admits a
+memory where a compatible definition is already fixed; at the actual
+startup none is), the blocks of
+`print_long` and `putchar` (`PlBlocks`) and of
 `sum_chain` alive, `pool`'s the 1024-byte private writable object it is
 at startup (`PoolBlock`), and the next block id past the symbols'. -/
 def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=

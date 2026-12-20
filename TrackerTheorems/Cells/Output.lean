@@ -8,8 +8,9 @@ import TrackerTheorems.Decimal
 # cells: the output the program is meant to write
 
 The specification of `cells.c` in Lean, with no reference to how the C
-code computes it. After `main`'s first loop, cell `i < 63` of the pool
-links to cell `i + 1` and cell 63 holds the number 42, so the chain from
+code computes it. After `main`'s first loop and the two stores that
+follow it, cell `i < 63` of the pool links to cell `i + 1` and cell 63
+holds the number 42, so the chain from
 cell `i` has `63 - i` links and ends in 42: `chainSum i`, the value
 `sum_chain` returns for it, is `(63 - i) * 1000 + 42`. `output` is what
 `main` passes to `putchar`: for each `i` in `0, 9, …, 63`, the decimal
@@ -44,9 +45,11 @@ def output : List Char := (starts.map line).flatten
 
 /-- The specification's output is the program's expected output
 (a copy of `scripts/tracker/classics/cells.expected`), by computation
-on the copied literal. The theorem does not read the file: the tracker's
-run comparison (`tests/tracker_test.py`) checks gcc's and clang's runs of
-the program against it. -/
+on the copied literal. The theorem does not read the file, and no test
+compares the copy with it: the tracker's run comparison
+(`tests/tracker_test.py`) checks the program's runs against the file,
+GCC's (the check is skipped on a host without GCC) and Clang's when
+Clang is available. -/
 theorem output_eq : output = "63042\n54042\n45042\n36042\n27042\n18042\n9042\n42\n".toList := by
   decide +kernel
 

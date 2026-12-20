@@ -76,7 +76,9 @@ theorem WInv.of_low (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb
     ci := cellAt_eqB (hlow (b + 2) (by bomega)) h.ci
     priv := fun c h1 h2 blk hb => h.priv c h1 h2 blk (by rw [← hlow c h2]; exact hb) }
 
-/-- A call keeps `WInv`. -/
+/-- A call that satisfies `Keeps` (such as the internal `checksum` call)
+keeps `WInv`; a `putchar` call that binds its definition changes the
+external definitions instead, `WInv.bindExt`. -/
 theorem WInv.keeps (h : WInv L E u bb bk bc bh N b M) (hlt : ∀ b', b' ∈ [bb, bk, bc, bh] → b' < N)
     (hk : Keeps M M') (hok : MemOK M') : WInv L E u bb bk bc bh N b M' :=
   h.of_low hlt (fun c hc => hk.old c (by have := h.next; bomega)) hk.next_le hok (h.ext.of_ext hk.ext)

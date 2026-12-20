@@ -923,12 +923,14 @@ program has:
   index, reporting -1 when it is 12, past the table; for cells,
   `Common.Piece '\n' 0 "63042"`: line 0 is `63042`, the chain from the
   pool's first cell, 63 links each counted 1000 and the 42 in its last
-  cell, `sum_chain` following each cell's pointer member of a union;
+  cell, `sum_chain` following the pointer member of a union in each
+  link cell;
   for words, `Common.Piece '\n' 0 "45442d69"`: line 0 is the checksum's
   8 hexadecimal digits, `checksum` reading each word through its
   character view converted back to a pointer to the word; for records,
   `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
-  structures, each read back through a pointer to the structure), or, where the
+  structures, `checksum` reading each record's `key` and `val` members
+  through the pointer converted back to the structure's type), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

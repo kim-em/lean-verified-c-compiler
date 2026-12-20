@@ -46,8 +46,8 @@ evaluation:
 (the frontend gives each `for`'s first clause as a statement before it,
 in a block, `struct rec` as the unit's composite 10, `r->key` as
 `(*r).key`, `recs`'s initialiser as a store of `0` into `recs[0].key`
-and zero steps for `recs[0].val` and `recs[1]` to `recs[5]` (C17
-6.7.9p10, p21), and ends `main`'s block with the `return 0;` it adds
+(reached by brace elision, C17 6.7.9p20) and zero steps for
+`recs[0].val` and `recs[1]` to `recs[5]` (6.7.9p10, p21), and ends `main`'s block with the `return 0;` it adds
 after the last statement, C17 5.1.2.2.3p1, unreached).
 -/
 

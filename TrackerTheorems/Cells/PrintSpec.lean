@@ -29,8 +29,10 @@ chains, at most 63042), its parameter bound by the generic integer frame
 (`bindParams_args`: one cell at the caller's `m.next`, `plEntry`, in the
 activation `plAct`), every execution makes the calls of `putchar` for
 `decimal n` (`Common.Writes`, each answered as the contract allows) and
-returns no value, the caller's memory kept but for the definitions the
-first external call binds (`KeepsE`), or the environment, in control
+returns no value, the caller's memory kept but for the external
+definitions (`KeepsE`, which sets the whole external-definition map
+aside), with any fixed `putchar` definition one the calls agree with
+(`ExtInv`), or the environment, in control
 during a call of `putchar`, idles there for ever or breaks its contract.
 It is stated in the open semantics (`Reach`), as ptrdiff's `PrintSpec`
 is.
@@ -140,7 +142,8 @@ and every state waiting in a call of `putchar` allowed (`W`), a
 derivation of `Reach` to its return of no value, in any activation of
 `print_long` (`a'.fn = plDecl`), the calls made (`Writes (decimal n)`,
 each having returned as the contract allows) and `m` kept but for the
-definitions an external call binds (`KeepsE`), the memory sound and
+definitions (`KeepsE`, which sets the whole external-definition map
+aside: no other external binding is promised kept), the memory sound and
 `ExtInv`, from which the continuation goes on; the states waiting in a
 call (where the environment may idle, or break its contract) are its
 allowed waits. -/
@@ -154,8 +157,10 @@ def PrintSpec (L : Linked) (E : EnvSpec) (u bp bc : Nat) : Prop :=
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.stmt plBody.body (.endBlock (List.range' m.next 1) .stop) (plAct u m.next) stk (plEntry m n), log)
 
-/-- **The hypothesis `main`'s proof takes**: `print_long`'s
-specification holds of every link and environment with `PlLink`. -/
+/-- **`print_long`'s specification at every link**: it holds of every
+link and environment with `PlLink`, the quantified claim `printSpecOK`
+(`Print.lean`) proves; `main`'s proof takes its specialization, a
+`PrintSpec` at one link. -/
 abbrev PrintSpecOK : Prop := ∀ {L : Linked} {E : EnvSpec} {u bp bc : Nat}, PlLink L E u bp bc → PrintSpec L E u bp bc
 
 end TrackerTheorems.Cells

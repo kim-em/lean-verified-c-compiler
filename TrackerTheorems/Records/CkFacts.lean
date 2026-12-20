@@ -17,11 +17,13 @@ import VerifiedCCLogic.IncDec
 What `checksum`'s proof assumes of the link (`CkLink`), with which
 `bytes_of` is a cast function (`CkLink.castFn`: its body returns its
 parameter converted to `const unsigned char *`, C17 6.3.2.3p7); the
-layout of `struct rec` (the unit's composite 10: 8 bytes, aligned to 4,
-`key` at offset 0 and `val` at 4, C17 6.7.2.1p15); the activations of
+layout of `struct rec` in the frozen x86-64 Linux unit (its composite
+10: 8 bytes, aligned to 4, `key` at offset 0 and `val` at 4; C17
+6.7.2.1p15, p17 give the layout rules, the numbers are the target's);
+the activations of
 `checksum`'s body and of its loop's body, their locals' blocks and types;
-what the caller's array of records is (`RecBlock`: an object of 48 bytes
-aligned to 16, record `k`'s members the `unsigned` values `key k` and
+what the caller's array of records is (`RecBlock`: an object of at least
+48 bytes aligned to a multiple of 16, record `k`'s members the `unsigned` values `key k` and
 `val k` at bytes `8 k` and `8 k + 4`); and the values the body computes:
 
 * `argVals_elemP`: `&recs[i]`, the argument of `bytes_of`, is the
@@ -32,7 +34,8 @@ aligned to 16, record `k`'s members the `unsigned` values `key k` and
   `r` points to (6.5.2.3p4);
 * `pureVal_stepE`: `(s << 7 | s >> 25) ^ (r->key * 31u + r->val)` is
   `step s k v` (6.5.5p4, 6.5.6p5, 6.5.7p4–5, 6.5.11, 6.5.12, the
-  `unsigned` arithmetic modulo `2 ^ 32`, 6.2.5p9).
+  `unsigned` arithmetic modulo `2 ^ 32`, 6.2.5p9, `unsigned` being 32
+  bits on the x86-64 Linux target).
 -/
 
 namespace TrackerTheorems.Records
@@ -60,7 +63,8 @@ theorem compSize_rec : compSize program.composites 10 = some 8 := by rfl
 /-- **What the proof of `checksum` assumes of the link**: unit `u` is
 `program`, it defines `bytes_of` and `checksum`, `bytes_of`'s block is
 `bb`, with their types and parameter types compatible with themselves
-(what a call checks). That the blocks are live is `CkBlocks`'s. -/
+(what a call checks). That the blocks are live is `BoBlock`'s (for the call of
+`bytes_of`) and `CkBlock`'s (for `checksum`), which `CkInv` combines. -/
 structure CkLink (L : Linked) (u bb : Nat) : Prop where
   target : L.target = Target.x86_64_linux
   prog : L.prog u = program
@@ -118,8 +122,8 @@ theorem RecBlock.of_blocks {bd : BlockId} {m m' : Mem} (h : RecBlock bd m) (he :
   refine ⟨cellAt_eqB he hc, fun k hk => ?_⟩
   rw [cellValAt_eqB he, cellValAt_eqB he]; exact hw k hk
 
-/-- The `key` of a record `k < 6` is an `unsigned` (by evaluation: the
-kernel does not unfold `key` at a variable). -/
+/-- The `key` of a record `k < 6` is an `unsigned` (by a case split on
+`k`, evaluated at each concrete value). -/
 theorem key_lt {k : Nat} (hk : k < 6) : key k < 2 ^ 32 := by
   rcases k with _ | _ | _ | _ | _ | _ | k
   all_goals first | decide | omega

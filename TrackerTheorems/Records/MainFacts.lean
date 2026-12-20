@@ -14,12 +14,17 @@ import VerifiedCCLogic.InitAgg
 `b + 2` in the activation `mA u b`: `recs` an automatic array of 6
 `struct rec`, 48 bytes aligned to 16 (`LocalObj`), `s` an `unsigned`,
 `i` an `int`. Its declaration `struct rec recs[6] = {0};` leaves its 48
-bytes zero (C17 6.7.9p10, p21; `exec_initRecs`). The values of the fill
+bytes zero (the explicit `0` reaches `recs[0].key` by brace elision, C17
+6.7.9p20, the rest implicitly, p10, p21; all 48 bytes zero is the
+result for this layout, which has no padding, and `Step.initAgg`'s
+prefill; `exec_initRecs`). The values of the fill
 loop's expressions: its test `i < 6` (`pureVal_ltC`), the locations of
 `recs[i].key` and `recs[i].val`, `8 i` and `8 i + 4` bytes into
 `recs`'s block (C17 6.5.2.1p2, 6.3.2.1p3, 6.5.6p8, 6.5.2.3p3;
 `locVal_elemM`), and the values stored there, `key i` and `val i` (C17
-6.2.5p9, 6.3.1.3p2, 6.5.11; `pureVal_keyE`, `pureVal_valE`); and `recs`
+6.3.1.3p1 for the in-range conversions of `i + 1` and `i`, 6.2.5p9 for
+the wrapping multiplication, 6.5.11; `pureVal_keyE`, `pureVal_valE`);
+and `recs`
 converted to `const struct rec *`, the start of its block, for the call
 of `checksum` (C17 6.3.2.3p2; `ptrVal_recsArg`).
 -/

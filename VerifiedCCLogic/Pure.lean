@@ -20,21 +20,29 @@ by.
   types, unary minus and complement (`intUnary`: `-INT_MIN` has no value)
   and logical negation of such, or the read of an integer through a pointer, `*p` (the
   frontend's `a[k]` is `*(a + k)`), at any offset of a live object,
-  read-only ones included (`cellValAt`), or the difference `p - q` of
-  two pure pointer expressions (`ptrDiffVal`); `none` if `e` is of no
-  such form or an operation in it is undefined (`intArith`).
+  read-only ones included (`cellValAt`), the integer read of a member
+  `e.i` or `p->i` (`cellValAt` at the member's location), or the
+  difference `p - q` of two pure pointer expressions (`ptrDiffVal`);
+  `none` if `e` is of no such form or an operation in it is undefined
+  (`intArith`).
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
-  `ptrCellAt`, `readPtr`), the decay of a named array of fixed length (`decayPtr`), and
-  pointer arithmetic within its block, one past the end included
-  (`addPtr`). `pureVal` and `ptrVal` are mutually recursive (an index is
-  an integer expression).
+  `ptrCellAt`, `readPtr`) or of a pointer member (`ptrCellAt` at the
+  member's location; there is no pointer-valued read of `*p`), the
+  decay of a named array of fixed length (`decayPtr`), pointer
+  arithmetic within its block, one past the end included (`addPtr`),
+  `&e` (`locVal`), and a conversion between object pointer types
+  (`castPtr`).
+* `locVal X m e`: the runtime designator of an lvalue `e`: a variable,
+  `*p` or a member (`memberPtr`). `pureVal`, `ptrVal` and `locVal` are
+  mutually recursive (an index is an integer expression).
 * `PE X m e r`: an invariant of the runtime expressions `r` that the
   evaluation of `e` reaches, in any order: each subexpression not yet
   started (`.src`), evaluated (`.val` of its value, an integer or a
   pointer, with some footprint of reads only; `PE` keeps only that
-  property of the footprint, not which reads it has), a variable or a
-  `*p` designated (`.loc` of its cell), or a node with its operands so.
+  property of the footprint, not which reads it has), a variable, a
+  `*p` or a member designated (`.loc` of its location), or a node with
+  its operands so.
   It may also hold of trees no evaluation reaches.
 * `W r`: the work left, which every step decreases.
 -/
@@ -235,7 +243,10 @@ object at `q` (`Red.member`, C17 6.5.2.3p3, p4): `off + offset` within
 the same block, the member's offset its unit's table entry gives
 (6.7.2.1p15, p16), when the whole structure or union fits from `q` in a
 live object (`addPtr` by its size, as `Red.member`'s `Mem.PtrAdd` by the
-size checks) and the offset is at most the size. -/
+size checks) and the offset is at most the size. Only block pointers
+(`.blk`) are covered: `none` for an ambiguous or integer-address pointer,
+whose provenance `Red.member` may resolve and commit, which is left to
+other rules. -/
 def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option Ptr
   | .blk b off =>
     match memberOf (X.L.comps X.act.unit) c i, compSize (X.L.comps X.act.unit) c with
@@ -245,12 +256,18 @@ def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option P
   | _ => none
 
 /-- **A conversion between pointer types** (`Conv.ptrToPtr`, C17
-6.3.2.3p2, p7) keeps the pointer: from `src` to a pointer to `q`, when
-it only adds qualifiers (`addsQuals`), or when the pointer is into a
-live block whose alignment and the offset are multiples of the alignment a
-pointer to `q` must have (`ptrAlign`), so that it is aligned in every
-placement (`aligned_at`). A conversion to a character pointer asks
-alignment 1. Both types must be pointer types (`ConvInSlice`). -/
+6.3.2.3p2, p7), in a supported subset: it keeps the pointer from `src` to
+a pointer to `q` when it only adds qualifiers (`addsQuals`, tried first),
+or when the pointer is a block pointer of a live block whose recorded
+alignment and the offset are multiples of the alignment a pointer to `q`
+must have (`ptrAlign`), so that it is aligned in every placement
+(`aligned_at`). An ordinary character pointee, with no stronger
+alignment on it, asks alignment 1. Both types must be pointer types
+(`ConvInSlice`). Other defined conversions give `none`, not their
+result: a null pointer (`.addr 0`, which 6.3.2.3p4 converts to null),
+other non-block pointers, and a pointer aligned for `q` only by its
+block's placement (revealed or forced) and not by the recorded
+alignment. -/
 def castPtr (X : Ctx) (m : Mem) (src dst : CType) (p : Ptr) : Option Ptr :=
   match src, dst with
   | .pointer _, .pointer q =>
@@ -335,9 +352,12 @@ def ptrVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.addrOf a) _ _ _ => locVal X m a
   | _ => none
 
-/-- **The object an lvalue designates** (module documentation): a
-variable's block, what `*p` points to, a member of the structure or
-union such an lvalue designates (`memberPtr`). -/
+/-- **The runtime designator of an lvalue** (module documentation): a
+variable's block, the value of `p` for `*p` (possibly null or otherwise
+not an object: C17 6.5.3.2p3 permits `&*p`, p4 forbids the access), a
+member of the structure or union such an lvalue designates
+(`memberPtr`, which checks the composite fits). Loads and stores check
+access separately (`ReadOK`). -/
 def locVal (X : Ctx) (m : Mem) : Ast.Expr → Option Ptr
   | .mk (.var r) _ .lvalue _ => (refBlock X r).map fun b => .blk b 0
   | .mk (.deref p _) _ .lvalue _ => ptrVal X m p
@@ -1059,7 +1079,9 @@ theorem locVal_cases {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X 
   · exact .inr (.inr ⟨_, _, _, _, _, rfl⟩)
   · cases h
 
-/-- An lvalue with a location is well defined. -/
+/-- An lvalue whose runtime designator `locVal` computes is `Good` (its
+designation steps are covered); this is not access validity, which the
+member, load and store checks decide. -/
 theorem good_of_locVal {X : Ctx} {m : Mem} {e : Ast.Expr} {q : Ptr} (h : locVal X m e = some q) : Good X m e := by
   rcases locVal_cases h with ⟨r, t, l, b, rfl, hb, -⟩ | ⟨p, sb, t, l, rfl, hp⟩ | ⟨a, c, i, t, l, rfl⟩
   · exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
@@ -2640,8 +2662,9 @@ theorem mpload_facts {X : Ctx} {m : Mem} {a : Ast.Expr} {c : CompositeId} {i : N
     · cases hp
   · cases hp
 
-/-- The access a partly evaluated redex makes: a variable's cell, or an
-integer read through a pointer. -/
+/-- The access a partly evaluated redex makes: an integer or pointer
+variable's cell, an integer read through `*p`, or an integer or pointer
+read of a member. -/
 theorem PE.accessed_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {p : Ptr} {t : QualType}
     {e' : Option Ast.Expr} (ha : accessed r = some (p, t, e')) :
     (∃ rr ll b v, e' = some (.mk (.var rr) t .lvalue ll) ∧ p = .blk b 0 ∧ refBlock X rr = some b ∧

@@ -10,15 +10,18 @@ import TrackerTheorems.Common
 The characters a hexadecimal printer over the table
 `static const char hex[] = "0123456789abcdef";` passes to `putchar`:
 `hexDigit d`, the character `hex[d]` for `d < 16`, and `hexText ss v`,
-the digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss` in order, so
-that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8 digits of a
-32-bit `unsigned`, most significant first, which
+the digits `hex[(v >> s) & 15u]` for the shifts `s` of `ss` in order
+(as C for `v < 2 ^ 32` and each `s < 32`: a larger shift is undefined,
+C17 6.5.7p3), so that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8
+digits of the low 32 bits of `v`, most significant first (of a 32-bit
+`unsigned`, all of it), which
 
     for (i = 28; i >= 0; i -= 4)
       putchar(hex[(s >> i) & 15u]);
 
 passes to `putchar`. `u32` and `rotl32` are the `unsigned` arithmetic
-(modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`.
+(modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,
+for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
 -/
 
 namespace TrackerTheorems.Common
@@ -35,7 +38,8 @@ def hexText (ss : List Nat) (v : Nat) : List Char := ss.map fun s => hexDigit ((
 /-- The shifts `28, 24, …, 0` of an 8-digit printer's loop. -/
 def shifts8 : List Nat := (List.range 8).reverse.map (· * 4)
 
-/-- **The 8 hexadecimal digits of `v`**, most significant first. -/
+/-- **The 8 hexadecimal digits of the low 32 bits of `v`**, most
+significant first. -/
 def hex8 (v : Nat) : List Char := hexText shifts8 v
 
 /-- `v` modulo `2 ^ 32`: the value of an `unsigned` operation (C17 6.2.5p9). -/

@@ -12,7 +12,8 @@ import VerifiedCCLogic.Lvalue
 `lhs = rhs` for an lvalue `lhs` that `locVal` locates (a variable, `*p`,
 an array element `a[i]`, a member `e.i` or `p->i`), of a non-volatile
 integer type other than `_Bool` (`intTy`) or of an object pointer type
-(`ptrTy`), designating no `volatile` object (`volFree`), whose bytes are a
+(`ptrTy`), with no `volatile` object declaration found through named
+variables (`volFree`, the `namedObj` check), whose bytes are a
 writable slot (`SlotAt`), and a right operand with a value: an integer
 (`pureVal`) or a pointer (`ptrVal`). It evaluates silently to the value
 `w`, and writes `w`'s bytes `bs` (`Mem.encode`) at the location
@@ -29,7 +30,9 @@ the pending store over the value.
 * `asgL_int`, `asgL_ptr`: the premises for an integer and a pointer;
 * `cellValAt_setMem_self`, `cellValAt_setMem_disjoint`,
   `ptrCellAt_setMem_disjoint`, `ptrCellAt_storePtrMem`: what the object
-  reads back, and the other objects of its block unchanged.
+  reads back, and the objects of its block whose bytes are disjoint from
+  the write unchanged (an overlapping object, such as another member of
+  a union, is not: C17 6.5.2.3p3, footnote 97, 6.2.6.1p6, p7).
 -/
 
 namespace VerifiedCC.Logic

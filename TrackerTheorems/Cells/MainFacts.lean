@@ -12,8 +12,11 @@ import VerifiedCCLogic.Arrays
 `main`'s local `i`, its block `b` in the activation `mA u b`. The values
 of `main`'s pure expressions from `i`'s cell (`pv_*`), and the
 locations and pointers of its member accesses to the pool (`loc_*`,
-`ptrVal_*`): `pool[e]` is `16 * e` bytes into the pool's block (its
-cells are 16 bytes, C17 6.5.2.1p2, 6.5.6p8), within it for `e ≤ 64`.
+`ptrVal_*`): `pool + e` and `&pool[e]` are `16 * e` bytes into the
+pool's block (its cells are 16 bytes, C17 6.5.2.1p2, 6.5.6p8), within it
+or one past its end for `e ≤ 64`; a cell, read or selected, needs
+`e < 64` (6.5.3.2p3, 6.5.6p8), as the member lemmas ask, and
+`loc_cellE` computes only the designator.
 The decay of `pool` checks its extent, 1024 bytes at the alignment 8 of
 `struct cell`, against the block (`decayExtent_pool`), which takes the
 unit to be `program` (`L.prog u = program`).
@@ -149,7 +152,9 @@ theorem ptrVal_poolAdd (hj : j ≤ 64) (l : List SrcPos) :
     he hb hok.alive hok.isObject (by omega) (by omega) (by rw [hok.size]; omega)
   rw [this]; congr 2; omega
 
-/-- **`pool[e]`'s location**, for `e ≤ 64`. -/
+/-- **`pool[e]`'s designator**, for `e ≤ 64`: `16 * e` bytes into the
+block, an access through it still to be checked (a cell only for
+`e < 64`). -/
 theorem loc_cellE (hj : j ≤ 64) (l : List SrcPos) : locVal (mX L u b) M (cellE e l) = some (.blk bp (16 * j)) := by
   rw [cellE, locVal_deref, ptrVal_poolAdd hT hpr hr hp he hj]
 

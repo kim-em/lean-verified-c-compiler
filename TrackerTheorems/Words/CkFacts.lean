@@ -18,15 +18,16 @@ What `checksum`'s proof assumes of the link (`CkLink`), with which
 parameter converted to `const unsigned char *`, C17 6.3.2.3p7); the
 activations of `checksum`'s body and of its loop's body, their locals'
 blocks and types; what the caller's array of words is (`DataBlock`: an
-object of 32 bytes aligned to 16, word `k` the `unsigned` `word k` at
-byte `4 k`); and the values the body computes:
+object of at least 32 bytes aligned to a multiple of 16, word `k` the
+`unsigned` `word k` at byte `4 k`); and the values the body computes:
 
 * `argVals_elemP`: `&data[i]`, the argument of `bytes_of`, is the
   pointer `4 i` bytes into the array's block (C17 6.5.3.2p3, 6.5.6p8);
 * `ptrVal_castB`: `(const unsigned *)b`, for `b` holding that pointer,
   is the same pointer (6.3.2.3p7: it is aligned for `unsigned`);
 * `pureVal_stepE`: `(s << 5 | s >> 27) ^ *w` is `step s (word i)`
-  (6.5.7p4–5, 6.5.11, 6.5.12, the `unsigned` arithmetic modulo `2 ^ 32`).
+  (6.5.7p4–5, 6.5.11, 6.5.12; the `unsigned` arithmetic modulo `2 ^ 32`,
+  6.2.5p9, `unsigned` being 32 bits on the x86-64 Linux target).
 -/
 
 namespace TrackerTheorems.Words
@@ -39,7 +40,8 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- **What the proof of `checksum` assumes of the link**: unit `u`
 defines `bytes_of` and `checksum`, `bytes_of`'s block is `bb`, with
 their types and parameter types compatible with themselves (what a call
-checks). That the blocks are live is `CkBlocks`'s. -/
+checks). That the blocks are live is `BoBlock`'s (for the call of
+`bytes_of`) and `CkBlock`'s (for `checksum`), which `CkInv` combines. -/
 structure CkLink (L : Linked) (u bb : Nat) : Prop where
   target : L.target = Target.x86_64_linux
   defnBo : L.funDefIn u "bytes_of" = some (boDecl, boBody)
@@ -88,8 +90,8 @@ theorem DataBlock.of_blocks {bd : BlockId} {m m' : Mem} (h : DataBlock bd m) (he
   refine ⟨⟨blk, he.trans hb, hok⟩, fun k hk => ?_⟩
   rw [← hw k hk]; simp only [cellValAt, he]
 
-/-- Word `k < 8` is an `unsigned` (by evaluation: the kernel does not
-unfold `word` at a variable). -/
+/-- Word `k < 8` is an `unsigned` (by a case split on `k`, evaluated at
+each concrete value). -/
 theorem word_lt {k : Nat} (hk : k < 8) : word k < 2 ^ 32 := by
   rcases k with _ | _ | _ | _ | _ | _ | _ | _ | k
   all_goals first | decide | omega

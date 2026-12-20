@@ -9,7 +9,7 @@ import TrackerTheorems.Cells.PrintBody
 # `sum_chain`'s specification, as `main`'s proof uses it
 
 `sum_chain(c)` follows the chain of cells from `c`, counting its links,
-and adds the number in its last cell:
+and returns that count times 1000 plus the number in its last cell:
 
     static long sum_chain(struct cell *c) {
       long s = 0;
@@ -179,8 +179,10 @@ def SumSpec (L : Linked) (E : EnvSpec) (u bp : Nat) : Prop :=
     Exec L E log Q
       (.stmt sumBody.body (.endBlock (List.range' m.next 1) .stop) (sAct u m.next) stk (sEntry m (.blk bp (16 * i))))
 
-/-- **The hypothesis `main`'s proof takes**: `sum_chain`'s specification
-holds of every link with `SumLink`, in every environment. -/
+/-- **`sum_chain`'s specification at every link**: it holds of every link
+with `SumLink`, in every environment. `sumSpecOK` (`Sum.lean`) proves
+it; the whole-program theorem (`Theorem.lean`, `facts_of`) takes it and
+specializes it at `link_sum`, and `main`'s proof takes that `SumSpec`. -/
 abbrev SumSpecOK : Prop := ∀ {L : Linked} {E : EnvSpec} {u bs bp : Nat}, SumLink L u bs → SumSpec L E u bp
 
 end TrackerTheorems.Cells

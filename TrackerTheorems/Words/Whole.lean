@@ -22,8 +22,9 @@ well formed (`linked_wf`), and its startup is defined (`startupOK`:
 expression to evaluate). A startup memory is one the proofs start from
 (`memOK_start`, by the generic `Logic.memOK_initMem`), and the
 environment's operations before the call in, which read nothing, leave
-`main`'s precondition (`MainPre`, `mainPre_start`): no definition of
-`putchar` fixed, the blocks of `bytes_of`, `checksum` and `putchar`
+`main`'s precondition (`MainPre`, `mainPre_start`): any fixed
+definition of `putchar` one the calls agree with (`ExtInv`; at the
+actual startup none is fixed), the blocks of `bytes_of`, `checksum` and `putchar`
 alive, `hex`'s block as at startup (`init_hex`; neither writable nor
 shared, so kept, `Top.keep_after`), so holding the digits (`hxTable`),
 and the next block id past the symbols'.
@@ -318,8 +319,9 @@ theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ 
 
 end
 
-/-- **`main`'s precondition at its entry**: no definition of `putchar`
-fixed, the blocks of `bytes_of`, `checksum` and `putchar` alive, `hex`'s
+/-- **`main`'s precondition at its entry**: any fixed definition of
+`putchar` one the calls agree with (`ExtInv`, which admits a compatible
+definition already fixed), the blocks of `bytes_of`, `checksum` and `putchar` alive, `hex`'s
 holding the digits, and the next block id past the symbols'. -/
 def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
   ExtInv (linked o) (Common.env A) 0 hxPcFty m ∧ BoBlock 0 2 m ∧ CkBlock 0 3 m ∧ PcBlock 1 m ∧ hxTable 0 m ∧

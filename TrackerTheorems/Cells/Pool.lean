@@ -26,8 +26,8 @@ contents as `main` leaves them, in its byte offsets (cell `j` at
 They read only `bp`'s block, so they hold of any memory with that block
 as it was (`*.of_blocks`).
 
-The locations of the members (`loc_isLink`, `loc_v`, `loc_next`,
-`loc_num`) of cell `j` from a pointer to it, in an activation whose
+The locations of the members (`memberPtr_isLink`, `memberPtr_v`,
+`memberPtr_next`, `memberPtr_num`) of cell `j` from a pointer to it, in an activation whose
 unit's composites are `program`'s.
 -/
 
@@ -99,8 +99,10 @@ end
 
 /-! ### The cells' contents -/
 
-/-- **Cell `j` links to cell `j + 1`**: its `is_link` is 1 and its
-`v.next` is `&pool[j + 1]`. -/
+/-- **Cell `j` is tagged a link to `&pool[j + 1]`**: its `is_link` is 1
+and its `v.next` holds the pointer `16 * (j + 1)` bytes into the pool.
+That pointer is a successor cell only for `j < 63` (for `j = 63` it is
+one past the end, C17 6.5.6p8); `Links` and `Chain` use it so. -/
 def Link (bp : BlockId) (m : Mem) (j : Nat) : Prop :=
   cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)))
 

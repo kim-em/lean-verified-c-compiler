@@ -8,14 +8,15 @@ import VerifiedCCLogic.PtrCells
 # `unsigned` bit operations and reads of one block
 
 The `unsigned` (32-bit) operations of `intArith` on values below
-`2 ^ 32`, as operations on natural numbers: `|` and `^` (C17 6.5.11,
-6.5.12, on the representation, 6.2.6.2p2: `bitOr_nat`, `bitXor_nat`),
+`2 ^ 32`, as operations on natural numbers: `|` and `^` (C17 6.5.12p4
+and 6.5.11p4, on the unsigned representation, 6.2.6.2p1: `bitOr_nat`,
+`bitXor_nat`),
 and `<<` and `>>` by a constant below the width (6.5.7p3–5: the left
 shift reduced modulo `2 ^ 32`, `intArith_shl_u32`; the right shift a
 quotient, `intArith_shr_u32`). And the reads of a cell (`cellVal`,
 `cellValAt`, `ptrCellAt`, `CellAt`) depend only on its block
-(`cellVal_eqB` and the rest), and an integer's bytes are as many as its
-width (`bytesInt_length`).
+(`cellVal_eqB` and the rest), and `bytesOfInt n v` emits `n` bytes
+(`bytesInt_length`; `n` in bytes, 4 for a 32-bit `unsigned`).
 -/
 
 namespace VerifiedCC.Logic
@@ -82,7 +83,8 @@ theorem cellAt_eqB {n al : Nat} (h : m'.blocks b = m.blocks b) (hc : CellAt m b 
   obtain ⟨blk, hb, hok⟩ := hc; exact ⟨blk, h.trans hb, hok⟩
 end
 
-/-- An integer of width `n` is `n` bytes. -/
+/-- `bytesOfInt n v` emits `n` bytes (`n` counts bytes, not bits: 4 for a
+32-bit `unsigned`). -/
 theorem bytesInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by
   simp [bytesOfInt]
 

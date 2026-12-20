@@ -34,7 +34,9 @@ abbrev CkBlock (u : Nat) (bc : BlockId) (m : Mem) : Prop :=
 records (`RecBlock`). -/
 def CkInv (u bc bb bd : Nat) (m : Mem) : Prop := CkBlock u bc m ∧ BoBlock u bb m ∧ RecBlock bd m
 
-/-- `CkInv` holds of every memory that keeps one it holds of. -/
+/-- `CkInv` holds of every memory that keeps one it holds of, when the
+two function blocks and the data block are below `m.next` (the part
+`Keeps` preserves). -/
 theorem CkInv.keeps {u bc bb bd : Nat} {m M : Mem} (h : CkInv u bc bb bd m) (hbc : bc < m.next) (hbb : bb < m.next)
     (hbd : bd < m.next) (hk : Keeps m M) : CkInv u bc bb bd M := by
   obtain ⟨⟨blk, hb, hal, hkd⟩, ⟨blk', hb', hal', hkd'⟩, hD⟩ := h

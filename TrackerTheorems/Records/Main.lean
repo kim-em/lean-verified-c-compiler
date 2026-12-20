@@ -14,13 +14,17 @@ in control during a call of `putchar`, idles there for ever or breaks
 its contract (`main_spec`). The steps:
 
 * `recs`, `s` and `i` are allocated (`allocLocals_memOK`), `recs`'s
-  bytes set to zero (`exec_initRecs`, C17 6.7.9p10, p21), those of `s`
+  bytes set to zero (`exec_initRecs`; the explicit `0` reaches
+  `recs[0].key` by brace elision, C17 6.7.9p20, the rest is initialised
+  implicitly, p10, p21, and with no padding in this layout every byte is
+  zero), those of `s`
   and `i` left as they are or indeterminate (6.7.9p10), and `i` set to 0;
 * the fill loop stores `key k` in `recs[k].key` and `val k` in
   `recs[k].val`, silently (`fill_loop`);
 * `s = checksum(recs, 6);` stores `sumTo 6` in `s`, silently
   (`exec_asgCallVStmt` with `ckCallee`);
-* `i = 28;` and the hexadecimal loop write the checksum's 8 digits
+* `i = 28;` and the hexadecimal loop attempt to write the checksum's 8
+  digits via `putchar` (each call answered as the contract allows)
   (`hexLoop_spec`, its invariant `WInv` with `s` holding the checksum and
   `i` the shift);
 * `putchar('\n')`, then `return 0`.

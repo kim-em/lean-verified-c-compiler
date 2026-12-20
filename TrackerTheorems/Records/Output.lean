@@ -10,7 +10,8 @@ import TrackerTheorems.Hex
 The specification of `records.c` in Lean, with no reference to how the C
 code computes it: `key i` and `val i` are the members `main` stores in
 `recs[i]`, `0x9e3779b9u * (i + 1)` and `0x85ebca6bu ^ i` (`unsigned`,
-modulo `2 ^ 32`, C17 6.2.5p9), `step s k v` one iteration of
+modulo `2 ^ 32`: C17 6.2.5p9, with the 32-bit `unsigned` of the x86-64
+Linux target), `step s k v` one iteration of
 `checksum`'s loop, `(s << 7 | s >> 25) ^ (k * 31u + v)`, `checksum` its
 result over the 6 records, and `output` what `main` passes to
 `putchar`: the checksum's 8 hexadecimal digits (`Common.hex8`) and a
@@ -46,9 +47,11 @@ def output : List Char := hex8 checksum ++ ['\n']
 
 /-- The specification's output is the program's expected output
 (a copy of `scripts/tracker/classics/records.expected`), by computation
-on the copied literal. The theorem does not read the file: the tracker's
-run comparison (`tests/tracker_test.py`) checks gcc's and clang's runs of
-the program against it. -/
+on the copied literal. The theorem does not read the file, and no test
+compares the copy with it: the tracker's run comparison
+(`tests/tracker_test.py`) checks the program's runs against the file,
+GCC's (the check is skipped on a host without GCC) and Clang's when
+Clang is available. -/
 theorem output_eq : output = "a0ac0164\n".toList := by
   decide +kernel
 
