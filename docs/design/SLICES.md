@@ -301,7 +301,10 @@ as `while`'s was.
 
 The slice is done in three steps, each fully checked: layout and member
 access; copies and initialisers of whole structures; passing and
-returning by value under the ABI. The first step is in.
+returning by value under the ABI. The first step is in; of the second,
+structure assignment of structures with no padding byte is in (the
+aggregates unblocker's PR B, below), and initialisation from a
+structure value is not yet.
 
 **Step 1: layout and member access.** The layout is the frontend's
 composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
@@ -390,7 +393,9 @@ head, a designator with code of its own (`OwnL`, `ownL_step`).
 
 Still rejected, with fixtures in `tests/intake/reject`: assignment and
 lvalue conversion of a whole structure or union (`struct-assign.c`,
-`struct-copyinit.c`), structure parameters and results
+`struct-copyinit.c`; Step 2 below admits a structure assignment, with
+the lvalue conversion of its right operand, since the aggregates
+unblocker's PR B), structure parameters and results
 (`struct-param.c`, `struct-return.c`), bit-field accesses
 (`bitfield.c`), flexible array members (`flexarray.c`), packed
 structures (`packed.c`), alignments above 16 (`struct-align.c`),
@@ -408,9 +413,74 @@ initialisation from a structure value, structure parameters and
 results, and the boundary's bytes (`Red.loadAgg`, `Red.assignAgg`,
 `Step.initAggV`, `BindParams.consAgg`, `ToAbi.agg`, `OfAbi.agg`;
 docs/C-SEMANTICS.md, *Structures and unions as values*), ahead of the
-compiler (PLAN.md, *Milestones*). Next: a copy instruction in the IR (or
-an unrolled sequence of 8-byte moves), its lowering and selection, and
-the simulation of it; the intake refuses copies until then.
+compiler (PLAN.md, *Milestones*).
+
+Since the aggregates unblocker's PR B the intake admits structure
+assignment (`tests/intake/accept/struct-assign.c`): `x = y` where both
+operands are lvalues of one structure type, `y` under its lvalue
+conversion (`Slice.aggAssignShape`), and the value is discarded (an
+expression statement, a `for` loop's third clause, the left operand of
+a comma, or under a cast to `void`), in its place (the whole full
+expression, or on a path from its root through successive comma
+operands and casts to `void`, as in `(0, (void)(x = y));`, where
+a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; with
+operands holding no store, call (whatever its body does), builtin (even
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.checkAggPlaced`,
+so that no access is unsequenced with its whole store and no write with
+its whole read; other reads of its operands may be unsequenced with that
+read, as in C17 without conflict), of a
+structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
+`Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
+(`maxCopySize`), with no padding byte, and whose members at any depth
+are only of integer, pointer, array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, floating,
+enumerated, atomic or complex member, and no flexible array member;
+`copyTyOk`, whose recursion through the composite table is bounded by
+its size plus one, the depth a well-formed table nests to; a table that
+nests deeper is refused). Neither operand is `volatile`.
+The lowering takes both addresses and emits the IR's `copy` of the
+structure's size (`Lower.rvalueNode`), the instruction
+`__builtin_memcpy` uses, which now also runs on an exact overlap (`x =
+x`, defined by 6.5.16.1p3, where `Red.memcpy` has none); the proof is
+`ExprAggCopy.lean` (C's `Red.loadAgg` then `Red.assignAgg`, the
+padding rule `PadStore` keeping every byte since there is no padding).
+These rules are gates in addition to the slice's other refusals, which
+still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
+`tests/lean/StructsTests.lean`) is an obscure corner or a later step:
+
+* a structure with a padding byte (6.2.6.1p6 lets the store change it,
+  `PadStore`, which stores a `.undef` padding byte as a concrete one, so
+  the byte copy, keeping the marker, would not be a store the semantics
+  has), a union (a slice restriction: whole-union assignment is
+  defined, 6.5.16.1p2), a
+  bit-field member, a floating, enumerated, atomic or complex member, a
+  `volatile` member or operand (the copy would access volatile objects,
+  events), a flexible array member or an array of no element, or more
+  than 4096 bytes (`slice.type`);
+* a used value (`(x = y).a`, `slice.expr`; `x = y = z`, whose right
+  operand is no lvalue, `slice.type`, and whose inner assignment is out
+  of place, `slice.expr`);
+* an assignment out of place or with an operand holding a store, a
+  call or builtin (whatever it does) or a `volatile` read (`(x = y, 0) +
+  x.a`, `i = (x = y, 1)`, `a[g()] = a[0]`, `a[__builtin_popcount(0u)] =
+  a[0]`, `*p = a[(*q = 1) - 1]`: `slice.expr`, `Slice.checkAggPlaced`; docs/C-SEMANTICS.md,
+  *The decision-72 refusals*), a check on elaborated AST nodes, which
+  `__builtin_expect` and `__builtin_constant_p` are gone from (#358);
+* an assignment the slice's other checks refuse: with `union U { struct
+  S s; int a; } g;`, `(g.s = src, g.a = 2);` (`slice.union-unseq`, which
+  counts the two union members' accesses although the comma sequences
+  them, 6.5.17p2);
+* a right operand that is not an lvalue: a comma or conditional of
+  structure type, or a call's result (`slice.type`);
+* a compound literal (an lvalue, 6.5.2.5p4), `x = (struct s){1}`, which
+  the slice refuses wherever its node reaches the slice's checks
+  (`slice.expr`; `sizeof((struct s){1})`, unevaluated, 6.5.3.4p2, is
+  elaborated to a `sizeofType` node and admitted); and
+  initialisation from a structure value
+  (`struct-copyinit.c`, `slice.init` and `slice.type`).
+
+Still refused, for Step 3 and later: structure and union arguments and
+results (`struct-param.c`, `struct-return.c`).
 
 **Step 3 (next): the ABI.** Structure and union arguments and results by
 value, classified by `X86Asm.Call.classify`: INTEGER-class aggregates of
@@ -723,7 +793,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   running, and `CopyHeadAt` the `copy` (`Proof/Lower/ExprMemcpy.lean`,
   `copy_headsAt`, at either flag): C catches up on the operands, and the `copy`'s step is
   C's `Red.memcpy` or `Red.memcpyZero` (`copyLen_eq`: the lowered size is
-  the C one). Operands that are not two pointers, or whose accesses
+  the C one), or, for a positive length on an exact overlap, which the
+  `copy` steps on since the aggregates unblocker's PR B, C going wrong
+  (C17 7.24.2.1p2; `copy_vals`). Operands that are not two pointers, or whose accesses
   conflict, and a `copy` with no step, make C go wrong. `Bridge/Instr.lean`
   shows the flat pieces (`Cfg.copyPieces`) are the copy.
 * Tests: `IR/Lc/LowerTests.lean` (the forms accepted and refused, and
@@ -1225,11 +1297,15 @@ trailing arguments' types (the frontend has already promoted them,
 `defaultArgPromotion`, C17 6.5.2.2p7), marked non-variadic. The C
 semantics' `CallStep.external` emits the call's event at those types,
 which AbiMatch's `callOut` relates to the argument registers and, from
-the seventh argument on, to the stack (psABI 3.2.3: the emitted code
+the seventh INTEGER argument on (and the ninth SSE one, which the slice
+never passes), to the stack (psABI 3.2.3: the emitted code
 stores them at the bottom of its frame, the outgoing argument area,
 before the call); the emitted code sets `%al` before every call to its
-number of SSE arguments (`Frame.alSet`, psABI 3.5.7), which for the
-shipped C intake, floats off, is always 0.
+number of SSE arguments (`Frame.alSet`, psABI 3.5.7): since #692's S3b
+the shipped C intake admits floating named parameters of a variadic
+call, so `v(2.5, 1)` against `int v(double, ...)` sets it to exactly 1
+(`Frame.alSet`), and with none it is 0; tests/abi/s3-22int-double
+checks the psABI's bound, from 1 to 8, at the callee.
 
 * `Slice.checkVaArgs` refuses a variadic call passing more than 22
   INTEGER or more than eight SSE arguments (`Slice.intCount` counts every
@@ -1238,12 +1314,11 @@ shipped C intake, floats off, is always 0.
   class since floats S2b2b: six INTEGER ones go in registers and the
   rest on the stack, in the 128-byte outgoing argument area, which is
   the target's argument window, ABI-MATCH.md 4, so at most 16 there;
-  with the internal floats flag a floating named parameter takes a
-  vector register and counts against the eight SSE ones; with the
-  shipped flag off there is none), and a trailing argument whose type is not
-  an integer or pointer type of the slice (`slice.type`; a `double`
-  argument is refused even with floats on, since it would go in a
-  vector register). `Typed.callArity` states the count, which the
+  a floating named parameter takes a vector register and counts
+  against the eight SSE ones, the shipped intake admitting them since
+  #692's S3b), and a trailing argument whose type is not an integer or
+  pointer type of the slice (`slice.type`; a `double` trailing argument
+  is refused, #868, though it would go in a vector register). `Typed.callArity` states the count, which the
   emission proof needs (`Bounds` bounds only fixed parameters: of the
   definitions, the used declarations and the calls' function types, at
   22 INTEGER and eight SSE ones, so a call through a variadic prototype
@@ -1252,8 +1327,8 @@ shipped C intake, floats off, is always 0.
   callee refused by the link's arity gate, `LinkError.arity`, six fixed
   INTEGER parameters, until abi-match PR C3; the SSE cap, eight, is
   `Bounds`' and, for a foreign callee, the image check's `sseProblems`,
-  so seven fixed SSE parameters fit both, though the flags-off C intake
-  refuses them).
+  so seven fixed SSE parameters fit both, and the C intake admits them
+  since #692's S3b).
 * A variadic definition is refused (`slice.function`, "has a variadic
   definition"), a distinct message from the calls' refusals (issue
   #335).

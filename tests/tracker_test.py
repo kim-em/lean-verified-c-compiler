@@ -55,11 +55,11 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "mandel": ("mandel.c", "floats"),
+    "dsum": ("dsum.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("heapsort", "aggregates"),
+        ("revcast", "void-ptr"), ("bytes", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
@@ -73,8 +73,9 @@ DEMOS = {
 # regression that refuses one again is seen (times: stack arguments;
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
-# pointer back to a structure pointer, #755 PR 3).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records"]
+# pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
+# #692's S3b; heapsort: structure assignment, #771).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "heapsort"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1373,8 +1374,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1383,7 +1384,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words and records classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records and mandel classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1705,7 +1706,8 @@ try:
         return dict(refused_(name), witness=fix_wit_[name], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
     # Their witnesses (listsort was void-ptr's demo before #221 let it
-    # compile; its old refusals still classify so).
+    # compile, and mandel floats' before #692's S3b; their old refusals
+    # still classify so).
     fix_wit_ = dict(listsort="void-ptr", ticks="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
@@ -2157,25 +2159,87 @@ try:
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
     fibrow_ = re.search(r'(?s)<a href="p/fib.html">.*?</tr>', text["index.html"])
-    check("generate: the Theorem column: fib's statements and the proofs named, on the index and its page,"
-          " the page saying what the theorem is about; no theorem cell content for a program with no row",
-          fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
-          and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
-          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
+    cmrow_ = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"])
+    fib_sum_ = gen.load_theorems()["fib"]["summary"]
+    check("generate: the Theorem column: fib's summary, not the Lean text, on the index; on its page the summary,"
+          " the C statement's text, both statements and the proofs named, and what the theorem is about;"
+          " no theorem for a program with no row",
+          fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
+          and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
+          and fib_sum_ in html.unescape(text["p/fib.html"])
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
-          and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
-          and "<code>CSpec</code>" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
-          and "proofs named" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and cmrow_ is not None and 'class="thm"' not in cmrow_.group(0)
           and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
           and "<th>Theorem</th>" not in text["p/coremark.html"])
-    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
+    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4), ("M", 6, 7)], rev="abc1234",
+                summary="Line 3 is <x>", fact="def S : Prop := True")
     cell_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r")
     cell2_ = gen.theorem_cell(thm_, {"commit": "def5678"}, "https://github.com/o/r")
-    check("theorem_cell: a row with no proof named says so; a link only at the revision the lines were read at",
-          "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
-          and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
-          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
+    cellp_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r")
+    pagep_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r",
+                              page=True)
+    page0_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r", page=True)
+    check("theorem_cell: the summary (escaped) is the link to the C statement's lines, only at the revision the"
+          " lines were read at; no Lean text on the index; a row with no proof named says so; a dash for none",
+          cell_.startswith('<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                           " &lt;x&gt;</a>")
+          and "no proof named yet" in cell_ and "L6-L7" not in cell_ and "<code" not in cell_
+          and cellp_ == '<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                        " &lt;x&gt;</a></td>"
+          and "href" not in cell2_ and "Line 3 is &lt;x&gt;" in cell2_ and gen.theorem_cell(None, {}, "") == "<td>—</td>"
+          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L6-L7"><code>M</code>' in pagep_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"><code>S</code>' in pagep_
+          and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_
+          and "no proof named yet" in page0_ and "<code>S</code>" in page0_ and "<code>M</code>" in page0_)
+    # theorems.toml's summary is required, one line, and bounded: a row
+    # without one, or with a multi-line, padded or too long one, is refused
+    # by the shared loader (theoremrows.py) and so by generate.py.
+    import theoremrows
+    # The fixtures are the committed rows, parsed, changed and written
+    # back as tests/run.sh's theorems area writes them (json.dumps of each
+    # value, not escaping non-ASCII), so a reformatted table changes nothing.
+    trows0_ = tomlsubset.load(gen.THEOREMS)["theorem"]
+    def ttoml_(rows_):
+        return "\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in r_.items()) for r_ in rows_)
+    def trows_(rows_):
+        d_ = tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work)
+        p_ = os.path.join(d_, "theorems.toml")
+        with open(p_, "w", encoding="utf-8") as f:
+            f.write(ttoml_(rows_))
+        try:
+            theoremrows.load(p_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+            tr_ = None
+        except ValueError as e:
+            tr_ = str(e)
+        try:
+            gen.load_theorems(p_)
+            tg_ = None
+        except gen.DataError as e:
+            tg_ = str(e)
+        return tr_, tg_
+    def with_sum_(v_):
+        return [dict(trows0_[0], summary=v_)] + trows0_[1:]
+    no_sum_ = trows_([{k: v for k, v in trows0_[0].items() if k != "summary"}] + trows0_[1:])
+    bad_sums_ = [trows_(with_sum_(v_)) for v_ in ("line one\nline two", " padded", "padded ", "a\tb", "", "x" * 121, 3)]
+    good_sums_ = [trows_(with_sum_(v_)) for v_ in ("x" * 120, "\U0001d45b moves", "Line 38 is 39088169")]
+    with open(os.path.join(ROOT, "tests", "run.sh"), encoding="utf-8") as f:
+        runsh_ = f.read()
+    check("theorems.toml: a row with no summary, or a summary of two lines, padded at either end, with a tab, empty,"
+          " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
+          " supplementary-plane character, written as tests/run.sh writes them, are accepted",
+          trows_(trows0_) == (None, None)
+          and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
+          and no_sum_[1] is not None
+          and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
+          and all(r_ == (None, None) for r_ in good_sums_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+    sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
+    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")
@@ -2213,6 +2277,42 @@ try:
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
           and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+    thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
+    # As collect.py records a build of this repository's c/rgb.c (source()).
+    bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
+                driver=[], driver_calls=None)
+    okr_ = dict(name="rgb", kind="classic", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64],
+                defs=[], build=bld_)
+    check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
+          " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record"
+          " or kind, defines (the result's or its build's), include directories, libraries, a generation step, a"
+          " driver, a recipe field not recorded, a source from outside the repository, another source or digest,"
+          " or none recorded, has none",
+          gen.theorem_of(thr_, okr_) is not None
+          and gen.theorem_of(thr_, dict(okr_, bench=["rgb"])) is None
+          and gen.theorem_of(thr_, dict(okr_, record="zlib")) is None
+          and gen.theorem_of(thr_, dict(okr_, kind="software")) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "record"}) is None
+          and gen.theorem_of(thr_, dict(okr_, defs=["-DN=1"])) is None
+          and gen.theorem_of(thr_, dict(okr_, units=["c/other.c"])) is None
+          and gen.theorem_of(thr_, dict(okr_, unit_sha256=["b" * 64])) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "bench"}) is None
+          and gen.theorem_of(thr_, {k: v for k, v in okr_.items() if k != "build"}) is None
+          and all(gen.theorem_of(thr_, dict(okr_, build=dict(bld_, **{f: x}))) is None
+                  for f, x in (("incs", [{"repo": "sdk"}]), ("libs", ["-lm"]), ("gen", [{"repo": "g.sh"}]),
+                               ("flags_str", True), ("driver", [{"repo": "d.c"}]), ("driver_calls", "x"),
+                               ("defs", ["-DN=1"]),
+                               ("sources", [dict(other="rgb.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/x.c", unit="c/rgb.c")]),
+                               ("sources", [dict(repo="c/rgb.c", unit="c/rgb.c"), dict(repo="c/x.c", unit="c/x.c")])))
+          and all(gen.theorem_of(thr_, dict(okr_, build={k: v for k, v in bld_.items() if k != f})) is None
+                  for f in bld_))
+    # A workload row's theorem is not a repository classic's: Fib's with no
+    # workload, though every other field (its plain recipe too) is its own.
+    fbld_ = dict(bld_, sources=[dict(repo="f.c", unit="f.c")], defs=["-DN=1"])
+    check("theorem_of: a workload row's theorem is not shown for a result of no workload built by the plain recipe",
+          gen.theorem_of(thf_, dict(okp_, kind="classic", record="repo", build=fbld_)) is not None
+          and gen.theorem_of(thf_, dict(okp_, kind="classic", bench=[], record="repo", build=fbld_)) is None)
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
@@ -2245,6 +2345,32 @@ try:
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num"><a href="#host-measured">300 ms</a></td>',
                     text["p/fib.html"]) is not None)
     idx = text["index.html"]
+    # The index's two programs tables (Kim, 2026-12-19): Compiles, with
+    # the Theorem and the ratio columns and no Blocked by; Refused (with
+    # the programs not collected or failed otherwise), with Blocked by and
+    # no Theorem or ratio column.
+    ctab_ = re.search(r'(?s)<h2 id="compiles">Compiles</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    rtab_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    def heads_(t_):
+        return [re.sub(r"<[^>]*>", "", h_) for h_ in re.findall(r"(?s)<th[^>]*>(.*?)</th>",
+                                                               re.search(r"(?s)<thead>(.*?)</thead>", t_).group(1))]
+    def rows_(t_):
+        return re.findall(r'href="p/([a-z0-9-]+)\.html"', t_)
+    check("generate: the index's Compiles table: the compiling programs, with Theorem, compile-time and runtime"
+          " columns and no Blocked by",
+          ctab_ is not None and rows_(ctab_.group(1)) == ["fib"]
+          and heads_(ctab_.group(1))[:4] == ["Program", "Kind", "lean-cc", "Theorem"]
+          and "compile time vs" in heads_(ctab_.group(1)) and "host runtime vs" in heads_(ctab_.group(1))
+          and "Blocked by" not in heads_(ctab_.group(1)) and 'class="tags"' not in ctab_.group(1))
+    check("generate: the index's Refused table: the refused programs, then those not collected or failed"
+          " otherwise, with Blocked by and no Theorem, compile-time or runtime column",
+          rtab_ is not None and rows_(rtab_.group(1)) == ["evil", "coremark"]
+          and heads_(rtab_.group(1)) == ["Program", "Kind", "lean-cc", "Blocked by", ""]
+          and 'class="num"' not in rtab_.group(1) and 'class="thm"' not in rtab_.group(1)
+          and '<th colspan=5>Refused, ordered by observed blockers</th>' in rtab_.group(1)
+          and '<th colspan=5>Not collected, or failed otherwise</th>' in rtab_.group(1)
+          and 'class="tags"><a class="tag" href="#u-' in rtab_.group(1)
+          and idx.find('<h2 id="compiles">') < idx.find('<h2 id="refused">'))
     check("generate: compiling programs first, then refused, then not collected",
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
     check("generate: the headline counts refusals only, not missing results",
@@ -2283,6 +2409,9 @@ try:
     with open(fpath, "w") as f:
         json.dump(fake, f)
     results["programs"][2].pop("missing")
+    # Compiled now, so in the Compiles table, the only one with runtime
+    # columns (the Refused table has none).
+    results["programs"][2]["results"] = {"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={})}}
     with open(rpath, "w") as f:
         json.dump(results, f)
     out2 = os.path.join(work, "site2")
@@ -2299,19 +2428,48 @@ try:
           '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
           and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
           and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+    rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
+    check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
+          rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
+          and "runtime" not in rtab2_.group(1) and "compile time" not in rtab2_.group(1))
+    cmrow2_ = re.search(r'(?s)<tr><td class="name"><a href="p/coremark.html">.*?</tr>', idx2)
+    cmcells2_ = re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0)) if cmrow2_ else []
+    check("generate: a compiling program with no theorem shows a dash in the Theorem column (the fourth)",
+          len(cmcells2_) > 4 and "CoreMark" in cmcells2_[0] and cmcells2_[2] == "compiles" and cmcells2_[3] == "—")
+    # A collection of compiling programs only, or of refused ones only:
+    # each table keeps its headings, with a row saying it has none.
+    def only_idx_(names_, tag_):
+        r_ = dict(results, programs=[p_ for p_ in results["programs"] if p_["name"] in names_])
+        rp_ = os.path.join(work, f"only-{tag_}.json")
+        with open(rp_, "w") as f:
+            json.dump(r_, f)
+        od_ = os.path.join(work, f"site-only-{tag_}")
+        gen.main(["--results", rp_, "--out", od_, "--bench"] + benchfiles)
+        return open(os.path.join(od_, "index.html"), encoding="utf-8").read()
+    only_fib_, only_evil_ = only_idx_({"fib"}, "fib"), only_idx_({"evil"}, "evil")
+    def tab_(idx_, id_):
+        m_ = re.search(rf'(?s)<h2 id="{id_}">[^<]*</h2>.*?<table[^>]*>(.*?)</table>', idx_)
+        return m_.group(1) if m_ else ""
+    check("generate: an empty Compiles or Refused table keeps its headings, with a row saying it has no programs",
+          "<th>Blocked by</th>" in tab_(only_fib_, "refused") and "<td colspan=5>None.</td>" in tab_(only_fib_, "refused")
+          and "Theorem</th>" in tab_(only_evil_, "compiles") and "None yet.</td>" in tab_(only_evil_, "compiles")
+          and not table_problems(only_fib_) and not table_problems(only_evil_)
+          and 'href="p/fib.html"' in tab_(only_fib_, "compiles") and 'href="p/evil.html"' in tab_(only_evil_, "refused"))
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
-    # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages. The fifth text
-    # column is the Theorem column (#698).
-    thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
+    # headless Chromium when it had four numeric columns: they left 227
+    # px at 1280 px; this check counts columns, it measures no width);
+    # every level is on the program pages. The fourth text
+    # column is the Theorem column (#698); Blocked by is the Refused
+    # table's.
+    thead2 = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
     heads2 = re.findall(r"<th[ >]", thead2)
     nums2 = re.findall(r'<th class="num">', thead2)
     check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
           "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
           len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
-          and len(heads2) == 5 + 3 + 6 + 1)
+          and len(heads2) == 4 + 3 + 6 + 1)
     pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', m.group(2))]
@@ -2431,7 +2589,7 @@ try:
                 bad_.append(f"{o_}/{r_}@{ref_}")
         return bad_
     # The programs table's runtime cells, by column (host runtime vs, runtime vs).
-    rt_thead_ = re.search(r"(?s)<h2>Programs</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
+    rt_thead_ = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
     rt_cols_, j_ = {}, 0
     for attrs_, inner_ in re.findall(r"<th([^>]*)>(.*?)</th>", rt_thead_):
         span_ = int((re.search(r"colspan=(\d+)", attrs_) or re.match("()", "")).group(1) or 1)
@@ -5353,7 +5511,7 @@ check("tracker.yml: triggered only by CI's completion on main and by hand, on no
       and "schedule" not in re.sub(r"(?m)#.*$", "", wf)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
@@ -5369,7 +5527,7 @@ check("tracker.yml: one `newer` check, the same in the current, build, ready and
 # Each check reads the revision collected (the CI run's, or a manual run's
 # own), as checkout builds and the deploy job's URL records.
 REV_ = "${{ github.event.workflow_run.head_sha || github.sha }}"
-check("tracker.yml: checkout, every `newer` check and the deploy job's URL use the collected revision",
+check("tracker.yml: both checkouts, every `newer` check and the deploy job's URL use the collected revision",
       all(f"          SHA: {REV_}\n" in newer_steps[k][0] and len(re.findall(r"(?m)^ +SHA:", newer_steps[k][0])) == 1
           and "          GH_TOKEN: ${{ github.token }}\n" in newer_steps[k][0]
           and "          REPO: ${{ github.repository }}\n" in newer_steps[k][0]
@@ -5377,9 +5535,10 @@ check("tracker.yml: checkout, every `newer` check and the deploy job's URL use t
           # No condition of its own: it runs whenever its job does.
           and not re.search(r"(?m)^ +if:", newer_steps[k][0])
           for k in ("current", "build", "ready", "deploy") if newer_steps.get(k))
-      and re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
-                    rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get("build", ""))
-      and wf.count("ref: ") == 1
+      and all(re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
+                        rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get(k, ""))
+              for k in ("build", "stale-prs"))
+      and wf.count("ref: ") == 2
       and "github.event.workflow_run.head_sha || github.sha) || '' }}" in job_text.get("deploy", ""))
 check("tracker.yml: only an eligible run that the `newer` check passes builds",
       cond == ("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
@@ -5405,7 +5564,7 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       # A re-run of the deploy job alone reuses an earlier attempt's
       # verdict: deploy runs only in the attempt in which ready ran.
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
-      and list(job_text) == ["current", "build", "ready", "deploy"])
+      and list(job_text) == ["current", "build", "stale-prs", "ready", "deploy"])
 
 
 def job_perms(text):
@@ -5810,13 +5969,15 @@ check("tracker.yml: workflow permissions are contents: read only",
                if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "
-      "id-token write); the others have the workflow's contents: read, all their newer check needs",
+check("tracker.yml: only the deploy job (contents and deployments read, pages and id-token write) and the "
+      "stale-prs job (contents and pull-requests read) have permissions of their own; the others have the "
+      "workflow's contents: read, all their newer check needs",
       all(k in job_text and not re.search(r"""(?m)^ +["']?permissions["']?[ \t]*:""", job_text[k])
           for k in ("current", "build", "ready"))
       and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
                                    ("id-token", "write")]
-      and wf.count("deployments: read") == 1 and "actions: read" not in wf)
+      and perms_.get("stale-prs") == [("contents", "read"), ("pull-requests", "read")]
+      and wf.count("deployments: read") == 1 and wf.count("pull-requests:") == 1 and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
@@ -5953,6 +6114,37 @@ check("programs.toml: each package row has the sources, flags, inputs and run se
       and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
               and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
               for n_, s_ in LEAN_ROWS.items()))
+# nauty's sparse graph isomorphism (docs/TRACKER.md, Packages): the
+# release's dreadnaut, all its units with the release's (no) defines, run
+# on the committed script, which is its generator's output.
+dre_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "dreadnaut-sparse.dre")
+dre_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dre_), "dreadnaut-sparse.py")],
+                          capture_output=True)
+with open(dre_, "rb") as f:
+    dre_text_ = f.read()
+# The script's commands, its graphs (each in parentheses) and comments
+# taken out: in each mode the torus is saved and the relabelled and the
+# twisted torus compared with it, each x's statistics sent to /dev/null.
+dre_cmds_ = [l_ for l_ in re.sub(r"\([^)]*\)", "", dre_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+def DRE_MODE_(m_):
+    return [f'"{m_}, the torus:\\n"', "> /dev/null x ->", "o z @",
+            f'"{m_}, the torus, relabelled:\\n"', "> /dev/null x ->", "o z #",
+            f'"{m_}, the twisted torus:\\n"', "> /dev/null x ->", "o z #"]
+check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven units its link command names, no defines), linked and run on"
+      " the committed script, which its generator writes, testing sparse isomorphism in sparse mode (As) and with"
+      " Traces (At)",
+      prow_["nauty-dreadnaut"]["record"] == "nauty" and prow_["nauty-dreadnaut"]["root"] == prow_["nauty-geng"]["root"]
+      and prow_["nauty-dreadnaut"]["srcs"] == ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c",
+                                               "schreier.c", "naurng.c", "nautinv.c", "gtools.c",
+                                               "naututil.c", "traces.c"]
+      and prow_["nauty-dreadnaut"]["defs"] == [] and prow_["nauty-dreadnaut"]["link"] is True
+      and prow_["nauty-dreadnaut"]["run"] is True and "args" not in prow_["nauty-dreadnaut"]
+      and prow_["nauty-dreadnaut"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
+      and dre_gen_.returncode == 0 and dre_gen_.stdout == dre_text_
+      and re.search(rb"(?m)^As ", dre_text_) and re.search(rb"(?m)^At ", dre_text_)
+      and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
+      + DRE_MODE_("Traces") + ["q"]
+      and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -5971,7 +6163,8 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS)
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+                              *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
 check("programs.toml: every repository input a package row names exists"
@@ -6226,5 +6419,190 @@ check("tracker.yml: only the generated site and results.json are published (no p
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
+# scripts/tracker/stale_prs.py: every listed PR's state read once; each
+# entry whose PR is not open (merged, closed, or unreadable) flagged, in
+# the file's order.
+import stale_prs  # noqa: E402
+sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3, 4, 5, 6]}, "c": {}}
+sp_calls_ = []
+sp_states_ = {1: "OPEN", 2: "MERGED", 3: None, 4: "CLOSED", 5: "", 6: "UNKNOWN"}
+sp_got_ = list(stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n]))
+check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, per entry, each PR read once; "
+      "any other state is unread",
+      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None), ("b", 4, "CLOSED"), ("b", 5, None),
+                  ("b", 6, None)]
+      and sorted(sp_calls_) == [1, 2, 3, 4, 5, 6]
+      and list(stale_prs.stale(sp_ubs_, lambda n: "OPEN")) == [])
+# gh_state itself, with subprocess.run stubbed: the gh command it runs,
+# and how it reads gh's status and answer.
+sp_runs_ = []
+
+
+def sp_fake_run_(rc, out):
+    def run_(argv, **kw):
+        sp_runs_.append(argv)
+        return types.SimpleNamespace(returncode=rc, stdout=out, stderr="")
+    return run_
+
+
+def sp_gh_(rc, out):
+    real_ = stale_prs.subprocess.run
+    stale_prs.subprocess.run = sp_fake_run_(rc, out)
+    try:
+        return stale_prs.gh_state("own/repo", 42)
+    finally:
+        stale_prs.subprocess.run = real_
+
+
+sp_gh_res_ = [sp_gh_(0, b'{"state": "MERGED"}'), sp_gh_(0, b'{"state": "OPEN"}'), sp_gh_(1, b'{"state": "OPEN"}'),
+              sp_gh_(0, b"not json"), sp_gh_(0, b'{"state": "DRAFT"}'), sp_gh_(0, b'["OPEN"]'),
+              sp_gh_(0, b'{"state": "OPEN"}\xff')]
+check("stale_prs.gh_state: `gh pr view N -R REPO --json state`; a failed gh, a malformed answer or an unknown state "
+      "is None",
+      sp_runs_ and all(r_ == ["gh", "pr", "view", "42", "-R", "own/repo", "--json", "state"] for r_ in sp_runs_)
+      and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None, None])
+# A fixed unblockers file, listing PRs 5, 6 and 7 (6 twice), for the CLI's
+# tests: not the shipped file, whose PRs change as they merge.
+SP_TOML_ = ('[[unblocker]]\nid = "unclassified"\norder = 0\n\n'
+            '[[unblocker]]\nid = "x"\norder = 1\nprs = [5, 6]\n\n'
+            '[[unblocker]]\nid = "y"\norder = 2\nprs = [6, 7]\n')
+sp_fix_dir_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+sp_fix_ = os.path.join(sp_fix_dir_, "ub.toml")
+with open(sp_fix_, "w", encoding="utf-8") as f:
+    f.write(SP_TOML_)
+# The CLI's own route to gh, with --repo: subprocess.run stubbed below
+# gh_state, so the repository the CLI is given is the one gh is asked.
+sp_runs_.clear()
+sp_real_run_ = stale_prs.subprocess.run
+stale_prs.subprocess.run = sp_fake_run_(0, b'{"state": "OPEN"}')
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        sp_cli_rc_ = stale_prs.main(["--repo", "other/fork", "--unblockers", sp_fix_])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+# gh missing or timing out: that PR is unread, and the later ones are
+# still checked.
+sp_raise_seq_ = []
+
+
+def sp_raising_run_(argv, **kw):
+    sp_raise_seq_.append(argv[3])
+    if len(sp_raise_seq_) == 1:
+        raise FileNotFoundError("gh")
+    if len(sp_raise_seq_) == 2:
+        raise subprocess.TimeoutExpired(argv, 120)
+    return types.SimpleNamespace(returncode=0, stdout=b'{"state": "OPEN"}', stderr=b"")
+
+
+stale_prs.subprocess.run = sp_raising_run_
+try:
+    sp_raise_out_ = io.StringIO()
+    with contextlib.redirect_stdout(sp_raise_out_):
+        sp_raise_rc_ = stale_prs.main(["--unblockers", sp_fix_])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+check("stale_prs: gh missing or timing out leaves that PR unread, and the CLI goes on to the others",
+      # (PR 5 unread, and PR 6, listed twice; PR 7 read.)
+      sp_raise_rc_ == 1 and sp_raise_out_.getvalue().count("could not be read (gh pr view failed)") == 3
+      and "PR #7" not in sp_raise_out_.getvalue()
+      and sorted(sp_raise_seq_) == ["5", "6", "7"])
+check("stale_prs: the CLI asks gh about --repo's PRs",
+      sp_cli_rc_ == 0 and sorted(r_[3] for r_ in sp_runs_) == ["5", "6", "7"] and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
+                                         for r_ in sp_runs_))
+
+
+def sp_main_(toml, states):
+    """stale_prs.main on the unblockers file TOML (a string), PR states
+    from STATES: (exit status, stdout lines, PRs queried)."""
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        path_ = os.path.join(d_, "ub.toml")
+        with open(path_, "w", encoding="utf-8") as f:
+            f.write(toml)
+        asked_, buf_ = [], io.StringIO()
+        with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(io.StringIO()):
+            rc_ = stale_prs.main(["--unblockers", path_], lambda n: asked_.append(n) or states.get(n))
+        return rc_, [ln.replace(os.path.relpath(path_), "UB") for ln in buf_.getvalue().splitlines()], asked_
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+
+
+sp_rc_, sp_out_, sp_asked_ = sp_main_(SP_TOML_, {5: "OPEN", 6: "MERGED"})
+check("stale_prs: the CLI reads the file it is given, queries each PR once, warns per entry naming that file, "
+      "and exits 1",
+      sp_rc_ == 1 and sorted(sp_asked_) == [5, 6, 7]
+      and sp_out_ == ["::warning::UB: unblocker x lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #7, which could not be read (gh pr view failed); "
+                      "`prs` lists open PRs only",
+                      "stale_prs: of 4 `prs` entries, 2 name a PR that is not open and 1 one whose state "
+                      "could not be read"])
+check("stale_prs: every PR open exits 0, with no warning",
+      sp_main_(SP_TOML_, {5: "OPEN", 6: "OPEN", 7: "OPEN"})[:2]
+      == (0, ["stale_prs: of 4 `prs` entries, 0 name a PR that is not open and 0 one whose state could not be read"]))
+SP_BAD_ = {}
+for k_ in ("prs", "issues", "frontend_issues"):
+    for what_, v_ in (("a number", "7"), ("a string", '""'), ("a boolean in it", "[5, true]"), ("zero in it", "[0]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_.replace("prs = [5, 6]", f"{k_} = {v_}")
+SP_RULE_ = '\n[[rule]]\ncode = "x.y"\nunblocker = "x"\n'
+for k_ in ("match", "quoted", "type"):
+    for what_, v_ in (("unbalanced", '"("'), ("an overflowing repetition", '"a{999999999999}"'), ("false", "false"),
+                      ("0", "0"), ("[]", "[]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_ + SP_RULE_ + f"{k_} = {v_}\n"
+SP_BAD_["plan a number"] = SP_TOML_.replace('id = "x"\n', 'id = "x"\nplan = 1\n')
+SP_BAD_["unblocker a list"] = SP_TOML_ + SP_RULE_.replace('unblocker = "x"', "unblocker = []")
+sp_bad_ = {k_: sp_main_(v_, {})[0] for k_, v_ in SP_BAD_.items()}
+check("stale_prs: a malformed `prs`, `issues` or `frontend_issues` field, rule pattern, plan or rule unblocker "
+      "is a data error (exit 2)",
+      sp_bad_ == {k_: 2 for k_ in SP_BAD_})
+# An empty `quoted` or `type` pattern is a pattern: it still requires a
+# quoted part or a type, unlike an absent one.
+sp_ok_ = {k_: sp_main_(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n', {5: "OPEN", 6: "OPEN", 7: "OPEN"})[0]
+          for k_ in ("match", "quoted", "type")}
+sp_rules_ = {}
+for k_ in ("quoted", "type"):
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        with open(os.path.join(d_, "ub.toml"), "w", encoding="utf-8") as f:
+            f.write(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n')
+        sp_rules_[k_] = gen.load_unblockers(os.path.join(d_, "ub.toml"))[1][0]
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+check("generate: an empty quoted or type pattern is compiled, and requires a quoted part or a type",
+      sp_ok_ == {"match": 0, "quoted": 0, "type": 0}
+      and all(sp_rules_[k_][k_] is not None and not gen.fits(sp_rules_[k_], "x.y", "no quotes here")
+              for k_ in ("quoted", "type")))
+sp_ubs_real_, _ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+sp_real_ = []
+check("stale_prs: the CLI's default file is unblockers.toml, every `prs` entry of it queried",
+      stale_prs.main([], lambda n: sp_real_.append(n) or "OPEN") == 0
+      and sorted(sp_real_) == sorted({n_ for u_ in sp_ubs_real_.values() for n_ in u_.get("prs", [])}))
+# The workflow step itself, run with the script replaced by a stub that
+# exits 0, 1 or 2: the step never fails, and warns when the script does.
+sp_job_ = job_text.get("stale-prs", "")
+sp_step_ = re.search(r"(?ms)^      - name: Check that the unblockers' PRs are open\n(.*?)(?=^      - |\Z)", sp_job_)
+sp_run_ = re.search(r"(?m)^        run: (.*)$", sp_step_.group(1)).group(1) if sp_step_ else ""
+sp_stubbed_ = sp_run_.replace("python3 -I scripts/tracker/stale_prs.py", "sp_stub", 1)
+# (Run only once the replacement is seen to have removed the real
+# script, which would otherwise ask the live gh.)
+sp_stub_ok_ = sp_stubbed_.startswith("sp_stub || ") and "python3" not in sp_stubbed_
+sp_res_ = {}
+for rc_ in ("0", "1", "2") if sp_stub_ok_ else ():
+    r_ = subprocess.run(["bash", "-e", "-c", f"sp_stub() {{ return {rc_}; }}\n" + sp_stubbed_],
+                        capture_output=True, text=True, timeout=60)
+    sp_res_[rc_] = (r_.returncode, r_.stdout.strip())
+check("tracker.yml: the stale-prs job runs the check with the workflow's token, and its step never fails "
+      "(a nonzero exit is a warning)",
+      sp_step_ is not None and sp_stub_ok_
+      and "        env:\n          GH_TOKEN: ${{ github.token }}\n" in sp_step_.group(1)
+      and sp_res_ == {"0": (0, ""), "1": (0, "::warning::scripts/tracker/stale_prs.py exited 1"),
+                      "2": (0, "::warning::scripts/tracker/stale_prs.py exited 2")})
+check("tracker.yml: no job needs stale-prs, which cannot fail the run",
+      # (needs: as a flow value or as a block list.)
+      not re.search(r"(?m)^    needs:(.*stale-prs|[ \t]*\n(      - .*\n)*      - [\"']?stale-prs)", wf)
+      and "    continue-on-error: true\n" in sp_job_
+      and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
+
+shutil.rmtree(sp_fix_dir_, ignore_errors=True)
 print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

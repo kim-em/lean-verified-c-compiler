@@ -26,8 +26,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 /-- The temporary an instruction sets, if any. -/
 def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
-  | .ptrTruth x _ | .farith x .. | .fconv x _ => some x.idx
-  | .store .. | .init .. | .copy .. => none
+  | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. => some x.idx
+  | .store .. | .init .. | .copy .. | .vstore .. => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -221,6 +221,11 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (.instr (by simp [Instr.dst])), h₆⟩
+  | .assignAgg _ _ hl he _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowL_temps he
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .none⟩
   | .compound hl hr _ _ _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
     obtain ⟨h₄, h₅, -⟩ := lowR_temps hr

@@ -114,6 +114,13 @@ emission proof covers the difference (`Proof.Emit.EnvMirror`,
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
 
+/-- The maximum extent of a pending call out's argument window above the
+call's return slot (`Target.Open.argWindow`; `Proof.Emit.argWindow_eq`
+checks the two agree). The window is cut at the stack's top, and what
+the environment may change there is the target's (`Target.Open.envBound`,
+`Target.Open.FreeStack`). -/
+def argWindow : Nat := 128
+
 /-- What the environment may do to memory unlisted while it has control
 (`Target.Open.Scribble`): the free stack `F`, the bytes the semantics
 lets the environment change unlisted (any disjointness is its own),

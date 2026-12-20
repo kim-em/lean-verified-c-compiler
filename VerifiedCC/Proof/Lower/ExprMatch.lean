@@ -104,7 +104,7 @@ with an instruction that is not a call. -/
 theorem MidMAt.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
     (h : MidMAt fl us X e c k m mL code B a') : ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
   obtain ⟨_, _, _, _, tail, hm, rfl, -⟩ := h
-  obtain ⟨i, rest, rfl, hi⟩ := hm.head
+  obtain ⟨i, rest, rfl, hi, -⟩ := hm.head
   exact ⟨i, rest ++ tail, rfl, hi⟩
 
 theorem MidM.head {us : List Lc.Unit} {X : SCtx} {e : C.RExpr} {c k m mL code B a'}
@@ -169,7 +169,7 @@ theorem exprMatch_start {ps : List Program} {us : List Lc.Unit} {P : Program} {X
       obtain ⟨_, _, _, _, hl, hcr, rfl, hf⟩ := flatS_condS hc
       exact start_mr hl (.forCond hl hcr hb hs hk) (by simp [flatS, hf, testIte])
   | forStep hl hs hk => exact start_mr hl (.forStep hs hk) (by simp)
-  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl) hk) rfl
+  | ret hl hk => exact start_mr hl (.ret (retR_start hA hX hinv hl).1 (retR_start hA hX hinv hl).2 hk) rfl
   | init hb _ ht hal hl ho his hk hsl =>
     exact start_mr hl (.init hb ht hal ho his hk hsl) (by simp)
   | switchCond hl hb hk => exact start_mr hl (.switchCond hb hk) rfl

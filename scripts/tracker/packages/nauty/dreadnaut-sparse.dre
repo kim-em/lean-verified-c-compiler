@@ -1,0 +1,242 @@
+! SPDX-License-Identifier: Apache-2.0
+! Copyright (c) 2026 Lean FRO, LLC.
+! scripts/tracker/packages/nauty/dreadnaut-sparse.dre: the standard input
+! of the tracker's nauty-dreadnaut row, written by dreadnaut-sparse.py
+! (which says what it does); do not edit.
+As c -a -m V=0 M=200
+"sparse nauty, the torus:\n"
+(:~?G?_A?WA_M@GD_?@g?_CAGA?e?oI_OAwD?q@_L_[A?M_aAOO_gCWJ@IB?R_sDGM@UBoO@Y
+CGP@aC_X`KEgS@mDO[`WFWV@_FgW`cGGYAEEoa`oGw\AQF_d`{G?eaAGOgaGIWbAiH?jaSJG
+eAuHogAyIGhBAI_pakKgkBMJOsawLWnB?Lg?BA?OpBa?_qBe?orBi@?sBm@OtBq@_uBu@ovB
+_Ng?_COGACE?pA_OOwDCQ@`D_[O@E__OGHCCQGICGQWJCKQgKCOQwLCSRGMCWRWNC[Q@M`?Q
+GPCcSGQCgSWRCkSgSCoSwTCsTGUCwTWVC{S@U`_SGXDCUGYDGUWZDKUg[DOUw\DSVG]DWVW^
+D[U@]a?UG`DcWGaDgWWbDkWgcDoWwdDsXGeDwXWfD{W@ea_WGhECYGiEGYWjEKYgkEOYwlES
+ZGmEWZWnE[Y@mb?YGpEc[GqEg[WrEk[gsEo[wtEs\GuEw\WvE{[@ub_O@obcOPpFaM`AFG]W
+zCK[pyboP@sFmNPDFS^G}CW\`|b{PpvF_^h?cC_HAGEOqAcO_xDGQPaDc[_AEc__HHGCaHIG
+GaXJGKahKGOaxLGSbHMGWbXNG[aAMd?aHPGccHQGgcXRGkchSGocxTGsdHUGwdXVG{cAUd_c
+HXHCeHYHGeXZHKeh[HOex\HSfH]HWfX^H[eA]e?eH`HcgHaHggXbHkghcHogxdHshHeHwhXf
+H{gAee_gHhICiHiIGiXjIKihkIOixlISjHmIWjXnI[iAmf?iHpIckHqIgkXrIkkhsIokxtIs
+lHuIwlXvI{kAuf__Aofc_QpJa]aAJGmXzGKkqyfo`AsJm^QDJSnH}GWla|f{`qvJ_ni?gCoI
+AKE_rAgOoyDKQ`bDg[oBEg_oIHKCqIIKGqYJKKqiKKOqyLKSrIMKWrYNK[qBMh?qIPKcsIQK
+gsYRKksiSKosyTKstIUKwtYVK{sBUh_sIXLCuIYLGuYZLKui[LOuy\LSvI]LWvY^L[uB]i?u
+I`LcwIaLgwYbLkwicLowydLsxIeLwxYfL{wBei_wIhMCyIiMGyYjMKyikMOyylMSzImMWzYn
+M[yBmj?yIpMc{IqMg{YrMk{isMo{ytMs|IuMw|YvM{{Buj_oBojcoRpNambANG}YzKK{ryjo
+pBsNmnRDNS~I}KW|b|j{prvN_~j?kD?JAOEosAkP?zDOQpcDk\?CEk`?JHODAJIOHAZJOLAj
+KOPAzLOTBJMOXBZNO\ACMl@AJPOdCJQOhCZROlCjSOpCzTOtDJUOxDZVO|CCUl`CJXPDEJYP
+HEZZPLEj[PPEz\PTFJ]PXFZ^P\EC]m@EJ`PdGJaPhGZbPlGjcPpGzdPtHJePxHZfP|GCem`G
+JhQDIJiQHIZjQLIjkQPIzlQTJJmQXJZnQ\ICmn@IJpQdKJqQhKZrQlKjsQpKztQtLJuQxLZv
+Q|KCun`?Cond?SpRa}cARHMZzOLKsynp@CsRm~SDRTNJ}OXLc|n|@svR`Nk?oDOKASF?tAoP
+O{DSR@dDo\ODEo`OKHSDQKISHQ[JSLQkKSPQ{LSTRKMSXR[NS\QDMp@QKPSdSKQShS[RSlSk
+SSpS{TStTKUSxT[VS|SDUp`SKXTDUKYTHU[ZTLUk[TPU{\TTVK]TXV[^T\UD]q@UK`TdWKaT
+hW[bTlWkcTpW{dTtXKeTxX[fT|WDeq`WKhUDYKiUHY[jULYkkUPY{lUTZKmUXZ[nU\YDmr@Y
+KpUd[KqUh[[rUl[ksUp[{tUt\KuUx\[vU|[Dur`ODordOTpVbMdAVH][zSL[tyrpPDsVnNTD
+VT^K}SX\d|r|PtvV`^l?sD_LAWFOuAsP_|DWRPeDs\_EEs`_LHWDaLIWHa\JWLalKWPa|LWT
+bLMWXb\NW\aEMt@aLPWdcLQWhc\RWlclSWpc|TWtdLUWxd\VW|cEUt`cLXXDeLYXHe\ZXLel
+[XPe|\XTfL]XXf\^X\eE]u@eL`XdgLaXhg\bXlglcXpg|dXthLeXxh\fX|gEeu`gLhYDiLiY
+Hi\jYLilkYPi|lYTjLmYXj\nY\iEmv@iLpYdkLqYhk\rYlklsYpk|tYtlLuYxl\vY|kEuv`_
+Eovd_UpZb]eAZHm\zWLkuyvp`EsZn^UDZTnL}WXle|v|`uvZ`ng?WA?U@[A?eA[E?uB[I@EC
+[M@UD[Q@eE[U@uF[@pgGW`oGHWdoVG_hafA[eAuJ[LqgKWppFJ_tbVD[qBeM[XrWNW|pvG[y
+CEO[aCUP[dsGQXHqfP`LcvJ\IDES[pswTXTrVS`XdfM\UDuV[|sFU``eFO`deVP\aEeY\HuW
+ZXlsvY`pfFS\mFU\\TvG]Xxtf\`|fvV\`vg_Y@uG`YDuV_aHgfY]EGub\lwgcYPvFbaThV\]
+QHee\xxWfY\vv_]YIEg]AIUh]DyGiYhwfhalivb]iJEk]PywlYtxVkaxjfe]uJun]\yFmb@k
+FgbDkVh^AKeq]h{WrZLyvqbPlFk^MLUt]t|GuZXzftb\lvn^@|gwZ`oFobdmV@^D}GyZhofq
+^eMuz[L{vybpnFC^P}w|ZtpVt^qNe}[X|f|b|nvF^\}F})
+> /dev/null x ->
+o z @
+"sparse nauty, the torus, relabelled:\n"
+(:~?G?_[?G@_I?wK?U@gF_aAWI_mD?L_yBwO`ECgR`oDWU`]EGX`iEwc@uFg^aAGWaaMJ?daY
+HwgaeIgjbO?olayJwo_?KW@BI?_r_M@?JBU@Ou_WLwFBa??GBe?OHBi?_IBm?wC?oCo|_SBO
+}_WB_~_[Bp?__C@@_cCPA_gOwJ@MB?S@kPWL@SPgM@WPwN@[QGO@_QWPCiC_YCmCoZ`OF?bC
+uDO\CyD_]C}Do^DAE@P`cGPQ`gG`R`kGw[AOIpT`sHPU`wH`V`{UG_A_UW`AcUgaAgUwbAmH
+?kBKVWdAsVgeD}HonEAI?oEEIOpEII_qEMIoraoL?zEUJPeawL`fa{Lpgb?M@hbCMPibGM`j
+bKMwsCKZWtBsZguBwZwvB{[GwC?[WxCC[gyCG[wzCMN@CCk\W|CS\g}CW\w~C[]H?C_]X@Cc
+]hACg]wJCMP@KDK^XDCs^hECw^xFC{_HGD?_XHDC_gQCg_xJDMR@SDk`XLDS`hMDW`xND[aH
+OD_aWXDCahQDgaxRDmT@[EKbXTDsbhUDwbxVD{cG_D_cXXECchYEGcxZEMV@cEkdX\ESdh]E
+WdwfD{eH_E_eX`EcehaEgexbEmX@kFKfXdEsfgmEWfxfE{gHgF?gXhFCghiFGgxjFMZ@sFkh
+WtEshhmFWhxnF[iHoF_iXpFcihqFgixrFmN@sGKjXtFsjhuFwjxvF{kHwG?kXxGCkhyGGkxz
+GM^ACGklX|GSlh}GWlx~G[mI?G_mY@GcmiAGgmxJGM`AKHKnYDGsniEGwnyFG{oIGH?oYHHC
+ohQGgoyJHMbASHkpYLHSpiMHWpyNH[qIOH_qXXHCqiQHgqyRHmdA[IKrYTHsriUHwryVH{sH
+_H_sYXICsiYIGsyZIMfAcIktY\ISti]IWtxfH{uI_I_uY`IcuiaIguybImhAkJKvYdIsvhmI
+WvyfI{wIgJ?wYhJCwiiJGwyjJMjAsJkxXtIsximJWxynJ[yIoJ_yYpJcyiqJgyyrJm^AsKKz
+YtJsziuJwzyvJ{{IwK?{YxKC{iyKG{yzKMnBCKk|Y|KS|i}KW|y~K[}J?K_}Z@Kc}jAKg}yJ
+KMpBKLK~ZDKs~jEKw~zFK|?JGL@?ZHLD?iQKh?zJLMrBSLl@ZLLT@jMLX@zNL\AJOL`AYXLD
+AjQLhAzRLmtB[MLBZTLtBjULxBzVL|CI_L`CZXMDCjYMHCzZMMvBcMlDZ\MTDj]MXDyfL|EJ
+_M`EZ`MdEjaMhEzbMmxBkNLFZdMtFimMXFzfM|GJgN@GZhNDGjiNHGzjNMzBsNlHYtMtHjmN
+XHznN\IJoN`IZpNdIjqNhIzrNmnBsOLJZtNtJjuNxJzvN|KJwO@KZxODKjyOHKzzOM~CCOlL
+Z|OTLj}OXLz~O\MK?O`M[@OdMkAOhMzJON@CKPLN[DOtNkEOxN{FO|OKGP@O[HPDOjQOhO{J
+PNBCSPlP[LPTPkMPXP{NP\QKOP`QZXPDQkQPhQ{RPnDC[QLR[TPtRkUPxR{VP|SJ_P`S[XQD
+SkYQHS{ZQNFCcQlT[\QTTk]QXTzfP|UK_Q`U[`QdUkaQhU{bQnHCkRLV[dQtVjmQXV{fQ|WK
+gR@W[hRDWkiRHW{jRNJCsRlXZtQtXkmRXX{nR\YKoR`Y[pRdYkqRhY{rRm~CsSLZ[tRtZkuR
+xZ{vR|[KwS@[[xSD[kySH[{zSNNDCSl\[|ST\k}SX\{~S\]L?S`]\@Sd]lASh]{JSNPDKTL^
+\DSt^lESx^|FS|_LGT@_\HTD_kQSh_wBSlS|KTPUuDstTUEsxTeFs|TuGt@UEHpdSUI_hSdY
+WnStZtPVDbWvTT\WzTd]W~Tt^XBGDWXECTXUDclYUHc|ZUNVDcUld\\UTdl]UXd{fT|eGWU@
+YEXuDYUYuHYeZuLY|cUp[u\uTZU]qxXe^`|XtnYBYDoYFYTpYJYdqYNYtrup\DzYVLTlYYHd
+mVXh|nV\iLoV`i\pVdilqVhi|rVnNDsWLjWlVT^UmvX^env\^uov`_Epvd_Uqvh_ervl_wsV
+p`EJZV^UDZZ^eEZ^^uFZa?E?W`mW@WDaUy_H_eIZm?tJWM@ECWpcu|_T`ULZy@eEWxnwFW\b
+v?_?AEGX@oW@?daUP[I?_ITHafB_kOuJXM@?KWpdEZ[U@OLWtdVE_WBeMXXpwF?|buV[aA?O
+X@eFH_cCTXXDqgQChceY[m@?J@LcuZ_oDESXpgvL_sDUTXtrgM@Xde][}BoVX\fvO`?ED_X`
+sWXDDeU`\IC_YXhgfR_oCoZXlgwS@pfEcYltWT@tfUd\YD_]XxhfV`[FtfX|uG_D`gEg\eEO
+`YDiVY`gGeaYhuwS@kGubYmF?cYPjEr\uFOdYTjV]`wHdmYXvwfD|hun]AG?gY`kF`aCIUhZ
+DwgaAhieq]MF?bAliuraOJEkZPmvdaSJTtYtxgmEXjeu]]HonY|lvga_KEoZ`yWhBDkUx]iI
+_qZHmfjaOIorZLmwkBP^Es[LzWtEtlU|]yJ_uZXnfna{LuvZ|{GoB`mF?^E??pBdmV@^I?Oq
+BhmfA^M?_kBKMuz[MN@sZppFJ^U@?tBtnVD^Y@OuBxnfE^]@_vB|nvF^b)
+> /dev/null x ->
+o z #
+"sparse nauty, the twisted torus:\n"
+(:~?G?_A?WA_M@GD_Y?G@?a?_H_KAgC?m@OK_WBWF?yAGH@AA_P_kCgK@MBOS_wDWN@YCGP@a
+C_X`KEgS@mDO[`WFWV@yEGXAAE_``kGg[AMFOc`wHW^AYGG`AaG_haKIgcAmHOkaWJWfAyIG
+hBAI_pakKgkBMJOsawLWnBY??o_CKOw_GK_x_KKoy_OL?z_SLO{_WL_|_[Lo}_?@w@CA?`@_
+KOgCCM@PC_WPWFCYA?NCAAP@CaA`ACeApBCiB@CCmBPDCqB`ECuBpFCyC?VCaCPHDAC`IDEC
+pJDID@KDMDPLDQD`MDUDpNDYE?^DAEPPDaE`QDeEpRDiF@SDmFPTDqF`UDuFpVDyG?fDaGPX
+EAG`YEEGpZEIH@[EMHP\EQH`]EUHp^EYI?nEAIP`EaI`aEeIpbEiJ@cEmJPdEqJ`eEuJpfEy
+K?vEaKPhFAK`iFEKpjFIL@kFMLPlFQL`mFULpnFYM?~C?[GxCC[PwbgO`qFeMpBFK]g{CO\@
+zbsPPtFqN`EFW^W~C[\p}c?Px@GAOa@cK_hCGMPQCcW`XFGYQ@NGAQQ@GaQaAGeQqBGiRACG
+mRQDGqRaEGuRqFGyS@VGaSQHHASaIHESqJHITAKHMTQLHQTaMHUTqNHYU@^HAUQPHaUaQHeU
+qRHiVASHmVQTHqVaUHuVqVHyW@fHaWQXIAWaYIEWqZIIXA[IMXQ\IQXa]IUXq^IYY@nIAYQ`
+IaYaaIeYqbIiZAcImZQdIqZaeIuZqfIy[@vIa[QhJA[aiJE[qjJI\AkJM\QlJQ\amJU\qnJY
+]@~G?kHxGCkQwfg_aqJe]qBJKmh{GOlAzfs`QtJq^aEJWnX~G[lq}g?`y@KA_b@gKoiCKM`R
+CgWpYFKYaANKAaR@KaabAKearBKibBCKmbRDKqbbEKubrFKycAVKacRHLAcbILEcrJLIdBKL
+MdRLLQdbMLUdrNLYeA^LAeRPLaebQLeerRLifBSLmfRTLqfbULufrVLygAfLagRXMAgbYMEg
+rZMIhB[MMhR\MQhb]MUhr^MYiAnMAiR`MaibaMeirbMijBcMmjRdMqjbeMujrfMykAvMakRh
+NAkbiNEkrjNIlBkNMlRlNQlbmNUlrnNYmA~K?{IxKC{RwjgobqNemrBNK}i{KO|BzjspRtNq
+nbENW~Y~K[|r}k?pz@OAoc@kL?jCOMpSCkX@ZFOYqBNOAqS@OaqcAOeqsBOirCCOmrSDOqrc
+EOursFOysBVOasSHPAscIPEssJPItCKPMtSLPQtcMPUtsNPYuB^PAuSPPaucQPeusRPivCSP
+mvSTPqvcUPuvsVPywBfPawSXQAwcYQEwsZQIxC[QMxS\QQxc]QUxs^QYyBnQAyS`QaycaQey
+sbQizCcQmzSdQqzceQuzsfQy{BvQa{ShRA{ciRE{sjRI|CkRM|SlRQ|cmRU|snRY}B~O@KJx
+ODKSwnh?cqRe}sBRLMj{OPLCznt@StRq~cERXNZ~O\Ls}o@@{@SB?d@oLOkCSN@TCoXP[FSZ
+ACNSBAT@SbAdASfAtBSjBDCSnBTDSrBdESvBtFSzCCVSbCTHTBCdITFCtJTJDDKTNDTLTRDd
+MTVDtNTZEC^TBETPTbEdQTfEtRTjFDSTnFTTTrFdUTvFtVTzGCfTbGTXUBGdYUFGtZUJHD[U
+NHT\URHd]UVHt^UZICnUBIT`UbIdaUfItbUjJDcUnJTdUrJdeUvJtfUzKCvUbKThVBKdiVFK
+tjVJLDkVNLTlVRLdmVVLtnVZMC~S@[KxSD[TwrhOdqVfMtBVL]k{SP\DzrtPTtVrNdEVX^[~
+S\\t}s@P|@WBOe@sL_lCWNPUCsX`\FWZQDNWBQU@WbQeAWfQuBWjRECWnRUDWrReEWvRuFWz
+SDVWbSUHXBSeIXFSuJXJTEKXNTULXRTeMXVTuNXZUD^XBUUPXbUeQXfUuRXjVESXnVUTXrVe
+UXvVuVXzWDfXbWUXYBWeYYFWuZYJXE[YNXU\YRXe]YVXu^YZYDnYBYU`YbYeaYfYubYjZEcY
+nZUdYrZeeYvZufYz[DvYb[UhZB[eiZF[ujZJ\EkZN\UlZR\emZV\unZZ]D~W@kLxWDkUwvh_
+eqZf]uBZLml{WPlEzvt`UtZr^eEZXn\~W\lu}_@_EF_D_V?_H_f@_L_vA_P`FB_T`VC_X`fD
+_?@uF[YAEGW|oGHWdoVG_hafA[eAuJ[LqgKWppFJ_tbVD[qBeM[XrWG?|bvF[yCEOX\qGPXD
+qVO`HcfI\ECuR[lsgSXPrFR`TdVL\QDeU[xtWO@\dvN\YEEWX|sGXXdsVW`hefQ\eEuZ\Lug
+[XptFZ`tfVT\qFe]\XvWW@|fvV\yGE_Y\uG`YDuV_aHgfY]EGub\lwgcYPvFbaThV\]QHee\
+xxW_A\hv^]YIEgY|wGhYdwVgahifa]eIuj]LygkYpxFjatjVd]qJem]XzWgA|jvf]yKEoZ\y
+GpZDyVobHkfi^EKur]l{gsZPzFrbTlVl^QLeu]x|WoB\lvn^YMEwZ|oFobdmV@^D}GyZhofq
+^eMuz[L{vybpnFC^P}w|ZtpVt^qNe}[X|f|b_Nu~[\|v})
+> /dev/null x ->
+o z #
+At c -a -m V=0 M=200
+"Traces, the torus:\n"
+(:~?G?_A?WA_M@GD_?@g?_CAGA?e?oI_OAwD?q@_L_[A?M_aAOO_gCWJ@IB?R_sDGM@UBoO@Y
+CGP@aC_X`KEgS@mDO[`WFWV@_FgW`cGGYAEEoa`oGw\AQF_d`{G?eaAGOgaGIWbAiH?jaSJG
+eAuHogAyIGhBAI_pakKgkBMJOsawLWnB?Lg?BA?OpBa?_qBe?orBi@?sBm@OtBq@_uBu@ovB
+_Ng?_COGACE?pA_OOwDCQ@`D_[O@E__OGHCCQGICGQWJCKQgKCOQwLCSRGMCWRWNC[Q@M`?Q
+GPCcSGQCgSWRCkSgSCoSwTCsTGUCwTWVC{S@U`_SGXDCUGYDGUWZDKUg[DOUw\DSVG]DWVW^
+D[U@]a?UG`DcWGaDgWWbDkWgcDoWwdDsXGeDwXWfD{W@ea_WGhECYGiEGYWjEKYgkEOYwlES
+ZGmEWZWnE[Y@mb?YGpEc[GqEg[WrEk[gsEo[wtEs\GuEw\WvE{[@ub_O@obcOPpFaM`AFG]W
+zCK[pyboP@sFmNPDFS^G}CW\`|b{PpvF_^h?cC_HAGEOqAcO_xDGQPaDc[_AEc__HHGCaHIG
+GaXJGKahKGOaxLGSbHMGWbXNG[aAMd?aHPGccHQGgcXRGkchSGocxTGsdHUGwdXVG{cAUd_c
+HXHCeHYHGeXZHKeh[HOex\HSfH]HWfX^H[eA]e?eH`HcgHaHggXbHkghcHogxdHshHeHwhXf
+H{gAee_gHhICiHiIGiXjIKihkIOixlISjHmIWjXnI[iAmf?iHpIckHqIgkXrIkkhsIokxtIs
+lHuIwlXvI{kAuf__Aofc_QpJa]aAJGmXzGKkqyfo`AsJm^QDJSnH}GWla|f{`qvJ_ni?gCoI
+AKE_rAgOoyDKQ`bDg[oBEg_oIHKCqIIKGqYJKKqiKKOqyLKSrIMKWrYNK[qBMh?qIPKcsIQK
+gsYRKksiSKosyTKstIUKwtYVK{sBUh_sIXLCuIYLGuYZLKui[LOuy\LSvI]LWvY^L[uB]i?u
+I`LcwIaLgwYbLkwicLowydLsxIeLwxYfL{wBei_wIhMCyIiMGyYjMKyikMOyylMSzImMWzYn
+M[yBmj?yIpMc{IqMg{YrMk{isMo{ytMs|IuMw|YvM{{Buj_oBojcoRpNambANG}YzKK{ryjo
+pBsNmnRDNS~I}KW|b|j{prvN_~j?kD?JAOEosAkP?zDOQpcDk\?CEk`?JHODAJIOHAZJOLAj
+KOPAzLOTBJMOXBZNO\ACMl@AJPOdCJQOhCZROlCjSOpCzTOtDJUOxDZVO|CCUl`CJXPDEJYP
+HEZZPLEj[PPEz\PTFJ]PXFZ^P\EC]m@EJ`PdGJaPhGZbPlGjcPpGzdPtHJePxHZfP|GCem`G
+JhQDIJiQHIZjQLIjkQPIzlQTJJmQXJZnQ\ICmn@IJpQdKJqQhKZrQlKjsQpKztQtLJuQxLZv
+Q|KCun`?Cond?SpRa}cARHMZzOLKsynp@CsRm~SDRTNJ}OXLc|n|@svR`Nk?oDOKASF?tAoP
+O{DSR@dDo\ODEo`OKHSDQKISHQ[JSLQkKSPQ{LSTRKMSXR[NS\QDMp@QKPSdSKQShS[RSlSk
+SSpS{TStTKUSxT[VS|SDUp`SKXTDUKYTHU[ZTLUk[TPU{\TTVK]TXV[^T\UD]q@UK`TdWKaT
+hW[bTlWkcTpW{dTtXKeTxX[fT|WDeq`WKhUDYKiUHY[jULYkkUPY{lUTZKmUXZ[nU\YDmr@Y
+KpUd[KqUh[[rUl[ksUp[{tUt\KuUx\[vU|[Dur`ODordOTpVbMdAVH][zSL[tyrpPDsVnNTD
+VT^K}SX\d|r|PtvV`^l?sD_LAWFOuAsP_|DWRPeDs\_EEs`_LHWDaLIWHa\JWLalKWPa|LWT
+bLMWXb\NW\aEMt@aLPWdcLQWhc\RWlclSWpc|TWtdLUWxd\VW|cEUt`cLXXDeLYXHe\ZXLel
+[XPe|\XTfL]XXf\^X\eE]u@eL`XdgLaXhg\bXlglcXpg|dXthLeXxh\fX|gEeu`gLhYDiLiY
+Hi\jYLilkYPi|lYTjLmYXj\nY\iEmv@iLpYdkLqYhk\rYlklsYpk|tYtlLuYxl\vY|kEuv`_
+Eovd_UpZb]eAZHm\zWLkuyvp`EsZn^UDZTnL}WXle|v|`uvZ`ng?WA?U@[A?eA[E?uB[I@EC
+[M@UD[Q@eE[U@uF[@pgGW`oGHWdoVG_hafA[eAuJ[LqgKWppFJ_tbVD[qBeM[XrWNW|pvG[y
+CEO[aCUP[dsGQXHqfP`LcvJ\IDES[pswTXTrVS`XdfM\UDuV[|sFU``eFO`deVP\aEeY\HuW
+ZXlsvY`pfFS\mFU\\TvG]Xxtf\`|fvV\`vg_Y@uG`YDuV_aHgfY]EGub\lwgcYPvFbaThV\]
+QHee\xxWfY\vv_]YIEg]AIUh]DyGiYhwfhalivb]iJEk]PywlYtxVkaxjfe]uJun]\yFmb@k
+FgbDkVh^AKeq]h{WrZLyvqbPlFk^MLUt]t|GuZXzftb\lvn^@|gwZ`oFobdmV@^D}GyZhofq
+^eMuz[L{vybpnFC^P}w|ZtpVt^qNe}[X|f|b|nvF^\}F})
+> /dev/null x ->
+o z @
+"Traces, the torus, relabelled:\n"
+(:~?G?_[?G@_I?wK?U@gF_aAWI_mD?L_yBwO`ECgR`oDWU`]EGX`iEwc@uFg^aAGWaaMJ?daY
+HwgaeIgjbO?olayJwo_?KW@BI?_r_M@?JBU@Ou_WLwFBa??GBe?OHBi?_IBm?wC?oCo|_SBO
+}_WB_~_[Bp?__C@@_cCPA_gOwJ@MB?S@kPWL@SPgM@WPwN@[QGO@_QWPCiC_YCmCoZ`OF?bC
+uDO\CyD_]C}Do^DAE@P`cGPQ`gG`R`kGw[AOIpT`sHPU`wH`V`{UG_A_UW`AcUgaAgUwbAmH
+?kBKVWdAsVgeD}HonEAI?oEEIOpEII_qEMIoraoL?zEUJPeawL`fa{Lpgb?M@hbCMPibGM`j
+bKMwsCKZWtBsZguBwZwvB{[GwC?[WxCC[gyCG[wzCMN@CCk\W|CS\g}CW\w~C[]H?C_]X@Cc
+]hACg]wJCMP@KDK^XDCs^hECw^xFC{_HGD?_XHDC_gQCg_xJDMR@SDk`XLDS`hMDW`xND[aH
+OD_aWXDCahQDgaxRDmT@[EKbXTDsbhUDwbxVD{cG_D_cXXECchYEGcxZEMV@cEkdX\ESdh]E
+WdwfD{eH_E_eX`EcehaEgexbEmX@kFKfXdEsfgmEWfxfE{gHgF?gXhFCghiFGgxjFMZ@sFkh
+WtEshhmFWhxnF[iHoF_iXpFcihqFgixrFmN@sGKjXtFsjhuFwjxvF{kHwG?kXxGCkhyGGkxz
+GM^ACGklX|GSlh}GWlx~G[mI?G_mY@GcmiAGgmxJGM`AKHKnYDGsniEGwnyFG{oIGH?oYHHC
+ohQGgoyJHMbASHkpYLHSpiMHWpyNH[qIOH_qXXHCqiQHgqyRHmdA[IKrYTHsriUHwryVH{sH
+_H_sYXICsiYIGsyZIMfAcIktY\ISti]IWtxfH{uI_I_uY`IcuiaIguybImhAkJKvYdIsvhmI
+WvyfI{wIgJ?wYhJCwiiJGwyjJMjAsJkxXtIsximJWxynJ[yIoJ_yYpJcyiqJgyyrJm^AsKKz
+YtJsziuJwzyvJ{{IwK?{YxKC{iyKG{yzKMnBCKk|Y|KS|i}KW|y~K[}J?K_}Z@Kc}jAKg}yJ
+KMpBKLK~ZDKs~jEKw~zFK|?JGL@?ZHLD?iQKh?zJLMrBSLl@ZLLT@jMLX@zNL\AJOL`AYXLD
+AjQLhAzRLmtB[MLBZTLtBjULxBzVL|CI_L`CZXMDCjYMHCzZMMvBcMlDZ\MTDj]MXDyfL|EJ
+_M`EZ`MdEjaMhEzbMmxBkNLFZdMtFimMXFzfM|GJgN@GZhNDGjiNHGzjNMzBsNlHYtMtHjmN
+XHznN\IJoN`IZpNdIjqNhIzrNmnBsOLJZtNtJjuNxJzvN|KJwO@KZxODKjyOHKzzOM~CCOlL
+Z|OTLj}OXLz~O\MK?O`M[@OdMkAOhMzJON@CKPLN[DOtNkEOxN{FO|OKGP@O[HPDOjQOhO{J
+PNBCSPlP[LPTPkMPXP{NP\QKOP`QZXPDQkQPhQ{RPnDC[QLR[TPtRkUPxR{VP|SJ_P`S[XQD
+SkYQHS{ZQNFCcQlT[\QTTk]QXTzfP|UK_Q`U[`QdUkaQhU{bQnHCkRLV[dQtVjmQXV{fQ|WK
+gR@W[hRDWkiRHW{jRNJCsRlXZtQtXkmRXX{nR\YKoR`Y[pRdYkqRhY{rRm~CsSLZ[tRtZkuR
+xZ{vR|[KwS@[[xSD[kySH[{zSNNDCSl\[|ST\k}SX\{~S\]L?S`]\@Sd]lASh]{JSNPDKTL^
+\DSt^lESx^|FS|_LGT@_\HTD_kQSh_wBSlS|KTPUuDstTUEsxTeFs|TuGt@UEHpdSUI_hSdY
+WnStZtPVDbWvTT\WzTd]W~Tt^XBGDWXECTXUDclYUHc|ZUNVDcUld\\UTdl]UXd{fT|eGWU@
+YEXuDYUYuHYeZuLY|cUp[u\uTZU]qxXe^`|XtnYBYDoYFYTpYJYdqYNYtrup\DzYVLTlYYHd
+mVXh|nV\iLoV`i\pVdilqVhi|rVnNDsWLjWlVT^UmvX^env\^uov`_Epvd_Uqvh_ervl_wsV
+p`EJZV^UDZZ^eEZ^^uFZa?E?W`mW@WDaUy_H_eIZm?tJWM@ECWpcu|_T`ULZy@eEWxnwFW\b
+v?_?AEGX@oW@?daUP[I?_ITHafB_kOuJXM@?KWpdEZ[U@OLWtdVE_WBeMXXpwF?|buV[aA?O
+X@eFH_cCTXXDqgQChceY[m@?J@LcuZ_oDESXpgvL_sDUTXtrgM@Xde][}BoVX\fvO`?ED_X`
+sWXDDeU`\IC_YXhgfR_oCoZXlgwS@pfEcYltWT@tfUd\YD_]XxhfV`[FtfX|uG_D`gEg\eEO
+`YDiVY`gGeaYhuwS@kGubYmF?cYPjEr\uFOdYTjV]`wHdmYXvwfD|hun]AG?gY`kF`aCIUhZ
+DwgaAhieq]MF?bAliuraOJEkZPmvdaSJTtYtxgmEXjeu]]HonY|lvga_KEoZ`yWhBDkUx]iI
+_qZHmfjaOIorZLmwkBP^Es[LzWtEtlU|]yJ_uZXnfna{LuvZ|{GoB`mF?^E??pBdmV@^I?Oq
+BhmfA^M?_kBKMuz[MN@sZppFJ^U@?tBtnVD^Y@OuBxnfE^]@_vB|nvF^b)
+> /dev/null x ->
+o z #
+"Traces, the twisted torus:\n"
+(:~?G?_A?WA_M@GD_Y?G@?a?_H_KAgC?m@OK_WBWF?yAGH@AA_P_kCgK@MBOS_wDWN@YCGP@a
+C_X`KEgS@mDO[`WFWV@yEGXAAE_``kGg[AMFOc`wHW^AYGG`AaG_haKIgcAmHOkaWJWfAyIG
+hBAI_pakKgkBMJOsawLWnBY??o_CKOw_GK_x_KKoy_OL?z_SLO{_WL_|_[Lo}_?@w@CA?`@_
+KOgCCM@PC_WPWFCYA?NCAAP@CaA`ACeApBCiB@CCmBPDCqB`ECuBpFCyC?VCaCPHDAC`IDEC
+pJDID@KDMDPLDQD`MDUDpNDYE?^DAEPPDaE`QDeEpRDiF@SDmFPTDqF`UDuFpVDyG?fDaGPX
+EAG`YEEGpZEIH@[EMHP\EQH`]EUHp^EYI?nEAIP`EaI`aEeIpbEiJ@cEmJPdEqJ`eEuJpfEy
+K?vEaKPhFAK`iFEKpjFIL@kFMLPlFQL`mFULpnFYM?~C?[GxCC[PwbgO`qFeMpBFK]g{CO\@
+zbsPPtFqN`EFW^W~C[\p}c?Px@GAOa@cK_hCGMPQCcW`XFGYQ@NGAQQ@GaQaAGeQqBGiRACG
+mRQDGqRaEGuRqFGyS@VGaSQHHASaIHESqJHITAKHMTQLHQTaMHUTqNHYU@^HAUQPHaUaQHeU
+qRHiVASHmVQTHqVaUHuVqVHyW@fHaWQXIAWaYIEWqZIIXA[IMXQ\IQXa]IUXq^IYY@nIAYQ`
+IaYaaIeYqbIiZAcImZQdIqZaeIuZqfIy[@vIa[QhJA[aiJE[qjJI\AkJM\QlJQ\amJU\qnJY
+]@~G?kHxGCkQwfg_aqJe]qBJKmh{GOlAzfs`QtJq^aEJWnX~G[lq}g?`y@KA_b@gKoiCKM`R
+CgWpYFKYaANKAaR@KaabAKearBKibBCKmbRDKqbbEKubrFKycAVKacRHLAcbILEcrJLIdBKL
+MdRLLQdbMLUdrNLYeA^LAeRPLaebQLeerRLifBSLmfRTLqfbULufrVLygAfLagRXMAgbYMEg
+rZMIhB[MMhR\MQhb]MUhr^MYiAnMAiR`MaibaMeirbMijBcMmjRdMqjbeMujrfMykAvMakRh
+NAkbiNEkrjNIlBkNMlRlNQlbmNUlrnNYmA~K?{IxKC{RwjgobqNemrBNK}i{KO|BzjspRtNq
+nbENW~Y~K[|r}k?pz@OAoc@kL?jCOMpSCkX@ZFOYqBNOAqS@OaqcAOeqsBOirCCOmrSDOqrc
+EOursFOysBVOasSHPAscIPEssJPItCKPMtSLPQtcMPUtsNPYuB^PAuSPPaucQPeusRPivCSP
+mvSTPqvcUPuvsVPywBfPawSXQAwcYQEwsZQIxC[QMxS\QQxc]QUxs^QYyBnQAyS`QaycaQey
+sbQizCcQmzSdQqzceQuzsfQy{BvQa{ShRA{ciRE{sjRI|CkRM|SlRQ|cmRU|snRY}B~O@KJx
+ODKSwnh?cqRe}sBRLMj{OPLCznt@StRq~cERXNZ~O\Ls}o@@{@SB?d@oLOkCSN@TCoXP[FSZ
+ACNSBAT@SbAdASfAtBSjBDCSnBTDSrBdESvBtFSzCCVSbCTHTBCdITFCtJTJDDKTNDTLTRDd
+MTVDtNTZEC^TBETPTbEdQTfEtRTjFDSTnFTTTrFdUTvFtVTzGCfTbGTXUBGdYUFGtZUJHD[U
+NHT\URHd]UVHt^UZICnUBIT`UbIdaUfItbUjJDcUnJTdUrJdeUvJtfUzKCvUbKThVBKdiVFK
+tjVJLDkVNLTlVRLdmVVLtnVZMC~S@[KxSD[TwrhOdqVfMtBVL]k{SP\DzrtPTtVrNdEVX^[~
+S\\t}s@P|@WBOe@sL_lCWNPUCsX`\FWZQDNWBQU@WbQeAWfQuBWjRECWnRUDWrReEWvRuFWz
+SDVWbSUHXBSeIXFSuJXJTEKXNTULXRTeMXVTuNXZUD^XBUUPXbUeQXfUuRXjVESXnVUTXrVe
+UXvVuVXzWDfXbWUXYBWeYYFWuZYJXE[YNXU\YRXe]YVXu^YZYDnYBYU`YbYeaYfYubYjZEcY
+nZUdYrZeeYvZufYz[DvYb[UhZB[eiZF[ujZJ\EkZN\UlZR\emZV\unZZ]D~W@kLxWDkUwvh_
+eqZf]uBZLml{WPlEzvt`UtZr^eEZXn\~W\lu}_@_EF_D_V?_H_f@_L_vA_P`FB_T`VC_X`fD
+_?@uF[YAEGW|oGHWdoVG_hafA[eAuJ[LqgKWppFJ_tbVD[qBeM[XrWG?|bvF[yCEOX\qGPXD
+qVO`HcfI\ECuR[lsgSXPrFR`TdVL\QDeU[xtWO@\dvN\YEEWX|sGXXdsVW`hefQ\eEuZ\Lug
+[XptFZ`tfVT\qFe]\XvWW@|fvV\yGE_Y\uG`YDuV_aHgfY]EGub\lwgcYPvFbaThV\]QHee\
+xxW_A\hv^]YIEgY|wGhYdwVgahifa]eIuj]LygkYpxFjatjVd]qJem]XzWgA|jvf]yKEoZ\y
+GpZDyVobHkfi^EKur]l{gsZPzFrbTlVl^QLeu]x|WoB\lvn^YMEwZ|oFobdmV@^D}GyZhofq
+^eMuz[L{vybpnFC^P}w|ZtpVt^qNe}[X|f|b_Nu~[\|v})
+> /dev/null x ->
+o z #
+q

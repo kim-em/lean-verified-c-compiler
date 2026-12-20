@@ -146,10 +146,10 @@ hexadecimal digits, of the bytes named. Any SHA-256 implementation,
 | `ast` | `encoding` `"cfrontend/ast"` and `encodingVersion` `1`: the frontend's JSON encoding of `Ast.Program` (`LeanCFrontend.Ast.JsonCodec.encodeChecked`, `docs/AST.md` in lean-c-frontend). `sha256` is the digest of that encoding of the program before the intake (for `c-source`, the program the frontend elaborated; for `frozen-ast`, the program the `--ast=` input decodes to, which the writer does not otherwise tie to the pinned elaboration: *Frozen units*), and `document` that encoding itself, as a JSON string (the canonical JSON text, with its final newline; the digest is of that text's UTF-8 bytes). Both producers write a record only when the program, and the post-intake unit, are exactly what their encodings decode to, compared structurally (`Frozen.roundTrip`, the derived `BEq` of `Ast.Program`): a program with a type-table entry of more than 4096 nodes as a tree, for which that comparison can take time exponential in the size of the shared type graph, gets no record: `-c` fails after writing the object, and a frozen compile fails before writing anything; either way an earlier record at the destination is kept (docs/DRIVER.md says what to do then, for each producer). A program the encoding does not read back as would be refused too (#480); the pinned codec gives none (it keeps a `bits` width since lean-c-frontend#276, and `encodeChecked` refuses the floating constants and depths it cannot keep), so the comparison checks that claim. |
 | `intakeInputs` | What the intake reads besides the AST. For `c-source`: `kind` `"system-files"`, with `systemFiles`, the sorted set of the presumed file names (which `#line` can change, C17 6.10.4p4) of the tokens with `sysFile = true` (`Syntax.parseTextFull`): tokens whose presumed file is a system header by its include context. This is not `sysHeader`, the token's own flag, which a system header's macro expanded in a user file also has, as do the tokens spelled in an ordinary quoted header after its `#pragma GCC system_header` (the replacement tokens of a user file's macro expanded there keep the user flag, so have neither), whose presumed file stays out of the list while the pragma's status change is the only one; but the lexer takes a line marker's flag 3 into `sysFile` only from a marker that enters a file (flag 1), returns to one (flag 2) or names another presumed file: in that header, the return marker after it actually enters and leaves a nested file (`2 3`, not after a guarded include that enters nothing), or a `#line` naming another file, carries the flag 3 and so sets it, its tokens after such a marker have `sysFile`, and the presumed name it gives is in the list once a token is recorded there (a marker followed by no token adds nothing: the list is built from tokens), while a `#line` with a line number alone (C17 6.10.4p3), whose marker names the same file, keeps the previous status; the list is of files, not of tokens, which the intake's `Slice.prune` takes. For `frozen-ast`: `kind` `"pinned-record"`, with `manifest`, the canonical text of the pinned environment's manifest (`Manifest.toJson.render`, whose SHA-256 is the pinned record's `manifest`), and `record`, the canonical text of the pinned record of the elaboration (`Pinned.Record.render`), from which the classification is computed (*Frozen units*). `"origins"` (per-definition origins, lean-c-frontend#200) is reserved for the frozen path. |
 | `unit` | The post-intake unit, the one `compileUnit` compiled and the theorems are about (below): `sha256` of its encoding, and `document`, that encoding itself (a JSON string), so that a check can compare it exactly and replay its compilation. For `c-source`, `unit = Slice.prune (· ∈ systemFiles) ast`; for `frozen-ast`, `unit` is the frozen intake of `ast` (*Frozen units*). |
-| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them: for `c-source` the edition of the dialect, for `frozen-ast` that of the manifest's dialect (`Frozen.editionOf`). `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` and `pic` (the PIE and PIC levels; for `c-source`, they seed the GNU macros jointly: a PIE level above 0 defines all four of `__PIE__`, `__pie__`, `__PIC__` and `__pic__` as that level; else a PIC level above 0, from a last `-fpic` (1) or `-fPIC` (2), defines `__PIC__` and `__pic__` alone as it; with both 0 none is defined; a nonzero `pic` has `pie` 0; ordinary preprocessing, `-U__PIE__` say, can change the macros afterwards; a unit that tests them can elaborate to another AST, which `ast` and `unit` hold; for `frozen-ast`, `pic` is always 0, a frozen compile having no PIC setting, and `pie` selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the canonical encoding of the AST supplied, which no frozen setting changes), `visibility` (`"default"` or `"hidden"`, the effective visibility, the last `-fvisibility=` given: lean-cc refuses to compile under `"internal"` or `"protected"`, and a record of either has no identity; a frozen compile has no visibility setting, its command line accepting only the spelling `-fvisibility=default`, and the check of a `frozen-ast` record accepts only `"default"`), and the Booleans `functionSections` and `dataSections`. `Opts` is the tag, the profile, the optimisation level `optLevel` (`Opts.optLevel`: at `"O0"` instruction selection uses no optional rule; for both producers the level the unit is compiled at and the check replays, which leaves the frontend's macros as they are), the code model of `pie` and `pic` (`CUnit.codeModelOf`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, which adds a local alias for each external function the unit defines and points the unit's own direct calls at it, so that its assembly differs from `nonPic`'s when the unit defines an external function (a unit that defines no external function prints the same: one of declarations, internal functions or data definitions alone, say), else `nonPic`, which emits the same code as `pie`), and `hiddenDefault`, whether `visibility` is `"hidden"` (issue #245); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). |
+| `config` | `unitTag`: `{tag, namespace, root, path}`. `tag` is the `Opts.unitTag` of the compile; `path` is what it is derived from, for `-c` `source.canonical`: the resolved source path, or the path as given when it has none (`CUnit.canonical`, `CUnit.tagOf`); `namespace` and `root` are `null` for `c-source`; for `frozen-ast`, `namespace` is the package name with the manifest's digest (`NAME@DIGEST`), `root` the logical root of the primary file and `path` its path in that root, and `tag` is derived from those three (`Frozen.tagOf`). `profile`: the unit's `C.Profile`, field by field, its edition `std` (`"c99"` or `"c17"`) among them: for `c-source` the edition of the dialect, for `frozen-ast` that of the manifest's dialect (`Frozen.editionOf`). `codegen`: the effective settings `optLevel` (one of `"O0"`, `"O1"`, `"O2"`, `"O3"`, `"Os"`, `"Og"`; `-O` is `"O1"`), `pie` and `pic` (the PIE and PIC levels; for `c-source`, they seed the GNU macros jointly: a PIE level above 0 defines all four of `__PIE__`, `__pie__`, `__PIC__` and `__pic__` as that level; else a PIC level above 0, from a last `-fpic` (1) or `-fPIC` (2), defines `__PIC__` and `__pic__` alone as it; with both 0 none is defined; a nonzero `pic` has `pie` 0; ordinary preprocessing, `-U__PIE__` say, can change the macros afterwards; a unit that tests them can elaborate to another AST, which `ast` and `unit` hold; for `frozen-ast`, `pic` is always 0, a frozen compile having no PIC setting, and `pie` selects the code model only, and is recorded in the note: the record holds the manifest's macro options and the canonical encoding of the AST supplied, which no frozen setting changes), `visibility` (`"default"` or `"hidden"`, the effective visibility, the last `-fvisibility=` given: lean-cc refuses to compile under `"internal"` or `"protected"`, and a record of either has no identity; a frozen compile has no visibility setting, its command line accepting only the spelling `-fvisibility=default`, and the check of a `frozen-ast` record accepts only `"default"`), the Booleans `functionSections` and `dataSections`, and the Boolean `stackClashProtection` (the last of `-f[no-]stack-clash-protection`: it changes no code and is not in `Opts`, but the check re-runs the dynamic-allocation gate under it, `CUnit.dynAllocGate`, and compares it with the object's note; docs/DRIVER.md, *The rule*). `Opts` is the tag, the profile, the optimisation level `optLevel` (`Opts.optLevel`: at `"O0"` instruction selection uses no optional rule; for both producers the level the unit is compiled at and the check replays, which leaves the frontend's macros as they are), the code model of `pie` and `pic` (`CUnit.codeModelOf`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, which adds a local alias for each external function the unit defines and points the unit's own direct calls at it, so that its assembly differs from `nonPic`'s when the unit defines an external function (a unit that defines no external function prints the same: one of declarations, internal functions or data definitions alone, say), else `nonPic`, which emits the same code as `pie`), and `hiddenDefault`, whether `visibility` is `"hidden"` (issue #245); the other settings select nothing in the backend (docs/DRIVER.md, *Code-generation settings*). |
 | `object` | `sha256` and `size` of the object file's bytes; `asmSha256`, the digest of the printed assembly it was assembled from, without the unit record note. |
-| `frozen` | `frozen-ast` only, in place of `source`: `noteFormat` `"vcc-unit-frozen-2"` (the object's frozen unit record), `manifest` (the manifest's digest) and `main` (the logical primary file, `Pinned.Record.main`). |
-| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag` and its level `config.codegen.optLevel`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-5"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `pic`, `cppArgs`, `cpath`, `cIncludePath`; the note's visibility field, empty for default and `hidden` for hidden, is not repeated here: `config.codegen.visibility` gives the same setting as `"default"` or `"hidden"`; docs/DRIVER.md, *Checking separate links*). |
+| `frozen` | `frozen-ast` only, in place of `source`: `noteFormat` `"vcc-unit-frozen-3"` (the object's frozen unit record), `manifest` (the manifest's digest) and `main` (the logical primary file, `Pinned.Record.main`). |
+| `source` | `c-source` only: the provenance fields of the object's unit record note (the note's tag is `config.unitTag.tag` and its level `config.codegen.optLevel`; its FNV-1a 64-bit assembly hash is only in the note, distinct from `object.asmSha256`) (`noteFormat` `"vcc-unit-6"`, `path` as given, `canonical` (the source's real path, or the path as given when it has none, `CUnit.canonical`: `/dev/stdin` on a pipe, say), `cwd` (the directory a replay runs in, `/` when the invocation's directory is not needed: an absolute source path and no relative include inputs), `std`, `noWarnings`, `pie`, `pic`, `cppArgs`, `cpath`, `cIncludePath`; the note's visibility field, empty for default and `hidden` for hidden, is not repeated here: `config.codegen.visibility` gives the same setting as `"default"` or `"hidden"`; nor is its stack-clash field, empty for off and `stack-clash` for on: `config.codegen.stackClashProtection` gives it as `false` or `true`; docs/DRIVER.md, *Checking separate links*). |
 
 **The proof identity** (`AstRecord.identity`, for #293's image check):
 the compact rendering of `{unit: <unit.document>, opts: {unitTag:
@@ -286,7 +286,10 @@ naming the first check that failed (`AstRecord.checkWith`):
    visibility must be `default` or `hidden`, else the record is refused
    here, before its assembly is compared), at `config.codegen.optLevel`,
    prints
-   assembly whose digest is `object.asmSha256`;
+   assembly whose digest is `object.asmSha256`; before it compiles, the
+   dynamic-allocation gate (`CUnit.dynAllocGate`) runs under
+   `config.codegen.stackClashProtection`, which must be a Boolean
+   (`stackClashOf`: a record without it is refused here);
 7. the object's bytes (the same bytes as check 3) carry exactly one
    lean-cc unit record. Its tag is the record's, its optimisation level
    is `config.codegen.optLevel` (the note's level is compared with it
@@ -301,7 +304,9 @@ naming the first check that failed (`AstRecord.checkWith`):
    include-path variables; and `config.profile`'s `std` is the edition
    that dialect selects (`editionOf`). The tag is the one lean-cc derives from the
    resolved path (`CUnit.tagOf`), and `config.unitTag.namespace` and
-   `root` are null. The other `codegen` settings (the section flags)
+   `root` are null. `config.codegen.stackClashProtection` is compared
+   with the note's stack-clash setting. The
+   other `codegen` settings (the section flags)
    are informational: they change no compiled code, and the note does
    not record them, so the check requires only that they are present, of
    their types (`visibility` and `optLevel` are not informational: they
@@ -379,7 +384,8 @@ with the PIE level `-fPIE`, `-fpie` or `-fno-pie` (or its spellings
 wins), and optionally `-O0`, `-O`, `-O1`, `-O2`, `-O3`, `-Os` or `-Og`
 (the level the unit is compiled at, as with `-c`: the last given, `-O0`
 with none), `-f[no-]function-sections`, `-f[no-]data-sections`
-(provenance, as for `-c`) and
+(provenance, as for `-c`), `-f[no-]stack-clash-protection` (recorded,
+and the dynamic-allocation gate's setting) and
 `-fvisibility=default` (docs/DRIVER.md, *Frozen units*, has the full
 list);
 
@@ -405,8 +411,9 @@ the same tag; a link refuses such duplicates once it recognises frozen
 units (IMAGE-CHECK.md section 9, PR 6).
 
 **The unit record note.** The object carries one `.note.vcc.unit` note
-of the format `vcc-unit-frozen-2` (`UnitRecord.FrozenNote`): its tag, the
-FNV-1a hash of its printed assembly, its PIE level, its optimisation level, the namespace, the
+of the format `vcc-unit-frozen-3` (`UnitRecord.FrozenNote`): its tag, the
+FNV-1a hash of its printed assembly, its PIE level, its optimisation level, its
+stack-clash setting (`stack-clash` or empty), the namespace, the
 root and the path. `--check-image` without explicit units (`--unit=`,
 `--c-unit=`, which take the place of the notes) and without
 `--loader-only` replays it from its AST record (`--ast-record=`,
@@ -477,7 +484,9 @@ say, is refused): the PIE level, which is required, since there is no
 host compile whose default it would follow; the optimisation level,
 which the unit is compiled at and its record (`config.codegen.optLevel`)
 and note name, so that the check replays it; the section flags, as
-provenance; and `-fvisibility=default` only.
+provenance; the stack-clash setting, which the record and the note name
+and under which the check re-runs the dynamic-allocation gate; and
+`-fvisibility=default` only.
 
 **The classification** (the interim classification, the trusted
 `VerifiedCC.Frontend.SystemFiles.systemFiles`, which the frozen path,
@@ -515,9 +524,15 @@ files only. An included file is a system file when:
   a file that may be a user file. Of the rest, a file is a system file
   when a chain of beside hits reaches it from a file with an inclusion
   through a system entry (that file included). So quoted siblings of a
-  system header that include one another, and a header that includes
-  itself inside its include guard, are system files, and a beside hit no
-  system entry leads to is not. The rule takes the record's lookup
+  system header that include one another, and a header found through a
+  system entry that includes itself inside its include guard, are system
+  files when the lookup and identity rules admit them: no inclusion of
+  them is a user one, and no included file of their identity is a user
+  file. (From `src/m.c`, `"../sys/h.h"` is a beside hit of the primary
+  file, `src/../sys/h.h`, so that spelling is a user file even when the
+  guard skips its body, and its identity, shared with `sys/h.h`, vetoes
+  the system spelling.) A beside hit no system entry leads to is not (a guarded user
+  header that includes itself stays a user file). The rule takes the record's lookup
   history as complete, as a pinned run records it: every included file's
   first inclusion is a recorded lookup, so a file with no recorded way in
   (a self-hit alone) does not occur. In a record missing lookups, such a
@@ -525,10 +540,13 @@ files only. An included file is a system file when:
   not taken as a possible includer of the files beside it, which can
   then be system;
 - and no included file with its canonical identity (the record's
-  `identity` observations) is a user file, the primary file
+  `identity` observations; a path with no identity observation is its
+  own identity) is a user file, the primary file
   included; and, where the record lacks the canonical identity of the
   file or of the primary file, its bytes are not the primary file's (the
-  record keeps their digests). The classification treats two known,
+  record keeps their digests): this byte fallback vetoes only when both
+  read digests are present and equal, so a missing digest vetoes
+  nothing. The classification treats two known,
   distinct recorded identities as two files even when their bytes are
   equal (two hard links of one file have distinct real paths, and so
   distinct identities: the record's identity is the evidence it uses),
@@ -615,10 +633,13 @@ as above (the AST given, last):
    levels as in check 6 above, `config.codegen.pic` is 0 (a frozen
    compile has no PIC setting, so its code model is the PIE level's), and
    `visibility` is `"default"`; and compiling
-   the unit as above, at `config.codegen.optLevel`, prints assembly whose
+   the unit as above, at `config.codegen.optLevel`, after the
+   dynamic-allocation gate under `config.codegen.stackClashProtection`
+   (a Boolean, as in check 6 above), prints assembly whose
    digest is `object.asmSha256`;
 7. the object carries exactly one unit record note, a frozen one, whose
-   tag, assembly hash, PIE level, optimisation level, namespace, root and
+   tag, assembly hash, PIE level, optimisation level, stack-clash
+   setting (`config.codegen.stackClashProtection`), namespace, root and
    path are the replay's; then the informational settings are present and of their
    types, as check 7 above requires.
 
@@ -645,11 +666,11 @@ replayed from its source, which needs that unit's source and the other
 inputs its note names, as for any image (docs/DRIVER.md, *Checking
 separate links*). Each frozen note in the image is bound to the record whose
 replay gives exactly that note (its tag, assembly hash, PIE level,
-optimisation level, namespace, root and path); a frozen note that no record gives is
+optimisation level, stack-clash setting, namespace, root and path); a frozen note that no record gives is
 refused, naming the unit (a frozen unit is replayed from its AST record,
 never from source, and is not taken as foreign code; a record of the
 unit rebuilt since, with other assembly or another tag, or compiled at
-another `-O`, gives another note). A record given twice, or one whose unit is not in the image, is
+another `-O` or another `-f[no-]stack-clash-protection`, gives another note). A record given twice, or one whose unit is not in the image, is
 refused. The bound replays are the units the image check then compares
 with the image, as a source note's replay is (`CUnit.unitOfObj`): the
 discards, the one-tag-per-unit rule (two distinct notes of one tag are

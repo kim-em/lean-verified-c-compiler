@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Lower.ProgressCodeOK
 /-!
 # The target's progress
 
-`StmtFacts.progress`: at every related state that is not final, C has
+`BSim.progress` of `bsimAt`: at every related state that is not final, C has
 gone wrong, or C is stuck, or `Lc` has a step.
 
 * `lc_stmt_step`: an `Lc` statement has a step (possibly to undefined
@@ -55,9 +55,15 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callUB hi h⟩
     | false =>
-      by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
-      · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
-      · exact ⟨_, _, .instrUB hi h⟩
+      cases hv : Cfg.isVol i with
+      | true =>
+        by_cases h : ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m'
+        · obtain ⟨ev, ρ', m', h⟩ := h; exact ⟨_, _, .vol h⟩
+        · exact ⟨_, _, .volUB hv h⟩
+      | false =>
+        by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
+        · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
+        · exact ⟨_, _, .instrUB hi hv h⟩
   | seq => exact ⟨_, _, .seq⟩
   | ite c s₁ s₂ =>
     by_cases h : ∃ v b, c.eval (a.ctx us) a.temps = some v ∧ C.truth m v = some b
@@ -195,7 +201,7 @@ theorem ms_progress (hR : RetsOKAt fl ps)
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl rfl))
 
-/-- **The target's progress** (`StmtFacts.progress`). -/
+/-- **The target's progress** (`BSim.progress` of `bsimAt`). -/
 theorem rel_progress (F : ExprFactsAt fl) {ps us} [Profiles ps] (hS : SettingAt fl ps us) {E : C.EnvSpec} {i t s}
     (h : RelAt (F.EM ps us) ps us fl E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨

@@ -353,7 +353,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
 
 theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (bs : List BlockId) :
     HeapInv gs FL ta (m.freeAll bs) H :=
-  h.step fun _ blk' hb hal => .inl ⟨blk', (freeAll_alive hb hal).2, hal, rfl, rfl, rfl, rfl⟩
+  h.step fun _ blk' hb hal => .inl ⟨blk', (freeAll_alive hb hal).2, hal, rfl, rfl, rfl, rfl, id⟩
 
 /-- A missing return value is `.void`, which every flat word represents. -/
 theorem tRel_void {ta : TA} {m : Mem} (t : Sty) (x : BitVec t.width) : TRel ta m t .void x :=
@@ -564,7 +564,7 @@ theorem trapped_inv (ta : TA) {log : List Event}
   code := trivial
   mapped := fun _ _ _ => rfl
   heap := ⟨fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h),
-    fun _ _ _ h => (by cases h)⟩
+    fun _ _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
 
 /-- `trap`: both trap. -/
 theorem trap_sim {ta : TA} {fa : FAct} {fstk : List FFrame} {f : FMem} {s : Cfg.State} {log : List Event}

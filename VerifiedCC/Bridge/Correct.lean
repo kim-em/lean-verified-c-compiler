@@ -111,9 +111,15 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
       · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
       · exact ⟨_, _, .callWrong h⟩
     · have hc' : ∀ dst g sig args, i ≠ .call dst g sig args := fun dst g sig args h => hc ⟨dst, g, sig, args, h⟩
-      cases h : a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
-      | none => exact ⟨_, _, .instrWrong hc' h⟩
-      | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
+      cases hv : isVol i with
+      | true =>
+        cases h : a.vinstr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .volWrong hv h⟩
+        | some r => obtain ⟨ev, temps, f'⟩ := r; exact ⟨_, _, .vol hv h⟩
+      | false =>
+        cases h : a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) f i with
+        | none => exact ⟨_, _, .instrWrong hc' hv h⟩
+        | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>
     match term with
     | .jump e =>
@@ -231,7 +237,8 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
       exact .inr ⟨s, blk.size, x, hsz, hx.symm, by omega, by omega⟩,
       fun b blk x hb hal ho hw _ hta i hi =>
         h.writableW b blk x hb hal ho (by rw [isWritable_eq]; exact hw) hta i hi,
-      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb)⟩
+      fun b blk _ hb _ hown _ => absurd hown (h.notHeap b blk hb),
+      fun b blk hb _ hown => absurd hown (h.notHeap b blk hb)⟩
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, in

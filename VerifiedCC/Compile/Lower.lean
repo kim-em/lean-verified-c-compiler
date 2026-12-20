@@ -11,6 +11,7 @@ import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
+import VerifiedCC.Compile.LowerPos
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -630,12 +631,33 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     rvalue X b fl
   | .addrOf e, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
-  | .assign l r, fl => do
-    let a ← lvalue X l fl
-    let t ← styOf X.T l.ty fl
-    let v ← asTy t (← needVal (← rvalue X r fl))
-    emitI (.store a v (← alignOfQ X.T l.ty))
-    pure (some ⟨t, v⟩)
+  | .assign l r, fl =>
+    match l.ty.ty with
+    | .composite k =>
+      match r with
+      | .mk (.conv .lvalue e _ _) _ _ _ =>
+        -- A structure assignment (`Red.loadAgg` of `e`, then
+        -- `Red.assignAgg`): the two addresses, then a `copy` of the
+        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
+        -- which the intake checks too), so the store keeps them as they
+        -- are (`PadStore`). No value: the slice admits it only where its
+        -- value is discarded.
+        if Frontend.Slice.copyOk X.P.composites k then do
+          let a ← lvalue X l fl
+          let b ← lvalue X e fl
+          match C.objSize X.T X.P.composites l.ty.ty with
+          | some n =>
+            emitI (.copy a b n)
+            pure none
+          | none => fail "a structure assignment of unknown size"
+        else fail "a structure assignment of a structure the slice does not copy"
+      | _ => fail "a structure assignment from a value that is not an lvalue"
+    | _ => do
+      let a ← lvalue X l fl
+      let t ← styOf X.T l.ty fl
+      let v ← asTy t (← needVal (← rvalue X r fl))
+      emitI (.store a v (← alignOfQ X.T l.ty))
+      pure (some ⟨t, v⟩)
   | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
@@ -1267,7 +1289,11 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   let b ← run (stmt X body.body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
-  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b }
+  -- The presumed positions of the body's nodes (`LowerPos.sitePos`),
+  -- which no semantics reads.
+  let d := LowerPos.defPos f
+  pure { name := refOf f.symbol f.linkage, sig, slots, params, body := b,
+         pos := LowerPos.sitePos d body b, declPos := some d }
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
@@ -1388,10 +1414,11 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
   else .error (.rejected rs)
 
 /-- Lower one translation unit: reject it if the intake does not accept
-it (`sourceCheck`), otherwise lower it for x86-64 Linux. -/
+it (`sourceCheck`), otherwise lower it for x86-64 Linux, with the floats
+slice (#692, S3b). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
-  | .ok () => Lower.unit Target.x86_64_linux p
+  | .ok () => Lower.unit Target.x86_64_linux p true
   | .error e => .error e
 
 end VerifiedCC.Compile

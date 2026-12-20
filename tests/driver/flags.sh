@@ -245,7 +245,9 @@ for f in -O2 -fomit-frame-pointer -fpie -fno-pie -fno-builtin -fno-unwind-tables
     && pass "$f accepted by the verified backend (emission tested elsewhere)" || fail "$f with the verified backend: $(head -1 "$out/cg.err")"
 done
 
-# Honoured as no-ops, so the assembly is the same as without them:
+# Honoured as no-ops, so the assembly is the same as without them (for
+# -fstack-clash-protection, the assembly before its unit note, which
+# names the setting):
 # -ffunction-sections and -fdata-sections (layout requests: at most one
 # section of each kind per unit, docs/DRIVER.md), each alone and
 # together, on a unit of several functions and objects of every section
@@ -354,15 +356,54 @@ code_of() {
     && awk '/^Relocation section/ {print $3; next} NF >= 5 && $1 ~ /^[0-9a-f]+$/ {print $1, $3, $5, $6, $7}' "$2.rel" >> "$2" \
     && has '^.\.rela\.data.$' < "$2"
 }
-# note_level OBJ: the optimisation level (field 9) of OBJ's one vcc-unit-5
-# descriptor, the NUL-terminated fields of Record.encode.
-note_level() {
-  python3 -I -c 'import sys
+# note_fields OBJ: the fields of OBJ's one vcc-unit-6 descriptor (the
+# NUL-terminated fields of Record.encode), one repr per line, read from
+# the ELF note's exact descriptor bytes (its descsz) in the one
+# .note.vcc.unit section, of the notes whose owner is VCC and whose type
+# is the unit note's (1, UnitRecord.noteType); it fails unless exactly
+# one such descriptor is of that format, ends with a NUL and has exactly
+# 15 fields and the argument count field 14 declares.
+note_fields() {
+  python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
-assert b.count(b"vcc-unit-5\0") == 1
-fs = b[b.index(b"vcc-unit-5\0"):].split(b"\0")
-print(fs[9].decode())' "$1"
+assert b[:4] == b"\x7fELF" and b[4] == 2 and b[5] == 1
+shoff, = struct.unpack_from("<Q", b, 0x28)
+shentsize, shnum, shstrndx = struct.unpack_from("<HHH", b, 0x3a)
+sh = [struct.unpack_from("<IIQQQQ", b, shoff + k * shentsize) for k in range(shnum)]
+strs = sh[shstrndx][4]
+def name(h): return b[strs + h[0]:b.index(b"\0", strs + h[0])]
+secs = [h for h in sh if name(h) == b".note.vcc.unit"]
+assert len(secs) == 1
+sec = b[secs[0][4]:secs[0][4] + secs[0][5]]
+assert len(sec) == secs[0][5]
+descs = []
+off = 0
+while off < len(sec):
+    assert off + 12 <= len(sec)
+    namesz, descsz, ty = struct.unpack_from("<III", sec, off)
+    d = off + 12 + (namesz + 3) // 4 * 4
+    assert d + descsz <= len(sec)
+    if sec[off + 12:off + 12 + namesz] == b"VCC\0" and ty == 1:
+        descs.append(sec[d:d + descsz])
+    off = d + (descsz + 3) // 4 * 4
+descs = [d for d in descs if d.startswith(b"vcc-unit-6\0")]
+assert len(descs) == 1 and descs[0].endswith(b"\0")
+fs = descs[0][:-1].split(b"\0")
+assert len(fs) >= 15 and len(fs) == 15 + int(fs[14])
+print("\n".join(repr(f) for f in fs))' "$1"
 }
+# note_field OBJ K: field K of that descriptor (9 the optimisation level,
+# 11 the stack-clash setting); it fails as note_fields does.
+note_field() {
+  local fs
+  fs=$(note_fields "$1") || return 1
+  python3 -I -c 'import ast, sys
+v = ast.literal_eval(sys.stdin.read().split("\n")[int(sys.argv[1])])
+assert b"\n" not in v  # a trailing newline would be lost to the caller
+print(v.decode())' "$2" <<< "$fs"
+}
+# note_level OBJ: its note's optimisation level (field 9).
+note_level() { note_field "$1" 9; }
 nop_ok=1; nop_err=
 if ! (cd "$work" && "$cc" -O2 -S lay.c -o base.s) 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline: $(head -1 "$out/cg.err")"
 elif ! probes_ok "$work/base.s"; then nop_ok=0; nop_err="the baseline's frames do not grow in probed steps of at most 4096 bytes"
@@ -370,6 +411,7 @@ elif ! (cd "$work" && "$cc" -O2 -c lay.c -o base.o) 2>"$out/cg.err"; then nop_ok
 elif ! sections_ok "$work/base.o" 2>"$out/cg.err"; then nop_ok=0; nop_err="the baseline object: $(tail -1 "$out/cg.err")"
 elif ! code_of "$work/base.o" "$work/base.code"; then nop_ok=0; nop_err="cannot dump the baseline object (objdump, readelf), or it has no .rela.data"
 elif [ "$(note_level "$work/base.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline object's unit note does not name O2 (field 9)"
+elif ! f11=$(note_field "$work/base.o" 11 2>/dev/null) || [ -n "$f11" ]; then nop_ok=0; nop_err="the baseline object's unit note cannot be read, or names a stack-clash setting (field 11)"
 elif ! as -o "$work/base-s.o" "$work/base.s" 2>"$out/cg.err" || [ "$(note_level "$work/base-s.o" 2>/dev/null)" != O2 ]; then nop_ok=0; nop_err="the baseline -S text's unit note (assembled) does not name O2 (field 9)"
 else
   for v in "-O2 -ffunction-sections" "-O2 -fdata-sections" "-O2 -ffunction-sections -fdata-sections" \
@@ -384,20 +426,67 @@ else
     # for it only the text before the note is compared, and the note must
     # name O3 (field 9 of the descriptor, in the -c object and in the
     # assembled -S text, the baseline's naming O2 in both); every other
-    # variant is the same level, note and all.
+    # variant is the same level, note and all, but for
+    # -fstack-clash-protection's, whose note names it (field 11,
+    # `stack-clash`; milestone 9's 7a), its text before the note the same.
+    elif [ "$v" = "-O2 -fstack-clash-protection" ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
+           && ! cmp -s "$work/base.s" "$work/v.s" && [ "$(note_field "$work/v.o" 11 2>/dev/null)" = stack-clash ] \
+           && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_field "$work/v-s.o" 11 2>/dev/null)" = stack-clash ]; }; then why="other assembly before the unit note (or the object's or the assembled -S text's note does not name stack-clash)"
     elif [ "$v" = -O3 ] && ! { cmp -s <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/base.s") <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/v.s") \
            && grep -qF '.section .note.vcc.unit' "$work/v.s" && ! cmp -s "$work/base.s" "$work/v.s" \
            && [ "$(note_level "$work/v.o" 2>/dev/null)" = O3 ] \
            && as -o "$work/v-s.o" "$work/v.s" 2>/dev/null && [ "$(note_level "$work/v-s.o" 2>/dev/null)" = O3 ]; }; then why="other assembly before the unit note (or no note, or the object's or the assembled -S text's note does not name O3)"
-    elif [ "$v" != -O3 ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
+    elif [ "$v" != -O3 ] && [ "$v" != "-O2 -fstack-clash-protection" ] && ! cmp -s "$work/base.s" "$work/v.s"; then why="other assembly"
     elif ! sections_ok "$work/v.o" 2>"$out/cg.err"; then why="the section check: $(tail -1 "$out/cg.err")"
     elif ! code_of "$work/v.o" "$work/v.code"; then why="cannot dump its object, or it has no .rela.data"
     elif ! cmp -s "$work/base.code" "$work/v.code"; then why="other code, data, section headers or relocations"; fi
     [ -z "$why" ] || { nop_ok=0; nop_err="$nop_err [$v: $why]"; }
   done
 fi
-[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level; one section of each kind; every frame step probed)" \
+[ $nop_ok = 1 ] && pass "-ffunction-sections, -fdata-sections, -f[no-]stack-clash-protection and -O3 give -O2's assembly (-O3's unit note naming its level, -fstack-clash-protection's the setting; one section of each kind; every frame step probed)" \
   || fail "the no-op settings or -O3 change the assembly: $nop_err"
+# The recorded stack-clash setting (milestone 9, 7a). These check that
+# the setting is written (field 11, the last flag winning, nothing else
+# in the note changed) and that a note naming it replays: through the
+# checked link, a one-invocation link, --check-image from the records and
+# with explicit --c-unit, and --emit-c-unit, each taking the flags. A
+# static unit passes the gate either way, so these cannot tell a dropped
+# gate call from a kept one: the gate's own tests are DriverTests'
+# (dynAllocGate_*) and FrozenTests' (sharedVlaSrc).
+note_desc() {  # OBJ: the descriptor's fields but field 11, one per line; it fails as note_fields does
+  local fs
+  fs=$(note_fields "$1") || return 1
+  sed 12d <<< "$fs"
+}
+printf 'int main(void) { return 0; }\n' > "$work/scm.c"
+rm -f "$work/scm.o" "$work/scm" "$work/scm0.o" "$work/scm1.o" "$work/scm2"
+if (cd "$work" && "$cc" -fstack-clash-protection -c scm.c -o scm.o && "$cc" -fvcc-require-image-check scm.o -o scm \
+      && "$cc" --check-image=scm && "$cc" --check-image=scm -fstack-clash-protection --c-unit=scm.c \
+      && "$cc" -c scm.c -o scm0.o && "$cc" -fno-stack-clash-protection -fstack-clash-protection -fno-stack-clash-protection -c scm.c -o scm1.o \
+      && "$cc" -fstack-clash-protection -fvcc-require-image-check scm.c -o scm2 && "$cc" --check-image=scm2 \
+      && "$cc" --emit-c-unit=scm.c -fstack-clash-protection -o scm-e1.s && "$cc" --emit-c-unit=scm.c -fno-stack-clash-protection -o scm-e0.s \
+      && cmp -s scm-e0.s scm-e1.s) > "$out/scm.log" 2>&1 \
+   && [ "$(note_field "$work/scm.o" 11 2>/dev/null)" = stack-clash ] && f0=$(note_field "$work/scm0.o" 11 2>/dev/null) && [ -z "$f0" ] \
+   && f1=$(note_field "$work/scm1.o" 11 2>/dev/null) && [ -z "$f1" ] \
+   && d1=$(note_desc "$work/scm.o" 2>/dev/null) && d0=$(note_desc "$work/scm0.o" 2>/dev/null) && [ "$d1" = "$d0" ] \
+   && [ "$(note_field "$work/scm2" 11 2>/dev/null)" = stack-clash ] \
+   && (cd "$work" && "$cc" -fstack-clash-protection -S scm.c -o scm-S.s) 2>/dev/null \
+   && cmp -s "$work/scm-e1.s" <(sed '/^\t\.section \.note\.vcc\.unit/,$d' "$work/scm-S.s" | sed '${/^$/d}') \
+   && "$work/scm" && "$work/scm2"; then
+  pass "-fstack-clash-protection: the note names it (field 11 alone, the last flag winning), and the checked link, a one-invocation link, --check-image (records and --c-unit) and --emit-c-unit take it"
+else fail "-fstack-clash-protection recording and replay: $(tail -2 "$out/scm.log")"; fi
+# Both spellings on the explicit-source route (a flag-off image, checked
+# with -fno-stack-clash-protection), and a stack-clash flag without
+# --c-unit refused (the frontend options apply to --c-unit only).
+rm -f "$work/scm0"
+if (cd "$work" && "$cc" -fvcc-require-image-check scm0.o -o scm0 && "$cc" --check-image=scm0 -fno-stack-clash-protection --c-unit=scm.c) > "$out/scm0.log" 2>&1; then
+  pass "--check-image --c-unit takes -fno-stack-clash-protection"
+else fail "--check-image --c-unit -fno-stack-clash-protection: $(tail -2 "$out/scm0.log")"; fi
+for f in -fstack-clash-protection -fno-stack-clash-protection; do
+  if (cd "$work" && "$cc" --check-image=scm0 "$f") > "$out/scm0.log" 2>&1; then fail "--check-image $f without --c-unit accepted"
+  elif grep -qF -- "-f[no-]stack-clash-protection) apply to --c-unit only" "$out/scm0.log"; then pass "--check-image $f without --c-unit is refused"
+  else fail "--check-image $f without --c-unit: $(tail -1 "$out/scm0.log")"; fi
+done
 
 echo "# machine (-m)"
 for f in -m64 -mtune=native -mtune=haswell -march=x86-64 -mfpmath=sse -msse -msse2 -mno-avx \
