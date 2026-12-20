@@ -12,9 +12,13 @@
 #   tests/MANIFEST (the benchmark inputs). Records of kind "tool"
 #   (Cerberus's licence files, the c-testsuite corpus) are processed
 #   only when named.
-#   --verify-only: no network; only check what is already in the cache.
+#   --verify-only: no network, and nothing written in the cache (which may
+#   be read-only; scratch goes to $TMPDIR): only check what is already in
+#   it.
 #   --kind=K: refuse unless every named record is of kind K (bench/run.sh
 #   verifies the records its workloads use with --verify-only --kind=bench).
+#   With no records, --kind=bench is the default selection and --kind=tool
+#   is refused (tool records are named).
 #
 # Environment: BENCH_CACHE (default: <repo>/.cache/bench)
 #   BENCH_MANIFEST (default: <repo>/tests/MANIFEST; the tests use a small
@@ -57,8 +61,19 @@
 # place only after their checksum matches. Archives are listed first and
 # refused if any member is absolute, contains "..", or is not a regular
 # file or directory; they are then extracted into a fresh directory, on
-# every run, and the cached tree must match that extraction exactly. No
-# fetched file is ever executed or interpreted by this script.
+# every run, and the cached tree must match that extraction exactly: with
+# --verify-only a tree that differs (or is missing) is refused; otherwise it
+# is replaced by the fresh extraction of the verified archives (nothing is
+# downloaded again for it). No fetched file is ever executed or
+# interpreted by this script.
+#
+# Concurrency: a fetch that may write (no --verify-only) holds the lock
+# file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
+# so fetches sharing a cache do not replace one record's files at once.
+# The cache must be on a local file system (the lock is taken through a
+# read-only descriptor, which NFS's emulation of flock refuses) that has
+# hard links (a lock file is published by ln, so that two fetches never
+# make two; exFAT, say, has none).
 
 set -euo pipefail
 
@@ -82,6 +97,11 @@ for a in "$@"; do
   fi
   want+=("$a")
 done
+# Tool records are processed only when named (checked before anything is
+# read or made).
+if ((${#want[@]} == 0)) && [[ "$need_kind" == tool ]]; then
+  echo "fetch.sh: error: --kind=tool needs the tool records named (refusing to select them all)" >&2; exit 1
+fi
 
 die() { echo "fetch.sh: error: $*" >&2; exit 1; }
 
@@ -207,6 +227,37 @@ list_safe_zip() {
   done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
 }
 
+# canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
+# followed), exactly, whatever newlines its names end in (a variable, not
+# a command substitution's output, which would lose trailing ones).
+canon() { local p; p=$(realpath -m -- "$2" && echo .) || return 1; p=${p%.}; printf -v "$1" '%s' "${p%$'\n'}"; }
+
+# verify_scratch_ok: --verify-only's scratch ($TMPDIR) is outside the
+# cache, each resolved, so that nothing is written in the cache; checked
+# when an archive needs extracting (a record without one writes nothing).
+# Sets vscratch to TMPDIR resolved (absolute, so that a name starting
+# with a dash is never taken for an option).
+verify_scratch_ok() {
+  local c s id a
+  local inside="TMPDIR (${TMPDIR:-/tmp}) is inside the cache $cache, which --verify-only does not write (set TMPDIR elsewhere)"
+  canon c "$cache" && canon s "${TMPDIR:-/tmp}" || die "cannot resolve the cache $cache or TMPDIR ${TMPDIR:-/tmp}"
+  # (realpath -m resolves a path through a file, FILE/.., that cannot be
+  # traversed: the directory itself must be one.)
+  [[ -d "${TMPDIR:-/tmp}/." ]] || die "TMPDIR ${TMPDIR:-/tmp} is not a directory"
+  [[ "$c" != / && "$s" != "$c" && "$s" != "$c"/* ]] || die "$inside"
+  # The cache seen at another path too (a bind mount of it): no existing
+  # ancestor of TMPDIR is the cache's directory itself. (A bind mount of
+  # one of the cache's subdirectories is not seen; nor is it supported.)
+  id=$(stat -c %d:%i -- "$c") || die "cannot read the cache $cache"
+  a=$s
+  while :; do
+    [[ -e "$a" && "$(stat -c %d:%i -- "$a")" == "$id" ]] && die "$inside"
+    [[ "$a" == / ]] && break
+    a=${a%/*}; a=${a:-/}
+  done
+  vscratch=$s
+}
+
 process_record() { # name, then fields on stdin as "key<TAB>value"
   local name=$1 key val
   local -a fetches=() unpacks=() selects=()
@@ -226,10 +277,14 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   # lying inside the target of, such a link to the record, so using it is
   # refused here.
   [[ -L "$dir" ]] && die "$name: record directory $dir is a symlink (refusing; replace it with a real directory)"
-  mkdir -p -- "$dir"
+  if ((verify_only)); then
+    [[ -d "$dir" ]] || die "$name: not in the cache: $dir (run without --verify-only to fetch it)"
+  else
+    mkdir -p -- "$dir"
+  fi
   local f sha dest url
   for f in "${fetches[@]}"; do
-    read -r sha dest url <<<"$f"
+    read -r sha dest url < <(printf '%s\n' "$f")
     [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name: bad sha256 '$sha'"
     safe_rel "$dest" || die "$name: unsafe dest '$dest'"
     [[ "$dest" != unpacked && "$dest" != unpacked/* ]] || die "$name: dest may not be under unpacked/"
@@ -241,8 +296,18 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # is the reference: --verify-only refuses unless the cached tree is
     # identical to it (no file changed, added or removed); otherwise the
     # cached tree is replaced by the fresh one. Every extracted file a
-    # harness uses is therefore checked, not only the selected ones.
-    local tmp; tmp=$(mktemp -d "$cache/.tmp.XXXXXX")
+    # harness uses is therefore checked, not only the selected ones. With
+    # --verify-only the scratch is outside the cache, which is not written
+    # (it may be read-only); otherwise it is in the cache, so that the tree
+    # is moved into place within one file system (when the record's
+    # directory is on the cache's: a record mounted apart is copied).
+    local tmp
+    # (A missing tree is refused first: it needs no scratch to compare.)
+    if ((verify_only)) && [[ ! -e "$dir/unpacked" && ! -L "$dir/unpacked" ]]; then
+      die "$name: unpacked tree missing (run without --verify-only to extract it)"
+    fi
+    if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d -- "$vscratch/vcc-fetch.XXXXXX")
+    else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
       safe_rel "$f" || { rm -rf -- "$tmp"; die "$name: unsafe unpack '$f'"; }
@@ -256,16 +321,28 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
         *) rm -rf -- "$tmp"; die "$name: don't know how to unpack $f" ;;
       esac
     done
-    if [[ -d "$dir/unpacked" ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
+    # (unpacked's type as seen once, before the comparison: an unlocked
+    # --verify-only may see a writer replace the tree meanwhile.)
+    local ut=missing
+    if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
+    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
       rm -rf -- "$tmp"
     elif ((verify_only)); then
-      head -n 5 "$tmp/diff" >&2
+      if [[ "$ut" == dir ]]; then
+        head -n 5 "$tmp/diff" >&2
+        rm -rf -- "$tmp"
+        die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
+      fi
       rm -rf -- "$tmp"
-      die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
+      [[ "$ut" == other ]] && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
+      die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
+      # (Under the record's lock, below: no other fetch replaces it
+      # meanwhile. mv -T takes unpacked as the destination itself, so the
+      # tree is never moved into a directory there.)
       echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
-      mv -- "$tmp/unpacked" "$dir/unpacked"
+      mv -T -- "$tmp/unpacked" "$dir/unpacked"
       rm -rf -- "$tmp"
     fi
   fi
@@ -275,7 +352,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
   local -A allowed=()
   local e
   for f in "${fetches[@]}"; do
-    read -r sha dest url <<<"$f"
+    read -r sha dest url < <(printf '%s\n' "$f")
     allowed["$dest"]=f
     e=$dest
     while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
@@ -290,7 +367,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     esac
   done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
   for f in "${selects[@]}"; do
-    read -r sha dest <<<"$f"
+    read -r sha dest < <(printf '%s\n' "$f")
     safe_rel "$dest" || die "$name: unsafe select '$dest'"
     [[ -f "$dir/unpacked/$dest" ]] || die "$name: selected file missing: $dest"
     check_sha "$dir/unpacked/$dest" "$sha"
@@ -299,7 +376,33 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
 }
 
 [[ -f "$manifest" ]] || die "no manifest at $manifest"
-mkdir -p -- "$cache"
+# --verify-only writes nothing in the cache, so it must already exist.
+if ((verify_only)); then
+  [[ -d "$cache" ]] || die "no cache at $cache (run without --verify-only to fetch into it)"
+else
+  mkdir -p -- "$cache"
+fi
+
+# make_lock LOCK: the lock file made if absent, readable to all (whatever
+# this user's umask or the cache's default ACL), so that another user who
+# may write the record can take its lock: the ACL entries the scratch
+# file inherits are removed (where setfacl is installed: with no setfacl
+# and a default ACL naming users, the lock may stay unreadable to them;
+# where getfacl shows an entry left, the lock is not published) and its
+# mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
+# a lock another fetch made meanwhile, which stays the lock.
+make_lock() {
+  local t ok=0
+  [[ -e "$1" ]] && return 0
+  t=$(mktemp -- "$cache/.tmp.XXXXXX") || die "cannot make the lock file $1"
+  # (Where the file system has no ACLs, setfacl fails, and there is none
+  # to remove.)
+  if command -v setfacl > /dev/null; then setfacl -b -- "$t" 2> /dev/null || true; fi
+  if chmod 644 -- "$t" && ! { command -v getfacl > /dev/null && [[ -n "$(getfacl -s -- "$t" 2> /dev/null)" ]]; } \
+     && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
+  rm -f -- "$t"
+  ((ok)) || die "cannot make the lock file $1"
+}
 
 # Parse the manifest into records: "name<TAB>key<TAB>value" lines.
 parsed=$(awk '
@@ -311,13 +414,18 @@ parsed=$(awk '
     if (i == 0) { print "ERR\tline " NR ": expected key: value"; exit }
     printf "%s\t%s\t%s\n", rec, substr($0, 1, i - 1), substr($0, i + 2)
   }' "$manifest")
-if grep -q $'^ERR\t' <<<"$parsed"; then die "tests/MANIFEST: $(grep $'^ERR\t' <<<"$parsed" | cut -f2-)"; fi
+# (The parsed manifest is read through pipes, never a here-string, which
+# bash may write to a temporary file in $TMPDIR: --verify-only's TMPDIR
+# is checked only when an archive needs extracting.)
+parsed_out() { printf '%s\n' "$parsed"; }
+perr=$(parsed_out | awk -F'\t' '$1 == "ERR" { print $2 }')
+[[ -z "$perr" ]] || die "tests/MANIFEST: $perr"
 
-mapfile -t records < <(cut -f1 <<<"$parsed" | awk '!seen[$0]++')
+mapfile -t records < <(parsed_out | cut -f1 | awk '!seen[$0]++')
 # Every record has exactly one kind, bench or tool.
 declare -A kind_of=()
 for r in "${records[@]}"; do
-  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' <<<"$parsed")
+  k=$(awk -F'\t' -v r="$r" '$1 == r && $2 == "kind" { print $3 }' < <(parsed_out))
   [[ "$k" == bench || "$k" == tool ]] || die "tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'"
   kind_of["$r"]=$k
 done
@@ -329,10 +437,29 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  mapfile -t records < <(awk -F'\t' -v k="${need_kind:-bench}" '$2 == "kind" && $3 == k { print $1 }' <<<"$parsed")
+  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' < <(parsed_out))
 fi
 
+# A fetch that may write a record holds that record's lock, the file
+# $BENCH_CACHE/.lock.<record>, for all of it: two fetches that may write,
+# sharing a cache, do not download, replace or check one record at once
+# (a --verify-only run may check it meanwhile). --verify-only
+# writes nothing in the cache (no lock, no directory, its scratch outside
+# it), so its cache may be read-only.
 for r in "${records[@]}"; do
-  awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' <<<"$parsed" | process_record "$r"
+  if ((verify_only)); then
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | process_record "$r"
+  else
+    # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
+    # system's flock takes an exclusive lock through any descriptor, but
+    # on NFS, whose flock is a byte-range lock, it would need a writable
+    # one. The cache is on a local file system.)
+    # Made only if absent (another user's lock may not be writable to this
+    # one, who only reads it; two fetches may make it at once).
+    mkdir -p -- "$cache" || die "cannot make the cache $cache"
+    make_lock "$cache/.lock.$r"
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
+      | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
+  fi
 done
 echo "fetch.sh: all checksums verified"

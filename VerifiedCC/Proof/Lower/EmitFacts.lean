@@ -104,6 +104,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
   | .farith _ _ a b => ESyms G a ∧ ESyms G b
   | .fconv _ a => ESyms G a
+  | .vload _ p _ _ => ESyms G p
+  | .vstore p v _ => ESyms G p ∧ ESyms G v
 
 /-- A symbol of unit `P` by its linkage, used by its definitions (`S`),
 or the internal symbol of one of its string literals (`Lower.strGlobal`). -/
