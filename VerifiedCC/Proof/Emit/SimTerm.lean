@@ -380,7 +380,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
   have hcfi : c.fi = fidx E a := by rw [← hcdef]; rfl
   have hcpar : c.params e.target = b'.params := by
     rw [← hcdef]; simp only [ectxOf, sctxOf, SCtx.ofFunc, block_lookup _ _ _ hb']; rfl
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm] at hpl hrun
   have hterm' : (c.term (2 * (blocksBefore l a.fn.blocks).length) (.jmp e)).1 =
       (c.edgeMoves e ++ [leaLabel .r11 (blockLabel c.o c.fi e.target)]) ++ [jmpR .r11] := by
     rw [← edge_eq]; rfl
@@ -572,7 +572,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
   obtain ⟨⟨un, hu, hfm⟩, -, -⟩ := hrest.frameOK
   have hf := fidx_at hu hfm
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb hrest.envForeign b.body.length
-  rw [List.drop_length, List.flatMap_nil, List.nil_append, hterm] at hpl hrun
+  rw [List.drop_length, bodyFrom_nil, List.nil_append, hterm] at hpl hrun
   have hterm' : ((ectxOf E a.unit (fidx E a) a.fn).term (2 * (blocksBefore l a.fn.blocks).length) .trap).1 =
       [i64 (w := .W64) .ud2] := rfl
   have hud : sized [i64 (w := .W64) .ud2] = [⟨i64 (w := .W64) .ud2, dirSize (i64 (w := .W64) .ud2)⟩] := rfl

@@ -183,7 +183,9 @@ also taking the address (`fa-dso-canon.c`), is refused by the driver,
 as above: a `-no-pie` link can resolve the word to a PLT stub at link
 time, with no dynamic relocation, and the check would accept it, but
 the stub is not canonical unless `ld` made it so (tests/run.sh, the
-`fa-dso` and `fa-grab` tests, handed to #859).
+`fa-dso` and `fa-grab` tests, handed to #859). GOT loads lift the body
+references among these; the word itself needs the loader's write to it
+modelled and checked as well.
 
 An address word naming a shared library's **object**
 (`extern int optind; int *p = &optind;`, valid under C17 6.6p7 and p9)

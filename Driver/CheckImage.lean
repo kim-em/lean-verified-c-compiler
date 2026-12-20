@@ -53,7 +53,8 @@ check only: `--loader-only` parses them and checks none.
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
 with the reason it cannot be compiled; `--c-unit=FILE.c` checks the
 image against that compiled unit (`CUnit.unitOfObj`: its sections,
-symbols and writable objects), as `postLink` does with the units the
+symbols, writable objects, hidden symbols and volatile-access table, the
+last carried unchecked), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
 `pieArgs`, the visibility flags `visArgs` and the stack-clash flags

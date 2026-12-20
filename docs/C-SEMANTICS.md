@@ -707,7 +707,29 @@ pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
 + 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
 and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
 one and the one through a union, stay admitted until #574 lands
-(ledger 104, option a). #574's own program, whose
+(ledger 104, option a). A floating read is the same: a plain lvalue
+conversion at `float` or `double` of an object any of whose bytes is
+indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
+arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
+automatic object that could have been declared `register`, C17's
+condition as `c17-2` gives it, whose read itself is undefined: `float
+f; return f >= 0.0f;`), C17 gives
+the value an unspecified value (every bit pattern of these formats is a
+value on this target, 6.2.6.1p5). With `struct F { float f; } in;
+unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,
+whose address is taken, every completion of the low two bytes is a
+positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
+`Step.initIndet` path of the declaration the semantics has no step for
+the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
+the bytes are those of `1.0f` and it gives 1. The intake admits it on a
+member of a structure without an initialiser, as here, on a scalar
+`float` or `double` whose address is taken (since #927, through a
+character view of it), and, since #949,
+on a member read after a structure assignment copies the indeterminate
+bytes (`out = in; return
+out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean
+`agg_indet_float_intake`); it stays admitted until #574 lands, as the
+integer spellings do. #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
 since the indeterminate-read fix's C1: the compound assignment's
 character read of the never-written `p[0]` (of `x`, whose address is
@@ -1002,7 +1024,15 @@ copies `p`'s fragment 0 into `out` while `local` lives, and the read of
 `out.c` after `local` dies gives `undef`, where C17 gives `out.c` the
 byte `before` read, so the comparison gives 1 (6.2.6.1p4, 6.5.16.1p2;
 `SemTestsLostFragAgg.agg_frag_copy`, whose copy gives `lost_frag_copy`'s
-memory). <a id="c17-143"></a>*Less
+memory). Since the Quake Q5 PR A (#949) the copied structure's member
+may be a `float` or a `double` too, whose load after the death is
+`mixed` (`Decode.indet`: `Decode.flt` needs every byte's integer value): with `struct D { double d; } out; union U { int
+*p; struct D s; } u;`, `{ int x = 0; u.p = &x; out = u.s; } return out.d
+!= out.d;` goes `wrong` at the comparison, where C17 keeps the `double`
+the copied bytes represent (a finite one for a user-space address), and
+so returns 0; `struct F { unsigned tag; float f; }` reaches it through the
+pointer's high four bytes (tests/lean/StructsTests.lean
+`agg_frag_intake`). <a id="c17-143"></a>*Less
 defined than C17 (6.2.6.1p4, 7.24.1p3): blocking* C2 of #267's
 indeterminate-read fix (docs/design/CHOICE-ORACLE.md, section 9: a
 decode through `Mem.intBytes` of a pointer-fragment byte (integer, at
@@ -2421,8 +2451,8 @@ operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
-array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, floating, enumerated, atomic or complex member,
+`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
+`volatile` (so no union, `long double`, enumerated, atomic or complex member,
 and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
@@ -5134,12 +5164,20 @@ integers.
   defined, 3.19.2), while with `x` reset it copies an indeterminate
   value (*Bytes and the uninitialised-read rule*). The first slice
   (`Slice.checkGotos`) refuses such a jump all the same (the lowering
-  has not been checked against `initIndet`). The rule is coarse: it does
-  not use where the declaration is. A `goto` whose label is at or before
-  it in source order is refused (`slice.goto-back`) if a block enclosing
-  both has an object without an `init` statement with steps. Only
-  such a `goto` reaches a declaration again while its block stays live:
-  a `switch` and a loop enter their blocks anew. The slice also refuses
+  has not been checked against `initIndet`). A `goto` whose label is at
+  or before it in source order is refused (`slice.goto-back`) if, in
+  source order, a declaration without an initialiser of a block that
+  encloses both lies after the label and before the `goto` among that
+  block's items (`Slice.JumpSite.uninits`), whether or not execution
+  from the label would reach it. So a jump back to a label past the
+  declarations, as in `int c; again: c = *s++; if (c == ' ') goto again;`,
+  is in the slice: it can reach no declaration again. A `goto` whose label
+  is at or before it is also refused if a block around both has an
+  object with no `init` statement among its items (`Slice.declNames`),
+  such as a compound literal's. A backward `goto` is the only edge that
+  crosses back over a declaration while its declaring block stays live
+  (a later forward jump may then reach it): a `switch` and a loop body
+  are entered anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
   (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a
@@ -8032,9 +8070,13 @@ excludes it, so it has no step without the event
 undefined (`Step.atomicVolUB`, `step_atomicVolUB`). A volatile atomic
 exchange is one step too, with one event that carries the value read and
 the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
-operation is one indivisible access (7.17.7.3), which GCC emits as one
-locked `xchg`, so no other event can come between its read and its
-write. This is the form the pinned frontend gives
+operation is one indivisible access (7.17.7.3), so no other event can
+come between its read and its write. The event rule covers the
+exchanges the semantics supports in value form; an exchange elaborated
+to a helper call follows the ordinary call rules. (For comparison, GCC
+emits an inline exchange of a type such as `_Atomic int` as one locked
+`xchg`, and calls `__atomic_exchange_16` for a 16-byte type, a `long
+double` say, and the generic `__atomic_exchange` for a wider one.) This is the form the pinned frontend gives
 `__atomic_test_and_set` through a `void *` (`tas_void_steps`; through
 `&x` on a non-volatile object it is the plain exchange,
 `tas_plain_steps`, with the same value and store). An indeterminate old
@@ -12786,8 +12828,8 @@ that direction are under *Restrictions of the supported domain* and
 | [Restrictions of the supported domain](#c17-151) (a call through a function pointer the environment supplies to a function the units neither refer to nor were given, or, at the library's own body address, to a shared library's function the units refer to (the test library libgrab.so's `grab`; its consumer making the call is not run, a #859 regression), or, at a non-PIE GCC executable's canonical PLT address (owned by the executable), to a function a `-shared` library of the units defines (whose block is at the library's body address): restriction 4, no block at that address, `callUB`) | 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A call to an anonymous function of the environment*): for a function the units neither refer to nor were given, milestone 14's callback registration, [#236](https://github.com/kim-em/lean-verified-c-compiler/issues/236); for a referenced shared library's function (libgrab.so) and for a canonical PLT address of the units' own library function, the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859), which models the import at its own address and resolves the canonical address to the function's block; admitted since fn-ptr F3a, before it kept out by `slice.type` (tests/intake/reject/funptr.c, now an accept fixture); a driver refusal of indirect calls through pointers foreign code may supply would cost, measured over the tracker's 108 programs (ledger 173, [#859's comment](https://github.com/kim-em/lean-verified-c-compiler/issues/859#issuecomment-7884138015)), 8 programs and 434 call sites (11 programs with F3b's parameters and results) where any external function may be called from foreign code, sqlite, lua, zlib, expat and nauty among them, and still 3 (zlib, expat, lua; 4 with F3b's inih) where only the foreign code actually linked counts, so it is not made; `SemTestsFnPtr.anon_call_wrong`, `anon_call_ub`, and `no_block_addr` (a conditional decoding lemma: an address with no exposed function block decodes with empty provenance; the referenced import's body address is such an address today, reached since fn-ptr F3b-i also as a parameter or a result) |
 | [Restrictions of the supported domain](#c17-161) (two representations of one function the environment hands over, such as a non-PIE executable's canonical PLT address and `dlsym`'s address of the same library function, compare unequal) | 6.5.9p6 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *Two representations of one function from the environment*): the GOT model, [#859](https://github.com/kim-em/lean-verified-c-compiler/issues/859) |
 | [Pointers through bytes](#c17-152) (a function pointer object some of whose bytes a write replaced with the values they had, its function never exposed: the reload is the integer-to-pointer conversion of the address, `Mem.Decode.fnInts`, and finds no exposed function, so a call through it goes `wrong`; the object-pointer case is TS 6010's; only a byte-overwritten function pointer object reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer rebuilt from a partly overwritten representation*): fn-ptr F5's exposure rule for function pointers, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.witness_load`, `witness_call`, `rebuilt_unexposed`, `overwrite_not_whole` |
-| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which only a read of a function pointer object whose bytes, at the load, are not one whole pointer's and include one with no integer value reaches (`Mem.Decode.fnIndet`), never ordinary use: one declared without an initialiser, its address taken (`F p; F *q = &p; return *q == 0;`: `Step.initIndet`, 6.7.9p10, 6.3.2.1p2), the unstored member of such a structure (`struct S { int tag; F cb; } s; struct S *q = &s; ignore(q->cb)`), fresh allocated storage (`F *p = malloc(sizeof *p); ignore(*p)`: `EnvOps.alloc`'s undefined bytes, 7.22.3.4p2), one into which a write brought an uninitialised byte, one holding a byte copied from a pointer to an object since dead beside other bytes (`bytes` of `&x` copied into `p` while `x` lives, read after it dies: `RevealFrags` finds no integer value), or a whole copy of any of these (6.7.9p11, 6.5.16.1p2), as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it), and a return steps to `wrong`, into the units by `Step.retIndetUB` (no `Passable` value) and to the environment by `Step.retOutUB` (no `ToAbiRet` form; `return p;`, the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
-| [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only a function pointer object whose bytes a copy overwrote reaches it, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
+| [Bytes and the uninitialised-read rule](#c17-155) (a function pointer object any of whose bytes is indeterminate, which only a read of a function pointer object whose bytes, at the load, are not one whole pointer's and include one with no integer value reaches (`Mem.Decode.fnIndet`), never ordinary use: one declared without an initialiser that could not have been declared `register` (its address taken, `F p; F *q = &p; return *q == 0;`, or an alignment specifier, `_Alignas(8) F p;`, 6.7.5p2: `Step.initIndet`, 6.7.9p10; C17 6.3.2.1p2 leaves the read of any other one undefined too), the unstored member of such a structure (`struct S { int tag; F cb; } s; struct S *q = &s; ignore(q->cb)`), fresh allocated storage (`F *p = malloc(sizeof *p); ignore(*p)`: `EnvOps.alloc`'s undefined bytes, 7.22.3.4p2), one into which a write brought an uninitialised byte, one holding a byte copied from a pointer to an object since dead beside other bytes (`bytes` of `&x` copied into `p` while `x` lives, read after it dies: `RevealFrags` finds no integer value), or a whole copy of any of these (6.7.9p11, 6.5.16.1p2), as after a `__builtin_memcpy` of an uninitialised byte whose address is taken: the load gives `mixed`, `Mem.Decode.fnIndet`, and a comparison, a truth test or a conversion to `_Bool` of it has no step, nor, since fn-ptr F3b-i, the `*p` of `(void)&*p`, a conversion to another function pointer type, `(void)(G)p`, or passing it (`ignore(p)` to an internal or a foreign `int ignore(F)`, `sink(1, p)` to a foreign variadic `sink` that never reads it), and a return steps to `wrong`, into the units by `Step.retIndetUB` (no `Passable` value) and to the environment by `Step.retOutUB` (no `ToAbiRet` form; `return p;`, the result discarded), where C17 defines the use when the copy leaves a valid (non-trap) representation, which it may (an unspecified value, here possibly the null pointer the representation held; 3.19.2-3, 6.2.6.1p5), `&*p` by cancellation; c17-147's function-pointer counterpart) | 3.19.2, 3.19.3, 6.2.6.1p4, p5, 6.3.2.3p4, p8, 6.5.2.2p4, p7, 6.5.3.2p3, 6.5.9p6, 6.8.6.4p3 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *A function pointer holding an indeterminate byte*): fn-ptr F5, with #754's exposure rule, [#839](https://github.com/kim-em/lean-verified-c-compiler/issues/839); admitted since fn-ptr F3a (comparisons, truth tests, `_Bool` conversions) and fn-ptr F3b-i (`&*p`, `(G)p`, arguments, variadic arguments and results), reached through `__builtin_memcpy`, character-pointer stores and unions alike; `SemTestsFnPtr.indet_load`, `indet_eq_no_step`, and for F3b-i's `indet_addr_deref_no_step`, `indet_fnptr_conv_no_step`, `indet_not_passable`, `indet_ret_wrong`, `indet_no_toAbi`, `indet_no_toAbiList`, `indet_no_toAbiRet` |
+| [Pointers through bytes](#c17-157) (a function pointer object holding eight intact fragments of a pointer with empty or object provenance, such as a `void *` converted from the integer of an exposed function's address and copied whole: the reload keeps that provenance, `Mem.Decode.fnWhole`, so a call through it goes `wrong`, though the function is exposed at the address; only an earlier write of a function pointer's representation by bytes reaches it, a byte copy into the object or a character store into one whose value a typed copy then carries, never ordinary use) | 6.2.6.1p4, 6.5.2.2p9 | not yet kept out (*The decision-72 refusals*, *Not yet kept out*, *An exposed function lost through a whole copy*): fn-ptr F5's exposure rule widened to the whole decode, [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754); admitted since fn-ptr F3a; `SemTestsFnPtr.exposed_fun`, `exposed_cast`, `exposed_whole`, `witness_call` |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | kept out by the intake since fn-ptr F3b-i, for every pointer type (`slice.expr`, `Slice.derefCallCheck`; tests/intake/reject/fnptr-addr-deref-call.c and addr-deref-call-*.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); admitted for a pointer to an object type before it; lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908); `SemTestsFnPtr.void_deref_no_step` |
 
 *Formerly in this table*: `slice.ptr-bytes` (*The decision-72 refusals*,
@@ -13620,9 +13662,11 @@ out*, *A function pointer holding an indeterminate byte*;
 It needs a read of a function pointer object whose bytes, at the load,
 are not one whole pointer's and include one with no integer value
 (`Mem.Decode.fnIndet`'s condition), whatever its origin: an object declared
-without an initialiser whose address is taken (`F p; F *q = &p; return
-*q == 0;`: `Step.initIndet` stores indeterminate bytes, 6.7.9p10, and
-the address taken leaves 6.3.2.1p2's undefined case), an unstored
+without an initialiser that could not have been declared `register`, so
+that 6.3.2.1p2 does not make its read undefined (its address taken, `F
+p; F *q = &p; return *q == 0;`, or an alignment specifier, `_Alignas(8)
+F p; return p == 0;`, 6.7.5p2: `Step.initIndet` stores indeterminate
+bytes, 6.7.9p10), an unstored
 member of such a structure (`struct S { int tag; F cb; } s; struct S *q
 = &s; ignore(q->cb)`), fresh allocated storage (`F *p = malloc(sizeof
 *p); ignore(*p)`: `EnvOps.alloc` creates undefined bytes, 7.22.3.4p2),
@@ -13676,8 +13720,18 @@ cover 6.5.3.2p3's cancellation and 6.3.2.3's null conversions too.
 yet kept out* (*The decision-72 refusals*, *Not yet kept out*, *An
 exposed function lost through a whole copy*;
 [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)).
-It needs a function pointer object whose bytes a byte copy overwrote
-with those of a pointer that is no function's. Ordinary use (initialising, assigning, passing, returning, comparing or calling a function pointer) never reaches it.
+It needs an earlier write of a function pointer's representation by
+bytes: a byte copy of a pointer that is no function's into the object,
+or a character store into a function pointer whose value a typed copy
+then carries (`F p = f; unsigned char *b = (unsigned char *)&p;
+b[sizeof p - 1] = 0; F q = p;`, for an unexposed `static` function `f`
+below `2^56`: `q` holds eight intact fragments of the pointer `p`
+reloads as, rebuilt from bytes while `f` is unexposed, without `f`'s
+provenance. Reading `b[0]` then exposes `f`, but `q(41)` still goes
+`wrong`,
+where C17 defines it, 6.5p7, 6.2.6.1p4, 6.5.2.2p9). The object loaded
+need not itself have been written by bytes. What is missing is
+provenance at the whole decode (`Mem.Decode.fnWhole`). Ordinary use (initialising, assigning, passing, returning, comparing or calling a function pointer) never reaches it.
 A function pointer's bytes that are eight intact fragments of one
 pointer reload as that pointer (`Mem.Decode.fnWhole`), whatever its
 provenance. So in `F p = f, q = 0; unsigned long bits;
@@ -14377,8 +14431,9 @@ profile refusal):
   only a read of a function pointer object whose bytes, at the load,
   are not one whole pointer's and include one with no integer value
   reaches it: one declared without an initialiser
-  whose address is taken (`F p; F *q = &p; return *q == 0;`,
-  `Step.initIndet`, 6.7.9p10), an unstored member of such a structure,
+  that could not have been declared `register` (its address taken, `F p;
+  F *q = &p; return *q == 0;`, or an alignment specifier, `_Alignas(8) F
+  p;`, 6.7.5p2; `Step.initIndet`, 6.7.9p10), an unstored member of such a structure,
   fresh allocated storage (`malloc`, `EnvOps.alloc`, 7.22.3.4p2), one
   into which a write brought an uninitialised byte, one holding a byte
   of a pointer to an object since dead beside other bytes, or a whole
@@ -14407,8 +14462,9 @@ profile refusal):
 * *An exposed function lost through a whole copy*
   ([c17-157](#c17-157),
   [#754](https://github.com/kim-em/lean-verified-c-compiler/issues/754)):
-  only a function pointer object whose bytes a copy overwrote reaches it,
-  never ordinary use: `F p = f, q = 0; unsigned long bits;
+  only an earlier write of a function pointer's representation by bytes
+  reaches it (a byte copy into the object, or a character store into one
+  whose value a typed copy then carries), never ordinary use: `F p = f, q = 0; unsigned long bits;
   __builtin_memcpy(&bits, &p, 8); void *v = (void *)bits; __builtin_memcpy(&q, &v, 8); return q(41);`
   gives `q` the provenance
   `(void *)bits` has (`Mem.IntToPtr` has object candidates only: empty,
@@ -16460,8 +16516,10 @@ refusal.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)
-  `long double`, and the volatile read-modify-writes, exchanges and
-  compare-exchanges, are outside. The `libatomic` calls (non-lock-free
+  `long double`, and the volatile read-modify-writes and
+  compare-exchanges, and the volatile exchanges other than the
+  value-form one `AtomicVolStep.exchange` makes (`Event.volRMW`,
+  `tas_void_steps`), are outside. The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
   arguments (a load, the generic buffer builtins with a runtime order or a
   buffer of another type) are ordinary calls of the symbol: where it

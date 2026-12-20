@@ -769,10 +769,13 @@ gets it wrong, not because the plan prescribes an answer.
     S4 states the binding and an explicit address-identity premise
     (C17 6.5.9p6), and the fixture compares the pointer obtained in the
     executable with the one obtained inside the DSO, or asserts the
-    checked-link refusal. The intake refuses function pointers today,
-    so in S4 this is a hand-assembled object or a link-model fixture;
-    the C17 6.5.9p6 equality test runs through the compiler once
-    function pointers are admitted;
+    checked-link refusal. The intake admits function pointers since
+    fn-ptr F3a (x86-64), but an imported function's
+    address is refused under each code model (by the driver, or in a PIE
+    by the link) until #859 (CODE-MODELS §2, §10), so
+    in S4 this is a hand-assembled object or a link-model fixture. The
+    C17 6.5.9p6 equality test runs through the compiler once the AArch64
+    back end and that address are both in;
   - in phase X, `RELATIVE` for a PIE's local binding (`static int x;
     int *p = &x;`), with a nonzero load bias and a wrong-addend control;
   - the dynamic relocations `JUMP_SLOT`, `GLOB_DAT`, `COPY` and `ABS64`,

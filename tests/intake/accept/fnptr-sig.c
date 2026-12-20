@@ -58,10 +58,12 @@ static int rowcall(int (*(*row)[2])(int), int i, int x) { return (*row)[i](x); }
 
 /* A structure whose only member is a function pointer (no padding,
    6.2.6.1p6), assigned whole (6.5.16.1p2: the copy carries the pointer),
+   also through pointers to it (`*d = *s`),
    and a static object initialised from a conversion to another function
    pointer type, converted back before the call (6.3.2.3p8), on the
    static-data path. */
 struct one { unop f; };
+static void copy1(struct one *d, const struct one *s) { *d = *s; }
 typedef long (*lop)(long);
 static lop saved = (lop)&inc;
 
@@ -105,6 +107,9 @@ int main(void) {
     struct one src = { inc }, dst = { dbl };
     dst = src;
     put(dst.f(41) + 100 * ((unop)saved)(41) + 10000 * ((unop)saved == inc));
+    src.f = dbl;
+    copy1(&dst, &src);
+    put(dst.f(21));
   }
   return 0;
 }

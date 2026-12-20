@@ -344,11 +344,15 @@ advice names a function a unit of the executable defines.
 The compile cannot tell a declared function another unit defines from a
 shared library's, so a `-fno-pie` unit taking the address of a function
 another unit defines is refused too; compiled `-fPIE`, it links
-`-no-pie` and is checked. The fix takes the address through the GOT, as
-GCC does in a PIE or PIC compile (`movq inc@GOTPCREL(%rip)` under
-`-fPIE`; under `-fno-pie` GCC instead writes the absolute `movl $inc`,
-and the link makes the executable's PLT entry the canonical address,
-which fa-grab's gcc control relies on), which needs the GOT slice (`pic`).
+`-no-pie` and is checked. For an address taken in a body, the fix takes
+it through the GOT, as GCC does in a PIE or PIC compile (`movq
+inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes
+the absolute `movl $inc`, and the link makes the executable's PLT entry
+the canonical address, which fa-grab's gcc control relies on), which
+needs the GOT slice (`pic`) and the canonical-address identity. An
+address word in our data (`static F p = putchar;`) forms no address in
+an instruction, so GOT loads leave it, and its dynamic relocation, as
+they are: it also needs the loader's write to it modelled and checked.
 
 **Failing at the link or the image check: the address of a shared
 library's function in a PIE** (fn-ptr F3a; docs/design/CODE-MODELS.md

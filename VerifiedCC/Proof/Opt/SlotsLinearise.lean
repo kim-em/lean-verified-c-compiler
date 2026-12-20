@@ -619,15 +619,15 @@ theorem lineariseFunc_disc {f : Lc.Func} (h : f.check = true) : FuncDisc (linear
     intro q hq x
     simp only [A₀, annOf, lookup_of_mem hkeys hq, Option.getD_some]
   have hi₀ := inv_start (f.slots.map (·.id)) f.body hp.labels hp.labelsLt hp.labelsAll
-  obtain ⟨A, -, hb, hd⟩ := go_disc (B := f.body) (F := lineariseFunc f) (N := N) (Q := []) (k := ([], .ret none))
+  obtain ⟨A, -, hb, hd⟩ := go_disc (B := f.body) (F := lineariseFunc f) (N := N) (Q := []) (k := ([], .ret none []))
     (A := A₀) (rfl : P = _) f.body (by simpa using hi₀)
     ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos (Nat.le_refl _) hso hB
     (fun q hq x => hB.lab q hq x) trivial (fun _ h => by cases h) (by simp [tailOk, Cfg.Term.edges])
-  obtain ⟨hi, hk, -⟩ := go_spec f.body (P := []) (env := []) (k := ([], .ret none))
+  obtain ⟨hi, hk, -⟩ := go_spec f.body (P := []) (env := []) (k := ([], .ret none []))
     (by simpa using hi₀) ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hp.scopes hp.gotos
     (Nat.le_refl _)
   -- The entry block: the parameters.
-  let t := go f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩
+  let t := go f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩
   let A' : Label → List SlotId := fun x => if x = t.2.next then P else A x
   have ha : Agree t.2.next A A' := fun x hx => by simp [A', Nat.ne_of_lt hx]
   refine ⟨A', ?_⟩

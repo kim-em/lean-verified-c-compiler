@@ -40,8 +40,10 @@ inductive RefusalCode where
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
   /-- The address of a function with external linkage in a PIC compile,
-  or taken by a C unit of a shared object at its link or `--check-image`
-  (`Driver.FnAddr`; docs/design/CODE-MODELS.md §10). -/
+  or, at `--check-image` of a shared object, taken by one of its C units
+  (`FnAddr.sharedRefusal`; a driver `-shared` link takes PIC units only,
+  whose compiles refused it already) (`Driver.FnAddr`;
+  docs/design/CODE-MODELS.md §10). -/
   | fnAddrPic
   /-- The address of a function the unit only declares, with external
   linkage, in a non-PIE compile, or, in a dynamically linked non-PIE

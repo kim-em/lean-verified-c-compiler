@@ -324,7 +324,7 @@ arguments) that name only the unit's symbols. -/
 def TermGood (p : Ast.Program) (ret : Option Sty) : Cfg.Term → Prop
   | .jump e => ArgsGood p e.args
   | .branch c t f => BC p c ∧ ArgsGood p t.args ∧ ArgsGood p f.args
-  | .ret v => BR p ret v
+  | .ret v _ => BR p ret v
   | .trap => True
 
 /-- What every block of the middle end's output satisfies. -/
@@ -341,7 +341,7 @@ theorem BlockGood.of_every {ret : Option Sty} {b : Cfg.Block} (h : Linearise.Blo
   | branch c t f =>
     rintro ⟨hc, ht, hf⟩
     exact ⟨hc, by simp [ArgsGood, ht], by simp [ArgsGood, hf]⟩
-  | ret v => exact id
+  | ret v _ => exact And.left
   | trap => exact id
 
 end

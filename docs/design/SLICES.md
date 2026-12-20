@@ -432,8 +432,8 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
-are only of integer, pointer, array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, floating,
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
@@ -453,7 +453,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);
@@ -543,11 +543,12 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   the function (`[slice.goto]`), one that jumps into the scope of an
   object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
-  one that goes back (its label at or before it) while a block around
-  both has an object declared without an initialiser
-  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
-  but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  one that goes back (its label at or before it) to before the
+  declaration of an object declared without an initialiser in a block
+  it stays in, or inside a block with an object that has no declaration
+  among its items (`[slice.goto-back]`: C17 6.8p3 makes the object
+  indeterminate again when its declaration is reached again;
+  docs/C-SEMANTICS.md, *A declaration reached again*), or over the
   initialisation of a structure, union or array whose block it stays in
   (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or
@@ -831,8 +832,10 @@ which changes which unsequenced accesses are undefined.
   the top-level `restrict` of their parameters). A pointer to `volatile
   void` is not (the qualifiers slice refuses `volatile`).
 * `Slice.ptrToPtrConv`: a `pointerToPointer` conversion between any two
-  object or `void` pointer types of the slice (a conversion to or from a
-  pointer to a function is refused, *Function pointers* below), implicit (assignment, initialisation,
+  object or `void` pointer types of the slice (a `pointerToPointer`
+  conversion to or from a pointer to a function is refused, *Function
+  pointers* below; a null pointer constant converted to a function pointer
+  by `nullToPointer`, `F p = (void *)0;`, is in, C17 6.3.2.3p3), implicit (assignment, initialisation,
   argument passing, return, the result type of `?:` (C17 6.5.15p6), and
   the operands of a comparison) or cast (lean-c-frontend `docs/AST.md`, *Conversions*: a
   cast between different pointer types is `pointerToPointer` with
@@ -1367,12 +1370,14 @@ parameter list `Slice.TyList`): a pointer, unqualified or `const`, to a
 prototyped, non-variadic function type with plain qualifiers whose
 result is `void` or a type of `Slice.Ty`'s integer-and-pointer family
 and whose parameters are unqualified types of that family: the integer
-types other than `__int128`, and pointers of the slice, pointers to
+types other than `__int128`, and pointers of the slice, through pointers
+and arrays, to an integer type, unqualified `float` or `double` (a
+pointer value: `double *`, `float (*)[4]`) or `void`, pointers to
 arrays among them (`int (*)[3]`; `Slice.plainQuals`; the frontend removes a parameter's
 qualifiers from its function type, C17 6.7.6.3p15), a pointer to such a
 function type included (since F3b-i), none of them holding a pointer to
 a structure or union at any depth (`Slice.Ty.fnSigOk`; fn-ptr F3b-ii's).
-`float` and `double` are not of that family, even with the floats
+A `float` or `double` scalar is not of that family, even with the floats
 slice: a function-pointer type with a floating parameter or result, at
 any nesting level, is refused (`slice.type`; `double (*p)(double) = f;`),
 though a named function may have one. A function type's result is the
@@ -1400,6 +1405,12 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
   pointer as a condition (`toBool`) and as an operand of `?:`;
+* a function-pointer member reached through a pointer to the structure
+  or union converted to a pointer to the member's type (C17 6.7.2.1p15,
+  p16: `F *p = (F *)s; (*p)(41)`, for `struct S { F cb; }` or a union
+  holding an `F`): no `.member` node, so the load is an ordinary F3a
+  object load at `C.Chunk.fnPtr`, which the proofs cover
+  (tests/intake/accept/fnptr-member-cast.c).
 * since F3b-i: a function-pointer parameter or result of a function
   (`Slice.checkFunType`, `Typed.sigTyOk`; qsort's comparator, `void
   (*signal(int, void (*)(int)))(int)`), passed and returned across the
@@ -1407,7 +1418,8 @@ and `Bounds` caps every call's type at the same 22 INTEGER parameters
   argument holding one (`Slice.checkVaArgs`, passed as any pointer); a
   structure or union member holding one (`Slice.fnPtrMemberOk`: an
   object type of the slice, so a structure or union can contain a
-  callback or an array of them, subject to the other member checks; it
+  callback or an array of them, and is assigned whole, `*d = *s`, C17
+  6.5.16.1p2, when its layout allows, subject to the other member checks; it
   lifts the function-pointer restriction only, so the member must also
   meet the other member rules, `Slice.memberOk`: not `const`, say, so
   `struct S { const F cb; }` stays refused); a conversion between two
