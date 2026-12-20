@@ -55,7 +55,9 @@ by a `*` (attribute groups and qualifiers between them looked through):
 a parenthesised pointer declarator, where the attribute can be in a type
 position, or a parameter of pointer-to-function type. A GNU `noreturn`
 in the declaration specifiers or after a function's declarator, with no
-such `(` `*`, is not refused. One after a `*` (`int
+such `(` `*`, passes this type-position check (the other checks still
+apply: `__attribute__((noreturn)) int abs(int);` is refused as a
+built-in). One after a `*` (`int
 *__attribute__((noreturn)) f(void);`) is dropped by the frontend, which
 leaves the function only more defined than GCC's. A function with the
 flag whose name is in `NoreturnBuiltins.names` is refused whatever the
@@ -250,7 +252,8 @@ def queryAnswer? (q : String) : Option Int :=
 
 /-- The attribute that a recorded feature query `q` asks about, when the
 driver refuses it: any query on `noreturn` (or `_Noreturn`), whose
-answers differ between the frontend and GCC (`__has_attribute(noreturn)`
+answers can differ between the frontend and GCC, by GCC version and
+dialect (`__has_attribute(noreturn)`
 1, GCC 14 202311; `__has_c_attribute(noreturn)` 202311, GCC 11.5 0), so
 a unit could select a promise GCC does not see; and a query on an
 attribute of `conflicting` other than a plain `__has_attribute`

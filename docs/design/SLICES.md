@@ -1411,8 +1411,10 @@ refusals:
   `alloc_size` and `warn_unused_result`), and fails, writing nothing,
   on a compile exit status above 1 under `-pass-exit-codes`, a fatal
   diagnostic, a pass that stops before its end marker, a missing
-  control or an empty version, staging both files before renaming
-  them;
+  control or a compiler that is not its slot's release (GCC 11 and GCC
+  14, by `-dumpfullversion`), staging both files beside their
+  destinations under unique names before renaming them, one run at a
+  time;
 * (over the tokens) the name of a function with the flag not followed
   by `(`, anywhere:
   its type can come from a typedef name or `__typeof__` carrying a
@@ -1454,7 +1456,9 @@ mutations.
 Refused at the link, which no unit's intake can see when the marked
 declaration and the other C name are in different units: a symbol that any
 declaration in the units declares `_Noreturn` with more than one C name
-there, over the entries and `sharedFunctions` of every unit
+there, over the external-linkage entries and the `sharedFunctions` of
+every unit (a `static f` and another unit's external `r` with assembler
+name `f` are separate functions, C17 6.2.2p2–3, and pass)
 (`Linked.noreturnNamesOK`, the field `Linked.WF.noreturnNames`: the
 refinement theorem's premise `(srcOf T units).WF` and the source
 semantics' start, `openInit`, exclude such a link, and the driver's link

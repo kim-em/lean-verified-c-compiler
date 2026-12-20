@@ -1696,10 +1696,10 @@ else grep -q "the C units do not link" "$out/stage.err" && pass "--check-image: 
 printf '__attribute__((noreturn)) int f(void);\nvoid use_f(int b) { if (b) f(); }\n' > "$out/stage/nra.c"
 printf 'int r(void) __asm__("f");\nint r(void) { return 4; }\nint main(void) { return r() != 4; }\n' > "$out/stage/nrb.c"
 sed 's/__attribute__((noreturn)) //' "$out/stage/nra.c" > "$out/stage/nrc.c"
-nr_msg="the symbol 'f' has two C names in the linked units, 'f', declared _Noreturn"
+nr_msg="the symbol 'f' has two C names in the linked units, 'f', declared _Noreturn (or noreturn), and 'r' ("
 if "$cc" -fvcc-require-image-check "$out/stage/nra.c" "$out/stage/nrb.c" -o "$out/stage/nrab" 2>"$out/stage.err"; then
   fail "delivery: a noreturn symbol with two C names across units must not pass the check"
-elif grep -q "$nr_msg" "$out/stage.err" && [ ! -e "$out/stage/nrab" ]; then
+elif grep -qF -- "$nr_msg" "$out/stage.err" && [ ! -e "$out/stage/nrab" ]; then
   pass "delivery: a noreturn symbol with two C names across units is refused (C.Linked.WF.noreturnNames)"
 else fail "delivery: noreturn two names: $(head -3 "$out/stage.err")"; fi
 rm -f "$out/stage/nrab-ld"

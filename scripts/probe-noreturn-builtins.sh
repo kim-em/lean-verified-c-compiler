@@ -33,9 +33,11 @@
 # compile that exits other than 0 or 1 (errors) under -pass-exit-codes,
 # reports a fatal diagnostic or stops before its end marker, a list that
 # lacks one of the controls (`abs`, `__builtin_abs`, `strlen`, `realloc`,
-# `__builtin_realloc`), or a compiler whose --version gives nothing,
-# fails the probe and writes nothing; both files are staged and then
-# renamed.
+# `__builtin_realloc`), or a compiler that is not the release its slot
+# names (`CC_A` GCC 11, `CC_B` GCC 14, by -dumpfullversion), fails the
+# probe and writes nothing. Both files are staged beside their
+# destinations under unique names and renamed only once both are
+# written; runs are serialised by a lock on this script.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -43,7 +45,8 @@ list="$here/noreturn-builtins.txt"
 lean="$root/Driver/NoreturnBuiltins.lean"
 
 render() {
-  local out=$1
+  local out=$1 tmp
+  tmp=$(mktemp "$out.XXXXXX")
   {
     cat <<'HDR'
 /-
@@ -77,7 +80,9 @@ MID
 
 end Driver.NoreturnBuiltins
 END
-  } > "$out"
+  } > "$tmp" || { rm -f -- "$tmp"; return 1; }
+  chmod 644 "$tmp"
+  mv -- "$tmp" "$out"
 }
 
 case "${1:-}" in
@@ -94,6 +99,15 @@ esac
 
 CC_A=${CC_A:-gcc}
 CC_B=${CC_B:-gcc14-gcc}
+# One run at a time: the lock is held on this script until exit.
+exec 9<"$0"
+flock 9
+# Each slot's compiler is the release it stands for, checked before
+# anything is probed (two copies of one compiler would publish an
+# incomplete union).
+va_num=$("$CC_A" -dumpfullversion); vb_num=$("$CC_B" -dumpfullversion)
+case "$va_num" in 11.*) ;; *) echo "CC_A ($CC_A) is GCC $va_num, not GCC 11" >&2; exit 1 ;; esac
+case "$vb_num" in 14.*) ;; *) echo "CC_B ($CC_B) is GCC $vb_num, not GCC 14" >&2; exit 1 ;; esac
 work=$(mktemp -d /var/tmp/nrprobe.XXXXXX)
 trap 'rm -r "$work"' EXIT
 headers="assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h
@@ -172,12 +186,11 @@ probe() {
 }
 probe "$CC_A" a
 probe "$CC_B" b
-# The versions, checked before anything is written.
 va=$("$CC_A" --version | head -1); vb=$("$CC_B" --version | head -1)
-[ -n "$va" ] && [ -n "$vb" ] || { echo "a compiler's --version gave nothing" >&2; exit 1; }
 # Both files are staged in the scratch directory, the Lean table rendered
-# from the staged list, and only then both renamed into place (each
-# rename atomic; a failure between the two leaves the pair for --check to
+# from the staged list, both copied beside their destinations under
+# unique names, and only then both renamed into place (each rename
+# atomic; a failure between the two leaves the pair for --check to
 # flag).
 {
   echo "# $va ($CC_A): $(wc -l < "$work/a.out") names"
@@ -188,6 +201,12 @@ va=$("$CC_A" --version | head -1); vb=$("$CC_B" --version | head -1)
 list_final=$list; list=$work/list.new
 render "$work/lean.new"
 list=$list_final
-cp "$work/list.new" "$list.new" && cp "$work/lean.new" "$lean.new"
-mv "$list.new" "$list"
-mv "$lean.new" "$lean"
+list_stage=$(mktemp "$list.XXXXXX"); lean_stage=$(mktemp "$lean.XXXXXX")
+trap 'rm -r "$work"; rm -f -- "$list_stage" "$lean_stage"' EXIT
+if ! cp "$work/list.new" "$list_stage"; then echo "staging $list failed" >&2; exit 1; fi
+if ! cp "$work/lean.new" "$lean_stage"; then echo "staging $lean failed" >&2; exit 1; fi
+cmp -s "$work/list.new" "$list_stage" && cmp -s "$work/lean.new" "$lean_stage" ||
+  { echo "a staged copy differs from its source" >&2; exit 1; }
+chmod 644 "$list_stage" "$lean_stage"
+mv -- "$list_stage" "$list"
+mv -- "$lean_stage" "$lean"

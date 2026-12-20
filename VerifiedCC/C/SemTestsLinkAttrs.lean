@@ -2503,10 +2503,19 @@ theorem noreturn_alias_overridden :
 identifier with the alias `a`'s symbol. -/
 def stopAsB : FunctionDecl := { stopAliasDecl with name := "stop", symbol := "b" }
 
+/-- A unit's `int a(void) __asm__("b");` with, as another C name of `b`
+(`sharedFunctions`), `int stop(void) __asm__("b");`: `stop` is the
+alias's symbol under the target's identifier, in its own unit (the
+frontend refuses a `sharedFunctions` entry with the C name of one of the
+unit's functions, `Check.sharedFunctionOK`). -/
+def LSharedStopAsB : Program :=
+  { unitOf #[] #[{ stopAliasDecl with name := "a", symbol := "b" }] with sharedFunctions := #[stopAsB] }
+
 /-- **An identifier spelled as the target's is the target's** (C17
 6.2.2p2), whatever its assembler name: beside the asm-named alias `a` of
 `stop`, another unit's `int stop(void) __asm__("b");`, in either order,
-or in `sharedFunctions`, is no second C name. A weak alias spelled so,
+or in another unit's `sharedFunctions` (`LSharedStopAsB`, whose shared
+entry resolves to the symbol `stop`), is no second C name. A weak alias spelled so,
 `int stop(void) __asm__("b") __attribute__((weak, alias("other")));`,
 which `a` overrides, passes after `a`'s unit, and is refused,
 conservatively, before it (`Linked.aliasCName` picks the first alias
@@ -2514,8 +2523,9 @@ definition). -/
 theorem noreturn_alias_target_spelling :
     ((LOf [UAsmAlias, unitOf #[] #[stopAsB]]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
     ((LOf [unitOf #[] #[stopAsB], UAsmAlias]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
-    ((LOf [{ UAsmAlias with sharedFunctions := #[stopAsB] }]).resolveWith LinkEnv.plain noInl).noreturnNamesOK
-      = true ∧
+    ((LOf [UAsmAlias, LSharedStopAsB]).resolveWith LinkEnv.plain noInl).noreturnNamesOK = true ∧
+    (((LOf [UAsmAlias, LSharedStopAsB]).resolveWith LinkEnv.plain noInl).units.map
+      (·.sharedFunctions.toList.map (·.symbol))) = [[], ["stop"]] ∧
     ((LOf [UAsmAlias, unitOf #[] #[otherDef,
       { stopAsB with attrs := { aliasOf := some "other", weak := true }, definition := .external }]]).resolveWith
       LinkEnv.plain noInl).noreturnNamesOK = true ∧

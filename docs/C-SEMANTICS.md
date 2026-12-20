@@ -10140,8 +10140,9 @@ its slice type checks apply to a declaration only when it is used), so
 nor a startup block (`unused_decl_ignored`). Two checks read unused
 declarations too: the intake's `_Noreturn` checks on `main` and on
 assembler names (`Slice.checkNoreturn`), and the link's
-`Linked.WF.noreturnNames`, which reads every external declaration of
-the units, of a symbol in the program or not. Every declaration of a symbol that is in the
+`Linked.WF.noreturnNames`, which reads every function declaration with
+external linkage of the units, `sharedFunctions` included, of a symbol
+in the program or not (not object declarations such as `unused`). Every declaration of a symbol that is in the
 program, used or not, takes part in the compatibility check below.
 
 **Symbol compatibility** (`Linked.WF`): at most one definition of each
