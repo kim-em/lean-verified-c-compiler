@@ -2547,32 +2547,55 @@ theorem visibility_typed_only : True := by
   run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
   trivial
 
+/-- The names of the objects `Slice.prune` keeps of the unit `src`
+elaborates to, with `h.h` its system header. -/
+def prunedGlobals? (src : String) : Option (List String) :=
+  (elabUnit? src).map fun p =>
+    (VerifiedCC.Frontend.Slice.prune (· == "h.h") p).globals.toList.map (·.name)
+
+/-- **The pruning keeps a system header's object that only a typed
+initialiser names** (`Slice.globalRefs`, #922): `_Bool b = &hidden;`
+flattens to the byte 1, and its typed form names `hidden`. The control:
+an object nothing names is removed. -/
+theorem prune_keeps_typed_only : True := by
+  run_tac do
+    expectEq (prunedGlobals? "# 1 \"h.h\"\nstatic int hidden;\n# 3 \"m.c\"\n_Bool b = &hidden;\n")
+      (some ["hidden", "b"])
+  run_tac do
+    expectEq (prunedGlobals? "# 1 \"h.h\"\nstatic int hidden;\n# 3 \"m.c\"\n_Bool b = 1;\n") (some ["b"])
+  trivial
+
 /-- Whether `a` is a used symbol of the unit `src` elaborates to, and has
-a block in the link of that unit alone (`C.Linked.resolve`), or `none`
-if it does not elaborate. -/
-def aUsedResolves? (src : String) : Option (Bool × Bool) :=
+a block in the link of that unit alone (`C.Linked.resolve`), with the
+last object's typed references (`C.staticInitRefs`) and flattened
+addresses; `none` if it does not elaborate. -/
+def aUsedResolves? (src : String) : Option (Bool × Bool × List String × List String) :=
   (elabUnit? src).map fun p =>
     let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
-    ((VerifiedCC.C.usedSyms p).contains "a", (L.resolve 0 "a").isSome)
+    let i := p.globals.toList.getLast?.bind (·.init)
+    ((VerifiedCC.C.usedSyms p).contains "a", (L.resolve 0 "a").isSome,
+      (i.map fun i => VerifiedCC.C.staticInitRefs i.typed).getD [],
+      (i.map fun i => i.flat.toList.filterMap fun | .addr s _ => some s | _ => none).getD [])
 
 /-- **A name only a typed static initialiser keeps is a used symbol**
 (issue #922): with `a` only declared (defined by foreign code), the
 pointer object's and the pointer member's typed initialisers keep the
-condition naming `a`, whose flattened form is the address of `b` alone,
-and the `_Bool` object's keeps `(_Bool)(a + 1)`, whose flattened form
-is the byte 1. In each, `a` is in `C.usedSyms` and has a block, so
-`C.InitExprsOK` evaluates the operations on it
-(`SemTestsR2.typed_only_misaligned_ub`). The `_Bool` form is refused by
-the driver (`Driver.BoolInit`). The control: a declaration of `a` that
-no initialiser names has none. -/
+condition naming `a` and `b`, whose flattened form is the address of
+`b` alone, and the `_Bool` object's keeps `(_Bool)(a + 1)`, whose
+flattened form is the byte 1 (no address). In each, `a` is in
+`C.usedSyms` and has a block, so `C.InitExprsOK` evaluates the
+operations on it (`SemTestsR2.typed_only_misaligned_ub`). The `_Bool`
+form is refused by the driver (`Driver.BoolInit`). The control: a
+declaration of `a` that no initialiser names has none. -/
 theorem typed_only_refs_used : True := by
   run_tac do
-    expectEq (aUsedResolves? "extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;") (some (true, true))
+    expectEq (aUsedResolves? "extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;")
+      (some (true, true, ["a", "b"], ["b"]))
   run_tac do
     expectEq (aUsedResolves? "extern int a[2]; int b; struct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };")
-      (some (true, true))
-  run_tac expectEq (aUsedResolves? "extern int a[2]; _Bool f = a + 1;") (some (true, true))
-  run_tac expectEq (aUsedResolves? "extern int a[2]; int b; int *p = &b;") (some (false, false))
+      (some (true, true, ["a", "b"], ["b"]))
+  run_tac do expectEq (aUsedResolves? "extern int a[2]; _Bool f = a + 1;") (some (true, true, ["a"], []))
+  run_tac do expectEq (aUsedResolves? "extern int a[2]; int b; int *p = &b;") (some (false, false, ["b"], ["b"]))
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a
@@ -3775,6 +3798,14 @@ theorem visibility_pruned_ref : True := by
   run_tac do expectEq (← hiddenHeaderIntake
     "static __attribute__((visibility(\"hidden\"))) int fopen(void) { return 3; }" "fopen()") "ok"
   run_tac do expectEq (← hiddenHeaderIntake "static int z;\nstatic int *uncalled = &z;" "0") "ok"
+  -- #922: a removed object's typed-only reference is no reference of
+  -- what GCC emits (`Driver.emittedObjRefs`): `p` is eight zero bytes,
+  -- with no reference to `a`, nor a body for `f`.
+  run_tac do expectEq (← hiddenHeaderIntake
+    "__attribute__((visibility(\"hidden\"))) extern int a[2];\nstatic int *p = a ? 0 : (int *)0;" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake "extern int a[2];\nstatic int *p = a ? 0 : (int *)0;" "0") "ok"
+  run_tac do expectEq (← hiddenHeaderIntake
+    "static inline int f(void) { __asm__(\"nop\"); return 1; }\nstatic int *p = f ? 0 : (int *)0;" "0") "ok"
   run_tac do expectEq (← hiddenHeaderIntake
     "__attribute__((visibility(\"hidden\"))) void *memset(void *, int, unsigned long);" "0") "callTarget"
   run_tac do expectEq (← hiddenHeaderIntake "__attribute__((visibility(\"hidden\"))) int __vh(void);" "__vh()") "callTarget"
