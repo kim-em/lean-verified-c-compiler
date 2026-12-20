@@ -124,6 +124,11 @@ theorem selArgs_flt (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
   | [], _ => rfl
   | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_flt T es]
 
+theorem selArgs_noFlt (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
+    (selArgs T args k).2.1.all (!·.flt) = args.all (!·.1.isFlt) := by
+  have h := congrArg (fun l => l.all (!·)) (selArgs_flt T args k)
+  simpa [List.all_map, Function.comp_def] using h
+
 theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
     (selArgs T args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w T args k); simpa using this
@@ -600,6 +605,31 @@ section
 open LeanCFrontend LeanCFrontend.Ast Proof.Lower Compile.Lower
 variable {p : Ast.Program} {opt : List Rules.Rule}
 
+/-- The flag-off lowering's signatures have no floating type (an
+indirect call's, fn-ptr F3a, `IndKey`). -/
+theorem sigOf?_noFlt {T : Target} {f : FunType} {sig : Sig} (h : sigOf? T f = some sig) :
+    sig.params.all (!·.isFlt) = true ∧ sig.ret.all (!·.isFlt) = true := by
+  have hps : ∀ {qs : List QualType} {ps : List Sty}, qs.mapM (fun q => styOf? T q.ty) = some ps →
+      ps.all (!·.isFlt) = true := by
+    intro qs
+    induction qs with
+    | nil => intro ps h; simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h; subst h; rfl
+    | cons q qs ih =>
+      intro ps h
+      simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+        Option.some.injEq] at h
+      obtain ⟨t, ht, ts, hts, rfl⟩ := h
+      simp [Proof.Lower.styOf?_isFlt ht, ih hts]
+  unfold sigOf? at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨ps, hp, h⟩ := h
+  split at h
+  · simp only [Option.pure_def, Option.some.injEq] at h; subst h
+    simp [hps hp]
+  · simp only [Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+    obtain ⟨t, ht, rfl⟩ := h
+    simp [hps hp, Proof.Lower.styOf?_isFlt ht]
+
 theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInstr opt i k).1, MGood p (C.usedSyms p) x := by
   cases i with
   | call dst f sig args =>
@@ -618,8 +648,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
       · exact hpre' x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      have hff := Proof.Lower.sigOf?_fltFree hsig
-      simp only [sigFltFree, Bool.and_eq_true] at hff
+      have hff := sigOf?_noFlt hsig
       refine ⟨by simp [instrSyms], ?_, ?_, ?_⟩
       · have hw := congrArg List.length (selArgs_w (ET opt) args (toReg (selExpr opt pe k)).2.2)
         simp only [List.length_map] at hw
@@ -628,7 +657,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
         rw [hw, hl, mapM_some_length (Proof.Lower.sigOf?_params hsig)]; exact hlen
       · have h1 := hff.1
         rw [← hok.1] at h1
-        rw [selArgs_flt]; simpa [List.all_map] using h1
+        rw [selArgs_noFlt]; simpa [List.all_map] using h1
       · rcases hr : sig.ret with _ | t
         · rfl
         · simpa [selDst, hr] using hff.2

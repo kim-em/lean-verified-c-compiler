@@ -235,18 +235,77 @@ theorem calleeCompat_of {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {f : Str
 non-variadic type with at most `Slice.maxCallArgs` parameters. -/
 theorem calleeCompat_indirect {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr}
     (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = none) :
-    fty.variadic = false ∧ fty.params.length ≤ Slice.maxCallArgs := by
+    fty.variadic = false ∧ fty.params.length ≤ Slice.maxCallArgs ∧ (Typed.fnPtrTo fty).isSome = true := by
   unfold Typed.calleeCompat at h
   split at h
   · simp [directOf] at hd
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    refine ⟨?_, h.2⟩
+    refine ⟨?_, h.2, h.1.1⟩
     obtain ⟨r, ps, v, p⟩ := fty
     have h1 := h.1.1
     cases v
     · rfl
     · exfalso
       simp [Typed.fnPtrTo, Slice.CType.slice?] at h1
+
+/-- The parameters of a function type of the slice (`Slice.QualType.sliceParams?`)
+are not of floating type. -/
+theorem sliceParams_notFloat : ∀ {ps : List QualType} {ts : Slice.TyList},
+    Slice.QualType.sliceParams? ps = some ts → ∀ q ∈ ps, ∀ k, q.ty ≠ .float k
+  | [], _, _ => by simp
+  | q :: qs, ts, h => by
+    simp only [Slice.QualType.sliceParams?] at h
+    cases hq : Slice.QualType.slice? q with
+    | none => simp [hq] at h
+    | some t =>
+      cases hqs : Slice.QualType.sliceParams? qs with
+      | none => simp [hq, hqs] at h
+      | some ts' =>
+        intro q' hq'
+        rcases List.mem_cons.1 hq' with rfl | hq'
+        · exact slice_not_float hq
+        · exact sliceParams_notFloat hqs q' hq'
+
+/-- The result type of a function type of the slice (`Slice.fnRet?`) is
+not of floating type. -/
+theorem fnRet_notFloat {r : QualType} {t : Slice.Ty} (h : Slice.fnRet? r (Slice.QualType.slice? r) = some t) :
+    ∀ k, r.ty ≠ .float k := by
+  intro k hk
+  obtain ⟨c, q, w⟩ := r
+  simp only [QualType.ty] at hk; subst hk
+  simp [Slice.fnRet?, Slice.QualType.slice?, Slice.CType.slice?] at h
+
+/-- The type a call through a pointer to a function goes through
+(`Typed.fnPtrTo`) has no parameter or result of floating type. -/
+theorem fnPtrTo_notFloat {fty : FunType} (h : (Typed.fnPtrTo fty).isSome = true) :
+    (∀ q ∈ fty.params, ∀ k, q.ty ≠ .float k) ∧ ∀ k, fty.ret.ty ≠ .float k := by
+  obtain ⟨r, ps, v, p⟩ := fty
+  cases hr : Slice.fnRet? r (Slice.QualType.slice? r) with
+  | none => simp [Typed.fnPtrTo, Slice.CType.slice?, hr] at h
+  | some r' =>
+    cases hp : Slice.QualType.sliceParams? ps with
+    | none => simp [Typed.fnPtrTo, Slice.CType.slice?, hr, hp] at h
+    | some ps' => exact ⟨sliceParams_notFloat hp, fnRet_notFloat hr⟩
+
+/-- A signature of a function type with no parameter or result of
+floating type is the same at either flag. -/
+theorem sigOf?_unflagNF {T : Target} {f : FunType} (hp : ∀ q ∈ f.params, ∀ k, q.ty ≠ .float k)
+    (hr : ∀ k, f.ret.ty ≠ .float k) {fl : Bool} : sigOf? T f fl = sigOf? T f := by
+  cases fl
+  · rfl
+  have key : ∀ l : List QualType, (∀ q ∈ l, ∀ k, q.ty ≠ .float k) →
+      l.mapM (fun q => styOf? T q.ty true) = l.mapM (fun q => styOf? T q.ty) := by
+    intro l hl
+    induction l with
+    | nil => rfl
+    | cons q qs ih =>
+      simp only [List.mapM_cons, styOf?_true (hl q (by simp)), ih fun q' hq' => hl q' (by simp [hq'])]
+  unfold sigOf?
+  rw [key _ hp]
+  generalize f.ret.ty = t at hr ⊢
+  cases t with
+  | void => rfl
+  | _ => simp only [styOf?_true hr]
 
 /-! ### Small relations -/
 
@@ -566,10 +625,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue hsig, hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn'⟩ := calleeCompat_indirect hcm hd
+      obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm hd
+      have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
+        rw [Slice.callType_of_not_variadic hv] at hsig ⊢
+        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
+        rw [← sigOf?_unflagNF hpf hrf]; exact hsig
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue hsig, by rw [Slice.callType_of_not_variadic hv]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ hsig', by rw [Slice.callType_of_not_variadic hv]; exact hn'⟩
   case callVal =>
     intro fl fn args fty _ ty c l n cc callee n₁ ca vs n₂ sig t hC hA hsig hret ihc iha ht hr
     have hn := (expr_node ht).resolve_right (by rintro ⟨-, h'⟩; simp [Typed.nodeF] at h')
@@ -589,10 +652,14 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P = X.P) {fl : Bool} 
             hT ▸ sigOf?_atTrue hsig, hret.symm, hn.1.1.2, funTypeOk_atTrue hn.1.1.1.1.2⟩
     | indirect p =>
       obtain ⟨hp, hd⟩ := hcl
-      obtain ⟨hv, hn'⟩ := calleeCompat_indirect hcm hd
+      obtain ⟨hv, hn', hnf⟩ := calleeCompat_indirect hcm hd
+      have hsig' : sigOf? X.T (Slice.callType fty args) = some sig := by
+        rw [Slice.callType_of_not_variadic hv] at hsig ⊢
+        obtain ⟨hpf, hrf⟩ := fnPtrTo_notFloat hnf
+        rw [← sigOf?_unflagNF hpf hrf]; exact hsig
       first
         | exact ⟨hp, h2.2⟩
-        | exact ⟨fty, args, hT ▸ sigOf?_atTrue hsig, by rw [Slice.callType_of_not_variadic hv]; exact hn'⟩
+        | exact ⟨fty, args, hT ▸ hsig', by rw [Slice.callType_of_not_variadic hv]; exact hn'⟩
   case fconst32 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>

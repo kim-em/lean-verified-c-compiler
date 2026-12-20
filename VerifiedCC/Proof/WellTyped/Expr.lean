@@ -1200,10 +1200,28 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {ty : QualType
     · simp [reject_ne] at hk
   have hsub : ∀ s ∈ C.exprRefs x, s ∈ C.exprRefs (.mk (.conv .functionDecay x fc fe) ty c loc) := by
     intro s h; simp [C.exprRefs, C.nodeRefs, h]
+  obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.slice? ty = some τ := by
+    have h1 := hT.1
+    simp only [Typed.qIsFnPtr] at h1
+    cases h2 : Slice.QualType.slice? ty with
+    | none => rw [h2] at h1; cases h1
+    | some τ => exact ⟨τ, rfl⟩
+  have hf : (Typed.isFlt x || (Slice.QualType.flt? ty).isSome) = false := by
+    refine conv_not_flt ?_ (not_float_of_slice hτ)
+    intro k hk
+    have h2 := hT.2
+    rw [hτ] at h2
+    revert hk h2
+    generalize x.ty = q
+    obtain ⟨t, qs, w⟩ := q
+    intro hk h2
+    simp only [QualType.ty] at hk; subst hk
+    simp [Slice.CType.slice?, Slice.QualType.elem?] at h2
   cases hw with
   | conv hC hcat hok hcf hx =>
     refine Res.rv hcat ?_ hv
-    simp only [Typed.expr, Typed.node', Bool.and_eq_true, beq_iff_eq]
+    simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true,
+      beq_iff_eq]
     refine ⟨⟨?_, hT.1⟩, hT.2⟩
     obtain ⟨xn, xt, xc, xl⟩ := x
     cases xn
@@ -1436,7 +1454,7 @@ theorem res_conv (hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {t
     {loc : SrcPos}
     (hw : ExprWT Γ (.mk (.conv k x fc fe) ty c loc)) (hs : SOk X (.mk (.conv k x fc fe) ty c loc))
     (ih : ExprWT Γ x → SOk X x → Res X x)
-    (ihd : ExprWT Γ x → SOk X x true → x.cat = .rvalue → Typed.expr X x = true)
+    (ihd : ExprWT Γ x → SOk X x true → x.cat = .rvalue → Typed.expr X x true = true)
     (ihp : ∀ p sb, x.node = .deref p sb → ExprWT Γ p → SOk X p → Res X p) :
     Res X (.mk (.conv k x fc fe) ty c loc) := by
   by_cases hk : k = .functionDecay
@@ -2639,9 +2657,12 @@ theorem res_floatConst {v : FloatBits} {ty : QualType} {c : ValueCat} {loc : Src
     unfold Slice.checkTy at h
     split at h
     · rename_i t ht; exact .inl (by simp [ht])
-    · simp only at h
+    · split at h
+      · simp [reject_ne] at h
       split at h
-      · rename_i hf; exact .inr hf
+      · split at h
+        · rename_i hf; exact .inr hf
+        · simp [reject_ne] at h
       · simp [reject_ne] at h
   cases hw with
   | floatConst hC hok =>

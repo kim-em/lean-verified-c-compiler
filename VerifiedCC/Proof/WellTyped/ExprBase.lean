@@ -300,13 +300,13 @@ theorem checkExpr_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos
          unfold Slice.checkTy at h
          split at h
          · exfalso; simp_all
-         · simp only at h
-           split at h
+         · split at h
            · simp [reject_ne] at h
-           simp only at h
            split at h
-           · exfalso; simp_all
-           · split at h <;> simp [reject_ne] at h)
+           · split at h
+             · exfalso; simp_all
+             · simp [reject_ne] at h
+           · simp [reject_ne] at h)
 
 end VerifiedCC.Proof.WellTyped
 

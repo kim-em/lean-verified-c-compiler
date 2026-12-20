@@ -312,11 +312,11 @@ theorem scInner : ∀ (n : ExprNode) {B : List String}, ∀ k p f g, n = .conv k
 /-- The operand of the dereference a function designator may be
 (`Slice.checkFnDesignator`). -/
 theorem scDerefIn : ∀ (x : Expr) {B : List String}, ∀ p sb, x.node = .deref p sb →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p false true).rejections.isEmpty = true → scE B p = true
   | .mk n _ _ _ => scDerefN n
 
 theorem scDerefN : ∀ (n : ExprNode) {B : List String}, ∀ p sb, n = .deref p sb →
-    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p).rejections.isEmpty = true → scE B p = true
+    (∀ x ∈ Typed.exprLocals p, x ∈ B) → (checkExpr p false true).rejections.isEmpty = true → scE B p = true
   | .deref p _, _, _, _, h => by
     cases h
     exact fun hl hc => scE_of p hl hc

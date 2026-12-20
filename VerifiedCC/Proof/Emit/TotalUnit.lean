@@ -940,7 +940,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     simp only [Typed.func, Bool.and_eq_true] at htf
     have hfo := htf.1.1.1.1.1.2
     simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hfo
-    exact hfo.1.2
+    exact fun q hq => (hfo.1.2 q hq).imp_left Typed.sigTyOk_slice
   | none =>
     have hu : f.symbol ∈ C.usedSyms p := by
       rcases hk with hk | hk
@@ -954,7 +954,7 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
       · rw [List.contains_iff_mem.2 hu] at h; cases h
       · exact h
     simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hsl
-    exact hsl.1
+    exact fun q hq => (hsl.1 q hq).imp_left Typed.sigTyOk_slice
 
 /-- **`unitChecks`: every function's parameters fit the banks**
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
@@ -1052,7 +1052,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
       decide_eq_true_eq] at har
     have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
     simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
-    rw [sigOf?_classes hft.1.2 hsig]
+    rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Frontend.Typed.sigTyOk_slice) hsig]
     have hcc := count_classes (Frontend.Slice.callType fty args).params
     exact regsFit_of_counts (hcc.1 ▸ hca.1) (hcc.2 ▸ hca.2)
 

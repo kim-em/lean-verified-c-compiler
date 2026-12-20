@@ -94,7 +94,7 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
             unfold checkTy at hr
             split at hr
             · next t ht => simp [ht] at hc
-            · exact nomatch hr
+            · split at hr <;> (rw [rej_append] at hr; simp [reject] at hr)
   | true =>
     unfold checkExpr
     split
@@ -119,10 +119,13 @@ theorem rc_mk {n : ExprNode} {ty : QualType} {c : ValueCat} {loc : SrcPos} {d fl
               unfold checkTy at hr
               split at hr
               · next t ht => simp [ht] at hc
-              · simp only at hr
-                split at hr
-                · next hfl => simp [hfl] at hc
-                · split at hr <;> exact nomatch hr
+              · split at hr
+                · exact nomatch hr
+                · split at hr
+                  · split at hr
+                    · next hs => simp [hs] at hc
+                    · exact nomatch hr
+                  · exact nomatch hr
 
 /-- The size of `__builtin_memcpy` names no symbol. -/
 theorem memcpyLen_refs {k : Expr} {v : Int} (h : memcpyLen? k = some v) : C.exprRefs k = [] := by

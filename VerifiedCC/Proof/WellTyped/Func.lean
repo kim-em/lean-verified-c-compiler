@@ -289,9 +289,9 @@ theorem param_ok {T : Target} {P : Program} {a : CType} {q v : QualType} (hc : C
         subst hat
         cases hc with
         | same h =>
-          obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
+          obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (Typed.sigTyOk_slice hq)
           exact not_float_of_slice hτ k (erase_float h.symm)
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hq
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (Typed.sigTyOk_slice hq)
     have hvs := param_slice hc hq he hobj'
     obtain ⟨τ', hτ'⟩ : ∃ τ', Slice.QualType.slice? v = some τ' := ⟨τ, hvs.trans hτ⟩
     exact ⟨hvs, by rw [flt_none (not_float_of_slice hτ'), flt_none (not_float_of_slice hτ)]⟩
@@ -315,8 +315,10 @@ theorem params_slice {T : Target} {P : Program} :
       (fun pa h => he pa (by simp [h])) (fun pa h => ho pa (by simp [h])) (fun q h => hq q (by simp [h]))
     refine ⟨⟨h1.1, ih.1⟩, ⟨h1.2, ih.2.1⟩, ?_, ih.2.2⟩
     have := hq q (by simp)
-    unfold ParTy at this ⊢
-    rw [h1.1, h1.2]; exact this
+    have hfp : Slice.CType.fnPtrHeld pa.var.type.ty = Slice.CType.fnPtrHeld q.ty := by
+      rw [← fnPtrHeld_erase, ← he pa (by simp), fnPtrHeld_erase, fnPtrHeld_compat (hc (pa, q) (by simp))]
+    unfold ParTy Typed.sigTyOk at this ⊢
+    rw [h1.1, h1.2, hfp]; exact this
   | [], _ :: _, hl, _, _, _, _ | _ :: _, [], hl, _, _, _, _ => by simp at hl
 
 /-! ### Function definitions -/
@@ -378,7 +380,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       ret := by
         have := hft.2
         simp only [Typed.sliceSig, Bool.and_eq_true, Bool.or_eq_true] at this
-        exact (or_assoc.1 this.2).imp_left (Or.imp_left Typed.sigTyOk_slice) }
+        exact (or_assoc.1 this.2).imp_left Typed.sigTyOk_slice }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
     List.mem_append_left _ (List.mem_flatMap.2 ⟨f, hf, by simp [hb, hx]⟩)
   have hpar := hFW.params
@@ -391,7 +393,11 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     (fun pa h => (hok pa.var (List.mem_append_left _ (List.mem_map_of_mem h))).1) hsig.1
   unfold Typed.func
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq]
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty⟩, hmap⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
+  have hpty' : ∀ x ∈ b.params.toList,
+      ((Slice.QualType.slice? x.var.type).isSome || (Slice.QualType.flt? x.var.type).isSome) = true :=
+    fun x hx => (Bool.or_eq_true_iff.1 (hpty x hx)).elim (fun h => by simp [Typed.sigTyOk_slice h])
+      (fun h => by simp [h])
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty'⟩, hmap⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
     labelsOk_of hFW⟩
   · intro pa h
     have := hpa pa h
