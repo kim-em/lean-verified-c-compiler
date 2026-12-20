@@ -18,7 +18,8 @@ Every case of each instruction maps to one rule of the C semantics
 (docs/C-SEMANTICS.md): `load`/`store` to `Mem.Load`/`Mem.Store` (an
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
-`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrTruth` to `truth`, `copy` to
+`intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
+to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -106,7 +107,27 @@ inductive Instr where
   /-- `*p := v` through a volatile lvalue (`C.VolStep.store`): `store`'s
   write, which is also an event. -/
   | vstore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat)
+  -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
+  -- pointer to a variable length array, whose element size is computed at
+  -- run time.
+  /-- `x := p ± k * stride` (C11 6.5.6p8; `C.Red.vmPtrAdd`): the index
+  `k` is the promoted integer with its own type and signedness, `sub`
+  the direction (`p - i`, `p -= i`, `--`), `stride` the element size in
+  bytes as a `size_t` value (wrapped or not). -/
+  | ptrAddDyn (x : Temp .ptr) (p : Expr .ptr) {w : Bits} {s : Bool} (k : Expr (.int w s)) (sub : Bool)
+      (stride : Expr .size)
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`), with the element size `stride` computed at run
+  time. -/
+  | ptrDiffDyn (x : Temp .offset) (p q : Expr .ptr) (stride : Expr .size)
   deriving Repr
+
+/-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
+`ptrDiffDyn`), which the flat semantics and selection refuse until
+milestone 9's PRs 4a and 5 (docs/design/VLA.md section 10). -/
+def Instr.isDyn : Instr → Bool
+  | .ptrAddDyn .. | .ptrDiffDyn .. => true
+  | _ => false
 
 /-- The offset by which `ptrAdd` commits an ambiguous pointer
 (`Mem.commitAdd`): the object's size `sz` for a member's address
