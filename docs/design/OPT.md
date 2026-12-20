@@ -240,7 +240,7 @@ violation, holds when no model-only failure is reachable.
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots, object
   tables (`Func.tables`, which give its slots' declared types, c17-profile
-  PR 3b) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  PR 3b), dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -376,13 +376,15 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.tables, f.params)` (F7);
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params)` (F7; `f.dyns`, the
+  dynamic slots, since milestone 9's PR 1b);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
   direct and indirect calls, `sym r` for each symbol named, `slot fn s`
-  for each slot named (in an expression, an `alloc` or a `free`) with
-  the function naming it. `Foreign g` is the pairs `(r, call)` and
+  for each slot named (in an expression, an `alloc`, a `free`, a
+  `dynAlloc`'s slot, or a return's `first`, milestone 9) with the
+  function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
@@ -443,8 +445,10 @@ next instruction or terminator needs (`instrOps`; a jump's arguments, a
 returned value, and for a branch its condition, or the taken edge's
 arguments once the condition has a truth value), whatever else fails
 in the step (the step enters undefined behaviour either way,
-`genuine_step`),
-each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+`genuine_step`); the instructions counted are the `.op` ones, so a
+dynamic allocation whose size fails (`dynAlloc s (1 / 0)` of a declared
+`s`, `alloca (1 / 0)`) is left out for now and is model-only (milestone
+9, interim), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
 states are genuine, a newly defined inner operand exposing an outer
@@ -700,7 +704,7 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `ProgOk gs₁` | `Pre.ok`, the pipeline's `progExtra` check of `gs₁`, and `Bridge.StaticProg gs₁` (no dynamic form of milestone 9, interim), from its `ShapeExtra` check (`Main.staticProg_of_shapeExtra`; `Main.progOk_of_pipeline`) |
 | `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
@@ -843,7 +847,11 @@ to be:
   `alloc`s and `free`s, is included in each successor's set;
 * **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
   disjoint from the set at that point, and adds `ss`; `free ss` removes
-  `ss`, which need not be in the set.
+  `ss`, which need not be in the set;
+* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
+  with a `dynAlloc` or an `alloca` fails the check for every annotation,
+  until milestone 9's PR 1d states the discipline of the new
+  instructions (docs/design/VLA.md section 6).
 
 `Opt.SlotDisc g` holds when every function of `g` has one.
 `Opt.SlotDisc.check` validates an inferred annotation, and a successful
@@ -857,7 +865,8 @@ and why PR 1 proves `Opt.SlotDisc (ssa (linearise lc))` for every
 lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
-`alloc` and `free` instructions exactly (none moved or added), adds no path and keeps the entry
+`alloc` and `free` instructions exactly (none moved or added), adds no
+`dynAlloc` or `alloca` (interim, as above), adds no path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -872,7 +881,9 @@ included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
 that they are in it (a `free` of a slot whose current binding is not live only
-shrinks the over-approximation). The checked annotation
+shrinks the over-approximation). A `dynAlloc` or an `alloca` fails
+`tailOk` whatever the annotation (interim, milestone 9, PR 1b, until PR
+1d). The checked annotation
 over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.

@@ -242,18 +242,80 @@ def CallTyped : Inst → Prop
 
 /-- A returned value has the function's result type. -/
 def RetTyped (fn : Func) : Term → Prop
-  | .ret (some e) => some e.1 = fn.sig.ret
+  | .ret (some e) _ => some e.1 = fn.sig.ret
   | _ => True
+
+/-- An instruction is no dynamic form of milestone 9 (`dynAlloc`,
+`alloca`, `ptrAddDyn`, `ptrDiffDyn`), interim. The flat semantics
+treats them differently: a dynamic allocation has no flat step (the
+state is stuck), while a dynamic pointer operation has one, to `.wrong`
+(`FAct.instr` gives it none, so `FStep.instrWrong`). Milestone 9's PR 4a
+narrows `ProgOk.static` (the flat machine steps the forms), and PR 4b
+discharges what remains. -/
+def StaticInst : Inst → Prop
+  | .op i => i.isDyn = false
+  | .dynAlloc .. | .alloca .. => False
+  | _ => True
+
+/-- A return's `first` list is empty (interim, as `StaticInst`). The
+flat machine has no step at a return whose `first` is nonempty (stuck),
+whether or not its slots have live instances. -/
+def StaticTerm : Term → Prop
+  | .ret _ first => first = []
+  | _ => True
+
+/-- A function has no dynamic form of milestone 9 (`StaticInst`,
+`StaticTerm`, no declared dynamic slot). -/
+def StaticFn (fn : Func) : Prop :=
+  fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
+
+/-- No function of the units has a dynamic form (`ProgOk.static`). -/
+def StaticProg (gs : List Cfg.Unit) : Prop := ∀ u fn, (u, fn) ∈ funcsOf gs → StaticFn fn
 
 /-- What the bridge needs of the units beyond `Cfg.Ok`: the flat machine
 checks the types of calls and returns, which the block semantics does
 not, and it places every slot instance, which `MemInv` asks to be of
-positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.) -/
+positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
+Until milestone 9's PR 4a, also no dynamic form (`static`: no declared
+dynamic slot, no dynamic instruction, no return with a nonempty
+`first`; `StaticInst` says which are stuck and which go wrong). PR 4a
+narrows it and PR 4b discharges it. -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
+  static : StaticProg gs
+
+/-- The code of a running activation has no dynamic form
+(`ProgOk.static`). -/
+theorem static_of_code {gs : List Cfg.Unit} (hs : StaticProg gs) {u : Nat} {fn : Func} {body : List Inst} {term : Term}
+    (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, rfl⟩ := hc
+  have h := (hs _ _ hmem).2 l blk hlb
+  exact ⟨fun i hi => h.1 i (hsuf.subset hi), h.2⟩
+
+/-- What flat progress needs of the code (milestone 9, interim): no
+dynamic allocation, which has no flat step, and no return with a
+nonempty `first`, which has none either. A dynamic pointer operation has
+a step (to `.wrong`), so it is allowed. -/
+def NoStuckCode (gs : List Cfg.Unit) : Prop :=
+  ∀ u fn body term, CodeAt gs u fn body term → (∀ i ∈ body, i.isDyn = false) ∧ StaticTerm term
+
+/-- What the simulation of an instruction needs of the code (milestone
+9, interim): a running instruction is no dynamic pointer operation. -/
+def OpsStatic (gs : List Cfg.Unit) : Prop :=
+  ∀ u fn i body term, CodeAt gs u fn (.op i :: body) term → i.isDyn = false
+
+theorem StaticProg.noStuck {gs : List Cfg.Unit} (hs : StaticProg gs) : NoStuckCode gs := by
+  intro u fn body term hc
+  obtain ⟨hi, ht⟩ := static_of_code hs hc
+  refine ⟨fun i hm => ?_, ht⟩
+  have := hi i hm
+  cases i <;> first | rfl | exact this.elim
+
+theorem StaticProg.ops {gs : List Cfg.Unit} (hs : StaticProg gs) : OpsStatic gs :=
+  fun _ _ _ _ _ hc => (static_of_code hs hc).1 _ List.mem_cons_self
 
 /-- An `alloc` names distinct slots, none of whose current instance is
 live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the
@@ -270,13 +332,14 @@ below the stack, the units' defined objects, their functions; the stack
 itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
-function of the environment that they declare), which the flat machine
-then treats as not writable by the program (`Cfg.writableB`). The source
-rejects both through the image's area (`EnvSpec.imageArea`,
-`Mem.EnvBadOps.allocBad`), which `Bridge.Correct` asks to cover them
-(`ImageAreaOK`): the C semantics knows no layout and no stack, and would
-otherwise accept an allocation over a block of the units it has not
-revealed, over the stack, or over a symbol that has no block (a
+function of the environment that they declare); in the flat machine
+that leaves each byte there as writable as it was (`Cfg.writableB`).
+The source rejects both allocations through the image's area
+(`EnvSpec.imageArea`, `Mem.EnvBadOps.allocBad`), which `Bridge.Correct`
+asks to cover them (`ImageAreaOK`): the C semantics knows no layout and
+no stack, and `Mem.ValidAddr` alone could accept an allocation over an
+unrevealed block of the units that no placement constraint pins, over
+the stack, or over a symbol that has no block (a
 declaration the units do not use, which `Cfg.syms` leaves out, as
 `C.Linked.syms` does, but the layout places, `FlatLayout.WF.sym`). -/
 

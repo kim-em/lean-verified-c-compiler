@@ -3989,9 +3989,9 @@ Steps:
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table. Such an
   instruction may touch a volatile range with no volatile event. The
-  trace matcher erases that access only at a PC and span the table
-  records (6.2), not as an ordinary access and not as a volatile event,
-  and that the instruction is the source step's atomic access at that
+  trace matcher erases that access only as the table's entry for its
+  PC allows (6.2), not as an ordinary access and not as a volatile event,
+  and that a committing access is the source step's atomic access at that
   address (the inline flag lowering's too, an atomic store or exchange
   of the flag's byte) is a simulation obligation of the per-thread
   proof (7.2), not something the matcher sees. **Each entry is
@@ -4869,12 +4869,14 @@ statements are stated the same way, over thread-tagged events:
   goes into `X`, the machine's `mem` event carries the PC, and `skip`
   may erase an access to a volatile range only at a PC in that table,
   and only the access the table names for that instruction (its memory
-  operand, at the address the instruction computes and the width the
-  table records), never an access to another object. **The matcher does
-  not see the source atomic access**, which makes no event; that the
-  erased span is the one the source step used is a **simulation
-  obligation** of the per-thread proof (7.2), which relates each inline
-  atomic instruction to its source atomic step and their spans (5.2),
+  operand, at the address the TSO step reports). **The
+  matcher does not see the source atomic access**, which makes no
+  event; that the erased span is the one the source step used (for a
+  committing access; a retry loop's sample load or failed attempt is
+  7.1's separate retry obligation), and so never an access to another
+  object, is a **simulation obligation** of the per-thread proof (7.2),
+  which relates each committing inline atomic instruction to its
+  source atomic step and their spans (5.2),
   so the matcher checks the PC, the span's width and the access kind
   against the table only.
   **The table is checked, not trusted to be harmless**: `compile`'s

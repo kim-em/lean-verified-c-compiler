@@ -173,10 +173,12 @@ theorem WaitAgree.congr_reserved {E : ECtx} {R : Nat → Bool} {F : Nat → Prop
     (hA : WaitAgree E R F M m) (hM : ∀ x, R x = false → byte M' x = byte M x) : WaitAgree E R F M' m :=
   ⟨fun x hx => by rw [hM x hx]; exact hA x hx, hA.mapped⟩
 
-/-- **The environment's changes to the argument window leave the wait
-relation**: at a pending call out of a function that may call out, the
-window `[sp, sp + Open.argWindow)` is the pending activation's reserved
-bytes (`Mx.stkReserved`), so a change there keeps `WaitAgree`. -/
+/-- **The argument window is reserved**: at a pending call out of a
+function that may call out, the window `[sp, sp + Open.argWindow)` lies
+in the pending activation's raw reserved bytes (`Mx.stkReserved`).
+With `WaitAgree.congr_reserved` the target's memory may change there,
+the source's fixed, under a `WaitAgree` masked by `Mx.stkReserved`; the
+wait state's `Match` uses `Mx.envReserved` instead. -/
 theorem stkReserved_window {E : ECtx} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} (hok : FrameOK E c) (hc : callsOut c.fn = true) {x : Nat}
     (h1 : c.sp ≤ x) (h2 : x < c.sp + Open.argWindow) :

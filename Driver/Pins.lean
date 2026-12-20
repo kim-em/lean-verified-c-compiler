@@ -27,7 +27,7 @@ manifest's order. -/
 def packages : List (String × String) := [
   ("lean-verified-asm", "4bd7a3c3a465d01d36b28b89a52d3391216a5658"),
   ("hardwarefloat", "cc7213acfc97b9856cadf2565183914a0026baf9"),
-  ("LeanCFrontend", "cd0ea7c50ae810d1d628fed0591df9a5288b8e44"),
+  ("LeanCFrontend", "9d5795b4250cfa1deedcf493a1567e985ead322e"),
   ("Kraken", "ced3a53db983040c1c1d5966c343cbd983cd133a")]
 
 end Driver.Pins

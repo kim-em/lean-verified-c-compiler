@@ -456,19 +456,23 @@ theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExp
     exact (bfNone hbf rfl).elim
   | litZeroBF _ _ hs => simp [stA] at hs
 
-/-- The stores of `(int[3]){[0 ... 1] = i, [2] = ++i}`: the frontend
-gives the range's two elements a store of the same expression (no side
-effects, `frontend_lit_range_shared`), and `++i` its own. -/
+/-- The stores of `(int[3]){[0 ... 1] = i, [2] = ++i}` with the range's
+value replicated, as a direct AST client may give them: each of the
+range's two elements a store of the same expression term, at the same
+source position (here both are `iR`), and `++i` its own. The pinned
+frontend instead holds `i` in a `__range.N` temporary, since its
+decision 56 (`frontend_lit_range_shared`). -/
 def iR : Ast.Expr := ex (.conv .lvalue (.mk (.var (.local "i")) intTy .lvalue default) false false)
 def incI : Ast.Expr := ex (.incDec true true (.mk (.var (.local "i")) intTy .lvalue default) (.signed 32) intTy false)
 def int3Ty : QualType := .mk (.array intTy (.fixed 3)) {} none
 def rngSteps : Array InitStep := #[.store #[.element 0] iR, .store #[.element 1] iR, .store #[.element 2] incI]
 
-/-- **A range's value is evaluated once** (as GCC does): in
-`(int[3]){[0 ... 1] = i, [2] = ++i}`, the value of `i` evaluated for
-element 0 is held for elements 0 and 1 together (`litHold`), so both
-are written with it, whatever the order of `++i`, and `i` is not
-evaluated again; `++i`'s slot stays open. -/
+/-- **A range's value is evaluated once** (as GCC 11.5 at `-O0` does):
+in `(int[3]){[0 ... 1] = i, [2] = ++i}`, with the range replicated
+(`rngSteps`), the hold step (`Red.litHold`) holds the value of `i`
+evaluated for element 0 for every pending store of the same term
+(`litHold`): elements 0 and 1, not `++i`'s. Only that transition is
+checked, not the later stores. -/
 theorem lit_range_once (v : Val) (fp : Footprint) :
     Red (XL int3Ty) (.op (litN rngSteps) int3Ty
         [.op (litN ⟨[.store #[.element 0] iR]⟩) int3Ty [.val v fp], op1 int3Ty, op1 int3Ty, op1 int3Ty]) (litMem int3Ty 12)

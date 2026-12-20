@@ -34,12 +34,19 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `fconv` | `C.FltConv` (`Conv.fltToFlt`) |
 | `vload` | `load`'s read, then `Mem.Reveal` and `VolVal` (`VolStep.load`, `VolAbi`), with an event |
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
+| `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
+| `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
-semantics with no `Red` step is (`Step.exprUB`); a volatile access with
-no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`, as `C.Step.volUB`). The instruction's undefined
-cases are not all the C rule's (a byte load of a `_Bool` reads any byte):
+semantics in its coverage (`RedInSlice`) with no `Red` step is
+(`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
+a volatile bit-field read is a redex the semantics does not cover); a
+volatile access with no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`,
+as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
+`RevealPick`). The instruction's undefined
+cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
+an ordinary access to a volatile byte is undefined, `NoVolHit`):
 that the source is undefined wherever the instruction is, or the
 instruction's results are the source's, is the lowering proof's.
 
@@ -78,9 +85,55 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .plain => Mem.Load
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
+/-- No byte of the `n` bytes at offset `off` of block `b` of `m` is one
+of the block's volatile bytes (`Block.volatile`, `C.VolHit`). The four
+ordinary memory instructions (`load`, `store`, `init`, `copy`) are
+undefined on a volatile byte; the volatile accesses (`VolInstrStep`)
+are not (nor are calls' parameter bindings and the environment's
+operations, `EnvOps.write`, which these rules do not cover). This is an
+IR restriction, stricter than C: C17 6.7.3p7 (N1570's p6) judges an
+access by the lvalue that designates the object, so a direct `u.i = 1`
+of a union with a volatile member is defined in C, and in the C
+semantics (`RedUB.volObj`, `VolTouch`, #959), but not here. Which
+volatile accesses the C semantics covers, and where it falls back to
+byte overlap, is docs/C-SEMANTICS.md's (*Volatile*); this rule makes
+no claim about them. It adds no undefined behaviour to an accepted
+program because no memory the lowering's simulation meets has a
+nonempty volatile range list (`NoVolMem`: the startup memory of units
+that lower and link, `Linked.WF`, from a valid `InitMem`,
+`novol_init_of`; and each step, `InvAt.novol`; volatile part (c),
+c-1c-ii). -/
+def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
+  ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
+
+/-- A block whose volatile range list is empty has no volatile byte an access hits. -/
+theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
+    (h : ∀ blk, m.blocks b = some blk → blk.volatile = []) : NoVolHit m b off n := by
+  intro blk hb ⟨_, r, hr, _⟩
+  rw [h blk hb] at hr
+  cases hr
+
+/-- Every block of `m` has an empty volatile range list
+(`Block.volatile = []`), which is stronger than having no volatile byte
+(a list holding only empty ranges hits nothing). The lowering's proof
+keeps it of the C memories its simulation meets (`InvAt.novol`), from
+the startup memory (a valid `InitMem`) of units that lower and link,
+`Linked.WF` (`novol_init_of`); the bridge only
+carries Cfg's `NoVolHit` premises through the steps it rebuilds. -/
+def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.volatile = []
+
+/-- In a memory whose blocks' volatile range lists are empty, no access hits a volatile byte. -/
+theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : NoVolHit m b off n :=
+  .of_nil (h b)
+
+/-- Memories with the same blocks have the same volatile range lists. -/
+theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
+  fun b blk hb => hv b blk (h ▸ hb)
+
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
-the temporaries and the memory after it. -/
+the temporaries and the memory after it. An ordinary access is
+undefined on a volatile byte (`NoVolHit`). -/
 inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps → Mem → Prop
   /-- `x := e` (the operators of `Expr.eval`). -/
   | set {t : Sty} {x : Temp t} {e : Expr t} {v m} : e.eval X ρ = some v →
@@ -93,11 +146,13 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   of a `_Bool` holding neither 0 nor 1 is recovered in the simulation
   (`step_loadBool`). -/
   | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al ch m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
+      LoadAt ch m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.load x p al ch) m (ρ.set ⟨_, x⟩ v) m'
   /-- `*p := v` (C11 6.5.16.1p2; `Mem.Store`): also undefined for a
   read-only object (6.7.3p6). -/
   | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} : p.eval X ρ = some (.ptr q) →
-      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → InstrStep X ρ (.store p e al) m ρ m'
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.store p e al) m ρ m'
   /-- The initialisation `*p := v` of an automatic object (C11 6.7.9;
   `Mem.Initialise`, as `Step.initV` and `BindParams`): a `const` object's
   too. The object must be the current instance of one of the
@@ -110,7 +165,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   fault there. -/
   | init {t : Sty} {p : Expr .ptr} {e : Expr t} {al m q v b off m'} {s : SlotId} : p.eval X ρ = some (.ptr q) →
       e.eval X ρ = some v → m.Initialise (Cfg.chunkOf t) al q v b off m' → X.slot s = some b →
-      InstrStep X ρ (.init p e al) m ρ m'
+      NoVolHit m b off (Cfg.chunkOf t).size → InstrStep X ρ (.init p e al) m ρ m'
   /-- `x := p + k * scale` (C11 6.5.6p8; `Mem.PtrAdd`): the result must
   point into the object or one past its end. An ambiguous `p` is
   committed by the offset, or for a member's address by the size of the
@@ -172,7 +227,7 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       s.eval X ρ = some (.ptr ps) →
       Mem.Resolve m (m.norm pd) n 1 bd od → Mem.Resolve m (m.norm ps) n 1 bs os →
       m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
-      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) →
+      (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (Mem.getBytes blks os n)))
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
@@ -199,6 +254,35 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   result the C view permits. -/
   | fconv {f f' : FFmt} {x : Temp (.flt f')} {a : Expr (.flt f)} {m v r} :
       a.eval X ρ = some v → FltConv f f' v r → InstrStep X ρ (.fconv x a) m (ρ.set ⟨_, x⟩ r) m
+  -- Milestone 9 (docs/design/VLA.md section 4.1).
+  /-- `x := p ± k * stride` (C11 6.5.6p8; `C.Red.vmPtrAdd` exactly): the
+  index is the integer value of `k` at its own type and signedness (so,
+  with a positive stride, an unsigned `ULONG_MAX` is a huge positive
+  index, not `-1`), negated for `sub`; the displacement is its exact
+  product with the stride's `size_t` value (zero for a wrapped stride of
+  zero, whatever the index). The result must point into the object or
+  one past its end (`Mem.PtrAdd`, the allocation's bounds); an ambiguous
+  `p` is committed by a nonzero displacement (`Mem.commitAdd`); a zero
+  displacement leaves it ambiguous and the memory unchanged
+  (`Mem.PtrAdd.ambZero`). -/
+  | ptrAddDyn {x p} {w : Bits} {s : Bool} {k : Expr (.int w s)} {sub stride m q n sz q'} :
+      p.eval X ρ = some (.ptr q) → k.eval X ρ = some (.int n) → stride.eval X ρ = some (.int sz) →
+      m.PtrAdd (m.norm q) ((if sub then -n else n) * sz) q' →
+      InstrStep X ρ (.ptrAddDyn x p k sub stride) m (ρ.set ⟨_, x⟩ (.ptr q'))
+        (m.commitAdd q ((if sub then -n else n) * sz))
+  /-- `x := (byte offset of p - byte offset of q) / stride` (C11 6.5.6p9;
+  `C.Red.vmPtrDiff`'s value where its premises hold): within one object (`Mem.SameObj`, with its
+  pointer-ambiguity update), a positive stride dividing the byte
+  difference exactly, the result representable in `ptrdiff_t`. No
+  integer conversion, so `p - p` exposes nothing. `Red.vmPtrDiff`'s
+  `SameVmSize` is not checked (pointer values and one stride cannot
+  carry the operand types' saved bounds): where it fails the source is
+  undefined (`Step.exprUB`). -/
+  | ptrDiffDyn {x p q stride m pv qv m' bk sz} {o₁ o₂ : Nat} : p.eval X ρ = some (.ptr pv) →
+      q.eval X ρ = some (.ptr qv) → stride.eval X ρ = some (.int sz) →
+      m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
+      FitsSigned 64 (((o₁ : Int) - o₂) / sz) →
+      InstrStep X ρ (.ptrDiffDyn x p q stride) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / sz))) m'
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

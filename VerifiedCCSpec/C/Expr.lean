@@ -1113,8 +1113,10 @@ for each expression leaf of the value, a store of the same expression, at the sa
 has side effects it holds in a `__range.N` temporary, assigned at its
 first surviving store, since its decision 56), whose value GCC's range
 shares (it may compute an address again at each store, with the same
-result); two expressions written separately differ in their
-positions (`Expr.loc`), so only a range's share a value. -/
+result). This is the hold step's sharing rule (`Red.litHold`). Two
+expressions written separately differ in their positions (`Expr.loc`),
+but terms the frontend synthesizes at the default position can be equal
+without a range, and are shared too, with no change in value. -/
 noncomputable def litHold (v : Val) (e : Ast.Expr) : List InitStep → List RExpr → List RExpr
   | .store _ e' :: sts, h :: hs =>
     (open Classical in if e' = e then .val v [] else h) :: litHold v e sts hs
@@ -3556,7 +3558,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
 
   -- Milestone 4, volatile.
   /-- An access through a non-volatile lvalue to an object defined
-  `volatile` (`VolTouch`) is undefined (C17 6.7.3p6): `*(int *)&v` for
+  `volatile` (`VolTouch`) is undefined (C17 6.7.3p7 (N1570's p6)): `*(int *)&v` for
   `volatile int v`, or `*(int *)&x.v` for a member `volatile int v` of
   `x`, read or written. The access is the
   one the node's `Red` rule makes (`accessed`), at the bytes it would
@@ -3575,7 +3577,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `earlyRead`: its right operand still being evaluated, with no call or
   builtin left in it) through a non-volatile lvalue of an object defined
   `volatile` (`VolTouch`) is undefined in the order with the early read
-  (C17 6.7.3p6), before the right operand's events: `*(int *)&v += w`
+  (C17 6.7.3p7 (N1570's p6)), before the right operand's events: `*(int *)&v += w`
   for `volatile int v, w`. Only where the baseline read (`Mem.Load`,
   not `Red.compoundRead`'s `Mem.LoadV`, which cannot snapshot a byte it
   would pick) leaves the memory as it is (a read into an
@@ -3615,7 +3617,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the lvalue `x.f` is a member of when `x` names it, so
   `(*(struct S *)&vs).f = 1` for `volatile struct S vs` is undefined and
   `s.f` beside a volatile member `s.v` is not; otherwise by the bytes),
-  as `volObj` for an ordinary access (C17 6.7.3p6). Only an access the
+  as `volObj` for an ordinary access (C17 6.7.3p7 (N1570's p6)). Only an access the
   semantics covers (`BFRedex`): `(*p).f += 1.0L`, with a `long double`
   computation outside the slice, stays a refusal. -/
   | volBitField {r m x c i bty p bf b o blk} : bfAccessed r = some (x, c, i, bty, p) → bty.quals.volatile = false →
@@ -3643,7 +3645,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   touches an object defined `volatile` (`VolTouchAgg`, as `volObj` for a
   scalar: by designation for a named lvalue, otherwise by the bytes):
   `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
-  access through a non-volatile lvalue (C17 6.7.3p6). The bytes are
+  access through a non-volatile lvalue (C17 6.7.3p7 (N1570's p6)). The bytes are
   those the copy accesses (`aggCopyRanges`): not those of a flexible
   array member, which the assignment ignores (6.7.2.1p18), also of one
   in a union's member. Only an assignment the semantics can store

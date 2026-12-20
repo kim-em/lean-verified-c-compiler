@@ -150,7 +150,7 @@ def unit1 : Mx.Unit where
               variadic := false }]
   funcs := [add3, twice, sumto, ops, volx]
 
-def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def opts1 : Opts := { debugLines := false, unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def emitted1 := emitUnit opts1 unit1 spillAll
 
@@ -180,8 +180,8 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 -- `emit` succeeds. (In a unit where the tag appears in an internal
 -- symbol's name, as here, a tag with a character no symbol name may have,
 -- such as `@`, the checker refuses.)
-#guard (emit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).toOption.isSome
-#guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
+#guard (emit { debugLines := false, unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).toOption.isSome
+#guard (((emitUnit { debugLines := false, unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
   "\tcall \"unit-1.twice\""
 #guard encTag "a_b" ≠ encTag "a.b"
 
@@ -780,7 +780,7 @@ def namesUnit : Mx.Unit where
   funcs := []
 
 -- Emission labels `kept` and not `ghost`.
-#guard ((emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll).toOption.map Obj.labels).any
+#guard ((emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll).toOption.map Obj.labels).any
   fun ls => ls.contains "t.kept" && !ls.contains "t.ghost"
 
 /-- A unit of tag `g` whose object `t.ghost` (external linkage) is a label
@@ -799,7 +799,7 @@ on the emitted objects of `namesUnit` (tag `t`) and `ghostUnit` (tag
 although unit 0 defines the label `ghost` and unit 1 the label `t.ghost`;
 a unit that does not exist names nothing; the external `ghost` is
 `ghost`. -/
-#guard match emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll, emit { unitTag := "g", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } ghostUnit spillAll with
+#guard match emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll, emit { debugLines := false, unitTag := "g", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } ghostUnit spillAll with
   | .ok o0, .ok o1 =>
     o0.labels.contains "ghost" && o1.labels.contains "t.ghost" &&
     Emit.symName [o0, o1] ⟨some 0, "kept"⟩ == some "t.kept" &&
@@ -982,7 +982,7 @@ theorem regsAl_valid : ∀ f ∈ regsUnit.funcs, (regsAl f).Valid f := by
   · exact viaCbAl_valid
   · exact swapAl_valid
 
-def regsOpts : VerifiedCC.Compile.Opts := { unitTag := "regs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+def regsOpts : VerifiedCC.Compile.Opts := { debugLines := false, unitTag := "regs", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
 def emittedRegs := emitUnit regsOpts regsUnit regsAl
 
@@ -1106,10 +1106,10 @@ def objNoAsMismatch (e : Except VerifiedCC.Compile.CompileError Obj) : Bool :=
   | .ok o => o.sections.all fun s => noAsMismatch (s.dirs.map (·.directive))
   | .error _ => false
 
-#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit regsAl)
-#guard objNoAsMismatch (emit { unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit spillAll)
-#guard objNoAsMismatch (emit { unitTag := "a", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } alignUnit spillAll)
-#guard objNoAsMismatch (emit { unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll)
+#guard objNoAsMismatch (emit { debugLines := false, unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit regsAl)
+#guard objNoAsMismatch (emit { debugLines := false, unitTag := "r", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } regsUnit spillAll)
+#guard objNoAsMismatch (emit { debugLines := false, unitTag := "a", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } alignUnit spillAll)
+#guard objNoAsMismatch (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } namesUnit spillAll)
 #guard noAsMismatch (ldRsp .rax (2 ^ 33) ++ stRsp (2 ^ 33) .rax ++ leaRsp .rcx (2 ^ 40) ++ ldRsp .rcx 8 ++
   stRsp 8 .rdx ++ ldRsp .rax 0 ++ stRsp 127 .rax ++ ldRsp .rax 128 ++ leaRsp .rcx (2 ^ 31) ++
   ldRsp .rax (2 ^ 63) ++ grow (3 * 4096 + 5))

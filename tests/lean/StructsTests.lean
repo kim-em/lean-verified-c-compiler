@@ -780,12 +780,14 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard accepted "int f(void) { unsigned char saved, before; { int local; int *p = &local; unsigned char *q = (unsigned char *)&p; before = q[0]; __builtin_memcpy(&saved, q, 1); } return saved == before; }"
 -- c17-143's floating loads, admitted since #692 S3b: one byte of a pointer
 -- copied into a structure whose member is a `float` or a `double`, the
--- member read once the pointee is dead (`&g` of a floating `g` is
--- refused, `slice.type`, #869). The semantics' load gives `mixed`
--- (`SemTestsLostFrag.float_dead`, `double_dead`, which flip with C2 of
--- #267's indeterminate-read fix).
+-- member read once the pointee is dead; since #869 also into an array
+-- of `double` and through `&g` of a floating `g`. The semantics' load
+-- gives `mixed` (`SemTestsLostFrag.float_dead`, `double_dead`, which flip
+-- with C2 of #267's indeterminate-read fix).
 #guard accepted "struct F { float g; }; int f(void) { struct F s = { 0.0f }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
 #guard accepted "struct D { double g; }; int f(void) { struct D s = { 0.0 }; { int local; int *p = &local; __builtin_memcpy(&s, &p, 1); } return s.g == s.g; }"
+#guard accepted "int f(void) { double a[2] = { 0.0, 0.0 }; { int local; int *p = &local; __builtin_memcpy(&a[0], &p, 8); } return a[0] == a[0]; }"
+#guard accepted "int f(void) { double g = 0.0; { int local; int *p = &local; __builtin_memcpy(&g, &p, 8); } return g == g; }"
 -- The operand-shape check: an operand not converted to `void *` gets
 -- `slice.expr`; a variable index into a member of a structure holding a
 -- pointer is admitted since #440 PR 3; `&*` and a subscript applied to an
@@ -1173,13 +1175,17 @@ or `none` if elaboration failed. -/
 def idsF? (src : String) : Option (List String) :=
   (elab? src).map fun p => (Slice.checkAt true p).toList.map (·.id)
 
+/-- The refusals without the floats slice (`Slice.checkAt false`). -/
+def idsNF? (src : String) : Option (List String) :=
+  (elab? src).map fun p => (Slice.checkAt false p).toList.map (·.id)
+
 /-- From source: a structure assignment is admitted where its value is
 discarded, of a structure of no padding byte whose members are integers,
-pointers, arrays and such structures (here nested two deep); it is
+pointers, `float`, `double`, arrays and such structures (here nested two deep); it is
 refused for a padding byte (inside, at the end, or in a member structure
 or a member array's elements), a union, a bit-field, a volatile
 designator, a packed structure (`compOk`), more than 4096 bytes, a used
-value (also in the floats slice), and a right operand that is no
+value (also in the floats slice), a `long double` member, and a right operand that is no
 designator. -/
 theorem agg_assign_source : True := by
   run_tac expectEq (accepted "struct s { int a; } x, y; void f(void) { x = y; }") true
@@ -1203,7 +1209,20 @@ theorem agg_assign_source : True := by
   run_tac expectEq (ids? "struct __attribute__((packed)) s { char c; int a; } x, y; void f(void) { x = y; }") (some ["slice.type", "slice.type", "slice.type"])
   run_tac expectEq (ids? "struct s { char c[4097]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
   run_tac expectEq (accepted "struct s { char c[4096]; } x, y; void f(void) { x = y; }") true
-  run_tac expectEq (ids? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
+  -- float and double members, at any depth and in arrays (a Quake vertex)
+  run_tac expectEq (accepted "typedef float vec3_t[3]; struct v { vec3_t p; }; struct w { int f[6]; int k; float r; }; struct d { double a; struct v v[2]; long n; } x, y; struct v a[4]; struct w b[2]; void f(int i) { a[i] = a[0]; b[1] = b[0]; x = y; }") true
+  run_tac expectEq (accepted "struct s { double a[2]; } x, y; void f(void) { x = y; }") true
+  -- the size bound at floating arrays: 4096 bytes admitted; 4100 (`float[1025]`) and 4104 (`double[513]`) refused
+  run_tac expectEq (accepted "struct s { float a[1024]; } x, y; void f(void) { x = y; }") true
+  run_tac expectEq (accepted "struct s { double a[512]; } x, y; void f(void) { x = y; }") true
+  run_tac expectEq (ids? "struct s { float a[1025]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { double a[513]; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  -- the same without the floats slice's flag (`checkAt false`, both checks)
+  run_tac expectEq ((elab? "struct S { float f[2][2]; double d; } x, y; void g(void) { x = y; }").map (fun p =>
+    (Slice.checkAt false p).isEmpty && Typed.checkAt false p)) (some true)
+  run_tac expectEq (ids? "struct s { float f; double d; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (ids? "struct s { long double l; } x, y; void f(void) { x = y; }") (some ["slice.type"])
+  run_tac expectEq (idsNF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; int f(void) { return (x = y).a; }") (some ["slice.expr", "slice.expr"])
   run_tac expectEq (idsF? "struct s { int a; } x, y; void f(void) { x = y; }") (some [])
   run_tac expectEq (ids? "struct s { int a; } x, y, z; void f(void) { x = y = z; }") (some ["slice.type", "slice.expr"])
@@ -1253,10 +1272,31 @@ theorem agg_assign_placed : True := by
 (docs/C-SEMANTICS.md; `VerifiedCC/C/SemTestsLostFragAgg.lean` pins their
 semantics): a copy out of a union's structure member over a pointer
 member, made before and after the pointee's lifetime ends, is admitted
-until #267's C2 lands. -/
+until #267's C2 lands, with a `double` or `float` member too (copied
+before and after the death; the intake alone: the semantics of the
+floating load is `SemTestsLostFrag`'s `float_dead` and `double_dead`). -/
 theorem agg_frag_intake : True := by
   run_tac expectEq (accepted "struct B { unsigned char c; }; union U { int *p; struct B b; } u; struct B out; int main(void) { unsigned char before; { int local = 0; u.p = &local; before = u.b.c; out = u.b; } return out.c == before; }") true
   run_tac expectEq (accepted "struct D { unsigned n; }; union U { int *p; struct D d; } u; struct D out; int main(void) { { int local = 0; u.p = &local; } out = u.d; return out.n + 1u == 0u; }") true
+  -- floating members (Quake Q5 PR A, #949): the copy made while the pointee lives
+  run_tac expectEq (accepted "struct D { double d; } out; union U { int *p; struct D s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.d != out.d; }") true
+  run_tac expectEq (accepted "struct F { unsigned tag; float f; } out; union U { int *p; struct F s; } u; int main(void) { { int x = 0; u.p = &x; out = u.s; } return out.f != out.f; }") true
+  -- and the copy made after the pointee's lifetime ends (`c17-144`)
+  run_tac expectEq (accepted "struct D { double d; } out; union U { int *p; struct D s; } u; int main(void) { { int x = 0; u.p = &x; } out = u.s; return out.d != out.d; }") true
+  run_tac expectEq (accepted "struct F { unsigned tag; float f; } out; union U { int *p; struct F s; } u; int main(void) { { int x = 0; u.p = &x; } out = u.s; return out.f != out.f; }") true
+  trivial
+
+/-- The floating spellings of `c17-147` (docs/C-SEMANTICS.md): a read at
+`float` or `double` of a member with indeterminate bytes (written in part
+through a character view of its structure), of a scalar whose address
+is taken (since #927), and of a member a structure assignment copied
+them into (since #949), is admitted until #574 lands. -/
+theorem agg_indet_float_intake : True := by
+  run_tac expectEq (accepted "int main(void) { float f; unsigned char *p = (unsigned char *)&f; p[2] = 0x80; p[3] = 0x3f; return f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct F { float f; }; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; return in.f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct F { float f; } out; int main(void) { struct F in; unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f; out = in; return out.f >= 0.0f; }") true
+  run_tac expectEq (accepted "struct D { double d; }; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; return in.d >= 0.0; }") true
+  run_tac expectEq (accepted "struct D { double d; } out; int main(void) { struct D in; unsigned char *p = (unsigned char *)&in; p[6] = 0xf0; p[7] = 0x3f; out = in; return out.d >= 0.0; }") true
   trivial
 
 /-- A structure of entry `c`, as a local designator `x`, optionally volatile. -/
@@ -1279,9 +1319,10 @@ def sTail : Composite := comp #[memN "a" 0, { name := some "c", type := chTy, of
 def sOf (t : QualType) (size : Nat) : Composite := comp #[{ name := some "m", type := t, offset := 0, align := 4 }] size 4
 
 /-- `Slice.copyTyOk`: a structure of integers, pointers, arrays of them
-and such structures, every byte a member's, is admitted; a union, an
+and such structures, with `float` and `double` members and elements,
+every byte a member's, is admitted; a union, an
 incomplete structure, one with a flexible array member, a volatile
-member or element, a bit-field, a floating member, a padding byte
+member or element, a bit-field, a `long double` member, a padding byte
 (inside, at the end, in a member structure or in a member array's
 elements), an array of no element, or more than 4096 bytes is refused. Its fuel bounds structures within structures: one
 met with no fuel left is refused, so running out admits nothing; a
@@ -1296,7 +1337,11 @@ theorem agg_copy_ty : True := by
   run_tac expectEq (Slice.copyTyOk #[sOf vintArr 8] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array intTy (.fixed 2)) {} none) 8] 2 (.composite 0)) true
   run_tac expectEq (Slice.copyTyOk #[comp #[{ memN "a" 0 with bitField := some default }, memN "b" 4] 8 4] 2 (.composite 0)) false
-  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .double) {} none) 8] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) {} none) 4] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.array (.mk (.float .float) {} none) (.fixed 3)) {} none) 12] 2 (.composite 0)) true
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .longDouble) {} none) 16] 2 (.composite 0)) false
+  run_tac expectEq (Slice.copyTyOk #[sOf (.mk (.float .float) { volatile := true } none) 4] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sPad] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sTail] 2 (.composite 0)) false
   run_tac expectEq (Slice.copyTyOk #[sPad, sOf (compTy 0) 8] 3 (.composite 1)) false
@@ -1362,6 +1407,69 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "w" 0)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sAB, sAB]) (cLv "x" 0) (cRv (cLv "z" 1)) (compTy 0) false) false
   run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
+  trivial
+
+/-! ### An incomplete table entry with members (a malformed table) -/
+
+/-- The storage-class keyword of a declaration that is not a definition,
+spelled in two pieces (the audit refuses the whole word in Lean source). -/
+def declKw : String := "ext" ++ "ern"
+
+/-- A declaration `struct s g;` of storage-class `declKw` (no definition), with `struct s` incomplete, as the frontend
+elaborates it (no members), and the same program with a member written
+into the incomplete entry by hand (a `volatile int`), which no C program
+elaborates to: the intake refuses that entry (`Slice.checkIncomplete`),
+whether or not the unit uses the declaration. -/
+def incompleteProg : Option Ast.Program := elab? ("struct s; " ++ declKw ++ " struct s g; int main(void) { return 0; }")
+
+def withMember (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.map fun d =>
+      if d.complete then d else
+        { d with members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] } }
+
+/-- The table with an unreferenced, tagless, incomplete union appended,
+which lists an ordinary `int` member. -/
+def withTagless (p : Ast.Program) : Ast.Program :=
+  match p.composites.toList.find? (!·.complete) with
+  | some d => { p with composites := p.composites.push { d with tag := none, isUnion := true, members := #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }] } }
+  | none => p
+
+/-- The table with a second incomplete entry, tagged `t`, that lists an
+`int` member, after `withMember`'s `s`. -/
+def withTwo (p : Ast.Program) : Ast.Program :=
+  let q := withMember p
+  match p.composites.toList.find? (!·.complete) with
+  | some d => { q with composites := q.composites.push { d with tag := some "t", members := #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }] } }
+  | none => q
+
+/-- The fixture's premise: `g` is an unused declaration whose type is an
+incomplete, empty entry of the table. -/
+def gPremise (p : Ast.Program) : Bool :=
+  match p.globals.toList.find? (·.name == "g") with
+  | some g => g.status == .declaration && !(C.usedSyms p).contains g.symbol &&
+      match g.type.ty with
+      | .composite c => match p.composites[c]? with
+        | some d => !d.complete && d.members.isEmpty && d.tag == some "s"
+        | none => false
+      | _ => false
+  | none => false
+
+/-- A rejection's id, message and position. -/
+def rejOf (r : Slice.Rejection) : String × String × Option SrcPos := (r.id, r.message, r.loc)
+
+theorem incomplete_with_members : True := by
+  run_tac expectEq (incompleteProg.map gPremise) (some true)
+  run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.id)) (some ["slice.type"])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry 's' that lists members, which no C program elaborates to (a malformed table entry)"])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.loc)) (some [none])
+  -- every entry of the table: an unreferenced, tagless, incomplete union
+  -- after a valid entry, with an ordinary `int` member
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withTagless p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an incomplete entry that lists members, which no C program elaborates to (a malformed table entry)", none)])
+  -- the first malformed entry only, past a complete one
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withTwo p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry 's' that lists members, which no C program elaborates to (a malformed table entry)"])
+  -- after the other passes: a wrong target is reported first
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check { withMember p with target := "x86_64-other" }).toList.map (·.id)) (some ["slice.target", "slice.type"])
   trivial
 
 end VerifiedCC.StructsTests

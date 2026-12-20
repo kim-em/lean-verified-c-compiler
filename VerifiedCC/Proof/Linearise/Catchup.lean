@@ -42,7 +42,7 @@ theorem goto_inj {l l' : Label} (h : (([] : List Cfg.Inst), goto l) = ([], goto 
   simp [goto] at h; exact h
 
 theorem exitTail_shape {env : List Ctl} {n : Nat} {acc : List SlotId} :
-    (∃ SS l, exitTail env n acc = (freeOf (acc ++ SS), goto l)) ∨ exitTail env n acc = ([], .ret none) := by
+    (∃ SS l, exitTail env n acc = (freeOf (acc ++ SS), goto l)) ∨ exitTail env n acc = ([], .ret none []) := by
   induction env generalizing n acc with
   | nil => exact .inr rfl
   | cons c env ih =>
@@ -180,6 +180,7 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
     | scope ss b => simp [go, goto] at ht
     | ret r => simp [go, goto] at ht
     | trap => simp [go, goto] at ht
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
     | label l' b =>
       have hll : l = l' := by simp only [go] at ht; exact goto_inj ht
       subst hll
@@ -203,28 +204,27 @@ theorem catchup {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       rw [h] at ht; cases ht
 
 /-- **Reaching a return**: if `s` followed by `k` compiles to a return,
-`Lc` reaches silently the `return`, or (falling off the end of the body)
-the end of the function. -/
+its `first` is empty, and `Lc` reaches silently the `return`, or
+(falling off the end of the body) the end of the function. -/
 theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame) (m : Mem) (lg : List Event) :
-    ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {env : List Ctl} {r : Option AExpr}, msize s k < n →
-    SI B F a.slots env s k ([], .ret r) →
-    (∃ k₂, k₂.scopes = k.scopes ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt (.ret r) k₂ a stk m, lg)) ∨
-      (r = none ∧ ∃ bs, k.scopes = bs ++ [] ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt .skip (.scope bs .stop) a stk m, lg))
-  | 0, _, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
-  | n + 1, s, k, env, r, hn, ⟨kt, st, hk, hs, hb, ht⟩ => by
+    ∀ (n : Nat) {s : Lc.Stmt} {k : Lc.Cont} {env : List Ctl} {r : Option AExpr} {f : List SlotId}, msize s k < n →
+    SI B F a.slots env s k ([], .ret r f) → f = [] ∧ ((∃ k₂, k₂.scopes = k.scopes ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt (.ret r) k₂ a stk m, lg)) ∨
+      (r = none ∧ ∃ bs, k.scopes = bs ++ [] ∧ Star (Lc.lts us E) (.stmt s k a stk m, lg) [] (.stmt .skip (.scope bs .stop) a stk m, lg)))
+  | 0, _, _, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
+  | n + 1, s, k, env, r, f, hn, ⟨kt, st, hk, hs, hb, ht⟩ => by
     cases s with
     | skip =>
       simp only [go] at ht
       cases hk with
       | top =>
-        simp only [Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; subst ht
-        exact .inr ⟨rfl, _, rfl, .refl _⟩
+        simp only [Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; obtain ⟨rfl, rfl⟩ := ht
+        exact ⟨rfl, .inr ⟨rfl, _, rfl, .refl _⟩⟩
       | @seq env s' k₀ kt₀ st' hk' hs' hb' =>
         rcases retnorm hl a stk m lg n (s := s') (k := k₀)
           (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨kt₀, st', hk', hs', hb', ht⟩ with
-          ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-        · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩
-        · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩
+          ⟨hf, ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩⟩
+        · exact ⟨hf, .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩⟩
+        · exact ⟨hf, .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .skipSeq) h2⟩⟩
       | block => simp [goto] at ht
       | loop => simp [goto] at ht
       | scope => simp at ht
@@ -234,24 +234,25 @@ theorem retnorm {F : Cfg.Func} (hl : Labels F) (a : Lc.Act) (stk : List Lc.Frame
       have hb₁ : Built F (go s₁ env (go s₂ env kt st).1 (go s₂ env kt st).2).2 := hb
       rcases retnorm hl a stk m lg n (s := s₁) (k := .seq s₂ k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨_, _, .seq hk hs₂ hb₁.go, hs₁, hb, ht⟩ with
-        ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩
-      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩
+        ⟨hf, ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩⟩
+      · exact ⟨hf, .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩⟩
+      · exact ⟨hf, .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .seq) h2⟩⟩
     | block body =>
       have hb₁ : Built F (go body (.target (mat kt st).1 :: env) ([], goto (mat kt st).1) (mat kt st).2).2 := hb
       rcases retnorm hl a stk m lg n (s := body) (k := .block k)
         (by simp only [msize, csize, csize.ssize] at hn ⊢; omega) ⟨_, _, .block hk (mat_runs hl hb₁.go), hs.block _, hb, ht⟩ with
-        ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩
-      · exact .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩
-      · exact .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩
+        ⟨hf, ⟨k₂, h1, h2⟩ | ⟨hr, bs, h1, h2⟩⟩
+      · exact ⟨hf, .inl ⟨k₂, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩⟩
+      · exact ⟨hf, .inr ⟨hr, bs, by simpa [Lc.Cont.scopes] using h1, Star.step (l := none) (lcSilent .block) h2⟩⟩
     | ret r' =>
-      simp only [go, Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; subst ht
-      exact .inl ⟨k, rfl, .refl _⟩
+      simp only [go, Prod.mk.injEq, Cfg.Term.ret.injEq, true_and] at ht; obtain ⟨rfl, rfl⟩ := ht
+      exact ⟨rfl, .inl ⟨k, rfl, .refl _⟩⟩
     | exit n' =>
       obtain ⟨SS, X, k', env', kt', l', h1, h2, -⟩ := exit_spec hk hs.exit []
       simp only [go] at ht; rw [h2] at ht; simp [goto] at ht
     | loop body => simp [go, goto] at ht
     | trap => simp [go] at ht
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
     | instr i => simp [go] at ht
     | ite c a b => simp [go] at ht
     | scope ss b => simp [go] at ht

@@ -43,7 +43,16 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   the shared two-unit fixture's `int table[4]`, and, since aggregates PR
   C, arrays of such arrays, to any depth (`int m[2][3]`,
   `QualType.object?`); pointers may point to those arrays (`Ty.arr`:
-  `int (*)[3]`, the type `m` decays to, `QualType.elem?`).
+  `int (*)[3]`, the type `m` decays to, `QualType.elem?`). Since #869,
+  with or without the floats flag, objects may be arrays, to any depth,
+  of unqualified `float` and `double`, and pointers may point to those
+  and to unqualified `float` and `double` (`Ty.flt`, never a value's
+  type: `QualType.slice?` gives no floating type), as storage and
+  addresses; their floating values, and a floating element's
+  designator, need the flag. A structure's or a union's floating array
+  member is initialised by stores at its elements' offsets (an
+  automatic initialisation through an array of arrays is refused for
+  every element type, `rowsOnPath`) and, with the flag, subscripted.
   Objects may also be structures and unions, and one-dimensional arrays
   of them (`QualType.compObject?`), complete, of positive size, not
   packed and without a flexible array member (`compOk`), with their
@@ -57,8 +66,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   pointer to `volatile void`, no array of arrays of structures or unions as an object's own type and no pointer to an array of them
   (a structure or union member of such a type is carried by its enclosing
   aggregate, as any member is), no
-  structure or union parameters or results, no enums, floating types or
-  function pointers, no complex or atomic types, no variable length
+  structure or union parameters or results, no enums, floating values
+  or scalar objects (without the flag) or function pointers, no complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
   structure or union with a `const` member (`memberOk`).
@@ -161,7 +170,7 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
   before, #358; `checkAggPlaced`), of a structure
   of 1 to `maxCopySize` bytes with no padding byte whose members at any
-  depth are only of integer, pointer, nonempty array or such structure
+  depth are only of integer, pointer, `float`, `double`, nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
   conversion of a designator of the same type.
   Not: another assignment or lvalue conversion of a structure or union
@@ -220,13 +229,12 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   arithmetic, comparisons, negation, truth values and conversions (to and
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
-  floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins, a file-scope `#pragma STDC
-  FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
-  may be of a floating type: its elements are initialised by stores at
-  their offsets (an automatic initialisation through an array of arrays
-  is refused for every element type, `rowsOnPath`), but no expression
-  reaches them (that takes a pointer to a floating type). `check`, the intake of the
+  floating computation type, and the element reads and writes of the
+  floating arrays below. Not: qualified ones, the floating builtins, a file-scope
+  `#pragma STDC FENV_ACCESS` (`fenvPragmas`). A structure assignment the
+  slice admits copies a fixed, nonempty array member of `float` or
+  `double` whole, whatever the flag (`copyTyOk`, since #949; not of
+  `long double`). `check`, the intake of the
   language the compiler accepts, is `checkAt true`: floats are in it
   since #692's S3b.
 
@@ -310,6 +318,11 @@ inductive Ty where
   -- (`QualType.elem?`), as a pointer's target only (`int (*)[3]`, the
   -- type `int a[2][3]` decays to), never a value's type.
   | arr (t : Ty) (n : Nat)
+  -- `float` or `double` (#869), unqualified (`plainQuals`): as a
+  -- pointer's target (`double *`) or an array's element (`double a[4]`,
+  -- `QualType.object?`) only, never a value's type. A floating scalar is
+  -- `QualType.flt?`'s, not a `Ty`, and `CType.slice?` never gives `flt`.
+  | flt (k : FloatKind)
   deriving DecidableEq, Repr
 
 /-- Size, and alignment, in bytes on x86-64 (the frontend's
@@ -318,7 +331,8 @@ is never a scalar of the slice (`comp` is only a pointer's target), so
 its entry here is a placeholder, and so are `void`'s and an array's
 (`arr`, also only a pointer's target).
 An `arr`'s value is never read: the readers of `Ty.size` are
-`checkAlign` (of `QualType.object?`'s element, a slice type) and
+`checkAlign` (of `QualType.object?`'s element, a slice type or, since
+#869, `flt`, whose size is its type's) and
 `accessSize` (of `QualType.slice?`), and `QualType.slice?` is never an `arr`
 (`VerifiedCC.Proof.Lower.slice_ne_arr`, which the proofs use). Strides
 and `sizeof` are the frontend's, in its nodes (`ptrAdd`, `ptrDiff`,
@@ -332,6 +346,8 @@ def Ty.size : Ty → Nat
   -- A placeholder, as for `comp`: an array is only a pointer's target
   -- (its size is `C.objSize`'s, which nothing here reads).
   | .arr _ _ => 1
+  -- Read by `checkAlign`, for an array of a floating type (`object?`).
+  | .flt k => (Target.x86_64_linux.floatLayout k).size
 
 def IntKind.show : IntKind → String
   | .bool => "_Bool" | .char => "char" | .schar => "signed char" | .uchar => "unsigned char"
@@ -389,9 +405,10 @@ end
 
 mutual
 /-- The slice type of a `CType` (without its own qualifiers), if it has one.
-A pointer's target is a slice type, a structure or union, `void`, or an
-array of the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR
-C). -/
+A pointer's target is a slice type, a structure or union, `void`, an
+unqualified `float` or `double` (`Ty.flt`, since #869), or an array of
+the slice (`QualType.elem?`: `int (*)[3]`, since aggregates PR C, and
+`double (*)[3]`). -/
 def CType.slice? : CType → Option Ty
   | .int k => if intKindOk k then some (.int k) else none
   | .pointer (.mk (.composite c) q _) => if sliceQuals q then some (.ptr (.comp c)) else none
@@ -408,7 +425,8 @@ def QualType.slice? : QualType → Option Ty
 target (aggregates PR C, arrays of arrays): a slice type, or an array,
 with the slice's qualifiers, of a positive, fixed number of such
 elements (`Ty.arr`; C17 6.7.6.2p3: `int a[2][3]` is an array of two
-arrays of three `int`s, to any depth). Not an array of structures or
+arrays of three `int`s, to any depth), or since #869 an unqualified
+`float` or `double` (`Ty.flt`), though that is no `QualType.slice?`. Not an array of structures or
 unions (`QualType.compObject?` has the one-dimensional ones), of
 unknown or variable length, or of length 0 (a GNU extension). The
 frontend keeps an array's qualifiers on its element type, so `const int
@@ -416,6 +434,10 @@ frontend keeps an array's qualifiers on its element type, so `const int
 def QualType.elem? : QualType → Option Ty
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none
+  -- `float` and `double`, unqualified (#869; `QualType.flt?`), so that
+  -- `CType.slice?` has `double *` and `object?`'s arrays decay.
+  | .mk (.float .float) q _ => if plainQuals q then some (.flt .float) else none
+  | .mk (.float .double) q _ => if plainQuals q then some (.flt .double) else none
   -- `QualType.slice?`, unfolded (so that the recursion is structural).
   | .mk t q _ => if sliceQuals q then CType.slice? t else none
 end
@@ -424,15 +446,23 @@ end
 
 The floating types are checked with `floats := true` only
 (docs/design/FLOATS.md, *Status (floats PR 3b-1)*): `float` and `double`
-(binary32 and binary64, `C.fltFmt`), unqualified. They are not `Ty`s:
-`QualType.slice?` has none, so the checks with `floats := false`, the
-language the compiler accepts (`check`, `InSlice`), are those of the
-integer slice, unchanged.
+(binary32 and binary64, `C.fltFmt`), unqualified. They are not values'
+`Ty`s: `QualType.slice?` has none, so the checks with `floats := false`
+are those of the integer slice for every value. The language the
+compiler accepts (`check`, `InSlice`) is `floats := true` since #692's
+S3b.
 
-The floats slice has floating scalars only: objects of a floating type,
-not arrays of them, and no pointers to floating types (`QualType.slice?`
-has no pointer to a type that is not a `Ty`). Those need a `Ty` of
-floating type, a later step. -/
+Since #869 the slice also has arrays of unqualified `float` and `double`
+(`QualType.object?`) and pointers to them (`QualType.elem?`), through
+`Ty.flt`, which is only a pointer's target or an array's element, so
+that `QualType.slice?` still gives no floating type. The floating values
+an element access reads or writes are checked with `floats` only, as a
+scalar's (`Typed.nodeF`); without it these types are storage and
+addresses alone. Not every address: `checkExpr` checks the type of
+every designator (`var`, `deref`, `member`) with `checkObjTy`, which
+refuses a floating scalar without the flag, so a floating element's
+designator is refused there even under `&` (`&a[1]`, `&*p`), while
+`a + 1` and `p` are not. -/
 
 /-- The floating type of the floats slice that `q` is: unqualified `float`
 or `double`. Not `long double` (PLAN.md, *Not supported*), whose values
@@ -448,7 +478,8 @@ def QualType.flt? : QualType → Option FloatKind
 def fltAlign (k : FloatKind) : Nat := (Target.x86_64_linux.floatLayout k).align
 
 /-- The object types of the slice: a slice type, or an array of a
-positive, fixed number of elements of a slice type or, since aggregates
+positive, fixed number of elements of a slice type, of an unqualified
+`float` or `double` (`Ty.flt`, since #869) or, since aggregates
 PR C, of such arrays, to any depth (`int a[2][3]`; the frontend keeps an
 array's qualifiers on its element type). The result is the scalar
 element type and the number of scalar elements, in all dimensions (`1`
@@ -457,6 +488,12 @@ for a scalar; `(int, 6)` for `int [2][3]`, whose layout is that of
 An array decays to a pointer to the type `QualType.elem?` gives of its
 element (`checkConv`: `int [2][3]` to `.ptr (.arr (.int .int) 3)`). -/
 def QualType.object? : QualType → Option (Ty × Nat)
+  -- An array of `float` or `double`, unqualified (#869; `QualType.flt?`).
+  -- A floating scalar is not an `object?` (it is `flt?`'s).
+  | .mk (.array (.mk (.float .float) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .float, n) else none
+  | .mk (.array (.mk (.float .double) q' _) (.fixed n)) q _ =>
+    if sliceQuals q && plainQuals q' && n > 0 then some (.flt .double, n) else none
   | .mk (.array e (.fixed n)) q _ =>
     if sliceQuals q && n > 0 then (QualType.object? e).map (fun (t, m) => (t, n * m)) else none
   | t => (QualType.slice? t).map (·, 1)
@@ -487,9 +524,9 @@ def checkTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := fals
   | none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, and pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, const or not, not volatile, the float and double pointed to unqualified)"
 
 /-- Check that `q` is an object type of the slice, for `what`: a scalar
 type, a structure or union, a one-dimensional array of either, or an
@@ -500,9 +537,9 @@ def checkObjTy (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := f
   | none, none =>
     match floats with
     | true => if (QualType.flt? q).isSome then ok else reject "slice.type" loc
-        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them other than of float and double, and arrays of arrays of the integer and pointer types, const or not, not volatile, and float and double unqualified)"
+        s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, and float and double unqualified)"
     | false => reject "slice.type" loc
-      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to void, to structures and unions and to arrays of slice types, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays of arrays of the integer and pointer types, const or not, not volatile)"
+      s!"{what} has type '{QualType.show q}', outside the slice (only the integer types other than __int128, pointers to slice types, to float and double, to void, to structures and unions and to arrays of slice types and of float and double, of fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, to any depth, of the integer and pointer types and of float and double, const or not, not volatile, the float and double elements and pointees unqualified)"
 
 /-- Check a function type: prototyped, slice parameters and a slice or
 `void` result. It may be variadic (`...`): a variadic function may be
@@ -1024,6 +1061,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage the frontend's model keeps until the function
+  -- returns (GCC documents the aligned forms' storage as possibly
+  -- released at the end of the enclosing block). The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
@@ -1407,7 +1453,7 @@ misaligned in all of them is undefined, as in C17 (6.3.2.3p7). A value
 that some permitted placement misaligns has no step, though C17 defines
 the conversion in the placements that align it (an unrevealed `unsigned
 char buf[8]`, recorded alignment 1, and `(int *)buf`): less defined than
-C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #433), a class the
+C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue #925), a class the
 intake already admitted through a checked conversion from a source of
 equal alignment (`int *p = v; (unsigned *)p`, `v` such a buffer's `void
 *`). Through `void *` alone (`(int *)(void *)buf`, unchecked,
@@ -2316,10 +2362,27 @@ def initNames : Stmt → List String
   | .case _ _ s | .default s | .label _ s => initNames s
   | _ => []
 
+/-- The objects a block item declares (`init`, with or without steps,
+possibly labelled): those whose declaration, in the block, is at it. -/
+def declNames : Stmt → List String
+  | .init x _ => [x]
+  | .case _ _ s | .default s | .label _ s => declNames s
+  | _ => []
+
+/-- The objects a block item declares without an initialiser (`init`
+with no steps, possibly labelled): those whose declaration makes them
+indeterminate each time it is reached (C17 6.8p3, `C.Step.initIndet`). -/
+def uninitNames : Stmt → List String
+  | .init x steps => if steps.isEmpty then [x] else []
+  | .case _ _ s | .default s | .label _ s => uninitNames s
+  | _ => []
+
 /-- A label (`isLabel`) or a `goto` of a function body, in source order
 (`pos`), with the objects initialised before it in the blocks around it
-(`inits`: it is in their scope, past their initialisation), the blocks
-around it that have an object with no initialisation among their items
+(`inits`: it is in their scope, past their initialisation), the objects
+declared without an initialiser before it in the blocks around it
+(`uninits`: it is in their scope, past their declaration), the blocks
+around it that have an object with no declaration among their items
 (`blocks`, numbered in source order), and the objects of the blocks
 around it (`scope`). -/
 structure JumpSite where
@@ -2327,6 +2390,7 @@ structure JumpSite where
   isLabel : Bool
   pos : Nat
   inits : List String
+  uninits : List String
   blocks : List Nat
   scope : List String
   deriving Repr, Inhabited
@@ -2334,38 +2398,41 @@ structure JumpSite where
 mutual
 /-- The labels and `goto`s of a statement, numbered from `n` (the
 statement's labels, `goto`s and blocks share the numbering), in the
-blocks `blks` with the objects `inits` initialised before it, among the
-objects `scope` of the blocks around it; and the next number. A label is found everywhere, inside loops, `if` arms and
-nested `switch`es, as a `goto` finds it (6.2.1p3). -/
-def sites (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) : Stmt → Nat × List JumpSite
+blocks `blks` with the objects `inits` initialised and the objects
+`uninits` declared without an initialiser before it, among the objects
+`scope` of the blocks around it; and the next number. A label is found
+everywhere, inside loops, `if` arms and nested `switch`es, as a `goto`
+finds it (6.2.1p3). -/
+def sites (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+    Stmt → Nat × List JumpSite
   | .label l s =>
-    let r := sites inits blks scope (n + 1) s
-    (r.1, ⟨l, true, n, inits, blks, scope⟩ :: r.2)
-  | .goto l => (n + 1, [⟨l, false, n, inits, blks, scope⟩])
-  | .case _ _ s | .default s => sites inits blks scope n s
+    let r := sites inits uninits blks scope (n + 1) s
+    (r.1, ⟨l, true, n, inits, uninits, blks, scope⟩ :: r.2)
+  | .goto l => (n + 1, [⟨l, false, n, inits, uninits, blks, scope⟩])
+  | .case _ _ s | .default s => sites inits uninits blks scope n s
   | .block xs body =>
-    let uninit := xs.toList.any fun x => !(body.toList.any fun s => x ∈ initNames s)
-    sitesArr inits (if uninit then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
+    let undeclared := xs.toList.any fun x => !(body.toList.any fun s => x ∈ declNames s)
+    sitesArr inits uninits (if undeclared then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
   | .ite _ t e =>
-    let a := sites inits blks scope n t
-    let b := sites inits blks scope a.1 e
+    let a := sites inits uninits blks scope n t
+    let b := sites inits uninits blks scope a.1 e
     (b.1, a.2 ++ b.2)
-  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits blks scope n b
-  | .vlaExit _ j => sites inits blks scope n j
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits uninits blks scope n b
+  | .vlaExit _ j => sites inits uninits blks scope n j
   -- A `goto *` is refused (`slice.computed-goto`); it has no named target.
   | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => (n, [])
 
-def sitesArr (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesArr (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     Array Stmt → Nat × List JumpSite
-  | ⟨ss⟩ => sitesList inits blks scope n ss
+  | ⟨ss⟩ => sitesList inits uninits blks scope n ss
 
-def sitesList (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesList (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     List Stmt → Nat × List JumpSite
   | [] => (n, [])
   | s :: ss =>
-    let a := sites inits blks scope n s
-    let b := sitesList (inits ++ initNames s) blks scope a.1 ss
+    let a := sites inits uninits blks scope n s
+    let b := sitesList (inits ++ initNames s) (uninits ++ uninitNames s) blks scope a.1 ss
     (b.1, a.2 ++ b.2)
 end
 
@@ -2374,12 +2441,16 @@ end
 the slice relies on it), the jump enters the scope of an object past its
 initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
-back (its label at or before it) while a block around both has an object
-declared without an initialiser, which C makes indeterminate again when
-the jump reaches its declaration again (6.8p3; the semantics does too,
-`C.Step.initIndet`, but the slice has not been checked against it, so it
-keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
-declaration reached again*; coarse: where the declaration is is not used); or it goes back over the
+back, in source order, across the declaration of an object declared
+without an initialiser whose block stays (declared before the `goto`,
+not before the label, and the object's block encloses the label), which
+C makes indeterminate again if the jump then reaches its declaration
+again (6.8p3; the semantics does
+too, `C.Step.initIndet`, but the slice has not been checked against it,
+so it keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
+declaration reached again*), or goes back (its label at or before it)
+while a block around both has an object with no declaration among its
+items (`init`, `declNames`), whose place is not known; or it goes back over the
 initialisation of an aggregate `agg` (a structure, union or array) whose
 block stays (initialised before the `goto`, not before the label, and in
 scope at the label), which would run again on the same object
@@ -2393,9 +2464,15 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
     (if l.inits.all (· ∈ g.inits) then ok else
       reject "slice.jump-init" loc
         s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the slice") ++
-    (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
-      reject "slice.goto-back" loc
-        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+    (if l.pos < g.pos then
+      match g.uninits.find? (fun x => x ∉ l.uninits && x ∈ l.scope) with
+      | some x => reject "slice.goto-back" loc
+          s!"'goto {g.name}' jumps back to before the declaration of '{x}', declared without an initialiser, in a block it stays in, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+      | none =>
+        if l.blocks.any (· ∈ g.blocks) then
+          reject "slice.goto-back" loc
+            s!"'goto {g.name}' jumps back inside a block with an object that has no declaration among its items, outside the slice"
+        else ok
      else ok) ++
     (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
       reject "slice.goto-reinit" loc
@@ -2431,7 +2508,7 @@ checks too). A body with no label and no `goto` (`hasJumps`) has
 nothing to check, and the jump sites are not built (issue #78). -/
 def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
   if !hasJumps body then ok else
-  let ss := (sites [] [] [] 0 body).2
+  let ss := (sites [] [] [] [] 0 body).2
   let labels := ss.filter (·.isLabel)
   (if (labels.map (·.name)).Nodup then ok else
     reject "slice.goto" loc "a label is defined twice in this function") ++
@@ -2866,9 +2943,10 @@ def CType.boolHeld : CType → Bool
   | _ => false
 
 mutual
-/-- The type holds a type the semantics does not model at any depth
-through pointers, arrays and function types: a complex or atomic type
-(the semantics has no values of either: a restriction). -/
+/-- The type holds a type the slice does not admit at any depth
+through pointers, arrays and function types: a complex or atomic type.
+The semantics has rules for both (`Complex.lean`, `Atomic.lean`); the
+slice refuses them until the compiler supports them: a restriction. -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -3063,7 +3141,9 @@ def maxCopySize : Nat := 4096
 
 /-- A type whose objects have no padding byte and no volatile part, and
 whose layout is known (`C.LaidOut`), for a structure assignment
-(`copyOk`): an integer or pointer type; an array of a fixed, nonzero
+(`copyOk`): an integer, pointer, `float` or `double` type (no
+`long double`, whose bytes past its format's ten are padding,
+`C.PadAt.flt`); an array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
@@ -3079,10 +3159,10 @@ well-formed table (acyclic in by-value containment, the only edges
 `copyTyOk` follows, as every table the frontend builds is: a structure
 cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
-so no such table exhausts it. Floating, enumerated, complex and atomic
-members, and nested unions, are refused. -/
+so no such table exhausts it. `long double`, enumerated, complex and
+atomic members, and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) : Nat → CType → Bool
-  | _, .int _ | _, .pointer _ => true
+  | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
   | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs fuel t
   | fuel + 1, .composite c =>
     match cs[c]? with
@@ -3116,7 +3196,7 @@ def checkAggAssign (cs : Array Composite) (loc : SrcPos) (l : Expr) : Result :=
   | .composite c =>
     if copyOk cs c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes with no padding byte, whose members are of integer, pointer, float, double, array or such structure types, none a bit-field or volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -3180,7 +3260,7 @@ aligned in all of them converts and one misaligned in all of them is
 undefined, as in C17 (6.3.2.3p7); a value that some permitted placement
 misaligns has no step, where C17 defines the placements that align it
 (SemTestsR1 `direct_struct_unrevealed_ub`): less defined than C17, docs/C-SEMANTICS.md `c17-129` (blocking; issue
-#433), a class already admitted through a checked conversion from a
+#925), a class already admitted through a checked conversion from a
 source of equal alignment. Through `void *` (unchecked, `fromVoidPtr`)
 a member access checks only the member's alignment (`c17-4`), so that
 spelling is more defined. `checkBackCast`'s recognised forms still
@@ -3408,7 +3488,9 @@ While a byte still holds `.undef`:
   a by-value entry (`deepAll` fails too; completeness is
   `checkCompObj`'s);
 * a plain multi-byte integer read (`C.Chunk.int n s` with `n > 1`: not
-  a character, `_Bool` or enumerated type) of a member any of whose
+  a character, `_Bool` or enumerated type), or a floating read
+  (`C.Chunk.flt`, since #692's S3b, of a floating member or, since #869,
+  of an element of its floating array member), of a member any of whose
   bytes still holds `.undef` gives `mixed`, whose use that needs a determinate value
   (arithmetic, a comparison, a branch, passing or returning it) is
   undefined where C17 gives an unspecified value (a copy into an object of
@@ -3475,8 +3557,12 @@ member naming an enumerated type, or holding a complex or atomic type
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
-type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
-but not of those reached through a pointer member. An unused declaration's type
+type with its compatible integer type too, 6.7.2.2p4), so the comparison
+is not what this keeps out: the semantics has no load of an enumerated
+member object, and the slice admits no complex or atomic type until the
+compiler supports them (`CType.unmodelled`). `memberOk` keeps these
+members out of the entries held by value but not of those reached
+through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
@@ -4173,6 +4259,28 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
+/-- **No incomplete entry with members**: in the table the frontend saves
+after elaboration, an entry left incomplete (a structure or union
+declared and never defined, C17 6.7.2.3p7-9; complete at the end of its
+definition's list, p4) has no members (a defined
+one's members are installed with `complete := true`), so an entry that
+is incomplete but lists members is a malformed table, which no C
+program elaborates to, and is refused, every entry of the table whether
+or not the unit uses it. Its members would otherwise reach the
+semantics: when this unit declares an object of its type and leaves it
+unused, another unit uses a compatible complete declaration of it, and
+the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
+members of complete entries only), its block's volatile bytes
+(`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
+those the malformed members contribute. The first such entry is
+reported, with no source position (a malformed entry has no reliable
+one). -/
+def checkIncomplete (p : Program) : Result :=
+  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)" }] }
+  | none => ok
+
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
@@ -4296,7 +4404,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
+    (checkIncomplete p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

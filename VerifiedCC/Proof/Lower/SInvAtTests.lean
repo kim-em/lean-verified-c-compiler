@@ -205,7 +205,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
     exact ⟨rfl, by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
-      by rw [Lc.Func.abiParams, hp]; rfl⟩
+      by rw [Lc.Func.abiParams, hp]; rfl, fun p hp => by simp [jumpBody] at hp⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -260,7 +260,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     subst hbody
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
-    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_⟩
+    refine ⟨rfl, ?_, ⟨?_, SF.func_slotsOK hf⟩, ?_, ?_, ?_, ?_⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, ?_⟩ .nil
@@ -276,6 +276,11 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf).2.1]; rfl
+    · -- Its `double` parameter has no volatile byte.
+      intro p hp n
+      simp only [gBody, List.mem_singleton] at hp
+      subst hp
+      rfl
 
 /-! ### A call with a floating argument and result -/
 

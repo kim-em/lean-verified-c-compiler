@@ -308,4 +308,45 @@ theorem memOK_initMem (hm : InitMem L m) (hna : noInitAddrs L = true) {cs : List
 
 end
 
+/-! ### Typed static initialisers of pure scalars -/
+
+/-- The evaluation by `Red` steps of a pure scalar expression (`PE`)
+leaves the memory as it is and stays one. -/
+theorem redStar_PE {X : Ctx} {e : Ast.Expr} {r r₁ : RExpr} {m m₁ : Mem} (h : RedStar X r m r₁ m₁) :
+    PE X m e r → m₁ = m ∧ PE X m e r₁ := by
+  induction h with
+  | refl => exact fun he => ⟨rfl, he⟩
+  | step hp hr _ ih =>
+    intro he
+    obtain ⟨e₀, he₀, back⟩ := plug_PE hp he
+    obtain ⟨rfl, hx, -⟩ := red_PE he₀ hr
+    exact ih (back hx)
+
+/-- **A pure scalar initialiser is defined**: no evaluation of a constant
+expression with a value (`Good`: an integer constant, among others)
+reaches undefined behaviour (`StaticExprUB`, what `InitExprsOK` asks of
+each scalar of a typed static initialiser). -/
+theorem not_staticExprUB {L : Linked} {u : Nat} {m : Mem} {e : Ast.Expr} (hg : Good (staticCtx L u) m e) :
+    ¬ StaticExprUB L u m e := by
+  rintro ⟨e₁, m₁, r, r', e₂, hs, hp, hw⟩
+  obtain ⟨rfl, he₁⟩ := redStar_PE hs (.src hg)
+  obtain ⟨e₀, he₀, -⟩ := plug_PE hp he₁
+  rcases hw with ⟨hsl, hn⟩ | hu
+  · exact hn (progress_slice (cellsEq_refl _) he₀ hsl)
+  · exact he₀.not_redUB hu
+
+/-- An integer constant, the scalar form of an `int` table's
+initialiser. -/
+def isIntConst : Ast.Expr → Bool
+  | .mk (.intConst _) _ _ _ => true
+  | _ => false
+
+/-- **An integer constant initialiser is defined.** -/
+theorem not_staticExprUB_intConst {L : Linked} {u : Nat} {m : Mem} {e : Ast.Expr} (he : isIntConst e = true) :
+    ¬ StaticExprUB L u m e := by
+  unfold isIntConst at he
+  split at he
+  · exact not_staticExprUB (.inl rfl)
+  · cases he
+
 end VerifiedCC.Logic

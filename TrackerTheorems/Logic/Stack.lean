@@ -11,7 +11,7 @@ import TrackerTheorems.Place
 A placement `pl` of `m` whose live blocks lie below `X` (`Below`) lets
 a call place its parameter at `X`: no live block overlaps it, and dead
 ones never overlap a block born now (`Clocked`). Stores, frees and
-these allocations keep the placement (`consistent_storeMem`,
+these allocations keep the placement (`consistent_setMem`, `consistent_storeMem`,
 `consistent_free`, `consistent_allocAt`).
 -/
 
@@ -72,12 +72,15 @@ theorem consistent_update {m : Mem} {pl : BlockId → Nat} {b : BlockId} {blk bl
       exact hc.2.1 _ _ _ _ hne h₁ hb ((hov _).2.mp ho) ((hov _).1.mp ho')
     · exact hc.2.1 _ _ _ _ hne h₁ h₂ ho ho'
 
-theorem consistent_storeMem {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) (b : BlockId) (n : Nat) (v : Int) :
-    Consistent (storeMem m b n v) pl := by
-  unfold storeMem
+theorem consistent_setMem {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) (b : BlockId) (off : Nat)
+    (bs : List AByte) : Consistent (setMem m b off bs) pl := by
+  unfold setMem
   split
   · rename_i blk hb; exact consistent_update hc hb rfl rfl rfl rfl rfl
   · exact hc
+
+theorem consistent_storeMem {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) (b : BlockId) (n : Nat) (v : Int) :
+    Consistent (storeMem m b n v) pl := consistent_setMem hc _ _ _
 
 theorem consistent_free {m : Mem} {pl : BlockId → Nat} (hc : Consistent m pl) {b : BlockId} {blk : Block}
     (hb : m.blocks b = some blk) (hdn : blk.died = none) : Consistent (m.free b blk) pl := by
@@ -128,9 +131,10 @@ theorem clocked_alloc {m : Mem} (h : Clocked m) {size align ty vr k o rl} :
   · cases hb; cases hd
   · have := h b blk d hb hd; omega
 
-theorem clocked_storeMem {m : Mem} (h : Clocked m) (b : BlockId) (n : Nat) (v : Int) : Clocked (storeMem m b n v) := by
+theorem clocked_setMem {m : Mem} (h : Clocked m) (b : BlockId) (off : Nat) (bs : List AByte) :
+    Clocked (setMem m b off bs) := by
   intro b' blk d hb hd
-  unfold storeMem at hb ⊢
+  unfold setMem at hb ⊢
   split at hb
   · rename_i blk₀ hb₀
     simp only [Mem.update] at hb ⊢
@@ -138,6 +142,9 @@ theorem clocked_storeMem {m : Mem} (h : Clocked m) (b : BlockId) (n : Nat) (v : 
     · subst b'; cases hb; exact h b blk₀ d hb₀ hd
     · exact h b' blk d hb hd
   · exact h b' blk d hb hd
+
+theorem clocked_storeMem {m : Mem} (h : Clocked m) (b : BlockId) (n : Nat) (v : Int) : Clocked (storeMem m b n v) :=
+  clocked_setMem h _ _ _
 
 theorem clocked_free {m : Mem} (h : Clocked m) {b : BlockId} {blk : Block} : Clocked (m.free b blk) := by
   intro b' blk' d hb hd
@@ -152,27 +159,25 @@ theorem fresh_alloc {m : Mem} (h : Mem.Fresh m) {size align ty vr k o rl} : Mem.
   rw [ite_eq_right_iff.mpr (fun e => absurd e (by bomega))]; exact h b (by bomega)
 
 theorem storeMem_blocks_eq (m : Mem) (b : BlockId) (n : Nat) (v : Int) {b' : BlockId} (hb : m.blocks b' = none) :
-    (storeMem m b n v).blocks b' = none := by
-  unfold storeMem; split
-  · rename_i blk₀ hb₀
-    simp only [Mem.update]; split
-    · subst b'; rw [hb] at hb₀; cases hb₀
-    · exact hb
-  · exact hb
+    (storeMem m b n v).blocks b' = none := setMem_none hb
 
-theorem fresh_storeMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (n : Nat) (v : Int) : Mem.Fresh (storeMem m b n v) := by
+theorem fresh_setMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (off : Nat) (bs : List AByte) :
+    Mem.Fresh (setMem m b off bs) := by
   intro b' hb
-  rw [storeMem_next] at hb
-  exact storeMem_blocks_eq m b n v (h b' hb)
+  rw [setMem_next] at hb
+  exact setMem_none (h b' hb)
+
+theorem fresh_storeMem {m : Mem} (h : Mem.Fresh m) (b : BlockId) (n : Nat) (v : Int) : Mem.Fresh (storeMem m b n v) :=
+  fresh_setMem h _ _ _
 
 theorem consBelow_alloc {m : Mem} {N : Nat} (h : ConsBelow m N) {size align ty vr k o rl} :
     ConsBelow (m.alloc size align ty vr k o rl).1 N := fun c hc => h c (by simpa [Mem.alloc, Mem.update] using hc)
 
+theorem consBelow_setMem {m : Mem} {N : Nat} (h : ConsBelow m N) (b : BlockId) (off : Nat) (bs : List AByte) :
+    ConsBelow (setMem m b off bs) N := fun c hc => h c (by simpa using hc)
+
 theorem consBelow_storeMem {m : Mem} {N : Nat} (h : ConsBelow m N) (b : BlockId) (n : Nat) (v : Int) :
-    ConsBelow (storeMem m b n v) N := by
-  intro c hc; unfold storeMem at hc; split at hc
-  · exact h c (by simpa [Mem.update] using hc)
-  · exact h c hc
+    ConsBelow (storeMem m b n v) N := consBelow_setMem h _ _ _
 
 theorem consBelow_free {m : Mem} {N : Nat} (h : ConsBelow m N) {b : BlockId} {blk : Block} :
     ConsBelow (m.free b blk) N := fun c hc => h c (by simpa [Mem.free, Mem.update] using hc)
@@ -180,16 +185,19 @@ theorem consBelow_free {m : Mem} {N : Nat} (h : ConsBelow m N) {b : BlockId} {bl
 theorem below_mono {m : Mem} {pl : BlockId → Nat} {X Y : Nat} (h : Below m pl X) (hle : X ≤ Y) : Below m pl Y :=
   fun b blk hb hd => Nat.le_trans (h b blk hb hd) hle
 
-theorem below_storeMem {m : Mem} {pl : BlockId → Nat} {X : Nat} (h : Below m pl X) (b : BlockId) (n : Nat) (v : Int) :
-    Below (storeMem m b n v) pl X := by
+theorem below_setMem {m : Mem} {pl : BlockId → Nat} {X : Nat} (h : Below m pl X) (b : BlockId) (off : Nat)
+    (bs : List AByte) : Below (setMem m b off bs) pl X := by
   intro b' blk hb hd
-  unfold storeMem at hb; split at hb
+  unfold setMem at hb; split at hb
   · rename_i blk₀ hb₀
     simp only [Mem.update] at hb
     split at hb
     · subst b'; cases hb; exact h b blk₀ hb₀ hd
     · exact h b' blk hb hd
   · exact h b' blk hb hd
+
+theorem below_storeMem {m : Mem} {pl : BlockId → Nat} {X : Nat} (h : Below m pl X) (b : BlockId) (n : Nat) (v : Int) :
+    Below (storeMem m b n v) pl X := below_setMem h _ _ _
 
 theorem Keeps.clocked {m m₂ : Mem} (hk : Keeps m m₂) (h : Clocked m) : Clocked m₂ := by
   intro b blk d hb hd

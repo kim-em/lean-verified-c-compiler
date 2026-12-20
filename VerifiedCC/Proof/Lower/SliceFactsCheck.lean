@@ -132,12 +132,28 @@ theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body =
   · rw [← Array.foldl_toList] at hls
     exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
 
+/-- **No incomplete entry with members** in a unit the intake accepts
+(`Slice.checkIncomplete`): an incomplete structure or union of its table
+lists no members. -/
+theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
+    ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[] := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hi := h.2
+  intro e he hc
+  simp only [checkIncomplete] at hi
+  split at hi
+  · simp at hi
+  · rename_i hn
+    have := List.find?_eq_none.1 hn e he
+    simp only [hc, Bool.not_false, Bool.true_and, Bool.not_eq_true'] at this
+    simpa using this
+
 /-- `check_function'` at the flag `fl` of the floats slice. -/
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
     (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   rw [← Array.foldl_toList] at hfs
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
     (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
@@ -273,8 +289,27 @@ scalar elements' size times their number (`QualType.object?` flattens an
 array of arrays to its scalar elements). -/
 theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q = some (t, n) →
     0 < n ∧ ∀ cs, C.objSize Target.x86_64_linux cs q.ty = some (n * t.size)
-  | .mk (.array e (.fixed k)) qs w, t, n, h => by
-    simp only [QualType.object?] at h
+  | .mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w, t, n, h => by
+    -- An array of `float` or `double` (#869): `k` elements of `Ty.flt`.
+    by_cases hf : (∃ fk, et = .float fk ∧ fk ≠ .longDouble)
+    · obtain ⟨fk, rfl, hfk⟩ := hf
+      cases fk
+      all_goals first | exact absurd rfl hfk | skip
+      all_goals
+        simp only [QualType.object?] at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+          cases h
+          exact ⟨hc.2, fun cs => rfl⟩
+        · cases h
+    have hrec : QualType.object? (.mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w) =
+        if Slice.sliceQuals qs && decide (k > 0) then
+          (QualType.object? ⟨et, eq, ew⟩).map (fun (t, m) => (t, k * m)) else none := by
+      cases et with
+      | float fk => cases fk <;> simp_all [QualType.object?]
+      | _ => simp [QualType.object?]
+    rw [hrec] at h
     split at h
     · rename_i hc
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
@@ -282,7 +317,6 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
       cases heq
       obtain ⟨hm, hs⟩ := object_size he
       refine ⟨Nat.mul_pos hc.2 hm, fun cs => ?_⟩
-      obtain ⟨et, eq, ew⟩ := e
       simp only [QualType.ty, C.objSize] at hs ⊢
       rw [hs cs]; simp [Nat.mul_assoc]
     · cases h
@@ -314,6 +348,7 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
   | arr => simp [Ty.size]
+  | flt k => cases k <;> decide
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :

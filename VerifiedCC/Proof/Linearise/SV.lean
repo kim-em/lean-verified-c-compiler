@@ -147,6 +147,14 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | @free ss body term a stk m =>
     have hn := (OwnK.freeAll m (a.instances ss)).next
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
+  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object d.writable) .unit (rl := false)).next
+    exact ⟨slotsOK_set h.1.1 h.1.2 s, stk_mono h.2 hn⟩
+  | dynAllocUB => trivial
+  | @alloca x n body term a stk m sz _ _ =>
+    have hn := (OwnK.alloc m (C.vlaBytes sz) DynDecl.align .untyped [] (.object true) .unit (rl := false)).next
+    exact ⟨actOK_slots (h.1.mono hn) rfl, stk_mono h.2 hn⟩
+  | allocaUB => trivial
   | jump ht =>
     obtain ⟨_, _, _, _, rfl⟩ := ht
     exact ⟨actOK_slots h.1 rfl, h.2⟩
@@ -156,8 +164,8 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
   | branchUB => trivial
   | edgeUB => trivial
   | branchEdgeUB => trivial
-  | @retInternal r a dst body term a' stk m v =>
-    have hn := (OwnK.freeAll m a.live).next
+  | @retInternal r first a dst body term a' stk m v =>
+    have hn := (OwnK.freeAll m (a.retFrees first)).next
     refine ⟨actOK_slots ((h.2 _ (List.mem_cons_self ..)).mono hn) (setDst_slots ..), ?_⟩
     exact stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn
   | retIndetUB => trivial

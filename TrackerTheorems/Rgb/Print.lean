@@ -196,15 +196,15 @@ section
 variable {L : Linked} {E : EnvSpec} {u bp bc bh : Nat}
 
 theorem prEntryOK {m : Mem} {v : Nat} (hT : L.target = Target.x86_64_linux) (hv : v < 2 ^ 32) : PrEntryOK L u m v := by
-  have hargs : IntArgs L.target prBody.params.toList [(v : Int)] := by
-    rw [prBody_params]; exact .cons (prParam_int hT) (fits_unsigned (by simpa using hv)) .nil
+  have hargs : ArgsFit L.target prBody.params.toList [.int (v : Int)] := by
+    rw [prBody_params]; exact .int (prParam_int hT) (fits_unsigned (by simpa using hv)) .nil
   refine ⟨pushArgs_pushed hargs m, ?_, ?_⟩
-  · have := pushArgs_cell (dt := L.declTy u) hargs m 0 (by simp) (n := 4) (sg := false) (prParam_int hT)
+  · have := pushArgs_cell (dt := L.declTy u) hargs m 0 (by simp) rfl (n := 4) (sg := false) (prParam_int hT)
     simpa using this
-  · simp [prEntry, prBody_params, pushArgs, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
+  · simp [prEntry, prBody_params, pushArgs, pushVal, pushCell, storeMem, Mem.alloc, Mem.update, Mem.setBytes]
 
 theorem prEntry_eq (m : Mem) (v : Nat) : prEntry L u m v = pushCell m 4 (L.declTy u prParam.var.type) (v : Int) := by
-  simp only [prEntry, prBody_params, pushArgs]; rfl
+  simp only [prEntry, prBody_params, pushArgs, pushVal]; rfl
 
 /-- **`print_rgb`'s body makes the calls of `putchar` for `rgbText v`**
 (`PrintSpec`). -/

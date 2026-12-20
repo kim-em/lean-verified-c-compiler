@@ -114,8 +114,10 @@ theorem header_postFunc (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : Header (postFu
   congrArg (·.2.2.1) (header_postFunc o lc f)
 @[simp] theorem postFunc_tables (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).tables = f.tables :=
   congrArg (·.2.2.2.1) (header_postFunc o lc f)
+@[simp] theorem postFunc_dyns (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).dyns = f.dyns :=
+  congrArg (·.2.2.2.2.1) (header_postFunc o lc f)
 @[simp] theorem postFunc_params (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).params = f.params :=
-  congrArg (·.2.2.2.2) (header_postFunc o lc f)
+  congrArg (·.2.2.2.2.2) (header_postFunc o lc f)
 
 /-- **The middle end's output at options `o`**, as `middle_eq`: the
 unit's fields, and each function after the passes. -/

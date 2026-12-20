@@ -83,12 +83,12 @@ issues = [361]
 
 [[unblocker]]
 id = "floats"
-title = "Floating types beyond scalars: arrays of float and double, pointers to them, qualified ones, floating variadic arguments"
+title = "Floating types beyond scalars: qualified ones, floating variadic arguments"
 order = 14
 plan = "milestones"
 milestone = "4 (floats)"
 prs = []
-issues = [692, 868, 869, 870]
+issues = [692, 868, 870]
 
 # --- The rest of milestone 4 ------------------------------------------------
 
@@ -940,6 +940,16 @@ unblocker = "atomics"
 code = "slice.asm-shared"
 unblocker = "asm"
 
+# The driver's temporary refusal of every unit that uses
+# __builtin_constant_p and in which __asm__ labels give one symbol several
+# C names (driver.asm-shared-fold): the pinned
+# frontend can fold __builtin_constant_p of an expression comparing their
+# addresses to 1 (lean-c-frontend#382). A guard broader than the defect, lifted with
+# the frontend's fix.
+[[rule]]
+code = "driver.asm-shared-fold"
+unblocker = "asm"
+
 [[rule]]
 code = "slice.complex"
 unblocker = "complex"
@@ -1079,6 +1089,12 @@ unblocker = "atomics"
 code = "profile.vla"
 unblocker = "vla"
 
+# __builtin_alloca and its variants (lean-c-frontend#365), which the
+# driver's profile refuses until milestone 9.
+[[rule]]
+code = "profile.alloca"
+unblocker = "vla"
+
 [[rule]]
 code = "profile.thread-local"
 unblocker = "tls"
@@ -1131,6 +1147,15 @@ unblocker = "asm"
 [[rule]]
 code = "profile.annex-f"
 unblocker = "floats"
+
+# The stopgap of lean-c-frontend#347 (#361): a tag body in an atomic
+# builtin's operands, which the frontend elaborates out of source order,
+# or a tag body or named tag reference in __builtin_va_start's later
+# operands, which C23 discards with their declarations. The frontend's
+# fix removes it.
+[[rule]]
+code = "profile.nested-tag-body"
+unblocker = "frontend"
 
 [[rule]]
 code = "profile.*"

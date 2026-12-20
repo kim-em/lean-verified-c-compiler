@@ -1,13 +1,14 @@
 # Status of lean-verified-c-compiler
 
-As of 2026-12-20 about 19:30 AEDT, main at `2bb7921f5` (#914, merged 19:26).
+As of 2026-12-21 about 03:30 AEDT, main at `16bdb3434` (#887, merged 03:09).
 All times are AEDT.
 
-Toolchain `leanprover/lean4:v4.38.0-rc1`. Pins (`lake-manifest.json`):
-lean-c-frontend `92db4912` (Lake package `LeanCFrontend`), lean-verified-asm
-`d905d0e3`, Kraken `35c1bf14`, hardwarefloat `030807f8`. #749 (draft) moves
-all four (lean-c-frontend to `14f507a3`); #887, stacked on #749, then moves
-lean-c-frontend to `9d5795b4`.
+Toolchain `leanprover/lean4:v4.38.0-rc1` (#955 moves it to rc2). Pins
+(`lake-manifest.json`): lean-c-frontend `9d5795b4` (Lake package
+`LeanCFrontend`), lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`,
+hardwarefloat `cc7213ac`. The next frontend bump targets lean-c-frontend
+`a467f1b8` (merged 02:05), 26 commits after `9d5795b4`; lean-c-frontend's
+main is at `18fef6fe`, 2 commits further on.
 
 ## Milestones
 
@@ -31,108 +32,139 @@ assume the current pace on main holds and rest on the work in flight below.
 | 13 | AArch64 | in progress; not staffed | 17–31 Jan |
 | 14 | C function specifications and Lean-toolchain interop | in progress | 3–10 Jan |
 
-What each estimate rests on (unchanged from the 11:30 snapshot unless said):
+No estimate moves since the 23:30 snapshot. What each one rests on:
 
-- **4.** Floats are switched on (#878) and structure assignment is in
-  (#771). Left in flight: fn-ptr F3a (#752) and F3b-i (#782), the functions
-  unblocker's PRs A and B (#865, #907), float arrays and pointers (#927).
-  F3a and F3b-i are the long pole.
+- **4.** Left in flight: fn-ptr F3a (#752) and F3b-i (#782), the functions
+  unblocker's PRs A and B (#865, #907), incomplete composites (#964). F3a
+  and F3b-i are still the long pole.
 - **5.** Follows the tracker unblockers, so it trails milestone 4 by a few
-  days. #749 and #887 (the dependency pins) gate several of them.
-- **6.** #645 C2b-prep (#906) and C2b-i (#914) are merged; C2b-ii is the
-  next piece (in progress, not yet pushed). The estimate holds if C2b-ii
-  and the remaining #645 PRs go through in one or two review rounds each.
-- **8.** 2a, B1 (#895) is merged. The rest of the pass schedule is ahead.
-- **9.** VLA 7a (#879) and volatile c-1b-i (#909) are merged; volatile
-  c-1b-ii (#918) is re-gating. The VLA design (#873) is at Codex round 34,
-  and VLA 7b waits on our next lean-c-frontend pin bump, after #887, to
-  take lean-c-frontend #386 (merged at `870a92d5`); that is what holds the
-  range.
+  days. #887 (the lean-c-frontend pin to `9d5795b4`) is merged; the next
+  bump, to `a467f1b8`, has started. The interim driver refusals (#938) are
+  in the merge queue.
+- **6.** The estimate holds if the remaining #645 PRs go through in one or
+  two review rounds each.
+- **8.** The pass framework (#713) and 2a, B1 (#895) are merged. The rest
+  of the pass schedule is ahead.
+- **9.** M9 PR 1a (#957) and volatile c-1c-i (#943) are merged; M9 PR 1b
+  (#969) is at its final gate and volatile c-1c-ii-a (#970) is in review.
+  VLA 7b waits on the next frontend bump; that is what holds the range.
 - **10.** Waits on milestone 9's atomics; no PR in flight.
-- **11.** D1b1 (#902) is merged; D1b2 (#921) is re-gating.
-- **12.** RC-1b (#848) is at Codex round 9. The estimate follows the
-  tracker unblockers.
+- **11.** D1b3a (#939) is in the merge queue.
+- **12.** RC-1b (#848) is in review; the milestone 12 plan is being
+  written. The estimate follows the tracker unblockers.
 - **13.** Not staffed. The estimate assumes it is staffed by about 24 Dec.
-- **14.** #872 (the second view, #699) and #884 (the call-in bridge, #729)
-  are at their stop rounds; #853 (frozen system files, #731) is gating.
+- **14.** The frozen system files (#853, closing #731) and link
+  monotonicity (#951, closing #913) are merged; #872 is at its stop round.
   `CImplements.toImage` (#240) is the long pole.
 
 ## Work in flight
 
-Heads are the live PR heads at 19:28. "Draft" is marked; every other PR is
-ready for review.
+Heads are the live PR heads at about 03:30. "Draft" is marked; every other
+PR is ready for review.
 
-**Milestone 6 (#645).**
+**Merge queue.** Serialised, because the PRs share `Slice.lean`, `run.sh`,
+the goldens, C-SEMANTICS.md and TRUST.md. In order:
 
-- C2b-ii: in progress on branch `d4c2b-ii`, not yet on origin. C2b-i
-  (#914) merged at 19:26 as `2bb7921f5`.
-
-**Gating or re-gating.**
-
-- #853 (`bc6462fe5`): the frozen unit's system files in `VerifiedCCSpec`
-  (#731, TRUSTED). Gate 15.
-- #749 (`a6339d69c`, draft): port to lean-hardware-float's value-type API
-  and adopt lean-c-frontend decision 56 (new pins for all four
-  dependencies). Codex round 21 was the stop round; the full test suite gate
-  at `a6339d69c` passed. Then #887.
-- #887 (`3d2740dcd`): re-pin lean-c-frontend to `9d5795b4`, stacked on
-  #749 (TRUSTED). Round 5 was the stop round; follows #749.
-- #865 (`81366e601`): `_Noreturn` functions in the intake (functions
-  unblocker PR A, TRUSTED). Gate.
-- #907 (`9f5b18253`): static functions without a prototype (functions
-  unblocker PR B, TRUSTED). Gate.
-- #921 (`4ce8fb0f5`, draft): milestone 11 D1b2, line rows and the file
-  table. Codex round 2 was the stop round; re-gate after merging main.
-- #927 (`92a834440`, draft): arrays of `float` and `double` and pointers
-  to them (#869, TRUSTED). Gate.
-- #918 (`cbbc44e11`): volatile c-1b-ii, selection with the fixed rules.
-  Round 2 was the stop round; re-gate.
-- #920 (`a41a98fde`): docs batch E, pre-existing items from #781, #901,
-  #911 and #861. Round 7 was the stop round; final gate.
+1. #962 (`65466c489`, draft): `volTable`'s fuel-out base is `[]` (cyclic
+   tables only; TRUSTED). Re-gating.
+2. #939 (`d591cff47`, draft): `-g` in the driver, records and replay
+   (milestone 11 D1b3a, TRUSTED).
+3. #964 (`4e341f003`, draft): the intake refuses an incomplete composite
+   entry that lists members (TRUSTED).
+4. #954 (`7d67a3b08`, draft): the layout definitions move to
+   `VerifiedCCSpec/C/Layout.lean` (Q6, c17-profile PR 3a, #597, TRUSTED).
+5. #865 (`36f8cf72b`): `_Noreturn` functions in the intake (functions
+   unblocker PR A, TRUSTED).
+6. #968 (`41e97fd90`, draft): identity pointer casts of object pointers
+   (Q8 PR B, part of #808, TRUSTED). Green.
+7. #938 (`4ae766c18`): driver refusals of the known frontend miscompiles,
+   and TRUST.md's known-defects list (ledger 173 F, TRUSTED).
+8. #942 (`b82d297df`, draft): `Slice.intake`'s top-level loops over
+   `toList`, linear in the kernel (#933, TRUSTED).
+9. #946 (`32f46758e`, draft): floating trailing arguments of variadic
+   calls (Q4-0, #868, TRUSTED).
+10. #965 (`184badfad`, draft): the SSE class in the variadic layout (Q4-1,
+    TRUSTED). Codex round 6.
+11. The next frontend bump, to lean-c-frontend `a467f1b8`: just started,
+    no PR yet; ETA about 21 Dec midday.
+12. Q1 E1a, enums: approved; waits for that bump. No PR yet.
+13. #955 (`c51e780c0`): toolchain to `v4.38.0-rc2`, hardwarefloat to
+    `v4.38.0-rc2-patch1`.
 
 **In review.**
 
-- #752 (`850ff32da`): fn-ptr F3a, function pointers in the intake
-  (TRUSTED). Merging main, then Codex round 13.
-- #782 (`5516938c6`, draft): fn-ptr F3b-i, function-pointer parameters,
-  results, members, variadic arguments and conversions, stacked on #752
-  (TRUSTED). Round 10's fixes are in; round 11 next.
-- #848 (`e33f06f17`): milestone 12 RC-1b, integer members of static
-  aggregates (#807). Codex round 9.
-- #873 (`eec392070`): milestone 9, the VLA and alloca design
-  (`docs/design/VLA.md`). Codex round 34.
-- #900 (`0e51e3796`): design note for the tracker sample theorems beyond
-  fib and hanoi (`docs/design/TRACKER-THEOREMS.md`). Round 25 to 26. Kim's
-  answers 168, 170 and 171 are folded in: argv has no gap, `st.top` is the
-  entry `%rsp`, and strrev is published unflagged once its docs fix and
-  checks pass.
-- #924 (`b8953b7c3`, draft): tracker sample theorems group A PR 2,
-  ptrdiff's 9 first occurs at index 5 (#698). Round 2.
+- #752 (`a804133b2`): fn-ptr F3a, function pointers in the intake
+  (TRUSTED). Codex round 17.
+- #782 (`cee9f2c83`, draft): fn-ptr F3b-i, stacked on #752 (TRUSTED).
+- #950 (`05858bcb6`, draft): common symbols in the linked semantics (Q7
+  PR B, TRUSTED). Codex round 8.
+- #970 (`23b93bd05`, draft): volatile c-1c-ii-a, IR ordinary accesses
+  undefined on volatile bytes. Codex round 1.
+- #969 (`f0c0671b0`): M9 PR 1b, the dynamic IR forms and their Lc and Cfg
+  semantics, refused downstream. Final gate.
+- #971 (`8287972c2`, draft): tracker sample theorems group A PR 3, cells,
+  words and records proved (#698). Codex round 3.
+- #848 (`2d3134bd7`): milestone 12 RC-1b, integer members of static
+  aggregates (#807).
+- #973 (`3c82a948f`, draft): a structure result returned in memory at the
+  environment boundary (Q5 PR C1a-i, TRUSTED). Being opened.
+- #966 (`1dc0a8f8b`, draft): a dead pointer's fragment reads as its
+  address byte (choice oracle C2a, #610 series, TRUSTED). Gate.
+- #907 (`12484c32e`): static functions without a prototype (functions
+  unblocker PR B, TRUSTED).
 
 **At the stop round, waiting to merge.**
 
 - #872 (`3828b3b69`): milestone 14, the views at the last handoffs (#699,
   TRUSTED).
-- #884 (`cea699ea3`): the call-in bridge, `CImplements` from an `Exec`
-  proof of the body (#729).
 - #885 (`af36a7bf3`): a decay of an array type with no run-time length asks
   no bytes (c17-153, #783, TRUSTED).
 - #904 (`10873ef24`): tests, sub-harnesses that ran nothing or stopped
   early fail (#773).
 
-**Not staffed.** Milestone 13 (AArch64); #898 (the intake skips unused
-static definitions whose types are refused); #922 (`C.usedSyms` ignores
-typed static initialisers, so `InitExprsOK` can pass vacuously); #923 (the
-`_Bool` initialiser token check skips pointer and floating initialisers).
+**Quake workstream.** See *Quake* below.
+
+**Not yet on origin.** The milestone 12 plan; the next frontend bump; Q1
+E1a.
+
+**Not staffed.** Milestone 13 (AArch64); #922 (`C.usedSyms` ignores typed
+static initialisers, so `InitExprsOK` can pass vacuously); #818 (a foreign
+startup pointer with a block of its own, c17-154).
 
 **Plans (draft).** #709 (`592a36476`): aggregates plan. #712
 (`ac5b62d62`): fn-ptr plan.
 
-**Merged since the 11:30 snapshot.** #895 (`35661054a`), #909
-(`5ca89b1b1`), #879 (`11e7bf43c`), #906 (`d9e7541a8`), #888 (`7fc52d66f`),
-#902 (`7b5d6d9eb`), #910 (`0261725fd`), #878 (`736b7158c`), #771
-(`ba2c375a4`), #914 (`2bb7921f5`). #751, #767, #713, #756 and #714 merged
-on 19–20 Dec before 11:30.
+**Merged since the 23:30 snapshot.** #900 (`396fbd12f`), #927
+(`b5e45a81e`), #943 (`409f2a051`), #951 (`d0c0f0253`), #853
+(`d71c34ab5`), #957 (`37feb7a7f`), #949 (`97cafb65b`), #952
+(`4aab12ddf`), #887 (`16bdb3434`).
+
+## Quake
+
+The tracker's `quake` row is refused at the driver: lean-cc refuses
+`-fcommon` (`driver.option`), and WinQuake links only with it. Behind that
+refusal, the intake's refusals are being lifted item by item. What still
+blocks Quake compiling:
+
+- **Q7, `-fcommon`** (the row's blocker). PR A, the lean-c-frontend option
+  (lean-c-frontend #434, closing its #419), is merged and is in
+  `a467f1b8`. PR B, #950: Codex round 8. Then PR C (`.comm` emission, the
+  object model, the image check, lifting the intake refusal) and PR D (the
+  driver's `-fcommon`).
+- **Q1, enums.** E1a is approved and waits for the bump to `a467f1b8`,
+  which carries lean-c-frontend's enum erasure (`Program.eraseEnums`, its
+  #381).
+- **Q4, floating trailing arguments of variadic calls.** Q4-0, #946
+  (closes #868), and Q4-1, #965 (the SSE class), both in the merge queue.
+- **Q5, structure assignment with `float` and `double` members.** PR A
+  (#949) is merged. PR C1a-i, #973 (structure results returned in
+  memory), is being opened. The `trace_t`, `sizebuf_t` and `model_t`
+  copies wait for Q1 and for PR C.
+- **Q6, subobject provenance.** PR 3a, the `Layout` move, #954: in the
+  merge queue.
+- **Q8, small refusals.** PR A (#952, `goto` back) is merged. PR B, #968
+  (identity pointer casts, part of #808): green, in the merge queue. #870
+  (qualified floating types) is open.
 
 ## Issues other sessions asked about
 
@@ -140,22 +172,24 @@ on 19–20 Dec before 11:30.
   #483), item 2's foreign `PT_TLS` (#532), PIE linking with Lake and lld,
   and both parts of the AST-only image check (#648, #662) are merged. Left:
   `CImplements.toImage` (#240), which waits on #36 (environment activity
-  between top-level calls) and on #240's extra premise that no reachable
-  environment response takes the `envPlaceUB` fallback. Both are open.
-  Last status comment on the issue: 19 Dec 00:42.
-- **#243** (lean-cc as Lake's C compiler): open. The in-repo Lake fixture
-  passes `--check-image` for Lake's eager link. The issue's exit, a pinned
-  third-party Lake package, needs `lean.h` and so comes after milestone 9
-  (atomics).
+  between top-level calls). Both are open. Last status comment on the
+  issue: 19 Dec 00:42.
+- **For lean-c-ffi-proofs and verified-extern-29: the frontend bumps.**
+  #887 is merged (`16bdb3434`, 03:09); main's lean-c-frontend pin is
+  `9d5795b4`. The next bump, to `a467f1b8`, has just started (no PR yet,
+  ETA about 21 Dec midday); lean-c-ffi-proofs waits on it. `a467f1b8`
+  includes the enum erasure (#381), the `__builtin_constant_p` folds (its
+  issue #382), the kernel-cheap checker functions (#427, #437) and
+  `-fcommon` (#434).
+- **#933** (from lean-c-ffi-proofs): open. `Slice.intake`'s top-level
+  loops over `toList`; PR #942 (draft, in the merge queue).
+- **#728** (from lean-ffi-proofs): closed (20 Dec 23:30). Main's
+  lean-c-frontend pin is after `85c8b066`.
+- **#913** (from lean-ffi-proofs): closed by #951 (link monotonicity).
+- **#731** (from lean-ffi-proofs): closed by #853. **#729** is closed by
+  #884.
+- **#243** (lean-cc as Lake's C compiler): open. The issue's exit, a
+  pinned third-party Lake package, needs `lean.h` and so comes after
+  milestone 9 (atomics).
 - **#245** (symbol visibility): open. Executables are done (#469, #677);
   the shared-object variant comes with the `-shared` slice.
-- **#728** (from lean-ffi-proofs): open. Asked 20 Dec 18:34 for a
-  lean-c-frontend pin at or after `0b548ecf`; it is the last external
-  blocker for lean-ffi-proofs milestone 1's statement. #749 alone pins
-  `14f507a3`, which is after `85c8b066` but not after `0b548ecf`; #887's
-  `9d5795b4` is after both, so #749 then #887 closes it.
-- **#913** (from lean-ffi-proofs): open, not staffed. Link monotonicity
-  for `CImplementsFrom` (`LeanCImplements.link`); blocks lean-ffi-proofs
-  milestone 1's exit.
-- **#729**, **#731** (from lean-ffi-proofs): open; PRs #884 (stop round)
-  and #853 (gating).

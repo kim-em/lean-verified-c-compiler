@@ -122,6 +122,8 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.copyZero <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.farith <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.ptrAddDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.ptrDiffDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
 
 theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
@@ -178,6 +180,7 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m 
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
 
 @[simp] theorem mapFunc_tables (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).tables = f.tables := rfl
+@[simp] theorem mapFunc_dyns (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).dyns = f.dyns := rfl
 @[simp] theorem mapFunc_entry (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).entry = f.entry := rfl
 @[simp] theorem mapFunc_name (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).name = f.name := rfl
 @[simp] theorem mapFunc_abiParams (k : (t : Sty) → Expr t → Expr t) (f : Func) :
@@ -250,11 +253,10 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
 theorem callTyped_map (i : Inst) : Bridge.CallTyped (mapInst k i) ↔ Bridge.CallTyped i := by
   cases i with
   | op i => cases i <;> simp [mapInst, mapInstr, Bridge.CallTyped, mapArgs_fst]
-  | alloc => exact Iff.rfl
-  | free => exact Iff.rfl
+  | alloc | free | dynAlloc | alloca => exact Iff.rfl
 
 theorem retTyped_map (f : Func) (t : Term) : Bridge.RetTyped (mapFunc k f) (mapTerm k t) ↔ Bridge.RetTyped f t := by
-  rcases t with _ | _ | v | _
+  rcases t with _ | _ | ⟨v, _⟩ | _
   · exact Iff.rfl
   · exact Iff.rfl
   · cases v <;> exact Iff.rfl
@@ -268,6 +270,7 @@ theorem tailOk_map (A : Label → List SlotId) (t : Term) :
   | D, .op _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
   | D, .alloc _ :: body => by simp only [List.map_cons, mapInst, tailOk, tailOk_map A t _ body]
   | D, .free _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t _ body
+  | D, .dynAlloc .. :: body | D, .alloca .. :: body => by simp only [List.map_cons, mapInst, tailOk]
 
 theorem slotFuncOk_map (f : Func) (A : Label → List SlotId) : Compile.Opt.funcOk (mapFunc k f) A = Compile.Opt.funcOk f A := by
   simp only [Compile.Opt.funcOk, mapFunc, List.all_map, Function.comp_def, mapBlock, tailOk_map]
@@ -289,6 +292,7 @@ theorem instRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs
     | _ => simp [mapInst, mapInstr, instRefs, instrRefs, hk]
   | alloc => rfl
   | free => rfl
+  | dynAlloc | alloca => simp [mapInst, instRefs, hk]
 
 theorem termRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs fn e) (fn : SymRef) (t : Term) :
     termRefs fn (mapTerm k t) = termRefs fn t := by
@@ -570,6 +574,10 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
   | allocUB hs hn => exact .allocUB hs fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, (allocSlots_map _).mp hA⟩
   | free => exact .free
+  | dynAlloc h1 h2 h3 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 h3
+  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE]; exact h2)
+  | alloca h1 h2 => exact .alloca (by rw [hK.evalE]; exact h1) h2
+  | allocaUB h1 => exact .allocaUB (by rw [hK.evalE]; exact h1)
   | jump ht =>
     obtain ⟨hb, vs, hv, hl, rfl⟩ := ht
     exact .jump (hK.take_fwd ⟨hb, vs, hv, hl, rfl⟩)
@@ -583,7 +591,7 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | branchEdgeUB hv ht he =>
     refine .branchEdgeUB (by rw [hK.evalE]; exact hv) ht ?_
     rw [mapEdge_ite]; show evalList _ _ _ (mapArgs _ _) = _; rw [hK.evalArgs]; exact he
-  | @retInternal r a dst body term a' stk m v hv hi =>
+  | @retInternal r first a dst body term a' stk m v hv hi =>
     cases dst <;> exact .retInternal (by rw [hK.retVal]; exact hv) hi
   | retIndetUB hv hi => exact .retIndetUB (by rw [hK.retVal]; exact hv) hi
   | retOut hn hv ha hx hs =>
@@ -645,11 +653,11 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           change evalList _ _ _ (mapArgs _ _) = _ at he
           rw [hK.evalArgs] at he
           exact ⟨_, .branchEdgeUB hv ht he, rfl⟩
-      | ret r =>
+      | ret r first =>
         simp only [rwState, List.map_nil, mapTerm] at h
         generalize hS : List.map (rwFrame K) stk = S at h
         cases h with
-        | @retInternal _ _ dst body term a' stk' _ v hv hi =>
+        | @retInternal _ _ _ dst body term a' stk' _ v hv hi =>
           obtain ⟨fr, stk₀, rfl, hfr, rfl⟩ := List.map_eq_cons_iff.mp hS
           obtain ⟨body₀, term₀, a₀, rfl, rfl, rfl, rfl⟩ := rwFrame_eq_internal K hfr
           rw [hK.retVal] at hv
@@ -720,6 +728,16 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
         | free => exact ⟨_, .free, rfl⟩
+      | dynAlloc s n =>
+        simp only [rwState, List.map_cons, mapInst] at h
+        cases h with
+        | dynAlloc h1 h2 h3 => rw [hK.evalE] at h1; exact ⟨_, .dynAlloc h1 h2 h3, rfl⟩
+        | dynAllocUB h1 h2 => rw [hK.evalE] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
+      | alloca x n =>
+        simp only [rwState, List.map_cons, mapInst] at h
+        cases h with
+        | alloca h1 h2 => rw [hK.evalE] at h1; exact ⟨_, .alloca h1 h2, rfl⟩
+        | allocaUB h1 => rw [hK.evalE] at h1; exact ⟨_, .allocaUB h1, rfl⟩
   | wait stk m =>
     simp only [rwState] at h
     generalize hS : List.map (rwFrame K) stk = S at h

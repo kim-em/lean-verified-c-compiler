@@ -1351,7 +1351,7 @@ theorem callIn_vol_param_entry {L' : Linked} {E : EnvSpec} {log stk m f args ops
   case callIn => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inl ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
   case callInVol => have hv := ‹hasVolParam _ = _›; have hb := ‹BindParams _ _ _ _ _ _ _ _›; exact .inr ⟨by rw [bindParams_body hb]; exact hv, by rw [bindParams_body hb]; rfl⟩
 
-/-! ### A non-volatile access to a volatile object (C17 6.7.3p6)
+/-! ### A non-volatile access to a volatile object (C17 6.7.3p7 (N1570's p6))
 
 `*(int *)&v` for `volatile int v`: block 0 is `v`'s, volatile, and the
 access is through a lvalue of type `int`. -/
@@ -1646,15 +1646,48 @@ deep, with `2 ^ 40` paths to `v`, is evaluated. -/
 theorem volRanges_chain_vol_deep : volRanges T (chainV 40).toArray 4 (.mk (.composite 40) {} none) = [(0, 4)] := by
   decide +kernel
 
-/-- A table whose union holds itself by value (no C program has one) is
-judged volatile at all its bytes past the levels (`compMemo` keeps the
-fallback, `wholeRange`, for the entry that needs it). -/
+/-- A table whose union holds itself by value (no C program has one)
+has no volatile bytes past the levels (`compMemo` keeps the fallback,
+`[]`, for the entry that needs it): with no volatile member, none at
+all; with a volatile `int` beside the cycle in the union asked for, that
+member's bytes, which its own `compRanges` reads directly (a volatile
+member of another entry of the cycle can be lost:
+`volRanges_cyclic_overwrite`). -/
 theorem volRanges_cyclic :
     volRanges T #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] 4
+      (.mk (.composite 0) {} none) = [] := by decide
+
+theorem volRanges_cyclic_vol :
+    volRanges T #[{ unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 },
+      { name := some "v", type := vintTy, offset := 0, align := 4 }] with size := 8 }] 8
       (.mk (.composite 0) {} none) = [(0, 4)] := by decide
 
-/-- A structure the object does not hold is not looked at: `struct sv`
-in the table, with a volatile member of its own, is not among the
+/-- An indirect cycle, through a one-element array (`A` holds `B[1]`,
+`B` holds `A`), with no volatile qualifier, has no volatile bytes. -/
+theorem volRanges_cyclic_indirect :
+    volRanges T #[unionOf #[{ name := some "b", type := .mk (.array (.mk (.composite 1) {} none) (.fixed 1)) {} none, offset := 0, align := 4 }],
+      unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]] 4
+      (.mk (.composite 0) {} none) = [] := by decide
+
+/-- On a cyclic table a visit with no fuel left writes `[]` into the memo
+over ranges an earlier visit computed (`volTable`): `A` holds `B` first
+and itself second, `B` a volatile `int`; `B`'s range, computed first,
+is overwritten by the visit through `A`'s cycle, and `A` has none. -/
+theorem volRanges_cyclic_overwrite :
+    volRanges T #[unionOf #[{ name := some "b", type := .mk (.composite 1) {} none, offset := 0, align := 4 },
+        { name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }],
+      unionOf #[{ name := some "v", type := vintTy, offset := 0, align := 4 }]] 4
+      (.mk (.composite 0) {} none) = [] := by decide
+
+/-- `compMemo` keeps the fallback past the levels in its memo, so the
+entry that needs it reads it: a union holding itself, one level, a
+fallback `[(0, 1)]` and a default `[]`. -/
+theorem compMemo_base_kept :
+    (compMemo #[unionOf #[{ name := some "a", type := .mk (.composite 0) {} none, offset := 0, align := 4 }]]
+      heldComps (fun _ tab => tab 0) (fun _ => [(0, 1)]) [] 1 0 .nil).1 = [(0, 1)] := by decide
+
+/-- A structure the object does not hold contributes no ranges: `struct
+sv` in the table, with a volatile member of its own, is not among the
 structures and unions a `union uv` holds (`volTable`, `heldComps`), and
 does not change its mask. -/
 theorem volRanges_unheld : volRanges T #[svComp, uvComp] 4 (.mk (.composite 1) {} none) = [(0, 4)] := by decide

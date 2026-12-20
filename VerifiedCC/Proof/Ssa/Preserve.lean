@@ -79,7 +79,7 @@ theorem slots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : (rwInst N σ n 
   cases i <;> rfl
 
 theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (rwInst N σ n i) = instSlots i := by
-  cases i <;> simp [rwInst, instSlots, instrSlots_renI]
+  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
   cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
@@ -124,7 +124,7 @@ theorem termExtra_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t
 theorem retTypedB_rwTerm (fn : Func) (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : Term) :
     retTypedB fn (rwTerm N phi σ t) = retTypedB fn t := by
   cases t with
-  | ret v => rcases v with _ | _ <;> rfl
+  | ret v _ => rcases v with _ | _ <;> rfl
   | _ => rfl
 
 /-! ### `Ssa.pre` -/
@@ -311,7 +311,7 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
     | false => rw [func_not_ok hk]; exact h.funcs f hf
     | true =>
       have hfx := h.funcs f hf
-      refine ⟨?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_⟩
       · intro lb hlb i hi
         obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
         rw [e] at hi
@@ -328,6 +328,7 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
         simp only [Bool.and_eq_true] at this
         exact this.2
       · exact hfx.params
+      · exact hfx.dyns
 
 /-- **Construction keeps `progExtra`.** -/
 theorem ssa_progExtra {g : Cfg.Unit} (h : progExtra g = true) : progExtra (ssa g) = true := by

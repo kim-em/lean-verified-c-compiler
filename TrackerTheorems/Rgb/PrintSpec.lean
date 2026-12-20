@@ -25,7 +25,7 @@ bits of `v`, each read from the table `hex`:
 This file states what `main`'s proof assumes of it (`PrintSpec`), not
 its proof: from `print_rgb`'s entry for a call with an `unsigned`
 argument `v` (its parameter bound by the generic integer frame,
-`bindParams_ints`: one cell at the caller's `m.next`, `prEntry`, in the
+`bindParams_args`: one cell at the caller's `m.next`, `prEntry`, in the
 activation `prAct`), every execution makes the calls of `putchar` for
 `rgbText v` (`Common.Writes`, each answered as the contract allows) and
 returns no value, the caller's memory kept but for the definitions the
@@ -94,7 +94,7 @@ abbrev prAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u prDecl prBod
 /-- The memory at `print_rgb`'s entry from the caller's `m`: one
 `unsigned` cell, at `m.next`, holding `v`. -/
 abbrev prEntry (L : Linked) (u : Nat) (m : Mem) (v : Nat) : Mem :=
-  pushArgs (L.declTy u) m prBody.params.toList [(v : Int)]
+  pushArgs (L.declTy u) m prBody.params.toList [.int (v : Int)]
 
 /-! ### What the proof assumes -/
 

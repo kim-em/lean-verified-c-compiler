@@ -60,9 +60,9 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 /-! ## The headers (F7) -/
 
 /-- A function's header: its name, signature, slots, object tables (`Func.tables`, the
-slots' declared types' tables) and parameters. -/
-def Header (f : Func) : SymRef × Sig × List SlotDecl × ObjTables × List (SlotId × Sty) :=
-  (f.name, f.sig, f.slots, f.tables, f.params)
+slots' declared types' tables), dynamic slots and parameters. -/
+def Header (f : Func) : SymRef × Sig × List SlotDecl × ObjTables × List DynDecl × List (SlotId × Sty) :=
+  (f.name, f.sig, f.slots, f.tables, f.dyns, f.params)
 
 /-! ## What every pass may assume and must keep -/
 
@@ -159,7 +159,7 @@ theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
   simp only [Header, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
 /-- **The startup facts** a pass may use, which `Main/Compose.lean`
