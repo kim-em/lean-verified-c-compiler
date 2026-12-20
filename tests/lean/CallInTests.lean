@@ -344,7 +344,7 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   have h1 : (openLTS LX EnvSpec.any).step (.wait [] m0, []) (some (.callIn 64 [.mk 64 0] [] 0 0))
       (.stmt xBody.body (.endBlock bs .stop) a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
         [.callIn 64 [.mk 64 0] [] 0 0]) :=
-    ⟨Step.callIn trivial ⟨0, _, "lffi_xor", rfl, rfl, rfl, rfl, rfl, hdef, rfl⟩ (by decide) .nil decode rfl hb, rfl⟩
+    ⟨Step.callIn trivial ⟨0, _, "lffi_xor", rfl, rfl, rfl, rfl, rfl, hdef, rfl⟩ (by decide) .nil decode rfl hb (Mem.not_envMeets_zero _ _), rfl⟩
   obtain ⟨w, hw, hE⟩ := xor_body "lffi.c" 31 _ _ EnvSpec.any xF [] [] 64 [.mk 64 0] [] 0 0 m0 m0 [.int 0] a' m₃ bs
     decode hb
   simp only [List.cons.injEq, VerifiedCC.C.AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at hw

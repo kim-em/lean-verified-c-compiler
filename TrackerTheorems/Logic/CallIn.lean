@@ -364,8 +364,8 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     {lo top : Nat} {s' : State} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
     (hdefs : L.funDefs sym = [(u, d, body)]) (hsa : SymAddr L E m ops sym fa) (hvol : hasVolParam body = false)
     (had : CallAdmits L E m fa args ops) (h : Step L E log (.wait stk m) (some (.callIn fa args ops lo top)) s') :
-    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) ∨
-      ∃ m₁ m₂ vs a' m₃ bs, m.EnvOps E.imageArea ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top) ∧
+    s' = .envWrong ∨ (s' = .wrong ∧ m.EnvPlaceFail (E.area log) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) ∨
+      ∃ m₁ m₂ vs a' m₃ bs, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top) ∧
         CallInTarget L m₁ fa u d body ∧
         OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs ∧
         BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs ∧
@@ -374,6 +374,8 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
   rw [hdefs] at hdefs₀
   simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdefs₀
   obtain ⟨rfl, rfl, rfl⟩ := hdefs₀
+  have narrow {m₁} (h : m.EnvOps (E.area log) ops m₁) : m.EnvOps E.imageArea ops m₁ :=
+    VerifiedCC.Proof.CStep.envOps_mono (fun _ h => .inl h) h
   cases h
   case envBad => exact .inl rfl
   case envPlaceUB hf hn hr _ _ =>
@@ -381,19 +383,19 @@ theorem entry_step {log : List Event} {stk : List Frame} {m : Mem} {fa : Nat} {a
     exact .inr (.inl ⟨rfl, hf, hn⟩)
   case callIn =>
     have ht := ‹CallInTarget L _ fa _ _ _›
-    have hops := ‹Mem.EnvOps E.imageArea m ops _›
-    obtain ⟨rfl, rfl, rfl⟩ := (htgt _ hops).2 _ _ _ ht
+    have hops := ‹Mem.EnvOps (E.area log) m ops _›
+    obtain ⟨rfl, rfl, rfl⟩ := (htgt _ (narrow hops)).2 _ _ _ ht
     exact .inr (.inr ⟨_, _, _, _, _, _, hops, ‹ContractOK _ _ _ _ _ _›, ht, ‹OfAbiList _ _ _ _ _ _ _ _›,
       ‹BindParams _ _ _ _ _ _ _ _›, rfl⟩)
   case callInVol =>
     have ht := ‹CallInTarget L _ fa _ _ _›
-    have hops := ‹Mem.EnvOps E.imageArea m ops _›
-    obtain ⟨rfl, rfl, rfl⟩ := (htgt _ hops).2 _ _ _ ht
+    have hops := ‹Mem.EnvOps (E.area log) m ops _›
+    obtain ⟨rfl, rfl, rfl⟩ := (htgt _ (narrow hops)).2 _ _ _ ht
     have hv := ‹hasVolParam _ = true›
     rw [hvol] at hv; cases hv
   case callInUB =>
     exact absurd (had _ _ _ _ _ _ ‹CallInTarget L _ fa _ _ _› ‹DefCovered _ _ _ _ _ = true›
-      ‹Mem.EnvOps E.imageArea m ops _› ‹OfAbiList _ _ _ _ _ _ _ _›) ‹¬ _›
+      (narrow ‹Mem.EnvOps (E.area log) m ops _›) ‹OfAbiList _ _ _ _ _ _ _ _›) ‹¬ _›
   all_goals exact .inl rfl
 
 theorem no_step_trapped {log l s'} (h : Step L E log .trapped l s') : False := by cases h
@@ -589,8 +591,8 @@ def BodyOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : FunctionD
   ∀ (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
     (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId), CallerStack stk → MInv m → MInv m₁ →
     m₁.EnvClosed →
-    (∀ m₁', m.EnvOps E.imageArea ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
-    m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
+    (∀ m₁', m.EnvOps (E.area log) ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
+    m.EnvOps (E.area log) ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
     spec.pre (entryOf m log args ops) → CallAdmits L E m fa args ops →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
     BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
@@ -605,7 +607,7 @@ theorem call_cases {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {b
     (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
     (hB : BodyOK L E spec u d body n)
     {stk m log fa args ops lo top} (hs : CallerStack stk) (hw : MInv m)
-    (hinv : ∀ m₁, m.EnvOps E.imageArea ops m₁ → m₁.EnvClosed) (hsa : SymAddr L E m ops sym fa)
+    (hinv : ∀ m₁, m.EnvOps (E.area log) ops m₁ → m₁.EnvClosed) (hsa : SymAddr L E m ops sym fa)
     (hp : spec.pre (entryOf m log args ops)) (had : CallAdmits L E m fa args ops)
     {t c} (h : Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c) :
     (t = [] ∧ (c.1 = .envWrong ∨ c.1 = .wrong)) ∨
@@ -762,8 +764,8 @@ def BodyRetOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : Functi
   ∀ (stk : List Frame) (m : Mem) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
     (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId), CallerStack stk → MInv m → MInv m₁ →
     m₁.EnvClosed →
-    (∀ m₁', m.EnvOps E.imageArea ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
-    m.EnvOps E.imageArea ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
+    (∀ m₁', m.EnvOps (E.area log) ops m₁' → m₁'.EnvClosed) → TargetIn L E m ops fa u d body →
+    m.EnvOps (E.area log) ops m₁ → ContractOK L E log m₁ stk (.callIn fa args ops lo top) → CallInTarget L m₁ fa u d body →
     spec.pre (entryOf m log args ops) → CallAdmits L E m fa args ops →
     OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
     BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs →
