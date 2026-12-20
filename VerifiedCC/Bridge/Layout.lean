@@ -111,9 +111,10 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 /-! ### Well-formedness -/
 
 /-- The function may call out of the units: it has an indirect call, or
-a direct call of a symbol of external linkage other than itself (as the
-back end's `Frame.callsOut` asks; a call of another unit's function
-counts, as the unit cannot tell). -/
+a direct call of a symbol of external linkage other than itself (the
+external-boundary cases of the back end's `Frame.callsOut`, which also
+gives the outgoing area to a direct call of more than six arguments; a
+call of another unit's function counts, as the unit cannot tell). -/
 def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
     | .op (.call _ (.direct g) _ _) => !g.internal && g != f.name
@@ -127,8 +128,9 @@ offset, lies inside the frame below the return address, is aligned to
 its alignment from every 16-byte-aligned base, and is disjoint from the
 other slots. A function that may call out (`Cfg.Func.callsOut`) keeps
 the bottom `Flat.argWindow` bytes of its frame free of slots (the back
-end's outgoing argument area, `Frame.outArea`): while its call out is
-pending, the environment may use them. -/
+end's outgoing argument area, `Frame.outArea`). This is slot geometry
+only: what the environment may do to those bytes during a call out is
+the target's (`Target.Open.envBound`, `Target.Open.FreeStack`). -/
 structure FrameLayout.WF (fl : FrameLayout) (f : Cfg.Func) : Prop where
   size16 : fl.size % 16 = 0
   retAddr : 8 ≤ fl.size

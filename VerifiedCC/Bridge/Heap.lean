@@ -75,8 +75,9 @@ theorem HeapInv.notPrivate {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta 
     · exact hsym h1
 
 /-- **Steps without the environment**: if every live block is an old live
-block of the same shape and target address, or a new block of the units
-in the stack, the invariant holds of the same heap. -/
+block of the same shape and target address whose source address stays
+revealed if it was, or a new block of the units in the stack, the
+invariant holds of the same heap. -/
 theorem HeapInv.step {ta ta' : TA} {m m' : Mem} {H : Heap} (h : HeapInv gs FL ta m H)
     (hn : ∀ b blk', m'.blocks b = some blk' → blk'.alive = true →
       (∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk'.size = blk.size ∧ blk'.owner = blk.owner ∧
