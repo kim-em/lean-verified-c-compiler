@@ -24,8 +24,10 @@ allocations, `envMem_below`; the open process's rules supply
 (`Mx.EnvStack`). `envMirror` needs, outside the reserved bytes, the
 target's free stack inside the source's, and the bytes of the source's
 outside the target's not private to the target's environment;
-`envMirror_below` is today's instance, the geometric interval
-`[stackLo, sp)` on the source side.
+`envMirror_windows` is today's instance, the source's
+`Mx.EnvStack.windows` (the free stack `[stackLo, sp)` and the pending
+calls' argument windows, outside its live allocations, a sublist of the
+target's).
 
 What it assumes (`EnvAgree`):
 

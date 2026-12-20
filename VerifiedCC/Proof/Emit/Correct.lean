@@ -322,16 +322,19 @@ theorem fnsOf_of {ms : List Mx.Unit} {u : Nat} {un : Mx.Unit} (h : ms[u]? = some
   simp [fnsOf, h]
 
 /-- The environment's share of the stack in the source semantics
-(`Mx.EnvStack`): today's, the free stack `[E.FL.stackLo, sp)` below the
-wait state's bound (`Mx.EnvStack.windows`), the geometric interval. The
-open process's `Open.Scribble` has `Open.FreeStack`, the bytes of
-`[E.I.base.stackLo, Open.envBound)` outside the live recorded
-allocations. The bottoms agree (`EnvAgree.stackLo`), but the target's
-`envBound` may pass the wait state's bound (a pending call out's argument
-window); outside the reserved bytes, `envMirror_below` gets the target's
-free stack inside this interval from the argument-window premise
-(`hwin`, the window's bytes reserved), and the bytes of the interval it
-leaves out are not private to the target's environment. -/
+(`Mx.EnvStack.windows`): the free stack `[E.FL.stackLo, sp)` below the
+wait state's bound and the pending calls' argument windows, outside the
+source's live allocations. The open process's `Open.Scribble` has
+`Open.FreeStack`, the bytes of `[E.I.base.stackLo, Open.envBound)`
+outside the target's live recorded allocations. The bottoms agree
+(`EnvAgree.stackLo`); the target's `envBound` may pass the wait state's
+bound, by the innermost pending call's argument window, which is the
+source's too; the source's allocations are a sublist of the target's
+(the source forgets the environment's stack buffers where a resuming
+chain's frames go, `Bridge.Flat.heapDrop`). `envMirror_windows` gets the
+target's free stack inside the source's outside the reserved bytes, and
+the bytes of the source's it leaves out not private to the target's
+environment. -/
 def ECtx.O (E : ECtx) : Mx.EnvStack := .windows E.FL
 
 /-- The source semantics. -/

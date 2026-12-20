@@ -121,12 +121,11 @@ theorem inHeap_heapDrop {lo hi : Nat} {h : Heap} {x : Nat} (hx : inHeap (heapDro
 theorem heapDrop_sublist (lo hi : Nat) (h : Heap) : (heapDrop lo hi h).Sublist h := List.filter_sublist
 
 /-- The bytes `[lo, sp)`: the geometric free stack below the bound `sp`,
-the environment's while it has control in today's semantics. With the
-same bottom and bound it contains `Target.Open.FreeStack`, which also
-leaves out the live recorded allocations; where the target's bound is
-larger (a pending call out's argument window, `Open.envBound`), the
-emission proof covers the difference (`Proof.Emit.EnvMirror`,
-`envMirror_below`). -/
+part of the environment's stack while it has control (`EnvFree`, with
+the pending calls' argument windows, outside the live allocations).
+Where the target's bound is larger (a pending call out's argument
+window, `Open.envBound`), the windows cover the difference
+(`Proof.Emit.EnvMirror`, `envMirror_windows`). -/
 @[simp] def below (lo sp a : Nat) : Prop := lo ≤ a ∧ a < sp
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))

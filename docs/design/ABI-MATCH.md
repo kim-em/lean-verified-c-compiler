@@ -543,7 +543,7 @@ Notes:
   are emission's own (`Mx.Act.reserved`), so the simulation relation
   asks nothing of them (`Proof/Emit/ArgWindow.lean`:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
-  `envBound_window`, `Pend.congrRW`). The compiler's bound follows: at
+  `envBound_window`, `Pend.congrW`). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types
