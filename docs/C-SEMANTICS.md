@@ -674,6 +674,7 @@ rule*), apart from the character read below:
 <a id="c17-147"></a>*Less defined than C17 (6.2.6.1p5, 3.19.2, 3.19.3): not yet kept out* (*The decision-72
 refusals*, *Not yet kept out*, *Using an indeterminate value*;
 [#574](https://github.com/kim-em/lean-verified-c-compiler/issues/574)).
+Since #870 the floating loads include those at the qualified spellings: an addressed automatic `const float` or `const double` declared without an initialiser, an element of an uninitialised `const` floating array, and a read through a pointer to `const float` or `const double` of a partly written object, as `p->x >= 0.0f` for `const struct S *p` of a `struct S { float x; }` whose two high bytes alone were written (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 A plain lvalue conversion (`Red.load`: not volatile, atomic or of a
 bit-field) at an integer type other than a character type, `_Bool` or
 an enumerated type (a chunk `Chunk.int n s` with `n > 1`), or at a
@@ -820,6 +821,7 @@ The lift of this entry is #574: #267's C3 widened to scalars, or a
 dedicated follow-up.
 
 <a id="c17-149"></a>*Less defined than C17 (6.2.6.1p4, p6, 7.24.2.1p2): not yet kept out* (coordinator ruling on #718, round 1, option a; [#719](https://github.com/kim-em/lean-verified-c-compiler/issues/719)).
+Since #870 the copies include those of an indeterminate `const` floating object (`__builtin_memcpy(b, &x, 8)` of a `const double x;` whose address is taken, and the scalar copy `const double y = *q`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 A copy of a byte stored as `.undef` copies the marker, not a value, and
 the first scalar character lvalue load (`Mem.LoadV`, `Mem.LoadChar`) at
 each location still holding `.undef`, in a block whose `regLike` is
@@ -1042,7 +1044,7 @@ covers a character read of a stored indeterminate byte), whose result the per-bi
 (docs/design/C17-PROFILE.md, section 5.1, rule 3, for the character
 load, and section 5.2, *Boundaries*, for the boundary reads, with the
 full obligation in section 9, *Deferred to PR 4*), tracked by
-[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514).
+[#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514). Since #870 the floating decodes include a load through a pointer to `const double` of a `double` into which a live pointer's bytes were copied (`double d; const double *p = &d;`, the copy made while the pointee lives, then `*p == *p` after it dies) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 Closing it also needs the shared view's projection of such a byte
 (`SharedView.byte`) to show the copied byte, which the C2 and PR 4
 plans do not list yet, and, for the pointer load of a determinate
@@ -1129,7 +1131,7 @@ died is fixed to that
 byte of its address under the run's placement; the widening later adds
 the unstable outcomes, ruling 27), tracked by
 [#514](https://github.com/kim-em/lean-verified-c-compiler/issues/514)
-with `c17-143`. The intake refuses the inline form,
+with `c17-143`. Since #870 the class is also reached through a qualified floating load of the copied bytes (a pointer's bytes copied into `double d` after its pointee died, read through `const double *`) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept). The intake refuses the inline form,
 `((unsigned char *)&p)[0]` (`slice.pun`; tests/lean/StructsTests.lean,
 the `c17-144` guards), but admits the read through a character pointer
 held in a variable, as `q` above (the same guards), and, since #440 PR 3
@@ -1249,7 +1251,7 @@ choice-oracle work: docs/design/CHOICE-ORACLE.md (#267's design) gives
 the mechanism, a placement record that keeps the aligned executions, and
 [#925](https://github.com/kim-em/lean-verified-c-compiler/issues/925)
 (choice-oracle alignment) tracks the fix, the compiler's instance (`σ_gcc` permits every placement, so it
-still loses them until its placements are pinned). Since #755 PR 2
+still loses them until its placements are pinned). Since #870 the destinations include the pointers to `const float` and `const double` (`char b[8]; const double *p = (const double *)b;`), and a cast removing `const` from such a pointer (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept). Since #755 PR 2
 `Slice.checkBackCast` no longer refuses the direct spelling (`unsigned
 char buf[8]; (int *)buf`), the conversions its scalar size check refused,
 the other intake checks still applying (`(int *)g.bytes` of a `union U {
@@ -5839,7 +5841,7 @@ operand or the intake to refuse it (lean-c-frontend
   ends (`SemTestsMultidim.flex_row_decay_stuck`), and defined in C17. <a id="c17-153"></a>*Less defined than C17 (6.7.2.1p18): blocking* [#783](https://github.com/kim-em/lean-verified-c-compiler/issues/783), the semantic fix: at a decay through a pointer into a flexible array member, not asking the row's bytes, which needs a pointer's provenance to remember the member. Until it lands the case stays admitted: it needs foreign code to hand the compiled unit a pointer designating an empty flexible member (a row pointer, or a `void *` either unit converts to one), decoded at the end of its object's block, and a compiled unit to decay `*p` without accessing the element.
   Likewise `*(flag ? &s.data : &s.data)`: `addrTarget` follows `&` and
   commas, not conditionals, so it asks one element where C17 6.7.2.1p18
-  allows forming the pointer.
+  allows forming the pointer. Since #870 the rows include qualified floating rows (`const double rows[][3]`, reached through a `const double (*)[3]` that foreign code returns) (coordinator ruling on #1016, round 2: the row widened, no refusal added, the fix issue kept).
 
 `alloca(n)` through glibc's `<alloca.h>`, a function-like macro for
 `__builtin_alloca`, expands to the embedder builtin once the embedder
@@ -13184,7 +13186,11 @@ justified*):
    such executions from the guarantee. Pinned by
    `SemTestsRebuiltNull.rebuilt_null_after_death_stuck`,
    `SemTestsRebuiltNull.saved_reload_dead` and
-   `SemTestsRebuiltNull.saved_ne_null_no_red`.
+   `SemTestsRebuiltNull.saved_ne_null_no_red`. Since #870 the pointers
+   include foreign startup pointers to `const float` and `const double`
+   objects and elements (`static const double x = 7.0; const double *p =
+   &x;` in foreign code, `*p` in the unit) (coordinator ruling on #1016,
+   round 2: the row widened, no refusal added, the fix issue kept).
 8. **Foreign storage that an announcement cannot describe** (restricting
    the guarantee; PR 21's third review; see *External contracts*,
    *Foreign static storage exposed through a call*). A foreign function
