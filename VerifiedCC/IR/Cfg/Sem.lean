@@ -311,6 +311,9 @@ def Func.block (f : Func) (l : Label) : Option Block := f.blocks.lookup l
 /-- The declaration of slot `s`. -/
 def Func.slotDecl (f : Func) (s : SlotId) : Option SlotDecl := f.slots.find? (·.id == s)
 
+/-- The declaration of dynamic slot `s` (milestone 9). -/
+def Func.dynDecl (f : Func) (s : SlotId) : Option DynDecl := IR.dynDecl f.dyns s
+
 /-! ### States -/
 
 /-- An activation of a function of unit `unit`. -/
@@ -381,6 +384,26 @@ def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Eve
   | _, _ => True
 
 /-! ### Allocation -/
+
+/-- A new block of `vlaBytes n` bytes (`C.vlaBytes`: one byte for a
+request of none) at alignment 16, indeterminate, with no volatile bytes,
+of kind `kind`, and its identifier: the allocation of C's `vlaAllocV`
+(at `vlaAlign`'s 16, of `vlaKind`'s writability) and of `Step.alloca`
+(`allocaAlign`, a writable object). Milestone 9 (docs/design/VLA.md
+sections 4.1 and 4.2), shared by `Lc` and `Cfg`. -/
+def _root_.VerifiedCC.IR.allocDyn (m : Mem) (n : Int) (kind : C.BlockKind) : Mem × BlockId :=
+  m.alloc (C.vlaBytes n) DynDecl.align [] kind
+
+/-- `allocDyn` for `alloca` is exactly C's `Step.alloca` allocation. -/
+theorem _root_.VerifiedCC.IR.allocDyn_alloca (m : Mem) (n : Int) :
+    IR.allocDyn m n (.object true) = m.alloc (C.vlaBytes n) C.allocaAlign [] := rfl
+
+/-- `allocDyn` for a variable length array is exactly C's `vlaAllocV`
+allocation, for its alignment (`vlaAlign`) of 16 and no volatile
+bytes. -/
+theorem _root_.VerifiedCC.IR.allocDyn_vla (m : Mem) (n : Int) (al : Nat) (h : C.vlaAlign al = 16) (w : Bool) :
+    IR.allocDyn m n (.object w) = m.alloc (C.vlaBytes n) (C.vlaAlign al) [] (.object w) := by
+  rw [h]; rfl
 
 /-- Allocate new instances of the slots `ss` of `f`, in order (as
 `C.AllocLocals`, with the kind of the slot's object, `SlotDecl.writable`):
@@ -509,6 +532,15 @@ def eraseEach (l : List BlockId) : List BlockId → List BlockId
 /-- The live instances of slots `ss`. -/
 def Act.instances (a : Act) (ss : List SlotId) : List BlockId := (ss.filterMap a.slots).filter (· ∈ a.live)
 
+/-- The instances a return with `first` frees, in order (milestone 9,
+docs/design/VLA.md section 4.2): the live instances of `first`, then
+the rest of the live list in its order. With `first = []` it is the live
+list (`Act.retFrees_nil`). -/
+def Act.retFrees (a : Act) (first : List SlotId) : List BlockId :=
+  a.instances first ++ eraseEach a.live (a.instances first)
+
+@[simp] theorem Act.retFrees_nil (a : Act) : a.retFrees [] = a.live := rfl
+
 /-- Take edge `e` from activation `a`: the target block, and the
 activation entering it. -/
 def Take (a : Act) (e : Edge) (blk : Block) (a' : Act) : Prop :=
@@ -554,9 +586,46 @@ inductive Step : State → Option Event → State → Prop
   | allocUB {ss body term a stk m} : (∀ s ∈ ss, (a.fn.slotDecl s).isSome) →
       (¬ ∃ σ m' bs, AllocSlots a.fn a.slots m ss σ m' bs) → Step (.run (.alloc ss :: body) term a stk m) none .wrong
   /-- The end of the lifetimes of the live instances of `ss` (C11
-  6.2.4p2); each leaves the live list once (`eraseEach`). -/
+  6.2.4p2), static or dynamic; each leaves the live list once
+  (`eraseEach`). -/
   | free {ss body term a stk m} : Step (.run (.free ss :: body) term a stk m) none
       (.run body term { a with live := eraseEach a.live (a.instances ss) } stk (m.freeAll (a.instances ss)))
+  /-- A new instance of the dynamic slot `s`, of the size `n` evaluates
+  to (`allocDyn`, as C's `vlaAllocV`), the slot's current instance, at
+  the front of the live list (milestone 9, docs/design/VLA.md section
+  4.2). -/
+  | dynAlloc {s n body term a stk m sz d} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      a.fn.dynDecl s = some d → (∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.run (.dynAlloc s n :: body) term a stk m) none
+        (.run body term
+          { a with slots := setSlot a.slots s (allocDyn m sz (.object d.writable)).2, live := (allocDyn m sz (.object d.writable)).2 :: a.live }
+          stk (allocDyn m sz (.object d.writable)).1)
+  /-- A dynamic allocation of a declared slot whose size is not an
+  integer, or whose block no placement can hold, is undefined (as C's
+  `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
+  this step nor `dynAlloc`: it is stuck, whatever the size. -/
+  | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
+      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
+      Step (.run (.dynAlloc s n :: body) term a stk m) none .wrong
+  /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
+  block of the size `n` evaluates to, its pointer in `x`, appended at the
+  end of the live list (as `Cont.addBase` puts it in C): no `free` names
+  it, so it dies when the activation returns (`Act.retFrees`): the
+  instances of a nonempty `first` die first, then the rest of the live
+  list in order, so the `alloca` blocks die after every `alloc` and
+  `dynAlloc` instance still live, the older before the newer. -/
+  | alloca {x n body term a stk m sz} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.run (.alloca x n :: body) term a stk m) none
+        (.run body term
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)), live := a.live ++ [(allocDyn m sz (.object true)).2] }
+          stk (allocDyn m sz (.object true)).1)
+  /-- An `alloca` whose size is not an integer, or whose block no
+  placement can hold, is undefined (as C's `allocaUB`). -/
+  | allocaUB {x n body term a stk m} :
+      (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
+      Step (.run (.alloca x n :: body) term a stk m) none .wrong
   -- Terminators.
   | jump {e a stk m blk a'} : Take R gs a e blk a' →
       Step (.run [] (.jump e) a stk m) none (.run blk.body blk.term a' stk m)
@@ -577,28 +646,31 @@ inductive Step : State → Option Event → State → Prop
       Step (.run [] (.branch c t f) a stk m) none .wrong
   -- Returns.
   /-- Returning into a caller of the units: the activation's slot
-  instances die, and the value goes to the caller's destination. -/
-  | retInternal {r a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
-      Step (.run [] (.ret r []) a (.internal dst body term a' :: stk) m) none
-        (.run body term (a'.setDst dst v) stk (m.freeAll a.live))
+  instances die (those of `first` first, `Act.retFrees`), and the value
+  goes to the caller's destination. -/
+  | retInternal {r first a dst body term a' stk m v} : retVal R gs a r = some v → ¬ v.Indet →
+      Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none
+        (.run body term (a'.setDst dst v) stk (m.freeAll (a.retFrees first)))
   /-- Returning an indeterminate value into the units is undefined
   (explicit restriction, as in the C semantics). -/
-  | retIndetUB {r a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
-      Step (.run [] (.ret r []) a (.internal dst body term a' :: stk) m) none .wrong
+  | retIndetUB {r first a dst body term a' stk m v} : retVal R gs a r = some v → v.Indet →
+      Step (.run [] (.ret r first) a (.internal dst body term a' :: stk) m) none .wrong
   /-- Returning to the environment: the value becomes an ABI value while
   the activation's objects are alive, then they die, and what the
   environment can reach is shared; the event carries the memory at the
-  return (`C.Mem.SnapOK`, as in the C semantics). -/
-  | retOut {r a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll a.live).ExposeClosure [v] m₃ →
+  return (`C.Mem.SnapOK`, as in the C semantics). The instances die in
+  `Act.retFrees`'s order. -/
+  | retOut {r first a stk m v m₁ x m₃ s} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → ToAbiRet m a.fn.sig.ret v m₁ x → (m₁.freeAll (a.retFrees first)).ExposeClosure [v] m₃ →
       m₃.SnapOK s →
-      Step (.run [] (.ret r []) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+      Step (.run [] (.ret r first) a stk m) (some (.retOut x s)) (.wait (recordEv stk (.retOut x (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   /-- Returning a value with no ABI value to the environment (an
   indeterminate one) is undefined (explicit restriction). -/
-  | retOutUB {r a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
-      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) → Step (.run [] (.ret r []) a stk m) none .wrong
+  | retOutUB {r first a stk m v} : (∀ dst body term a' stk', stk ≠ .internal dst body term a' :: stk') →
+      retVal R gs a r = some v → (¬ ∃ m₁ x, ToAbiRet m a.fn.sig.ret v m₁ x) →
+      Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A return value that does not evaluate is undefined. -/
-  | retUB {r a stk m} : retVal R gs a r = none → Step (.run [] (.ret r []) a stk m) none .wrong
+  | retUB {r first a stk m} : retVal R gs a r = none → Step (.run [] (.ret r first) a stk m) none .wrong
   /-- A trap (`Lc.Step.trap`). -/
   | trap {a stk m} : Step (.run [] .trap a stk m) none .trapped
   -- The environment.

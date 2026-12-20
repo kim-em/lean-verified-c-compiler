@@ -97,6 +97,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrAdd _ p k _ _ => ESyms G p ∧ ESyms G k
   | .ptrCmp _ _ p q => ESyms G p ∧ ESyms G q
   | .ptrDiff _ p q _ => ESyms G p ∧ ESyms G q
+  | .ptrAddDyn _ p k _ st => ESyms G p ∧ ESyms G k ∧ ESyms G st
+  | .ptrDiffDyn _ p q st => ESyms G p ∧ ESyms G q ∧ ESyms G st
   | .ptrToInt _ p => ESyms G p
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p

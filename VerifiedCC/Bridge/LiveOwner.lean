@@ -169,6 +169,8 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrEq => exact ofEq rfl rfl
   | ptrRel _ _ _ hO => exact sameObj hO
   | ptrDiff _ _ hO => exact sameObj hO
+  | ptrAddDyn => exact commitAdd _ _ _
+  | ptrDiffDyn _ _ _ hO => exact sameObj hO
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
@@ -338,6 +340,21 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     rw [List.append_assoc]
     exact hg.append (h.mono hk)
   | allocUB => exact good_nil _
+  | @dynAlloc s n body term a stk m sz d _ _ _ =>
+    show Good _ ([_] ++ (a.live ++ stkLive stk))
+    exact (good_alloc m (C.vlaBytes sz) DynDecl.align [] (.object d.writable)).append
+      (h.mono (OwnK.alloc _ _ _ _ _ _))
+  | dynAllocUB => exact good_nil _
+  | @alloca x n body term a stk m sz _ _ =>
+    refine Good.sub ?_ ((good_alloc m (C.vlaBytes sz) DynDecl.align [] (.object true)).append
+      (h.mono (OwnK.alloc _ _ _ _ _ _)))
+    intro y hy
+    simp only [liveOf, IR.allocDyn, List.mem_append, List.mem_singleton] at hy ⊢
+    rcases hy with (hy | hy) | hy
+    · exact .inr (.inl hy)
+    · exact .inl hy
+    · exact .inr (.inr hy)
+  | allocaUB => exact good_nil _
   | free =>
     refine Good.sub ?_ (h.mono (OwnK.freeAll _ _))
     intro x hx
@@ -353,7 +370,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | branchUB => exact good_nil _
   | edgeUB => exact good_nil _
   | branchEdgeUB => exact good_nil _
-  | @retInternal r a dst body term a' stk m v _ _ =>
+  | @retInternal r first a dst body term a' stk m v _ _ =>
     refine Good.sub ?_ (h.mono (OwnK.freeAll _ _))
     intro x hx
     show x ∈ a.live ++ stkLive (_ :: _)
