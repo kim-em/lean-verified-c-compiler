@@ -123,11 +123,13 @@ it does not prove are left as goals, after the main one.
   `exec_while_auto`, `exec_for_auto`), `h₁ : cvalOf … ≠ 0` and
   `h₂ : cvalOf … = 0` for a condition (`exec_iteC_auto`,
   `exec_whileC_auto`, `exec_forC_auto`, each branch first in an observed
-  memory, its two binders inaccessible); with a condition inside the first
+  memory, its two binders inaccessible under Lean's default
+  `tactic.hygienic`); with a condition inside the first
   branch, that branch's sub-branches take `h₂` and `h₃`, and the second
   branch of the outer condition `h₄`. A branch closed as decided uses
   its name too. Unnamed ones, and the binders of a successor memory
-  (`int x;`), are inaccessible (`rename_i`, `‹_›`).
+  (`int x;`), are inaccessible under the default `tactic.hygienic`
+  (`rename_i`, `‹_›`).
 * The invariant and the variant are elaborated where `c_exec` is
   called, so the names in them are the caller's.
 * An expression outside the rules (`return n--;`, a call) stops
@@ -314,9 +316,12 @@ condition value is its pure value is that (`condVal_eq_pureVal`,
 is `none` (`pureVal_eq_none_of_condPure`, `valOf_eq_zero_of_condPure`),
 and a value in a memory `m'` with `Observed m m'` is the value in `m`
 (`observedLemmas`), repeatedly, so along a chain of observations and to
-a common origin. `some g'`, the goal in that form (`g` if nothing
-changes); `none` if that closes it. -/
-def normalize (g : MVarId) : TacticM (Option MVarId) := do
+a common origin; `simp … at *`, so not in a hypothesis another one
+depends on. `some g'`, the goal in that form (`g` if nothing
+changes); `none` if that closes it. Optional (`optional`): `some g`,
+with the state as before, if collecting the rewrites or rewriting fails
+in any way. -/
+def normalize (g : MVarId) : TacticM (Option MVarId) := optional (some g) do
   let obs ← observedLemmas g
   let tac ← `(tactic| simp (disch := decide) only [VerifiedCC.Logic.condVal_eq_pureVal,
     VerifiedCC.Logic.cvalOf_eq_valOf, VerifiedCC.Logic.pureVal_eq_none_of_condPure,
@@ -664,7 +669,8 @@ def branchRules : List Name :=
   [``exec_while_auto, ``exec_for_auto, ``exec_ite_auto, ``exec_whileC_auto, ``exec_forC_auto, ``exec_iteC_auto]
 
 /-- The branch rules on a condition (`condVal`): each branch is first in
-an observed memory (`Observed`), its two binders inaccessible. -/
+an observed memory (`Observed`), its two binders inaccessible (under
+the default `tactic.hygienic`). -/
 def condRules : List Name := [``exec_whileC_auto, ``exec_forC_auto, ``exec_iteC_auto]
 
 /-- The label of a labelled `while`, if the state is one. -/

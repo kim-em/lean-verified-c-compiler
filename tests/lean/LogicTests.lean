@@ -520,7 +520,8 @@ example {L : Linked} {a : Act} {m : Mem} :
     pureVal ⟨L, a⟩ m (.mk (.unary .neg (.unsigned 32) (.mk (.intConst 1) tUInt .rvalue (posU 2))) tUInt .rvalue
       (posU 1)) = some (2 ^ 32 - 1) := rfl
 
-/-- `~0` of a signed `int` is -1 (C17 6.5.3.3p4). -/
+/-- `~0` of a signed `int` is -1 (C17 6.5.3.3p4) in the model's 32-bit
+two's complement `int` (C17 6.2.6.2p2 allows others). -/
 example {L : Linked} {a : Act} {m : Mem} :
     pureVal ⟨L, a⟩ m (.mk (.unary .bitNot (.signed 32) (.mk (.intConst 0) tInt .rvalue (posU 2))) tInt .rvalue
       (posU 1)) = some (-1) := rfl
@@ -696,7 +697,7 @@ def retNe : Expr := .mk (.cmp .ne .pointer (ptrRd "p" 32) (ptrRd "q" 37) false) 
 
 #guard bodyU? "int f(int *p, int *q) { return p != q; }" == some (.block #[] #[.ret (some retNe)])
 
-/-- `return p != q;` for `p` and `q` one past each other in one block
+/-- `return p != q;` for `q` one `int` past `p` in one block
 returns 1 (`exec_retC_auto`). -/
 theorem retNe_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont}
     {stk : List Frame} (hT : L.target = Target.x86_64_linux) {bp bq b o : Nat}
@@ -1533,6 +1534,24 @@ example {Q : State → Prop} {t e : Stmt} (hv : (pureVal ⟨L, a⟩ m (rdU "n" t
     (ht : Exec L E log Q (.stmt t k a stk m)) (hf : Exec L E log Q (.stmt e k a stk m)) :
     Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
   have _h := pureVal_valOf hv
+  c_exec (disch := fail)
+  · exact ht
+  · exact hf
+  · exact hv
+
+/-- A memory with `n` more records of the same same-block comparison. -/
+def chainObs : Nat → Mem → Mem
+  | 0, m => m
+  | n + 1, m => (chainObs n m).observe (.blk 0 0) (.blk 0 0) true
+
+set_option maxRecDepth 128 in
+/-- An observation whose two memories are only told apart by a deep
+unfolding: collecting the normal form's rewrites (`observedLemmas`)
+reaches the recursion depth, and is skipped. -/
+example {Q : State → Prop} {t e : Stmt} (_ho : Observed (chainObs 299 m) (chainObs 300 m))
+    (hv : (pureVal ⟨L, a⟩ m (rdU "n" tInt 1)).isSome = true)
+    (ht : Exec L E log Q (.stmt t k a stk m)) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
   c_exec (disch := fail)
   · exact ht
   · exact hf

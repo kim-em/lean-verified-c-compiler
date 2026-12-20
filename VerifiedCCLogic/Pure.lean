@@ -221,8 +221,8 @@ object block, the byte distance `o₁ - o₂` of their raw offsets a
 multiple of the element size `sz` and the quotient representable in the
 result's type. The check is the block's (`Mem.SameObj.blk`), not C's
 same array (C17 6.5.6p9): it neither bounds the offsets nor asks one
-array subobject, so the starts of two rows of one matrix have a
-difference here, the model's choice documented in docs/C-SEMANTICS.md
+array subobject, so element pointers into two rows of one matrix
+(`&a[1][0] - &a[0][0]` for `int a[2][3]`) have a difference here, the model's choice documented in docs/C-SEMANTICS.md
 (`Mem.SameObj`). -/
 def ptrDiffVal (T : Target) (m : Mem) (k : IntKind) (sz : Nat) : Ptr → Ptr → Option Int
   | .blk b₁ o₁, .blk b₂ o₂ =>
