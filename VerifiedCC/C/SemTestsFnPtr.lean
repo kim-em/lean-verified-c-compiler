@@ -272,24 +272,32 @@ theorem witness_call {L : Linked} {E : EnvSpec} {log : List Event} {c : ExprCont
 == 0;`: `byte`'s address is taken, so C17 6.3.2.1p2 does not apply, and
 the copy may leave `p`'s null representation (3.19.2-3, 6.2.6.1p4-5),
 where 6.5.9p6 defines the comparison. Here `p`'s bytes, one `undef` and
-seven zeros, load as `mixed` (`Mem.Decode.fnIndet`, `indet_load`), and a
+the null pointer's fragments 1 to 7 (its initialiser's encoding, `.frag
+(.addr 0) i`, `iBytes_encode`), load as `mixed` (`Mem.Decode.fnIndet`,
+`indet_load`), and a
 comparison of that value has no step (`indet_eq_no_step`), so the
 evaluation goes `wrong`. A truth test and a `_Bool` conversion have no
-step either. -/
+step either (`indet_truth`, `indet_toBool`). -/
 
-/-- `p`'s bytes after the copy: the indeterminate byte, then the null
-pointer's seven zero bytes. -/
-def iBytes : List AByte := .undef :: (List.range 7).map (fun _ => (.int 0 : AByte))
+/-- `p`'s bytes after the copy: the indeterminate byte, then fragments 1
+to 7 of the null pointer its initialiser stored. -/
+def iBytes : List AByte := .undef :: (List.range 7).map (fun i => (.frag (.addr 0) (i + 1) : AByte))
 
-/-- **They load as `mixed`** (`Mem.Decode.fnIndet`): no fragments to
-reveal, and no integer for the indeterminate byte. -/
+/-- **They are the initialiser's encoding with its first byte replaced**
+(`Mem.encode .fnPtr` of the null pointer). -/
+theorem iBytes_encode : (Mem.encode .fnPtr (.ptr (.addr 0))).map (fun bs => .undef :: bs.tail) = some iBytes := by
+  decide
+
+/-- **They load as `mixed`** (`Mem.Decode.fnIndet`): the null pointer's
+fragments revealed (an address, nothing to reveal), and no integer for
+the indeterminate byte. -/
 theorem indet_load : Mem.Decode wMem .fnPtr iBytes wMem (.mixed (iBytes.map wMem.intAByte)) := by
   refine Mem.Decode.fnIndet (by decide) ?_ (by decide)
+  have hl : Mem.LivePtr wMem (wMem.norm (.addr 0)) := trivial
+  have hr : Mem.RevealPtr wMem (wMem.norm (.addr 0)) wMem := .addr
   simp only [iBytes, List.range, List.range.loop, List.map]
-  exact .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
-    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
-    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) <|
-    .other (by intro p i h; cases h) <| .other (by intro p i h; cases h) .nil
+  exact .other (by intro p i h; cases h) <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <|
+    .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr <| .fragLive hl hr .nil
 
 /-- **And `p == 0` on it has no step**, where C17 compares the null
 pointer the copy may have left. -/
@@ -300,6 +308,16 @@ theorem indet_eq_no_step {X : Ctx} {a b : Ast.Expr} {fe : Bool} {ty : QualType} 
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | _ => first | contradiction | simp_all
+
+/-- **Nor has a truth test** (`if (p)`, `!p`, `&&`, `||`, `?:`): the
+mixed value has no truth value. -/
+theorem indet_truth : truth wMem (.mixed (iBytes.map wMem.intAByte)) = none := rfl
+
+/-- **Nor a conversion to `_Bool`** (`_Bool b = p`). -/
+theorem indet_toBool {T : Target} {P : Ast.Program} {src dst : CType} {m' : Mem} {v' : Val} :
+    ¬ Conv T P wMem .toBool src dst (.mixed (iBytes.map wMem.intAByte)) m' v' := by
+  intro h
+  cases h <;> simp_all [indet_truth]
 
 
 /-! ### More defined than C17: the decay of `*p` for a null `p`

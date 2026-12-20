@@ -43,19 +43,23 @@ function with external linkage that the unit only declares, in a non-PIE
 compile (`noPieRefusal`): body references and address words alike. A
 unit compiled as a PIE and linked with `-no-pie` is refused at the link,
 by the delivery link's check and `--check-image`, for an address of a
-function no unit of the link defines with external linkage
-(`linkNoPieRefusal`). `--check-image` of a shared object refuses what a
+function no kept lean-cc unit of the link defines with external linkage
+(`linkNoPieRefusal`; another compiler's object does not count: the check
+reads the lean-cc units' sources). `--check-image` of a shared object refuses what a
 PIC compile does, whatever code model its units were compiled with
 (`sharedRefusal`): a separate `-shared` link of `-fPIE` units.
 
-Four entry points apply the compile's refusals (`addrRefusal`): the driver's compile
-(`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`)
-and the reconstruction of `--check-image --c-unit`
-(`CUnit.compileCSrc`). The replay of a recorded unit
+Five entry points apply the compile's refusals (`addrRefusal`): the driver's compile
+(`compileToAsm`), `-fsyntax-only`, `--emit-c-unit` (`CUnit.compileC`),
+the reconstruction of `--check-image --c-unit`
+(`CUnit.compileCSrc`), and `--compile-frozen` (`Frozen.compile`, never
+PIC; non-PIE under `-fno-pie`). The replay of a recorded unit
 (`CUnit.compileRecorded`, `AstRecord.checkSource`) does not: it
 recompiles a record an earlier compile, which applied it, made.
 
-The scan reads every global name the unit's function bodies refer to
+The scan reads the elaborated unit, so an address the frontend folds
+away (a static initialiser's constant condition, `static F p = &ext ?
+impl : 0;`) is not seen: #862. It reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of
 its object definitions' flattened initialisers. A body's reference is
 reported at its own position; an initialiser's address item, which the
@@ -205,7 +209,7 @@ cannot tell whether a shared library defines it. -/
 def noPieRefusal (nonPie : Bool) (P : Program) : Option String :=
   if nonPie then (firstDeclaredAddr P).map fun (f, pos) =>
     let (before, after) := noPieText f "this unit only declares, taken in a non-PIE compile (-fno-pie, or the host compiler's default where that is not PIE)"
-      "define it in this unit, or compile this unit with -fPIE and link it -no-pie with a unit that defines it"
+      "define it in this unit, or compile this unit with -fPIE and link it -no-pie with a lean-cc C unit that defines it with external linkage"
     subsetRefusal .fnAddrNoPie (toString pos) before after
   else none
 
@@ -220,7 +224,7 @@ def linkNoPieRefusal (ps : List Program) : Option String :=
     let decl := externalFns P (declaredOnly := true)
     ((addrSites P).find? fun (s, _) => decl.contains s && !defined.contains s).map
     fun (f, pos) =>
-      let (before, after) := noPieText f "no unit of the link defines with external linkage, taken by a unit linked into a non-PIE executable (-no-pie)"
+      let (before, after) := noPieText f "no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable (-no-pie)"
         "define it, with external linkage, in a lean-cc unit of the link"
       subsetRefusal .fnAddrNoPie (toString pos) before after
 

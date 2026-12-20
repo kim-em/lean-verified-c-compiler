@@ -294,7 +294,9 @@ compiles; no internal error occurs across the test suite.
 
 **Refused: the address of a function with external linkage in a PIC
 compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/design/CODE-MODELS.md §10). Under `-fpic` or `-fPIC` (and so in a
+docs/design/CODE-MODELS.md §10; it scans the address sites the
+elaborated unit keeps, so an address in a static initialiser's condition
+the frontend folds away is not seen, #862). Under `-fpic` or `-fPIC` (and so in a
 `-shared` link of C sources), a unit that forms the address of a
 function with external linkage, defined in it or only declared, is
 refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
@@ -325,8 +327,11 @@ external linkage it only declares is refused, in a body or an address
 word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
 linked `-no-pie` is refused at the link, by the delivery link's check
 and by `--check-image` of a dynamically linked `ET_EXEC`, for the
-address of a function no C unit of the link defines. The address of a
-function a unit of the link defines, and a direct call, are accepted.
+address of a function no kept lean-cc C unit of the link defines with
+external linkage (a definition in an object another compiler made does
+not count: the check reads the lean-cc units' sources). The address of a
+function a kept lean-cc unit of the link defines with external linkage,
+and a direct call, are accepted.
 Compiling as a PIE is no workaround for a shared library's function
 (`putchar`): a PIE takes that address through the GOT too, and `ld`
 refuses our `lea putchar(%rip)` (CODE-MODELS §2), so the refusal's PIE

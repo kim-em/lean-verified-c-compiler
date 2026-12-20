@@ -1076,7 +1076,7 @@ if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
 else fail "shared: fa-grab's control (gcc -no-pie)"; fi
 for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
   n=${t%%:*}; l=${t#*:}
-  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no unit of the link defines with external linkage, taken by a unit linked into a non-PIE executable"; do
+  for m in "-fno-pie -no-pie:this unit only declares, taken in a non-PIE compile" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage (another compiler's object does not count), taken by a unit linked into a non-PIE executable"; do
     fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
     if ! scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
        && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then

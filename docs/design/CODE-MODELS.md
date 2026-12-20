@@ -144,10 +144,11 @@ values, so units take such addresses, and four cases arise:
   function with external linkage the unit only declares, in a body or an
   address word alike, and a dynamically linked `ET_EXEC` is refused by
   the delivery link's check and by `--check-image` when one of its C
-  units takes the address of a function no C unit of the link defines
-  (a `-fPIE` unit linked `-no-pie`). The address of a function a unit of
-  the link defines is unaffected: the executable's definition is
-  canonical;
+  units takes the address of a function no kept lean-cc C unit of the
+  link defines with external linkage (a `-fPIE` unit linked `-no-pie`; a
+  definition in another compiler's object does not count). The address
+  of a function a kept lean-cc unit of the link defines is unaffected:
+  the executable's definition is canonical;
 * modelling it as GCC does, through a GOT slot holding the function's
   own address, lifts both (#859), and belongs with the GOT slice that
   follows the first PIC slice (section 10). There, every preemptible
