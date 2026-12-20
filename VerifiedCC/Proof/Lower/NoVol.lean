@@ -19,7 +19,10 @@ objects and accesses it checks (the used declarations, the definitions'
 parameters and locals and their structures and unions), so the
 objects the units allocate have empty range lists (`ObjsNoVol`,
 `VolFree.lean`); every other operation keeps each block's volatile range
-list, or allocates a block with an empty one (the environment's, `va_list` storage).
+list, or allocates a block with an empty one (the environment's). The
+register-save and overflow areas a variadic call allocates
+(`CallStep.internalVa`) are excluded by `noVolMem_step`'s non-variadic
+premise.
 
 These are the operations' lemmas, as `ObjPos`'s (`objPos_*`, InvStep.lean
 and SimEnv.lean): `noVolMem_update`, `noVolMem_alloc`, the reveals,
@@ -58,7 +61,8 @@ theorem noVolMem_commit {m : Mem} (hp : NoVolMem m) (p : Ptr) (s : Bool) : NoVol
 theorem noVolMem_commitAdd {m : Mem} (hp : NoVolMem m) (p : Ptr) (k : Int) : NoVolMem (m.commitAdd p k) :=
   NoVolMem.of_blocks (commitAdd_blocks m p k) hp
 
-/-- Writing bytes into a block keeps its volatile bytes. -/
+/-- Writing bytes into a block keeps its volatile range list (`setBytes`
+leaves `Block.volatile` unchanged). -/
 theorem noVolMem_setBytes {m : Mem} (hp : NoVolMem m) {b : BlockId} {blk : Block} (hb : m.blocks b = some blk)
     (off : Nat) (bs : List AByte) : NoVolMem (m.update b (setBytes blk off bs)) :=
   noVolMem_update hp (hp b blk hb)

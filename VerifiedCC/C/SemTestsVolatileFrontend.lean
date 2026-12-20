@@ -228,7 +228,7 @@ one whose member was made a by-value copy of its own structure. Its
 local's slot must still have no volatile byte: an ordinary `v.x = 1` is
 an access the C semantics defines (6.5.2.3p3: the member's own type), so
 an all-bytes mask (`volTable`'s old fuel-out base) would make the
-target's ordinary store (`IR.NoVolHit`) go wrong where the source does
+lowered `Lc` program's ordinary store (`IR.NoVolHit`) go wrong where the source does
 not (#962). -/
 
 /-- Make member 1 of composite 1 (`struct S`) a `struct S` at offset 0. -/

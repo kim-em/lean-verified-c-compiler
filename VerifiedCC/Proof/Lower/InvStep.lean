@@ -326,9 +326,11 @@ theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u
 list empty** (`NoVolMem`), given empty ones for the objects of the units'
 definitions (`ObjsNoVol`): the other operations keep each block's
 volatile range list, or allocate blocks with an empty one. Its scope:
-a state of the invariant (the activations' blocks are the linked
-definitions', `InvAt.acts`), and definitions that are not variadic
-(`hnv`, which `InvAt.cstep` derives) (`noVolMem_red`, `noVolMem_envOps`, …). -/
+a state of the full invariant (`InvAt`: `acts` identifies each
+activation's function and body with a linked definition, whose
+declaration allocation uses; `novol` gives the incoming memory; `sinv`
+excludes cases such as an atomic redex), and definitions that are not
+variadic (`hnv`, which `InvAt.cstep` derives) (`noVolMem_red`, `noVolMem_envOps`, …). -/
 theorem noVolMem_step (hV : ObjsNoVol ps)
     (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :
