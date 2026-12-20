@@ -1307,16 +1307,20 @@ decision 72).
 An access is defined only through a pointer into a live object, in
 bounds, aligned (above): otherwise undefined (6.5.3.2p4: invalid pointer;
 6.2.4p2: object outside its lifetime; TS 6010: empty provenance). A store
-also needs a writable object: modifying an object defined with a
-`const`-qualified type is undefined (6.7.3p6), through any lvalue. Objects with static
-storage are read-only when their declared type, or for an array its
-element type, is `const`-qualified (`objKind`, `constObj`), the units'
-definitions and the environment's objects alike: the frontend's
+also needs the bits it writes writable: modifying an object defined with a
+`const`-qualified type is undefined (6.7.3p6), through any lvalue. A store
+asks it of each bit it writes (`Block.WritableAt`): a bit is read-only
+when every leaf of the block's declared type holding it is `const`
+(`Block.ConstAt`), so an object whose declared type, or for an array its
+element type, is `const`-qualified is read-only at every bit. Objects with
+static storage are `object true` blocks typed by their definition, and an
+object no unit defines is read-only storage (`object false`) when every
+declaration of it is `const` (`InitBlock.objEnv`): the frontend's
 `GlobalVar.readOnly` says where an initialised definition is placed, not
 whether C lets it be modified, and is false for a tentative
 `const int x;` and for `extern const int y;`
-(`tentative_const_readonly`, `extern_const_readonly`); automatic objects and parameters are read-only when their type, or for an
-array its element type, is `const`-qualified (`localKind`, `constObj`), so
+(`tentative_const_readonly`, `extern_const_readonly`); automatic objects and parameters are read-only, by their declared type, when it, or for an
+array its element type, is `const`-qualified (`Block.ConstAt`), so
 `const int x = 1; *(int *)&x = 2;` is undefined (`const_local_readonly`,
 `const_param_readonly`). Their initial value is written by initialisation
 (`Mem.Initialise`: a store that may write a read-only object, used by
@@ -1800,15 +1804,16 @@ either position, in any memory (`memcpy_zero_addr_ub`). The source must be valid
 (`memcpy_zero_null_src_ub`), and the destination writable: a pointer to
 storage that cannot be modified is an invalid argument for the builtin's
 `void *` destination (7.1.4p1), even when nothing is written
-(`memcpy_zero_readonly_ub`). The check is of the block, so a
-`const` member of a writable object passes it: `memcpy((void *)&s.x,
-&src, 0)` for `struct { const int x; int y; } s` has a step, though
-7.1.4p1 and 7.24.1p2 still ask for a destination in modifiable storage. A
-nonempty copy checks only the block too (`Red.memcpy`,
-`blkd.isWritable`), so `memcpy((void *)&s.x, &src, sizeof s.x)` changes
-the `const` member, where 6.7.3p6 makes it undefined (the intake's
-refusal of `const` members limits reachability, not the semantic
-difference). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4). A nonempty copy picks the upper block of
+(`memcpy_zero_readonly_ub`). The check is of the block (`Mem.ZeroDst`):
+its kind, and whether every bit of it is `const` (`Block.ConstAt`), so a
+`const` object fails it, but a `const` member of a writable object passes
+it: `memcpy((void *)&s.x, &src, 0)` for `struct { const int x; int y; } s`
+has a step (the pointer also designates `s`, and the model does not know
+which subobject it designates), though 7.1.4p1 and 7.24.1p2 ask for a
+destination in modifiable storage. A nonempty copy asks writability of every byte it
+writes (`Red.memcpy`, `Block.WritableBytes`), so `memcpy((void *)&s.x,
+&src, sizeof s.x)` into a `const` member is undefined, as 6.7.3p6 makes
+it (the intake's refusal of `const` members, #222, limits reachability). <a id="c17-6"></a>*More defined than C17 (6.7.3p6): forbids* discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`). <a id="c17-7"></a>*More defined than C17 (7.1.4p1, 7.24.1p2): forbids* using a zero-length copy's `const`-member destination to discard the path (PR 3 judges the destination by its whole block, undefined only when every bit of it is `const`, so a pointer to a `const` member of a block with a writable bit passes; decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4). A nonempty copy picks the upper block of
 each ambiguous operand (`memcpy_commits_amb`, with the two operands the
 casts of two boundaries of three adjacent exposed objects,
 `chain_casts`). Any
@@ -2574,7 +2579,7 @@ static structure with such a member, `struct S { int m[2][3]; int x; } g
 | a checked conversion (`Conv.ptrToPtr` from an object pointer other than `void *`, not adding only qualifiers; an identity cast, `Conv.castPtr`, checks none) to a pointer to an array of arrays (`(int (*)[2][3])(char *)p`) is undefined unless the pointer is aligned for the element type at its innermost depth and for every alignment the frontend keeps along the type (`ptrAlign`; a conversion from `void *` is not checked, as for any pointer type: *Alignment*), a structure or union there included (its table entry's alignment, as for a pointer to a structure: *Structures and unions*, *Alignment checks*) | 6.3.2.3p7 | `Conv.ptrToPtr`, `ptrAlign`, `rowAlign` |
 | `p - q` of row pointers counts rows, and is undefined unless the distance is a whole number of rows | 6.5.6p9 | `Red.ptrDiff` (the frontend's scale) |
 | `sizeof a`, `sizeof a[0]`: integer constants | 6.5.3.4p2 | the frontend folds them |
-| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `constObj`, `localKind`, `objKind` |
+| `const int a[2][3]` is a read-only object, automatic or static | 6.7.3p6, p9 | `Block.ConstAt` of the declared type, `Block.WritableAt` |
 | initialisers: the frontend resolves brace elision and designators (`[1][2] = 5`, `[0] = {1, 2}`, `[1][0].x = 3`) into one step per scalar or zeroed subobject, with its path; the path of `[i][j]` is `i` rows and `j` elements in | 6.7.9p6, p17–p21 | `subobject` (recursively through elements and members), `Step.initStore`, `Step.initZero` |
 | an automatic array of arrays of structures or unions is zeroed whole before its steps, as a one-dimensional one is | 6.7.9p21, 6.2.6.1p6, p7 | `holdsComp`, `Step.initAgg` |
 | a zero step over an array of arrays of volatile scalars splits into one per element, recursively, down to the scalars' volatile writes (a volatile structure or union element has no rule, as one-dimensionally: *Volatile accesses*) | 6.7.9p10 | `Step.initZeroSplit`, `Step.initZeroVol`, `hasVolatile` |
@@ -2741,7 +2746,7 @@ them yet.
 | lvalue conversion of a complete structure or union: its bytes, with the checks of a scalar access (a live object, in bounds, aligned for the type, not empty provenance, no unsettled side effect on the object in the designator's evaluation, `s[s[0].x++]`) | 6.3.2.1p2, 6.2.6.1p4, p6, 6.5p2 | `Red.loadAgg`, `Mem.LoadAgg`, `WriteClash` |
 | simple assignment: the right operand's bytes are stored; the value is the stored value | 6.5.16.1p2, 6.5.16p3 | `Red.assignAgg`, `Mem.StoreAgg` |
 | storing a structure or union value (assignment, initialisation, a parameter): its padding bytes take unspecified values, so an indeterminate one is stored as some byte | 6.2.6.1p6 | `PadStore`, `PadAt` |
-| assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`isWritable`) |
+| assignment to a read-only object: undefined | 6.7.3p6 | `Mem.StoreAgg` (`Block.WritableBytes`) |
 | assignment from an object that overlaps the left one, not exactly: undefined, also through `?:` and the comma (`u.a = (0, u.b)`); `s = s` is defined; not when the value passes through a non-lvalue with an array part, which refers to an object of temporary lifetime | 6.5.16.1p3, 6.2.4p8 | `AggSrcOverlap` (the right operand's footprint ends with the read its value comes from), `TmpFp`, `tmpMark` (a value through a temporary ends with a mark, so no read is found: `cond_tmp_branch`, `cond_lvalue_branch`) |
 | a whole access touches every byte (one access of size 1 per byte), so it overlaps every member: an unsequenced access to a member conflicts with it if one of the two writes (two reads, as in `f(s, s.x)`, do not); a whole read also reads every bit, as bit-field accesses number them, and a whole write writes every bit, so it conflicts with an unsequenced access to a bit-field member if one of the two writes (`g(s, s.b = 1)`, `g(s = t, s.a)`; a bit-field access has no byte entries) | 6.5p2 | `aggTouches`, `aggBits`, `aggBitWrites`, `NoConflict`, `WriteClash` |
 | GNU's cast of a structure or union to its own type (`(struct S)s`): the value, unchanged, from an object of temporary lifetime when the type has an array part (`TmpFp`, so `u.a = (struct S)u.b` is no inexact overlap); of the missing value of a call: undefined | 6.5.4p2 (constraint, GNU extension), 6.2.4p8, 6.9.1p12 | `Red.castAgg` |
@@ -5319,7 +5324,7 @@ typedef that sets no bound (*Excluded* below).
   allocated and given to the array in the activation (6.2.4p7: the
   lifetime begins at the declaration, not at the block's entry). Its
   contents are indeterminate (6.7.9p10), it is read-only if the element
-  type is `const` at any depth (`vlaKind`, `vlaConst`, 6.7.3p9;
+  type is `const` at any depth (`Block.ConstAt` of the instantiated type, 6.7.3p9;
   `vla_alloc_const_readonly`, `vla_alloc_const_2d`), the bytes of its
   volatile-qualified elements are volatile (`volRanges`, of the exact
   size, as for any automatic object, *Volatile accesses*;
@@ -6150,7 +6155,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   unsequenced: the footprint of the steps already taken sits in the
   `.seqd` node, which `KidsConflict` does not compare with the store in
   progress. So `(int[2]){i++, i++}` is defined (`lit_inits_no_conflict`).
-* **`const`.** A `const` literal's block is read-only (`localKind`). Its
+* **`const`.** A `const` literal's block is read-only by its declared type (`Block.ConstAt`). Its
   initialisation is no modification. A later store through a pointer to
   it is undefined (6.7.3p6; `lit_const_init`). *Model choice:* 6.5.2.5p7
   allows const literals with equal values to share storage. Here every
@@ -6210,9 +6215,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
     the overrides leave no such read.
   * A literal of a structure or union type, not `const` itself, with a
     `const` member at any depth (`ConstPart`; `lit_const_member_stuck`).
-    Writability is tracked per block (`localKind`), so a store to that
-    member through a cast pointer would not be undefined, as 6.7.3p6
-    makes it.
+    The literal's initialisation keeps its `constObj` guard until the
+    intake lifts #222 (writability is now tracked per bit,
+    `Block.WritableAt`, so a store to that member through a cast pointer
+    is undefined, as 6.7.3p6 makes it).
 
 ### Statement expressions (`Step.stmtExprS` to `Step.gotoInUB`)
 
@@ -11908,8 +11914,8 @@ static storage duration are initialised before program startup):
 * an object defined by a unit, holding its initialiser (the frontend's
   flattened `DataItem`s: zero runs, little-endian integers, addresses of
   symbols plus offsets, resolved through the unit's symbols), or zeros for
-  a tentative definition (6.9.2p2, 6.7.9p10); read-only if its type is
-  `const` (`objKind`). Every byte of the initialiser is an integer byte
+  a tentative definition (6.9.2p2, 6.7.9p10); read-only where its
+  declared type is `const` (`Block.ConstAt`). Every byte of the initialiser is an integer byte
   or a pointer fragment, none indeterminate: for scalars and their arrays
   that is exact, since they have no padding, unnamed bit-fields or
   unions, so the frontend's defined-bit mask (`--emit=data`, `defined`)
