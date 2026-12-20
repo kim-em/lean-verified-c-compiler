@@ -21,7 +21,7 @@ its contract (`main_spec`). The steps:
 * `i = 28;` and the hexadecimal loop write the checksum's 8 digits
   (`hexLoop_spec`, its invariant `WInv` with `s` holding the checksum and
   `i` the shift);
-* `putchar('\\n')`, then `return 0`.
+* `putchar('\n')`, then `return 0`.
 -/
 
 namespace TrackerTheorems.Words
