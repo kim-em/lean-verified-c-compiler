@@ -126,13 +126,12 @@ name the PR that proved it (*proved, PR n*).
   loads and stores pass selection's checks) reaches the allocator
   outside machine SSA: `SsaTests.floatTwice` passes `checkLinearised`
   after construction, and selection gives its floating temporary's
-  register two definitions. Only a `Cfg` unit given to the back end
-  directly can do so today: the C pipeline produces no floating
-  temporary, since the intake refuses floating values at run time (a
-  constant the frontend folds, as in `int g = 0.5 + 0.25 > 0;`, is an
-  integer before the intake) and the lowering has floats off
-  (`Compile/Lower.lean`, `styOf?`), until the floats slice turns them
-  on. Chordality and the
+  register two definitions. The C pipeline can do so too since #692's
+  S3b turned the floats slice on: a conditional of floating type, as in
+  `double f(int c, double a, double b) { return c ? a : b; }`, allocates
+  one floating temporary before the branch and assigns that same
+  temporary in each arm (`Compile/Lower.lean`, `.cond`).
+  Chordality and the
   colouring's optimality then do not apply to it; the allocator's
   refinement proof (A3) does not need SSA.
 * **S4. Destruction comes after allocation, on `Mx`.** The copies an
@@ -1654,14 +1653,11 @@ floating argument and result (`Mx.Arg.flt`, the call's result class)
 and whose return's class is the function's result type's; so every
 signature is lowered. Since #692's S3a the pipeline's check before
 selection (`ShapeExtra`, `checkLinearised`) has no floating condition,
-and `Select.correct` covers floating code. The lowering at the flag off
-still has no floating operation and no floating type in a call's
-signature (`exprFltFree`, `instrFltFree`, `sigFltFree`, until S3b):
-`fltFree_expr` and `fltFree_instr` in the tests state the first two as
-"no node has a floating operation's signature" (`OpSig.isFltOp`) and no
-floating type in a call's signature. A floating temporary, `set`,
-`load`, `store` or `init` is a table signature: `exprFltFree` and
-`instrFltFree` admit it, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+and `Select.correct` covers floating code. Since S3b the compiler lowers
+with the floats slice, so lowered code has floating operations and
+floating types in call signatures (the flag-off invariant `exprFltFree`,
+`instrFltFree`, `sigFltFree` is gone). A floating temporary, `set`,
+`load`, `store` or `init` is a table signature, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
 the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
 node and then on every type it records (`table_complete`, and
@@ -2024,12 +2020,15 @@ definition.
 ### 8.3 The pipeline and totality
 
 ```lean
-def compileWith (B : Backend) (o : Opts) (p : Ast.Program) : Except CompileError B.Obj := do
+def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Program) :
+    Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let g := ssa (linearise lc)
-  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1)
-  B.emit o (B.select o g)        -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o (milestone 8)
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
+  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
+  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  pure (B.report obj r.2)
+-- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```
 
 The allocator and destruction live inside `Backend.x64.emit`, as
@@ -2037,10 +2036,18 @@ COMPILER-ARCH.md 6 planned, so `Backend` keeps its fields. Each pass is
 total and has no error branch, so `Main.compile_total` needs only the
 preservation lemmas: `Cfg.Ok`, `ShapeExtra` (the proposition x86-64's
 `ready` decides: `ShapeExtra.check_iff`, and `checkLinearised_ok` for
-the whole check) and `progExtra` through `ssa` (for `checkLinearised x64`,
-whose rows 8 and 9 in `docs/COMPLETENESS.md` stay, now after
-construction), and `Mx.Ok`, `NamesOk'`, `unitChecks` through
-`Alloc.unit` and `Destruct.unit`.
+the whole check) and `progExtra` through `ssa` and the level's passes
+(for `checkLinearised x64`, whose rows 8 and 9 in `docs/COMPLETENESS.md`
+stay, now after construction and the passes; `Proof.Opt.middleAt_x64`),
+and `Mx.Ok`, `NamesOk'`, `unitChecks` through
+`Alloc.unit` and `Destruct.unit`. The compiler's schedule's passes
+(`Opt.schedule`, through `compileWith`) also add no reference
+(`Opt.run_refs`), which carries the reference facts of
+emission's name and call checks on the selected unit, stated over the
+references the lowering gave; and they preserve `Pre`
+(`Opt.run_pre`), which supplies the call and return typing. Together
+these give `Proof.Emit.post_good`; placeability is separate, a fact of the
+emitted sections (`Placeable.emitUnit_placeable'`).
 
 Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
@@ -2049,7 +2056,11 @@ use). Since milestone 8's PR 1a the optimisation level is such an
 option, for selection's optional rules (`Select.correct_units` over
 each unit's `rulesFor`), and since PR 1c for the middle end's passes
 too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
-branches of each are proved. The main
+branches of each are proved. `compileWithPasses` also takes any pass
+list, which tests use to supply unchecked passes (a pass adding a
+reference to slot 999 is refused by `Backend.ready`, `noShape` in
+tests/lean/DriverTests.lean); the general preservation results hold
+only for passes that meet their obligations. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline

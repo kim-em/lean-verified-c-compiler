@@ -29,7 +29,9 @@ first slice of milestone 3 widened by each language slice of milestone 4
 in place, so that the main theorems keep one intake. The slices so far:
 the first slice (milestone 3), *all the integer types* and the first
 step of *structures and unions* (milestone 4: layout and member access,
-docs/design/SLICES.md).
+docs/design/SLICES.md). The bullets up to *Decision 72* describe the
+integer slice, `checkAt false`; the last bullet gives what the floats
+slice adds, and `check`, the shipped intake, is `checkAt true`.
 
 * **Types.** The integer types `_Bool`, `char`, `signed char`, `unsigned char`,
   `short`, `unsigned short`, `int`, `unsigned int`, `long`, `unsigned
@@ -80,7 +82,8 @@ docs/design/SLICES.md).
   slice does not place code at a requested alignment), and its parameters
   and locals have slice types and their natural alignment, and none is an
   explicit register variable. No file-scope `asm`; a file-scope `#pragma`
-  has no effect on the unit's code and is ignored.
+  has no effect on the unit's code and is ignored (with floats, a
+  file-scope `#pragma STDC FENV_ACCESS` is refused, below).
 * **Statements.** Expression statements, initialisations of locals
   (stores, zero initialisation and string steps, an array initialised
   from a literal's code units, `strArrOk`; of the whole object or of a subobject,
@@ -193,12 +196,14 @@ docs/design/SLICES.md).
   from the integer types, to `_Bool` by the truth value, and between the
   formats), assignment, compound assignment and `++`/`--` at a
   floating computation type. Not: arrays of or pointers to them,
-  qualified ones, the floating builtins, `#pragma STDC FENV_ACCESS`
-  (`fenvPragmas`). A structure's array member may be of a floating
-  type: its elements are initialised by stores at their offsets, but no
-  expression reaches them (that takes a pointer to a floating type). `check`, the intake of the
-  language the compiler accepts, is `checkAt false`: floats are not in
-  it yet.
+  qualified ones, the floating builtins, a file-scope `#pragma STDC
+  FENV_ACCESS` (`fenvPragmas`). A structure's or a union's array member
+  may be of a floating type: its elements are initialised by stores at
+  their offsets (an automatic initialisation through an array of arrays
+  is refused for every element type, `rowsOnPath`), but no expression
+  reaches them (that takes a pointer to a floating type). `check`, the intake of the
+  language the compiler accepts, is `checkAt true`: floats are in it
+  since #692's S3b.
 
 Only what the unit defines, and the declarations it uses, must be in the
 slice: an unused declaration from a header (`printf`, say) is ignored, and
@@ -1398,8 +1403,8 @@ type outside the slice is reported once, without its operands.
 `discarded` says that the value of the expression is discarded: it is an
 expression statement, the third clause of a `for`, the operand of a cast to
 `void` or the left operand of a comma (C17 6.8.3p2, 6.8.5.3p1, 6.3.2.2p1,
-6.5.17p2). With `floats` (the floats slice, not yet the compiled
-language), a floating constant of type `float` or `double` is in the
+6.5.17p2). With `floats` (the floats slice, the compiled language
+since #692's S3b, `check`), a floating constant of type `float` or `double` is in the
 slice, and so is an expression or a variable of a floating type
 (`QualType.flt?`). -/
 def checkExpr : Expr → (discarded : Bool := false) → (floats : Bool := false) → Result
@@ -1491,7 +1496,8 @@ def checkNode (loc : SrcPos) (ty : QualType) : ExprNode → (floats : Bool := fa
   -- With `floats`, also a floating comparison (`C.Red.cmpFlt`).
   | .cmp _ k a b _, true =>
     (if cmpKind k || fltCmpKind k then ok else
-      reject "slice.expr" loc "a comparison outside integer, floating and pointer comparison") ++
+      reject "slice.expr" loc
+        s!"a comparison of '{QualType.show a.ty}' values outside the supported integer, floating and pointer comparisons") ++
       checkExpr a (floats := true) ++ checkExpr b (floats := true)
   | .ptrAdd p i _ _, fl => checkNoVoidArith loc p ++ checkExpr p (floats := fl) ++ checkExpr i (floats := fl)
   -- Pointer subtraction (`C.Red.ptrDiff`, C17 6.5.6p9). Not of `void *`
@@ -2807,8 +2813,12 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
 or holds a complex or atomic type (`CType.unmodelled`). A restriction
-of the slice, which has no values of these types in structures and
-unions; their compatibility across units the link check establishes as
+of the slice, which admits no members of these types in the structures
+and unions reachable from the declarations it checks (`checkLinkReach`'s
+roots): an unused declaration reaching such a structure passes the
+intake, and the separate-link check refuses it when another unit
+contributes the symbol (`CLinkCheck.enumUnitsOK`; DriverTests
+`link_enum_unused`); their compatibility across units the link check establishes as
 C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
@@ -2827,9 +2837,12 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics has no values of an
-enumerated type, so the slice keeps them out of structures and unions,
-as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics carries an enumerated
+type's values through its compatible integer type, C17 6.7.2.2p4, but
+has no load of an enumerated member object, and the aggregate value
+store, `PadStore`, needs a layout, `LaidOut`, that it cannot establish
+for one, so the slice keeps them out of structures
+and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -3899,11 +3912,15 @@ docs/design/ABI-MATCH.md, section 4): a function the unit defines whose
 type or parameters `C.DefCovered` does not cover. The environment may
 call any shared definition, and a call in to an uncovered one is the
 environment's violation (`C.Event.callInUncovered`), whatever the
-compiled code does, so the compiler keeps such a definition out. The
-rest of the slice already rejects most of what `DefCovered` excludes
-(structures, unions, enumerated, floating and atomic parameters and
-results, K&R and variadic definitions); this rejects the rest, a
-`va_list` parameter (`C.isVaListParam`). -/
+compiled code does, so the compiler keeps such a definition out.
+`DefCovered` excludes a result `C.RetCovered` does not cover, a variadic
+definition, and a parameter whose passed type is no scalar of the ABI
+(`C.abiScalar`: a structure or union, `long double`), is a `va_list`, is
+declared with an enumerated type, or is a K&R one whose recorded atomic
+passed type the promotions change (`C.promoChanges`). The rest of the
+slice already rejects most of these by itself (`checkFunction`, the
+type checks); this rejects the rest, such as a `va_list` parameter
+(`C.isVaListParam`). -/
 def checkCovered (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b => if C.DefCovered Target.x86_64_linux p.composites p.enums f.type b then ok else
@@ -3919,8 +3936,8 @@ order of the unit's globals and functions. Definitions are checked whole;
 a declaration only when the unit refers to it, and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
-operations, *The floats slice behind its flag*), which is not yet the
-language the compiler accepts (`check`). -/
+operations, *The floats slice behind its flag*), which is the language
+the compiler accepts since #692's S3b (`check := checkAt true`). -/
 def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
   -- The target, and with `floats` the floating environment's pragmas.
@@ -3963,19 +3980,18 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
     (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
 
 /-- **The intake's decision for the language the compiler accepts**:
-`checkAt` without the floats slice. This is the one place the slice's
+`checkAt` with the floats slice. This is the one place the slice's
 floats flag is pinned (with `Typed.check` for the typing facts): the
-compiler does not compile floating code yet (its selection refuses it,
-docs/design/FLOATS.md, *Status (floats PR 3b-1)*), and when it does,
-this becomes `checkAt true`. -/
-def check (p : Program) : Array Rejection := checkAt false p
+compiler compiles floating code since #692's S3b
+(docs/design/FLOATS.md, section 16). -/
+def check (p : Program) : Array Rejection := checkAt true p
 
 /-- The slice with or without floats, as a source predicate: `checkAt`
 finds nothing. -/
 def InSliceAt (floats : Bool) (p : Program) : Prop := (checkAt floats p).isEmpty = true
 
 /-- **The first slice**, as a source predicate: `check` finds nothing.
-It is the slice without floats (`InSliceAt false`), the language the
+It is the slice with floats (`InSliceAt true`), the language the
 compiler accepts. -/
 def InSlice (p : Program) : Prop := (check p).isEmpty = true
 
@@ -3993,7 +4009,7 @@ theorem InSliceAt.strings {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
   · rfl
 
 /-- `InSliceAt.strings` for the first slice. -/
-theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings (fl := false) h
+theorem InSlice.strings {p : Program} (h : InSlice p) : stringsOk p = true := InSliceAt.strings h
 
 /-! ## Unused header definitions
 
@@ -4006,10 +4022,34 @@ definition when nothing the unit keeps refers to it (`prune`), and then
 checks the rest (`check`): a use of a helper, through a macro or
 directly, keeps it, and it is checked whole like any other definition.
 
-The provenance is the frontend's: the files that the preprocessor's line
-markers flag as system headers (flag 3, `LeanCFrontend.FrontendResult.systemFiles`).
-These are the host's headers and the frontend's own, which it puts on the
-`-isystem` path; a user file is one only with `#pragma GCC system_header`.
+On the ordinary source path the provenance is the frontend's: the
+presumed file names of the tokens whose file is a system header by its
+include context (`sysFile`, which the lexer takes from a line marker's
+flag 3 only when the marker enters a file, returns to one or names
+another file; `LeanCFrontend.FrontendResult.systemFiles`). The line
+markers the preprocessor emits, and the presumed names they give, decide
+it. A file can become a system file in several ways: it is found through
+the system search path (the frontend's own, which it puts on the
+`-isystem` path, the host's, and those of `C_INCLUDE_PATH`); it is a
+quoted header found beside a system includer, whose status it inherits;
+it is an included file (in the primary file the pragma is ignored, with
+a warning) that uses `#pragma GCC system_header`, and an emitted marker
+carrying flag 3 then enters or returns to it or names another presumed
+file (the return from a nested include actually entered, or a change of
+presumed file name), not before; or its input has a GNU marker with
+flag 3, and the marker the preprocessor emits for it enters or returns
+to a file or names another presumed file (a header beginning
+`# 1 "h.h" 3`, whose presumed name `h.h` differs from the resolved path,
+`headerIntake` in tests/lean/DriverTests.lean). An emitted marker with
+neither flag 1 nor flag 2 that keeps the presumed name changes only its
+tokens' flag at the lexer, though the preprocessor's updated status can
+still pass to a quoted child or appear on a later return marker. The conditions are in
+docs/LVCC-COMPILE.md (*The record*, the `intakeInputs` row). A frozen
+unit's system files are not these. They are classified from its pinned
+record's manifest (its search order and `system` flags), the recorded
+inclusion searches, and the identity and read observations; a
+linemarker's flag is no evidence there (docs/LVCC-COMPILE.md, *Frozen
+units*, *The classification*).
 The pruned unit, not the elaborated one, is the unit of the slice predicate
 and the one compiled (`intake`), so the two cannot differ. Removing a
 definition with internal linkage that nothing kept refers to does not

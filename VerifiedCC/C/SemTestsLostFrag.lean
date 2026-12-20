@@ -801,9 +801,11 @@ theorem bool_dead :
 on the pinned binary32 target the copied low byte leaves zero or a
 subnormal, a value of `float` C17 keeps (6.2.6.1p4, 7.24.2.1p2). Here,
 once `local` is dead, the load of `f` gives a `mixed` value (`Decode.flt`
-needs every byte's integer value). The compiler's default intake refuses
-floating objects and loads today (`slice.type`); this pins the
-semantics' load, on `wideDead`'s installed fragment, not the copy. -/
+needs every byte's integer value). Floating objects and loads are in the
+compiler's default intake since #692 S3b, so this is reachable from
+source (tests/lean/StructsTests.lean's `c17-143` floating guards); this
+pins the semantics' load, on `wideDead`'s installed fragment, not the
+copy. `double_dead` is the same for `double`. -/
 
 /-- `float`. -/
 def fltQT : QualType := .mk (.float .float) {} none
@@ -870,6 +872,92 @@ theorem float_dead :
     obtain ⟨rfl, rfl⟩ := resolve_blk hr
     rw [hblk] at hb; cases hb
     change Mem.Decode wideDead _ (Mem.getBytes uBlk 0 4) _ _ at hd'
+    rw [hbytes] at hd'
+    obtain ⟨bs, rfl⟩ := hdec _ _ hd'
+    exact ⟨_, _, rfl⟩
+  | _ => first | contradiction | simp_all
+
+/-- `d` after the copy: `p`'s fragment 0, then seven zero bytes. -/
+def dBlk : Block := objN 8 8 fun j => if j = 0 then .frag (.blk 2 0) 0 else .int 0
+
+/-- The memory after the inner block's exit, with `d` as block 1. -/
+def dblDead : Mem := lfDead.update 1 dBlk
+
+/-- `double`. -/
+def dblQT : QualType := .mk (.float .double) {} none
+
+/-- `d` as an lvalue. -/
+def dL : Ast.Expr := .mk (.var (.local "d")) dblQT .lvalue default
+
+/-- The lvalue conversion of `d` (block 1). -/
+def dblR : RExpr := .op (.conv .lvalue dL false false) dblQT [.loc (.blk 1 0) []]
+
+/-- The bytes of `d`. -/
+def dBytes : List AByte := .frag (.blk 2 0) 0 :: List.replicate 7 (.int 0)
+
+/-- **A `double` load once `local` is dead** gives a `mixed` value, and
+nothing else, as `float_dead` (binary64; C17 keeps zero or a subnormal,
+6.2.6.1p4, 7.24.2.1p2). This flips when C2 of #267's indeterminate-read
+fix lands. -/
+theorem double_dead :
+    (∃ r m', Red ctxA dblR dblDead r m') ∧
+      ∀ r m', Red ctxA dblR dblDead r m' → ∃ bs fp, r = .val (.mixed bs) fp := by
+  have hnl : ¬ Mem.LivePtr dblDead (dblDead.norm (.blk 2 0)) := by
+    rintro ⟨blk, hb, ha⟩
+    simp [dblDead, lfDead, innerBlocks, lfCopied, lfMem, lfMem0, Mem.freeAll, Mem.free, Mem.update] at hb
+    subst hb; simp at ha
+  have hbytes : Mem.getBytes dBlk 0 8 = dBytes := by
+    simp [dBlk, dBytes, objN, Mem.getBytes, List.range, List.range.loop]
+  have hnone : dblDead.intBytes dBytes = none := by decide +kernel
+  have hex : ∀ m', Mem.ExposeFrags dblDead dBytes m' → m' = dblDead := by
+    intro m' h
+    simp only [dBytes, List.replicate] at h
+    cases h with
+    | fragLive hl _ _ => exact absurd hl hnl
+    | other hne _ => exact absurd rfl (hne _ _)
+    | fragDead _ h =>
+      cases h with
+      | other _ h =>
+        cases h with
+        | other _ h =>
+          cases h with
+          | other _ h =>
+            cases h with
+            | other _ h =>
+              cases h with
+              | other _ h =>
+                cases h with
+                | other _ h =>
+                  cases h with
+                  | other _ h =>
+                    cases h; rfl
+  have hdec : ∀ m' v, Mem.Decode dblDead (.flt .f64) dBytes m' v → ∃ bs, v = .mixed bs := by
+    intro m' v hd
+    cases hd with
+    | flt he hi => have := hex _ he; subst this; rw [hnone] at hi; cases hi
+    | indet _ _ he _ => exact ⟨_, by simp only [Chunk.isByte, Chunk.size, FFmt.bytes]; rfl⟩
+  have hd : Mem.Decode dblDead (.flt .f64) dBytes dblDead (.mixed (dBytes.map dblDead.intAByte)) := by
+    have h := Mem.Decode.indet (c := .flt .f64) (bs := dBytes) (by decide) (by decide)
+      (.fragDead (i := 0) hnl (.other (by simp) (.other (by simp) (.other (by simp) (.other (by simp) (.other (by simp) (.other (by simp) (.other (by simp) .nil)))))))) hnone
+    simpa [Chunk.isByte, Chunk.size, FFmt.bytes] using h
+  have hblk : dblDead.blocks 1 = some dBlk := by simp [dblDead, Mem.update]
+  have hl : Mem.Load dblDead (.flt .f64) 8 (.blk 1 0) 1 0 dblDead (.mixed (dBytes.map dblDead.intAByte)) :=
+    .mk (.blk hblk (by decide) (by decide) (by decide) (aligned_blk _ _ _ _ _ hblk (by decide) (by decide)))
+      hblk (by
+        show Mem.Decode dblDead (.flt .f64) (Mem.getBytes dBlk 0 8) _ _
+        rw [hbytes]; exact hd)
+  refine ⟨⟨_, _, .load (c := .flt .f64) (al := 8) rfl rfl (.ofNonChar hl (fun _ h => by cases h)) (noClash _ _ (by simp))⟩, ?_⟩
+  intro r m' h
+  cases h with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hc hl _ =>
+    simp [accessOf, chunkOf, alignOf, dblQT, dL, fltFmt] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    replace hl := hl.load_of_nonChar (fun _ h => by cases h)
+    obtain ⟨hr, hb, hd'⟩ := hl
+    obtain ⟨rfl, rfl⟩ := resolve_blk hr
+    rw [hblk] at hb; cases hb
+    change Mem.Decode dblDead _ (Mem.getBytes dBlk 0 8) _ _ at hd'
     rw [hbytes] at hd'
     obtain ⟨bs, rfl⟩ := hdec _ _ hd'
     exact ⟨_, _, rfl⟩

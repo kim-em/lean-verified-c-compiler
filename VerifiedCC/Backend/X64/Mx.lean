@@ -237,7 +237,28 @@ structure Func where
   params : List (Bits × VReg)
   entry : Label
   blocks : List (Label × Block)
+  /-- The presumed source positions of the blocks' code, by label
+  (`IR/Pos.lean`): one per instruction of a body, and the terminator's.
+  No semantics reads it; emission's line rows will (D1b2). -/
+  pos : PosTable := []
+  /-- The position of the function's definition (`IR/Pos.lean`: D1b2's
+  rows before the first positioned code, the prologue). No semantics
+  reads it. -/
+  declPos : Option LinePos := none
   deriving DecidableEq, Repr
+
+/-- The label of the first entry of `pos`, in table order, that is not
+the shape of the blocks: not a block's, a repeat of an earlier entry's
+label, or with a body of a different length (`PosTable.misaligned`). -/
+def Func.posMisaligned (f : Func) : Option Label :=
+  f.pos.misaligned (f.blocks.map fun lb => (lb.1, lb.2.body.length))
+
+/-- The function without its positions. -/
+def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
+
+/-- `pos` has the shape of the blocks (`IR/Pos.lean`): what emission's
+line rows check before reading it. -/
+def Func.posAligned (f : Func) : Bool := f.posMisaligned.isNone
 
 structure Unit where
   target : String

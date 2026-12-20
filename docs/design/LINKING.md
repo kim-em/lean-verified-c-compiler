@@ -179,7 +179,9 @@ type's and ignores it, which the frontend could give to the entity, is
 refused, with some GCC honours, docs/COMPLETENESS.md).
 
 **The link-model rule: hidden symbols are not preemptible.** In the
-executables checked (non-PIE and PIE; `-shared` is refused) no name of
+executables checked (non-PIE and PIE; a shared object, which the
+driver's `-shared` links and checks, has its own rules, docs/DRIVER.md,
+*Shared objects*, and docs/design/CODE-MODELS.md, section 10) no name of
 our units is preemptible at all: `Linked.model` has `pre = false`
 (*Symbol resolution and preemption*). Visibility does not change the static
 binding of an admitted link (a hidden definition is still the one
@@ -721,11 +723,17 @@ their replay, the listing of discards, any of which may refuse the link
 before it). It runs after a link `lean-cc` performs of C units it compiled in
 the same invocation (or replayed from their records), with those of them
 the link kept (`CUnit.unitOfObj`; docs/DRIVER.md, *Units the link
-discarded*) and the foreign functions their prototyped declarations name with their
+discarded*), the foreign functions their prototyped declarations name with their
 contracts (`CUnit.foreignOf`, through `ImageCheck.protosOf` since decision
-50's PR C2c removed `Open.extOf`; the arity-dependent checks stay until
-PR C3 removes them), and fails the build listing
-every problem. It runs on **freestanding links** (`-nostdlib`): the
+50's PR C2c removed `Open.extOf`), and, separately, the units' prototypes
+(`protos`, `CUnit.protosOfTagged`). The prototype comparison
+`ImageCheck.arityProblems` reads both, and they can differ on a
+standalone check, where an explicit `--foreign` contract can disagree
+with the derived prototype. The planned PR C3 removes the link model's
+arity gates, `LinkError.arity` and `noArity`, but not these inputs.
+`postLink` fails the build and lists the diagnostics the image checker
+returns (a reader or model error is returned before the later checks
+run). It runs on **freestanding links** (`-nostdlib`): the
 driver links them with `-static -no-pie -Wl,--emit-relocs` and its own
 startup object first (`Driver.startupAsm`: `_start` calls `main`, the
 return site is `__vcc_env_ret`, the process exits with `main`'s result),

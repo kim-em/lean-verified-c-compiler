@@ -1159,8 +1159,10 @@ each:
   the fragment's pointer, normalised, is into a dead block). C2 of #267's indeterminate-read fix gives it that value
   (docs/design/CHOICE-ORACLE.md, section 9) before PR 4, on the
   character, `_Bool`, wider integer and floating loads (every decode
-  through `Mem.intBytes`; floating objects and loads are refused by the  compiler's
-  default intake today, `slice.type`; a resolved `_Bool` byte
+  through `Mem.intBytes`; floating objects and loads are in the
+  compiler's default intake since #692 S3b, reached through a structure's floating
+  member, so C2 must cover them too (`SemTestsLostFrag.float_dead`,
+  `double_dead`); a resolved `_Bool` byte
   of 0 or 1 decodes, any other still fails `Decode.bool`'s check) and on
   the boundary reads (`Mem.ReadOK`,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,

@@ -882,8 +882,9 @@ so `tgt-btc-stack` now drops that register (`Operation.offsetReg` gives
 `none` for `btc`) and is still killed by `nonOperand_not_stackInstr`;
 `tgt-idx-ignored`, `tgt-narrow-stack` and `tgt-narrow-trunc` patch the
 new `StackAddr` body (`opAddrOff I aw a r p off = ...`) with the same
-expectations. Kraken has no other bit-test operation (`bt`, `bts`,
-`btr`). Each mutation keeps every constructor and the arity of every
+expectations. (Kraken also has the bit tests `bt`, `bts` and `btr`,
+whose forms with a memory destination and a register bit index take the
+same word offset, `Operation.offsetReg`; this review covered `btc`.) Each mutation keeps every constructor and the arity of every
 definition and match arm, and its named test fails on the meaning: the
 guard fault is no longer a stack access, or a `decide` on the computed
 addresses comes out the other way.
@@ -5485,14 +5486,16 @@ a member*).
 
 ## Floats PR 3b-1 (the floats slice's flag on the intake)
 
-The intake of the language the compiler accepts is pinned off the
-floats slice: `Slice.check := checkAt false`
+The intake of the language the compiler accepts is pinned to the
+floats slice since #692's S3b: `Slice.check := checkAt true`
 (`VerifiedCCSpec/Frontend/Slice.lean`; docs/TRUST.md, *The floats
-slice's flag*). Run once: killed in its named test.
+slice's flag*); before S3b it was `checkAt false`, and the pin mutants
+went the other way. Run once at S3b: killed in its named test.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `fl3b-slice-pin` | Frontend/Slice | check: the intake admits the floats slice (`checkAt true`), so a `double` local is accepted | tests/lean/IntakeTests `float_unit_rejected` | the `floatsOnly` `#guard`s |
+| `fl3b-slice-pin` | Frontend/Slice | check: the intake drops the floats slice (`checkAt false`), so a `double` local is refused | tests/lean/IntakeTests `float_unit_rejected` | the `ids?` `#guard`s on floating sources (the `floatsOnly` ones name the flag, so they do not read the pin) |
+| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts drop the floats slice (`checkAt false`), so a `double` result is refused | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
 | `fl3b-fenv-pragma` | Frontend/Slice | fenvPragmas: with floats, a file-scope `#pragma STDC FENV_ACCESS` is not refused | tests/lean/IntakeTests `fenv_pragma_floats_rejected` | the `slice.fenv` `#guard`s |
 | `fl3b-fltnode-comma` | Frontend/Typed | fltNode: a floating comma is taken for `node'`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
 | `fl3b-fltnode-tovoid` | Frontend/Typed | fltNode: a cast of a floating value to `void` is taken for `nodeF`, which refuses it | VerifiedCC/IR/Lc/LowerTests `typed_flt_nodes` | |
@@ -5532,7 +5535,6 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 `m4s-rb69-comp-case`, `m4s-rb69-comp-switch-ctl` and
 `m4s-rb69-comp-label`. Run once with the three `isFenvAccess` mutations
 (`-j 8`): all 33 killed in their named tests.
-| `fl3b-typed-pin` | Frontend/Typed | Typed.check: the typing facts admit the floats slice (`checkAt true`), so a `double` result is accepted | VerifiedCC/IR/Lc/LowerTests `typed_check_pin` | |
 
 ## The home unit of an external definition (semantics first)
 
