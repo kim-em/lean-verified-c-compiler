@@ -29,9 +29,13 @@ together, following the shapes `Lower.stmt` gives each statement:
 
 The lowering itself is not changed: this is a separate function of its
 input and output. Where `b` is not of the shape this walk expects (a
-lowering this walk has not been taught), the whole subtree takes the
-enclosing position (`fit`), so the result always has one position per
-node (`sitePos_length`), and only its precision depends on the shapes.
+lowering this walk has not been taught: an unknown pattern, or a part
+whose positions are not as many as its nodes), the whole subtree takes
+the enclosing position (`fit`), so the result always has one position
+per node (`sitePos_length`), and only its precision depends on the
+shapes. The walk matches constructors and counts, not meaning: that an
+`ite`'s first arm is the `then` arm, say, is `Lower.stmt`'s order, which
+a lowering that swapped the arms would break unseen.
 -/
 
 namespace VerifiedCC.Compile.LowerPos
@@ -79,9 +83,13 @@ def clausePos (vars : Vars) : Stmt → Option LinePos
   | .init x steps => initPos? vars x steps
   | _ => none
 
-/-- The enclosing position a statement of a block sees, the statement
-before it having position `prev` as a first clause: a `for` with a first
-clause and neither a condition nor a step has its first clause's. -/
+/-- The enclosing position a statement of a block sees, `prev` being
+the first position of the statements before it in the block (all a
+first clause's, when it is a `for` with one): a `for` with a first
+clause and neither a condition nor a step has its first clause's, the
+first of its statements' (a declaration of several objects is several
+initialisations; one without an initialiser has its declarator's,
+`initPos?`). -/
 def stmtEnc (enc : LinePos) (prev : Option LinePos) : Stmt → LinePos
   | .for none none _ .none => enc
   | .for none none _ _ => prev.getD enc
@@ -123,7 +131,7 @@ def walkArr (vars : Vars) (enc : LinePos) : Array Stmt → Lc.Stmt → List Line
   | ⟨ss⟩, b => walkList vars enc none ss b
 
 /-- As `Lower.seqList`: none is `skip`, one is itself, more a `seq`.
-`prev` is the first-clause position of the statement before (`stmtEnc`).
+`prev` is the first first-clause position of the statements before (`stmtEnc`).
 Each case has one position per node of `b` when its parts do, so the
 rest of the list needs no `fit` (which would measure each suffix again). -/
 def walkList (vars : Vars) (enc : LinePos) (prev : Option LinePos) : List Stmt → Lc.Stmt → List LinePos
@@ -133,7 +141,7 @@ def walkList (vars : Vars) (enc : LinePos) (prev : Option LinePos) : List Stmt �
     fit e b (walk vars e s b)
   | s :: ss, .seq a r =>
     let e := stmtEnc enc prev s
-    enc :: (fit e a (walk vars e s a) ++ walkList vars enc (clausePos vars s) ss r)
+    enc :: (fit e a (walk vars e s a) ++ walkList vars enc (prev.orElse fun _ => clausePos vars s) ss r)
   | _, b => fill enc b
 end
 
@@ -150,7 +158,7 @@ theorem sitePos_length (d : LinePos) (s : FunctionBody) (b : Lc.Stmt) : (sitePos
   fit_length d b _
 
 /-- The position of a function's definition: its defining declaration's
-(the last `DeclLoc` with status `definition`: a GNU `extern inline`
+(the last `DeclLoc` with status `definition`: a GNU inline-only
 body before it is replaced by the definition that follows, whose body
 the frontend keeps), else the function's own (`FunctionDecl.loc`). It is
 the declarator's position, which is not always GCC's prologue line (GCC

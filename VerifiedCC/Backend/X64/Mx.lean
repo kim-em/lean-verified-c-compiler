@@ -235,8 +235,9 @@ structure Func where
   declPos : Option LinePos := none
   deriving DecidableEq, Repr
 
-/-- The first label at which `pos` is not the shape of the blocks: not
-a block's, listed twice, or with a body of a different length. -/
+/-- The label of the first entry of `pos`, in table order, that is not
+the shape of the blocks: not a block's, a repeat of an earlier entry's
+label, or with a body of a different length (`PosTable.misaligned`). -/
 def Func.posMisaligned (f : Func) : Option Label :=
   f.pos.misaligned (f.blocks.map fun lb => (lb.1, lb.2.body.length))
 

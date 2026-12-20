@@ -50,7 +50,8 @@ shape, and the tests run it after every pass.
 namespace VerifiedCC.IR
 
 /-- A presumed source position (C17 6.10.4: after `#line`): the file
-name, as spelled, and the line, of a frontend `SrcPos`. No column: the
+name, copied verbatim from the frontend's `SrcPos.file` (after the
+frontend has interpreted the directive's string literal), and the line. No column: the
 line rows D1b2 plans write none (D1b3 refuses `-gcolumn-info`), though
 DWARF's line program has a column. Neither is checked here; what the
 line table accepts is D1b2's. -/
@@ -75,9 +76,11 @@ abbrev PosTable := List (Label × BlockPos)
 /-- The positions of block `l` (none for a block the table does not list). -/
 def PosTable.find (t : PosTable) (l : Label) : Option BlockPos := (t.find? (·.1 == l)).map (·.2)
 
-/-- The first label of `t` that is not one of the blocks `lens` (the
-labels with their bodies' lengths), or is listed twice, or whose body
-positions are not as many as the block's instructions. -/
+/-- The label of the first invalid entry of `t`, in table order: one
+whose label is not one of the blocks `lens` (the labels with their
+bodies' lengths), or repeats an earlier entry's (a label's first entry
+is not itself invalid for the repeat), or whose body positions are not
+as many as the block's instructions. -/
 def PosTable.misaligned (lens : List (Label × Nat)) (t : PosTable) : Option Label :=
   let m : Std.HashMap Label Nat := lens.foldl (fun m ln => if m.contains ln.1 then m else m.insert ln.1 ln.2) {}
   go m {} t

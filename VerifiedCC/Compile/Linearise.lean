@@ -231,8 +231,13 @@ and jump the statement's, a scope's `alloc` and `free` the scope's, a
 `ret` or `trap` its own; a jump `go` adds to join control flow (an arm's
 end, a loop's back edge, a label's entry) and the `ret none` of falling
 off the end of the body (`body`) have none. (A hosted `main`'s falling
-off the end is the frontend's own `return 0`, a statement with the
-definition's position.) -/
+off the end is the frontend's own `return 0`, whose `0` has the position
+the frontend gives it, the start of the definition, which can be another
+line than `declPos`, the declarator's.) A jump `matP` folds into the
+edge before it (a bodyless, argument-free jump, as of an unbraced
+`if (x) goto out;` or a bare `break`) leaves no code, and so no
+position: the positions are those of the instructions and terminators
+that remain. -/
 
 /-- A tail with the position of each instruction and of the terminator. -/
 abbrev TailP := List (Cfg.Inst × Option LinePos) × (Cfg.Term × Option LinePos)

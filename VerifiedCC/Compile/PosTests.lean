@@ -302,6 +302,14 @@ def src4 : String := "void f(int x)
     break;
   }
   char s[] = \"hi\";
+  for (int j = 0,
+       k = 1;;) {
+    break;
+  }
+  for (int m = 0,
+       n;;) {
+    break;
+  }
 }
 "
 
@@ -313,9 +321,19 @@ def checkFixture4 : IO Unit := do
   -- Each `break` jumps at its `for`'s first clause's line (3, 6), not the definition's (1).
   let jumps := (cfgBlocks g).filterMap fun b => match b.2.1 with | .jump _ => b.2.2 | _ => none
   check (3 ∈ jumps && 6 ∈ jumps) s!"fixture 4: jump lines {jumps}"
+  -- A declaration of two objects, over two lines, is one clause: its
+  -- first line (10, 14), not its last object's (11, 15), initialised or not.
+  check (10 ∈ jumps && 14 ∈ jumps && !(11 ∈ jumps) && !(15 ∈ jumps)) s!"fixture 4: jump lines {jumps}"
   -- The string's stores have the declarator's line, 9.
   check (9 ∈ cfgLines g) s!"fixture 4: lines {cfgLines g}"
-  check ((cfgLines g).all (· ∈ [1, 3, 6, 9])) s!"fixture 4: lines {cfgLines g}"
+  check ((cfgLines g).all (· ∈ [1, 3, 6, 9, 10, 11, 14, 15])) s!"fixture 4: lines {cfgLines g}"
+  -- The functions' own checks refuse a table with an entry for no block.
+  let bad := { g with pos := g.pos ++ [(999, ({ body := [] } : BlockPos))] }
+  check (!bad.posAligned && bad.posMisaligned == some 999) s!"fixture 4: Cfg.Func.posAligned accepts an entry for no block"
+  let m ← mxFn s.sel "f"
+  check m.posAligned "fixture 4: the selected table is not aligned"
+  let badM := { m with pos := m.pos ++ [(999, ({ body := [] } : BlockPos))] }
+  check (!badM.posAligned && badM.posMisaligned == some 999) s!"fixture 4: Mx.Func.posAligned accepts an entry for no block"
 
 /-! ### Fixture 5: a terminator's tile with code
 
@@ -357,7 +375,7 @@ def checkDefPos : IO Unit := do
   -- A prototype at 1, the definition at 5: the definition's, whatever `loc` says.
   check ((LowerPos.defPos { f with declLocs := #[declAt 1 .declaration, declAt 5 .definition] }).line == 5)
     "defPos: the definition after a prototype"
-  -- A GNU `extern inline` body at 3 replaced by the definition at 7: the last.
+  -- A GNU inline-only body at 3 replaced by the definition at 7: the last.
   check ((LowerPos.defPos { f with declLocs := #[declAt 3 .definition, declAt 7 .definition] }).line == 7)
     "defPos: the last of two definitions"
   -- A redeclaration at 9 after the definition at 5: still the definition's.
@@ -378,6 +396,8 @@ def checkAligned : IO Unit := do
   check (PosTable.misaligned lens [(0, bp 1)] == some 0) "a short body"
   check (PosTable.misaligned lens [(0, bp 3)] == some 0) "a long body"
   check (PosTable.misaligned lens [(1, bp 1), (0, bp 1)] == some 1) "the first offender"
+  check (PosTable.misaligned lens [(0, bp 2), (2, bp 0), (0, bp 2)] == some 2) "the first invalid entry, before a repeat"
+  check (!PosTable.aligned lens [(2, bp 0)] && PosTable.aligned lens [(1, bp 0)]) "PosTable.aligned"
 
 /-! ### The corpus: alignment after every pass, and the same output -/
 
@@ -387,8 +407,8 @@ last after preparation, just before placement and emission. -/
 def objWith (erL : Lc.Func → Lc.Func) (erC : Cfg.Func → Cfg.Func) (erM : X64.Mx.Func → X64.Mx.Func)
     (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Obj := do
   let lc ← lower p
-  checkLowered p lc
   let lc := { lc with funcs := lc.funcs.map erL }
+  checkLowered p lc
   let er : Cfg.Unit → Cfg.Unit := fun g => { g with funcs := g.funcs.map erC }
   let g := er (ssa (er (linearise lc)))
   let r := Opt.run o g
