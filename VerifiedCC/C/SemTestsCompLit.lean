@@ -435,19 +435,20 @@ theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExp
     exact (bfNone hbf rfl).elim
   | litZeroBF _ _ hs => simp [stA] at hs
 
-/-- The stores of `(int[3]){[0 ... 1] = i, [2] = ++i}`: the frontend
-replicates a range's value that it deems free of side effects, giving
-each of the range's two elements a store of the same expression term, at
-the same source position (`frontend_lit_range_shared`; here both are
-`iR`), and `++i` its own. -/
+/-- The stores of `(int[3]){[0 ... 1] = i, [2] = ++i}` with the range's
+value replicated, as a direct AST client may give them: each of the
+range's two elements a store of the same expression term, at the same
+source position (here both are `iR`), and `++i` its own. The pinned
+frontend instead holds `i` in a `__range.N` temporary, since its
+decision 56 (`frontend_lit_range_shared`). -/
 def iR : Ast.Expr := ex (.conv .lvalue (.mk (.var (.local "i")) intTy .lvalue default) false false)
 def incI : Ast.Expr := ex (.incDec true true (.mk (.var (.local "i")) intTy .lvalue default) (.signed 32) intTy false)
 def int3Ty : QualType := .mk (.array intTy (.fixed 3)) {} none
 def rngSteps : Array InitStep := #[.store #[.element 0] iR, .store #[.element 1] iR, .store #[.element 2] incI]
 
 /-- **A range's value is evaluated once** (as GCC 11.5 at `-O0` does):
-in `(int[3]){[0 ... 1] = i, [2] = ++i}`, whose range the frontend
-replicates (`rngSteps`), the hold step (`Red.litHold`) takes the value
+in `(int[3]){[0 ... 1] = i, [2] = ++i}`, with the range replicated
+(`rngSteps`), the hold step (`Red.litHold`) takes the value
 of `i` evaluated for element 0 and holds it for every pending store
 with the same expression term (`litHold`), here elements 0 and 1
 together, so `i` is not evaluated again. What is checked is that hold
