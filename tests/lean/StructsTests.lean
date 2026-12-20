@@ -1409,4 +1409,24 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
   trivial
 
+/-! ### An incomplete table entry with members (a malformed table) -/
+
+/-- `extern struct s g;` with `struct s` incomplete, as the frontend
+elaborates it (no members), and the same program with a member written
+into the incomplete entry by hand (a `volatile int`), which no C program
+elaborates to: the intake refuses that entry (`Slice.checkIncomplete`),
+whether or not the unit uses the declaration. -/
+def incompleteProg : Option Ast.Program := elab? "struct s; extern struct s g; int main(void) { return 0; }"
+
+def withMember (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.map fun d =>
+      if d.complete then d else
+        { d with members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] } }
+
+theorem incomplete_with_members : True := by
+  run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.id)) (some ["slice.type"])
+  run_tac expectEq (incompleteProg.map fun p => ((Slice.check (withMember p)).toList.map (·.message)).any (·.startsWith "the structure or union table has an incomplete entry 's' that lists members")) (some true)
+  trivial
+
 end VerifiedCC.StructsTests

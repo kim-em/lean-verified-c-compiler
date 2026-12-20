@@ -4219,6 +4219,22 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
+/-- **No incomplete entry with members**: the frontend gives an
+incomplete structure or union (C17 6.7.2.1p8: declared, not defined)
+no members, so a table entry that is incomplete but lists members is a
+malformed table, which no C program elaborates to, and is refused,
+every entry whether or not the unit uses it. Such an entry's members
+would otherwise reach the semantics through an unused declaration of
+its type (`C.CompMatch` compares the members of complete entries only):
+its block's volatile bytes (`C.volRanges`, `InitBlock.objEnv`) would be
+the members'. -/
+def checkIncomplete (p : Program) : Result :=
+  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
+  | some d =>
+    reject "slice.type" { file := "", line := 0, col := 0 }
+      s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)"
+  | none => ok
+
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
@@ -4342,7 +4358,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
+    (checkIncomplete p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's
