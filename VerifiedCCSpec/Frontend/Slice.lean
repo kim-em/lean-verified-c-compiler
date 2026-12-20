@@ -1735,8 +1735,10 @@ local's initialiser at its own step, in place (lean-c-frontend's decision
 56, lean-c-frontend#318: no value is hoisted into a temporary before the
 object's stores), so an ordinary self-reference needs no special case for
 a hoist. The step's expression need not be the one written in C: a GNU
-range's `__range.N` temporary gives its first surviving store an
-assignment to the temporary and the later ones a read of it
+range's `__range.N` temporary, one per qualifying expression leaf, gives
+that leaf's first surviving store an assignment to the temporary and its
+later ones a read of it (no assignment when every store of that leaf is
+overridden)
 (`replicatedAt?` counts both). -/
 def Expr.initPure (v : Expr) : Bool := Expr.readsNothing v
 
