@@ -1,0 +1,181 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCCLogic
+import LeanCFrontend.Frontend
+
+/-! Tests of `VerifiedCCLogic`'s lvalues other than variables (`locVal`,
+`VerifiedCCLogic/Lvalue.lean`): a member read through a pointer, `&` of
+a member, and a pointer conversion, each checked against the frontend's
+AST and evaluated against `C.Step` with `exec_ret`; and checks that the
+side conditions of `memberPtr` and `castPtr` bite. -/
+
+namespace VerifiedCC.LvalueTests
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic
+
+def parse' (file src : String) : Except (List String) Ast.Program :=
+  let opts : LeanCFrontend.Options := {}
+  let (tu, ds, sys) := Syntax.parseTextFull opts.dialect file src
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else
+  let (p, ds) := Elab.elaborate opts sys tu
+  if ds.any (·.severity == .error) then .error ((ds.filter (·.severity == .error)).map (·.id)).toList else .ok p
+
+def src : String :=
+  "struct s { int a; long b; }; long f(struct s *p) { return p->b; } long g(struct s *p) { return *&p->b; } " ++
+  "unsigned char h(unsigned *w) { return *(unsigned char *)w; }"
+
+def parsed : Option Ast.Program := match parse' "s.c" src with
+  | .ok p => some p
+  | .error _ => none
+
+def bodyOf (name : String) : Option Stmt :=
+  parsed.bind fun p => ((p.functions.toList.find? (·.name == name)).bind (·.body)).map (·.body)
+
+def ps (c : Nat) : SrcPos := { file := "s.c", line := 1, col := c, offset := c - 1 }
+def tInt : QualType := .mk (.int .int) {} none
+def tLong : QualType := .mk (.int .long) {} none
+def tUInt : QualType := .mk (.int .uint) {} none
+def tUChar : QualType := .mk (.int .uchar) {} none
+def tS : QualType := .mk (.composite 1) {} none
+def tPS : QualType := .mk (.pointer tS) {} none
+def tPLong : QualType := .mk (.pointer tLong) {} none
+def tPUInt : QualType := .mk (.pointer tUInt) {} none
+def tPUChar : QualType := .mk (.pointer tUChar) {} none
+
+/-- `p`, read. -/
+def rdPtr (x : String) (t : QualType) (c : Nat) : Expr :=
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (ps c)) false false) t .rvalue (ps c)
+/-- `p->b`, the lvalue: the frontend's `(*p).b`. -/
+def pb (c : Nat) : Expr := .mk (.member (.mk (.deref (rdPtr "p" tPS c) false) tS .lvalue (ps (c + 1))) 1 1) tLong .lvalue (ps (c + 1))
+/-- `return p->b;` -/
+def fE : Expr := .mk (.conv .lvalue (pb 59) false false) tLong .rvalue (ps 60)
+/-- `&p->b` and `*&p->b`. -/
+def gAddr : Expr := .mk (.addrOf (pb 98)) tPLong .rvalue (ps 97)
+def gE : Expr := .mk (.conv .lvalue (.mk (.deref gAddr false) tLong .lvalue (ps 96)) false false) tLong .rvalue (ps 96)
+/-- `(unsigned char *)w` and `*(unsigned char *)w`. -/
+def hCast : Expr := .mk (.conv .pointerToPointer (rdPtr "w" tPUInt 162) true false) tPUChar .rvalue (ps 162)
+def hE : Expr := .mk (.conv .lvalue (.mk (.deref hCast false) tUChar .lvalue (ps 144)) false false) tUChar .rvalue (ps 144)
+
+/-! The frontend's ASTs and layout. (Positions from its output.) -/
+
+def retOf (e : Expr) : Option Stmt := some (.block #[] #[.ret (some e)])
+
+/-- The composite table entry of `struct s`: `b` at offset 8 of 16. -/
+def compS? : Option Composite := parsed.bind (·.composites[1]?)
+
+#guard (compS?.map fun c => (c.size, c.align, c.complete, c.members.toList.map (·.offset))) ==
+  some (16, 8, true, [0, 8])
+
+#guard bodyOf "f" == retOf fE
+#guard bodyOf "g" == retOf gE
+#guard bodyOf "h" == retOf hE
+
+/-! ### The context: one unit with `struct s` at entry 1 -/
+
+def mS : Member := { name := some "b", type := tLong, offset := 8, align := 8 }
+def cS : Composite :=
+  { tag := some "s", isUnion := false, members := #[{ name := some "a", type := tInt, offset := 0, align := 4 }, mS],
+    size := 16, align := 8, complete := true, hasFlexibleArray := false, packed := false }
+def P : Ast.Program :=
+  { target := "x86_64-linux", composites := #[default, cS], enums := #[], globals := #[], functions := #[],
+    strings := #[] }
+def L : Linked := { target := .x86_64_linux, units := [P], profile := fun _ => Profile.base }
+
+theorem memberOf_b : memberOf (L.comps 0) 1 1 = some mS := rfl
+theorem compSize_s : compSize (L.comps 0) 1 = some 16 := rfl
+
+section
+variable {a : Act} {m : Mem} {bp b : BlockId} {blk : Block}
+
+/-- `p`'s value. -/
+theorem rdPtr_val {x : String} {t : QualType} {c : Nat} {q : Ptr} (ht : ptrTy t = true)
+    (hacc : accessOf L.target t = some (.ptr, 8)) (hbp : a.locals x = some bp)
+    (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
+    ptrVal ⟨L, a⟩ m (rdPtr x t c) = some q := by
+  simp [rdPtr, ptrVal, readPtr, ht, hd, refBlock, hbp, hacc, hp]
+
+/-- The location of `p->b`: 8 bytes into the structure `p` points to. -/
+theorem pb_loc {c : Nat} {off : Nat} (hu : a.unit = 0) (hbp : a.locals "p" = some bp)
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b off))
+    (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
+    (hin : off + 16 ≤ blk.size) :
+    locVal ⟨L, a⟩ m (pb c) = some (.blk b (off + 8)) := by
+  have hr := rdPtr_val (c := c) (t := tPS) rfl rfl hbp hd hp
+  have hmb : memberOf (L.comps a.unit) 1 1 = some mS := by rw [hu]; rfl
+  have hsz : compSize (L.comps a.unit) 1 = some 16 := by rw [hu]; rfl
+  rw [pb, locVal_member, locVal_deref, hr]
+  exact memberPtr_blk (X := ⟨L, a⟩) (mb := mS) hmb hsz (by decide) hblk hal hobj hin
+
+theorem volFree_pb {c : Nat} : volFree ⟨L, a⟩ (pb c) = true := by
+  simp [volFree, namedObj, ptrObj, pb, rdPtr]
+
+/-- **`return p->b;`** returns the `long` 8 bytes into `*p`, evaluated
+against `C.Step` (`exec_ret`: `PE.mloc`, `PE.member`, `PE.mload`). -/
+theorem f_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {off : Nat} {v : Int}
+    (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hc : cellValAt m b (off + 8) 8 true 8 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some fE)) k a stk m) := by
+  have hv := volFree_pb (a := a) (c := 59)
+  have hl := pb_loc (c := 59) hu hbp hd hp hblk hal hobj hin
+  rw [pb] at hv hl
+  refine exec_ret ?_ (.done rfl)
+  rw [fE, pb, pureVal_memberInt (n := 8) (s := true) (al := 8) rfl hv hl rfl, hc]
+
+/-- **`return *&p->b;`**: `&p->b` is the member's location as a pointer
+(`PE.addrOf`), read through. -/
+theorem g_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {off : Nat} {v : Int}
+    (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hc : cellValAt m b (off + 8) 8 true 8 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some gE)) k a stk m) := by
+  have ha : ptrVal ⟨L, a⟩ m gAddr = some (.blk b (off + 8)) := by
+    rw [gAddr, ptrVal_addrOf, pb_loc hu hbp hd hp hblk hal hobj hin]
+  have hv : volFree ⟨L, a⟩ (.mk (.deref gAddr false) tLong .lvalue (ps 96)) = true := by
+    simp [volFree, namedObj, ptrObj, gAddr, pb, rdPtr, pendAcc, subscriptObj]
+  refine exec_ret ?_ (.done rfl)
+  rw [gE, pureVal_derefInt (n := 8) (s := true) (al := 8) rfl hv ha rfl, hc]
+
+/-- **`return *(unsigned char *)w;`**: the conversion keeps the pointer
+(any offset is aligned for a character type, `PE.pconv`), and the byte
+there is read. -/
+theorem h_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bw off : Nat} {v : Int}
+    (hu : a.unit = 0) (hbw : a.locals "w" = some bw) (hd : declVol ⟨L, a⟩ (.local "w") = false)
+    (hp : ptrCellAt m bw 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hc : cellValAt m b off 1 false 1 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some hE)) k a stk m) := by
+  have hr := rdPtr_val (c := 162) (t := tPUInt) rfl rfl hbw hd hp
+  have hcast : ptrVal ⟨L, a⟩ m hCast = some (.blk b off) := by
+    rw [hCast, ptrVal_pconv hr]
+    have h1 : ptrAlign L.target (L.prog a.unit) tUChar = 1 := by rw [hu]; rfl
+    exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (by rw [h1]; exact Nat.one_dvd _)
+  have hv : volFree ⟨L, a⟩ (.mk (.deref hCast false) tUChar .lvalue (ps 144)) = true := by
+    simp [volFree, namedObj, ptrObj, hCast, rdPtr]
+  refine exec_ret ?_ (.done rfl)
+  rw [hE, pureVal_derefInt (n := 1) (s := false) (al := 1) rfl hv hcast rfl, hc]
+end
+
+/-! ### The side conditions bite
+
+`memberPtr` refuses a structure that does not fit the object from the
+pointer on (C17 6.5.2.3p4 designates a member of an object of the
+structure's type), and `castPtr` a pointer misaligned for the new
+pointee (6.3.2.3p7). Dropping either check makes these fail. -/
+
+/-- A block of 12 bytes holds no `struct s` (16 bytes). -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+  simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
+
+/-- Offset 2 is misaligned for `unsigned` (4 bytes): no conversion of
+`unsigned char *` to `unsigned *` there. -/
+example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk) :
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2) = none := by
+  have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
+  have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  simp (config := { decide := true }) [h4]
+
+end VerifiedCC.LvalueTests
