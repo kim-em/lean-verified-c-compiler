@@ -1226,6 +1226,10 @@ initialisation in the same block, or into a loop body
 (`slice.jump-init`), and a jump back inside a block with an object that
 has no initialisation (`slice.goto-back`, C17 6.8p3). -/
 
+/-- `int x;`: a declaration without an initialiser, an `init` with no
+steps (lean-c-frontend `docs/AST.md`, `Stmt.init`). -/
+private def declX : Stmt := .init "x" #[]
+
 theorem goto_accepted :
     (idsOf (check (inBody #[.goto "L", .label "L" .null])),
       idsOf (check (inBody #[.label "L" .null, .ite i0 (.goto "L") .null])),
@@ -1234,6 +1238,32 @@ theorem goto_accepted :
       idsOf (check (inBody #[.block #["x"] #[initX, .label "L" .null, .goto "L"]])),
       idsOf (check (inBody #[.block #["x"] #[.goto "L", .label "L" .null]]))) =
       ([], [], [], [], [], []) := by
+  decide +kernel
+
+/-- A jump back that does not reach a declaration without an initialiser
+again is accepted: its label is past the declaration (COM_Parse's
+`skipwhite` in Quake, C17 6.8p3), or the jump leaves the declaration's
+block (a new instance next time, 6.2.4p6), also back into the same
+block from a nested one. -/
+theorem goto_back_past_decl_accepted :
+    (idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" (.ite i0 (.goto "L") .null)]])),
+      idsOf (check (inBody #[.block #[] #[.label "L" .null, .block #["x"] #[declX, .goto "L"]]])),
+      idsOf (check (inBody #[.block #["x"] #[declX, .label "L" .null, .block #[] #[.goto "L"]]]))) =
+      ([], [], [], []) := by
+  decide +kernel
+
+/-- A jump back to before a declaration without an initialiser, in its
+block, is refused: the jump reaches the declaration again (C17 6.8p3),
+also from a nested block, and from past a second declaration; and so is
+one back inside a block with an object that has no declaration among
+its items (`.block #["x"] #[]`), whose place is not known. -/
+theorem goto_back_to_decl_rejected :
+    (idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .goto "L"]])),
+      idsOf (check (inBody #[.block #["x"] #[.label "L" .null, declX, .block #[] #[.goto "L"]]])),
+      idsOf (check (inBody #[.block #["x", "y"] #[.label "L" .null, declX, .init "y" #[], .goto "L"]])),
+      idsOf (check (inBody #[.block #["x", "y"] #[.init "y" #[], .label "L" .null, .goto "L"]]))) =
+      (["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"], ["slice.goto-back"]) := by
   decide +kernel
 
 theorem goto_rejected :

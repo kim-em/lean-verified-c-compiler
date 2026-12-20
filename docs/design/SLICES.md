@@ -543,11 +543,12 @@ The intake now accepts labelled statements and `goto` (C17 6.8.6.1).
   the function (`[slice.goto]`), one that jumps into the scope of an
   object past its initialiser (`[slice.jump-init]`, as for a `case`
   label: every initialised object is initialised before it is used), and
-  one that goes back (its label at or before it) while a block around
-  both has an object declared without an initialiser
-  (`[slice.goto-back]`: C17 6.8p3 makes the object indeterminate again,
-  but the frontend's AST has no statement at the declaration;
-  docs/C-SEMANTICS.md, *`switch`, labels and `goto`*), or over the
+  one that goes back (its label at or before it) to before the
+  declaration of an object declared without an initialiser in a block
+  it stays in, or inside a block with an object that has no declaration
+  among its items (`[slice.goto-back]`: C17 6.8p3 makes the object
+  indeterminate again when its declaration is reached again;
+  docs/C-SEMANTICS.md, *A declaration reached again*), or over the
   initialisation of a structure, union or array whose block it stays in
   (`[slice.goto-reinit]`, PR 76's first review: the initialiser would
   run again on the object it may read, and the semantics zeroes or

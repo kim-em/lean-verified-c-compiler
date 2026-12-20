@@ -328,7 +328,8 @@ one unit, and its first stages hide its intake:
    backward `goto` when a block enclosing both the jump and its label
    declares an automatic object without an initialiser (a block-scope
    `static` is lifted and does not count), whether or not the jump
-   crosses it, `docs/C-SEMANTICS.md`), provenance 67 (36 conversions of computed pointers, 31
+   crosses it, `docs/C-SEMANTICS.md`; since narrowed to the jumps that
+   reach such a declaration again), provenance 67 (36 conversions of computed pointers, 31
    type-changing conversions used for an access), unsupported 13
    (`unsigned __int128` in `sqlite3Multiply128` and `sqlite3Multiply160`),
    d72-sequencing 13 (all `slice.call-order`), abi-domain 11 (the

@@ -5068,12 +5068,18 @@ integers.
   defined, 3.19.2), while with `x` reset it copies an indeterminate
   value (*Bytes and the uninitialised-read rule*). The first slice
   (`Slice.checkGotos`) refuses such a jump all the same (the lowering
-  has not been checked against `initIndet`). The rule is coarse: it does
-  not use where the declaration is. A `goto` whose label is at or before
-  it in source order is refused (`slice.goto-back`) if a block enclosing
-  both has an object without an `init` statement with steps. Only
-  such a `goto` reaches a declaration again while its block stays live:
-  a `switch` and a loop enter their blocks anew. The slice also refuses
+  has not been checked against `initIndet`). A `goto` whose label is at
+  or before it in source order is refused (`slice.goto-back`) if it
+  reaches such a declaration again: the declaration is in a block around
+  both, after the label and before the `goto` among the block's items
+  (`Slice.JumpSite.uninits`). So a jump back to a label past the
+  declarations, as in `int c; again: c = *s++; if (c == ' ') goto again;`,
+  is in the slice: it reaches no declaration again. A `goto` whose label
+  is at or before it is also refused if a block around both has an
+  object with no `init` statement among its items (`Slice.declNames`),
+  whose declaration's place is not known. Only a backward `goto`
+  reaches a declaration again while its block stays live: a `switch` and
+  a loop enter their blocks anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
   (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a
