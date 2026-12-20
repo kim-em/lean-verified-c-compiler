@@ -6,7 +6,7 @@
    arguments with va_arg at the types its kinds string names (i int, u
    unsigned, l long, m unsigned long, p pointer to int, read through, n
    pointer to int, 1 if null and 0 otherwise, d double, its 64 bits as an
-   unsigned long, through memcpy), and folds them into one
+   unsigned long, through memcpy, also recorded in order in vdbl_bits), and folds them into one
    value (a polynomial in unsigned arithmetic); vput stores the same
    fold of its arguments in vput_seen, for a call of a void function.
    vmix_al, vput_al and vmixd_al (al.S) count their entries and record the %al
@@ -30,6 +30,13 @@ unsigned vput_al_entries;
 unsigned vmixd_al_entries;
 unsigned long vput_seen;
 
+/* The 64 bits of each double vfold read, in order (vdbl_n of them), and
+   of vmixd's named double, for the caller to compare one by one (#868):
+   the fold alone cannot tell some swaps and sign flips apart. */
+unsigned long vdbl_bits[16];
+unsigned vdbl_n;
+unsigned long vmixd_named;
+
 /* Through a pointer to the va_list, so that the caller may use it after
    (C17 7.16p3 and its footnote). */
 static unsigned long vfold(const char *kinds, va_list *ap) {
@@ -46,6 +53,8 @@ static unsigned long vfold(const char *kinds, va_list *ap) {
     case 'd': {
       double d = va_arg(*ap, double);
       memcpy(&v, &d, sizeof v);
+      if (vdbl_n < 16) vdbl_bits[vdbl_n] = v;
+      vdbl_n++;
       break;
     }
     default: v = 999999937UL; break;
@@ -86,6 +95,7 @@ unsigned long vmixd(double h, const char *kinds, ...) {
   va_start(ap, kinds);
   unsigned long hb;
   memcpy(&hb, &h, sizeof hb);
+  vmixd_named = hb;
   unsigned long acc = hb * 1000003UL + vfold(kinds, &ap);
   va_end(ap);
   return acc;

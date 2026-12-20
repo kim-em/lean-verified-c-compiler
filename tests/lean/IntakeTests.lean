@@ -2997,6 +2997,16 @@ theorem variadic_per_class :
     ([], [], ["slice.call"], ["slice.call"]) := by
   decide +kernel
 
+/-- Both ceilings at once (#868): one fixed `int`, 21 trailing `int`s and
+eight trailing `double`s (22 INTEGER, eight SSE) are accepted; a 23rd
+INTEGER is `slice.call`, and so, apart, is a ninth SSE. -/
+theorem variadic_joint_ceilings :
+    (idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 23 i0 ++ Array.replicate 8 d0) true).rejections,
+      idsOf (checkCallee (at_ "t.c") vaFn vaTy (Array.replicate 22 i0 ++ Array.replicate 9 d0) true).rejections) =
+    ([], ["slice.call"], ["slice.call"]) := by
+  decide +kernel
+
 /-- 23 `int` arguments and a trailing `long double` (floats on) get both
 refusals, the INTEGER count's first, so neither hides the other. -/
 theorem variadic_call_both_refusals :

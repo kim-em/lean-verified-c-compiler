@@ -58,6 +58,9 @@ extern unsigned char vmix_al_seen;
 extern unsigned char vput_al_seen;
 extern unsigned char vmixd_al_seen;
 extern unsigned vmixd_al_entries;
+extern unsigned long vdbl_bits[16];
+extern unsigned vdbl_n;
+extern unsigned long vmixd_named;
 extern unsigned vmix_al_entries;
 extern unsigned vput_al_entries;
 extern unsigned long vput_seen;
@@ -85,13 +88,30 @@ static void reset(void) {
   vput_al_entries = 0;
   vmixd_al_seen = 0xff;
   vmixd_al_entries = 0;
+  vdbl_n = 0;
+  vmixd_named = 0;
+}
+
+/* The shims' entries: the call's own shim once, and no other (the three
+   counts' sum is 1). */
+static int entered_own(unsigned *own) {
+  return *own == 1 && vmix_al_entries + vput_al_entries + vmixd_al_entries == 1;
+}
+
+/* The doubles vfold read, by position: exactly n of them, the i-th with
+   the bits want[i]. */
+static int dbls_are(const unsigned long *want, unsigned n) {
+  if (vdbl_n != n) return 0;
+  for (unsigned i = 0; i < n; i++)
+    if (vdbl_bits[i] != want[i]) return 0;
+  return 1;
 }
 
 /* A call's value, and, read through the pointers after the call, the
    entries of its own shim and of the other one and the %al its own shim
    recorded. */
 static int check(unsigned long got, unsigned long want, unsigned *own, unsigned *other, unsigned char *seen, int n) {
-  if (*own != 1 || *other != 0) return 200 + n;
+  if (*own != 1 || *other != 0 || !entered_own(own)) return 200 + n;
   if (got != want) return n;
   if (*seen > 8) return 100 + n;
   return 0;
@@ -100,14 +120,17 @@ static int check(unsigned long got, unsigned long want, unsigned *own, unsigned 
 /* check's, for a call passing sse arguments of class SSE (#868), with
    %al checked before the value: at most 8 (100 + n) and at least sse
    (150 + n; psABI 3.5.7: an upper bound on the vector registers used),
-   since a callee entered with too low a %al skips saving the vector
-   registers and so also reads wrong values. */
+   since a GCC callee entered with %al zero skips saving the vector
+   registers and so also reads wrong values (one entered with a nonzero
+   count too low saves them all, and only this check sees it). The value
+   is the fold and, one by one in order, the ndbl doubles vfold read
+   (dbls, their bits). */
 static int check_sse(unsigned long got, unsigned long want, unsigned *own, unsigned *other, unsigned char *seen,
-                     unsigned char sse, int n) {
-  if (*own != 1 || *other != 0) return 200 + n;
+                     unsigned char sse, const unsigned long *dbls, unsigned ndbl, int n) {
+  if (*own != 1 || *other != 0 || !entered_own(own)) return 200 + n;
   if (*seen > 8) return 100 + n;
   if (*seen < sse) return 150 + n;
-  if (got != want) return n;
+  if (got != want || !dbls_are(dbls, ndbl)) return n;
   return 0;
 }
 
@@ -129,6 +152,12 @@ int main(void) {
   char d8[] = "ddddddddi";
   char i8d2[] = "iiiiiiildd";
   char d7[] = "ddddddd";
+  /* The bits of the doubles each floating call passes, in order. */
+  unsigned long w17[1] = {B_3_25};
+  unsigned long w18[2] = {B_1_5, B_M0_125};
+  unsigned long w19[8] = {B_0_5, B_1_5, B_3_25, B_2_5, B_M0_25, B_1000, B_1_625, B_0_0625};
+  unsigned long w20[2] = {B_3_25, B_1_5};
+  unsigned long w21[7] = {B_0_5, B_1_5, B_M0_25, B_1000, B_2_5, B_0_0625, B_1_625};
   double dv = 3.25;
   float fv = 1.5f;
   unsigned long w = 0;
@@ -236,42 +265,30 @@ int main(void) {
      slice passes (19); two after eight trailing INTEGER arguments, so
      that with kinds the seventh to ninth INTEGER operands are on the
      stack (20); and seven after a named double, through vmixd, the
-     trailing ones from %xmm1 on (21). */
+     trailing ones from %xmm1 on (21). Each double is compared by
+     position, as well as through the fold. */
   reset();
-  if ((r = check_sse(vmix_al(dk, dv), fold(17, B_3_25), mv, pv, &vmix_al_seen, 1, 17))) return r;
+  if ((r = check_sse(vmix_al(dk, dv), fold(17, B_3_25), mv, pv, &vmix_al_seen, 1, w17, 1, 17))) return r;
   w = fold(fold(fold(fold(fold(17, 0 - 7UL), B_1_5), ml), B_M0_125), 123456);
   reset();
-  if ((r = check_sse(vmix_al(idldi, sc, fv, l, -0.125, x), w, mv, pv, &vmix_al_seen, 2, 18))) return r;
+  if ((r = check_sse(vmix_al(idldi, sc, fv, l, -0.125, x), w, mv, pv, &vmix_al_seen, 2, w18, 2, 18))) return r;
   w = 17;
-  w = fold(w, B_0_5);
-  w = fold(w, B_1_5);
-  w = fold(w, B_3_25);
-  w = fold(w, B_2_5);
-  w = fold(w, B_M0_25);
-  w = fold(w, B_1000);
-  w = fold(w, B_1_625);
-  w = fold(w, B_0_0625);
+  for (int i = 0; i < 8; i++) w = fold(w, w19[i]);
   w = fold(w, 65);
   reset();
   if ((r = check_sse(vmix_al(d8, 0.5, fv, dv, half(5.0), -0.25, 1e3, dv / 2, 0.0625, c), w, mv, pv, &vmix_al_seen, 8,
-                     19)))
+                     w19, 8, 19)))
     return r;
   w = fold(fold(fold(fold(fold(fold(fold(fold(fold(fold(17, 1), 2), 3), 4), 5), 6), 7), ml), B_3_25), B_1_5);
   reset();
-  if ((r = check_sse(vmix_al(i8d2, 1, 2, 3, 4, 5, 6, 7, l, dv, fv), w, mv, pv, &vmix_al_seen, 2, 20))) return r;
+  if ((r = check_sse(vmix_al(i8d2, 1, 2, 3, 4, 5, 6, 7, l, dv, fv), w, mv, pv, &vmix_al_seen, 2, w20, 2, 20))) return r;
   w = 17;
-  w = fold(w, B_0_5);
-  w = fold(w, B_1_5);
-  w = fold(w, B_M0_25);
-  w = fold(w, B_1000);
-  w = fold(w, B_2_5);
-  w = fold(w, B_0_0625);
-  w = fold(w, B_1_625);
+  for (int i = 0; i < 7; i++) w = fold(w, w21[i]);
   w = B_3_25 * 1000003UL + w;
   reset();
   if ((r = check_sse(vmixd_al(dv, d7, 0.5, fv, -0.25, 1e3, half(5.0), 0.0625, dv / 2), w, &vmixd_al_entries, mv,
-                     &vmixd_al_seen, 8, 21)))
+                     &vmixd_al_seen, 8, w21, 7, 21)))
     return r;
-  if (vput_al_entries != 0) return 221;
+  if (vmixd_named != B_3_25) return 21;
   return 0;
 }

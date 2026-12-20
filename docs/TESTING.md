@@ -987,7 +987,9 @@ seventh on the stack (narrow ones and pointers among them; call 14's
 one stack argument alone in its slot); call 16, of `vmix6`, has six
 named parameters, so that the callee's first `va_arg` reads the overflow
 area; calls 17 to 21 (#868) pass floating trailing arguments, which
-`vmix` reads back by `va_arg` as their 64 bits: one `double`, a `float`
+`vfold` (called by `vmix`, and by `vmixd` for call 21) reads with
+`va_arg` and records by position as their 64 bits (copied with
+`memcpy`), compared one by one as well as through the fold: one `double`, a `float`
 promoted to `double` and a negative one among integer arguments, eight
 (the most the slice passes), two after eight trailing INTEGER arguments
 (the seventh to ninth INTEGER operands on the stack), and, through
@@ -1009,8 +1011,11 @@ through a shim (all but the direct calls 9, 12 and 16, of `vmix2`,
 entered its own shim once and the others not at all, exiting for the failing call `n` with `n` for a
 wrong value, `100 + n` for a `%al` above 8, `150 + n` for one below the
 floating count (calls 17 to 21 check `%al` before the value, since a
-callee entered with too low a `%al` also reads wrong values) and `200 + n` for a call
-that missed its shim (13 if a value passed to `vclob` changed, 15 if
+GCC callee entered with `%al` zero skips saving the vector registers and
+so also reads wrong values, while one entered with a nonzero count too
+low saves them all, and only the count check sees it) and `200 + n` for a call
+that missed its shim or entered another (the three shims' entries are
+counted together) (13 if a value passed to `vclob` changed, 15 if
 `vclob` did not scribble its 48 bytes).
 That the frontend promotes a narrow trailing
 argument is not observable there (the emitter extends narrow arguments
@@ -1022,8 +1027,9 @@ compiler under test, and with lean-cc's checked link
 (`-fvcc-require-image-check`) of its caller and the GCC objects.
 
 Floats, aggregates, unions, packed types, the rest of varargs
-(`long double` and aggregate arguments, calls of more than 22 INTEGER or
-eight SSE arguments, and variadic definitions; the varargs test above
+(aggregate arguments, calls of more than 22 INTEGER or eight SSE
+arguments, and variadic definitions; `long double` stays outside by the
+slice's policy, PLAN.md; the varargs test above
 covers integer, pointer and `double` arguments, INTEGER ones in
 registers and on the stack) and function pointers
 (the rest of PLAN.md's item 2) belong to their own language slices.
