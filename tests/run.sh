@@ -4220,9 +4220,18 @@ for f in "$root"/tests/intake/reject/*.c; do
 done
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
-if [ -f "$e" ] && has -F -- "a call without a prototype of 'f', whose merged type has one" < "$e"; then
+if [ -f "$e" ] && has -F -- "a call without a prototype of 'f', whose merged type has one" < "$e" \
+   && ! has -F -- "write the K&R definition in prototype form" < "$e"; then
   pass "intake: knr-later-proto.c's refusal names the merged prototype"
 else fail "intake: knr-later-proto.c: expected the merged-prototype refusal; $(head -3 "$e" 2>/dev/null)"; fi
+# With a K&R definition and a later prototype, the advice also asks for
+# the definition in prototype form (declaring the prototype alone would
+# leave slice.function).
+printf 'static int f();\nint main(void) { return f(1) != 1; }\nstatic int f(x) int x; { return x; }\nstatic int f(int);\n' > "$out/knr-merged.c"
+if "$cc" -fsyntax-only "$out/knr-merged.c" 2>"$out/s1.err"; then fail "intake: knr-merged.c must be refused"
+elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too .*\[slice\.call\]$" < "$out/s1.err"; then
+  pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
+else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4303,17 +4312,20 @@ else fail "intake: knr-params23.c: $(head -4 "$out/s1.err")"; fi
 # int, is a type outside the slice (slice.type, 'volatile int'), not a
 # parameter passed with another type; without the floats flag a float
 # one, passed as a double, is (slice.function), and a double one is not.
-knr_param() {  # NAME SOURCE WANT-PASSED(yes|no)
+knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
   printf '%b' "$2" > "$out/knr-param.c"
-  if "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; then fail "intake: $1 must be refused"
+  "$cc" -fsyntax-only "$out/knr-param.c" 2>"$out/s1.err"; local rc=$?
+  if [ "$rc" -eq 0 ]; then fail "intake: $1 must be refused"
+  elif [ "$rc" -ne 1 ]; then fail "intake: $1: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
   elif { has -F -- "is passed with another type [slice.function]" < "$out/s1.err" && [ "$3" = yes ]; } \
-       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ]; }; then
+       || { ! has -F -- "is passed with another type" < "$out/s1.err" && [ "$3" = no ] \
+            && has -E -- "knr-param\.c:1:[0-9]+: error: .*'$4'.*\[slice\.type\]$" < "$out/s1.err"; }; then
     pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no
+knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
 knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
-knr_param "a K&R double parameter" 'static int f(x) double x; { return 0; }\nint main(void) { return 0; }\n' no
+knr_param "a K&R double parameter" 'static int f(x) double x; { return 0; }\nint main(void) { return 0; }\n' no 'double'
 # A system header's unused function whose block-scope static, kept by
 # 'used', takes one of its labels' addresses: pruning keeps the function
 # with the object (Slice.prune, labelOwner), so the unit reaches the

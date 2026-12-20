@@ -799,7 +799,10 @@ discarded (`res_disc`; `__builtin_memcpy` is admitted only there). A
 call's direct callee, which is not an expression the slice checks on its
 own (`Slice.checkCallee`), is a case of the call's: it is compatible
 with the unit's declaration, `C.funCompat`, from the judgement's
-`Compatible` (`res_call`). An initialisation step's subobject
+`Compatible` when the declaration and the call's type both have a
+prototype, and otherwise, for a direct call without a prototype of a
+static definition, from `Slice.unprotoCallOk`
+(`Slice.unprotoCall_compat`; `res_call`). An initialisation step's subobject
 (`C.subobject`) is the one the judgement types (`pathType`), and has no
 volatile part, as no structure or union of the slice has one at any
 depth (`initStep_of`). A string step (`InitStep.string path units

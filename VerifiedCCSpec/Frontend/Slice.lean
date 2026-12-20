@@ -497,9 +497,13 @@ without a prototype, which has no parameters (`unprotoCallOk`), the
 same: the arguments' types (promoted, 6.5.2.2p6), which `unprotoCallOk`
 asks to be compatible with the definition's (`defType`); for any other
 type, `fty` itself. A call is typed at it (`Typed.funTypeOk`,
-`Typed.argList`), its argument count bounded at it (`checkVaArgs`,
-`Typed.callArity`; `Bounds` bounds only the declared parameters of a
-prototyped type), and lowered to its signature (`Lower.sigOf?`), each
+`Typed.argList`; `Typed.callArity`'s length equality holds by
+construction for a type without a prototype), its arguments bounded at
+it (`Bounds.checkNode`, the 22 INTEGER and 8 SSE limits, for a call
+without a prototype; `checkVaArgs` and `Typed.callArity`'s per-bank cap
+for a variadic one; for a type without a prototype, "its parameters"
+are the arguments, its declared parameter list being empty), and
+lowered to its signature (`Lower.sigOf?`), each
 argument at its own type; the call's own type `fty` is what is checked
 for compatibility (6.5.2.2p9): against the callee's declaration in the
 unit (`Typed.calleeCompat`), and, by C, against the definition the call
@@ -3012,7 +3016,9 @@ def checkUnprotoCall (fs : Array FunctionDecl) (loc : SrcPos) (fn : Expr) (fty :
         match fs.toList.find? (·.symbol == f) with
         | some d =>
           if d.type.prototyped && !fty.prototyped then
-            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one, so declare the prototype before the call"
+            let knr := match d.body with | some b => b.knr | none => false
+            s!"a call without a prototype of '{d.name}', whose merged type has one (a later prototype or prototype-form definition), is outside the slice: the slice keeps calls without a prototype to static definitions without one, so declare the prototype before the call" ++
+              (if knr then ", and write the K&R definition in prototype form too (the slice refuses a K&R definition of a function with a prototype)" else "")
           else unprotoMsg
         | none => unprotoMsg
       | _ => unprotoMsg)
@@ -3320,9 +3326,14 @@ def compFunction (cs : Array Composite) (fs : Array FunctionDecl) (f : FunctionD
     compStmt cs fs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names
-(`QualType.comps`). -/
+(`QualType.comps`); of a definition, the type it is entered at
+(`defType`), so that the parameters of a definition without a prototype,
+which its own type does not list, count too. -/
 def globalRoots (g : GlobalVar) : List Nat := QualType.comps g.type
-def funRoots (f : FunctionDecl) : List Nat := FunType.comps f.type
+def funRoots (f : FunctionDecl) : List Nat :=
+  match f.body with
+  | some b => FunType.comps (defType f b)
+  | none => FunType.comps f.type
 
 /-- No structure or union the link check can compare across units has a
 member naming an enumerated type, or holding a complex or atomic type

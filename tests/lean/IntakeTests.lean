@@ -2709,5 +2709,6 @@ types' `slice.type`); a `double` one passed as itself is refused for its
 type alone. -/
 theorem unproto_param_passed :
     ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function") = (true, false) := by
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel

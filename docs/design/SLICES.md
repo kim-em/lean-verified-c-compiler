@@ -332,7 +332,9 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   docs/C-SEMANTICS.md `c17-13`, `c17-146`, and `c17-147` for the plain
   integer reads of its members with a byte holding `.undef`);
   no structure or union reachable from the type of a
-  global or function the unit defines or uses, through pointer members
+  global or function the unit defines or uses (of a definition, the
+  type it is entered at, `defType`, so a K&R parameter's type counts,
+  `knr-enum-member.c`), through pointer members
   too, has an enumerated member or a member holding a complex or
   atomic type (`checkLinkReach`, `linkFree`; of an unused
   declaration of a symbol another unit contributes, the driver's link
@@ -1323,11 +1325,15 @@ Refused, with their C17 status:
   (`knr-char-param.c`);
 * a K&R definition of a function declared with a prototype (`static int
   f(int); static int f(a) int a; { ... }`): defined by C17 (6.9.1p7, the
-  composite type, 6.2.7p3), a slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`);
+  declarator gives no prototype; the two types are compatible by
+  6.7.6.3p15 and the function has their composite type, 6.2.7p3–p4), a
+  slice restriction, in either order (`knr-proto.c`, `knr-proto-after.c`);
 * a call with another number of arguments, including one with arguments
   of a function defined with `()`: undefined (6.5.2.2p6;
   `knr-arity.c`, `knr-empty-args.c`);
-* a call passing a promoted type incompatible with its parameter's:
+* a call whose promoted argument type is incompatible with the
+  promoted type of its parameter (both after the default argument
+  promotions; `f(3)` for a `char` parameter is compatible, above):
   undefined (6.5.2.2p6; `knr-long-arg.c`, `f(1L)` for an `int`, and `knr-int-zero.c`, `f(0)` for an `int *`
   parameter), except for its two exceptions, which C17
   defines and the slice refuses (a restriction: the C semantics has them,

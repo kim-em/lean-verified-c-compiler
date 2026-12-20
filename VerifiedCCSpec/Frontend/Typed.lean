@@ -196,8 +196,10 @@ parameters and result slice types (or `void`; floating ones too with
 `floats`). A call is typed at `Slice.callType` (for a variadic type, its
 parameters followed by the trailing arguments' types, not variadic), so
 this, with `argList`, checks a variadic call's trailing argument types
-at the flag (`node'`); and a definition is typed at its own type
-(`func`), so a variadic definition fails it. `Slice` checks more:
+at the flag (`node'`); and a definition is typed at the type it is
+entered at (`func`, `Slice.defType`: its own type, or, for one without
+a prototype, its result and declared parameter types), so a variadic
+definition fails it. `Slice` checks more:
 `Slice.checkFunType` accepts a variadic prototype, `Slice.checkVaArgs`
 refuses floating trailing arguments whatever the flag and bounds the
 argument count (as `callArity` here), and `Slice.checkFunction` refuses
@@ -221,8 +223,9 @@ def funTypeOk (f : FunType) : (floats : Bool := false) → Bool
 parameters (`Slice.callType`: for a variadic type, at least its named
 parameters' number), and a call through a variadic type at most
 `Slice.maxCallArgs` of class INTEGER and `Slice.maxSseArgs` of class
-SSE (`Slice.checkVaArgs`; `Bounds` bounds the others through their
-callee's declaration). -/
+SSE (`Slice.checkVaArgs`; `Bounds.checkNode` bounds the others at the
+call's type, a call without a prototype at `Slice.callType`, its
+arguments' types). -/
 def callArity (fty : FunType) (args : Array Expr) : Bool :=
   args.size == (callType fty args).params.length &&
     (!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&

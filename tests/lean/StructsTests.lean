@@ -530,6 +530,26 @@ theorem enum_reach_unit :
         (fun _ => false)).rejections.isEmpty = false := by
   decide +kernel
 
+/-- `static int f(p) struct S *p; ...` with `struct S` holding a member
+of type `M`, called with a null pointer; with `proto`, the prototype form
+`static int f(struct S *p)`. -/
+def knrRootSrc (m : String) (proto : Bool := false) : String :=
+  s!"enum E {"{"} E0 {"}"}; struct S {"{"} {m} e; {"}"}; " ++
+    (if proto then "static int f(struct S *p) " else "static int f(p) struct S *p; ") ++
+    "{ return p == 0; } int main(void) { return !f((struct S *)0); }"
+
+/-- **A definition's parameters are roots of the walk** at the type it
+is entered at (`Slice.funRoots`, `Slice.defType`), from source (Codex on
+PR #907): a K&R definition whose only mention of a structure with an
+enumerated member is its parameter's type is refused, as the prototype
+form is; with an `int` member, both are accepted. -/
+theorem enum_reach_knr : True := by
+  run_tac expectEq (ids? (knrRootSrc "enum E")) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "enum E" (proto := true))) (some ["slice.type"])
+  run_tac expectEq (ids? (knrRootSrc "int")) (some [])
+  run_tac expectEq (ids? (knrRootSrc "int" (proto := true))) (some [])
+  trivial
+
 /-- `struct Inner { _Atomic int a; }` (0, outside the slice) and
 `struct Outer { int v; struct Inner *p; }` (1, of `compOk`: its pointer
 member is not followed). The unit-level walk (`Slice.checkLinkReach`,
