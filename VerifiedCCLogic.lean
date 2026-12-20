@@ -23,6 +23,7 @@ import VerifiedCCLogic.FunSpec
 import VerifiedCCLogic.IncCmp
 import VerifiedCCLogic.PEAvoid
 import VerifiedCCLogic.IncAsg
+import VerifiedCCLogic.AssignC
 
 /-!
 # Proof tools for C units (milestone 14, #241)
@@ -94,4 +95,7 @@ only.
 * `exec_asgInc`, `exec_asgIncStmt`: `*(O + I) = R` (`out[len++] = c`),
   `O` and `R` pure and reading nothing of `I`'s variable, each store
   made at once or deferred (`IncAsg`).
+* `exec_assignC`, `exec_assignCStmt`: `x = c` for `c` a condition with
+  `&&`, `||` or `!` (`condVal`), stored in a memory the start observes
+  (`AssignC`).
 -/
