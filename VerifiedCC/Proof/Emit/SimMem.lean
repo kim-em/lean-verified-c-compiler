@@ -312,6 +312,16 @@ theorem Pend.win_ge {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List O
     · have := Rest.win_ge hr s hs; omega
 end
 
+/-- The pending calls' argument windows lie at or above the frame base of
+`a`. -/
+theorem Rest.win_above {E : ECtx} {M : DataMem} {a : Mx.Act} {ρ : Reg64 → BitVec 64}
+    {stk : List Mx.Frame} {ctl : List Open.Ctl} (h : Rest E M a ρ stk ctl) {top x : Nat}
+    (hx : Bridge.Flat.inWindows top (Mx.pendSps stk) x = true) : a.base ≤ x := by
+  simp only [Bridge.Flat.inWindows, Bridge.Flat.inWindow, List.any_eq_true, Bool.and_eq_true,
+    decide_eq_true_eq] at hx
+  obtain ⟨s, hs, h1, -⟩ := hx
+  exact Nat.le_trans (Rest.win_ge h s hs) h1
+
 mutual
 /-- **The frames below `a` read only reserved bytes at its return address
 and above, outside every pending call's argument window** (where a live

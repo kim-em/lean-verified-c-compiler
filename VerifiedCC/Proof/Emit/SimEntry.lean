@@ -1127,8 +1127,7 @@ theorem entryCont_of_body {E : ECtx} (hP : Placed E) (hI : TermInv E) (hPF : Par
   by_cases hsb : SilentBad E.src (.run a code term stk m)
   · exact .inl hsb
   refine .inr ?_
-  have hRa : ∀ x, (a.reserved x || Mx.stkReserved stk x) = false → a.reserved x = false := by
-    intro x hx; simp only [Bool.or_eq_false_iff] at hx; exact hx.1
+  have hRa : ∀ x, Mx.accReserved E.FL a stk x = false → a.reserved x = false := fun x hx => hhp.res_false hx
   have hsh : MemShape E.I s.data.dmem := hi.1
   have key : ∀ t, (BodyAt E t a l k stk ctl ∧ t.data.df = s.data.df ∧
       MemAgree E h (Mx.accReserved E.FL a stk) t.data.dmem m) →

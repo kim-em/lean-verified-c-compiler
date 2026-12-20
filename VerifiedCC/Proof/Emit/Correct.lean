@@ -643,6 +643,14 @@ theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap
     (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
   ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
 
+/-- `HeapOK` across a call into the units: the callee's frame lies in its
+caller's stack, with the same allocations. -/
+theorem HeapOK.push {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
+    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
+    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) :
+    HeapOK E c (.internal a ret is t :: stk) h :=
+  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo⟩
+
 /-- The running activation's reserved bytes are bytes its accesses may
 not touch: no live allocation of the source lies in its frame. -/
 theorem HeapOK.acc_of_reserved {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)

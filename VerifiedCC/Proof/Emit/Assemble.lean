@@ -172,8 +172,11 @@ theorem simAt_match {E : ECtx} (hP : Placed E) (H : EmitHyps E) :
   · exact H.entryCont hP s ctl h a code term stk m l b k hb hterm hcode hk hhp hdf hMA hi hec
 
 /-- `WaitFrames` from `GuardBig` (the guard lies below the stack). -/
+theorem EmitHyps.guardLo {E : ECtx} (H : EmitHyps E) : E.I.base.guardLo ≤ E.I.base.stackLo := by
+  have := H.guardBig; unfold GuardBig at this; omega
+
 theorem EmitHyps.waitFrames {E : ECtx} (H : EmitHyps E) : WaitFrames E :=
-  Emit.waitFrames (by have := H.guardBig; unfold GuardBig at this; omega)
+  Emit.waitFrames H.guardLo
 
 /-- **The obligations from the hypotheses.** -/
 
@@ -185,10 +188,10 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
   br := fun s ctl h a w c x y e₁ e₂ stk m => simAt_match hP H s ctl h a _ _ stk m
   ret := fun s ctl h a v stk m => simAt_match hP H s ctl h a _ _ stk m
   trap := fun s ctl h a stk m => simAt_match hP H s ctl h a _ _ stk m
-  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames
-  envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames
-  envEnd := emitSim_envEnd H.envAgree H.waitFrames
-  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.shape H.entryIface
+  extRet := emitSim_extRet hP H.slots H.envAgree H.waitFrames H.guardLo
+  envStep := emitSim_envStep hP.valid H.slots H.envAgree H.waitFrames H.guardLo
+  envEnd := emitSim_envEnd H.envAgree H.waitFrames H.guardLo
+  callIn := emitSim_callIn hP H.slots H.envAgree H.waitFrames H.guardLo H.shape H.entryIface
   pfault := emitSim_pfault hP H.guardBig
   shape := H.shape
 
@@ -334,7 +337,7 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, guardRW := hRW }
+      stackLo := hlo, top := hEA.top, guardRW := hRW }
     (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA

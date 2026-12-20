@@ -197,21 +197,7 @@ theorem not_reserved_out {a : Mx.Act} {x : Nat} (hx : ¬ (a.sp ≤ x ∧ x < a.b
     simp [this]
   · simp [h1]
 
-theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R : Nat → Bool} {M : DataMem} {m : Mx.FMem}
-    (hMA : MemAgree E h (fun x => a.reserved x || R x) M m)
-    (hmap : ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte M x).isSome) :
-    MemAgree E h' R M (retMem a M m) := by
-  refine ⟨fun x hx => ?_, fun x h1 h2 => ?_⟩
-  · unfold retMem
-    split
-    · rfl
-    · next hx' => exact hMA x (by simp [not_reserved_out hx', hx])
-  · show (if a.sp ≤ x ∧ x < a.base then byte M x else m x).isSome
-    split
-    · next hx => rw [← hmap x hx.1 hx.2]; exact hMA.mapped x h1 h2
-    · exact hMA.mapped x h1 h2
-
-theorem memAgree_retMem' {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R R' : Nat → Bool} {M : DataMem} {m : Mx.FMem}
+theorem memAgree_retMem {E : ECtx} {h h' : Open.Heap} {a : Mx.Act} {R R' : Nat → Bool} {M : DataMem} {m : Mx.FMem}
     (hMA : MemAgree E h R M m) (hR : ∀ x, ¬ (a.sp ≤ x ∧ x < a.base) → R' x = false → R x = false)
     (hmap : ∀ x, a.sp ≤ x → x < a.base → (m x).isSome = (byte M x).isSome) :
     MemAgree E h' R' M (retMem a M m) := by
@@ -236,7 +222,7 @@ theorem waitAgree_retMem {E : ECtx} {h : Open.Heap} {a : Mx.Act} {stk : List Mx.
     (hT : ∀ x, Mx.stkReserved stk x = true → E.I.base.stackLo ≤ x ∧ x < E.I.base.top)
     (hM : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → (byte M x).isSome) :
     WaitAgree E (Mx.envReserved E.FL stk) (E.O.free stk a.outSP a.heap) M (retMem a M m) := by
-  refine ⟨fun x hx => ?_, (memAgree_retMem' (h' := h) hMA (fun _ _ h => h) hmap).mapped⟩
+  refine ⟨fun x hx => ?_, (memAgree_retMem (h' := h) hMA (fun _ _ h => h) hmap).mapped⟩
   by_cases hfr : a.sp ≤ x ∧ x < a.base
   · simp only [retMem, hfr, and_self, ↓reduceIte]; exact ⟨fun _ => trivial, fun _ => trivial⟩
   · simp only [retMem, hfr, ↓reduceIte]
@@ -456,7 +442,7 @@ theorem simAt_ret_body {E : ECtx} (hP : Placed E) (hlo : E.FL.stackLo = E.I.base
     refine ⟨⟨hhp.sub, hhp.clear, (Rest.base_le hr : c'.base ≤ chainTop c'.base stk'), by rw [hlo]; exact hcin.1⟩, hd2.trans hdf, ?_, l', bb, k' + 1,
       hbb, his, htt, hk', .inr (.inr ?_)⟩
     · rw [hd1]
-      refine memAgree_retMem' hMA (fun x hx h' => ?_) hmap
+      refine memAgree_retMem hMA (fun x hx h' => ?_) hmap
       have := not_reserved_out hx
       simp only [Mx.accReserved, Mx.stkReserved, Mx.pendSps, this, Bool.false_or] at h' ⊢
       exact h'

@@ -51,8 +51,6 @@ theorem savedView_holds {sv : Saved} {r : Reg64s} (hh : sv.Holds { r with rsp :=
   · exact congrArg UInt64.toBitVec h5
   · exact congrArg UInt64.toBitVec h6
 
-/-- The pad of a pending call of a 16-byte aligned activation is empty. -/
-
 /-- **The argument window is reserved**: at a wait state, the bytes of the
 stack between the free stack's end (`Open.bound`) and the end of what
 the environment may change (`Open.envBound`) are the pending call's
@@ -74,61 +72,6 @@ theorem Pend.envBound_eq {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {sv : Sa
   cases h with
   | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr => exact envBound_pend hok hco hsp
 
-/-- The spill homes are reserved bytes above the outgoing area. -/
-/-- **The frames below `a` read only reserved bytes at its return
-address and above.** -/
-theorem Rest.congrRW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {a : Mx.Act}
-    {ρ ρ' : Reg64 → BitVec 64} {stk : List Mx.Frame} {ctl : List Open.Ctl}
-    (h : Rest E M a ρ stk ctl)
-    (hM : ∀ y, (a.reserved y || Mx.stkReserved stk y) = true → a.base - 8 ≤ y → byte M' y = byte M y)
-    (hρ : ∀ r ∈ allocatable, ρ' r = ρ r) : Rest E M' a ρ' stk ctl := by
-  have hok := h.frameOK
-  have h8 := hok.size8
-  have hin := hok.frameIn
-  have hra8 : 8 ≤ a.base := by have := hin.2.1; omega
-  have hld : load64 M' (a.base - 8) = load64 M (a.base - 8) :=
-    load64_congr (m' := M) (fun i hi => hM (a.base - 8 + i)
-      (by simp [ra_reserved hN hok (x := a.base - 8 + i) (by omega) (by omega)]) (by omega))
-  have hab : ∀ y, Mx.stkReserved stk y = true → a.base ≤ y := fun y hy => (Rest.reserved_above h y hy).2.1
-  cases h with
-  | @internal _ _ c _ _ _ _ _ _ _ _ hok hra hcs hra' hb hh hr =>
-    have hcok := hr.frameOK
-    have hca : a.base ≤ c.sp := hb ▸ frameBase_le c.sp
-    refine .internal hok (by rw [hld]; exact hra) hcs hra' hb
-      (actHomes_congrR hV hcok (fun y hy => hM y (by simp [Mx.stkReserved, hy]) (by
-        have := (reserved_frame hcok hy).2.1; omega)) hρ hh) ?_
-    exact Rest.congrR hV hN hr (fun y hy => hM y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy])
-        (by have := hab y (by simp only [Mx.stkReserved] at hy ⊢; simp [hy]); omega))
-      (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hcok])
-        (by have := (hy.range hcok).1; omega)) (fun r hr _ => hρ r hr))
-  | env hok hra hni hsv hsp hout hfr hbo hp =>
-    refine .env hok (by rw [hld]; exact hra) hni (fun r hr => by rw [hρ r hr]; exact hsv r hr) hsp hout hfr hbo
-      (Pend.congrR hV hN hp (fun y hy => hM y (by simp [hy]) (by
-        have := (Pend.reserved_above hp y hy).2.1; omega)))
-
-/-- **The pending calls and the frames below them read only reserved
-bytes at `Open.envBound` and above**: the pending call's argument window
-is the bytes of its outgoing area, which none of them reads. -/
-theorem Pend.congrRW {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) {M M' : DataMem} {stk : List Mx.Frame}
-    {ctl : List Open.Ctl} (h : Pend E M stk ctl)
-    (hM : ∀ y, Mx.stkReserved stk y = true → Open.envBound E.I ctl ≤ y → byte M' y = byte M y) :
-    Pend E M' stk ctl := by
-  cases h with
-  | nil => exact .nil
-  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
-    rw [envBound_pend hok hco hsp, hsp] at hM
-    have hco' := outAreaOf_of_callsOut hco
-    have hle := hok.out_le
-    have L := ofFunc_layout c.fn (E.al c.fn)
-    have := L.slotEnd; have := L.spillBase; have := L.edgeBase
-    refine .pending hok hcs hra hsp hco
-      (actHomes_congrRW hV hok (fun y hy hy2 => hM y (by simp [Mx.stkReserved, hy]) (by omega)) (fun _ _ => rfl) hh) ?_
-    exact Rest.congrRW hV hN hr (fun y hy hy2 => hM y (by
-      simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
-      rcases hy with hy | hy <;> simp [hy]) (by omega))
-      (callerView_congr (fun y hy => hM y (by simp [Mx.stkReserved, hy.reserved hok])
-        (by have := hy.above_window hok; omega)) (fun _ _ _ => rfl))
-
 /-- **`WaitFrames`**, for a guard below the stack. -/
 theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : WaitFrames E := by
   intro s ctl h stk m sp hp hm y hy
@@ -136,6 +79,78 @@ theorem waitFrames {E : ECtx} (hg : E.I.base.guardLo ≤ E.I.base.stackLo) : Wai
   have := Pend.reserved_above hpend y hy
   subst hsp
   exact ⟨⟨this.2.1, by omega, this.2.2⟩, hMA.mapped y this.1 this.2.2⟩
+
+/-- The bytes the environment may not touch are reserved bytes of the
+stack. -/
+theorem envRes_stk {FL : Bridge.FlatLayout} {stk : List Mx.Frame} {y : Nat}
+    (h : Mx.envReserved FL stk y = true) : Mx.stkReserved stk y = true := by
+  simp only [Mx.envReserved, Bool.and_eq_true] at h; exact h.1
+
+/-- A reserved byte of a pending frame above its argument window, outside
+every argument window below, is one the environment may not touch. -/
+theorem envRes_pend {FL : Bridge.FlatLayout} {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)}
+    {is : List Mx.Instr} {t : Mx.Term} {stk' : List Mx.Frame} {y : Nat}
+    (hs : Mx.stkReserved (.pending c ret is t :: stk') y = true) (h1 : c.sp + Bridge.Flat.argWindow ≤ y)
+    (hw : Bridge.Flat.inWindows FL.top (Mx.pendSps stk') y = false) :
+    Mx.envReserved FL (.pending c ret is t :: stk') y = true := by
+  have hw' : Bridge.Flat.inWindows FL.top (Mx.pendSps (.pending c ret is t :: stk')) y = false := by
+    simp only [Mx.pendSps, Bridge.Flat.inWindows, List.any_cons, Bool.or_eq_false_iff] at hw ⊢
+    exact ⟨inWindow_false_above h1, hw⟩
+  simp [Mx.envReserved, hs, hw']
+
+/-- The pending calls' argument windows lie in the stack. -/
+theorem Pend.win_lo {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (y : Nat) (hy : Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = true) :
+    E.I.base.stackLo ≤ y := by
+  cases h with
+  | nil => simp [Mx.pendSps, Bridge.Flat.inWindows] at hy
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    simp only [Mx.pendSps, Bridge.Flat.inWindows, List.any_cons, List.any_eq_true, Bool.or_eq_true,
+      Bridge.Flat.inWindow, Bool.and_eq_true, decide_eq_true_eq] at hy
+    have hlo := hok.frameIn.1
+    have hc8 : c.sp ≤ c.base - 8 := sp_le_ra hok
+    rcases hy with ⟨h1, -⟩ | ⟨s, hs, h1, -⟩
+    · rw [sp_aligned hok] at h1; omega
+    · have := Rest.win_ge hr s hs; omega
+
+/-- **The bytes between the bound and the environment's bound are in the
+pending call's argument window.** -/
+theorem Pend.bound_win {E : ECtx} (hEA : EnvAgree E) {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) (y : Nat) (h1 : Open.bound E.I ctl ≤ y) (h2 : y < Open.envBound E.I ctl) :
+    Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = true := by
+  have hres := (envBound_window h).2
+  have hab := Pend.reserved_above h
+  cases h with
+  | nil => simp only [Open.bound, Open.envBound] at h1 h2; omega
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    have hlo := hok.frameIn.1
+    have htop := (hab y (hres y (by rw [bound_ext, hsp] at h1; omega) h1 h2)).2.2
+    rw [envBound_pend hok hco hsp] at h2
+    rw [bound_ext, hsp] at h1
+    have haw : Bridge.Flat.argWindow = Open.argWindow := rfl
+    simp only [Mx.pendSps, Bridge.Flat.inWindows, List.any_cons, Bool.or_eq_true]
+    left
+    simp only [Bridge.Flat.inWindow, Bool.and_eq_true, decide_eq_true_eq, sp_aligned hok, hEA.top]
+    omega
+
+/-- The bound of the boundary's calls lies in the stack. -/
+theorem Pend.bound_le_top {E : ECtx} {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl}
+    (h : Pend E M stk ctl) : Open.bound E.I ctl ≤ E.I.base.top := by
+  cases h with
+  | nil => exact Nat.le_refl _
+  | @pending c _ _ _ _ _ _ _ sv ra' dest hok hcs hra hsp hco hh hr =>
+    rw [bound_ext, hsp]
+    have := sp_le_ra hok; have := hok.frameIn.2.2.1
+    omega
+
+/-- The facts `envMirror_windows` takes of a waiting source. -/
+theorem wait_windows {E : ECtx} (hEA : EnvAgree E) (hg : E.I.base.guardLo ≤ E.I.base.stackLo)
+    {M : DataMem} {stk : List Mx.Frame} {ctl : List Open.Ctl} (h : Pend E M stk ctl) :
+    (∀ y, Open.bound E.I ctl ≤ y → y < Open.envBound E.I ctl →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = true) ∧
+    (∀ y, Bridge.Flat.inWindows E.FL.top (Mx.pendSps stk) y = true → E.I.base.guardLo ≤ y) ∧
+    Open.bound E.I ctl ≤ E.I.base.top :=
+  ⟨Pend.bound_win hEA h, fun y hy => Nat.le_trans hg (Pend.win_lo h y hy), Pend.bound_le_top h⟩
 
 /-- The source's result of a pending call with result `ret`, from the
 machine data `d` it returns with: the low bits, at the result's width,
@@ -161,16 +176,20 @@ theorem retAt_extRetVal (ret : Option (Bits × Bool × Option Mx.VReg)) (d : Mac
       exact AbiClassify.retAt_of_xmm0 hw' (xmmVal_xlo d w.n hw')
 
 /-- **The `extRet` field**, from `envMirror`. -/
-theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
+    (hg : E.I.base.guardLo ≤ E.I.base.stackLo) :
     ∀ s sv ra dest ctl h stk m sp hp d ops t',
       Match E (.wait s (.ext sv ra dest :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext sv ra dest :: ctl) h) (some (.extRet d ops)) t' →
       ∃ b s', LblBy E.EM (some (.extRet d ops)) b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E t' s' := by
   intro s sv ra dest ctl h stk m sp hp d' ops t' hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
-  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
-  have hwin := envBound_window hpend
-  rw [bound_ext, Pend.envBound_eq hpend] at hwin
+  obtain ⟨hpend, hMA, hsp, hsub⟩ := hm
+  have hWW := wait_windows hEA hg hpend
+  have hW1 : ∀ y, sp ≤ y → y < sv.rsp.toNat + 8 + Open.argWindow →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps _) y = true :=
+    fun y h1 h2 => hWW.1 y (by rw [← hsp]; exact h1) (by rw [Pend.envBound_eq hpend]; exact h2)
+  have hW3 : sp ≤ E.I.base.top := by rw [hsp]; exact hWW.2.2
   cases hst with
   | @extRet _ _ _ _ _ _ _ M' h' _ henv hd1 hholds hrsp hdf =>
   rw [Pend.envBound_eq hpend] at henv
@@ -195,8 +214,9 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
     | none => rfl
     | some (_, false, _) => simp [extRetVal, Mx.resultFits, Mx.abiOf]
     | some (_, true, _) => simp [extRetVal, Mx.resultFits, Mx.abiOf]
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
-    hwin.2 hwin.1 hMA henv
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+    (fun y hy => (hwf y (envRes_stk hy)).2) hW1
+    hWW.2.1 hg hW3 hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
       plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .extRet (extRetVal ret d') ops) ⟨c, ret, is, t, stk', rfl, hfits, hbad⟩), trivial⟩
@@ -233,14 +253,28 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       · exact h
       · rw [List.getElem?_eq_none h] at h'; cases h'
   have hregs : ∀ x ∈ allocatable, d'.regs.get64 x = savedView sv x := savedView_holds hholds
-  refine ⟨hheap.symm, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk', .inr (.inr ?_)⟩
+  have haw : Bridge.Flat.argWindow = Open.argWindow := rfl
+  have hst' : ∀ x, (c.reserved x || Mx.stkReserved stk' x) = false →
+      Mx.stkReserved (.pending c ret is t :: stk') x = false := by
+    intro x hx
+    simp only [Mx.stkReserved, Bool.or_eq_false_iff, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hx ⊢
+    exact ⟨⟨hx.1, by rw [halign]; omega⟩, hx.2⟩
+  have hcw : c.sp + Open.argWindow ≤ c.base - 8 := by have := sp_le_ra hok; omega
+  refine ⟨⟨?_, ?_, (Rest.base_le hr : c.base ≤ chainTop c.base stk'), by rw [hEA.stackLo]; exact hin.1⟩, hdf, ?_, l, bb, k + 1, hbb, his, htt, hk',
+    .inr (.inr ?_)⟩
+  · rw [hheap]; exact (Bridge.Flat.heapDrop_sublist _ _ _).trans (heapAfter_sublist ops hsub)
+  · intro x hx h1 h2
+    have h2' : x < chainTop c.base stk' := h2
+    have := (Bridge.Flat.inHeap_heapDrop hx).2
+    rw [chainBase_eq] at this
+    omega
   · refine hMA'.mono fun x hx => ?_
     rw [hd1]
     refine hMA' x ?_
-    simp only [Mx.stkReserved, Bool.or_eq_false_iff, decide_eq_true_eq, Bool.and_eq_false_iff,
-      decide_eq_false_iff_not] at hx ⊢
-    refine ⟨⟨hx.1, ?_⟩, hx.2⟩
-    rw [halign]; omega
+    rcases accReserved_false hx with hx | ⟨-, hw⟩
+    · simp only [Mx.envReserved, hst' x hx, Bool.false_and]
+    · simp only [Mx.envReserved, Mx.pendSps, Bridge.Flat.inWindows, List.any_cons] at hw ⊢
+      simp [hw]
   refine ⟨k, ret, is, t, rfl, ⟨bb, hbb, his, htt, hcall⟩, ?_, ?_, ?_, ?_, ?_⟩
   · show (Int64.ofBitVec ra).toBitVec = _
     rw [Int64.toBitVec_ofBitVec, hra]; rfl
@@ -256,21 +290,26 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
       | some p => obtain ⟨w0, r⟩ := p; simp [retRegs, Mx.Regs.set, (hne (w0, r) (by rw [hq]; rfl)).symm]
     show HomeIn (fctx E c) _ _ c.sp v' (retRegs c.regs (retVal (Mx.Instr.retFlt ret) d') (Mx.Instr.retReg ret) v')
     rw [hrv, hd1]
-    exact actHomes_congrRW hV hok (fun y hy hy2 => hkeep y (by simp [Mx.stkReserved, hy]) (by omega))
+    exact actHomes_congrRW hV hok (fun y hy hy2 => hkeep y (envRes_pend (by simp [Mx.stkReserved, hy])
+        (by omega) (inWindows_false fun s hs => inWindow_false (Rest.win_ge hr s hs) (reserved_frame hok hy).2.2.1))
+        (by omega))
       hregs hh v' hv'
   · apply Rest.withRegsHeap
     rw [hd1]
-    exact hr.congrRW hV hN (fun y hy hy2 => hkeep y (by
+    exact hr.congrW hV hN (fun y hy hy2 hw => hkeep y (envRes_pend (by
       simp only [Mx.stkReserved, Bool.or_eq_true] at hy ⊢
-      rcases hy with hy | hy <;> simp [hy]) (by omega))
-      (callerView_congr (fun y hy => hkeep y (by simp [Mx.stkReserved, hy.reserved hok])
+      rcases hy with hy | hy <;> simp [hy]) (by omega) hw) (by omega))
+      (callerView_congr (fun y hy => hkeep y (envRes_pend (by simp [Mx.stkReserved, hy.reserved hok])
+          (by have := hy.above_window hok; omega)
+          (inWindows_false fun s hs => inWindow_false (Rest.win_ge hr s hs) (reserved_frame hok (hy.reserved hok)).2.2.1))
         (by have := hy.above_window hok; omega)) fun r hr' _ => hregs r hr')
 
 /-- **The `envStep` field**: the environment's operations during a
 pending external call, from `envMirror`; the call stays pending on both
 sides, so the pending frames read only reserved bytes, which the
 environment keeps (`Pend.congrR`). -/
-theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
+    (hg : E.I.base.guardLo ≤ E.I.base.stackLo) :
     ∀ s sv ra dest ctl h stk m sp hp ops t',
       Match E (.wait s (.ext sv ra dest :: ctl) h) (.wait stk m sp hp) →
       E.tgt.step (.wait s (.ext sv ra dest :: ctl) h) (some (.envStep ops)) t' →
@@ -278,48 +317,56 @@ theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : E
   intro s sv ra dest ctl h stk m sp hp ops t' hm hst
   have hlbl : LblBy E.EM (some (.envStep ops)) [.envStep ops] := Abi.EvMatch.one rfl
   have hwf := hWF _ _ _ _ _ _ _ hm
-  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
+  obtain ⟨hpend, hMA, hsp, hsub⟩ := hm
   obtain ⟨c, ret, is, t, stk', rfl⟩ := pend_ext hpend
-  have hwin := envBound_window hpend
-  rw [bound_ext, Pend.envBound_eq hpend] at hwin
+  have hWW := wait_windows hEA hg hpend
+  have hW1 : ∀ y, sp ≤ y → y < sv.rsp.toNat + 8 + Open.argWindow →
+      Bridge.Flat.inWindows E.FL.top (Mx.pendSps _) y = true :=
+    fun y h1 h2 => hWW.1 y (by rw [← hsp]; exact h1) (by rw [Pend.envBound_eq hpend]; exact h2)
+  have hW3 : sp ≤ E.I.base.top := by rw [hsp]; exact hWW.2.2
   cases hst with
   | @envStep _ _ _ _ _ _ _ M' h' henv =>
   rw [Pend.envBound_eq hpend] at henv
   rw [bound_ext] at hsp
   subst hsp
-  obtain ⟨hheap, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
-    hwin.2 hwin.1 hMA henv
+  obtain ⟨hheap, hgood | hbad⟩ := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+    (fun y hy => (hwf y (envRes_stk hy)).2) hW1
+    hWW.2.1 hg hW3 hMA henv
   case inr =>
     exact ⟨_, .envWrong, hlbl,
       plus_one (L := E.src) (l := some _) (Mx.Step.envBad (ev := .envStep ops) ⟨c, ret, is, t, stk', rfl, hbad⟩), trivial⟩
   obtain ⟨m', hresp, hkeep, hMA', -⟩ := hgood
   refine ⟨_, _, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envStep hresp), ?_⟩
-  exact ⟨Pend.congrRW hV hN hpend (fun y hy hy2 => hkeep y hy (by rw [Pend.envBound_eq hpend] at hy2; exact hy2)),
-    hMA'.wait _, (bound_ext _ _ _ _ _).symm, hheap.symm⟩
+  refine ⟨Pend.congrW hV hN hpend (fun y hy hy2 hw => hkeep y (by simp [Mx.envReserved, hy, hw]) ?_),
+    hMA'.wait _, (bound_ext _ _ _ _ _).symm, by rw [hheap]; exact heapAfter_sublist ops hsub⟩
+  rcases Nat.lt_or_ge y (sv.rsp.toNat + 8 + Open.argWindow) with h2 | h2
+  · rw [hW1 y (by rw [bound_ext] at hy2; exact hy2) h2] at hw; cases hw
+  · exact h2
 
 /-- **The `envEnd` field**: `exit` and `abort`, after the environment's
 operations, from `envMirror`. -/
-theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E) :
+theorem emitSim_envEnd {E : ECtx} (hEA : EnvAgree E) (hWF : WaitFrames E)
+    (hg : E.I.base.guardLo ≤ E.I.base.stackLo) :
     ∀ s ctl h stk m sp hp l,
       Match E (.wait s ctl h) (.wait stk m sp hp) → E.tgt.step (.wait s ctl h) l .halted →
       ∃ b s', LblBy E.EM l b ∧ Plus E.src (.wait stk m sp hp) b s' ∧ Match E .halted s' := by
   intro s ctl h stk m sp hp l hm hst
   have hwf := hWF _ _ _ _ _ _ _ hm
-  obtain ⟨hpend, hMA, hsp, rfl⟩ := hm
-  have hwin := envBound_window hpend
+  obtain ⟨hpend, hMA, hsp, hsub⟩ := hm
+  have hWW := wait_windows hEA hg hpend
   subst hsp
   cases hst with
   | @exit _ _ _ st ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.exit st ops)) [.exit st ops] := Abi.EvMatch.one ⟨rfl, rfl⟩
-    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
-      hwin.2 hwin.1 hMA henv
+    obtain ⟨-, hgood | hbad⟩ := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+      (fun y hy => (hwf y (envRes_stk hy)).2) hWW.1 hWW.2.1 hg hWW.2.2 hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.exit hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
   | @abort _ _ _ ops _ _ henv =>
     have hlbl : LblBy E.EM (some (.abort ops)) [.abort ops] := Abi.EvMatch.one rfl
-    obtain ⟨-, hgood | hbad⟩ := envMirror_below hEA (fun y hy => (hwf y hy).1) (fun y hy => (hwf y hy).2)
-      hwin.2 hwin.1 hMA henv
+    obtain ⟨-, hgood | hbad⟩ := envMirror_windows hEA hsub (fun y hy => (hwf y (envRes_stk hy)).1.2)
+      (fun y hy => (hwf y (envRes_stk hy)).2) hWW.1 hWW.2.1 hg hWW.2.2 hMA henv
     · obtain ⟨m', hresp, -⟩ := hgood
       exact ⟨_, .halted, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.abort hresp), trivial⟩
     · exact ⟨_, .envWrong, hlbl, plus_one (L := E.src) (l := some _) (Mx.Step.envBad hbad), trivial⟩
