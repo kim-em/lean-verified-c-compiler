@@ -376,7 +376,7 @@ theorem localDef_of {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) (hwf : (s
 /-- A function of the lowered unit named `sym` is the lowering of the
 unit's function `f0` of that name (functions have distinct symbols,
 `Typed`). -/
-theorem func_named {T : Target} {P : Ast.Program} {U : Lc.Unit} (hU : Lower.unit T P = .ok U)
+theorem func_named {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (hU : Lower.unit T P fl = .ok U)
     (ht : Frontend.Typed P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {fn : Lc.Func}
     (hfn : fn ∈ U.funcs) (hn : fn.name.name = f0.symbol) : fn.name = Lower.refOf f0.symbol f0.linkage := by
   obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hU) fn hfn
@@ -385,7 +385,7 @@ theorem func_named {T : Target} {P : Ast.Program} {U : Lc.Unit} (hU : Lower.unit
   have := eq_of_nodup_map (typed_nodup ht) hf hf0 hsym
   subst this; exact hname
 
-theorem decl_named {T : Target} {P : Ast.Program} {U : Lc.Unit} (hU : Lower.unit T P = .ok U)
+theorem decl_named {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (hU : Lower.unit T P fl = .ok U)
     (ht : Frontend.Typed P) {f0 : FunctionDecl} (hf0 : f0 ∈ P.functions.toList) {d : Lc.FuncDecl}
     (hd : d ∈ U.decls) (hn : d.name.name = f0.symbol) : d.name = Lower.refOf f0.symbol f0.linkage := by
   obtain ⟨f, hf, -, -, -, hname⟩ := decl_of_mem hU hd

@@ -164,7 +164,7 @@ def probe_cut(cut, scratch):
 # and the first-slice check (VerifiedCCSpec/Frontend/Slice.lean) and nothing
 # else. It is the authority on slice membership; check_slice.py is only a
 # lexical approximation, used when the real check is unavailable.
-OUT_OF_SLICE_SRC = "double probe(double x) { return x + 1; }\n"
+OUT_OF_SLICE_SRC = "long double probe(long double x) { return x + 1; }\n"
 
 
 def slice_argv(arg=None):
