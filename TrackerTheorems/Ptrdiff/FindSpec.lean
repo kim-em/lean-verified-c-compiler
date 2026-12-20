@@ -236,25 +236,23 @@ documentation): for the link and environment `L`, `E`, from `find`'s
 entry, its parameters bound on the caller's sound `m` (`fdEntry`, which
 meets `FindFrame`: `findFrame_fdEntry`) with `p` the start of `table`'s
 block `bt`, `end` 48 bytes on, and an `int` `v`, `bt` holding the table
-in `m` (`TableBlock`), with the trace
-`log` allowed (`P`), a derivation of `Reach` to its return of the
-pointer `4 * scan v` bytes into `bt`, in any activation of `find`
-(`a'.fn = fdDecl`) and continuation `k` (the body's blocks, whose
-scopes `k.scopes` die at the return), with no event, the pointer
+in `m` (`TableBlock`), a silent segment (`Exec`: `find` makes no event)
+to its return of the pointer `4 * scan v` bytes into `bt`, in any
+activation of `find` (`a'.fn = fdDecl`) and continuation `k` (the
+body's blocks, whose scopes `k.scopes` die at the return), the pointer
 passable, and, once the scopes are freed (`m₂.freeAll k.scopes`, what
 the return's step continues in), `m` kept but for the placement
 constraints (`KeepsP`) and the memory sound, from which the
 continuation goes on. -/
 def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
-  ∀ {P : List Event → Prop} {W Q : State × List Event → Prop} (v : Int) (m : Mem) (log : List Event)
-    (stk : List Frame),
-    MemOK m → Fits true 4 v → TableBlock bt m → P log →
+  ∀ {Q : State → Prop} (v : Int) (m : Mem) (log : List Event) (stk : List Frame),
+    MemOK m → Fits true 4 v → TableBlock bt m →
     (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v))) →
       KeepsP m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂, log)) →
-    Reach (openLTS L E) (fun c => P c.2) W Q
+      Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂)) →
+    Exec L E log Q
       (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
-        (fdEntry m (.blk bt 0) (.blk bt 48) v), log)
+        (fdEntry m (.blk bt 0) (.blk bt 48) v))
 
 /-- **The hypothesis `main`'s proof takes**: `find`'s specification
 holds of every link with `FdLink`, in every environment. -/
