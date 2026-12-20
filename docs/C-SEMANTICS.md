@@ -13563,8 +13563,24 @@ over-approximation, and refuses more than the programs it is for:
   it (*Known imprecisions*, *A byte member reached through a pointer*,
   *The classification is syntactic and conservative*); and two pointers
   to members with the same bytes meet `Touch.Same`'s one-object reading
-  (*Union members of the same size at the same offset*). Test:
-  tests/intake/reject/union-addr.c.
+  (*Union members of the same size at the same offset*). Not refused:
+  such an address passed directly as an argument, under pointer
+  conversions only (`sum_bytes(w.b, 8)`, `f(&g.b[2])`), for a parameter
+  the callee keeps confined (`Slice.confinedParam`): the unit defines
+  the callee with internal linkage and a prototype, and its body uses
+  the parameter's value only as the pointer of dereferences, moved by
+  pointer arithmetic (`p[k]`, `*(p + 1)`, `p->m`: not stored, returned,
+  passed on, compared, converted, incremented, or used to take an
+  address, `&p[1]`), in full expressions that, where they dereference
+  it, write only automatic objects of the callee whose address it never
+  takes, with no builtin, atomic operation or `va_arg` (and no `asm`
+  statement names it). No access through the parameter is then
+  unsequenced with a write that may touch the union, and no pointer
+  derived from it outlives the call; the accesses of the call's body are
+  not in the caller's footprints, so they meet no access of the caller's
+  full expression. Tests: tests/intake/reject/union-addr.c,
+  tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
+  `d72_union_addr_confined`.
 * `[slice.union-unseq]`: a full expression with two or more member
   accesses to unions and a write, other than at its root, to an lvalue
   through a member of a union (`(g.i = 1) + g.u`, `g.i = (g.u++ != 0)`,
