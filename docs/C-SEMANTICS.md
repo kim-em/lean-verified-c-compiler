@@ -712,7 +712,29 @@ pointer, `union U { unsigned n; int *p; } u = {0}; u.n = x; return u.n
 + 1u;`, which the intake admits (the copy into `u.n` keeps the bytes,
 and `u.n + 1u` has no step, as `saved + 1u`). Both spellings, the plain
 one and the one through a union, stay admitted until #574 lands
-(ledger 104, option a). #574's own program, whose
+(ledger 104, option a). A floating read is the same: a plain lvalue
+conversion at `float` or `double` of an object any of whose bytes is
+indeterminate gives `mixed` (`Mem.Decode.indet`), so a comparison or
+arithmetic on it has no step, where, outside 6.3.2.1p2's case (an
+automatic object that could have been declared `register`, C17's
+condition as `c17-2` gives it, whose read itself is undefined: `float
+f; return f >= 0.0f;`), C17 gives
+the value an unspecified value (every bit pattern of these formats is a
+value on this target, 6.2.6.1p5). With `struct F { float f; } in;
+unsigned char *p = (unsigned char *)&in; p[2] = 0x80; p[3] = 0x3f;`,
+whose address is taken, every completion of the low two bytes is a
+positive finite `float`, so C17 gives `in.f >= 0.0f` the value 1; on the
+`Step.initIndet` path of the declaration the semantics has no step for
+the comparison, and on the `Step.initAgg` path (the zeroing, `c17-13`)
+the bytes are those of `1.0f` and it gives 1. The intake admits it on a
+member of a structure without an initialiser, as here, on a scalar
+`float` or `double` whose address is taken (since #927, through a
+character view of it), and, since #949,
+on a member read after a structure assignment copies the indeterminate
+bytes (`out = in; return
+out.f >= 0.0f;`, the copy keeping them; tests/lean/StructsTests.lean
+`agg_indet_float_intake`); it stays admitted until #574 lands, as the
+integer spellings do. #574's own program, whose
 `p[0] += (saved = x, 0)` precedes `return saved`, reaches the return
 since the indeterminate-read fix's C1: the compound assignment's
 character read of the never-written `p[0]` (of `x`, whose address is
@@ -978,7 +1000,15 @@ union U { int *p; struct B b; } u; struct B out;`, `{ int local = 0;
 u.p = &local; before = u.b.c; out = u.b; } return out.c == before;`
 copies `p`'s fragment 0 into `out` while `local` lives, and returns 1
 (`SemTestsLostFragAgg.agg_frag_copy`, whose copy gives
-`lost_frag_copy`'s memory). The environment boundary sees the same
+`lost_frag_copy`'s memory). Since the Quake Q5 PR A (#949) the copied
+structure's member may be a `float` or a `double` too, whose load after
+the death gives the bit pattern of its bytes (`Decode.flt`): with
+`struct D { double d; } out; union U { int *p; struct D s; } u;`, `{ int
+x = 0; u.p = &x; out = u.s; } return out.d != out.d;` returns 0, as C17
+does, the copied bytes representing a finite `double` for a user-space
+address; `struct F { unsigned tag; float f; }` reaches it through the
+pointer's high four bytes (tests/lean/StructsTests.lean
+`agg_frag_intake`). The environment boundary sees the same
 byte: an environment read (`Mem.ReadOK`, `AsmOps.read` for `asm`), the
 byte checks of a violating `asm` response's prefix (`AsmBadOps.read`)
 and of a failed sharing closure (`EnvPlaceFail.readClosure`), and the
@@ -2375,8 +2405,8 @@ operands holding no store, call (whatever its body does), builtin (even
 a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and a store in a dropped hint argument is lost, #358): `Slice.aggPlaced`), of a
 structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
 padding byte whose members, at any depth, are only of integer, pointer,
-array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, floating, enumerated, atomic or complex member,
+`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
+`volatile` (so no union, `long double`, enumerated, atomic or complex member,
 and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
@@ -5088,12 +5118,20 @@ integers.
   defined, 3.19.2), while with `x` reset it copies an indeterminate
   value (*Bytes and the uninitialised-read rule*). The first slice
   (`Slice.checkGotos`) refuses such a jump all the same (the lowering
-  has not been checked against `initIndet`). The rule is coarse: it does
-  not use where the declaration is. A `goto` whose label is at or before
-  it in source order is refused (`slice.goto-back`) if a block enclosing
-  both has an object without an `init` statement with steps. Only
-  such a `goto` reaches a declaration again while its block stays live:
-  a `switch` and a loop enter their blocks anew. The slice also refuses
+  has not been checked against `initIndet`). A `goto` whose label is at
+  or before it in source order is refused (`slice.goto-back`) if, in
+  source order, a declaration without an initialiser of a block that
+  encloses both lies after the label and before the `goto` among that
+  block's items (`Slice.JumpSite.uninits`), whether or not execution
+  from the label would reach it. So a jump back to a label past the
+  declarations, as in `int c; again: c = *s++; if (c == ' ') goto again;`,
+  is in the slice: it can reach no declaration again. A `goto` whose label
+  is at or before it is also refused if a block around both has an
+  object with no `init` statement among its items (`Slice.declNames`),
+  such as a compound literal's. A backward `goto` is the only edge that
+  crosses back over a declaration while its declaring block stays live
+  (a later forward jump may then reach it): a `switch` and a loop body
+  are entered anew. The slice also refuses
   a `goto` that jumps into the scope of an object past its initialiser
   (`slice.jump-init`; 6.8.6.1 allows it, and the object would be
   indeterminate where the program may read it). And it refuses a

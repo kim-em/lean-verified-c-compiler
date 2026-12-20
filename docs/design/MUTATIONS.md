@@ -2643,9 +2643,13 @@ statement is typed and scoped.
 | `m4-slice1-goto-init` | Frontend/Slice | Slice.gotoProblems: a goto into an object's scope past its initialisation is not refused (slice.jump-init) | tests/lean/IntakeTests `goto_rejected` | not measured |
 | `m4-slice1-goto-init-seq` | Frontend/Slice | Slice.sitesList: the initialisations earlier in a block are forgotten | tests/lean/IntakeTests `goto_rejected` | not measured |
 | `m4-slice1-goto-loop` | Frontend/Slice | Slice.sites: the labels inside a loop or switch are not found | tests/lean/IntakeTests `goto_rejected` | not measured |
-| `m4-slice1-goto-back` | Frontend/Slice | Slice.gotoProblems: a goto back inside a block with an object without an initialiser is not refused (slice.goto-back) | tests/lean/IntakeTests `goto_rejected` | not measured |
-| `m4-slice1-goto-back-uninit` | Frontend/Slice | Slice.sites: no block counts as having an object without an initialiser | tests/lean/IntakeTests `goto_rejected` | not measured |
-| `m4-slice1-goto-back-forward` | Frontend/Slice | Slice.gotoProblems: a forward goto inside a block with an object without an initialiser is refused as going back | tests/lean/IntakeTests `goto_accepted` | not measured |
+| `m4-slice1-goto-uninit-seq` | Frontend/Slice | Slice.sitesList: the declarations without an initialiser earlier in a block are forgotten | tests/lean/IntakeTests `goto_back_to_decl_rejected` | not measured |
+| `m4-slice1-goto-back` | Frontend/Slice | Slice.gotoProblems: a goto back to before a declaration without an initialiser in a block it stays in is not refused (slice.goto-back) | tests/lean/IntakeTests `goto_back_to_decl_rejected` | not measured |
+| `m4-slice1-goto-back-uninit` | Frontend/Slice | Slice.sites: no block counts as having an object with no declaration among its items | tests/lean/IntakeTests `goto_rejected` | not measured |
+| `m4-slice1-goto-back-decls` | Frontend/Slice | Slice.uninitNames: no item counts as declaring an object without an initialiser | tests/lean/IntakeTests `goto_back_to_decl_rejected` | not measured |
+| `m4-slice1-goto-back-past` | Frontend/Slice | Slice.gotoProblems: a goto back to a label past a declaration without an initialiser is refused as reaching it again | tests/lean/IntakeTests `goto_back_past_decl_accepted` | not measured |
+| `m4-slice1-goto-back-leaves` | Frontend/Slice | Slice.gotoProblems: a goto back out of the block of a declaration without an initialiser is refused as reaching it again | tests/lean/IntakeTests `goto_back_past_decl_accepted` | not measured |
+| `m4-slice1-goto-back-forward` | Frontend/Slice | Slice.gotoProblems: a forward goto inside a block with an object that has no declaration among its items is refused as going back | tests/lean/IntakeTests `goto_accepted` | not measured |
 | `m4-slice1-goto-reinit` | Frontend/Slice | Slice.gotoProblems: a goto back over the initialisation of an aggregate in a block it stays in is not refused (slice.goto-reinit) | tests/lean/IntakeTests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
 | `m4-slice1-goto-reinit-agg` | Frontend/Slice | Slice.checkFunction: no local counts as an aggregate | tests/lean/IntakeTests `goto_reinit_rejected` | IR/Lc/LowerTests rejections, tests/run.sh (not measured) |
 | `m4-slice1-goto-reinit-scope` | Frontend/Slice | Slice.sites: a block's objects are not in scope inside it | tests/lean/IntakeTests `goto_reinit_rejected` | not measured |
@@ -6154,10 +6158,14 @@ builtin (even a pure one) or `volatile` read, as elaborated AST nodes
 (`__builtin_expect` and `__builtin_constant_p` are elaborated away
 before the check, #358) (`Slice.checkAggPlaced`, from `d72Full`, added
 after Codex round 1), and `Typed.node'` types it (`Typed.aggAssignOk`).
-`copyTyOk` admits only integer, pointer, nonempty array and such
-structure members (no floating, enumerated, atomic or complex one) and
+`copyTyOk` admits only integer, pointer, `float`, `double` (since the
+Quake Q5 PR A), nonempty array and such structure members (no
+`long double`, enumerated, atomic or complex one) and
 checks a structure's size against `maxCopySize` before its bytes. Each mutant was run once (`scripts/mutation_check.py
--j 4`, without the artifact cache). Not mutated: `copyOk`'s `0 < n`
+-j 4`, without the artifact cache), except `agg-b-copy-float` and
+`agg-b-copy-double` (Quake Q5 PR A), not yet run (the weekly hosted run
+takes them; each removes one case that an `agg_copy_ty` assertion
+expects). Not mutated: `copyOk`'s `0 < n`
 (an empty structure is outside `compOk`) and `copyTyOk`'s
 `layoutSize`-is-some conjunct (every type the other conjuncts admit has
 a size), which no table `compOk` admits can tell apart.
@@ -6182,7 +6190,9 @@ a size), which no table `compOk` admits can tell apart.
 | `agg-b-copy-cover-low` | Frontend/Slice | copyTyOk: a byte before a member's end is the member's | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-arr-vol` | Frontend/Slice | copyTyOk: an array of volatile elements copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-arr-elem` | Frontend/Slice | copyTyOk: an array's element type not checked | tests/lean/StructsTests `agg_assign_source` | not measured |
-| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (floating; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-other` | Frontend/Slice | copyTyOk: any other type (`long double`; no fuel left) copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-float` | Frontend/Slice | copyTyOk: a `float` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
+| `agg-b-copy-double` | Frontend/Slice | copyTyOk: a `double` member refused | tests/lean/StructsTests `agg_copy_ty` | not measured |
 | `agg-b-copy-fuel` | Frontend/Slice | copyOk: fuel 1 | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-compok` | Frontend/Slice | copyOk: `compOk` not asked (a packed structure copied) | tests/lean/StructsTests `agg_assign_source` | not measured |
 | `agg-b-copy-zero-len` | Frontend/Slice | copyTyOk: an array of no element copied | tests/lean/StructsTests `agg_copy_ty` | not measured |
