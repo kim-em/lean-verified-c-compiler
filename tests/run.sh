@@ -1793,7 +1793,7 @@ else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$o
 rm -f "$out/fakepie/m2.o" "$out/fakepie/tts3"
 if "$cc" -fPIE -c "$out/fakepie/m2.c" -o "$out/fakepie/m2.o" 2>"$out/fakepie/err3" \
    && gcc -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.o" -o "$out/fakepie/tts3" 2>>"$out/fakepie/err3" \
-   && LC_ALL=C readelf -h "$out/fakepie/tts3" | grep -q "Type: *EXEC" \
+   && LC_ALL=C readelf -h "$out/fakepie/tts3" | has "Type: *EXEC" \
    && ! "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
    && grep -q "DF_1_PIE in an ET_EXEC file" "$out/fakepie/err3" && ! grep -q "fn-addr" "$out/fakepie/err3"; then
   pass "code model: --check-image of a fixed-address PIE taking an imported function's address gives the fixed-address diagnostic, not the non-PIE refusal"
@@ -4607,6 +4607,19 @@ if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$
      | grep -E -- ': error: the called pointer .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
   pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
 else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
+# The same for the call's own diagnostic in three more fixtures, each of
+# which an earlier diagnostic could otherwise satisfy (fn-ptr F3a's
+# twenty-first review): FILE:LINE, then the message's pattern.
+while IFS='|' read -r fx ln pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
+    pass "intake: $fx's call is refused at line $ln with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'PINS'
+fncast-blockstruct.c|13|: error: the called pointer has type .*its parameter 1 has type .*\[slice\.type\]$
+fnptr-variadic.c|8|: error: the called pointer has type .*it points to a variadic function type.*\[slice\.type\]$
+fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
+PINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).

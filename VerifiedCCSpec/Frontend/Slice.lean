@@ -2025,7 +2025,7 @@ object's bytes passes `&fp`, which designates that object. -/
 def checkMemcpyPtr (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.conv .pointerToPointer e _ _) ty _ _, fl =>
     if (QualType.slice? e.ty).any Ty.isFnPtr || CType.isFnPtr e.ty.ty then
-      reject "slice.conv" loc "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
+      reject "slice.conv" loc s!"a __builtin_memcpy operand converted from a pointer to a function to '{QualType.show ty}' (C17 defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the slice; to copy the pointer itself, pass its address ('&fp')"
     else if isVoidPtrTy ty then checkExpr e (floats := fl) else
       reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
   | _, _ => reject "slice.expr" loc "a __builtin_memcpy operand that is not a pointer converted to 'void *'"
@@ -2117,12 +2117,14 @@ def checkCallee (loc : SrcPos) (fn : Expr) (fty : FunType) (args : Array Expr) (
 function, or the dereference of a pointer to a function (`*fp`,
 6.5.3.2p4), whose operand is checked as an expression. A GNU builtin's
 name (`__builtin_memcpy`, reserved, C17 7.1.3p1) is refused as a
-designator: GCC binds its address to the library function (`memcpy`),
-which lean-cc's reference to the builtin's own name does not. -/
+designator: GCC binds the address of a library-backed builtin to the
+library function (`memcpy`), which lean-cc's reference to the builtin's
+own name does not; a function renamed to or from a builtin's name by an
+`__asm__` label is refused at its declaration (`checkFnAttrs`). -/
 def checkFnDesignator (loc : SrcPos) : Expr → (floats : Bool := false) → Result
   | .mk (.var (.global f none)) _ _ _, _ =>
     if f.startsWith "__builtin_" then
-      reject "slice.builtin" loc s!"the address of the GNU builtin '{f}' is outside the slice (GCC takes the corresponding library function's address; only calls of builtins are in the slice)"
+      reject "slice.builtin" loc s!"the address of the GNU builtin '{f}' is outside the slice (only calls of builtins are in the slice)"
     else refer f
   | .mk (.var (.global _ (some n))) _ _ _, _ =>
     reject "slice.asm-shared" loc s!"a reference through '{n}', another name of a symbol that __asm__ labels share, is outside the slice"
@@ -3174,9 +3176,25 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
     | none => ok) ++
   checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
 
+/-- A function's symbol attributes (`checkAttrs`), and an `__asm__` label
+that renames a GNU builtin or gives a function a builtin's reserved name
+(C17 7.1.3p1): GCC ignores a label on a builtin and binds the builtin
+(`int __builtin_abs(int) __asm__("not_abs");` calls and takes `abs`),
+where the slice's designator and call follow the label, so the two
+bindings differ (fn-ptr F3a's twenty-first review). -/
+def checkFnAttrs (f : FunctionDecl) (what : String) : Result :=
+  checkAttrs f.loc what f.attrs ++
+  (if f.name != f.symbol && f.name.startsWith "__builtin_" then
+    reject "slice.builtin" f.loc
+      s!"{what}, a GNU builtin, has the __asm__ label '{f.symbol}', which GCC ignores, binding the builtin; outside the slice"
+   else if f.name != f.symbol && f.symbol.startsWith "__builtin_" then
+    reject "slice.builtin" f.loc
+      s!"{what} has the __asm__ label '{f.symbol}', a GNU builtin's reserved name (C17 7.1.3p1), outside the slice"
+   else ok)
+
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
-  checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  checkFunType f.loc f.name f.type floats ++ checkFnAttrs f what ++
   -- A variadic definition (its own message, so that the software
   -- tracker tells it from a call, #335): defining variadic functions,
   -- `va_start` and `va_arg`, is a later slice; calling them is in.

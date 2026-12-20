@@ -20,5 +20,10 @@ struct T *get_t(void) { return &t_obj; }
 int set_s(void) { return s_obj.cb != 0; }
 int set_t(void) { return t_obj.cb != 0; }
 long tag_t(void) { return t_obj.tag; }
+/* A pointer foreign code supplies: the address of a function the unit
+   defines, which the unit loads and calls at its own type (C17
+   6.5.2.2p9). */
+int unit_twice(int x);
+F held = unit_twice;
 /* A call through the union's member, as stored by the unit. */
 int call_u(int x) { return u_obj.cb(x); }
