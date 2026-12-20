@@ -4229,6 +4229,33 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# Every file in driver-reject/ is refused by the driver's own check after
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line
+# names, at its one line marked `/* trigger */`, and by nothing else (one
+# refusal line, then the summary); as gcc's program it exits 0, its
+# trigger asserting GCC's value (a known wrong value of the pinned
+# frontend, issue #980). Its NEIGHBOUR branch, the closest program the
+# frontend gets right, is accept/NAME-neighbour.c, which includes it and
+# is compared with gcc's program by the accept loop above.
+for f in "$root"/tests/intake/driver-reject/*.c; do
+  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  ln=$(grep -n '/\* trigger \*/' "$f" | cut -d: -f1)
+  case $ln in ''|*[!0-9]*) fail "intake: $n has no single /* trigger */ line"; continue ;; esac
+  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+  elif [ "$(wc -l < "$out/dr.err")" = 2 ] && sed -n 2p "$out/dr.err" | has -xF "lean-cc: 1 of 1 C inputs rejected" \
+       && head -1 "$out/dr.err" | grep -F -- "lean-cc: $f:$ln:" | grep -F -- "[$id]" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id) at its trigger, line $ln, and nothing else"
+  else fail "intake: the driver refuses $n: expected only [$id] at line $ln, got: $(head -3 "$out/dr.err")"; fi
+  if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
+    pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
+  else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"
+  if [ -f "$nb" ] && has -xF "#include \"../driver-reject/$b\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+     && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
+done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names: GCC 14's, where the host's gcc
 # (11) refuses the program, so the value is written down rather than

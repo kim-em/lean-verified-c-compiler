@@ -1,0 +1,660 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import LeanCFrontend.Frontend
+
+/-!
+# GNU constant folds the pinned frontend gets wrong (issue #980)
+
+The pinned lean-c-frontend (`a467f1b8`) folds three GNU-extension constants
+to values other than GCC's (compared with GCC 11 and 14), and the intake
+admits the results (docs/TRUST.md, docs/C-SEMANTICS.md, *Known
+imprecisions*). The folded constant names nothing in the elaborated
+program, so the driver refuses the source shapes, with a scan of the
+tokens of the preprocessed unit (system headers included), as
+`Driver.BoolInit` and `Driver.FoldedRem` do. Each refusal is lifted when
+the frontend fixes its case.
+
+* `driver.alignof-function` (`alignofFunctionAt`): GNU `__alignof__` (or
+  `__alignof`) of an expression that may designate a function declared
+  with an `aligned` attribute greater than 1 (`void g(void)
+  __attribute__((aligned(32)));` then `__alignof__(g)`, also `(g)`,
+  `*&g`, `*g`, `*(void (*)(void))g`, `__extension__ g` and through
+  `_Generic`): the frontend folds it to 1, the alignment of a function
+  type, where GCC gives the function's own alignment (32). The operand
+  is refused when it names such a function and is not an rvalue the scan
+  recognises (`&g`, `g()`, `0, g`, `g + 0`: GCC and the frontend agree on
+  the alignment of the value's type) nor an indirection whose pointer
+  operand starts with a cast to a pointer to a type spelled with keywords
+  only (`*(char *)g`, `*(long *)&g`, whose type is not a function type,
+  so neither GCC nor the frontend takes the function's alignment). An
+  indirection of another shape that GCC does not fold to the function
+  (`*(0, g)`, `*(F *)g` with `typedef void F(void)`) is refused too,
+  although its value is right. A function's alignment is that of all its
+  declarations (`FunctionDecl.align`), so an `aligned` declaration after
+  the `__alignof__`, which GCC does not see there, also counts.
+* `driver.alignof-assign` (`alignofAssignAt`): GNU `__alignof__` of an
+  indirection (`*P` or a subscript) whose pointer operand converts, by a
+  cast, the result of an assignment (`=`, `+=` or `-=`) with no call, no
+  keyword's parenthesis (`sizeof`, `__builtin_...`) and no other named
+  parenthesis between them (`long *p, *q;` then
+  `__alignof__(*(char *)(p = q))`, also `p += 1` and `p -= 1`, through
+  further casts, `&*`, a zero offset or a subscript): the frontend takes
+  the alignment of what an assignment's result points to as 1, so the
+  value is the alignment of the indirection's type (1), where GCC gives
+  that of the assigned pointer's target (8). Without a cast on the way
+  (`*(p = q)`), the indirection's type is that target, and the values
+  agree. The scan does not tell an integer assignment converted to a
+  pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
+  both; it also refuses an assignment in the left operand of a comma
+  under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
+  frontend 8, a wrong value too).
+* `driver.stmt-expr-decl` (`stmtExprDeclAt`): a statement expression
+  whose last block item (past null statements, static assertions and
+  pragmas) is a declaration GCC skips, after an expression statement,
+  inside the operand of `sizeof`, an alignof, a `typeof` or a generic
+  selection (`sizeof (({ 1L; typedef int T; }))`, also a trailing `struct
+  S;`, `int g(void);`, `extern int y;` or `T;`): the frontend gives the
+  statement expression the type `void`, so the `sizeof` is 1, where GCC 14
+  skips the declarations and takes the expression's type (8). GCC skips a
+  declaration that creates no object: a `typedef`, an `extern` one, one
+  with no declarator and one that declares only functions; one with an
+  object declarator (`int x;`, `static int z;`) ends the search, and GCC's
+  value is `void` too. The scan takes a declarator as an object's only
+  when its name is followed by `[`, `=`, `,`, `;`, `:`, an attribute or an
+  assembler name, and a block item that starts with a typedef name of the
+  unit as both a declaration and an expression. Outside those operands the
+  frontend refuses such a statement expression used as a value, and its
+  type is not observed otherwise.
+
+The scans are linear in the tokens but for the operands of alignof and
+the bodies of statement expressions, each scanned once per enclosing one.
+-/
+
+namespace Driver.GnuFold
+
+open LeanCFrontend LeanCFrontend.Syntax
+
+/-- An opening parenthesis, bracket or brace. -/
+def isOpen : TokKind → Bool
+  | .punct .lparen | .punct .lbracket | .punct .lbrace => true
+  | _ => false
+
+/-- A closing parenthesis, bracket or brace. -/
+def isClose : TokKind → Bool
+  | .punct .rparen | .punct .rbracket | .punct .rbrace => true
+  | _ => false
+
+/-- For each opening or closing parenthesis, bracket or brace of `toks`,
+the index of its mate (the size for an unmatched one, and for every other
+token). -/
+def matesOf (toks : Array Token) : Array Nat := Id.run do
+  let mut m : Array Nat := Array.replicate toks.size toks.size
+  let mut st : List Nat := []
+  for h : i in [0:toks.size] do
+    let k := toks[i].kind
+    if isOpen k then st := i :: st
+    else if isClose k then
+      match st with
+      | j :: r => m := (m.set! j i).set! i j; st := r
+      | [] => pure ()
+  return m
+
+/-- The tokens of a unit and what the scans need of its program. -/
+structure Scan where
+  toks : Array Token
+  mate : Array Nat
+  /-- The names taken as type names where a parenthesis may open a type
+  name (`typeNamesOf`). -/
+  types : Std.HashSet String
+  /-- The names of the functions declared `aligned` above 1 (`alignedFunctions`). -/
+  aligned : Std.HashSet String
+  /-- Every identifier of a `typedef` declaration, and the program's
+  typedef names (`typedefIdents`). -/
+  tdNames : Std.HashSet String
+
+namespace Scan
+
+/-- The kind of the token at `i` (`eof` past the end). -/
+def kind (s : Scan) (i : Nat) : TokKind := (s.toks[i]?.map (·.kind)).getD .eof
+
+/-- The mate of the bracket at `i` (`matesOf`). -/
+def mateOf (s : Scan) (i : Nat) : Nat := s.mate[i]?.getD s.toks.size
+
+/-- The token can begin a type name (C17 6.7.7): a type specifier or
+qualifier keyword, an attribute, or a name of `types`. -/
+def typeStart (s : Scan) : TokKind → Bool
+  | .kw k => match k with
+    | .void | .char | .short | .int | .long | .float | .double | .signed | .unsigned
+    | .bool | .complex | .struct | .union | .enum | .const | .volatile | .restrict
+    | .atomic | .typeof | .typeofStd | .typeofUnqual | .attribute | .int128 | .int128T
+    | .uint128T | .builtinVaList | .bitInt | .decimalFloat => true
+    | _ => false
+  | .ident n => s.types.contains n
+  | _ => false
+
+/-- The parenthesis at `i` opens a type name: a type name's first token
+follows it, and no `{` follows its mate (which would make it a compound
+literal's). -/
+def typeParen (s : Scan) (i : Nat) : Bool :=
+  s.kind i == .punct .lparen && s.typeStart (s.kind (i + 1))
+    && s.kind (s.mateOf i + 1) != .punct .lbrace
+
+/-- A binary, conditional, assignment or comma operator: after a
+complete unary expression, it makes the expression an rvalue. -/
+def binaryOp : TokKind → Bool
+  | .punct p => match p with
+    | .star | .slash | .percent | .plus | .minus | .shl | .shr | .lt | .gt | .le | .ge
+    | .eqeq | .ne | .amp | .caret | .pipe | .ampamp | .pipepipe | .question | .assign
+    | .mulAssign | .divAssign | .modAssign | .addAssign | .subAssign | .shlAssign
+    | .shrAssign | .andAssign | .xorAssign | .orAssign | .comma => true
+    | _ => false
+  | _ => false
+
+end Scan
+
+/-- What an alignof operand is, as far as the scan can tell. -/
+inductive Form where
+  /-- A name alone. -/
+  | ident (n : String)
+  /-- An indirection `*P`, with the index of its `*` and its end. -/
+  | deref (star e : Nat)
+  /-- A subscript `X[i]` (the indirection `*(X + i)`). -/
+  | subscript
+  /-- A generic selection, which GCC and the frontend look through. -/
+  | generic
+  /-- An rvalue: a call, a member, an operator's result, a cast, a
+  constant, a compound literal or a statement expression. -/
+  | value
+  /-- Anything else (the scan fails closed). -/
+  | unknown
+  deriving BEq, Repr, Inhabited
+
+namespace Scan
+
+mutual
+
+/-- The end (exclusive) and form of the postfix expression at `i`, within
+`b`: a primary expression and its postfix operators. -/
+partial def postfixExpr (s : Scan) (i b : Nat) : Nat × Form :=
+  if i ≥ b then (i, .unknown) else
+  let (e, f) : Nat × Form := match s.kind i with
+    | .ident n => (i + 1, .ident n)
+    | .int _ | .float _ | .char _ | .kw .true | .kw .false | .kw .nullptr => (i + 1, .value)
+    | .str _ => (strsEnd s (i + 1) b, .value)
+    | .punct .lparen =>
+      let c := s.mateOf i
+      if c ≥ b then (b, .unknown)
+      -- A statement expression's value is an rvalue.
+      else if s.kind (i + 1) == .punct .lbrace then (c + 1, .value)
+      -- A compound literal, `(T){...}`.
+      else if s.typeStart (s.kind (i + 1)) && s.kind (c + 1) == .punct .lbrace then
+        (s.mateOf (c + 1) + 1, .value)
+      else (c + 1, s.form (i + 1) c)
+    | .kw .generic =>
+      if s.kind (i + 1) == .punct .lparen then (s.mateOf (i + 1) + 1, .generic) else (i, .unknown)
+    | .kw .builtinVaArg | .kw .builtinOffsetof | .kw .builtinTypesCompatibleP =>
+      if s.kind (i + 1) == .punct .lparen then (s.mateOf (i + 1) + 1, .value) else (i, .unknown)
+    | _ => (i, .unknown)
+  if e == i || e > b then (min e b, .unknown) else postOps s e b f
+
+/-- The postfix operators from `e`, after an expression of form `f`. -/
+partial def postOps (s : Scan) (e b : Nat) (f : Form) : Nat × Form :=
+  if e ≥ b then (e, f) else
+  match s.kind e with
+  | .punct .lbracket => postOps s (s.mateOf e + 1) b .subscript
+  | .punct .lparen => postOps s (s.mateOf e + 1) b .value
+  | .punct .dot | .punct .arrow => postOps s (e + 2) b .value
+  | .punct .inc | .punct .dec => postOps s (e + 1) b .value
+  | _ => (e, f)
+
+/-- The end of a run of adjacent string literals from `i`. -/
+partial def strsEnd (s : Scan) (i b : Nat) : Nat :=
+  if i < b && (s.kind i matches .str _) then strsEnd s (i + 1) b else i
+
+/-- The end and form of the unary expression at `i`, within `b`. -/
+partial def unary (s : Scan) (i b : Nat) : Nat × Form :=
+  if i ≥ b then (i, .unknown) else
+  match s.kind i with
+  | .punct .star => let e := (s.castExpr (i + 1) b).1; (e, .deref i e)
+  | .punct .amp | .punct .plus | .punct .minus | .punct .tilde | .punct .bang
+  | .punct .inc | .punct .dec | .punct .ampamp | .kw .real | .kw .imag =>
+    ((s.castExpr (i + 1) b).1, .value)
+  | .kw .sizeof | .kw .alignof | .kw .gnuAlignof =>
+    if s.typeParen (i + 1) then (s.mateOf (i + 1) + 1, .value)
+    else ((s.unary (i + 1) b).1, .value)
+  -- `__extension__` is looked through.
+  | .kw .extension => s.unary (i + 1) b
+  | _ => s.postfixExpr i b
+
+/-- The end and form of the cast expression at `i`, within `b`: a cast's
+result is an rvalue. -/
+partial def castExpr (s : Scan) (i b : Nat) : Nat × Form :=
+  if s.typeParen i && s.mateOf i < b then ((s.castExpr (s.mateOf i + 1) b).1, .value)
+  else s.unary i b
+
+/-- The form of the whole expression `[a, b)`: its parentheses taken off,
+a unary expression, an rvalue if an operator follows one, and unknown
+otherwise. -/
+partial def form (s : Scan) (a b : Nat) : Form :=
+  if a ≥ b then .unknown
+  else if s.kind a == .punct .lparen && s.mateOf a + 1 == b && !s.typeStart (s.kind (a + 1))
+      && s.kind (a + 1) != .punct .lbrace then
+    s.form (a + 1) (b - 1)
+  else
+    let (e, f) := s.castExpr a b
+    if e == b then f
+    else if e < b && binaryOp (s.kind e) then .value
+    else .unknown
+
+end
+
+/-- `[a, b)` without the parentheses that enclose all of it (not a type
+name's, nor a statement expression's). -/
+partial def strip (s : Scan) (a b : Nat) : Nat × Nat :=
+  if a < b && s.kind a == .punct .lparen && s.mateOf a + 1 == b && !s.typeStart (s.kind (a + 1))
+      && s.kind (a + 1) != .punct .lbrace then
+    s.strip (a + 1) (b - 1)
+  else (a, b)
+
+/-- The operand of the alignof at `i` (`__alignof__` or `__alignof`) when
+it is an expression: its tokens `[i + 1, e)` and its form. -/
+def alignofOperand (s : Scan) (i : Nat) : Option (Nat × Nat × Form) :=
+  if s.typeParen (i + 1) then none
+  else
+    let (e, f) := s.unary (i + 1) s.toks.size
+    some (i + 1, e, f)
+
+/-- The tokens `[a, b)` name a function of `aligned`. -/
+def mentionsAligned (s : Scan) (a b : Nat) : Bool := Id.run do
+  for j in [a:b] do
+    if let .ident n := s.kind j then
+      if s.aligned.contains n then return true
+  return false
+
+/-- A type name spelled with keywords and `*` only (and a tag's name
+after `struct`, `union` or `enum`), in `[a, b)`: never a function type, nor
+a pointer to one. -/
+def keywordTypeName (s : Scan) (a b : Nat) : Bool := Id.run do
+  for j in [a:b] do
+    match s.kind j with
+    | .kw k => match k with
+      | .void | .char | .short | .int | .long | .float | .double | .signed | .unsigned
+      | .bool | .complex | .struct | .union | .enum | .const | .volatile | .restrict
+      | .int128 | .int128T | .uint128T => pure ()
+      | _ => return false
+    | .punct .star => pure ()
+    | .ident _ =>
+      if !(j > a && (s.kind (j - 1) == .kw .struct || s.kind (j - 1) == .kw .union
+          || s.kind (j - 1) == .kw .enum)) then return false
+    | _ => return false
+  return true
+
+/-- The pointer operand `[star + 1, e)` of an indirection starts with a
+cast to a pointer whose type name `keywordTypeName` takes (after the
+parentheses that enclose all of it): the indirection's type is not a
+function type. -/
+def derefKeywordCast (s : Scan) (star e : Nat) : Bool :=
+  let (a, b) := s.strip (star + 1) e
+  s.typeParen a && s.mateOf a < b && s.keywordTypeName (a + 1) (s.mateOf a)
+
+/-- `driver.alignof-function` at the alignof at `i`: the module docstring. -/
+def alignofFunction (s : Scan) (i : Nat) : Bool :=
+  match s.alignofOperand i with
+  | none => false
+  | some (a, e, f) =>
+    s.mentionsAligned a e && match f with
+      | .ident n => s.aligned.contains n
+      | .deref star de => !s.derefKeywordCast star de
+      | .subscript | .generic | .unknown => true
+      | .value => false
+
+/-- The parenthesis at `o` is not a call's or a keyword's (`sizeof(`,
+`__builtin_...(`, an attribute's): the token before it is no identifier,
+`]` or such keyword. A generic selection's counts as plain (GCC and the
+frontend look through it). -/
+def plainParen (s : Scan) (o : Nat) : Bool :=
+  if o == 0 then true else
+  match s.kind (o - 1) with
+  | .ident _ | .punct .rbracket => false
+  | .kw k => match k with
+    | .sizeof | .alignof | .gnuAlignof | .typeof | .typeofStd | .typeofUnqual | .attribute
+    | .asm | .builtinVaArg | .builtinOffsetof | .builtinTypesCompatibleP | .staticAssert
+    | .alignas | .atomic | .if | .while | .for | .switch => false
+    | _ => true
+  | _ => true
+
+/-- The parenthesis group `[o, c]` may be a cast: it opens a type name, or
+what follows it may be a cast's operand (a name, a constant, a
+parenthesis or a unary operator; this takes a typedef name `typeStart`
+does not know, `(T *)(p = q)`, for a cast). -/
+def maybeCast (s : Scan) (o c : Nat) : Bool :=
+  s.typeStart (s.kind (o + 1)) ||
+  match s.kind (c + 1) with
+  | .ident _ | .int _ | .float _ | .char _ | .str _ => true
+  | .punct p => match p with
+    | .lparen | .star | .amp | .plus | .minus | .tilde | .bang | .inc | .dec => true
+    | _ => false
+  | .kw k => match k with
+    | .sizeof | .alignof | .gnuAlignof | .extension | .generic => true
+    | _ => false
+  | _ => false
+
+/-- `[a, b)` has an assignment (`=`, `+=`, `-=`) that a possible cast
+(`maybeCast`) converts: one enclosed only by plain parentheses
+(`plainParen`), brackets and braces within `[a, b)`, after a possible cast
+that closed at a smaller depth. -/
+def castAssign (s : Scan) (a b : Nat) : Bool := Id.run do
+  -- The openers enclosing `j` within `[a, b)`, innermost first.
+  let mut stack : List Nat := []
+  -- The smallest depth of a possible cast that has closed.
+  let mut castDepth : Option Nat := none
+  for j in [a:b] do
+    let k := s.kind j
+    if isOpen k then stack := j :: stack
+    else if isClose k then
+      match stack with
+      | o :: r =>
+        stack := r
+        if k == .punct .rparen && s.maybeCast o j then
+          castDepth := some (min r.length (castDepth.getD r.length))
+      | [] => pure ()
+    else if k == .punct .assign || k == .punct .addAssign || k == .punct .subAssign then
+      let plain := stack.all fun o => o == a || s.kind o != .punct .lparen || s.plainParen o
+      if plain && castDepth.any (· < stack.length) then return true
+  return false
+
+/-- `driver.alignof-assign` at the alignof at `i`: the module docstring. -/
+def alignofAssign (s : Scan) (i : Nat) : Bool :=
+  match s.alignofOperand i with
+  | none => false
+  | some (a, e, f) =>
+    match f with
+    | .deref .. | .subscript | .generic | .unknown =>
+      let (a', e') := s.strip a e
+      s.castAssign a' e'
+    | _ => false
+
+/-- The keywords whose parenthesised operand's type is observed without
+evaluating it: `sizeof`, the alignofs, the `typeof`s, a generic selection
+and `__builtin_types_compatible_p`. -/
+def observer : TokKind → Bool
+  | .kw k => match k with
+    | .sizeof | .alignof | .gnuAlignof | .typeof | .typeofStd | .typeofUnqual | .generic
+    | .builtinTypesCompatibleP => true
+    | _ => false
+  | _ => false
+
+/-- The index after the labels (`L:`, `case E:`, `default:`),
+`__extension__` keywords and attributes (`__attribute__((...))`,
+`[[...]]`) at `i`, before `e`. -/
+partial def itemStart (s : Scan) (i e : Nat) : Nat :=
+  if i ≥ e then i else
+  match s.kind i with
+  | .ident _ => if s.kind (i + 1) == .punct .colon then s.itemStart (i + 2) e else i
+  | .kw .default => if s.kind (i + 1) == .punct .colon then s.itemStart (i + 2) e else i
+  | .kw .case =>
+    -- To the `:` at depth 0 (a `?` takes its own `:`).
+    let rec colon (j q : Nat) : Nat :=
+      if j ≥ e then e else
+      match s.kind j with
+      | .punct .question => colon (j + 1) (q + 1)
+      | .punct .colon => if q == 0 then j + 1 else colon (j + 1) (q - 1)
+      | k => if isOpen k then colon (s.mateOf j + 1) q else colon (j + 1) q
+    s.itemStart (colon (i + 1) 0) e
+  | .kw .extension => s.itemStart (i + 1) e
+  | .kw .attribute =>
+    if s.kind (i + 1) == .punct .lparen then s.itemStart (s.mateOf (i + 1) + 1) e else i
+  | .punct .lbracket =>
+    if s.kind (i + 1) == .punct .lbracket then s.itemStart (s.mateOf i + 1) e else i
+  | _ => i
+
+/-- A keyword that starts a declaration (C17 6.7): a storage class, type
+specifier or qualifier, function or alignment specifier, `__auto_type`. -/
+def declKw : Keyword → Bool
+  | .typedef | .extern | .static | .auto | .register | .threadLocal | .inline | .noreturn
+  | .constexpr | .const | .volatile | .restrict | .atomic | .alignas | .void | .char | .short
+  | .int | .long | .float | .double | .signed | .unsigned | .bool | .complex | .imaginary
+  | .struct | .union | .enum | .typeof | .typeofStd | .typeofUnqual | .int128 | .int128T
+  | .uint128T | .builtinVaList | .autoType | .bitInt | .decimalFloat | .label => true
+  | _ => false
+
+/-- The declaration `[a, e)` (to its `;`) may create no object, so GCC
+skips it as a statement expression's last item: it has `typedef` or
+`extern` outside brackets, or no declarator, or no declarator that is
+surely an object's (a name followed by `[`, `=`, `,`, `;`, `:`, an
+attribute or an assembler name). -/
+def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
+  -- `typedef` or `extern` outside brackets.
+  let mut q := a
+  while q < e do
+    let k := s.kind q
+    if k == .kw .typedef || k == .kw .extern then return true
+    q := if isOpen k then s.mateOf q + 1 else q + 1
+  -- The specifiers.
+  let mut j := a
+  let mut hasType := false
+  let mut go := true
+  while go && j < e do
+    match s.kind j with
+    | .kw .struct | .kw .union | .kw .enum =>
+      hasType := true
+      j := j + 1
+      while j < e && (s.kind j == .kw .attribute) do
+        j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
+      if let .ident _ := s.kind j then j := j + 1
+      if s.kind j == .punct .lbrace then j := s.mateOf j + 1
+    | .kw k =>
+      if k == .attribute || k == .alignas || k == .typeof || k == .typeofStd || k == .typeofUnqual
+          || k == .atomic then
+        if k != .attribute && k != .alignas then hasType := true
+        j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
+      else if declKw k || k == .extension then
+        if !(k == .const || k == .volatile || k == .restrict || k == .static || k == .auto
+            || k == .register || k == .threadLocal || k == .inline || k == .noreturn
+            || k == .constexpr || k == .extension) then hasType := true
+        j := j + 1
+      else go := false
+    | .ident n =>
+      if !hasType && s.tdNames.contains n then hasType := true; j := j + 1 else go := false
+    | .punct .lbracket =>
+      if s.kind (j + 1) == .punct .lbracket then j := s.mateOf j + 1 else go := false
+    | _ => go := false
+  -- No declarator: `int;`, `struct S;`, `T;`.
+  if j ≥ e || s.kind j == .punct .semi then return true
+  -- The declarators, split at the commas outside brackets.
+  let mut start := true
+  while j < e do
+    let k := s.kind j
+    if start then
+      -- Past the pointer declarators' `*`, qualifiers and attributes.
+      let mut d := j
+      let mut more := true
+      while more && d < e do
+        match s.kind d with
+        | .punct .star | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => d := d + 1
+        | .kw .attribute => d := if s.kind (d + 1) == .punct .lparen then s.mateOf (d + 1) + 1 else d + 1
+        | _ => more := false
+      if let .ident _ := s.kind d then
+        match s.kind (d + 1) with
+        | .punct .lbracket | .punct .assign | .punct .comma | .punct .semi | .punct .colon
+        | .kw .attribute | .kw .asm => return false
+        | _ => pure ()
+      start := false
+    if k == .punct .comma then start := true
+    j := if isOpen k then s.mateOf j + 1 else j + 1
+  return true
+
+/-- What a block item may be: `pe`, an expression statement; `pd`, a
+declaration GCC skips; `null`, a null statement, a static assertion or a
+pragma, which both skip. -/
+structure ItemKind where
+  pe : Bool := false
+  pd : Bool := false
+  null : Bool := false
+  deriving Inhabited
+
+/-- The kind of the block item `[a, e)`. -/
+def itemKind (s : Scan) (a e : Nat) : ItemKind :=
+  let i := s.itemStart a e
+  if i ≥ e then { null := true } else
+  match s.kind i with
+  | .punct .semi | .pragma _ | .kw .staticAssert => { null := true }
+  | .kw k =>
+    if declKw k then { pd := s.mayDeclareNoObject i e }
+    else match k with
+      | .if | .else | .for | .while | .do | .switch | .return | .goto | .break | .continue
+      | .asm => {}
+      | _ => { pe := true }
+  | .ident n =>
+    if s.tdNames.contains n then
+      -- A typedef name: a declaration, or an expression when an object
+      -- hides it (not when a name follows it).
+      { pe := !(s.kind (i + 1) matches .ident _), pd := s.mayDeclareNoObject i e }
+    else { pe := true }
+  | .punct .lbrace => {}
+  | _ => { pe := true }
+
+/-- The block items of the statement expression body `{` at `o`. -/
+def items (s : Scan) (o : Nat) : Array (Nat × Nat) := Id.run do
+  let c := s.mateOf o
+  let mut out : Array (Nat × Nat) := #[]
+  let mut st := o + 1
+  let mut i := o + 1
+  while i < c do
+    match s.kind i with
+    | .pragma _ =>
+      if st == i then out := out.push (i, i + 1); st := i + 1
+      i := i + 1
+    | .punct .semi =>
+      out := out.push (st, i + 1); st := i + 1; i := i + 1
+    | .punct .lbrace =>
+      let m := s.mateOf i
+      let h := s.itemStart st c
+      -- A compound statement, or the body of a selection or iteration
+      -- statement, ends the item (not before an `else`); a structure's
+      -- body or a compound literal's does not.
+      let ends := h == i || (match s.kind h with
+        | .kw .if | .kw .else | .kw .for | .kw .while | .kw .switch => true
+        | _ => false)
+      if ends && s.kind (m + 1) != .kw .else then
+        out := out.push (st, m + 1); st := m + 1
+      i := m + 1
+    | k => i := if isOpen k then s.mateOf i + 1 else i + 1
+  if st < c then out := out.push (st, c)
+  return out
+
+/-- The statement expression whose body is the `{` at `o` has a last
+item that may be a declaration GCC skips, after items GCC skips, after
+an expression statement (the module docstring). -/
+def declLast (s : Scan) (o : Nat) : Bool := Id.run do
+  let its := (s.items o).map fun (a, e) => s.itemKind a e
+  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null) | return false
+  if !its[l]!.pd then return false
+  for k in (List.range l).reverse do
+    let it := its[k]!
+    if it.null then continue
+    if it.pe then return true
+    if !it.pd then return false
+  return false
+
+/-- `driver.stmt-expr-decl`: the first statement expression `({` of the
+tokens, inside the parenthesised operand of an `observer` keyword (after
+`__extension__`s), whose body `declLast` takes. -/
+def stmtExprDeclAt (s : Scan) : Option SrcPos := Id.run do
+  let mut stack : List Bool := []
+  for h : j in [0:s.toks.size] do
+    let k := s.toks[j].kind
+    if isOpen k then
+      let mut p := j
+      while p > 0 && s.kind (p - 1) == .kw .extension do p := p - 1
+      let obs := stack.head?.getD false || (k == .punct .lparen && p > 0 && observer (s.kind (p - 1)))
+      stack := obs :: stack
+      if obs && k == .punct .lparen && s.kind (j + 1) == .punct .lbrace && s.declLast (j + 1) then
+        return some s.toks[j].pos
+    else if isClose k then stack := stack.tail
+  return none
+
+/-- The first alignof (`__alignof__`, `__alignof`) of the tokens with
+`p`, and its position. -/
+def alignofAt (s : Scan) (p : Scan → Nat → Bool) : Option SrcPos := Id.run do
+  for h : i in [0:s.toks.size] do
+    if s.toks[i].kind == .kw .gnuAlignof && p s i then return some s.toks[i].pos
+  return none
+
+end Scan
+
+/-- The names `Scan.typeStart` takes as types: the file-scope typedef
+names of `p`, less every name the unit also declares as an object or
+function, a parameter or automatic object of a function definition, or
+an enumeration constant, which could hide the typedef name. -/
+def typeNamesOf (p : Ast.Program) : Std.HashSet String := Id.run do
+  let mut other : Std.HashSet String := {}
+  for g in p.globals ++ p.sharedGlobals do other := other.insert g.name
+  for f in p.functions ++ p.sharedFunctions do
+    other := other.insert f.name
+    if let some b := f.body then
+      for q in b.params do other := other.insert q.var.source
+      for l in b.locals do other := other.insert l.source
+  for e in p.enums do
+    for (n, _) in e.enumerators do other := other.insert n
+  let mut s : Std.HashSet String := {}
+  for (n, _) in p.typedefs do
+    if !other.contains n then s := s.insert n
+  return s
+
+/-- The names of the functions of `p` declared with an `aligned`
+attribute above 1 (`FunctionDecl.align`, over all their declarations),
+1 being the alignment the frontend gives a function type on x86-64
+(`Target.functionAlign`). -/
+def alignedFunctions (p : Ast.Program) : Std.HashSet String := Id.run do
+  let mut s : Std.HashSet String := {}
+  for f in p.functions ++ p.sharedFunctions do
+    if f.align.any (· > 1) then s := s.insert f.name
+  return s
+
+/-- Every identifier of a `typedef` declaration of `toks` (from the
+keyword to the `;` outside its brackets), and the typedef names of `p`:
+more than the typedef names (member and parameter names too), which only
+makes `Scan.itemKind` take more items as declarations. -/
+def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
+  let mut s : Std.HashSet String := {}
+  for (n, _) in p.typedefs do s := s.insert n
+  let mut inTd := false
+  let mut d : Nat := 0
+  for t in toks do
+    match t.kind with
+    | .kw .typedef => if !inTd then inTd := true; d := 0
+    | .ident n => if inTd then s := s.insert n
+    | .punct .semi => if inTd && d == 0 then inTd := false
+    | k =>
+      if inTd then
+        if isOpen k then d := d + 1
+        else if isClose k then d := d - 1
+  return s
+
+/-- The refusals of this module, by code. -/
+inductive Defect where
+  | alignofFunction | alignofAssign | stmtExprDecl
+  deriving DecidableEq, Repr
+
+/-- The scan of the tokens `toks` of a unit elaborated as `p`. -/
+def scanOf (toks : Array Token) (p : Ast.Program) : Scan :=
+  { toks, mate := matesOf toks, types := typeNamesOf p, aligned := alignedFunctions p,
+    tdNames := typedefIdents toks p }
+
+/-- The first refused shape of the tokens of the preprocessed `text` of
+`file` (as the frontend lexes it, with the pragmas the parser lifts out
+taken out first, as `BoolInit.boolInitPtrsIn` does), elaborated as `p`,
+in the order `driver.alignof-function`, `driver.alignof-assign`,
+`driver.stmt-expr-decl`. -/
+def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defect × SrcPos) :=
+  let s := scanOf (Syntax.liftPragmas (Syntax.lex d file text).1).1 p
+  match s.alignofAt Scan.alignofFunction with
+  | some q => some (.alignofFunction, q)
+  | none => match s.alignofAt Scan.alignofAssign with
+    | some q => some (.alignofAssign, q)
+    | none => s.stmtExprDeclAt.map (.stmtExprDecl, ·)
+
+end Driver.GnuFold

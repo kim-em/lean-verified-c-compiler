@@ -6275,7 +6275,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`sizeof (({ 1L; typedef int T; }))` is 8), which the pinned frontend
   does not (it gives the statement expression type `void`, so that
   `sizeof` is 1, and refuses its use as a value): a difference from GCC
-  in a GNU extension, reported to lean-c-frontend.
+  in a GNU extension, reported to lean-c-frontend, and refused by the
+  driver, #980, where the type is observed (`driver.stmt-expr-decl`,
+  *Known imprecisions*).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -14605,8 +14607,10 @@ refusal.
   q))` with `long *p, *q` is 1, GCC 8); and `sizeof` of a statement
   expression whose body ends in a declaration is `sizeof (void)`, 1
   (GCC skips the declaration: 8). The semantics takes the folded
-  constants as written, and the intake does not refuse them yet (docs/TRUST.md). These are wrong
-  values, not less-defined cases.
+  constants as written; they are refused by the driver, #980
+  (`driver.alignof-function`, `driver.alignof-assign` and
+  `driver.stmt-expr-decl`, `Driver/GnuFold.lean`; docs/TRUST.md). These
+  are wrong values, not less-defined cases.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

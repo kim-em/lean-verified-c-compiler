@@ -147,16 +147,21 @@ units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
-  Known wrong values in it (GCC's, compared with GCC 11 and 14), which
-  the intake does not yet refuse, all in GNU extensions and present at
-  the pin before this one too: GNU `__alignof__` of a function declared
-  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N); of the
-  pointee of a pointer assignment's result, to the outer type's
+  Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
+  GNU extensions and present at the pin before this one too, refused by
+  the driver, #980 (`Driver/GnuFold.lean`, a scan of the preprocessed
+  tokens, since the folded constant names nothing in the elaborated
+  program): GNU `__alignof__` of a function declared `aligned(N)` folds
+  to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
+  the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
-  GCC gives 8); and `sizeof` of a statement expression whose body ends
-  in a declaration takes it as `void`, 1 (`sizeof (({ 1L; typedef int
-  T; }))`, GCC gives 8, skipping the declaration). Reported to
-  lean-c-frontend (PR #978's review, round 1);
+  GCC gives 8; `driver.alignof-assign`); and `sizeof` of a statement
+  expression whose body ends in a declaration takes it as `void`, 1
+  (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8, skipping the
+  declaration; `driver.stmt-expr-decl`). What is trusted is that the
+  scans refuse every unit that has these shapes. Reported to
+  lean-c-frontend (PR #978's review, round 1); each refusal is lifted,
+  with its bullet here, when the frontend's fix is pinned;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,

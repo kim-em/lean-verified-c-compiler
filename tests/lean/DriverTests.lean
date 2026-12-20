@@ -1464,6 +1464,124 @@ def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=
   let errs (ds : Array LeanCFrontend.Diagnostic) := ((ds.filter (·.severity == .error)).map (·.id)).toList
   if ds.any (·.severity == .error) then errs ds else errs (LeanCFrontend.Elab.elaborate opts sys tu).2
 
+/-- The code `Driver.GnuFold.defectIn` gives the GNU C17 unit `pre` with
+`int main(void) { return e; }` after it (issue #980), with its line and
+column: `none` if the frontend rejects the unit, `some none` if the scan
+refuses nothing. -/
+def gnuFoldAt (pre e : String) : Option (Option (String × Nat × Nat)) :=
+  let src := pre ++ "\nint main(void) { return " ++ e ++ "; }\n"
+  let d := ({} : LeanCFrontend.Options).dialect
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds) := LeanCFrontend.Elab.elaborate { dialect := d } sys tu
+  if ds.any (·.severity == .error) then none else
+  some ((GnuFold.defectIn d "test.c" src p).map fun (c, q) =>
+    ((match c with
+      | .alignofFunction => "alignof-function"
+      | .alignofAssign => "alignof-assign"
+      | .stmtExprDecl => "stmt-expr-decl"), q.line, q.col))
+
+/-- `gnuFoldAt`'s code for each operand of `es`. -/
+def gnuFolds (pre : String) (es : List String) : List (Option (Option String)) :=
+  es.map fun e => (gnuFoldAt pre e).map (·.map (·.1))
+
+/-- The units with `pre` and each of `es` all elaborate, and the scan
+refuses each with `code` (or, for `none`, admits each). -/
+def gnuFoldAll (pre : String) (es : List String) (code : Option String) : Bool :=
+  (gnuFolds pre es).all (· == some code)
+
+def gfPre1 : String :=
+  "void g(void) __attribute__((aligned(32)));\nvoid h(void) __attribute__((aligned));\n" ++
+  "void k(void) __attribute__((aligned(1)));\nvoid f(void);\ntypedef void F(void);"
+
+def gfPre2 : String := "long x[4], y[4];\nlong *p = x, *q = y;\nlong l;\nlong *fn(long *);"
+
+/-- Issue #980, `driver.alignof-function`: GNU `__alignof__` of an
+expression that may designate a function declared `aligned` above 1
+(GCC: the function's alignment; the pinned frontend: 1) is refused,
+through parentheses, `*&`, `*`, a cast to the function's pointer type, a
+zero offset, `__extension__` and `_Generic`; the rvalues (`&g`, `g()`,
+`0, g`, `g + 0`), an indirection through a cast to a pointer to a type
+spelled with keywords (`*(char *)g`, GCC's 1), a type name, and a
+function with no `aligned` above 1 are not. Each value was compared with
+GCC 11's. `*(0, g)` and `*(F *)g` are right (1) but refused: the scan
+does not tell them from `*(void (*)(void))g`. -/
+theorem gnu_fold_alignof_function : True := by
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(g)", "__alignof__ g", "__alignof__((g))",
+    "__alignof__(*&g)", "__alignof__(*g)", "__alignof__(**g)", "__alignof__(*&*&g)",
+    "__alignof__(*(void (*)(void))g)", "__alignof__(*(void (*)(void))(long)g)", "__alignof(g)",
+    "__alignof__(_Generic(0, int: g))", "__alignof__(*(g + 0))", "__alignof__(*(g + 1 - 1))",
+    "__alignof__(__extension__ g)", "__alignof__(*__extension__ g)", "__alignof__(*(g))",
+    "__alignof__(h)", "__alignof__ g + 1", "__alignof__(*(0, g))", "__alignof__(*(F *)g)"]
+    (some "alignof-function")) true
+  run_tac expectEq (gnuFoldAll gfPre1 ["__alignof__(&g)", "__alignof__(&*g)", "__alignof__(*(char *)g)",
+    "__alignof__(*(char *)&g)", "__alignof__(*(long *)g)", "__alignof__(*((char *)g + 1))",
+    "__alignof__(*((char *)0, g))", "__alignof__(*(void *)g)", "__alignof__(*(char *)(long)g)",
+    "__alignof__(0, g)", "__alignof__(g + 0)", "__alignof__(g())", "__alignof__(({ g; }))",
+    "__alignof__(f)", "__alignof__(*f)", "__alignof__(*&f)", "__alignof__(k)",
+    "__alignof__(__typeof__(g))", "__alignof__(void (void))", "sizeof(g)"] none) true
+  -- Located at the `__alignof__`.
+  run_tac expectEq (gnuFoldAt gfPre1 "__alignof__(g)") (some (some ("alignof-function", 6, 25)))
+  trivial
+
+/-- Issue #980, `driver.alignof-assign`: GNU `__alignof__` of an
+indirection through a cast of an assignment's result (GCC: the alignment
+of the assigned pointer's target, 8; the pinned frontend: that of the
+indirection's type) is refused, for `=`, `+=` and `-=`, through further
+casts, `&*`, a zero offset, a subscript either way round, `__extension__`
+and `_Generic`; with no cast (`*(p = q)`), with no assignment
+(`*(char *)p`), as an rvalue, through a call's argument or a builtin's,
+or for `p++`, it is not. Each value was compared with GCC 11's.
+`*(long *)(p = q)` and `*(char *)(l = 8)` are right but refused: the scan
+does not see the types. -/
+theorem gnu_fold_alignof_assign : True := by
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(char *)(p = q))", "__alignof__(*(char *)(p += 1))",
+    "__alignof__(*(char *)(p -= 1))", "__alignof__(*(int *)(p = q))", "__alignof__(*(char *)(long)(p = q))",
+    "__alignof__(*(char *)(void *)(p = q))", "__alignof__(*(char *)&*(p = q))",
+    "__alignof__(((char *)(p = q))[0])", "__alignof__(0[(char *)(p = q)])",
+    "__alignof__(*(char *)((p = q) + 0))", "__alignof__(*((char *)(p = q) + 0))",
+    "__alignof__(*(char *)(__extension__ (p = q)))", "__alignof__(_Generic(0, int: *(char *)(p = q)))",
+    "__alignof__(*(long *)(p = q))", "__alignof__(*(char *)(l = 8))"] (some "alignof-assign")) true
+  run_tac expectEq (gnuFoldAll gfPre2 ["__alignof__(*(p = q))", "__alignof__(*(char *)p)",
+    "__alignof__((char *)(p = q))", "__alignof__(*(char *)(p = q) + 0)", "__alignof__(p = q)",
+    "__alignof__(*(char *)fn(p = q))", "__alignof__(*(p = (long *)x))", "__alignof__(*(char *)(p++))",
+    "__alignof__(*(char *)__builtin_expect((long)(p = q), 0))"] none) true
+  run_tac expectEq (gnuFoldAt gfPre2 "__alignof__(*(char *)(p = q))") (some (some ("alignof-assign", 5, 25)))
+  trivial
+
+/-- Issue #980, `driver.stmt-expr-decl`: a statement expression whose last
+block item is a declaration GCC skips (a typedef, a tag declaration, a
+function's, an `extern` one), after an expression statement, in the
+operand of `sizeof`, an alignof, `typeof` or `_Generic` (GCC: the
+expression's type; the pinned frontend: `void`) is refused, past null
+statements, through `__extension__` and nested in another; with the
+declaration first, with a last declaration of an object (which GCC does
+not skip: `void` for both), after a statement other than an expression
+statement, or with no expression statement, it is not. Each value was
+compared with GCC 11's. `({ (void)1; typedef int T; })` is right (both
+`void`) but refused. -/
+theorem gnu_fold_stmt_expr_decl : True := by
+  run_tac expectEq (gnuFoldAll "typedef long L;" ["sizeof (({ 1L; typedef int T; }))",
+    "sizeof ({ 1L; typedef int T; })", "sizeof (({ 1L; struct S; }))", "sizeof (({ 1L; int g(void); }))",
+    "sizeof (({ 1L; typedef int T; ; }))", "sizeof (({ 1L; typedef int T; typedef int U; }))",
+    "__alignof__(({ 1L; typedef int T; }))", "_Generic(({ 1L; typedef int T; }), long: 1, default: 2)",
+    "sizeof (__typeof__(({ 1L; typedef int T; })))", "sizeof (({ 1L; enum { E }; }))",
+    "sizeof (({ 1L; extern int y; }))", "sizeof (({ 1L; struct S { int a; }; }))",
+    "sizeof (({ 1L; extern int g(void); }))", "sizeof (1 ? ({ 1L; typedef int T; }) : 2L)",
+    "sizeof (({ 1L; __extension__ typedef int T; }))", "sizeof (({ ({ 1L; typedef int T; }); }))",
+    "sizeof (({ 1L; int (g)(void); }))", "sizeof (({ 1L; int g(void) __asm__(\"gg\"); }))",
+    "sizeof (({ 1L; struct S { int a; } typedef T; }))", "sizeof (__extension__ ({ 1L; typedef int T; }))",
+    "sizeof (({ (void)1; typedef int T; }))"] (some "stmt-expr-decl")) true
+  run_tac expectEq (gnuFoldAll "typedef long L;" ["sizeof (({ 1L; int x; }))", "sizeof (({ 1L; int x = 2; }))",
+    "sizeof (({ 1L; _Static_assert(1, \"\"); }))", "sizeof (({ typedef int T; 1L; }))",
+    "sizeof (({ typedef int T; }))", "sizeof (({ 1L; static int z; }))", "sizeof (({ 1L; int g(void), x; }))",
+    "sizeof (({ 1L; int a[2]; }))", "sizeof (({ 1L; typedef int T; int y; }))",
+    "sizeof (({ 1L; int y; typedef int T; }))", "sizeof (({ 1L; L x; }))", "sizeof (({ 1L; L *x; }))",
+    "sizeof (({ 1L; register int r; }))", "sizeof (({ 1L; if (1) 2; typedef int T; }))",
+    "sizeof (({ 1L; { } }))", "sizeof (({ 1L; int x; x; }))", "sizeof (({ 1L; do { } while (0); typedef int T; }))"] none) true
+  run_tac expectEq (gnuFoldAt "" "sizeof (({ 1L; typedef int T; }))") (some (some ("stmt-expr-decl", 2, 33)))
+  trivial
+
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
 GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
 frontend folded `(typeof(true))((int *)0 + 1)` to 1, losing the undefined

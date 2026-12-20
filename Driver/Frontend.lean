@@ -6,6 +6,7 @@ import Driver.Args
 import Driver.Refusal
 import Driver.FoldedRem
 import Driver.BoolInit
+import Driver.GnuFold
 import Driver.VisAttr
 import Driver.VolInit
 import Driver.CaseRange
@@ -1085,6 +1086,16 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
+  -- GNU constants the pinned frontend folds to values other than GCC's
+  -- (`Driver.GnuFold`, issue #980), refused until its fixes are pinned.
+  match GnuFold.defectIn fo'.dialect (displayName path) (text?.getD "") p with
+  | some (.alignofFunction, pos) =>
+    return .error (subsetRefusal .alignofFunction (toString pos) "this __alignof__ of an expression that may designate a function declared with an aligned attribute is " ": the pinned frontend folds it to 1, where GCC gives the function's alignment (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.alignofAssign, pos) =>
+    return .error (subsetRefusal .alignofAssign (toString pos) "this __alignof__ of an indirection through a cast of an assignment's result is " ": the pinned frontend folds it to the alignment of the indirection's type, where GCC gives that of the assigned pointer's target (issue #980; refused until lean-c-frontend fixes it)")
+  | some (.stmtExprDecl, pos) =>
+    return .error (subsetRefusal .stmtExprDecl (toString pos) "this statement expression, whose last block item is a declaration that GCC skips (a typedef, an extern declaration, one with no declarator or one of functions only) after an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend gives it the type void, where GCC gives it the type of that expression (issue #980; refused until lean-c-frontend fixes it)")
+  | none => pure ()
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
