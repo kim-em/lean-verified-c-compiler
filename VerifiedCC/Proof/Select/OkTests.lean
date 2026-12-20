@@ -70,9 +70,13 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
   | 8 => .mk (.int .long) {} none
   | n => .mk (.array (.mk (.int .char) {} none) (.fixed n)) {} none
 
-/-- A one-block function returning `int`, with one 8-byte slot. -/
-def fn1 (body : List Cfg.Inst) (term : Cfg.Term) : Cfg.Func :=
-  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }], params := [],
+/-- `double`, the declared type of a slot that holds one. -/
+def dblQT : LeanCFrontend.Ast.QualType := .mk (.float .double) {} none
+
+/-- A one-block function returning `int`, with one 8-byte slot of
+declared type `ty`. -/
+def fn1 (body : List Cfg.Inst) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType := slotTy 8) : Cfg.Func :=
+  { name := ⟨"f", false⟩, sig := intSig, slots := [{ id := 0, size := 8, align := 8, volatile := [], type := ty }], params := [],
     entry := 0, blocks := [(0, { params := [], body := body, term := term })] }
 
 /-- `g()`, its result kept in temporary 0 of type `t`. -/
@@ -92,7 +96,7 @@ theorem ret_nested_flt_accepted :
 /-- `double d = *p; *p = d;` (slot 0) passes. -/
 theorem flt_load_store_accepted :
     FuncExtra.check (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
-      .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0) = true := by decide
+      .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0 dblQT) = true := by decide
 
 /-- `double d = *p; g(d);` with `int g(double)` (slot 0). -/
 def argBody : List Cfg.Inst :=
@@ -100,7 +104,7 @@ def argBody : List Cfg.Inst :=
    .op (.call (some ⟨.cint, ⟨1⟩⟩) (.direct ⟨"g", false⟩) { params := [.flt .f64], ret := some .cint }
      [⟨.flt .f64, .temp ⟨0⟩⟩])]
 
-theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0) = true := by decide
+theorem flt_arg_accepted : FuncExtra.check (fn1 argBody ret0 dblQT) = true := by decide
 
 /-- `d = 1.0 + 1.0;` in the body, `return 0;`. -/
 def farithBody : List Cfg.Inst :=
@@ -112,22 +116,30 @@ theorem flt_farith_accepted : FuncExtra.check (fn1 farithBody ret0) = true := by
 abbrev L : Sty := .int .b64 true
 abbrev D : Sty := .flt .f64
 
-/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, through a
-second block whose parameter of type `t` the entry block's terminator
-`term` passes `x` (loaded into temporary 0) to. -/
-def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) : Cfg.Func :=
+/-- The source type of a parameter of class `t`, and its alignment:
+`long`, `double` and `float` for the tests' classes. -/
+def srcOf : Sty → LeanCFrontend.Ast.QualType × Nat
+  | .flt .f64 => (dblQT, 8)
+  | .flt .f32 => (.mk (.float .float) {} none, 4)
+  | _ => (.mk (.int .long) {} none, 8)
+
+/-- `t f(t x) { return x; }`, `x` in slot 0 of `size` bytes, alignment
+`al` and declared type `ty`, through a second block whose parameter of
+type `t` the entry block's terminator `term` passes `x` (loaded into
+temporary 0) to. -/
+def edgeFnWith (t : Sty) (size : Nat) (term : Cfg.Term) (ty : LeanCFrontend.Ast.QualType) (al : Nat) : Cfg.Func :=
   { name := ⟨"f", false⟩, sig := { params := [t], ret := some t },
-    slots := [{ id := 0, size := size, align := 4, volatile := [], type := slotTy size }], params := [(0, t)], entry := 0,
+    slots := [{ id := 0, size := size, align := al, volatile := [], type := ty }], params := [(0, t)], entry := 0,
     blocks := [(0, { params := [], body := [.op (.load (t := t) ⟨0⟩ (.slot 0) (Mx.width t).bytes .plain)],
                      term := term }),
                (1, { params := [⟨t, ⟨1⟩⟩], body := [], term := .ret (some ⟨t, .temp ⟨1⟩⟩) })] }
 
 /-- The jump to block 1 passing temporary 0. -/
-def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩)
+def edgeFn (t : Sty) : Cfg.Func := edgeFnWith t 8 (.jump ⟨1, [⟨t, .temp ⟨0⟩⟩]⟩) (srcOf t).1 (srcOf t).2
 
 /-- A branch both of whose edges go to block 1 passing `a`. -/
 def branchFn (t : Sty) (a : Expr t) : Cfg.Func :=
-  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩)
+  edgeFnWith t 8 (.branch (.const (s := true) (w := .b32) 1) ⟨1, [⟨t, a⟩]⟩ ⟨1, [⟨t, a⟩]⟩) (srcOf t).1 (srcOf t).2
 
 /-- A `double` parameter, block parameter, edge argument and result pass,
 on a jump and on a branch, as their `long` counterparts do; a branch
@@ -139,10 +151,13 @@ theorem flt_edge_accepted :
       FuncExtra.check (branchFn D (.fconst 0x3FF0000000000000)) = false := by decide
 
 /-- A parameter's slot holds its type's width: 4 bytes are enough for a
-`float` and not for a `double`. -/
+`float` and not for a `double` (the deliberately undersized slot, four
+bytes of `char[4]`, aligned to 4). -/
 theorem flt_param_slot :
-    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩)) = true ∧
-      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩)) = false := by decide
+    FuncExtra.check (edgeFnWith (.flt .f32) 4 (.jump ⟨1, [⟨.flt .f32, .temp ⟨0⟩⟩]⟩) (srcOf (.flt .f32)).1
+      (srcOf (.flt .f32)).2) = true ∧
+      FuncExtra.check (edgeFnWith D 4 (.jump ⟨1, [⟨D, .temp ⟨0⟩⟩]⟩) (.mk (.array (.mk (.int .char) {} none) (.fixed 4)) {} none) 4) = false := by
+  decide
 
 /-- A unit defining `f` alone. -/
 def unitOf (f : Cfg.Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
@@ -152,8 +167,8 @@ selection's premise check, `ShapeExtra.check`. -/
 theorem flt_shape_accepted :
     ShapeExtra.check (unitOf (fn1 [callG (.flt .f64) dblSig] ret0)) = true ∧
       ShapeExtra.check (unitOf (fn1 [.op (.load (t := .flt .f64) ⟨0⟩ (.slot 0) 8 .plain),
-        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0)) = true ∧
-      ShapeExtra.check (unitOf (fn1 argBody ret0)) = true ∧
+        .op (.store (.slot 0) (.temp (t := .flt .f64) ⟨0⟩) 8)] ret0 dblQT)) = true ∧
+      ShapeExtra.check (unitOf (fn1 argBody ret0 dblQT)) = true ∧
       ShapeExtra.check (unitOf (fn1 farithBody ret0)) = true ∧
       ShapeExtra.check (unitOf (branchFn D (.temp ⟨0⟩))) = true ∧
       ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)

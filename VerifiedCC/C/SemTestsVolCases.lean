@@ -141,20 +141,28 @@ def nptrTy : QualType := .mk .nullptr {} none
 def nload : RExpr := .op (.conv .lvalue (lv nptrTy) false false) nptrTy [.loc (.blk 0 0) []]
 def nstore : RExpr := .op (.assign (lv nptrTy) (rv nptrTy)) nptrTy [.loc (.blk 0 0) [], .val (.int 0) []]
 
-theorem resolve8 : (mem 8 zeros).Resolve (.blk 0 0) 8 8 0 0 :=
+/-- Block 0's declared type in the `nullptr_t` tests: `volatile nullptr_t`. -/
+def vnTy : DeclTy := SemTests.fixTy (.mk .nullptr { volatile := true } none)
+
+theorem resolve8 {ty : DeclTy} : (mem 8 zeros ty).Resolve (.blk 0 0) 8 8 0 0 :=
   .blk rfl rfl rfl (by simp [blk]) (aligned0 rfl rfl (by decide))
 
-theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros) :=
+theorem nullptr_vol_read_ub (a : Act) : RedUB ⟨L, a⟩ nload (mem 8 zeros vnTy) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
-theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros) :=
+theorem nullptr_vol_write_ub (a : Act) : RedUB ⟨L, a⟩ nstore (mem 8 zeros vnTy) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
 /-! ### Updates of a pointer to a VLA through a non-volatile lvalue -/
 
 def vmPtrTy : QualType := .mk (.pointer intTy) {} none
+
+/-- Block 0's declared type, `int (*volatile p)[n]`, with `n`'s hidden
+bound object. -/
+def vmPDecl : DeclTy :=
+  SemTests.fixTy (.mk (.pointer (.mk (.array intTy (.variable "__vla_bound.0")) {} none)) { volatile := true } none)
 
 /-- `(*(int (**)[n])&p) += i` for `int (*volatile p)[n]` (block 0), its
 index and element size evaluated: the update's load and store of `p`
@@ -163,7 +171,7 @@ undefined (C17 6.7.3p6, `RedUB.volObj`, `accessed`), also when a call in
 the index rules out the early read's `RedUB.earlyVolObj`. -/
 theorem vm_ptr_compound_vol_obj_ub (a : Act) (i e : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
-      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros) :=
+      [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]) (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
@@ -171,14 +179,14 @@ theorem vm_ptr_compound_vol_obj_ub (a : Act) (i e : Ast.Expr) :
 theorem vm_ptr_compound_held_vol_obj_ub (a : Act) (i e : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.vmPtrCompoundAssign (lv vmPtrTy) i e false) vmPtrTy
       [.loc (.blk 0 0) [], .val (.int 1) [], .val (.agg (List.replicate 8 (.int 0))) [], .val (.int 12) []])
-      (mem 8 zeros) :=
+      (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 
 /-- ... and so for `(*(int (**)[n])&p)++`. -/
 theorem vm_ptr_incdec_vol_obj_ub (a : Act) (e : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.vmPtrIncDec false true (lv vmPtrTy) e) vmPtrTy [.loc (.blk 0 0) [], .val (.int 12) []])
-      (mem 8 zeros) :=
+      (mem 8 zeros vmPDecl) :=
   .volObj rfl rfl (fun h => h) rfl resolve8 rfl ⟨by vdecide, _, List.mem_singleton_self _, by vdecide, by vdecide, by vdecide⟩
     (by vslice)
 

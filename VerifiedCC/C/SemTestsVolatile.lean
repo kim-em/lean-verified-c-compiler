@@ -166,7 +166,7 @@ theorem vol_char_pick (x : BitVec 8) :
 /-- **A volatile read is not a silent step:** no redex rule (`Red.load`
 asks a non-volatile lvalue) has a step for it, so it cannot happen
 without its event. -/
-theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ vload (mem) r' m' := by
+theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a⟩ vload (mem 8 zeros vI2) r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -179,7 +179,7 @@ theorem vol_read_not_silent (a : Act) (r' : RExpr) (m' : Mem) : ¬ Red ⟨L, a�
 `v = 5` (`Red.assign` asks a non-volatile left operand), so it cannot
 store without its event (`VolStep.store`, `vol_store_event`). -/
 theorem vol_store_not_silent (a : Act) (v : Val) (fp : Footprint) (r' : RExpr) (m' : Mem) :
-    ¬ Red ⟨L, a⟩ (vstore v fp) (mem) r' m' := by
+    ¬ Red ⟨L, a⟩ (vstore v fp) (mem 8 zeros vI2) r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -565,7 +565,7 @@ theorem vol_bool_placement_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Co
 `v = 5` at offset 4 has the event `(write, 20, 5)`, and the object then
 holds 5 there. -/
 theorem vol_store_event :
-    ∃ m', VolStep L (vstore (.int 5) []) (mem) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
+    ∃ m', VolStep L (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true 20 (.mk 32 5)) (.val (.int 5) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
   refine ⟨_, .store (c := .int 4 true) (al := 4) (b := 0) (off := 4) (base := 16) rfl rfl ?_
     (.mk (resolve4 (Nat.le_refl _)) rfl rfl rfl) ?_ (.known rfl rfl rfl) (.int rfl), ?_⟩
@@ -582,7 +582,7 @@ theorem vol_store_event :
 /-- **The store's event has the stored value:** `v = 5` makes no event
 with another value. -/
 theorem vol_store_value_is_event (addr : Nat) (r' : RExpr) (m' : Mem) :
-    ¬ VolStep L (vstore (.int 5) []) (mem) (.vol true addr (.mk 32 6)) r' m' := by
+    ¬ VolStep L (vstore (.int 5) []) (mem 8 zeros vI2) (.vol true addr (.mk 32 6)) r' m' := by
   intro h
   cases h with
   | store _ hacc _ _ _ _ hta =>
@@ -593,7 +593,7 @@ theorem vol_store_value_is_event (addr : Nat) (r' : RExpr) (m' : Mem) :
 def vload1 : RExpr := .op (.conv .lvalue (lv vintTy) false false) intTy [.loc (.blk 0 1) []]
 
 /-- A placement of `mem` at 16. -/
-theorem consistent16 : (mem).Consistent (fun _ => 16) := by
+theorem consistent16 {ty : DeclTy} : (mem 8 zeros ty).Consistent (fun _ => 16) := by
   refine ⟨fun b blk' hb => ?_, fun b b' _ _ hne hb hb' _ _ => ?_, fun c hc => by simp [mem] at hc⟩
   · by_cases h : b = 0
     · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blk, Mem.addrBound, Block.Fits]
@@ -606,7 +606,7 @@ theorem consistent16 : (mem).Consistent (fun _ => 16) := by
     · simp [mem, h] at hb
 
 /-- `consistent16`'s placement (see `Mem.placement_of_bounded`). -/
-theorem placement16 : (mem).Placement (fun _ => 16) :=
+theorem placement16 {ty : DeclTy} : (mem 8 zeros ty).Placement (fun _ => 16) :=
   Mem.placement_of_bounded consistent16 fun b bk hb => by
     by_cases h : b = 0
     · subst h; simp only [mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [blk, Mem.addrBound]
@@ -615,7 +615,7 @@ theorem placement16 : (mem).Placement (fun _ => 16) :=
 /-- **A misaligned volatile access is undefined:** an `int` read at offset
 1 has no step (`Mem.Load`, `Mem.Resolve`), and the redex is a volatile
 access, so `Step.volUB` makes it undefined. -/
-theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem) ev r' m' := by
+theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vload1 (mem 8 zeros vI2) ev r' m' := by
   refine ⟨(by refine ⟨rfl, ?_⟩; first | exact ⟨rfl, id⟩ | rfl), ?_⟩
   rintro ⟨ev, r', m', h⟩
   cases h with
@@ -631,7 +631,7 @@ theorem vol_misaligned_ub : VolRedex T vload1 ∧ ¬ ∃ ev r' m', VolStep L vlo
 /-- **Storing an indeterminate value to a volatile object is undefined:**
 it has no ABI value (`ToAbi`), so `v = x` with `x` uninitialised has no
 step (an explicit restriction, as for arguments). -/
-theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (vstore .undef []) (mem) ev r' m' := by
+theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (vstore .undef []) (mem 8 zeros vI2) ev r' m' := by
   intro h
   cases h with
   | store _ _ _ _ _ _ hta => cases hta
@@ -641,7 +641,7 @@ theorem vol_store_indet_ub (ev : Event) (r' : RExpr) (m' : Mem) : ¬ VolStep L (
 effect (C11 6.5.16p3 sequences only the operands' value computations
 before it; 6.5p2, `WriteClash`). -/
 theorem vol_store_clash_ub (ev : Event) (r' : RExpr) (m' : Mem) :
-    ¬ VolStep L (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) (mem) ev r' m' := by
+    ¬ VolStep L (vstore (.int 1) [⟨true, 0, 4, 4, false, false, false, .plain⟩]) (mem 8 zeros vI2) ev r' m' := by
   intro h
   cases h with
   | store _ hacc _ hs hcl =>
@@ -734,7 +734,7 @@ theorem vol_step_event_nearest (E : EnvSpec) (log : List Event) (a : Act) (k : C
 /-- **A misaligned volatile access steps to undefined behaviour**
 (`Step.volUB`). -/
 theorem vol_misaligned_step_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    Step L E log (.expr vload1 .discard k a [] (mem)) none .wrong :=
+    Step L E log (.expr vload1 .discard k a [] (mem 8 zeros vI2)) none .wrong :=
   .volUB (r' := .hole []) (e' := .hole []) .here vol_misaligned_ub.1 (.reveal .refl) vol_misaligned_ub.2
 
 /-! `v = (v = 1, 2)` is defined: the comma's sequence point (C11
@@ -756,7 +756,7 @@ event: the inner store, the comma's sequence point, its right operand,
 then the outer store, which does not clash with the settled inner one. -/
 theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     ∃ m₁ m₂ fp,
-      Step L E log (.expr cE0 .discard k a [] (mem)) (some (.vol true 20 (.mk 32 1))) (.expr cE1 .discard k a [] m₁) ∧
+      Step L E log (.expr cE0 .discard k a [] (mem 8 zeros vI2)) (some (.vol true 20 (.mk 32 1))) (.expr cE1 .discard k a [] m₁) ∧
       Step L E log (.expr cE1 .discard k a [] m₁) none (.expr cE2 .discard k a [] m₁) ∧
       Step L E log (.expr cE2 .discard k a [] m₁) none (.expr cE3 .discard k a [] m₁) ∧
       Step L E log (.expr cE3 .discard k a [] m₁) none (.expr cE4 .discard k a [] m₁) ∧
@@ -791,7 +791,7 @@ theorem vol_comma_order (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 /-- **`volatile int v = 7;` writes 7, a volatile write with its event**
 (`Step.initVol`), and the object holds 7. -/
 theorem vol_init_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    ∃ m', Step L E log (.expr (.val (.int 7) []) (.init 0 4 vintTy) k a [] (mem)) (some (.vol true 20 (.mk 32 7)))
+    ∃ m', Step L E log (.expr (.val (.int 7) []) (.init 0 4 vintTy) k a [] (mem 8 zeros vI2)) (some (.vol true 20 (.mk 32 7)))
         (.stmt .null k a [] m') ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 7, .int 0, .int 0, .int 0] := by
   refine ⟨_, .initVol (c := .int 4 true) (al := 4) (base := 16) rfl rfl (.mk (resolve4 (Nat.le_refl _)) rfl rfl)
@@ -804,7 +804,7 @@ theorem vol_init_event (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 /-- **The initialisation of a volatile object is not silent:** it has no
 step without its event (`Step.initV` asks a non-volatile type). -/
 theorem vol_init_not_silent (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) (m' : Mem) :
-    ¬ Step L E log (.expr (.val (.int 7) []) (.init 0 4 vintTy) k a [] (mem)) none (.stmt .null k a [] m') := by
+    ¬ Step L E log (.expr (.val (.int 7) []) (.init 0 4 vintTy) k a [] (mem 8 zeros vI2)) none (.stmt .null k a [] m') := by
   intro h
   cases h with
   | initV _ hv => cases hv

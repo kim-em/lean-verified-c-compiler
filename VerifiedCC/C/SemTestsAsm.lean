@@ -1631,9 +1631,11 @@ theorem asm_trap_forbidden (log : List Event) (ins : List (Option AbiVal)) (hist
   refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h
   rename_i h; exact h
 
-/-- `h` (block 0, at 64), an `int` the environment allocated, shared. -/
+/-- `h` (block 0, at 64), four bytes holding an `int` the environment
+allocated, shared: no declared type (`.unknown`, as the environment
+allocation rule gives it). -/
 def hmem : Mem :=
-  { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap } else none,
+  { blocks := fun b => if b = 0 then some { blkAt 64 (intBytes 3) true with owner := .envHeap, ty := .unknown } else none,
     next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **An output freed during the block**: a `"memory"` block whose

@@ -42,7 +42,7 @@ theorem typedSize_of_objSize {T : Target} {cs : Array Composite} {es : Array Enu
       split at h
       · cases h
         simp only [typedSize, Option.map_eq_some_iff]
-        cases b <;> simp_all [atomicScalarOk, typedSize, layoutSize, scalarSize]
+        all_goals cases b <;> simp_all [atomicScalarOk, typedSize, layoutSize, scalarSize]
       · cases h
   | .void, _, h => by simp [objSize, scalarSize] at h
   | .int _, _, h => by simpa [objSize, scalarSize, typedSize, layoutSize] using h

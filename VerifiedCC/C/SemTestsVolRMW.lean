@@ -620,8 +620,8 @@ theorem vol_add_overflow_not_ub_before_read (E : EnvSpec) (log : List Event) (a 
 event:** `v += 1` at a misaligned address (offset 1) steps to
 `.emit [] .wrong`. -/
 theorem vol_add_misaligned_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    Step L E log (.expr (vadd 1 (.blk 0 1)) .discard k a [] (mem)) none (.emit [] .wrong) := by
-  have hno : ∀ {c al b off m₁ x}, accessOf T vintTy = some (c, al) → ¬ (mem).LoadV c al (.blk 0 1) b off m₁ x := by
+    Step L E log (.expr (vadd 1 (.blk 0 1)) .discard k a [] (mem 8 zeros vI2)) none (.emit [] .wrong) := by
+  have hno : ∀ {c al b off m₁ x}, accessOf T vintTy = some (c, al) → ¬ (mem 8 zeros vI2).LoadV c al (.blk 0 1) b off m₁ x := by
     intro c al b off m₁ x hacc hl
     have : accessOf T vintTy = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
@@ -1128,25 +1128,28 @@ theorem sadd_placed_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
 
 /-! ### Undefined behaviour that depends on a pick: `c += INT_MAX` on a never-written `c`
 
-`volatile signed char c` (block 0 of `mem 8 undefs`, at 16), never
+`volatile signed char c` (block 0 of `mem 8 undefs vsc8`, at 16), never
 written. `c += INT_MAX` reads `c`, which picks a byte
 (`Mem.LoadChar.pick`): with 1 the sum overflows (C17 6.5p5), so the
 read-modify-write is undefined after the read of 1 (`Step.volRMWUB`
 through `RevealPick.pick`), with no write. -/
 
-/-- `mem 8 undefs` once byte 0 is picked as `x`. -/
-def upick (x : BitVec 8) : Mem := (mem 8 undefs).update 0 (Mem.setBytes (blk 8 undefs) 0 [.int x])
+/-- The block's declared type for `c`: eight `volatile signed char`s. -/
+def vsc8 : DeclTy := SemTests.fixTy (SemTests.fxArr vscharTy 8)
 
-theorem upick_resolve (x : BitVec 8) : (upick x).Resolve (.blk 0 0) 1 1 0 0 :=
-  .blk (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+/-- `mem 8 undefs ty` once byte 0 is picked as `x`. -/
+def upick (x : BitVec 8) (ty : DeclTy := vBytes 8) : Mem := (mem 8 undefs ty).update 0 (Mem.setBytes (blk 8 undefs ty) 0 [.int x])
+
+theorem upick_resolve {ty : DeclTy} (x : BitVec 8) : (upick x ty).Resolve (.blk 0 0) 1 1 0 0 :=
+  .blk (blk := Mem.setBytes (blk 8 undefs ty) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
     (by simp [Mem.setBytes, blk, Chunk.size]) (fun _ _ => Nat.mod_one _)
 
-theorem upick_load : (upick 1).Load (.int 1 true) 1 (.blk 0 0) 0 0 (upick 1) (.int (intOfBytes true [1])) :=
-  .mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1]) (upick_resolve 1) (by simp [upick, Mem.update])
+theorem upick_load {ty : DeclTy} : (upick 1 ty).Load (.int 1 true) 1 (.blk 0 0) 0 0 (upick 1 ty) (.int (intOfBytes true [1])) :=
+  .mk (blk := Mem.setBytes (blk 8 undefs ty) 0 [.int 1]) (upick_resolve 1) (by simp [upick, Mem.update])
     (show Mem.Decode _ (.int 1 true) [.int 1] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl)
 
 /-- With `c` picked as 1, `1 + INT_MAX` overflows: no step. -/
-theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T P sadd (upick 1) evs r' m' := by
+theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T P sadd (upick 1 vsc8) evs r' m' := by
   rintro ⟨evs, r', m', h⟩
   cases h with
   | compound _ hacc _ hl _ _ hc₁ hk ha' =>
@@ -1178,12 +1181,12 @@ theorem sadd_no_step_pick1 : ¬ ∃ evs r' m', VolRMW T P sadd (upick 1) evs r' 
 /-- **`c += INT_MAX` on a never-written `c` is undefined after the read of
 1** (the read is made, then the overflow, and nothing is written). -/
 theorem sadd_pick_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 1)] .wrong) :=
+    Step L E log (.expr sadd .discard k a [] (mem 8 undefs vsc8)) none (.emit [.vol false 16 (.mk 8 1)] .wrong) :=
   .volRMWUB (r' := .hole []) (e' := .hole []) (noConflict_le1 _ (by decide)) .here
     ⟨rfl, rfl, rfl, ⟨_, rfl⟩, _, rfl⟩
     (.pick (x := 1) .refl ⟨_, _, true, 1, rfl, rfl, .blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)⟩
       (.mk rfl rfl rfl rfl))
-    (.inl ⟨_, .mk rfl rfl (.ofLoad upick_load (by simp)) (.known (blk := Mem.setBytes (blk 8 undefs) 0 [.int 1])
+    (.inl ⟨_, .mk rfl rfl (.ofLoad upick_load (by simp)) (.known (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 1])
       (by simp [upick, Mem.update, Mem.commit]) rfl rfl) (.int rfl), rfl⟩)
     sadd_no_step_pick1
 
@@ -1197,14 +1200,14 @@ object's is for its events). The read picks (`Mem.LoadV`, C1), so
 def ucharQT : QualType := .mk (.int .uchar) {} none
 
 /-- The read of `c` picks `x`. -/
-theorem undefs_pick (s : Bool) (x : BitVec 8) :
-    (mem 8 undefs).LoadV (.int 1 s) 1 (.blk 0 0) 0 0 (upick x) (.int (intOfBytes s [x])) :=
+theorem undefs_pick {ty : DeclTy} (s : Bool) (x : BitVec 8) :
+    (mem 8 undefs ty).LoadV (.int 1 s) 1 (.blk 0 0) 0 0 (upick x ty) (.int (intOfBytes s [x])) :=
   .char (.pick (.mk (.blk rfl rfl rfl (by simp [blk, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
     (.indet (by simp) (by simp [Chunk.isByte, Chunk.size])
       (.other (fun _ _ h => by simp [Mem.getBytes, blk, undefs, Chunk.size] at h) .nil) rfl)) rfl rfl rfl)
 
-theorem upick_reveal (x : BitVec 8) : (upick x).Reveal 0 (upick x) 16 :=
-  .known (blk := Mem.setBytes (blk 8 undefs) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
+theorem upick_reveal {ty : DeclTy} (x : BitVec 8) : (upick x ty).Reveal 0 (upick x ty) 16 :=
+  .known (blk := Mem.setBytes (blk 8 undefs ty) 0 [.int x]) (by simp [upick, Mem.update]) rfl rfl
 
 /-- `c += 1`. -/
 def uaddN : ExprNode := .compoundAssign .add (.signed 32) (lv vucharTy) (rv intTy) intTy .usualArith .assign false
@@ -1269,17 +1272,17 @@ theorem udiv_not_empty : ¬ VolRMWReadEvs T udiv (mem 8 undefs) [] := by
 
 /-- `c += INT_MAX` steps from any memory whose read of `c` gives 0 and
 leaves `upick 0`: `0 + INT_MAX` fits `int`. -/
-theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (upick 0) (.int (intOfBytes true [0]))) :
+theorem sadd_steps_of {m : Mem} (hl : m.LoadV (.int 1 true) 1 (.blk 0 0) 0 0 (upick 0 vsc8) (.int (intOfBytes true [0]))) :
     ∃ evs r' m', VolRMW T P sadd m evs r' m' :=
   ⟨_, _, _, .compound (c := .int 1 true) (al := 1) (b := 0) (off := 0) (base := 16) rfl rfl
     (compoundNC_of (noConflict_nil_right _)) hl (upick_reveal 0) (.int rfl)
     (.int (.inr (.inl rfl)) rfl rfl) rfl rfl (.int (.inr (.inr (.inr (.inl rfl)))) rfl rfl)
-    (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) rfl rfl)
+    (.mk (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 0]) (upick_resolve 0) (by simp [upick, Mem.update]) rfl rfl)
     (noClash_nil _) (.int rfl)⟩
 
 /-- The read of `upick x`'s `c` as a `signed char` is `x`'s value. -/
 theorem upick_loadV_inv {x : BitVec 8} {m₁ : Mem} {v : Val} {b off : Nat}
-    (h : (upick x).LoadV (.int 1 true) 1 (.blk 0 0) b off m₁ v) : v = .int (intOfBytes true [x]) := by
+    (h : (upick x vsc8).LoadV (.int 1 true) 1 (.blk 0 0) b off m₁ v) : v = .int (intOfBytes true [x]) := by
   rcases Mem.loadV_cases h with ⟨hl, -⟩ | ⟨_, _, _, _, -, hl₀, hb, -, hu, -⟩
   · cases hl with
     | mk hres hbk hd =>
@@ -1302,9 +1305,9 @@ judges, `RevealPick`'s): a read of 0 leaves the sum `INT_MAX`, which
 fits `int` (C17 6.5p5), so the redex then has a step, and only a read
 whose arithmetic fails (`sadd_pick_ub`: 1) comes before `wrong`. -/
 theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
-    ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit [.vol false 16 (.mk 8 0)] .wrong) := by
+    ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs vsc8)) none (.emit [.vol false 16 (.mk 8 0)] .wrong) := by
   suffices ∀ evs, evs = [.vol false 16 (.mk 8 0)] →
-      ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs)) none (.emit evs .wrong) from this _ rfl
+      ¬ Step L E log (.expr sadd .discard k a [] (mem 8 undefs vsc8)) none (.emit evs .wrong) from this _ rfl
   intro evs hevs0 h
   cases h with
   | volRMWReadConflictUB _ hp hv hc =>
@@ -1356,7 +1359,7 @@ theorem sadd_no_read0_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
                 revert y
                 decide
               subst hx
-              exact hn (sadd_steps_of (.ofLoad (.mk (blk := Mem.setBytes (blk 8 undefs) 0 [.int 0]) (upick_resolve 0)
+              exact hn (sadd_steps_of (.ofLoad (.mk (blk := Mem.setBytes (blk 8 undefs vsc8) 0 [.int 0]) (upick_resolve 0)
                 (by simp [upick, Mem.update])
                 (show Mem.Decode _ (.int 1 true) [.int 0] _ _ from .int (.other (fun _ _ h => by cases h) .nil) rfl))
                 (by simp)))

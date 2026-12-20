@@ -7962,7 +7962,7 @@ complex arm is what makes the initialisation rules' sizes agree with
 `Sub`'s (`typedSize_of_objSize`, `VerifiedCC/Proof/CStep/Sub.lean`): on
 x86-64 the two sizes coincide, so no semantics test on that target can tell them apart.
 
-All fourteen were run on 2026-12-20, and each was killed by the test it names.
+All eighteen were run on 2026-12-20, and each was killed by the test it names.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -7980,3 +7980,7 @@ All fourteen were run on 2026-12-20, and each was killed by the test it names.
 | `tb-leaf-pad-none` | C/Layout | Leaf.pad: never | C/SemTestsTyped `q_pad_leaf` | not measured |
 | `tb-envview-ty` | C/Env | Mem.envView: `ty` and `eff` visible to `asm` | C/SemTestsTyped `envView_ty` | not measured |
 | `tb-atomicat-any` | C/Layout | AtomicAt: every byte with a leaf | C/SemTestsTyped `plain_w` | not measured |
+| `tb-leaf-tail-quals` | C/Layout | Leaf.tail: the reserved byte without the element's `const` | C/SemTestsTyped `reserved_byte` | not measured |
+| `tb-blk-volatileat-guard` | C/Mem | Block.VolatileAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-blk-atomicat-guard` | C/Mem | Block.AtomicAt: no `j < blk.size` | C/SemTestsTyped `blk_guard_vol_atomic` | not measured |
+| `tb-memloc-run-contiguous` | C/Layout | MemLoc.bfRun: a run over ordinary members | C/SemTestsTyped `memLoc_b_not_a` | not measured |

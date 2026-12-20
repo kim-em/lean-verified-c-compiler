@@ -518,7 +518,11 @@ volatile. -/
 def cNq : ExprNode :=
   .compoundAssign .add kInt (ex (.deref (rv (.var (.global "q")) (.mk (.pointer charTy) {} none)) true) charTy)
     (rv (.intConst 1) intTy) intTy .intPromotion .assign false
-def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)] }
+/-- `volatile union u g;`'s declared type (`SemTestsCharMember.guTy`, qualified). -/
+def vguTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[SemTestsCharMember.guComp], enums := #[],
+              type := .mk (.composite 0) { volatile := true } none }
+def volU : Mem := (uMem 0).update 0 { uBlk 0 with volatile := [(0, 4)], ty := vguTy }
 
 /-- **An early read through a non-volatile lvalue of a volatile object is
 undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
@@ -526,15 +530,16 @@ undefined** (`RedUB.earlyVolObj`, C17 6.7.3p6): `*(char *)q += (g.i =
 the right operand's evaluation, so the order with the early read is
 undefined before any of its events. -/
 theorem early_read_vol_ub : RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src rhsE]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl
     (show VolHit _ _ _ from ⟨by decide, (0, 4), List.mem_singleton_self _, by decide, by decide, by decide⟩)
 
 /-- `SemTestsR3`'s `x`, whose low byte is a fragment of a pointer to the
-unexposed block 1, with its bytes volatile, and both blocks placed. -/
-def vfragBlk : Block := { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16 }
+unexposed block 1, declared `volatile int`, and both blocks placed. -/
+def vfragBlk : Block :=
+  { SemTestsR3.fragBlk with volatile := [(0, 4)], addr := some 16, ty := SemTests.fixTy (SemTests.fxQ .int { volatile := true }) }
 def vtgtBlk : Block := { SemTestsR3.tgtBlk with addr := some 0x7FFFFFFC }
 def vfragMem : Mem := (SemTestsR3.fragMem.update 0 vfragBlk).update 1 vtgtBlk
 
@@ -687,7 +692,7 @@ judged** (`RedUB.earlyVolObj`): `*(char *)q += 1`, the conditional's
 result, with `g` volatile is undefined before that arm's evaluation. -/
 theorem early_read_vol_after_arm_ub :
     RedUB X (.op cNq charTy [.loc (.blk 0 0) [], .src (rv (.intConst 1) intTy)]) volU :=
-  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)] }) rfl rfl rfl
+  .earlyVolObj (c := .int 1 true) (al := 1) (blk := { uBlk 0 with volatile := [(0, 4)], ty := vguTy }) rfl rfl rfl
     (by simp only [NodeInSlice, cNq]; exact ⟨rfl, rfl, Or.inl ⟨rfl, ⟨_, rfl⟩, ⟨_, rfl⟩⟩⟩) rfl rfl
     (.mk (.blk rfl rfl rfl (by show 0 + 1 ≤ 4; decide) (fun _ _ => Nat.mod_one _)) rfl
       (.int (.other (fun _ _ h => nomatch h) .nil) rfl)) rfl rfl

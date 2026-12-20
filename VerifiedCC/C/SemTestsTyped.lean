@@ -23,8 +23,11 @@ union U { unsigned x:3; unsigned y:5; };  /* size 4 */
 union U2 { const unsigned c; unsigned :0; };  /* size 4 */
 struct G { int n; char c; char a[]; };  /* size 8, a at 5 */
 union W { struct G g; int l; };        /* size 8 */
+struct B { unsigned a:1; char c; unsigned b:1; };  /* size 4, b at bit 16 */
 const int x;  volatile int y;  _Atomic int z;  int w;
 double _Complex cd[2];
+volatile long vl;  _Atomic long al;  /* in 4-byte blocks */
+const volatile int a[n][0];          /* n = 3, a 1-byte block */
 ```
 
 and the bridge from the initialisation rules' `subobject` and
@@ -121,7 +124,17 @@ def wComp : Composite :=
   { tag := some "W", isUnion := true, complete := true, hasFlexibleArray := false, packed := false,
     size := 8, align := 4, members := #[wG, wL] }
 
-def cs : Array Composite := #[pComp, vComp, fComp, qComp, rComp, ubComp, u2Comp, gComp, wComp]
+def bA : Member := { name := some "a", type := uintTy, offset := 0, bitField := some (bfL 0 0 1), align := 4 }
+def bC : Member := { name := some "c", type := charTy, offset := 1, align := 1 }
+def bB : Member := { name := some "b", type := uintTy, offset := 0, bitField := some (bfL 0 16 1), align := 4 }
+
+/-- `struct B { unsigned a:1; char c; unsigned b:1; }`, size 4: `a` at
+bit 0 of the unit at 0, `c` at byte 1, `b` at bit 16 of the same unit. -/
+def bComp : Composite :=
+  { tag := some "B", isUnion := false, complete := true, hasFlexibleArray := false, packed := false,
+    size := 4, align := 4, members := #[bA, bC, bB] }
+
+def cs : Array Composite := #[pComp, vComp, fComp, qComp, rComp, ubComp, u2Comp, gComp, wComp, bComp]
 
 def obj (t : QualType) : ObjType := { target := T, unit := 0, comps := cs, enums := #[], type := t }
 
@@ -713,5 +726,128 @@ theorem not_sub_w_ga3 {o t q} : ¬ Sub OWu 16 [.member 8 0, .member 7 2, .elemen
   rcases sub_w h with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨i, hi, h, -⟩
   all_goals simp at h
   omega
+
+/-! ### A bit-field after an ordinary member (C17 3.14 NOTE 2) -/
+
+def OB : ObjType := obj (.mk (.composite 9) {} none)
+
+/-- **A bit-field after an ordinary member has its own location**: in
+`struct B`, `b`'s bit (bit 0 of byte 2) lies in the run that `b` alone
+makes, though `a` and `b` share a storage unit; `c` ends `a`'s run. -/
+theorem memLoc_b : MemLoc OB 4 [.member 9 2] 2 0 :=
+  MemLoc.bfRun (O := OB) (n := 4) (p := []) (o := 0) (c := 9) (qc := {}) (w := none) (q := {}) (d := bComp)
+    (i := 2) (i' := 2) (l := 2) (mb := bB) Sub.self rfl rfl (by decide) (by decide)
+    (fun l' h1 h2 => by
+      obtain rfl : l' = 2 := by omega
+      exact ⟨bB, _, rfl, rfl, by decide⟩)
+    (.inr (by rintro ⟨mb, bf, h1, h2, -⟩; simp [bComp] at h1; subst h1; simp [bC] at h2))
+    (by rintro ⟨mb, bf, h1, -⟩; simp [bComp] at h1) rfl (by decide) (by decide) ⟨_, rfl, by decide, by decide⟩
+
+/-- **... and not `a`'s**: `b`'s bit is not in the location designated
+by `a`'s path, as it would be if the run passed over `c`. -/
+theorem memLoc_b_not_a : ¬ MemLoc OB 4 [.member 9 0] 2 0 := by
+  intro h
+  generalize hp : [SubobjectStep.member 9 0] = p at h
+  cases h with
+  | scalar hs =>
+    subst hp
+    obtain ⟨d, mb, hd, hm, hb⟩ := sub_member1 hs
+    cases hd; cases hm; cases hb
+  | @bfRun p o c qc w q d i i' l mb j k hs hd hu hil hli hall hi hnext hm hk hoj hbit =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h
+    obtain ⟨rfl, -⟩ := sub_nil hs
+    have hd' : d = bComp := by simpa [OB, obj, cs] using hd.symm
+    subst hd'
+    rcases (by omega : l = 0 ∨ l = 1 ∨ l = 2 ∨ 3 ≤ l) with rfl | rfl | rfl | h3
+    · simp [bComp] at hm; subst hm; obtain ⟨_, h1, h2, h3⟩ := hbit; simp [bA, bfL] at h1; subst h1; simp at h2 h3
+    · simp [bComp] at hm; subst hm; obtain ⟨_, h1, -⟩ := hbit; simp [bC] at h1
+    · obtain ⟨mb', bf', h1, h2, -⟩ := hall 1 (by omega) (by omega)
+      simp [bComp] at h1; subst h1; simp [bC] at h2
+    · have : bComp.members.size ≤ l := by simp [bComp]; omega
+      simp [Array.getElem?_eq_none this] at hm
+  | @unionBf p o c qc w q d i mb j k hs hd hu =>
+    obtain ⟨rfl, h⟩ := List.append_eq_singleton_iff.mp hp.symm |>.resolve_right (by simp)
+    cases h
+    have hd' : d = bComp := by simpa [OB, obj, cs] using hd.symm
+    subst hd'; simp [bComp] at hu
+
+/-! ### The volatile and atomic forms at the block's edge -/
+
+/-- `volatile long` and `_Atomic long`. -/
+def OVL : ObjType := obj (.mk (.int .long) { volatile := true } none)
+def OAL : ObjType := obj (.mk (.atomic (.int .long) 8 8) {} none)
+
+/-- **The volatile and atomic block forms hold in the block, and not past
+it** (`j < blk.size`, as `blk_guard` for `const`): in a 4-byte block of
+`volatile long`, byte 0 is volatile, and byte 5 is by the type but not by
+the block; so for `_Atomic long` and atomicity. -/
+theorem blk_guard_vol_atomic :
+    (blkT (.declared OVL) 4).VolatileAt 0 0 ∧ VolatileAt OVL 4 5 0 ∧ ¬ (blkT (.declared OVL) 4).VolatileAt 5 0 ∧
+      (blkT (.declared OAL) 4).AtomicAt 0 ∧ AtomicAt OAL 4 5 ∧ ¬ (blkT (.declared OAL) 4).AtomicAt 5 := by
+  have hcV : ∀ c, OVL.type.ty ≠ .composite c := by intro c h; cases h
+  have haV : ∀ e l, OVL.type.ty ≠ .array e l := by intro e l h; cases h
+  have hsV : OVL.size OVL.type.ty = some 8 := by decide +kernel
+  have hcA : ∀ c, OAL.type.ty ≠ .composite c := by intro c h; cases h
+  have haA : ∀ e l, OAL.type.ty ≠ .array e l := by intro e l h; cases h
+  have hsA : OAL.size OAL.type.ty = some 8 := by decide +kernel
+  have hv : ∀ j, j < 8 → VolatileAt OVL 4 j 0 := fun j hj =>
+    ⟨leaf_self hcV haV hsV hj (by decide), fun _ _ _ _ h => by rw [(leaf_scalar_pos hcV haV hsV (by decide) h).2.1]; rfl⟩
+  have hat : ∀ j, j < 8 → AtomicAt OAL 4 j := fun j hj =>
+    ⟨⟨0, leaf_self hcA haA hsA hj (by decide)⟩, fun _ _ _ _ _ h => by
+      rw [(leaf_scalar_pos hcA haA hsA (by decide) h).1]; exact ⟨_, _, _, rfl⟩⟩
+  exact ⟨⟨by decide, hv 0 (by decide)⟩, hv 5 (by decide), fun h => absurd h.1 (by decide),
+    ⟨by decide, hat 0 (by decide)⟩, hat 5 (by decide), fun h => absurd h.1 (by decide)⟩
+
+/-! ### The reserved byte of an array of no bytes -/
+
+/-- `const volatile int`, and `const volatile int[0]`, a row of `a`. -/
+def cvIntTy : QualType := .mk (.int .int) { const := true, volatile := true } none
+def cv0Row : QualType := .mk (.array cvIntTy (.fixed 0)) {} none
+
+/-- `const volatile int a[n][0]` with `n` 3, as its block records it (the
+lengths fixed): a type of no bytes, in the one-byte block `vlaBytes`
+gives it (`SemTestsVla.vla_alloc_empty_volatile_none`). -/
+def OCV0 : ObjType := obj (.mk (.array cv0Row (.fixed 3)) {} none)
+
+/-- `a`'s subobjects are `a` and its rows: a row has no elements. -/
+theorem sub_cv0 {p o t q} (h : Sub OCV0 1 p o t q) : t = OCV0.type ∨ t = cv0Row := by
+  induction h with
+  | self => exact .inl rfl
+  | member _ _ _ _ ih => rcases ih with h | h <;> simp [OCV0, obj, cv0Row] at h
+  | elem _ hi _ ih =>
+    rcases ih with h | h <;> simp only [OCV0, obj, cv0Row] at h <;> cases h
+    · exact .inr rfl
+    · exact absurd hi (Nat.not_lt_zero _)
+  | famElem _ _ _ _ ih => rcases ih with h | h <;> simp [OCV0, obj, cv0Row] at h
+  | famElemIn _ _ _ _ _ _ _ _ ih => rcases ih with h | h <;> simp [OCV0, obj, cv0Row] at h
+
+/-- **The reserved byte has a leaf, `const`, and nothing else**
+(`Leaf.tail`): byte 0 of `const volatile int a[n][0]`'s block, with
+`n > 0`, has a representation leaf with the element's `const` (C17
+6.7.3p9) and no volatility: the block is `const` there, and not
+volatile, atomic or in any memory location. -/
+theorem reserved_byte :
+    HasLeaf OCV0 1 0 0 ∧ (blkT (.declared OCV0) 1).ConstAt 0 0 ∧ ¬ (blkT (.declared OCV0) 1).VolatileAt 0 0 ∧
+      ¬ (blkT (.declared OCV0) 1).AtomicAt 0 ∧ ∀ p, ¬ (blkT (.declared OCV0) 1).MemLoc p 0 0 := by
+  have hs : OCV0.size OCV0.type.ty = some 0 := by decide +kernel
+  have hl : Leaf OCV0 1 0 0 [] 0 (reprTy { const := true }) { const := true } := Leaf.tail hs (by decide) (by decide)
+  have hq : ∀ {j k p o t q}, Leaf OCV0 1 j k p o t q → t = reprTy { const := true } ∧ q = { const := true } := by
+    intro j k p o t q h
+    cases h with
+    | scalar hsub _ ha => rcases sub_cv0 hsub with e | e <;> subst e <;> exact (ha _ _ rfl).elim
+    | bitField hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | pad hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | unionRepr hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | tail => exact ⟨rfl, rfl⟩
+  refine ⟨⟨_, _, _, _, hl⟩, ⟨by decide, ⟨_, _, _, _, hl⟩, fun _ _ _ _ h => by rw [(hq h).2]⟩,
+    fun h => absurd (h.2.2 _ _ _ _ hl) (by decide), fun h => ?_, fun p h => ?_⟩
+  · obtain ⟨b, s, a, he⟩ := h.2.2 0 _ _ _ _ hl
+    cases he
+  · obtain ⟨-, h⟩ := h
+    cases h with
+    | scalar hsub _ ha => rcases sub_cv0 hsub with e | e <;> subst e <;> exact (ha _ _ rfl).elim
+    | bfRun hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
+    | unionBf hsub => rcases sub_cv0 hsub with e | e <;> simp [OCV0, obj, cv0Row] at e
 
 end VerifiedCC.C.SemTestsTyped

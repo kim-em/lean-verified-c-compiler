@@ -542,9 +542,17 @@ theorem intPtrAdd_long :
 def ucIQT : QualType := .mk (.int .uchar) {} none
 def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
 
-/-- Two bytes at address 16: `c` (offset 0, never written, not
-`register`-like) and the `char` it is added to (offset 1). -/
-def cBlk : Block := blk0 (fxBytes 2) 2 1 (.object true) .unit (some 16) true .undef
+/-- The two bytes' declaration: `struct { unsigned char c; char d; }`. -/
+def cdComp : Composite :=
+  { tag := none, isUnion := false, size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false,
+    members := #[{ name := some "c", type := ucIQT, offset := 0, align := 1 },
+      { name := some "d", type := fxQ .char, offset := 1, align := 1 }] }
+
+/-- Two bytes at address 16: `c` (offset 0, an `unsigned char`, never
+written, not `register`-like) and the `char` it is added to (offset 1). -/
+def cBlk : Block :=
+  blk0 (.declared { target := .x86_64_linux, unit := 0, comps := #[cdComp], enums := #[], type := .mk (.composite 0) {} none })
+    2 1 (.object true) .unit (some 16) true .undef
 def cObj : Mem := mem1 cBlk
 /-- `cObj` once `c`'s byte is picked as 0. -/
 def cBlk0 : Block := Mem.setBytes cBlk 0 [.int 0]

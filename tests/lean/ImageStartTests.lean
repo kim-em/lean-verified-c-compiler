@@ -7,6 +7,8 @@ import VerifiedCC.C.SemTestsR1
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.ImageTests
 import Driver.CLinkCheck
+import Main.StartMem
+import VerifiedCC.C.SemTestsR2
 
 /-!
 # The statements' initial states match the loaded image (PR 21's second review)
@@ -28,6 +30,12 @@ holds the loaded bytes meets `ImageMem`, and one with that byte changed
 does not (the clause `blk.contents i = .int w` of `ImageMem`). That
 memory, `mY`, is an `ImageMem` fixture, not a startup memory (it has no
 block for `main`); `foreign_start_witness` is the full startup witness.
+
+`envTy_complete_either_order` (c17-profile PR 3b): the startup
+selector `Main.StartBuild.envTyDecl` picks the complete declaration of an
+environment object declared as `int a[]` in one unit and `int a[2]` in
+another, in either order of the units, and `Main.StartBuild.envTy` gives its type:
+the type `InitBlock.objEnv` requires (`SemTestsR2.objEnv_complete_either_order`).
 
 `foreign_start_witness` (PR 21's fourth review): the same unit with a
 full `ImageStart` witness, `y` shared, exposed and revealed at its linked
@@ -618,5 +626,24 @@ theorem foreign_start_witness (s₀ s₀' : MachineState)
   rw [addr_y] at ha; cases ha
   rw [hb'] at hw; cases hw
   simp [bYr, bY] at hc
+
+/-! ### The startup selector, with two declarations of `a` -/
+
+open VerifiedCC.C.SemTestsR2 in
+/-- **The startup block takes the complete declaration's type, in
+either order**: with an external declaration `int a[]` in one unit and
+`int a[2]` in the other, `Main.StartBuild.envTyDecl` selects the second unit's in
+`LIC` and the first's in `LCI`, and `Main.StartBuild.envTy` is that declaration's
+type in that unit's tables, not the incomplete one's. -/
+theorem envTy_complete_either_order :
+    Main.StartBuild.envTyDecl LIC ⟨none, "a"⟩ = some (1, gAC) ∧ Main.StartBuild.envTy LIC ⟨none, "a"⟩ = LIC.declTy 1 gAC.type ∧
+      Main.StartBuild.envTy LIC ⟨none, "a"⟩ ≠ LIC.declTy 0 gAI.type ∧
+      Main.StartBuild.envTyDecl LCI ⟨none, "a"⟩ = some (0, gAC) ∧ Main.StartBuild.envTy LCI ⟨none, "a"⟩ = LCI.declTy 0 gAC.type ∧
+      Main.StartBuild.envTy LCI ⟨none, "a"⟩ ≠ LCI.declTy 1 gAI.type := by
+  have h1 : Main.StartBuild.envTyDecl LIC ⟨none, "a"⟩ = some (1, gAC) := rfl
+  have h2 : Main.StartBuild.envTyDecl LCI ⟨none, "a"⟩ = some (0, gAC) := rfl
+  refine ⟨h1, by simp only [Main.StartBuild.envTy, h1], ?_, h2, by simp only [Main.StartBuild.envTy, h2], ?_⟩
+  · simp only [Main.StartBuild.envTy, h1]; simp [Linked.declTy, gAI, gAC]
+  · simp only [Main.StartBuild.envTy, h2]; simp [Linked.declTy, gAI, gAC]
 
 end ImageStartTests

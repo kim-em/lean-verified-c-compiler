@@ -752,6 +752,15 @@ theorem complexPart_misaligned_ub (X : Ctx) (hX : X.L.target = T) (r : RExpr) (m
     exact absurd (ha _ hc) (by simp [Mem.locOf, Mem.norm])
   | _ => first | contradiction | (rename_i hi; exact (pend_kid_false (by simp [RExpr.done]) hi).elim) | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
 
+/-- `struct __attribute__((packed)) { char c; double _Complex z; }`,
+entry 0 of its table, and `s`'s declared type. -/
+def pkComp : Composite :=
+  { tag := none, isUnion := false, size := 17, align := 1, complete := true, hasFlexibleArray := false, packed := true,
+    members := #[{ name := some "c", type := .mk (.int .char) {} none, offset := 0, align := 1 },
+      { name := some "z", type := cdTy, offset := 1, align := 1 }] }
+def pkTy : DeclTy :=
+  .declared { target := .x86_64_linux, unit := 0, comps := #[pkComp], enums := #[], type := .mk (.composite 0) {} none }
+
 /-- `s.z`, a `double _Complex` member at offset 1 of a GNU packed
 structure (`struct __attribute__((packed)) { char c; double _Complex z;
 } s`): `&__real__ s.z` is its address, at offset 1, though it is not
@@ -759,8 +768,8 @@ aligned for the complex type (GCC 14 returns it): a member operand is
 not checked for alignment, as `Red.member` checks none. -/
 theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
     Red X (.op (.complexPart false (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy)) dblTy
-        [.loc (.blk 0 1) []]) (cObj (fixTy (fxArr dblTy 3)) 24)
-      (.loc (.blk 0 1) []) ((cObj (fixTy (fxArr dblTy 3)) 24).commitAdd (.blk 0 1) 16) := by
+        [.loc (.blk 0 1) []]) (cObj pkTy 17)
+      (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
@@ -771,15 +780,15 @@ theorem complexPart_packed_member (X : Ctx) (hX : X.L.target = T) :
 though the result is not aligned for `const double _Complex`: it only
 adds a qualifier (C11 6.3.2.3p2; `Conv.ptrToPtr`, `addsQuals`). -/
 theorem packed_qualcast_ok :
-    Conv T Pu (cObj (fixTy (fxArr dblTy 3)) 24) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
-      (.ptr (.blk 0 1)) (cObj (fixTy (fxArr dblTy 3)) 24) (.ptr (.blk 0 1)) :=
+    Conv T Pu (cObj pkTy 17) .pointerToPointer (.pointer cdTy) (.pointer (.mk (.complex .double) { const := true } none))
+      (.ptr (.blk 0 1)) (cObj pkTy 17) (.ptr (.blk 0 1)) :=
   .ptrToPtr rfl (.inr (.inl rfl))
 
 /-- ... but `(const double _Complex *)((char *)&s + 1)` is undefined at
 the conversion (C11 6.3.2.3p7: a different object type, not correctly
 aligned). -/
 theorem packed_charcast_ub (m' : Mem) (v : Val) :
-    ¬ Conv T Pu (cObj (fixTy (fxArr dblTy 3)) 24) .pointerToPointer (.pointer SemTestsR1.charQT)
+    ¬ Conv T Pu (cObj pkTy 17) .pointerToPointer (.pointer SemTestsR1.charQT)
       (.pointer (.mk (.complex .double) { const := true } none)) (.ptr (.blk 0 1)) m' v := by
   intro h
   cases h with
@@ -788,7 +797,7 @@ theorem packed_charcast_ub (m' : Mem) (v : Val) :
     rcases ha with ha | ha | ha
     · cases ha
     · exact absurd ha (by decide)
-    · have hc := SemTests.placement_one (blk0 (fixTy (fxArr dblTy 3)) 24 8 (.object true) .unit none false) 8 (by decide) (by decide)
+    · have hc := SemTests.placement_one (blk0 pkTy 17 8 (.object true) .unit none false) 8 (by decide) (by decide)
         (by decide) (by simp [blk0])
       have e : ptrAlign T Pu (.mk (.complex .double) { const := true } none) = 8 := rfl
       rw [e] at ha
@@ -800,8 +809,8 @@ through an lvalue statement expression, is its address too, as GCC 14
 gives it (`isMemberLv`). -/
 theorem complexPart_packed_stmtExpr (X : Ctx) (hX : X.L.target = T) (loc : LeanCFrontend.SrcPos) :
     Red X (.op (.complexPart false (.mk (.stmtExpr #[] #[] (some (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy)))
-        cdTy .lvalue loc)) dblTy [.loc (.blk 0 1) []]) (cObj (fixTy (fxArr dblTy 3)) 24)
-      (.loc (.blk 0 1) []) ((cObj (fixTy (fxArr dblTy 3)) 24).commitAdd (.blk 0 1) 16) := by
+        cdTy .lvalue loc)) dblTy [.loc (.blk 0 1) []]) (cObj pkTy 17)
+      (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
@@ -813,8 +822,8 @@ through `*&`, is its address too, as GCC 14 gives it (`isMemberLv`; C11
 6.5.3.2p4 and its footnote: `*&E` is `E`). -/
 theorem complexPart_packed_derefAddr (X : Ctx) (hX : X.L.target = T) :
     Red X (.op (.complexPart false (ex (.deref (ex (.addrOf (ex (.member (ex (.var (.local "s")) cdTy) 0 1) cdTy))
-        (.mk (.pointer cdTy) {} none)) false) cdTy)) dblTy [.loc (.blk 0 1) []]) (cObj (fixTy (fxArr dblTy 3)) 24)
-      (.loc (.blk 0 1) []) ((cObj (fixTy (fxArr dblTy 3)) 24).commitAdd (.blk 0 1) 16) := by
+        (.mk (.pointer cdTy) {} none)) false) cdTy)) dblTy [.loc (.blk 0 1) []]) (cObj pkTy 17)
+      (.loc (.blk 0 1) []) ((cObj pkTy 17).commitAdd (.blk 0 1) 16) := by
   have e : cplxFmt X.L.target .double = some .f64 := by rw [hX]; rfl
   have hs : scalarSize X.L.target cdTy.ty = some 16 := by rw [hX]; rfl
   have ha : scalarAlign X.L.target cdTy.ty = some 8 := by rw [hX]; rfl
@@ -1490,7 +1499,7 @@ theorem vol_cplx_indet_ub (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.
     Step L E log (.expr (.op (.conv .lvalue vzLv false false) cdTy [.loc (.blk 0 0) []]) c k a stk
       (mem1 (blk0 (fixTy vcdTy) 16 8 (.object true) .unit none false .undef))) none .wrong ∧
       Step L E log (.expr (.op (.assign vzLv r) cdTy [.loc (.blk 0 0) [], .val (.mixed (List.replicate 16 .undef)) []])
-        c k a stk (cObj (fixTy cdTy) 16)) none .wrong := by
+        c k a stk (cObj (fixTy vcdTy) 16)) none .wrong := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine ⟨.exprUBSome (r' := .hole []) .here (.volCplxLoad rfl hc hacc .refl ?_),
@@ -1513,7 +1522,7 @@ has an unsettled write of it (C17 6.5p2, as for `Red.load`) is
 undefined (`RedUB.volCplxLoad`), though the object is valid. -/
 theorem vol_cplx_load_clash_ub (L : Linked) (hT : L.target = T) (a : Act) :
     RedUB ⟨L, a⟩ (.op (.conv .lvalue vzLv false false) cdTy
-      [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, false, .whole⟩]]) (cObj (fixTy cdTy) 16) := by
+      [.loc (.blk 0 0) [⟨true, 0, 0, 16, false, false, false, .whole⟩]]) (cObj (fixTy vcdTy) 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine .volCplxLoad rfl hc hacc .refl ?_
@@ -1532,7 +1541,7 @@ as for `Red.assign`) is undefined (`RedUB.volCplxStore`'s `WriteClash`):
 the store itself could be made, as `vol_cplx_valid_stuck`'s is. -/
 theorem vol_cplx_store_clash_ub (L : Linked) (hT : L.target = T) (a : Act) (r : Ast.Expr) :
     RedUB ⟨L, a⟩ (.op (.assign vzLv r) cdTy
-      [.loc (.blk 0 0) [⟨true, 0, 8, 8, false, false, true, .part⟩], .val (.c64 one64 three64) []]) (cObj (fixTy cdTy) 16) := by
+      [.loc (.blk 0 0) [⟨true, 0, 8, 8, false, false, true, .part⟩], .val (.c64 one64 three64) []]) (cObj (fixTy vcdTy) 16) := by
   have hc : IsCplx L.target vzLv.ty.ty := by rw [hT]; exact rfl
   have hacc : accessOf L.target vzLv.ty = some (.cplx .f64, 8) := by rw [hT]; rfl
   refine .volCplxStore rfl hc hacc .refl ?_
@@ -1558,14 +1567,14 @@ address (16 + 8), and a `part` touch of its 8 bytes. Only the access of
 the whole object has no event (`vol_cplx_outside`). -/
 theorem vol_imag_read :
     VolStep SemTestsVolatile.L (.op (.conv .lvalue (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) false false)
-        dblTy [.loc (.blk 0 8) []]) (SemTestsVolatile.mem 16 imagNan)
+        dblTy [.loc (.blk 0 8) []]) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.vol false 24 (.mk 64 SemTestsVolatile.nanPat))
       (.val (.f64 SemTestsVolatile.nanPat) [⟨false, 0, 8, 8, false, false, true, .part⟩])
-      (SemTestsVolatile.mem 16 imagNan) := by
-  have hb : Mem.getBytes (SemTestsVolatile.blk 16 imagNan) 8 8 = SemTestsVolatile.nanBytes.map .int := rfl
+      (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy)) := by
+  have hb : Mem.getBytes (SemTestsVolatile.blk 16 imagNan (fixTy vcdTy)) 8 8 = SemTestsVolatile.nanBytes.map .int := rfl
   have hv : fltOfBytes .f64 SemTestsVolatile.nanBytes = .f64 SemTestsVolatile.nanPat := by decide
-  have hd : Mem.Decode ((SemTestsVolatile.mem 16 imagNan).commit (.blk 0 8) true) (.flt .f64)
-      (Mem.getBytes (SemTestsVolatile.blk 16 imagNan) 8 8) (SemTestsVolatile.mem 16 imagNan)
+  have hd : Mem.Decode ((SemTestsVolatile.mem 16 imagNan (fixTy vcdTy)).commit (.blk 0 8) true) (.flt .f64)
+      (Mem.getBytes (SemTestsVolatile.blk 16 imagNan (fixTy vcdTy)) 8 8) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.f64 SemTestsVolatile.nanPat) := by
     rw [hb, ← hv]; exact .flt (SemTestsVolatile.exposeInts _ SemTestsVolatile.nanBytes) rfl
   exact .load (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl
@@ -1577,7 +1586,7 @@ with an event of the 64 bits of `1.0` at the imaginary part's address,
 and a `part` touch. -/
 theorem vol_imag_store (r : Ast.Expr) : ∃ m',
     VolStep SemTestsVolatile.L (.op (.assign (ex (.complexPart true vzLv) SemTestsVolatile.vdblTy) r) dblTy
-        [.loc (.blk 0 8) [], .val (.f64 one64) []]) (SemTestsVolatile.mem 16 imagNan)
+        [.loc (.blk 0 8) [], .val (.f64 one64) []]) (SemTestsVolatile.mem 16 imagNan (fixTy vcdTy))
       (.vol true 24 (.mk 64 one64))
       (.val (.f64 one64) [⟨true, 0, 8, 8, false, false, true, .part⟩]) m' := by
   refine ⟨_, .store (c := .flt .f64) (al := 8) (b := 0) (off := 8) (base := 16) rfl rfl noConflict_nil
@@ -1607,8 +1616,8 @@ theorem revealMore_one {blk : Block} {m₁ : Mem} (h : Mem.RevealMore (mem1 blk)
 /-- In every such memory, the 16 bytes of block 0 (zero bytes, an
 8-aligned writable object) can be loaded and stored as a `double
 _Complex`. -/
-theorem cplx_access_one (o : Option Nat) :
-    let m := mem1 { blk0 (fixTy cdTy) 16 8 (.object true) .unit none false with addr := o }
+theorem cplx_access_one (ty : DeclTy) (o : Option Nat) :
+    let m := mem1 { blk0 ty 16 8 (.object true) .unit none false with addr := o }
     (∃ m' v, m.Load (.cplx .f64) 8 (.blk 0 0) 0 0 m' v ∧ ¬ v.Indet) ∧
       ∃ m', m.Store (.cplx .f64) 8 (.blk 0 0) (.c64 one64 two64) 0 0 m' := by
   intro m
@@ -1636,14 +1645,14 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
     (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
     ¬ Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
-      [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy cdTy) 16)) none .wrong ∧
+      [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy vcdTy) 16)) none .wrong ∧
       ¬ Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
-        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy cdTy) 16)) none .wrong := by
+        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy vcdTy) 16)) none .wrong := by
   let ks : List RExpr := [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]
   have mem : ∀ {i : Nat} {q : RExpr} {l : List RExpr}, l[i]? = some q → q ∈ l := fun h =>
     List.mem_of_getElem? h
   have kid : ∀ (q : RExpr) r r' e', q ∈ ks → Plug q r r' e' →
-      ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r (cObj (fixTy cdTy) 16) ∧ ¬ VolRedex L.target r := by
+      ¬ RedInSlice L.target r ∧ ¬ RedUB ⟨L, a⟩ r (cObj (fixTy vcdTy) 16) ∧ ¬ VolRedex L.target r := by
     intro q r r' e' hq hp
     simp only [ks, List.mem_cons, List.not_mem_nil, or_false] at hq
     rcases hq with rfl | rfl <;> cases hp <;>
@@ -1739,7 +1748,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | volCplxLoad _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
-        obtain ⟨m', v, hl, hni⟩ := (cplx_access_one o).1
+        obtain ⟨m', v, hl, hni⟩ := (cplx_access_one (fixTy vcdTy) o).1
         exact hno ⟨0, 0, m', v, hl, hni, fun ⟨_, h, _⟩ => by cases h⟩
     | kid hi hp => exact kid _ _ _ _ (sub1 _ (mem hi)) hp
   · cases hp with
@@ -1764,7 +1773,7 @@ theorem vol_cplx_valid_stuck (L : Linked) (E : EnvSpec) (log : List Event) (hT :
       | volCplxStore _ _ ha hm hno =>
         cases hacc.symm.trans ha
         obtain ⟨o, rfl⟩ := revealMore_one hm
-        obtain ⟨m', hs⟩ := (cplx_access_one o).2
+        obtain ⟨m', hs⟩ := (cplx_access_one (fixTy vcdTy) o).2
         exact hno ⟨0, 0, m', by simp [Val.Indet], noConflict_nil, hs, fun ⟨_, h, _⟩ => by cases h⟩
     | kid hi hp => exact kid _ _ _ _ (mem hi) hp
   · cases hp with
@@ -1782,9 +1791,9 @@ theorem vol_cplx_no_step (L : Linked) (E : EnvSpec) (log : List Event) (hT : L.t
     (c : ExprCont) (hasm : ∀ info outs ins res i, c ≠ .asmOp info outs ins res i) (k : Cont) (a : Act)
     (stk : List Frame) (r : Ast.Expr) :
     (¬ ∃ ev s, Step L E log (.expr (.op (.conv .lvalue (ex (.var (.local "z")) vcdTy) false false) cdTy
-      [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy cdTy) 16)) ev s) ∧
+      [.loc (.blk 0 0) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s) ∧
       ¬ ∃ ev s, Step L E log (.expr (.op (.assign (ex (.var (.local "z")) vcdTy) r) cdTy
-        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy cdTy) 16)) ev s := by
+        [.loc (.blk 0 0) [], .val (.c64 one64 two64) []]) c k a stk (cObj (fixTy vcdTy) 16)) ev s := by
   have hc : IsCplx L.target vcdTy.ty := by rw [hT]; exact rfl
   have hva : ∀ m v m' av, ¬ VolAbi L.target m (.complex .double) v m' av := by
     intro m v m' av h; cases h
@@ -1906,7 +1915,7 @@ theorem cplx_load_touch (X : Ctx) (hX : X.L.target = T) :
     ∃ v m', Red X (.op (.conv .lvalue zLv false false) cdTy [.loc (.blk 0 0) []]) (cObj (fixTy cdTy) 16)
       (.val v [⟨false, 0, 0, 16, false, false, false, .whole⟩]) m' := by
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
-  obtain ⟨m', v, hl, -⟩ := (cplx_access_one none).1
+  obtain ⟨m', v, hl, -⟩ := (cplx_access_one (fixTy cdTy) none).1
   exact ⟨v, m', .load rfl ha (.other (by simp) hl) (fun ⟨_, h, _⟩ => by cases h)⟩
 
 /-- A read of `__real__ z` records an access of a part (`part`), which
@@ -1941,7 +1950,7 @@ theorem cplx_store_touches (X : Ctx) (hX : X.L.target = T) (r : Ast.Expr) :
   have ha : accessOf X.L.target zLv.ty = some (.cplx .f64, 8) := by rw [hX]; rfl
   have hp : accessOf X.L.target (ex (.complexPart false zLv) dblTy).ty = some (.flt .f64, 8) := by rw [hX]; rfl
   have nc : ∀ t : Touch, ¬ WriteClash ([] ++ []) t := by rintro t ⟨x, hx, -⟩; simp at hx
-  obtain ⟨m', hs⟩ := (cplx_access_one none).2
+  obtain ⟨m', hs⟩ := (cplx_access_one (fixTy cdTy) none).2
   have hres : Mem.Resolve (cObj (fixTy cdTy) 16) ((cObj (fixTy cdTy) 16).norm (.blk 0 0)) (Chunk.flt .f64).size 8 0 0 :=
     .blk rfl rfl rfl (by decide) fun pl hc => by
       have h := (hc.1.1 0 _ rfl).1

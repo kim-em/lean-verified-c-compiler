@@ -2193,14 +2193,15 @@ theorem alloca_needs_decl (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m m' 
 /-! ### A builtin between a VLA pointer update's read and its store -/
 
 /-- `int (*q)[n]` (block 0, holding a pointer to block 2), `int (*p)[n]`
-(block 1, zeros) and the 16-byte `int[4]` they point into (block 2):
+(block 1, zeros) and the 16-byte row array they point into (block 2,
+`int a[4][n]` with `n` 1, so `p++` from `a` gives `a + 1` at 4):
 `SemTestsMemcpy.mcMem`'s copy, with pointer objects. -/
 def pqBlk (bytes : Nat → AByte) : Block := { SemTestsMemcpy.obj16 bytes (ty := SemTests.fixTy pTy) with size := 8 }
 def mPQ : Mem :=
   { blocks := fun b =>
       if b = 0 then some (pqBlk SemTestsMemcpy.srcBytes)
       else if b = 1 then some (pqBlk (fun _ => .int 0))
-      else if b = 2 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fxInts 4))
+      else if b = 2 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fixTy (SemTests.fxArr (SemTests.fxArr (SemTests.fxQ .int) 1) 4)))
       else none,
     next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
@@ -2269,7 +2270,7 @@ theorem vm_rmw_call_waits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
     RExpr.rmwOpen (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) = true ∧
     RExpr.rmwOpen (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) = false ∧
     ∃ m₁, Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
-          [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+          [.pend stP (.val (.int 0) []), SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk mPQ) none
         (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], SemTestsEvalOrder.readyAdd]) c k SemTests.actA stk m₁) :=
   ⟨SemTestsEvalOrder.readyAdd_ready, by simp [RExpr.rmwOpen, rmwOpenList, heldRead, stP],
     by simp [RExpr.rmwOpen, rmwOpenList, heldRead, SemTestsEvalOrder.readyAdd], _,

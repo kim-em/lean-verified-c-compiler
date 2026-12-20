@@ -1531,20 +1531,23 @@ the old and the new byte at the object's address (`AtomicVolStep.exchange`,
 `Event.volRMW`; C17 7.17.7.3: one indivisible access). -/
 
 def ucTy (vol : Bool) : QualType := .mk (.int .uchar) { volatile := vol } none
+/-- `x`'s block: eight plain `unsigned char`s, `x` the one at 4 (plain in
+both cases: the volatile one reaches it through `void *`). -/
+def tasTy : DeclTy := SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .uchar) 8)
 def tasR (vol : Bool) : RExpr :=
   .op (.atomicExchange (lv (ucTy vol)) vE .relaxed false) (ucTy false) [.loc (.blk 0 4) [], .val (.int 1) []]
 
-theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2).Resolve (.blk 0 4) 1 1 0 4 :=
+theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).Resolve (.blk 0 4) 1 1 0 4 :=
   .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
 
 theorem tas_decode :
-    Mem.Decode ((SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2).commit (.blk 0 4) true) (.int 1 false)
-      (Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven SemTestsVolatile.vI2) 4 1) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2)
+    Mem.Decode ((SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).commit (.blk 0 4) true) (.int 1 false)
+      (Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven tasTy) 4 1) (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy)
       (.int 7) :=
   .int (SemTestsVolatile.exposeInts _ [7]) rfl
 
 theorem tas_atomicStep (vol : Bool) :
-    ∃ m', AtomicStep ⟨SemTestsVolatile.L, actA⟩ (tasR vol) (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2)
+    ∃ m', AtomicStep ⟨SemTestsVolatile.L, actA⟩ (tasR vol) (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy)
       (.access .relaxed 0 4 1 (some (.int 7)) (some (.int 1))) (.val (.int 7) []) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
   refine ⟨_, .exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) (by cases vol <;> rfl)
@@ -1558,7 +1561,7 @@ theorem tas_atomicStep (vol : Bool) :
 exchange node's silent step (`Step.atomic`) to the old byte, which sets
 the byte. -/
 theorem tas_plain_steps (E : EnvSpec) (log : List Event) (k : Cont) :
-    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR false) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
+    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR false) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr (.val (.int 7) []) .discard k actA [] m') ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
   obtain ⟨m', h, hb⟩ := tas_atomicStep false
@@ -1574,7 +1577,7 @@ theorem tas_vol_redex : AtomicVolRedex (tasR true) ∧ AtomicRedex SemTestsVolat
 step with one event, the byte 7 read and 1 written at address 20 (the
 block's 16 plus 4), to the old byte, which sets the byte. -/
 theorem tas_void_steps (E : EnvSpec) (log : List Event) (k : Cont) :
-    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
+    ∃ m', Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       (some (.volRMW 20 (.mk 8 7) (.mk 8 1))) (.expr (.val (.int 7) []) .discard k actA [] m') ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
   refine ⟨_, .atomicVol (SemTestsVolatile.noConflict_le1 _ (by decide)) .here
@@ -1592,12 +1595,12 @@ theorem tas_void_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 (`AtomicVolRedex` covers the exchange), so `__atomic_test_and_set((void
 *)&x, 0)` has no step to a value without its event. -/
 theorem tas_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RExpr) (m' : Mem) :
-    ¬ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
+    ¬ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k actA [] m') := by
   intro h
   -- `Step.alloca` changes the continuation, which `cases` cannot unify
   -- with the target's `k` without a fresh name for it.
-  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (tasR true) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
   cases h with
   | alloca _ _ _ hp _ =>
