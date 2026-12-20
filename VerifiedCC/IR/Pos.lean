@@ -64,11 +64,12 @@ namespace VerifiedCC.IR
 
 /-- A presumed source position (C17 6.10.4: after `#line`): the file
 name, copied verbatim from the frontend's `SrcPos.file` (after the
-frontend has interpreted the directive's string literal), and the line. No column: the
-line rows D1b2 plans write none (D1b3 refuses `-gcolumn-info` at a
-positive debug level), though
-DWARF's line program has a column. Neither is checked here; what the
-line table accepts is D1b2's. -/
+frontend has interpreted the directive's string literal), and the
+line. No column: the line rows (D1b2, `Backend/X64/Lines.lean`) write
+column 0, DWARF's "no column" (D1b3 refuses `-gcolumn-info` at a
+positive debug level). Neither is checked here; what the line table
+accepts is the rows' (`X64.rowOf`: a refused name or line gets the
+placeholder row). -/
 structure LinePos where
   file : String
   line : Nat
