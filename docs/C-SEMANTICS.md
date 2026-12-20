@@ -138,7 +138,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `9d5795b4` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `a467f1b8` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -1617,6 +1617,7 @@ their clauses:
 | conversion to an unsigned type: modulo `2^N` | 6.3.1.3p2 | `convInt` |
 | conversion of an out-of-range value to a signed type: implementation-defined, modulo `2^N` | 6.3.1.3p3 | `convInt`, docs/PROFILE.md |
 | conversion on assignment, argument passing (prototyped) and return | 6.5.16.1p2, 6.5.2.2p7, 6.8.6.4p3 | `assign` conversions, `ToAbi`/`OfAbi` |
+| a pointer to one of `char`, `signed char` and `unsigned char` converted as if by assignment (simple assignment, a prototyped call's fixed parameter, `return`, a scalar's initialiser) to a pointer to another with the same qualifiers: a constraint violation (6.5.16.1p1), which the frontend accepts with the warning `conv.char-pointer-sign`, as GCC does (`-Wpointer-sign`), and elaborates as the explicit cast (lean-c-frontend#418): the semantics is that of the program with the cast, as GCC's | 6.5.16.1p1, 6.3.2.3p7, 5.1.1.3 | the frontend's `pointerToPointer` conversion (`fromCast`) |
 | the type of an integer constant from its value and suffix | 6.4.4.1p5 | the frontend; `Typed.constOk` states the value is in range |
 | shifts: each operand promoted separately, the result of the left one's type | 6.5.7p3 | `intArith` (`shl`, `shr`) |
 | shift by a negative amount or at least the width: undefined | 6.5.7p3 | `intArith` |
@@ -6242,25 +6243,29 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (`Step.stmtExprVal`; `stmt_expr_value`). The value stays in the
   continuation while it is evaluated, so that a `goto` from a statement
   expression inside it back to a label in the statements runs them and
-  then the value again (`stmt_expr_goto_back_from_value`). An lvalue result, a body
-  that is only an lvalue expression, designates its object
-  (`Step.stmtExprLoc`; `frontend_stmt_expr_lvalue`, `stmt_expr_lvalue`).
-  The object is the pointer's as earlier accesses have resolved it
-  (`Mem.norm`; `stmt_expr_lvalue_resolved`).
-  *Refused:* a volatile lvalue result, `({ v; })` with `v` a `volatile
-  int`. The pinned frontend keeps it an lvalue, but GCC does not
-  (GCC 11 rejects `({ v; }) = 42`), so it is outside the domain
-  (`stmt_expr_volatile_lvalue_stuck`).
-  *Refused:* an lvalue result that designates one of the statement
-  expression's own objects, as in `({ (int){42}; })`, whose literal is
-  one of them (`frontend_stmt_expr_own_literal`). The object ends with
-  the statement expression, before the enclosing lvalue conversion could
-  read it. GCC reads the value inside, which this semantics does not
-  model, so the result is stuck, not undefined
-  (`stmt_expr_own_lvalue_stuck`).
-  The frontend gives a statement expression a value only when its last
-  statement is an expression statement. When there is none (the AST's
-  value is `none`), the semantics gives `.void` (`Step.stmtExprVoid`).
+  then the value again (`stmt_expr_goto_back_from_value`). An lvalue result
+  designates its object (`Step.stmtExprLoc`, `stmt_expr_lvalue`). The
+  object is the pointer's as earlier accesses have resolved it
+  (`Mem.norm`; `stmt_expr_lvalue_resolved`). Since lean-c-frontend#392
+  (in the pin since `a467f1b8`) the frontend gives no such result: a
+  statement expression is always an rvalue, its value converted inside
+  it (C17 6.3.2.1p2), and one that GCC 14 folds to an lvalue (a body that
+  is only an lvalue expression, of a type other than an array, function
+  or qualified type) is that lvalue itself, with no `stmtExpr` node
+  (`frontend_stmt_expr_lvalue`). So `Step.stmtExprLoc` is reached only by
+  ASTs built by hand, and its two stuck cases are no longer met: a
+  volatile lvalue result, `({ v; })` with `v` a `volatile int`, is a value
+  read once inside the statement expression, as in GCC
+  (`stmt_expr_volatile_lvalue_stuck`, of a hand-built AST), and a result
+  that designates one of the statement expression's own objects, as in
+  `({ (int){42}; })`, is read inside, while the object is alive, as GCC
+  reads it (`frontend_stmt_expr_own_literal`, `Step.stmtExprVal`; the
+  hand-built `stmt_expr_own_lvalue_stuck` keeps the stuck lvalue case).
+  As in GCC 14, the value is that of the last item of the body that is
+  not a null statement, a pragma or a static assertion (`({ x++; ; })`
+  is `x++`'s, `frontend_stmt_expr_void`); when that item is not an
+  expression statement (the AST's value is `none`), the semantics gives
+  `.void` (`Step.stmtExprVoid`).
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -10331,27 +10336,6 @@ units' `static int s` are two blocks (`resolve_static_distinct`). Block
 `i` of the startup memory is symbol `i` of `Linked.syms`; the string
 literals' blocks follow (*String literals*): each unit's literals are its
 own objects, which linking concatenates and never merges.
-
-**Names sharing a symbol and `__builtin_constant_p` (temporary
-refusal).** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
-symbol several C names (`Program.sharedGlobals` or
-`Program.sharedFunctions` non-empty, system headers' declarations
-included) and whose preprocessed tokens include `__builtin_constant_p`
-(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
-frontend takes such names for different objects, and can fold
-`__builtin_constant_p` of an expression comparing their addresses to 1,
-discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
-bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
-(lean-c-frontend#382), and the fold drops the references that
-`slice.asm-shared` refuses. In the static initialisers of
-`tests/intake/driver-accept` it folds the comparison itself to unequal,
-GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
-array sizes, enumerators and bit-field widths refuse it. A static
-initialiser that applies a GNU bit or overflow builtin to such a
-comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
-`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
-constant: a difference of acceptance, not of value. TODO: lifted with
-the pin of the frontend's fix.
 
 **Names sharing a symbol (design note).** Since lean-c-frontend 521a0a90
 (decision 39e, kim-em/lean-c-frontend#153) a reference to a file-scope
@@ -14603,19 +14587,6 @@ earlier check of the driver) reports only those, with no placement
 refusal.
 
 ## Known imprecisions (TODO)
-
-* **A known wrong value in the frontend's folding: `__alignof__` of an
-  object with a non-natural alignment.** GNU `__alignof__` applied to an
-  expression that designates an object declared with an alignment other
-  than its type's (`aligned`, raised or lowered) folds to a constant the
-  semantics then takes as written, and for some spellings it is not
-  GCC's: with `extern long a __attribute__((aligned(4)));`,
-  `__alignof__(*&a)` is 8 where GCC gives 4, and with `aligned(16)` it
-  is 8 where GCC gives 16. The intake does not refuse it yet: the folded
-  constant names nothing, and a later plain redeclaration can reset the
-  alignment the unit records for the object (lean-c-frontend#356; the driver's refusal of
-  `__alignof__` of an expression is #899). This is a wrong value, not a
-  less-defined case.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The

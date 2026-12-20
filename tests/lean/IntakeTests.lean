@@ -824,7 +824,7 @@ theorem other_builtins_rejected :
 
 private def sizeQ : QualType := .mk (.int .ulong) {} none
 private def ulc (v : Int) : Expr := .mk (.intConst v) sizeQ .rvalue (at_ "t.c")
-private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v) sizeQ .rvalue (at_ "t.c")
+private def sizeofQ (v : Nat) : Expr := .mk (.sizeofType intQ v false) sizeQ .rvalue (at_ "t.c")
 private def convUl (k : ConvKind) (v : Int) (cast : Bool := false) : Expr :=
   .mk (.conv k (.mk (.intConst v) intQ .rvalue (at_ "t.c")) cast false) sizeQ .rvalue (at_ "t.c")
 
@@ -2314,7 +2314,23 @@ private def withP (ss : Array Stmt) : Program :=
   unit #[mkFn "f" "t.c" .external [] #[pVar] (.block #["p"] (ss.push (.ret (some i0))))]
 
 theorem sizeof_alignof_accepted :
-    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4) ulQ), .expr (ex (.alignofType intQ 4) ulQ)])) = [] := by
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 false) ulQ), .expr (ex (.alignofType intQ 4 false) ulQ)])) = [] := by
+  decide +kernel
+
+/-- A function declared with a qualified function type
+(`FunctionDecl.typeQuals`, lean-c-frontend#384: `const FT f;`) is refused;
+without the qualifiers the same function is accepted. -/
+theorem function_type_quals_rejected :
+    idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { volatile := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[{ mkFn "f" "t.c" .external [] #[] ret0 with typeQuals := { const := true } }])) = ["slice.function"] ∧
+      idsOf (check (unit #[mkFn "f" "t.c" .external [] #[] ret0])) = [] := by
+  decide +kernel
+
+/-- A `sizeof` or alignof whose operand had a size expression the
+frontend dropped (`erasedVM`, lean-c-frontend#386) is refused. -/
+theorem sizeof_alignof_erased_vm_rejected :
+    idsOf (check (inBody #[.expr (ex (.sizeofType intQ 4 true) ulQ)])) = ["slice.vla"] ∧
+      idsOf (check (inBody #[.expr (ex (.alignofType intQ 4 true) ulQ)])) = ["slice.vla"] := by
   decide +kernel
 
 /-- A node flagged `fenvAccess` (in the scope of `#pragma STDC FENV_ACCESS

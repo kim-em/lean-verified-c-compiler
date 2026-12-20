@@ -4229,23 +4229,12 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
-# Every file in driver-reject/ is refused by the driver's own check after
-# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
-for f in "$root"/tests/intake/driver-reject/*.c; do
-  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
-  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
-  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
-    pass "intake: the driver refuses $n ($id)"
-  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
-done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names: GCC 14's, where the host's gcc
 # (11) refuses the program, so the value is written down rather than
-# compared. Units that have several C names of one symbol and do not use
-# __builtin_constant_p are outside the driver's guard for
-# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
-# under -std=c17, whose redirections give a symbol two C names.
+# compared. Units that have several C names of one symbol, as glibc's
+# <signal.h> under -std=c17 does by its redirections, are admitted, with
+# __builtin_constant_p too (lean-c-frontend#382, fixed in the pin).
 for f in "$root"/tests/intake/driver-accept/*.c; do
   n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
   [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
@@ -4255,15 +4244,9 @@ for f in "$root"/tests/intake/driver-accept/*.c; do
     else fail "intake: $n exits $st, expected $want"; fi
   else fail "intake: $n: $(head -3 "$out/da.err")"; fi
 done
-printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
-if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
-  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
-else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
 printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
 if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
-  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
-elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
-  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is admitted (lean-c-frontend#382 fixed)"
 else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records

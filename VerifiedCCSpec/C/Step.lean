@@ -2289,19 +2289,17 @@ inductive Step : State → Option Event → State → Prop
   own, not interleaved with the rest of it. -/
   | stmtExprVal {v fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.val v []) e' →
       Step (.expr (.val v fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
-  /-- An lvalue result (GCC, and the frontend, give a statement expression
-  whose body is only an lvalue expression of a type other than an array,
-  function or bit-field that lvalue; for a volatile one, only the
-  frontend does) designates its object. An object of
+  /-- An lvalue result designates its object. The pinned frontend gives
+  none (lean-c-frontend#392): a statement expression is always an rvalue,
+  and one GCC 14 folds to an lvalue is that lvalue, with no `stmtExpr`
+  node; the rule is for ASTs that have one. An object of
   the statement expression itself (`({ (int){42}; })`, whose literal is
-  one of them) ends with it, so its lvalue cannot be read after: GCC reads
-  the value inside, which this semantics does not, so that result is
-  outside the domain (stuck). The designated object is that of the
+  one of them) ends with it, so its lvalue cannot be read after: that
+  result is outside the domain (stuck). The designated object is that of the
   pointer as earlier accesses have resolved it (`Mem.norm`); one still
   ambiguous between a block of the statement expression and another is
   stuck too. So is a volatile lvalue result, `({ v; })` with `v` a
-  `volatile int`: the pinned frontend keeps it an lvalue, but GCC does
-  not (it rejects `({ v; }) = 42`), so that use is outside the domain. -/
+  `volatile int`, which GCC does not give (it rejects `({ v; }) = 42`). -/
   | stmtExprLoc {p fp bs ov body e c k a stk m e'} : Plug e (.hole []) (.loc p []) e' →
       (∀ b ∈ bs, ∀ off, m.norm p ≠ .blk b off) →
       (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →

@@ -146,15 +146,7 @@ replacements: issue #326 tracks the initialisers and the binary's provenance
 units; to conclude that an executable `lean-cc` produced behaves as its
 C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
-  (lean-c-frontend), and the external preprocessor when it is used.
-  A known wrong value in it, which the intake does not yet refuse:
-  GNU `__alignof__` applied to an expression that designates an object
-  declared with an alignment other than its type's (`aligned`, raised or
-  lowered) folds to a constant that, for some spellings, is not GCC's
-  (`extern long a __attribute__((aligned(4)));`: `__alignof__(*&a)` is
-  8, GCC gives 4; with `aligned(16)`, 8 for GCC's 16), at the pins
-  before and after #887 (lean-c-frontend#356; the driver's refusal is
-  #899);
+  (lean-c-frontend), and the external preprocessor when it is used;
 - the frontend's private header cache (`LeanCFrontend.Headers.directory`,
   under `XDG_CACHE_HOME` or `HOME`'s `.cache`; with neither set, the
   frontend's probe fails, `cpp.probe`). At lean-c-frontend `92db4912`,

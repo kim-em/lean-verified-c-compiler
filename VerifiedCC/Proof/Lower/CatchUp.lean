@@ -599,8 +599,8 @@ theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.
   exact constVal_ofInt hf
 
 /-- `sizeof` of a type: an integer constant (`intConst_valR`). -/
-theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl (.mk (.sizeofType t v) ty c l)) :
+theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
@@ -613,8 +613,8 @@ theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Targe
     · simp [AggSrcT] at h))
 
 /-- `_Alignof` of a type: an integer constant (`intConst_valR`). -/
-theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v ty c l w s}
-    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl (.mk (.alignofType t v) ty c l)) :
+theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? T ty.ty fl = some (.int w s)) (ht : SrcTAt Y fl (.mk (.alignofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
   intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
@@ -740,7 +740,7 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) :
     obtain ⟨nd, ty, c, l⟩ := e
     change Frontend.Slice.QualType.slice? ty = _ at hsl
     obtain ⟨-, hsh⟩ := memcpyLen_shape hv
-    rcases hsh with rfl | ⟨t, n, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hkk⟩
+    rcases hsh with rfl | ⟨t, n, e, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hkk⟩
     · exact .inl ⟨_, _, .single (RStep.red C.Red.intConst), hvr⟩
     · exact .inl ⟨_, _, .single (RStep.red C.Red.sizeofType), hvr⟩
     · have hk : C.kidsOf (.conv k (.mk (.intConst v) ity ic il) cf fe) = some [.mk (.intConst v) ity ic il] := rfl

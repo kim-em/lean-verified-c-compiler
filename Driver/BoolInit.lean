@@ -403,7 +403,7 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
       else if tagKw s.pk && !c.strict then .inr { next with tg := true }
       else if c.ok.contains n then .inr next
       else .inl t.pos
-    | .kw .bool | .kw .typeof | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
+    | .kw .bool | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual | .kw .nullptr | .punct .arrow => .inl t.pos
     -- An attribute, which can carry a declarator's name after it
     -- (`int __attribute__(()) A[]`: Codex round 7 on PR #795).
     | .kw .attribute => .inl t.pos
@@ -554,7 +554,7 @@ def typedefStep (a : TdSt) (t : Token) : TdSt :=
   | some (ns, b, 0, blk), .punct .semi =>
     { a with bool := if b then ns.foldl (·.insert ·) a.bool else a.bool,
              block := if blk then ns.foldl (·.insert ·) a.block else a.block, cur := none }
-  | some (ns, _, d, blk), .kw .bool | some (ns, _, d, blk), .kw .typeof
+  | some (ns, _, d, blk), .kw .bool | some (ns, _, d, blk), .kw .typeof | some (ns, _, d, blk), .kw .typeofStd
   | some (ns, _, d, blk), .kw .typeofUnqual => { a with cur := some (ns, true, d, blk) }
   | some (ns, b, d, blk), .ident n => { a with cur := some (n :: ns, b || a.bool.contains n, d, blk) }
   | some (ns, b, d, blk), k =>
@@ -768,7 +768,7 @@ one of these ways; the initialiser may name objects (`&g`), as an
 integer object's may not. -/
 def compInitBad (bt : Std.HashSet String) (ts : List Token) : Option SrcPos :=
   (ts.find? fun t => match t.kind with
-    | .kw .bool | .kw .typeof | .kw .typeofUnqual => true
+    | .kw .bool | .kw .typeof | .kw .typeofStd | .kw .typeofUnqual => true
     | .ident n => bt.contains n
     | _ => false).map (·.pos)
 

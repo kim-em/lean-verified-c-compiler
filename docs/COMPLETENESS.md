@@ -545,27 +545,6 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: `__builtin_constant_p` with several C names of one
-symbol.** Until lean-c-frontend#382 is fixed, the driver refuses a unit in which `__asm__` labels give one
-symbol several C names (`Program.sharedGlobals` or
-`Program.sharedFunctions` non-empty, system headers' declarations
-included) and whose preprocessed tokens include `__builtin_constant_p`
-(`driver.asm-shared-fold`, `Driver/Frontend.lean`, PR #887). The pinned
-frontend takes such names for different objects, and can fold
-`__builtin_constant_p` of an expression comparing their addresses to 1,
-discarding its nonconstant operands (`(&a == &b) ? (double)x : 1.0`; the
-bare `__builtin_constant_p(&a == &b)` is 0), where GCC gives 0
-(lean-c-frontend#382), and the fold drops the references that
-`slice.asm-shared` refuses. In the static initialisers of
-`tests/intake/driver-accept` it folds the comparison itself to unequal,
-GCC 14's value; `_Static_assert`, `__builtin_choose_expr`, case labels,
-array sizes, enumerators and bit-field widths refuse it. A static
-initialiser that applies a GNU bit or overflow builtin to such a
-comparison (`__builtin_bswap16((&a == &b) ? 256 : 1)`, `__builtin_ctz`,
-`__builtin_add_overflow_p`) is accepted, where GCC 14 refuses it as not
-constant: a difference of acceptance, not of value. TODO: lifted with
-the pin of the frontend's fix.
-
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
 frontend keeps such a body as a shared-name entry

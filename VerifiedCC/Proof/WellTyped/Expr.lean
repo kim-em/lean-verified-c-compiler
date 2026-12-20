@@ -217,9 +217,9 @@ theorem res_intConst (hS : Setting Γ X) {v : Int} {ty : QualType} {c : ValueCat
     | intConst hC hok => exact hok.1
   exact Res.rv (hcat hw) (typed_intConst hS hw hv) hv
 
-theorem typed_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hv : ValTy ty) :
-    Typed.expr X (.mk (.sizeofType A v) ty c loc) true = true := by
+theorem typed_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {e : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.sizeofType A v e) ty c loc)) (hv : ValTy ty) :
+    Typed.expr X (.mk (.sizeofType A v e) ty c loc) true = true := by
   cases hw with
   | sizeofType hC hok =>
     obtain ⟨-, hT, -, -, -, hr⟩ := hok
@@ -227,18 +227,18 @@ theorem typed_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : Qual
     rw [hS.target] at hT hr
     exact constOk_of (slice_int_of hv (P := Γ.prog) (by simp [hT, intKindOf])) hr
 
-theorem res_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (hw : ExprWT Γ (.mk (.sizeofType A v) ty c loc)) (hs : SOk X (.mk (.sizeofType A v) ty c loc)) :
-    Res X (.mk (.sizeofType A v) ty c loc) := by
+theorem res_sizeofType (hS : Setting Γ X) {A : QualType} {v : Nat} {e : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.sizeofType A v e) ty c loc)) (hs : SOk X (.mk (.sizeofType A v e) ty c loc)) :
+    Res X (.mk (.sizeofType A v e) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
-  have hcat : ExprWT Γ (.mk (.sizeofType A v) ty c loc) → c = .rvalue := by
+  have hcat : ExprWT Γ (.mk (.sizeofType A v e) ty c loc) → c = .rvalue := by
     intro hw; cases hw with
     | sizeofType hC hok => exact hok.1
   exact Res.rv (hcat hw) (typed_sizeofType hS hw hv) hv
 
-theorem res_alignofType (hS : Setting Γ X) {A : QualType} {v : Nat} {ty : QualType} {c : ValueCat} {loc : SrcPos}
-    (hw : ExprWT Γ (.mk (.alignofType A v) ty c loc)) (hs : SOk X (.mk (.alignofType A v) ty c loc)) :
-    Res X (.mk (.alignofType A v) ty c loc) := by
+theorem res_alignofType (hS : Setting Γ X) {A : QualType} {v : Nat} {e : Bool} {ty : QualType} {c : ValueCat} {loc : SrcPos}
+    (hw : ExprWT Γ (.mk (.alignofType A v e) ty c loc)) (hs : SOk X (.mk (.alignofType A v e) ty c loc)) :
+    Res X (.mk (.alignofType A v e) ty c loc) := by
   have hv := ValTy.of_mk hs.check (by simp [Desig])
   cases hw with
   | alignofType hC hok =>
@@ -2302,7 +2302,7 @@ theorem memcpy_size (hS : Setting Γ X) {n : Expr} (hl : (Slice.memcpyLen? n).is
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hl
   obtain ⟨nd, nty, nc, nl⟩ := n
   obtain ⟨⟨hsl, -, -⟩, hsh⟩ := Lower.memcpyLen_shape hv
-  rcases hsh with rfl | ⟨t, m, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hk⟩
+  rcases hsh with rfl | ⟨t, m, e, rfl, rfl⟩ | ⟨k, ity, ic, il, cf, fe, rfl, hk⟩
   · exact typed_intConst hS hw (valTy_of_int hsl)
   · exact typed_sizeofType hS hw (valTy_of_int hsl)
   · obtain ⟨ik, hik⟩ := sliceIsInt (memcpyLen_conv_int hv)

@@ -868,7 +868,7 @@ This is a pattern on the operand, not constant folding. The lowering
 copies that many bytes by a fixed sequence of moves. -/
 def memcpyLen? : Expr → Option Int
   | .mk (.intConst v) ty _ _ => memcpySize? ty v
-  | .mk (.sizeofType _ v) ty _ _ => memcpySize? ty v
+  | .mk (.sizeofType _ v _) ty _ _ => memcpySize? ty v
   -- The constant converted has an integer type of the slice, not
   -- `volatile` (issue #28: the judgement admits an enumerated, `__int128`
   -- or `volatile` one, which the frontend never gives a literal).
@@ -1044,6 +1044,8 @@ def vlaExitRetStmtExpr : Stmt → Bool
 the identifier and the reason. -/
 def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .floatConst _ => some ("slice.expr", "floating constants are outside the slice")
+  | .sizeofType _ _ true | .alignofType _ _ true =>
+    some ("slice.vla", "a sizeof or alignof whose operand had a size expression of a variable length array, which the frontend drops (erasedVM), is outside the slice")
   | .complexConst .. => some ("slice.complex", "complex constants are outside the slice")
   | .complexPart .. => some ("slice.complex", "__real__ and __imag__ are outside the slice")
   | .builtin .complex .. => some ("slice.complex", "__builtin_complex is outside the slice")
@@ -2834,7 +2836,13 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   (if f.type.variadic && (f.body.isSome || f.definition != .none) then
     reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
    else ok) ++
-  (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice" else ok) ++
+  -- A function declared with a qualified function type (`const FT f;`,
+  -- `FunctionDecl.typeQuals`, lean-c-frontend#384): undefined in C17
+  -- (6.7.3p9), and GCC reads `const` and `volatile` there as attributes.
+  (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice"
+   else if f.typeQuals != {} then
+    reject "slice.function" f.loc s!"{what} is declared with a qualified function type (C17 6.7.3p9), outside the slice"
+   else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.
   (match f.body, f.align with

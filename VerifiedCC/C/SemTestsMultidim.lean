@@ -528,7 +528,7 @@ partial def shape (e : Ast.Expr) : String :=
   match e.node with
   | .var (.local x) | .var (.global x) => x
   | .intConst v => s!"{v}"
-  | .sizeofType _ v => s!"sizeof={v}"
+  | .sizeofType _ v _ => s!"sizeof={v}"
   | .conv .lvalue x _ _ => s!"lv({shape x})"
   | .conv .arrayDecay x _ _ => s!"decay({shape x}):{tyStr e.ty.ty}"
   | .conv k x _ _ => s!"{(reprStr k).splitOn "." |>.getLast!}({shape x}):{tyStr e.ty.ty}"

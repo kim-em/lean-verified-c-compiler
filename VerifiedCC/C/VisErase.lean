@@ -104,8 +104,8 @@ theorem mapNode_triv {r : RefMap} (hr : r.Triv) (loc : SrcPos) : ∀ n : ExprNod
   | .floatConst v => by simp only [mapNode]
   | .complexConst a b => by simp only [mapNode]
   | .stringLit s => by simp only [mapNode]
-  | .sizeofType t v => by simp only [mapNode]
-  | .alignofType t v => by simp only [mapNode]
+  | .sizeofType t v e => by simp only [mapNode]
+  | .alignofType t v e => by simp only [mapNode]
   | .vlaSizeof t e => by simp only [mapNode, mapExpr_triv hr e]
   | .conv k e a b => by
       cases k <;> simp only [mapNode, mapExpr_triv hr e, nullArr_triv hr e, Bool.false_eq_true, ite_false]
