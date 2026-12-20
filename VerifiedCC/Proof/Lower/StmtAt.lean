@@ -149,8 +149,10 @@ theorem settingAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Un
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` and link, run from a startup memory of their C sources
 (up to recorded placement facts, `Progress.InitMemUpTo`, as in
-`CorrectStatement`), refine them. At `false` this is `Lower.correct`'s conclusion; at `true`
-it covers the floats slice, with `TypedAt fl` and `Scoped` from the
+`CorrectStatement`), refine them. At `true` this is `Lower.correct`'s
+conclusion (`Final.lean`: `lower` is `lowerAt true` since #692's S3b),
+covering the floats slice; at `false` it is the integer slice's. Both
+come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerAt fl` runs
 `sourceCheckAt fl`). -/
 theorem correctAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}

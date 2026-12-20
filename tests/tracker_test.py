@@ -55,7 +55,7 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # The only-blocker demos (docs/TRACKER.md, Unblockers): each row, its source
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
-    "mandel": ("mandel.c", "floats"),
+    "dsum": ("dsum.c", "floats"),
     "ticks": ("ticks.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
@@ -73,9 +73,9 @@ DEMOS = {
 # regression that refuses one again is seen (times: stack arguments;
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
-# pointer back to a structure pointer, #755 PR 3; gcdkr: static K&R
-# definitions, the functions unblocker's PR B).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "gcdkr"]
+# pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
+# #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -1383,8 +1383,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; gcdkr, the functions unblocker's PR B) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("gcdkr", "gcdkr.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1393,7 +1393,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records and gcdkr classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel and gcdkr classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1715,7 +1715,8 @@ try:
         return dict(refused_(name), witness=fix_wit_[name], diagnostics_total=len(pairs),
                     diagnostics=[dict(code=c, message=m, repeats=1) for c, m in pairs])
     # Their witnesses (listsort was void-ptr's demo before #221 let it
-    # compile; its old refusals still classify so).
+    # compile, and mandel floats' before #692's S3b; their old refusals
+    # still classify so).
     fix_wit_ = dict(listsort="void-ptr", ticks="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])

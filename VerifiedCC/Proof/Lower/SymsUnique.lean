@@ -127,8 +127,8 @@ theorem defSyms_nodup {L : C.Linked} (hwf : L.WF) : (defSyms L.units 0).Nodup :=
 
 theorem cfg_symOfRef (u : Nat) (r : SymRef) : Cfg.symOfRef u r = Lc.symOfRef u r := rfl
 
-theorem funcsOf_syms {T : Target} {P : Program} (u : Nat) :
-    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOf T P l fs →
+theorem funcsOf_syms {T : Target} {P : Program} {fl : Bool} (u : Nat) :
+    ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs →
       fs.map (fun fn => Lc.symOfRef u fn.name) = (l.filter (·.body.isSome)).map fun f => C.symOf u f.symbol f.linkage
   | _, _, .nil => rfl
   | f :: l, fn :: fs, .body hb hf hr => by

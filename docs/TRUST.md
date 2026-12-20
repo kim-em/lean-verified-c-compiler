@@ -722,31 +722,55 @@ compiled image go there). What Theorem 1 does say is that the objects
 define every name the units define, strongly and with its kind, so the
 link resolves each to our definition.
 
-**The floats slice's flag** (floats PR 3b-1). The intake's checks take
-a flag: `Slice.checkAt (floats : Bool)` and `Typed.checkAt (floats :
-Bool)`, with `Slice.InSliceAt` and `Frontend.TypedAt` (beside `Frontend.Typed`). With it they also
-admit floating scalars (docs/design/FLOATS.md, *Status (floats PR
-3b-1)*). The names every statement uses, `Slice.check`, `Typed.check`,
-`InSlice` and `Typed`, are the language the compiler accepts, defined as
-the `false` instances: the pin lives in the two definitions
-`Slice.check := checkAt false` and `Typed.check := checkAt false`, which
-are what to read to know whether floats are in the accepted language
-(they are not: no object of a floating type is admitted and no floating
-value is evaluated. A structure or union with a floating member is
-admitted as storage, as before. Its bytes may be copied, as by
-`__builtin_memcpy` of the whole object, since that copies the object
-representation without evaluating the member as a value). Both flip to `true` when floats join it. They are not
-redundant: flipping `Typed.check` alone leaves every floating unit
-refused by `Slice.check`, but flipping `Slice.check` alone admits
-floating objects that no typing fact sees, such as an unused
-`float g = 1.0f;` (`Typed` checks a global's size, not its type, and
-`Lower.unit` copies its flattened bytes); `Compile.sourceCheck` runs
-both. The mutation `fl3b-slice-pin` flips `Slice.check`, killed by
-`IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` flips
-`Typed.check`, killed by `LowerTests.typed_check_pin`. The `true` arms are in the statements'
-dependencies (through `checkAt`), but `checkAt false` never takes them;
-floats PR 3b-2 states its lowering proofs over `InSliceAt true` and
-`TypedAt true`.
+**The floats slice's flag** (floats PR 3b-1; pinned on by #692's S3b).
+The intake's checks take a flag: `Slice.checkAt (floats : Bool)` and
+`Typed.checkAt (floats : Bool)`, with `Slice.InSliceAt` and
+`Frontend.TypedAt` (beside `Frontend.Typed`). With it they also admit
+floating scalars (docs/design/FLOATS.md, *Status (floats PR 3b-1)*).
+The names every statement uses, `Slice.check`, `Typed.check`, `InSlice`
+and `Typed`, are the language the compiler accepts, defined as the `true`
+instances: the pin lives in the two definitions `Slice.check := checkAt
+true` and `Typed.check := checkAt true`, which are what to read to know
+whether floats are in the accepted language. They are: `float` and
+`double` objects, parameters and results, unqualified in the elaborated
+AST (a `const double` object or named parameter is `slice.type`), with their
+arithmetic, comparisons, conversions, truth values, compound assignments
+and increments, and calls passing them, at most 22 arguments of class
+INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
+`Slice.checkVaArgs`). Outside it even so: `long double` values and
+standalone objects (a member that only occupies storage, used through
+`sizeof`, stays in), arrays of
+floating types as objects and floating element accesses, pointers to
+floating types, qualified floating types, the run-time floating
+builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
+and `sqrt` from `<math.h>` are ordinary external calls), floating
+trailing arguments of a variadic call, and, of a unit the frontend
+elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
+any pragma in a function body (`slice.pragma`). Inside it: a structure's
+or a union's floating array member as storage, defined and initialised
+(`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
+need a pointer to a floating type; an automatic initialisation whose
+path meets an array of arrays is refused, `slice.init`, as for any
+element type, `Slice.rowsOnPath`), and, when the frontend elaborates it,
+a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
+`FE_DYNAMIC`, both leaving the default rounding. The frontend itself
+rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS ON`
+is in effect, in either order (`unsupported.pragma`); `FE_DYNAMIC` with
+`FENV_ACCESS ON` elaborates, and the slice then refuses the
+`FENV_ACCESS` directive (`slice.fenv`). The two pins
+are not redundant: `Slice.check` alone would admit floating objects that
+no typing fact sees, such as an unused `float g = 1.0f;` (`Typed` checks
+a global's size, not its type, and `Lower.unit` copies its flattened
+bytes), and `Typed.check` alone would leave every unit that needs the
+floats slice refused by `Slice.check`; `Compile.sourceCheck` runs both, and the compiler
+lowers at the same flag (`lower` is `Lower.unit … true`,
+`Proof.Lower.lowerAt_true`). The mutation `fl3b-slice-pin` sets
+`Slice.check` back to `checkAt false`, killed by
+`IntakeTests.float_unit_rejected`, and `fl3b-typed-pin` does so for
+`Typed.check`, killed by `LowerTests.typed_check_pin`. The `false` arms
+stay in the statements' dependencies (through `checkAt`), but the pinned
+checks never take them; they are the integer slice the tests compare
+against.
 
 **Definitions the ABI relation covers** (decision 50, PR C1; a trusted
 narrowing of `InSlice`). `Slice.checkAt` rejects every function

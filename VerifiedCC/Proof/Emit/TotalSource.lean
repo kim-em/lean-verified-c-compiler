@@ -120,9 +120,9 @@ theorem selArgs_w (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
   | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_w T es]
 
 theorem selArgs_flt (T : Rules.ETiler) : ∀ (args : List AExpr) (k : Nat),
-    (selArgs T args k).2.1.all (!·.flt) = args.all (!·.1.isFlt)
+    (selArgs T args k).2.1.map (·.flt) = args.map (·.1.isFlt)
   | [], _ => rfl
-  | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.all_cons, selArgs_flt T es]
+  | ⟨t, e⟩ :: es, k => by simp only [selArgs, List.map_cons, selArgs_flt T es]
 
 theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
     (selArgs T args k).2.1.length = args.length := by
@@ -166,10 +166,12 @@ variadic (`Typed.callArity`). No other instruction is a call. -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-      Frontend.Slice.CallDefOK d fty args ∧ Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
+      Frontend.Slice.CallDefOK d fty args ∧
+      Lower.sigOf? LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
       rs.map (·.w) = sig.params.map Mx.width ∧ ret.map (·.1) = sig.ret.map Mx.width ∧
-      rs.all (!·.flt) = true ∧ ret.all (!·.2.1) = true
+      rs.map (·.flt) = sig.params.map Sty.isFlt ∧ ret.map (·.2.1) = sig.ret.map Sty.isFlt ∧
+      Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
   | .callInd .. => False
   | _ => True
 
@@ -208,8 +210,8 @@ with `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
     P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
-    Frontend.Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) = some sig ∧
-    Frontend.Typed.callArity fty args = true
+    Frontend.Slice.CallDefOK d fty args ∧ sigOf? Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
+    Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk (Frontend.Slice.callType fty args) true = true
 
 /-- A call is direct, of a callee and signature `CallKey` takes. -/
 def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
@@ -220,8 +222,8 @@ def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
 theorem callK_of_callGood {P : Ast.Program} {S : List String} {i : IR.Instr} (h : CallGood P S i) : CallK P S i := by
   cases i with
   | call dst f sig args =>
-    obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8⟩ := h
-    exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8⟩
+    obtain ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, -, h8, h9⟩ := h
+    exact ⟨s, ln, d, fty, cargs, rfl, h1, h2, h3, h4, h5, h6, h8, h9⟩
   | _ => trivial
 
 /-- What every instruction of a lowered body satisfies: its symbols are
@@ -246,7 +248,7 @@ symbols, used by it, calls declared functions at their signature, and
 returns values of its result type. -/
 theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b)
-    (hfn : func Target.x86_64_linux p f b = .ok fn) (hck : fn.check = true) :
+    (hfn : func Target.x86_64_linux p f b true = .ok fn) (hck : fn.check = true) :
     fn.body.Every (BI p) (BC p) (BR p fn.sig.ret) := by
   obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn
   have htf := typed_func' ht hf hb
@@ -562,7 +564,7 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     cases f with
     | indirect _ => exact h.1.2.elim
     | direct f =>
-    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, har⟩, hok⟩ := h
+    obtain ⟨⟨hs, s, ln, d, fty, cargs, hf, hl, hu, hd, hc, hpr, hsig, har, hft⟩, hok⟩ := h
     subst hf
     have hpre := mGood_of_syms (selArgs_syms (G := SymGood p (C.usedSyms p)) opt args k hs.2)
     rw [selInstr_direct]
@@ -571,18 +573,13 @@ theorem selInstr_good {i : IR.Instr} (h : BI p i) (k : Nat) : ∀ x ∈ (selInst
     · exact hpre x hx
     · rw [List.mem_singleton] at hx; subst hx
       simp only [IR.Instr.sigOk, Bool.and_eq_true, beq_iff_eq] at hok
-      have hff := Proof.Lower.sigOf?_fltFree hsig
-      simp only [sigFltFree, Bool.and_eq_true] at hff
       refine ⟨by simpa [instrSyms] using hs.1, s, ln, d, fty, cargs, sig, rfl, hl, hu, hd, hc, hpr, hsig, har, ?_, ?_,
-        ?_, ?_⟩
+        ?_, ?_, ?_⟩
       · rw [selArgs_w, ← hok.1, List.map_map]; rfl
       · cases sig.ret <;> rfl
-      · have h1 := hff.1
-        rw [← hok.1] at h1
-        rw [selArgs_flt]; simpa [List.all_map] using h1
-      · rcases hr : sig.ret with _ | t
-        · rfl
-        · simpa [selDst, hr] using hff.2
+      · rw [selArgs_flt, ← hok.1, List.map_map]; rfl
+      · cases sig.ret <;> rfl
+      · exact hft
   | _ =>
     exact mGood_of_syms (selInstr_syms opt _ h.1.1 trivial k)
 
