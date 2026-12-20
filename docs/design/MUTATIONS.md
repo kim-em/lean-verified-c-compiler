@@ -3565,6 +3565,7 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `c-common-vol` | C/Program | Linked.WF.commons: the common definitions of a name may give it different volatile bytes | C/SemTestsCommon `common_vol_refused` | not measured |
 | `c-common-init` | C/Program | Linked.WF.commons: a common definition may have an initialiser | C/SemTestsCommon `common_init_refused` | not measured |
 | `la-common-weak` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may be weak | C/SemTestsCommon `common_weak_refused` | not measured |
+| `la-common-weak-shared` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may have a weak alternate name | C/SemTestsCommon `common_weak_shared_refused` | not measured |
 | `la-asm-goto` | C/LinkAttrs | asmTemplates: the target of a computed goto is not scanned | C/SemTestsCommon `common_goto_asm_refused` | not measured |
 | `la-asm-shared` | C/LinkAttrs | asmTemplates: the bodies of sharedFunctions are not scanned | C/SemTestsCommon `common_shared_asm_refused` | not measured |
 | `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |

@@ -763,34 +763,55 @@ def volPartB (cs : Array Composite) (t : QualType) : Bool :=
     | none => false
     | some c => volMembersB cs (cs.size + 1) [c] {}
 
+/-- The common definitions of `s`, each with its unit's composite
+table (looked up once). -/
+def commonDecls (L : Linked) (s : Sym) : List ((Nat × GlobalVar) × Array Composite) :=
+  ((L.objDecls s).filter (·.2.common)).map fun d => (d, L.comps d.1)
+
 /-- `commonsOKB` without its comparison of volatile bytes: which
 diagnostic a failure gets (`coreProblemWith`). -/
 def commonsBaseB (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).all fun d => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
-    match objSize L.target (L.comps d.1) d.2.type.ty with
-    | some _ => (L.objDecls s).all fun d' => !d'.2.common || decide (d'.2.align = d.2.align)
-    | none => false)
+  let cs := commonDecls L s
+  cs.all (fun (d, u) => decide (d.2.status = .tentative) && d.2.init.isNone &&
+      (objSize L.target u d.2.type.ty).isSome) &&
+    match cs with
+    | [] => true
+    | (d0, _) :: rest => rest.all fun (d, _) => decide (d.2.align = d0.2.align)
 
 /-- Some common definition of `s` has a volatile part (`volPartB`). -/
 def commonsVolB (L : Linked) (s : Sym) : Bool :=
-  (L.objDecls s).any fun d => d.2.common && volPartB (L.comps d.1) d.2.type
+  (commonDecls L s).any fun (d, u) => volPartB u d.2.type
 
-/-- `C.Linked.WF.commons` on the symbol `s`, decided. A declaration is
-not compared with itself (its index in `objDecls`), so a lone common
-object computes no volatile ranges (`volRanges` of a large array of
-structures with a volatile member has a range per element). Two are
-compared only when neither has a volatile part (`volPartB`): their
-volatile ranges are then empty, and computing them costs no more than
-their types' members (with a volatile part, the link is refused, a
-limit of this check: docs/COMPLETENESS.md, #979). -/
+/-- `C.Linked.WF.commons` on the symbol `s`, decided: each common
+definition is compared with the first (`commonDecls`), whose size and
+volatile ranges are computed once, which gives the pairs. A lone common
+definition computes no volatile ranges. Others are compared only when
+none has a volatile part (`volPartB`), their ranges then being empty;
+with one, the link is refused, a limit of this check
+(docs/COMPLETENESS.md, #979). -/
 def commonsOKB (L : Linked) (s : Sym) : Bool :=
-  let ds := (L.objDecls s).zipIdx
-  ds.all fun (d, i) => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
-    match objSize L.target (L.comps d.1) d.2.type.ty with
-    | some n => ds.all fun (d', j) => !d'.2.common || (decide (d'.2.align = d.2.align) &&
-        (i == j || (!volPartB (L.comps d'.1) d'.2.type && !volPartB (L.comps d.1) d.2.type &&
-          decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type))))
-    | none => false)
+  let cs := commonDecls L s
+  cs.all (fun (d, _) => decide (d.2.status = .tentative) && d.2.init.isNone) &&
+  match cs with
+  | [] => true
+  | (d0, u0) :: rest =>
+    match objSize L.target u0 d0.2.type.ty with
+    | none => false
+    | some n =>
+      rest.isEmpty || (!volPartB u0 d0.2.type &&
+        let r := volRanges L.target u0 n d0.2.type
+        rest.all fun (d, u) => decide (objSize L.target u d.2.type.ty = some n) &&
+          decide (d.2.align = d0.2.align) && !volPartB u d.2.type &&
+          decide (volRanges L.target u n d.2.type = r))
+
+theorem mem_commonDecls {L : Linked} {s : Sym} {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s)
+    (hc : d.2.common = true) : (d, L.comps d.1) ∈ commonDecls L s :=
+  List.mem_map.2 ⟨d, List.mem_filter.2 ⟨hd, hc⟩, rfl⟩
+
+theorem comps_of_mem_commonDecls {L : Linked} {s : Sym} {p : (Nat × GlobalVar) × Array Composite}
+    (hp : p ∈ commonDecls L s) : p.2 = L.comps p.1.1 := by
+  obtain ⟨x, -, rfl⟩ := List.mem_map.1 hp
+  rfl
 
 theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     ∀ d ∈ L.objDecls s, d.2.common = true →
@@ -798,29 +819,55 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
           volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
   intro d hd hc
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
-  simp only [commonsOKB, List.all_eq_true] at h
-  have h1 := h (d, i) (List.mem_zipIdx_iff_getElem?.2 hi)
-  simp only [hc, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq,
-    Option.isNone_iff_eq_none] at h1
-  obtain ⟨⟨hs, hin⟩, ha⟩ := h1
-  refine ⟨hs, hin, ?_⟩
-  revert ha
-  cases hn : objSize L.target (L.comps d.1) d.2.type.ty with
-  | none => intro ha; cases ha
-  | some n =>
-    intro ha
-    simp only [List.all_eq_true] at ha
-    refine ⟨n, rfl, fun d' hd' hc' => ?_⟩
-    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hd'
-    have h2 := ha (d', j) (List.mem_zipIdx_iff_getElem?.2 hj)
-    simp only [hc', Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
-      beq_iff_eq] at h2
-    obtain ⟨hal, hv⟩ := h2
-    refine ⟨hal, ?_⟩
-    rcases hv with rfl | hv
-    · rw [hi] at hj; cases hj; rfl
-    · exact hv.2
+  unfold commonsOKB at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨h0, h1⟩ := h
+  have hm := mem_commonDecls hd hc
+  have hsd := h0 _ hm
+  simp only [decide_eq_true_eq, Option.isNone_iff_eq_none] at hsd
+  refine ⟨hsd.1, hsd.2, ?_⟩
+  have hu : ∀ p ∈ commonDecls L s, p.2 = L.comps p.1.1 := fun p hp => comps_of_mem_commonDecls hp
+  have hall : ∀ d' ∈ L.objDecls s, d'.2.common = true → (d', L.comps d'.1) ∈ commonDecls L s :=
+    fun d' hd' hc' => mem_commonDecls hd' hc'
+  revert hm hu hall h1
+  generalize commonDecls L s = cs
+  intro h1 hm hu hall
+  cases cs with
+  | nil => cases hm
+  | cons p rest =>
+    obtain ⟨d0, u0⟩ := p
+    have hu0 : u0 = L.comps d0.1 := hu _ (List.mem_cons_self ..)
+    subst hu0
+    simp only at h1
+    split at h1
+    · cases h1
+    · rename_i n hn
+      refine ⟨n, ?_, ?_⟩
+      · rcases List.mem_cons.1 hm with he | he
+        · cases he; exact hn
+        · simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+            List.all_eq_true, decide_eq_true_eq] at h1
+          rcases h1 with h1 | h1
+          · rw [List.isEmpty_iff] at h1; subst h1; cases he
+          · exact (h1.2 _ he).1.1.1
+      · intro d' hd' hc'
+        have hm' := hall d' hd' hc'
+        simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+          List.all_eq_true, decide_eq_true_eq] at h1
+        rcases h1 with h1 | h1
+        · rw [List.isEmpty_iff] at h1; subst h1
+          rw [List.mem_singleton] at hm hm'
+          cases hm; cases hm'; exact ⟨rfl, rfl⟩
+        · have key : ∀ q ∈ (d0, L.comps d0.1) :: rest, q.1.2.align = d0.2.align ∧
+              volRanges L.target q.2 n q.1.2.type = volRanges L.target (L.comps d0.1) n d0.2.type := by
+            intro q hq
+            rcases List.mem_cons.1 hq with rfl | hq
+            · exact ⟨rfl, rfl⟩
+            · have := h1.2 q hq
+              exact ⟨this.1.1.2, this.2⟩
+          have k1 := key _ hm
+          have k2 := key _ hm'
+          exact ⟨k2.1.trans k1.1.symm, k2.2.trans k1.2.symm⟩
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless

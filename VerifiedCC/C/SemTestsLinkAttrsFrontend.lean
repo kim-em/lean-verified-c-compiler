@@ -621,6 +621,19 @@ theorem frontend_overridden_init_erased : True := by
     check "no reference to s" ((fun? a "f").any fun f => f.body.any fun b => !(stmtRefs b.body).contains "s")
   trivial
 
+/-- A common `c` with a weak alternate name `wc` that only an inline
+definition's body refers to: the frontend keeps `c` common and strong,
+and `wc` weak in `sharedGlobals` (where GCC, inlining `read_c` into
+`use`, emits `.comm c` and `.weak c`), so `ResolveOK.commonWeak` must
+look at `sharedGlobals` (`common_weak_shared_refused`). -/
+theorem frontend_common_weak_shared : True := by
+  run_tac do
+    let a ← parseOk ("int c __attribute__((common));\nextern int wc __asm__(\"c\") __attribute__((weak));\n" ++
+      "inline int read_c(void) { return wc; }\nint use(void) { return read_c(); }")
+    check "c common and strong" ((glob? a "c").any fun g => g.common && !g.attrs.weak)
+    check "wc weak in sharedGlobals" (a.sharedGlobals.toList.any fun g => g.symbol == "c" && g.attrs.weak)
+  trivial
+
 /-- An `asm` template that names a section's bound: the frontend keeps
 the template (`asmTemplates`), non-empty, and no
 reference to it (`usedSyms`), so only `ResolveOK.asmPlain` refuses it. -/

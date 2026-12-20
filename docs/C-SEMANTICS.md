@@ -10755,8 +10755,8 @@ common definitions of a name in several units are one object, the
 first in link order being its definition, the others declarations of
 it; a link with a common symbol is resolved, and refused if a common
 symbol meets a non-common definition that survives resolution,
-disagrees with another common definition, is weak, has a name GNU ld
-assigns, shares the link with a non-empty assembler template, or is given
+disagrees with another common definition, is weak or has a weak
+alternate name in its unit, has a name GNU ld assigns, shares the link with a non-empty assembler template, or is given
 storage by the environment (all **model restrictions**).
 
 The semantics without attributes (`openInit`, `closedInit`, with
@@ -11908,7 +11908,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
-| a common symbol that is weak (after the frontend merges another C name's attributes onto it) | `commonWeak` | `common_weak_refused` |
+| a common symbol that is weak (after the frontend merges another C name's attributes onto it), or has a weak alternate name in its unit (`sharedGlobals`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |

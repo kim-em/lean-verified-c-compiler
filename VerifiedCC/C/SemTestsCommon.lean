@@ -30,7 +30,8 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   (`common_asm_refused`, `common_shared_asm_refused`,
   `common_goto_asm_refused`), one with a name GNU ld assigns
   (`common_ld_name_refused`), and a weak common symbol
-  (`common_weak_refused`);
+  (`common_weak_refused`) or one with a weak alternate name
+  (`common_weak_shared_refused`);
 * a common definition prevails over a weak one, whose initialiser
   resolution discards (`common_drops_weak`).
 
@@ -279,6 +280,19 @@ theorem common_weak_refused :
   rintro ⟨ch, h⟩
   exact absurd (h.commonWeak _ (List.mem_singleton_self _) { gc with attrs := { weak := true } }
     (by simp [unitOf]) rfl) (by decide)
+
+/-- **Refused**: a common symbol with a weak alternate name in its unit
+(`sharedGlobals`; a reference from an inline definition's copy makes
+GCC emit `.weak c` beside `.comm c`: `frontend_common_weak_shared`), by
+`ResolveOK.commonWeak`. -/
+theorem common_weak_shared_refused :
+    ¬ ∃ ch, (LOf [{ unitOf #[gc] #[] with
+      sharedGlobals := #[{ gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } }] }]).ResolveOK
+      LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.commonWeak _ (List.mem_singleton_self _) gc (by simp [unitOf]) rfl).2
+    { gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } } (by simp) rfl
+  exact absurd this (by decide)
 
 /-- `volatile char`. -/
 def vcharTy : QualType := .mk (.int .char) { volatile := true } none

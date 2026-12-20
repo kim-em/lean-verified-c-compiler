@@ -64,7 +64,8 @@ would be the entry).
   `Linked.plain`), so that resolution's checks apply to it: a non-empty
   assembler template, which may enlarge or define it, is refused
   (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
-  and a weak common symbol (`commonWeak`). To resolution it is a definition as strong
+  and a weak common symbol, or one with a weak alternate name in its
+  unit (`commonWeak`). To resolution it is a definition as strong
   as any other (it makes a weak definition be dropped, `defsExt`, and
   the environment's storage for it is refused, `LinkEnv.overrides`,
   `envStrong`), and the common definitions of a name in several units
@@ -1273,9 +1274,14 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   `weak` onto the common entry (`int c __attribute__((common));`, a
   declaration of `wc` with `__asm__("c")` and the `weak` attribute, and
   `int f(void) { return wc; }`, whose reference makes the merge), and resolution would
-  then erase the attribute and keep the common. Every object: a
-  block-scope `static` is never common. -/
-  commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false
+  then erase the attribute and keep the common. Nor has a common symbol
+  a weak alternate name in its unit (`sharedGlobals`, whether or not a
+  reference merges it: an inline definition's copy may make the
+  reference, as with `inline int r(void) { return wc; }` called from
+  another function of the unit, where GCC emits `.comm c` and `.weak c`
+  again). Every object: a block-scope `static` is never common. -/
+  commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false ∧
+    ∀ g' ∈ P.sharedGlobals.toList, g'.symbol = g.symbol → g'.attrs.weak = false
   /-- Sections only of the allowed names (`sectionOK`), and none for a
   thread-local object: GCC makes the named section a TLS section
   (flags `WAT`, refusing an ordinary object in it as a "section type

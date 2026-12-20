@@ -633,8 +633,8 @@ def nComp : Composite :=
 
 /-- `struct N c[1 << 24];` (256 MiB), common, in two units: no volatile
 part, so the link check compares the two definitions' volatile bytes
-(none) at the cost of `struct N`'s members, not of its elements, and the
-walk (`volPartB`) ends though `struct N` refers to itself. -/
+(none) without a range per element, and the walk (`volPartB`) ends
+though `struct N` refers to itself. -/
 theorem link_commons_big :
     Driver.CLinkCheck.wfCheck
       (commonsOf #[nComp] (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
