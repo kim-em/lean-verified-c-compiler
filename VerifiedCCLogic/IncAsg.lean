@@ -1163,7 +1163,7 @@ theorem IAS.OK.red_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.
       | 1, hk => simp at hk
   | .src _, hred => cases hred
   | .loc _ _, hred => cases hred <;> simp_all [compoundLhs, vmStride]
-  | .op _ _ _, hred => cases hred <;> simp_all [compoundLhs, vmStride]
+  | .op _ _ _, hred => cases hred <;> simp_all [compoundLhs]
   | .seqd _ _ _ _, hred => cases hred
   | .hole _, hred => cases hred
 
@@ -1416,7 +1416,7 @@ theorem AF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : AF L a m S k M) (hp : Pl
     cases hred with
     | unfold hk' =>
       simp [kidsOf] at hk'; subst hk'
-      exact ⟨.node .src (.src hS.rhs_good) TAvoid.src, by simp [aW, dW, W, Wl]⟩
+      exact ⟨.node .src (.src hS.rhs_good) TAvoid.src, by simp [aW, dW, W]⟩
     | vmUnfold hk' => simp [vmKids] at hk'
   | @node kL kR M₁ hL hR htR =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨kL', hp', rfl⟩ | ⟨kR', hp', rfl⟩
@@ -1438,7 +1438,7 @@ theorem AF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : AF L a m S k M) (hp : Pl
         all_goals first
           | (simp_all [RExpr.done, compoundLhs]; done)
           | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
-          | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done, compoundLhs]; done)
+          | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done]; done)
     · obtain ⟨hL', hw⟩ := hL.step hS hp' hred
       exact ⟨.node hL' hR htR, by simp [aW]; omega⟩
     · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (hS.agRM hL.inM) hS.avR htR hp' hred
@@ -1464,7 +1464,7 @@ theorem AF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : AF L a m S k M) (hp : Pl
           all_goals first
             | (simp_all [RExpr.done, compoundLhs]; done)
             | (exact (hL.not_bitField _ _ _ _ _ rfl).elim)
-            | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done, compoundLhs]; done)
+            | (cases ‹Red _ (.op _ _ _) _ (.val _ _) _› <;> simp_all [RExpr.done]; done)
       · obtain ⟨rfl, hL', hw⟩ := hL.step hS (.inl rfl) hp' hred
         exact ⟨.vp hL' hR htR, by simp [aW]; omega⟩
       · obtain ⟨rfl, hR', htR', hw⟩ := hR.step_agree (fun e₀ _ => valsAgree_refl e₀) hS.avR htR hp' hred
@@ -1494,6 +1494,86 @@ theorem AF.step {k r₀ x k' : RExpr} {M M' : Mem} (h : AF L a m S k M) (hp : Pl
         obtain ⟨rfl, rfl⟩ := red_pendA hS.slot hred
         exact ⟨.pI, by simp [aW]⟩
       | pend hp'' => obtain ⟨rfl, -⟩ := plug_val hp''; cases hred
+
+theorem AF.exists {k : RExpr} {M : Mem} (h : AF L a m S k M) (hd : k.done = none) :
+    ∃ r₀ x k' M', Plug k r₀ x k' ∧ Red ⟨L, a⟩ r₀ M x M' ∧ r₀.isBuiltin = false := by
+  obtain ⟨blk, hb, hok⟩ := cellAt_of_cellVal hS.inc.cell
+  cases h with
+  | src => exact ⟨_, _, _, _, .here, .unfold rfl, rfl⟩
+  | @node kL kR M₁ hL hR htR =>
+    cases hdL : kL.done with
+    | none =>
+      obtain ⟨r₀, x', k', M', hp, hred, hb⟩ := hL.exists hS hdL
+      exact ⟨_, _, _, _, .kid (i := 0) rfl hp, hred, hb⟩
+    | some _ =>
+      cases hdR : kR.done with
+      | none =>
+        obtain ⟨r₀, x', r', hp, ⟨e₀, he₀⟩, hred⟩ := exists_red (hR.agree (hS.agRM hL.inM)) hdR
+        exact ⟨_, _, _, _, .kid (i := 1) rfl hp, hred, he₀.not_builtin⟩
+      | some _ =>
+        have hin : Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
+          hS.inert_asg (hS.slotM hL.inM) (fun hd => (hL.done_q hd).imp fun _ h => ⟨h.1, h.2.1⟩) hL.not_bitField hR htR
+        obtain ⟨r', M', hred⟩ := hin.slice
+          ⟨by
+            intro k hk; simp at hk
+            rcases hk with rfl | rfl
+            · rw [hdL]; rfl
+            · rw [hdR]; rfl, by simp [NodeInSlice, Ast.Expr.ty, hS.ty.1, hS.acc]⟩
+        exact ⟨_, _, _, _, .here, hred, rfl⟩
+  | vp => exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb) hok.2.1, rfl⟩
+  | done => simp [RExpr.done] at hd
+  | pA =>
+    obtain ⟨blk', hb', hok', -⟩ := hS.slotM (.inr rfl)
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [asgLPend] using hb') hok'.2.1, rfl⟩
+  | pI =>
+    obtain ⟨blk', hb', hok'⟩ := cellAt_of_cellVal hS.incA.cell
+    exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb') hok'.2.1, rfl⟩
+  | pIA => exact ⟨_, _, _, _, .here, .pendFire (by simpa [incPend] using hb) hok.2.1, rfl⟩
+
+end
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {S : IAS}
+
+/-- **`*(O + I) = R` evaluates silently** to `R`'s value `w`, with `I`'s
+store made and `w`'s bytes written at `q` (module documentation). -/
+theorem exec_asgInc (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
+    Exec L E log (fun st => ∃ fp, st = .expr (.val S.w fp) ec k a stk (setMem (S.mS L.target m) S.bo S.off S.bs))
+      (.expr (.src S.A) ec k a stk m) := by
+  suffices key : ∀ r M, AF L a m S r M →
+      Exec L E log (fun st => ∃ fp, st = .expr (.val S.w fp) ec k a stk (setMem (S.mS L.target m) S.bo S.off S.bs))
+        (.expr r ec k a stk M) from key _ _ .src
+  intro r
+  induction hw : aW S.O S.lv S.R r using Nat.strongRecOn generalizing r with
+  | ind n ih =>
+    intro M h
+    cases hd : r.done with
+    | some _ =>
+      cases h with
+      | done => exact .done ⟨_, rfl⟩
+      | _ => simp [RExpr.done] at hd
+    | none =>
+      have hstep : ∀ {l st}, Step L E log (.expr r ec k a stk M) l st →
+          l = none ∧ ∃ r' M', st = .expr r' ec k a stk M' ∧ AF L a m S r' M' ∧
+            aW S.O S.lv S.R r' < aW S.O S.lv S.R r := by
+        intro l st hs
+        obtain ⟨rfl, r₀, x, r', M', hp, hred, rfl⟩ := step_inert (fun _ _ _ hp => h.inert hS hp)
+          (fun _ _ _ hp => h.inertRet hS hp) h.nc hd hc hs
+        obtain ⟨h', hw'⟩ := h.step hS hp hred
+        exact ⟨rfl, r', M', rfl, h', hw'⟩
+      obtain ⟨r₀, x, k', M', hp, hred, hb⟩ := h.exists hS hd
+      refine .step (step_of_red h.nc hb hp hred) (fun l st hs => (hstep hs).1) ?_
+      intro st hs
+      obtain ⟨-, r', M', rfl, h', hw'⟩ := hstep hs
+      exact ih _ (hw ▸ hw') r' rfl M' h'
+
+variable {Q : State → Prop}
+
+/-- **The statement `*(O + I) = R;`** (`out[len++] = letters[place];`). -/
+theorem exec_asgIncStmt {k : Cont} {stk : List Frame} (hS : S.OK L a m)
+    (h : Exec L E log Q (.stmt .null k a stk (setMem (S.mS L.target m) S.bo S.off S.bs))) :
+    Exec L E log Q (.stmt (.expr S.A) k a stk m) :=
+  only_exprS.exec <| (exec_asgInc hS notAsm_discard).bind fun _ ⟨_, he⟩ => he ▸ only_discardV.exec h
 
 end
 
