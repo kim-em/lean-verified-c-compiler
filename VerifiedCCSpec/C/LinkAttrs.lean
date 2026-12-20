@@ -600,9 +600,9 @@ def ownedBy (P : Program) (f : String) (g : GlobalVar) : Bool :=
   g.linkage == .none && g.declLocs.toList.any (·.scope == .block) && bodyAt P g.loc.offset == some f
 
 /-- The symbols that the typed static initialisers of `P`'s definitions
-refer to. The flat initialisers' symbols are in `usedSyms`. A typed one
-may also refer to a symbol whose address its value does not need, as
-`_Bool b = f;` does. -/
+refer to, which `usedSyms` also counts (#922). A typed one may refer to
+a symbol whose address its value does not need, as `_Bool b = f;`
+does. -/
 def typedRefs (P : Program) : List String :=
   -- Every object; `liveTypedRefs` is the emitted ones'.
   P.globals.toList.flatMap fun g => if g.status = .declaration then [] else match g.init with
@@ -1409,11 +1409,10 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   which the semantics does not model. -/
   envBounds : ∀ Q ∈ L.units, ∀ n ∈ sectionNames Q, LE.bounds n = false
   /-- A reference of a typed initialiser that resolves in the units
-  still resolves after resolution. `unitSyms` counts `usedSyms`, which
-  a typed-only reference is not in, so the symbol could lose its block
-  (its definitions dropped for the environment's, or its only other
-  reference in a dropped weak body), and the typed initialiser could
-  not be evaluated at startup. -/
+  still resolves after resolution, so that the typed initialiser can be
+  evaluated at startup. `usedSyms` counts typed initialisers'
+  references (#922), so no known link breaks this; proving it
+  redundant is a follow-up. -/
   typedKept : ∀ (u : Nat) P', (L.resolveWith LE ch).units[u]? = some P' → ∀ s ∈ typedRefs P',
     L.resolve u s ≠ none → (L.resolveWith LE ch).resolve u s ≠ none
   /-- The external declarations of a symbol of the units that is no

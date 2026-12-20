@@ -2533,10 +2533,9 @@ def hidTypedLinked : VerifiedCC.C.Linked :=
   { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [hidTypedUnit] }
 
 /-- **A typed-only hidden reference** (#245, Codex round 2): `Linked.WF`'s
-`visDef` reads the source's references (`usedSyms`, the flattened
-initialiser's), so it admits the link (`wfCore`), while resolution's
-`visDef` (`Linked.visOK`) reads typed initialisers too and refuses it:
-such a link has no resolution. The driver refuses this typed-reference
+`visDef` reads the source's references (`usedSyms`, which count the
+typed initialisers' since #922), so it refuses the link (`wfCore`), as
+resolution's `visDef` (`Linked.visOK`) does. The driver refuses this typed-reference
 case, an integer object's initialiser that could convert a pointer to
 `_Bool` (`Driver.BoolInit`); a pointer object's initialiser whose
 `_Bool` conversion the frontend folds away retains no typed reference
@@ -2544,8 +2543,36 @@ case, an integer object's initialiser that could convert a pointer to
 defined, is tests/visibility/typed-only.c, which elaborates and which
 the driver refuses there (`Driver.BoolInit`). -/
 theorem visibility_typed_only : True := by
-  run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) true
+  run_tac expectEq (CLinkCheck.wfCore hidTypedLinked) false
   run_tac expectEq (VerifiedCC.C.Linked.visOK hidTypedLinked 0 hidTypedUnit) false
+  trivial
+
+/-- Whether `a` is a used symbol of the unit `src` elaborates to, and has
+a block in the link of that unit alone (`C.Linked.resolve`), or `none`
+if it does not elaborate. -/
+def aUsedResolves? (src : String) : Option (Bool × Bool) :=
+  (elabUnit? src).map fun p =>
+    let L : VerifiedCC.C.Linked := { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [p] }
+    ((VerifiedCC.C.usedSyms p).contains "a", (L.resolve 0 "a").isSome)
+
+/-- **A name only a typed static initialiser keeps is a used symbol**
+(issue #922): with `a` only declared (defined by foreign code), the
+pointer object's and the pointer member's typed initialisers keep the
+condition naming `a`, whose flattened form is the address of `b` alone,
+and the `_Bool` object's keeps `(_Bool)(a + 1)`, whose flattened form
+is the byte 1. In each, `a` is in `C.usedSyms` and has a block, so
+`C.InitExprsOK` evaluates the operations on it
+(`SemTestsR2.typed_only_misaligned_ub`). The `_Bool` form is refused by
+the driver (`Driver.BoolInit`). The control: a declaration of `a` that
+no initialiser names has none. -/
+theorem typed_only_refs_used : True := by
+  run_tac do
+    expectEq (aUsedResolves? "extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;") (some (true, true))
+  run_tac do
+    expectEq (aUsedResolves? "extern int a[2]; int b; struct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };")
+      (some (true, true))
+  run_tac expectEq (aUsedResolves? "extern int a[2]; _Bool f = a + 1;") (some (true, true))
+  run_tac expectEq (aUsedResolves? "extern int a[2]; int b; int *p = &b;") (some (false, false))
   trivial
 
 /-- The link check (`wfCheck`) for units elaborated by the frontend, as a

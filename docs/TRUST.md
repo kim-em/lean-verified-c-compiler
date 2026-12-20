@@ -404,9 +404,10 @@ The classification decides only which definitions are prunable.
 attribute that its reference scan finds no kept definition referring to.
 So a file wrongly taken as system loses unused internal definitions, and
 the unit compiled, the one the theorems are about, is the pruned one. The
-scan can miss a reference that only a typed static initializer keeps
-(#503). The driver's intake then refuses the pruned unit, because it runs
-the frontend's checker on it again (`FrozenIntake.checkPruned`).
+scan reads typed static initializers too (`Slice.globalRefs`, #922; it
+missed a reference only one keeps, #503). Should it miss one, the
+driver's intake refuses the pruned unit, because it runs the frontend's
+checker on it again (`FrozenIntake.checkPruned`).
 `SystemFiles.intake` is the slice intake alone, without that check, so a
 consumer that needs the pruned unit to be well typed checks it. The driver
 shares only the classification and the pruning with it. The driver's

@@ -267,8 +267,9 @@ theorem LP_wf_but_noAddr
 
 /-- `_Thread_local int t;` only declared, and `_Bool b = (_Bool)&t;`, as a `Linked`
 program may give it: the typed initialiser names `t`, and its flattened
-form is an integer (no relocation), so `tlsNoAddr` cannot see it, and
-nothing else uses `t`, so it is not even a symbol of the program. -/
+form is an integer (no relocation), so `tlsNoAddr` cannot see it. The
+typed initialiser's reference makes `t` a symbol of the program
+(`usedSyms` counts it, #922). -/
 def boolTy : QualType := .mk (.int .bool) {} none
 
 def bRefT : GlobalVar :=
@@ -282,7 +283,7 @@ def LB : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 
 /-- **Nor may the typed form of a static initialiser name a thread-local
 object** (6.6p7, p9): the units do not link. -/
-theorem tls_typed_ref_unlinkable : LB.syms = [⟨none, "b"⟩] ∧ ¬ LB.WF := by
+theorem tls_typed_ref_unlinkable : LB.syms = [⟨none, "t"⟩, ⟨none, "b"⟩] ∧ ¬ LB.WF := by
   refine ⟨by decide, fun h => ?_⟩
   have := h.tlsNoRef 0 _ rfl bRefT (by simp [LB, unitOf]) _ rfl "t"
     (by simp [bRefT, gv, staticInitRefs, exprRefs, nodeRefs, ex]) (gv "t" .external .declaration true)
@@ -296,16 +297,22 @@ theorem LB_wf_but_noRef
     (h : ∀ (u : Nat) (P : Program), LB.units[u]? = some P → ∀ g ∈ P.globals.toList, ∀ i, g.init = some i →
       ∀ sym ∈ staticInitRefs i.typed, ∀ g' ∈ P.globals.toList, g'.symbol = sym → g'.threadLocal = false) :
     LB.WF := by
-  have hs : LB.syms = [⟨none, "b"⟩] := by decide
+  have hs : LB.syms = [⟨none, "t"⟩, ⟨none, "b"⟩] := by decide
   have ho : LB.objDecls ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hod : LB.objDefs ⟨none, "b"⟩ = [(0, bRefT)] := rfl
   have hf : LB.funDecls ⟨none, "b"⟩ = [] := rfl
   have hfd : LB.funDefs ⟨none, "b"⟩ = [] := rfl
+  have hot : LB.objDecls ⟨none, "t"⟩ = [(0, gv "t" .external .declaration true)] := rfl
+  have hodt : LB.objDefs ⟨none, "t"⟩ = [] := rfl
+  have hft : LB.funDecls ⟨none, "t"⟩ = [] := rfl
+  have hfdt : LB.funDefs ⟨none, "t"⟩ = [] := rfl
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, h, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
   · intro P hP; simp only [LB, List.mem_singleton] at hP; subst hP; rfl
-  all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
-  all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
-    implies_true, List.length_nil, List.length_singleton]
+  all_goals intro s hs'; rw [hs] at hs'
+  all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at hs'
+  all_goals rcases hs' with rfl | rfl
+  all_goals simp only [ho, hod, hf, hfd, hot, hodt, hft, hfdt, List.mem_singleton, List.not_mem_nil, forall_eq,
+    false_implies, implies_true, List.length_nil, List.length_singleton]
   all_goals first
     | decide | trivial | rfl
     | exact Linked.compatTy_none (by decide)
@@ -369,7 +376,11 @@ def NoRefOf (L : Linked) : Prop :=
 /-- **Only `tlsNoRef` refuses them**: each is correctly sized and laid
 out, and every other condition of `Linked.WF` holds. -/
 theorem lArr_wf_but_noRef (h : NoRefOf LArr) : LArr.WF := by
-  have hs : LArr.syms = [⟨none, "b"⟩] := by decide
+  have hs : LArr.syms = [⟨none, "t"⟩, ⟨none, "b"⟩] := by decide
+  have hot : LArr.objDecls ⟨none, "t"⟩ = [(0, gv "t" .external .declaration true)] := rfl
+  have hodt : LArr.objDefs ⟨none, "t"⟩ = [] := rfl
+  have hft : LArr.funDecls ⟨none, "t"⟩ = [] := rfl
+  have hfdt : LArr.funDefs ⟨none, "t"⟩ = [] := rfl
   have ho : LArr.objDecls ⟨none, "b"⟩ = [(0, bAgg boolArr2 (.array #[.zero, tRefE]) #[.int 1 0, .int 1 1])] := rfl
   have hod : LArr.objDefs ⟨none, "b"⟩ = [(0, bAgg boolArr2 (.array #[.zero, tRefE]) #[.int 1 0, .int 1 1])] := rfl
   have hf : LArr.funDecls ⟨none, "b"⟩ = [] := rfl
@@ -377,7 +388,11 @@ theorem lArr_wf_but_noRef (h : NoRefOf LArr) : LArr.WF := by
   agg_wf_tac
 
 theorem lStr_wf_but_noRef (h : NoRefOf LStr) : LStr.WF := by
-  have hs : LStr.syms = [⟨none, "b"⟩] := by decide
+  have hs : LStr.syms = [⟨none, "t"⟩, ⟨none, "b"⟩] := by decide
+  have hot : LStr.objDecls ⟨none, "t"⟩ = [(0, gv "t" .external .declaration true)] := rfl
+  have hodt : LStr.objDefs ⟨none, "t"⟩ = [] := rfl
+  have hft : LStr.funDecls ⟨none, "t"⟩ = [] := rfl
+  have hfdt : LStr.funDefs ⟨none, "t"⟩ = [] := rfl
   have ho : LStr.objDecls ⟨none, "b"⟩ = [(0, bAgg sTy (.struct #[.zero, tRefE]) #[.int 1 0, .int 1 1])] := rfl
   have hod : LStr.objDefs ⟨none, "b"⟩ = [(0, bAgg sTy (.struct #[.zero, tRefE]) #[.int 1 0, .int 1 1])] := rfl
   have hf : LStr.funDecls ⟨none, "b"⟩ = [] := rfl
@@ -385,7 +400,11 @@ theorem lStr_wf_but_noRef (h : NoRefOf LStr) : LStr.WF := by
   agg_wf_tac
 
 theorem lUni_wf_but_noRef (h : NoRefOf LUni) : LUni.WF := by
-  have hs : LUni.syms = [⟨none, "b"⟩] := by decide
+  have hs : LUni.syms = [⟨none, "t"⟩, ⟨none, "b"⟩] := by decide
+  have hot : LUni.objDecls ⟨none, "t"⟩ = [(0, gv "t" .external .declaration true)] := rfl
+  have hodt : LUni.objDefs ⟨none, "t"⟩ = [] := rfl
+  have hft : LUni.funDecls ⟨none, "t"⟩ = [] := rfl
+  have hfdt : LUni.funDefs ⟨none, "t"⟩ = [] := rfl
   have ho : LUni.objDecls ⟨none, "b"⟩ = [(0, bAgg uTy (.union 0 tRefE) #[.int 1 1])] := rfl
   have hod : LUni.objDefs ⟨none, "b"⟩ = [(0, bAgg uTy (.union 0 tRefE) #[.int 1 1])] := rfl
   have hf : LUni.funDecls ⟨none, "b"⟩ = [] := rfl

@@ -21,7 +21,9 @@ fixtures they reuse), one or more per finding of the review;
 * callbacks whose parameters cannot be placed: `callIn_ub_has_event`
   (`Step.callInUB`);
 * typed static initialisers (6.6p9): `static_init_ops_ub`
-  (`InitExprsOK`);
+  (`InitExprsOK`); a name only the typed form keeps (issue #922):
+  `typed_only_ref_block`, `typed_only_misaligned_ub`,
+  `typed_only_aligned_steps` (`usedSyms`);
 * invalid indirection before array decay (6.5.3.2p4):
   `null_array_decay_ub`, `addr_deref_null_ok` (`Red.arrayDecay`);
 * K&R parameters on entry (6.9.1p10): `knr_bool_entry` (`entryVal`,
@@ -196,6 +198,141 @@ theorem static_init_ops_ub (m : Mem) (hb : m.blocks 0 = some (blk0 8 4 (.object 
     | blk hb' _ _ _ _ hle =>
       rw [hb] at hb'; cases hb'
       exact absurd hle (by decide)
+
+/-! ### A name only a typed initialiser keeps (issue #922)
+
+`extern int a[2]; int b; int *p = (int *)((char *)a + 1) ? &b : 0;`, as
+the frontend elaborates it: the typed initialiser keeps the condition,
+which names `a`, and the flattened one is the address of `b` alone.
+`usedSyms` counts the typed reference, so `a`, only declared (defined by
+foreign code), is a symbol of the program with a block, and
+`InitExprsOK` evaluates the condition. -/
+
+def charPtrTy : QualType := .mk (.pointer charQT) {} none
+
+/-- `(int *)((char *)a + k)`. -/
+def castA (k : Nat) : Ast.Expr :=
+  .mk (.conv .pointerToPointer
+    (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false) charPtrTy .rvalue default) (ex (.intConst k)) 1 false)
+      charPtrTy .rvalue default) true false) ptrTy .rvalue default
+
+def addrB : Ast.Expr := .mk (.addrOf (.mk (.var (.global "b")) intTy .lvalue default)) ptrTy .rvalue default
+
+def nullP : Ast.Expr := .mk (.conv .nullToPointer (ex (.intConst 0)) false false) ptrTy .rvalue default
+
+/-- `(int *)((char *)a + k) ? &b : 0`. -/
+def condA (k : Nat) : Ast.Expr := .mk (.cond (castA k) addrB nullP) ptrTy .rvalue default
+
+def pCondInit (k : Nat) : GlobalInit := { typed := .scalar (condA k), flat := #[.addr "b" 0] }
+
+def gPCond (k : Nat) : GlobalVar :=
+  { gv "p" .external .definition with type := ptrTy, align := 8, init := some (pCondInit k) }
+
+/-- The unit, with `a` of status `st`: declared only (`.declaration`), or
+defined (`.tentative`, the control). -/
+def unitCond (st : DefStatus) (k : Nat) : Program where
+  target := "x86_64-linux"
+  composites := #[]
+  enums := #[]
+  strings := #[]
+  globals := #[{ gv "a" .external st with type := arrTy }, gv "b" .external .tentative, gPCond k]
+  functions := #[]
+
+def LCond (st : DefStatus) (k : Nat) : Linked :=
+  { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitCond st k] }
+
+/-- **The declared-only `a` has a block** (#922), the first symbol, as
+the defined one has: the typed initialiser's reference is a use. -/
+theorem typed_only_ref_block :
+    "a" ∈ usedSyms (unitCond .declaration 1) ∧
+      (LCond .declaration 1).syms = [⟨none, "a"⟩, ⟨none, "b"⟩, ⟨none, "p"⟩] ∧
+      (LCond .declaration 1).resolve 0 "a" = some 0 ∧ (LCond .tentative 1).resolve 0 "a" = some 0 := by
+  decide
+
+/-- The condition's evaluation up to the conversion back to `int *`, from
+a memory in which `a` is block 0, an 8-byte object aligned to 4: the
+operand is `a`'s address plus `k` bytes, for `k ≤ 8`; `rest` continues. -/
+theorem condA_reaches (st : DefStatus) (k : Nat) (hk : k ≤ 8) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) {e₂ : RExpr} {m₂ : Mem}
+    (rest : RedStar (staticCtx (LCond st k) 0)
+      (.op (.cond (castA k) addrB nullP) ptrTy
+        [.op (.conv .pointerToPointer (.mk (.ptrAdd (.mk (.conv .pointerToPointer decayA true false) charPtrTy .rvalue default)
+          (ex (.intConst k)) 1 false) charPtrTy .rvalue default) true false) ptrTy [.val (.ptr (.blk 0 k)) []]])
+      (m.commitAdd (.blk 0 0) ((if false = true then -(k : Int) else k) * 1)) e₂ m₂) :
+    RedStar (staticCtx (LCond st k) 0) (.src (condA k)) m e₂ m₂ := by
+  have hres : (LCond st k).resolve 0 "a" = some 0 := by
+    cases st <;> rfl
+  exact .step .here (.unfold rfl)
+    (.step (.kid (i := 0) rfl .here) (.unfold rfl)
+      (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here)) (.unfold rfl)
+        (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))) (.unfold rfl)
+          (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))) (.unfold rfl)
+            (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl
+                (.kid (i := 0) rfl .here))))) (.globalVar hres)
+              (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here))))
+                (.arrayDecay rfl (.blk hb rfl rfl (Nat.le_refl 8) (aligned_of _ _ _ 0 4 hb (Nat.dvd_refl 4)
+                  (Nat.dvd_zero 4))))
+                (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 0) rfl .here)))
+                  (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 0 1 hb (Nat.one_dvd _) (Nat.one_dvd _))))))
+                  (.step (.kid (i := 0) rfl (.kid (i := 0) rfl (.kid (i := 1) rfl .here))) .intConst
+                    (.step (.kid (i := 0) rfl (.kid (i := 0) rfl .here))
+                      (.ptrAdd (VerifiedCC.C.SemTestsR1.noConflict_empty _ (by simp))
+                        (.blk hb rfl rfl (by simp [blk0]) (by simp) (by simp [blk0]; omega)))
+                      (by simpa using rest))))))))))
+
+theorem commitAdd_blk (m : Mem) (k : Int) : m.commitAdd (.blk 0 0) k = m := by
+  unfold Mem.commitAdd Mem.commit; split <;> rfl
+
+/-- **`int *p = (int *)((char *)a + 1) ? &b : 0;` is undefined at
+startup** (C17 6.3.2.3p7, 6.6p9) when `a` is only declared, as when it
+is defined: in a memory with a placement, where `a` is block 0, an
+8-byte object aligned to 4, the conversion of `a`'s address plus one
+byte to `int *` is misaligned and has no step. Before #922, `a` had no
+block when only declared, and the evaluation stopped at `a` without
+undefined behaviour. -/
+theorem typed_only_misaligned_ub (st : DefStatus) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) (hpl : ∃ pl, Mem.Placement m pl) :
+    ¬ InitExprsOK (LCond st 1) m := by
+  intro h
+  have hd : (LCond st 1).objDefs ⟨none, "p"⟩ = [(0, gPCond 1)] := by cases st <;> rfl
+  have hp : ⟨none, "p"⟩ ∈ (LCond st 1).syms := by cases st <;> decide
+  refine h ⟨none, "p"⟩ hp (0, gPCond 1) (by rw [hd]; exact List.mem_singleton_self _) (pCondInit 1) rfl (condA 1)
+    (List.mem_singleton_self _) ⟨_, _, _, .val .void [], _, condA_reaches st 1 (by decide) m hb .refl,
+      .kid (i := 0) rfl .here, .inl ⟨⟨by simp [RExpr.done], ⟨_, rfl⟩, ⟨_, rfl⟩⟩, ?_⟩⟩
+  rintro ⟨r', m', hr⟩
+  obtain ⟨pl, hpl⟩ := hpl
+  rw [commitAdd_blk] at hr
+  cases hr with
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | conv hc =>
+    cases hc with
+    | ptrToPtr hdst hal =>
+      cases hdst
+      rcases hal with hv | hv | hal
+      · cases hv
+      · exact absurd hv (by decide)
+      have h1 := hal pl hpl
+      have h0 := (hpl.1.1 0 _ hb).1
+      simp only [Mem.norm, Mem.locOf, blk0] at h1 h0
+      simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
+        Option.getD] at h1
+      have hal4 : max 0 ((staticCtx (LCond st 1) 0).L.target.intLayout IntKind.int).align = 4 := rfl
+      rw [hal4] at h1
+      omega
+    | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+  | _ => first | contradiction | simp_all
+
+/-- **The control**: `(int *)((char *)a + 4)`, aligned, has its step,
+to `a`'s second element, whether `a` is declared only or defined, and
+the condition is then taken. -/
+theorem typed_only_aligned_steps (st : DefStatus) (m : Mem)
+    (hb : m.blocks 0 = some (blk0 8 4 (.object true) .unit none false)) :
+    RedStar (staticCtx (LCond st 4) 0) (.src (condA 4)) m
+      (.op (.cond (castA 4) addrB nullP) ptrTy [.val (.ptr (.blk 0 4)) []]) m :=
+  condA_reaches st 4 (by decide) m hb (by
+    rw [commitAdd_blk]
+    exact .step (.kid (i := 0) rfl .here)
+      (.conv (.ptrToPtr rfl (.inr (.inr (aligned_of _ _ _ 4 4 hb (Nat.dvd_refl 4) (Nat.dvd_refl 4)))))) .refl)
 
 /-! ### Invalid indirection before array decay: `int (*p)[2] = 0; int *q = *p;` -/
 

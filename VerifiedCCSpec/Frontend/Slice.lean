@@ -4529,8 +4529,10 @@ change the program's behaviour: no other unit can name it (C11 6.2.2p3),
 and no kept definition does. -/
 
 /-- The global symbols a definition refers to, as for the symbols of a
-linked program (`VerifiedCC.C.usedSyms`): in a function's body, and as
-addresses in an object's initialiser. -/
+linked program (`VerifiedCC.C.usedSyms`): in a function's body, and in
+an object's initialiser, as addresses of its flattened form and as the
+names of its typed form (`VerifiedCC.C.staticInitRefs`), so that a
+definition only a typed initialiser names is kept (#922). -/
 def funRefs (f : FunctionDecl) : List String :=
   match f.body with
   | some b => VerifiedCC.C.stmtRefs b.body
@@ -4538,9 +4540,9 @@ def funRefs (f : FunctionDecl) : List String :=
 
 def globalRefs (g : GlobalVar) : List String :=
   if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.filterMap fun
+    | some i => i.flat.toList.filterMap (fun
       | .addr s _ => some s
-      | _ => none
+      | _ => none) ++ VerifiedCC.C.staticInitRefs i.typed
     | none => []
 
 mutual
