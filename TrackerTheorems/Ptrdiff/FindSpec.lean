@@ -50,6 +50,13 @@ abbrev tP : QualType := .mk (.pointer tI) {} none
 /-- `find`'s type, `int *(int *, int *, int)`, with a prototype. -/
 abbrev fdFty : FunType := .mk tP [tP, tP, tI] false true
 
+theorem access_tP {L : Linked} (hT : L.target = Target.x86_64_linux) : accessOf L.target tP = some (.ptr, 8) := by
+  rw [hT]; rfl
+
+theorem access_tI {L : Linked} (hT : L.target = Target.x86_64_linux) :
+    accessOf L.target tI = some (.int 4 true, 4) := by
+  rw [hT]; rfl
+
 /-- `find`'s declaration. -/
 def fdDecl : FunctionDecl := (program.functions.toList.find? (·.symbol == "find")).get!
 

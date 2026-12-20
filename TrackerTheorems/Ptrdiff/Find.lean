@@ -58,9 +58,6 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux) {u : Nat} {b : BlockId} {M : Mem}
 include hT
 
-theorem access_tP : accessOf L.target tP = some (.ptr, 8) := by rw [hT]; rfl
-theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
-
 /-- A pointer parameter, read whole. -/
 theorem fd_rdP {x : String} {bx : BlockId} (hbx : (fdAct u b).locals x = some bx)
     (hd : declVol ⟨L, fdAct u b⟩ (.local x) = false) {q : Ptr} (hq : ptrCellAt M bx 0 8 = some q) (l₁ l₂ : SrcPos) :

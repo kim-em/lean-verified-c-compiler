@@ -5,9 +5,11 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Ptrdiff.Print
 import TrackerTheorems.Ptrdiff.Whole
 import TrackerTheorems.Top.Program
+import TrackerTheorems.Ptrdiff.Main
+import TrackerTheorems.Ptrdiff.Find
 
 /-!
-# ptrdiff: the C theorem, from `main`'s and `find`'s specifications
+# ptrdiff: the C theorem
 
 `c_spec_of : MainSpecOK → FindSpecOK → CSpec`, from the full description
 `c_run_of` (every behaviour has the outcome `Common.Outcome outputS`)
@@ -18,7 +20,8 @@ and line 9 of `output` (`output_line9`: `9 5`). `c_run_of` is
 which makes the calls of `find`, `print_long` and `putchar` for
 `output` and returns 0), given `print_long`'s (`printSpecOK`, proved)
 and `find`'s (`FindSpec`). The proofs of `main` and `find` are the two
-hypotheses; with them, `c_spec` is `c_spec_of` of them.
+hypotheses; `c_spec` is `c_spec_of` of their proofs, `main_spec`
+(`Main.lean`) and `findSpecOK` (`Find.lean`).
 -/
 
 namespace TrackerTheorems.Ptrdiff
@@ -68,5 +71,16 @@ theorem c_run_of (hm : MainSpecOK) (hf : FindSpecOK) : Common.CSpecOf program (C
 given `main`'s and `find`'s specifications. -/
 theorem c_spec_of (hm : MainSpecOK) (hf : FindSpecOK) : CSpec :=
   (c_run_of hm hf).mono (Common.says_of_outcome (outputS_toList ▸ output_bytes) (outputS_toList ▸ output_line9))
+
+/-- **The full description**: no undefined behaviour, and every
+behaviour is the run attempting every character of `output`, in order
+(each call answered as the contract allows, `EOF` included), or one of
+the environment's stops, breaches and idles after a prefix of it
+(`Common.Outcome`). -/
+theorem c_run : Common.CSpecOf program (Common.Outcome outputS) := c_run_of main_spec findSpecOK
+
+/-- **The C theorem** (`Spec.lean`, `CSpec`): line 9 of the output is
+`9 5`. -/
+theorem c_spec : CSpec := c_spec_of main_spec findSpecOK
 
 end TrackerTheorems.Ptrdiff

@@ -129,8 +129,6 @@ section
 variable {L : Linked} {a : Act} {M : Mem} {bt : BlockId} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_tP : accessOf L.target tP = some (.ptr, 8) := by rw [hT]; rfl
-
 /-- The extent the decay of `table` checks: its 48 bytes, at `int`'s
 alignment. -/
 theorem decayExtent_table (l : SrcPos) :

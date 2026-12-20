@@ -127,8 +127,6 @@ section
 variable {L : Linked} {u : Nat} {b c : BlockId} {M : Mem} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_tI : accessOf L.target tI = some (.int 4 true, 4) := by rw [hT]; rfl
-
 /-- The value of `v`, from its cell, in `mA` or `mAt` (`ha`). -/
 theorem pv_rdV {a : Act} (ha : a.locals "v" = some (b + 1)) (hd : declVol (mX L a) (.local "v") = false) {x : Int}
     (hc : cellVal M (b + 1) 4 true 4 = some x) (l₁ l₂ : SrcPos) : pureVal (mX L a) M (rdV l₁ l₂) = some x := by

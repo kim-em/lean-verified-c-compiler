@@ -108,6 +108,10 @@ import TrackerTheorems.Ptrdiff.Find
 import TrackerTheorems.Ptrdiff.MainBody
 import TrackerTheorems.Ptrdiff.MainFacts
 import TrackerTheorems.Ptrdiff.MainSpec
+import TrackerTheorems.Ptrdiff.MainCall
+import TrackerTheorems.Ptrdiff.MainInv
+import TrackerTheorems.Ptrdiff.Loop
+import TrackerTheorems.Ptrdiff.Main
 import TrackerTheorems.Ptrdiff.Whole
 import TrackerTheorems.Ptrdiff.Theorem
 import TrackerTheorems.Ptrdiff.Machine
