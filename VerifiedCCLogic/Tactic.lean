@@ -145,22 +145,32 @@ def unobserve (g : MVarId) : TacticM (Option MVarId) := do
   | _ => return some g
 
 /-- Try to discharge a side goal; return it if the discharger fails. The
-discharger sees the goal with its values in observed memories taken back
-(`unobserve`). -/
+discharger is tried on the goal as it is, then on the goal with its
+values in observed memories taken back (`unobserve`), so that both a
+hypothesis about the observing memory and one about the observed memory
+serve. -/
 def discharge (cfg : Cfg) (g : MVarId) : TacticM (List MVarId) := do
   if ← g.isAssigned then return []
-  let saved ← saveState
   let msgs := (← getThe Core.State).messages
-  let ok ← try
-      let some g ← unobserve g | pure true
+  let errs₀ := (msgs.toList.filter (·.severity == .error)).length
+  let attempt (g : MVarId) : TacticM Bool := do
+    try
       let gs ← Tactic.run g (Term.withoutErrToSorry (withoutRecover (evalTactic cfg.disch)))
       let errs := ((← getThe Core.State).messages.toList.filter (·.severity == .error)).length
-      pure (gs.isEmpty && errs == (msgs.toList.filter (·.severity == .error)).length)
+      pure (gs.isEmpty && errs == errs₀)
     catch _ => pure false
-  if ok then return []
+  let saved ← saveState
+  if ← attempt g then return []
   saved.restore
   modifyThe Core.State fun s => { s with messages := msgs }
-  return [g]
+  match ← unobserve g with
+  | none => return []
+  | some g' =>
+    if g' != g then
+      if ← attempt g' then return []
+    saved.restore
+    modifyThe Core.State fun s => { s with messages := msgs }
+    return [g]
 
 /-- Apply the rule `rule`; the goals it leaves whose type is an `Exec`
 judgment, perhaps under hypotheses, are the main ones (in order), the
@@ -566,12 +576,11 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
           eqs := eqs.push (← `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax pc):term))
   eqs := eqs ++ obs
   unless eqs.isEmpty do
-    let hid0 := mkIdent (← h.getUserName)
     let base ← [``VerifiedCC.Logic.valOf, ``Option.getD_some, ``ne_eq, ``not_true_eq_false].mapM fun n =>
       `(Lean.Parser.Tactic.simpLemma| $(mkIdent n):ident)
     let lemmas := eqs ++ base.toArray
     if let some [] ← tryTac g (← `(tactic|
-        (simp (config := { decide := true }) only [$lemmas,*] at $hid0:ident; first | done | contradiction | omega))) then
+        (simp (config := { decide := true }) only [$lemmas,*] at $hid₀:ident; first | done | contradiction | omega))) then
       return true
   let saved ← saveState
   try
@@ -580,7 +589,7 @@ def refute (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
     let hid := mkIdent (← g.withContext h.getUserName)
     if let some [] ← tryTac g (← `(tactic|
         (simp (config := { decide := true }) only [VerifiedCC.Logic.valOf, VerifiedCC.Logic.pureVal,
-          LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
+          VerifiedCC.Logic.cvalOf, VerifiedCC.Logic.condVal, LeanCFrontend.Ast.Expr.ty, Option.getD_some, Option.map_some, ne_eq, not_true_eq_false,
           Int.reduceEq, Int.reduceNe, Bool.and_true, Bool.true_and, ↓reduceIte] at $hid:ident;
           first | done | contradiction | omega))) then
       return true
@@ -605,6 +614,19 @@ def decidedFalse (g : MVarId) : TacticM Bool := g.withContext do
   let r ← tryTac g (← `(tactic| (simp (config := { decide := true }) [*]; guard_target =ₛ False)))
   saved.restore
   return r.isSome
+
+/-- The side condition `g` is decided false once its values in observed
+memories are taken back (`unobserve`): `condVal … m₀ c = none` known of
+the memory `m₀` an observation `Observed m₀ m` starts from, say. Nothing
+is kept. -/
+def decidedFalseObserved (g : MVarId) : TacticM Bool := do
+  let saved ← saveState
+  let r ← do
+    match ← unobserve g with
+    | some g' => if g' != g then decidedFalse g' else pure false
+    | none => pure false
+  saved.restore
+  return r
 
 /-- Run the goal forward. `stepped`: a rule has been applied to it.
 `seen`: the loop heads met on the way, not cut, so that meeting one again
@@ -643,7 +665,7 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
   -- A side condition decided false (a `volatile` or aggregate declaration,
   -- say): the rule does not apply, and the goal is left as it was.
   for sg in sideLeft do
-    if ← decidedFalse sg then
+    if (← decidedFalse sg) || (← decidedFalseObserved sg) then
       saved.restore
       return ([g], [], names)
   for dg in data do

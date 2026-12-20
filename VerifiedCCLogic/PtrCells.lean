@@ -30,7 +30,8 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   (`store_ptrCell`, `store_ptrCell_inv`), as has an initialisation of a
   readable slot (`initialise_ptrCell`, `initialise_ptrCell_inv`), and of
   an integer cell (`initialise_cellAt`, `initialise_cellAt_inv`); the
-  slot then reads the pointer (`ptrCellAt_storePtrMem`).
+  slot then reads the pointer (`ptrCellAt_storePtrMem`), the cell the
+  integer's wrap (`cellValAt_storeMem`).
 * A pointer object's read (`ptrCellAt`) has one outcome, its pointer,
   leaving the memory as it is (`load_ptrCellAt`, `load_ptrCellAt_inv`),
   in any memory whose block reads alike (`ptrCellAt_congr`), revealed
@@ -246,9 +247,9 @@ section
 variable {m : Mem} {b : BlockId} {off al : Nat}
 
 /-- **A pointer object holds the pointer stored into it.** -/
-theorem ptrCellAt_storePtrMem (h : SlotAt m b off 8 al) (p : Ptr) :
+theorem ptrCellAt_storePtrMem (h : ReadAt m b off 8 al) (p : Ptr) :
     ptrCellAt (storePtrMem m b off p) b off al = some p := by
-  obtain ⟨blk, hb, hok, -⟩ := h
+  obtain ⟨blk, hb, hok⟩ := h
   have hok' : ReadOK (Mem.setBytes blk off (ptrFrags p)) off 8 al := by
     simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
   have hg := getBytes_setBytes_at blk off (ptrFrags p)
@@ -296,6 +297,25 @@ theorem initialise_cellAt {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int)
   obtain ⟨blk, hb, hok⟩ := h
   have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b 0) (resolve_at hb hok) hb (encode_int n s v)
   simpa [storeMem, hb, Mem.commit] using this
+
+/-- **An integer initialisation reads back** at offset 0 of a readable
+block (`cellValAt`, a `const` object's too): the wrap of the value
+(`intOfBytes_bytesOfInt`), the value itself when representable
+(`cellValAt_storeMem_eq`). -/
+theorem cellValAt_storeMem {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int) :
+    cellValAt (storeMem m b n v) b 0 n s al = some (wrapInt s n v) := by
+  obtain ⟨blk, hb, hok⟩ := h
+  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0 n al := by
+    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
+  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  rw [hl] at hg
+  rw [← intOfBytes_bytesOfInt]
+  simp [cellValAt, storeMem, hb, Mem.update, hok', hg, intsOf_map]
+
+theorem cellValAt_storeMem_eq {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) {v : Int} (hw : wrapInt s n v = v) :
+    cellValAt (storeMem m b n v) b 0 n s al = some v := by
+  rw [cellValAt_storeMem h, hw]
 
 theorem initialise_cellAt_inv {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) {x : Int} {b' off' : Nat} {m' : Mem}
     (hs : m.Initialise (.int n s) al (.blk b 0) (.int x) b' off' m') : m' = storeMem m b n x := by
