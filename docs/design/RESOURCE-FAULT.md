@@ -308,7 +308,12 @@ Each reveal site was checked for an undefined fallback:
   pointer fragment). The label of `Step.envPlaceUB` is the whole
   response, with the operations after the failing read too (#313 must
   do better, section 5). An `asm` block's reads need no such fallback:
-  they come after `AllPlaced`.
+  they come after `AllPlaced`, except for a fragment of a dead block
+  that died with no address, which the read reveals (`Mem.RevealDead`,
+  C2a of #267's indeterminate-read fix): if no placement within the
+  address bound gives that block an address, an exhaustion state no
+  bounded target execution reaches, the read has no step, as a live
+  block's reveal has none then.
 
 **The theorems for A and B**, in the open semantics, for the accepted
 call of `main`:

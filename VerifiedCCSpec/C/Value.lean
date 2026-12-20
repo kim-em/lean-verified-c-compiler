@@ -1005,8 +1005,7 @@ was (so a padding byte `0xA5` may become `0`, `toAbi_agg_pad_any`). C17
 calls an unspecified value indeterminate too (3.19.2); this semantics
 chooses a concrete integer byte for it, which later reads use, so
 reading it through a character type is defined whatever happens later
-(a pointer fragment kept there would be uninitialised once its object
-dies). -/
+(C17 6.2.6.1p6 leaves the padding unspecified, so the choice is free). -/
 def PadStore (T : Target) (cs : Array Composite) (t : CType) (bs bs' : List AByte) : Prop :=
   LaidOut T cs t ∧ bs'.length = bs.length ∧ ∀ i b b', bs[i]? = some b → bs'[i]? = some b' →
     (b' = b ∧ (PadAt T cs t i → ∃ v, b = .int v)) ∨ (PadAt T cs t i ∧ ∃ v, b' = .int v)
@@ -1052,9 +1051,12 @@ inductive ToAbi (T : Target) (cs : Array Composite) (es : Array EnumInfo) (m : M
   environment. An indeterminate byte (an uninitialised member) is any
   byte: passing the value is defined (6.2.6.1p6), and what the
   environment sees there is unspecified. The fragment of a pointer to a
-  dead object is the byte of its address (`ExposeFrags.fragDead`
-  reveals the block, `Mem.intByte`; C17 6.2.6.1p4, 6.5.2.2p4: a byte
-  copied from a pointer while its pointee lived keeps its value, #555). -/
+  dead object, in a member byte, is the byte of the pointer's address
+  (`ExposeFrags.fragDead` reveals the block if needed, `Mem.intByte`,
+  #555): for a byte copied from a pointer while its pointee lived,
+  outside any pointer subobject, the value C17 keeps (6.2.6.1p4,
+  6.5.2.2p4); for a byte of a pointer subobject, whose pointer value is
+  indeterminate (6.2.4p2), one of the bytes C17 allows. -/
   | agg {c bs bs' m' vs} : objSize T cs (.composite c) = some vs.length →
       PadStore T cs (.composite c) bs bs' → Mem.ExposeFrags m bs' m' → AbiBytes m' bs' vs →
       ToAbi T cs es m (.composite c) (.agg bs) m' (.agg vs)

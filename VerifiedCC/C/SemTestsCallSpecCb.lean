@@ -294,8 +294,9 @@ theorem expose_ints_done {m} {roots : List Val} (hr : ∀ v ∈ roots, ∃ n, v 
     Mem.ExposeClosure roots m m :=
   .done fun b blk h hb => hi b blk (reach_ints hr h) hb
 
-/-- Once every live block has a recorded address (`AllPlaced`),
-revealing more changes nothing. -/
+/-- Once every block, live or dead, has a recorded address, revealing
+more changes nothing (`AllPlaced` alone does not suffice: a dead block
+that died with no address may still be revealed, `Mem.RevealDead`). -/
 theorem revealMore_placed {m m₀} (hp : ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true)
     (h : Mem.RevealMore m m₀) : m₀ = m := by
   induction h with

@@ -1165,8 +1165,10 @@ each:
   fragments first (`Mem.ReadOK`, `Mem.AsmOps.read`,
   `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`, `AbiBytes`;
   `bnd_read_only`), its second (C2b) on `Mem.SnapOK` and the shared
-  view (`SharedView.byte`) for a pointee that died with no recorded
-  address (`snap_unplaced_any` pins the gap until then). PR 4 carries C2's fixed byte forward on all of them:
+  view (`SharedView.byte`) for a dead pointee that still has no
+  recorded address when they look, and on the aggregate argument's view
+  (`byteView`), which gives a dead block's fragment no address
+  (`snap_unplaced_any` pins the snapshot gap until then). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load ("unless #267's
   representation read rule applies first"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
@@ -1274,13 +1276,15 @@ or may not meet), blocked on the choice-oracle work and #925;
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
 `float` copied into directly), whose value a return's snapshot and the
-shared view still lose when the pointee died with no recorded address,
-and whose reload as a determinate pointer lacks the destination's
-provenance), blocked on C2b of #267's indeterminate-read fix, whose
-result PR 4 keeps, and on #514 (*Deferred to PR 4*); and its sibling
-`c17-144` (the same snapshot and shared-view case for a pointer
-object's own byte, or a copy of it made after the pointee's lifetime
-ends), on C2b. The driver test
+shared view still lose when the dead pointee has no recorded address
+when they look, and an aggregate argument's view loses for any dead
+pointee), blocked on C2b of #267's indeterminate-read fix, whose result
+PR 4 keeps; within the same entry, the reload of a pointer object whose
+bytes are not one pointer's fragments in order but in C17 still
+represent a determinate pointer lacks that pointer's provenance,
+blocked on #514 (*Deferred to PR 4*); and its sibling `c17-144` (the
+same snapshot and view cases for a pointer object's own byte, or a copy
+of it made after the pointee's lifetime ends), on C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,

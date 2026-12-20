@@ -596,10 +596,10 @@ theorem callback_return_after_free (L : Linked) (E : EnvSpec) (log : List Event)
 /-- ... and a snapshot without the caller's `y` is none: it may omit the
 dead `x`, not `y`'s byte at 16. -/
 theorem not_snapOK_callback_omits_caller :
-    ¬ (mL.free 1 xLBlk).SnapOK (fun y => if y = 48 then some 0xAB else none) := fun h => by
+    ¬ (mL.free 1 xLBlk).SnapOK (snapWith snapL 16 none) := fun h => by
   obtain ⟨v, hv, -⟩ := h 16 0 gBlk 16 ⟨by simp [Mem.free, Mem.update, mL], rfl, rfl, rfl, rfl, Nat.le_refl _,
     by decide⟩
-  simp at hv
+  simp [snapWith] at hv
 
 /-! ## Taking the snapshot reveals nothing -/
 

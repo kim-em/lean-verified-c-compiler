@@ -149,7 +149,7 @@ where docs/C-SEMANTICS.md uses N1570 numbering, it lists the exceptions.
 | `padding.autoInit` | 6.2.6.1p6, p7; 6.7.9p9, p10, p21 | for an automatic structure or union with an initialiser list: any value for the padding and other-member bytes of an explicitly initialised object or subobject; zero padding for an omitted subobject; any value for unnamed bit-fields; for an omitted union, the bytes only another member covers keep any value | **fixed**: zero prefill for a declared object; for a compound literal, indeterminate bytes no step covers zeroed and earlier determinate bytes kept |
 | `padding.static` | 6.7.9p10, p19, p21, p9; 6.2.6.1p6, p7 | zero where p10 applies; any value for an explicitly initialised object's or subobject's padding, for an initialised union's other-member bytes, and for unnamed bit-fields | all of them: σ_gcc permits every byte C17 permits, so the frontend's flattened bytes are admitted wherever C17 leaves them free, and must be zero where C17 requires zero (the `Linked.WF` check, section 6); the pinned frontend writes zero throughout |
 | `atomic.weakCas` | 7.17.7.4p3, p4, p5 | the outcome relation of 7.17.7.4p3–p5, apart from strict ISO argument validity (7.1.4p1, 7.17.7.4p2), which is S_std's, while lvcc keeps its branch-specific write-back check (section 11): with equal representations a weak operation succeeds or fails and a strong one succeeds; with unequal ones, both fail | all of them |
-| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once the object it points to or just past has died, yields any byte, and repeated reads with no write between may differ; a detached copy (bytes copied into storage outside any pointer object or pointer subobject, such as an `unsigned char` array) made while the pointee lived keeps the address byte when the pointee dies (padding bytes among it still follow the padding rules at later stores), while a pointer object a copy writes into becomes indeterminate when the pointer its resulting bytes represent is to or just past the dead object; a copy of the pointer object's own byte made after the pointee died is indeterminate (DR 451), and repeated reads of that copy with no write between may differ; a later copy of a detached copy keeps its byte | **partly fixed**: for a C scalar character read (`Mem.LoadV`) of a byte stored as `.undef` in a block whose `regLike` is false, the byte chosen at the first read and kept (`Mem.LoadChar.pick`; a foreign `.read` of the byte, an external function's or an `asm` block's, reports a value of its own and leaves the byte `.undef`, so a later C read picks independently; the indeterminate-read fix's C1, section 10); since its C2's first PR (C2a), the byte of a live pointer object whose pointee died, a detached copy made while the pointee lived, and a copy made after the death, fixed to that byte of the dead block's address under the run's placement, revealed at the first read if the block died with no recorded address (`Mem.intByte`, `Mem.RevealDead`; rulings 17′, 27; for the post-death copy, more defined than DR 451, docs/C-SEMANTICS.md's `c17-145`); until C2's second PR (C2b), a return's snapshot (`Mem.SnapOK`) and the shared view (`SharedView.byte`), which reveal nothing, give no byte for a fragment of a block that died with no recorded address, docs/C-SEMANTICS.md's `c17-143` and `c17-144`, #514 |
+| `indet.charRead` | 3.19.3, 6.2.6.1p4, p5; 6.2.4p2 with DR 260, DR 451 | apart from the 6.3.2.1p2 case (section 9), a character read of a never-written byte, or of a pointer object's own bytes once the object it points to or just past has died, yields any byte, and repeated reads with no write between may differ; a detached copy (bytes copied into storage outside any pointer object or pointer subobject, such as an `unsigned char` array) made while the pointee lived keeps the address byte when the pointee dies (padding bytes among it still follow the padding rules at later stores), while a pointer object a copy writes into becomes indeterminate when the pointer its resulting bytes represent is to or just past the dead object; a copy of the pointer object's own byte made after the pointee died is indeterminate (DR 451), and repeated reads of that copy with no write between may differ; a later copy of a detached copy keeps its byte | **partly fixed**: for a C scalar character read (`Mem.LoadV`) of a byte stored as `.undef` in a block whose `regLike` is false, the byte chosen at the first read and kept (`Mem.LoadChar.pick`; a foreign `.read` of the byte, an external function's or an `asm` block's, reports a value of its own and leaves the byte `.undef`, so a later C read picks independently; the indeterminate-read fix's C1, section 10); since its C2's first PR (C2a), the byte of a live pointer object whose pointee died, a detached copy made while the pointee lived, and a copy made after the death, fixed to that byte of the pointer's address (the dead block's address under the run's placement plus the offset), the address revealed at the first read that exposes the fragment if still unrecorded (`Mem.intByte`, `Mem.RevealDead`; rulings 17′, 27; for the post-death copy, more defined than DR 451's proposed response, docs/C-SEMANTICS.md's `c17-145`); until C2's second PR (C2b), a return's snapshot (`Mem.SnapOK`), which must map the byte, may map it to any value, and the shared view (`SharedView.byte`) masks it, when the dead block still has no recorded address then, as neither reveals one, and an aggregate argument's view (`byteView`) gives a dead block's fragment no address, recorded or not, docs/C-SEMANTICS.md's `c17-143` and `c17-144`, #514 |
 | `strings` | 6.4.5p7, 6.5.2.5p7 | string literals and const-qualified compound literals with equal elements distinct, or sharing storage where their overlapping elements agree (one object for equal ones, an overlap at any position otherwise, a suffix being one example), each keeping its own bounds (6.4.5p6) and its own storage duration (6.5.2.5p5: `(const char []){"abc"} == "abc"` may be true inside a function), the sharing valid while both live | **fixed**: distinct (lvcc's choice; GCC may merge) |
 | `inline` | 6.7.4p7 | per evaluation of a call of a function with an inline definition in the unit, direct or through a pointer: either definition | **fixed** per run: σ_gcc admits each of today's link resolutions, and each resolution fixes one body per direct call position for the whole run (`c17-74`); a call through a pointer takes the external definition (ruling 25) |
 | `vlaSizeof` | 6.7.6.2p5 | a size expression in a `sizeof` operand whose value cannot affect the result: evaluated or not | **fixed**: the frontend's choice (`c17-119`) |
@@ -941,12 +941,12 @@ completion condition of #514. C2 must
   give the same byte on the environment-boundary paths as well as the
   character and wider integer loads, with one byte-agreement rule for the normal, the
   violation and the resource-failure paths alike: `Mem.ReadOK`'s
-  `intByte = none` branch, VerifiedCCSpec/C/Mem.lean around line 895,
-  `Mem.AsmOps.read` and `Mem.AsmBadOps.read`, VerifiedCCSpec/C/Asm.lean
-  around lines 146 and 169 (the latter before `Step.asmBad` classifies
-  a response), `EnvPlaceFail.readClosure`, VerifiedCCSpec/C/Env.lean
-  around line 241, and `Mem.SnapOK` at a return, Mem.lean around line 910,
-  used by `Step.retOut`, VerifiedCCSpec/C/Step.lean around line 1921;
+  `intByte = none` branch (VerifiedCCSpec/C/Env.lean),
+  `Mem.AsmOps.read` and `Mem.AsmBadOps.read` (VerifiedCCSpec/C/Asm.lean;
+  the latter before `Step.asmBad` classifies a response),
+  `EnvPlaceFail.readClosure` (Env.lean), and `Mem.SnapOK` at a return
+  (VerifiedCCSpec/C/Mem.lean), used by `Step.retOut`
+  (VerifiedCCSpec/C/Step.lean);
   `SemTestsLostFrag.bnd_read_only` pins `ReadOK`); for a live pointee that is the result on the
   character load and on the boundary reads that expose the pointee
   (`Mem.SnapOK` exposes nothing, so a snapshot may carry a byte no
@@ -977,16 +977,21 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 
 > Note (2026-12-20, coordinator ruling of 20 December, made in C2's PR):
 > the sentence above is retired, and PR 3 does not wait on C3. Section
-> 3's C17 column for `padding.member` and `padding.memberEnclosing`
-> already permits the kept bytes ("or keep theirs, fragments included"),
-> and a kept `.undef` byte is an `unsigned char` byte, which has no trap
-> representation (6.2.6.1p3, p5), so an indeterminate byte there is an
-> unspecified value at byte level and σ_gcc's "unchanged" outcome lies
-> within `C17.padding.member` by definition: the sound half follows from
-> the definitions. What stays less defined than C17 is not the choice
-> but the reads: a non-character read of such a `.undef` byte is
-> undefined, where 6.2.6.1p6 and p7 give an unspecified value, a known
-> case tracked by #574 and fixed by C3 (section 10's note).
+> 3's C17 column already permits the kept bytes: for `padding.member`,
+> "or keep theirs, fragments included", and for
+> `padding.memberEnclosing`, a member store "may" change the padding,
+> so it may also leave it. A kept `.undef` byte is an `unsigned char`
+> byte, which has no trap representation (6.2.6.1p3, p5), so an
+> indeterminate byte there is an unspecified value at byte level, and
+> σ_gcc's "unchanged" outcome lies within `C17.padding.member` and
+> `C17.padding.memberEnclosing` by definition: the sound half follows
+> from the definitions. What stays less defined than C17 is not the
+> choice but the reads: a non-character read of such a `.undef` byte is
+> undefined, where 6.2.6.1p6 and p7 leave the bytes unspecified, so that
+> C17 defines the read whenever the representation it reads is a value
+> of the read's type (one that is not, such as a `_Bool` byte other
+> than 0 or 1, is undefined in C17 too, 6.2.6.1p5), a known case
+> tracked by #574 and fixed by C3 (section 10's note).
 
 The direction principle makes each of these a bug to fix, not a choice
 to keep.
@@ -1089,11 +1094,14 @@ and each PR chooses its fixtures, reviewed there.
    > placement): the loads at every width, `Mem.BFRead`, the non-whole
    > pointer decodes, and the boundary reads `Mem.ReadOK`,
    > `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`
-   > and `ToAbi.agg`'s `AbiBytes` (#555). **C2b** covers the two readers
-   > that reveal nothing, `Mem.SnapOK` and the shared view
-   > (`SharedView.byte`, `byteView`), whose byte for a fragment of a
-   > block that died with no recorded address stays unconstrained or
-   > masked until then (docs/C-SEMANTICS.md, `c17-143`, `c17-144`).
+   > and `ToAbi.agg`'s `AbiBytes` (#555). **C2b** covers the readers
+   > that reveal nothing: `Mem.SnapOK` and the shared view
+   > (`SharedView.byte`), whose byte for a fragment of a dead block that
+   > still has no recorded address when they look stays unconstrained
+   > (the snapshot maps it to any value) or masked until then, and the
+   > aggregate argument's view (`ArgView.agg`, `byteView`, through
+   > `ptrView`), which gives a dead block's fragment no address even when
+   > one is recorded (docs/C-SEMANTICS.md, `c17-143`, `c17-144`).
    > PR 3 merges after C2b.
 6. **The planned milestone** (section 9): placement pinning (#29, a
    statement change, done by ledger decision 49:d: `ImageStart`'s

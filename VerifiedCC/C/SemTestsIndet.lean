@@ -13,7 +13,7 @@ never-written byte of an object that is not `register`-like picks the
 byte and writes it back (`Mem.LoadChar.pick`): the read is an unspecified
 value, and later reads agree. A `register`-like object's byte stored as
 `.undef` still reads as `.undef` (C17 6.3.2.1p2), as does a `_Bool`'s and a
-fragment of a pointer to no object; a wider read reads the partly
+fragment of a pointer into a block that does not exist; a wider read reads the partly
 indeterminate `.mixed`.
 `RedUB.picked` makes a redex undefined when some pick of the byte it reads
 leaves it no step, and only through the byte the redex reads.
@@ -155,9 +155,10 @@ def fMem : Mem := mem1 fBlk
 theorem fNotLive : ¬ Mem.LivePtr fMem (fMem.norm (.blk 5 0)) := by
   simp [Mem.LivePtr, Mem.norm, Mem.isAlive, fMem, mem1]
 
-/-- **A fragment of a pointer to no live object is no never-written
+/-- **A fragment of a pointer into a missing block is no never-written
 byte**: its character read is `Load`'s (`.undef`), not a pick. The
-fixture's block 5 does not exist; a pointer whose object has died reads
+fixture's block 5 does not exist (a fragment of `.addr 0`, by contrast,
+reads as a zero byte); a pointer whose object has died reads
 as the byte of its address (`SemTestsLostFrag`, the indeterminate-read
 fix's C2). -/
 theorem frag_read (s : Bool) : fMem.LoadV (.int 1 s) 1 (.blk 0 0) 0 0 fMem .undef :=

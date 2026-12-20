@@ -37,9 +37,14 @@ char c; }`), holding the eight fragments of `&local`; block 1, there
   `SemTestsLostFrag.ownCopied`, where the read of `out.c` gives `0x34`,
   the byte of `local`'s address (`SemTestsLostFrag.own_copy_dead`), one
   of the unspecified bytes C17 allows (6.2.4p2, 6.2.6.1p5). Issue #514's
-  reproducer copies a four-byte `struct D { unsigned n; }`, whose wider
-  load gives the value of its bytes (`SemTestsLostFrag.wide_dead`); the
-  one-byte structure here reuses the character read's fixtures.
+  reproducer copies a four-byte `struct D { unsigned n; }` after the
+  death, whose wider load decodes its bytes as `SemTestsLostFrag.wide_dead`
+  shows for a copy made while the pointee lived (no test here builds that
+  load); the one-byte structure here reuses the character read's fixtures.
+
+Each theorem builds the copy's two evaluated steps (`copy_steps`) and
+then reuses `SemTestsLostFrag`'s scalar read of the destination byte,
+whose existence that file shows.
 
 The reads are defined by C2 of #267's indeterminate-read fix
 (docs/design/CHOICE-ORACLE.md, section 9).

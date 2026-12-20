@@ -22307,7 +22307,7 @@ MUTATIONS += [
          file=C_MEM,
          hunks=[("    | some blk => blk.addr.map (· + off)",
                  "    | some blk => if blk.alive then blk.addr.map (· + off) else none")],
-         test=(C_TESTS_LF, "lost_frag_dead")),
+         test=(C_TESTS_LF, "decode_dead_mk")),
     dict(id="c2a-deadaddr-any",
          what="Mem.DeadAddr: any aligned, bounded address, also one over an object alive with the dead block",
          file=C_MEM,
@@ -22325,7 +22325,7 @@ MUTATIONS += [
          file=C_MEM,
          hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
                  "  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → m₁ = m → ExposeFrags m₁ bs m₂ →")],
-         test=(C_TESTS_LF, "own_unplaced_every")),
+         test=(C_TESTS_LF, "ownU_expose")),
 ]
 
 if __name__ == "__main__":

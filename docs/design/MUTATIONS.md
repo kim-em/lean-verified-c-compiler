@@ -8015,7 +8015,7 @@ Registered and run once on the PR.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `c2a-fragaddr-live` | C/Mem | Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies | C/SemTestsLostFrag `lost_frag_dead` | not measured |
+| `c2a-fragaddr-live` | C/Mem | Mem.fragAddr: a dead block's fragment has no address, so a copied pointer byte is lost when its pointee dies | C/SemTestsLostFrag `decode_dead_mk` | not measured |
 | `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so the read gives no byte | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
-| `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so its fragment's read is undef | C/SemTestsLostFrag `own_unplaced_every` | not measured |
+| `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so its fragment's read is undef | C/SemTestsLostFrag `ownU_expose` | not measured |
