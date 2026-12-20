@@ -27,8 +27,9 @@ Resolution is a function of the rest of the link (`LinkEnv`: which
 symbols the environment leaves undefined, and which it defines with a
 definition that prevails over a weak one) and of a choice for the
 inline-only definitions (`LinkChoice`), which C leaves unspecified (C17
-6.7.4p7). For units without attributes, inline-only definitions and
-common symbols (`Linked.plain`), and
+6.7.4p7). For units that `Linked.plain` admits (sketch: no attributes
+but on inert entries, no inline-only entry of `functions`, no
+common symbol; the definition is normative), and
 the environment that overrides and leaves undefined nothing
 (`LinkEnv.plain`), the only resolution is the units themselves
 (`resolves_plain`), so the two semantics coincide (`openInitA_plain`,
@@ -103,41 +104,18 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Sem
 the environment) does with the units' external symbols, as far as
 symbol resolution sees it:
 
-* `undefined s`: no component the link selects defines `s` (an archive
-  member is selected for a strong undefined reference, and GNU ld also
-  selects one defining a name that a selected object has as a common
-  symbol, referred to or not, whose definition then supplies the
-  common's storage, `overrides s`, observed with GNU ld 2.41; a weak
-  reference alone selects none, so it leaves `s` undefined). Only a weak
+* `undefined s`: no component the link selects defines `s`. Only a weak
   reference may stay undefined; it is then null.
 * `overrides s`: the definition the link selects for `s` is a foreign
-  one, an object file of the environment linked into the executable
-  having a strong definition of `s`, or a common one (GCC's `-fcommon`)
-  where the units have only weak definitions of `s`, which then
-  prevails over them (a shared library's prevails over no ordinary or
-  weak definition of the executable, only over a common one, below; a
-  foreign common symbol that meets an ordinary definition of the units
-  does not override, since the unit's definition supplies the storage),
-  or storage the link selects from the environment supplies, or merges
-  with, a common symbol `s` of the units: a common symbol of its own of
-  that name, which the linker merges with theirs (and may make larger or
-  more aligned), a foreign object's strong regular definition, whose
-  storage GNU ld uses (a weak one does not: the common symbol keeps the
-  units' storage), or a shared library's definition, strong or weak, that
-  GNU ld selects over the common one (not over a hidden or protected
-  one, observed; it then binds the executable's
-  references to the library's object, by any relocation, for instance
-  through a copy of it, `R_X86_64_COPY`, through its address,
-  `R_X86_64_GLOB_DAT`, or, for a static pointer initialiser in a PIE,
-  `R_X86_64_64` against the library's symbol; observed
-  for a strong library definition, and for a weak one in some orders of
-  the inputs, with `--as-needed`, but not in others, where the common
-  stayed allocated and zero-filled). `overrides s` is the fact of the
-  link: whether the storage the link selects for the units' common
-  symbol is foreign, or merged with foreign storage, whatever the foreign
-  definition's binding and the relocations that reach it. Resolution counts a unit's common definition as strong
-  (`defsExt`; a classification of this model, not GNU ld's precedence),
-  so `ResolveOK.envStrong` refuses each of these.
+  one, or, for a common symbol `s` of the units, the storage the link
+  selects for it is foreign or merged with foreign storage, whatever the
+  foreign definition's binding and the relocations that reach it.
+  Resolution counts a unit's common definition as strong (`defsExt`; a
+  classification of this model, not GNU ld's precedence), so
+  `ResolveOK.envStrong` refuses the latter. Which components GNU ld
+  selects, and when their definition or storage prevails over the
+  units': docs/C-SEMANTICS.md, *The link environment* (a sketch of GNU
+  ld 2.41's behaviour; this definition is normative).
 * `bounds n`: a component of the environment refers to `__start_n` or
   `__stop_n`, the linker's bounds of section `n`.
 

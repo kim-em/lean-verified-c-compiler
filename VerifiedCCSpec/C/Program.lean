@@ -459,8 +459,9 @@ default x86-64 ELF script (`ld --verbose`) assigns unconditionally, and
 `_DYNAMIC` and `_GLOBAL_OFFSET_TABLE_`, which it makes for a dynamically
 linked executable, all of which it gives its own value over any
 definition in an object file; and `__GNU_EH_FRAME_HDR`, which it makes
-with `--eh-frame-hdr`, replacing a weak definition and rejecting a
-strong one as a multiple definition. The
+with `--eh-frame-hdr` when the link has frame entries to build the
+header from (with none, an object's definition stays), replacing a weak
+definition and rejecting a strong one as a multiple definition. The
 semantics takes the link to be GCC 11's default x86-64 one here, a
 dynamically linked non-PIE executable (GNU ld's `elf_x86_64.x` script),
 for which GCC passes `--eh-frame-hdr` (**model restriction**: a

@@ -10774,7 +10774,11 @@ symbol meets a non-common definition that survives resolution,
 disagrees with another common definition, is weak, has a weak
 alternate name in its unit, or meets a definition of its name that is
 weak only by another name's `weak`, has a name GNU ld assigns, shares the link with a non-empty assembler template, or is given
-storage by the environment (all **model restrictions**).
+storage by the environment (all **model restrictions**). A weak
+definition a common symbol drops is dropped as against any strong one,
+with the same guarantee GCC does not always give for a weak `const`
+object (*Linkage attributes and inline definitions*, the item on dropped
+weak definitions).
 
 The semantics without attributes (`openInit`, `closedInit`, with
 `Linked.WF`) takes the units' assembler text and the environment's
@@ -10998,14 +11002,33 @@ with the units' external symbols, as far as resolution sees it.
   a hidden or protected common keeps the executable's storage): whether
   it does is the fact `overrides` records (below, and *Visibility and
   interposition*). For a common symbol of the units, `overrides` also
-  records storage the environment supplies to it or merges with it (the
-  `LinkEnv` docstring). `ResolveOK.envStrong` refuses `overrides s` when
+  records storage the environment supplies to it or merges with it.
+  `ResolveOK.envStrong` refuses `overrides s` when
   the units have a strong definition of `s`: a foreign strong
   definition and an ordinary one of the units do not link, and foreign
   storage for a unit's common symbol is a **model restriction**
   (resolution counts that common definition as strong). The
   environment does not both define a symbol and leave it undefined
   (`ResolveOK.env`).
+
+  *Sketch of GNU ld 2.41's behaviour, observed; the `LinkEnv` docstring
+  is normative.* A strong undefined reference selects an archive member
+  that defines the symbol, and a weak reference alone selects none. A
+  common symbol `s` also selects a member with a strong regular
+  definition of `s` in an archive scanned after it, whose storage then
+  serves the common. It does not select a member with only a weak or a
+  common definition, and an earlier archive is not scanned again.
+  Storage for a common symbol of the units comes from the environment
+  when a foreign common of the same name merges with it (it may be
+  larger or more aligned), or when a foreign object's strong regular
+  definition supplies it (a weak one does not). It also comes from the
+  environment when GNU ld selects a shared library's default-visible
+  definition over it: observed for a strong one, and for a weak one in
+  some input orders with `--as-needed`. The executable's references then
+  bind to the library's object by any relocation (`R_X86_64_COPY`,
+  `R_X86_64_GLOB_DAT`, or `R_X86_64_64` for a static pointer initialiser
+  in a PIE). A hidden or protected common keeps the executable's
+  storage.
 
 `LinkEnv` is a fact about the foreign components, as the contracts
 (`EnvSpec`) are. A symbol that is neither undefined nor overriding, and
@@ -11299,7 +11322,8 @@ have a symbol that GNU ld gives its own value over any definition
 (`ldAssigned`: `__bss_start`, `_edata`, `_end`, which its default script
 assigns, and `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`, which it makes for a
 dynamically linked executable, and `__GNU_EH_FRAME_HDR`, which it makes
-with `--eh-frame-hdr`, which GCC passes; `ResolveOK.ldAssign`,
+with `--eh-frame-hdr`, which GCC passes, when the link has frame entries;
+`ResolveOK.ldAssign`,
 `ld_assign_refused`, `ld_dynamic_refused`): with `extern int _end __attribute__((alias("t")));`
 in a unit defining `t`, ld gives `_end` the end of `.bss`, so another
 unit's `&_end` is not `&t` as resolution would make it (**model
