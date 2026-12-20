@@ -57,9 +57,11 @@ pending the target lets the environment change, unlisted, the call's
 argument window above its return slot (`Target.Open.argWindow`, up to
 `Target.Open.envBound`), which is that area, outside the live recorded
 allocations (`Target.Open.FreeStack`; the target may record one there,
-and then the matching source announcement is the environment's
-violation under the statements' premise that `E.imageArea` covers
-`Open.footprint`, the stack included, `C.Mem.EnvBadOps.allocBad`), so the compiled code keeps
+and then, for an executable, the matching source announcement is the
+environment's violation under the statements' premise that
+`E.imageArea` covers `Open.footprint`, the whole stack included,
+`C.Mem.EnvBadOps.allocBad`; a shared object's footprint keeps only the
+16 bytes below the stack), so the compiled code keeps
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
 and the emission proof covers the window beyond the flat semantics'

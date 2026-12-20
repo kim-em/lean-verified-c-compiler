@@ -1333,7 +1333,9 @@ in `F.objAligns` has its alignment checked, clause (d), not its piece
 
 **The loaded image's footprint** (`Open.footprint L st F`): the
 addresses the loaded program occupies, from the link and the loader
-alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
+alone: for an executable the stack with the 16 bytes below it
+(`[stackLo - 16, top)`), for a shared object (`Link.Linked.profile =
+.lib`) only those 16 bytes (`[stackLo - 16, stackLo)`), the
 `.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign

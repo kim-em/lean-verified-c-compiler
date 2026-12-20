@@ -71,7 +71,7 @@ def libN : Component where
 
 def cL : Linked := match link [unitM, libN] LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem c_links : (match link [unitM, libN] LinkTests.envRetL with | .ok _ => true | .error _ => false) = true := by
   decide +kernel
@@ -102,6 +102,12 @@ proved here, but comes from the statements' premise that `E.imageArea`
 covers the footprint, under which the source makes such an allocation a
 bad operation (`C.Mem.EnvBadOps.allocBad`). -/
 theorem count_footprint : ∀ k, k < 4 → Open.footprint cL LinkTests.st cF (0x403000 + k) := by
+  unfold Open.footprint Open.InRanges; decide +kernel
+
+/-- ... in a shared object's footprint too: a symbol's kept extent counts
+for either profile (`Link.Linked.profile`). -/
+theorem count_footprint_lib :
+    ∀ k, k < 4 → Open.footprint { cL with profile := .lib } LinkTests.st cF (0x403000 + k) := by
   unfold Open.footprint Open.InRanges; decide +kernel
 
 /-- The machine data at the return of `next`: `count`'s first byte

@@ -243,7 +243,7 @@ def abComp : Target.Link.Component :=
 def abL : Target.Link.Linked :=
   match Target.Link.link [abComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 def unitAB : LeanCFrontend.Ast.Program := { unitU with globals := #[gv "a" .internal .definition, gv "b" .internal .definition] }
 
@@ -382,7 +382,7 @@ def strComp : Target.Link.Component :=
 def strL : Target.Link.Linked :=
   match Target.Link.link [strComp, Target.LinkTests.libc] Target.LinkTests.envRetL with
   | .ok L => L
-  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "" }
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
 
 theorem statics_Str : (Main.srcOf .x86_64_linux unitsStr).statics = [⟨none, "main"⟩, ⟨some 0, ".str.0"⟩] := by decide
 
