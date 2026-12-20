@@ -1677,8 +1677,10 @@ program's accesses are defined in both cases.
 Strrev's row passes programs.toml's `args` (`["hello", "lean-cc"]`) as
 `rest`. The fact is line 0 = `olleh`.
 
-**The argument area and the corollary.** The corollary's image area
-covers `[stackLo - 16, top)` (`Open.footprint`). Linux places the
+**The argument area and the corollary.** For an executable link (strrev
+is one), the corollary's image area covers `[stackLo - 16, top)`
+(`Open.footprint`'s stack part for a non-`.lib` profile; a `.lib` link's
+is only `[stackLo - 16, stackLo)`). Linux places the
 argument strings and the `argv` array on the initial stack, above
 `main`'s frame. If they fell inside the footprint, the startup's
 announcements there would be `EnvBadOps.allocBad`, the real run's source
@@ -1699,8 +1701,8 @@ mapping. The psABI puts the `argv` array at `%rsp + 8`, with envp, auxv
 and the strings above it, so the whole argument area is at or above
 `st.top`:
 
-- it is outside `Open.footprint`, whose stack part is
-  `[stackLo - 16, top)`, so the startup's announcements of the strings
+- it is outside `Open.footprint`, whose stack part for an executable
+  is `[stackLo - 16, top)`, so the startup's announcements of the strings
   and the array are not `allocBad`;
 - the entry's witness is at most `top` (the machine's call-in requires
   `rsp + 8 ≤ top`), so no argument block meets `[lo, inWitness)`;
@@ -1716,8 +1718,8 @@ answered a). The strrev PR (PR 11) does three things first:
 - adds a Lean test that a call-in announcing blocks at or above `top` is
   accepted (not `allocBad` against `Open.footprint`) and meets neither
   witness interval, including a block beginning exactly at `top` with a
-  witness ending there, and a refused control overlapping the last byte
-  below `top`;
+  witness ending there, and, for an executable link profile, a refused
+  control overlapping the last byte below `top`;
 - records one gdb check on the compiled strrev that `argv` equals `%rsp`
   at `_start` plus 8.
 
