@@ -90,3 +90,5 @@ import TrackerTheorems.Rgb.Spec
 import TrackerTheorems.Rgb.Start
 import TrackerTheorems.Rgb.Whole
 import TrackerTheorems.Rgb.Output
+import TrackerTheorems.Ptrdiff.Program
+import TrackerTheorems.Ptrdiff.Spec

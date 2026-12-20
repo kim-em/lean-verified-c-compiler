@@ -313,6 +313,17 @@ def cellValAt (m : Mem) (b : BlockId) (off n : Nat) (s : Bool) (al : Nat) : Opti
   | some blk => if ReadOK blk off n al then (intsOf (Mem.getBytes blk off n)).map (intOfBytes s) else none
   | none => none
 
+/-- **The pointer at byte offset `off` of block `b`**, read whole (a
+pointer object's eight bytes are the fragments of one pointer,
+`wholePtr`, as a store of it leaves them: `Decode.ptrWhole`, which keeps
+its provenance), with the checks `ReadOK` makes of an integer read at
+alignment `al`; none otherwise (bytes that are no whole pointer read as
+an integer's value, `Decode.ptrInts`, which this does not cover). -/
+def ptrCellAt (m : Mem) (b : BlockId) (off al : Nat) : Option Ptr :=
+  match m.blocks b with
+  | some blk => if ReadOK blk off 8 al then Mem.wholePtr (Mem.getBytes blk off 8) else none
+  | none => none
+
 theorem cellValAt_some {m : Mem} {b : BlockId} {off n : Nat} {s : Bool} {al : Nat} {v : Int}
     (h : cellValAt m b off n s al = some v) :
     ∃ blk ints, m.blocks b = some blk ∧ ReadOK blk off n al ∧ intsOf (Mem.getBytes blk off n) = some ints ∧
