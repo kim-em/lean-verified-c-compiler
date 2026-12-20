@@ -59,7 +59,8 @@ from their interfaces.
 
 ### 1.2 The call-in bridge
 
-The open call-in bridge (#884, `TrackerTheorems/Logic/CallIn.lean`)
+The open call-in bridge (#884, landed at fa4144144,
+`TrackerTheorems/Logic/CallIn.lean`)
 proves `C.CImplements` from an `Exec` proof of a body
 (`cImplements_of_exec`). It covers a body that returns an integer
 (`RetFacts`) and reaches the return silently (`Exec`).
@@ -73,7 +74,8 @@ This note does not redesign either one. It builds on them:
 - the library-call form (section 8) is proved through #884, extended as
   section 8.4 says.
 
-Section 12's order and sizes count P2, P3 and #884 as done first.
+Section 12's order and sizes count P2 and P3 as done first; #884 has
+landed.
 
 ## 2. What exists today
 
@@ -539,7 +541,10 @@ fact. Two repairs are implementable:
     internal-linkage `words` table) gets the variant with `hostedTopS`'s
     `stdout` restriction as well, and its fixtures are an entry
     allocation away from `stdout` and an entry that only writes `stdout`
-    (both refused), and an empty entry (accepted). An `.argv`
+    (both refused), an empty entry and a read-free entry writing an
+    unrelated live writable shared byte (both accepted), and an exit
+    allocating away from `stdout` (accepted: the entry restriction does
+    not apply at exit). An `.argv`
     caller keeps its argument allocations, which must leave the
     reservation, and every other `.main` world (fib's, hanoi's, rgb's)
     keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
@@ -887,8 +892,11 @@ The rules every contract follows:
        `callInUncovered`, including reads that make the target callable;
      - the order of a bad operation and a disagreeing read, in both
        orders;
-     - the quantifier over placements: a response that disagrees on one
-       placement and is a bad read on another is a breach;
+     - the quantifier over placements: an `envStep` that disagrees on one
+       placement and is a bad read on another is a breach; the same
+       operations in an `extRet` to a pending `printf` are a breach with
+       a 32-bit result and have no source step with a 64-bit one, since
+       `EnvViolation` and `EnvRespOK` require `RetShape` in every arm;
      - the responses with no source step: a read that disagrees with
        memory, and a fragment past its block (`mOob_no_expose`,
        `env_read_oob_not_ub`), each refused and accepted by the
@@ -1126,7 +1134,8 @@ collatz (`%6lu`, `%4d`, `%lu`). The task also listed fizzbuzz, which calls
 - **`allowed`** sees the ABI values. Each conversion's value is read at
   its width (`AbiVal.mk 32` for `%d`, `%u` and `%c`; `AbiVal.mk 64` for
   `%ld`, `%lu` and `%s`). A call whose widths do not fit
-  (`printf("%ld", (int)7)`, whose upper half is unread) admits no
+  (`printf("%ld", (int)7)`, a 32-bit argument where the conversion
+  needs 64 bits, C17 7.21.6.1p9) admits no
   response: `allowed` is `False`, so rules 6 and 8 and the no-write
   guarantee hold for it too. A response to it of the right shape (a
   32-bit result) whose operations have an outcome is a breach; one of the
@@ -2233,8 +2242,11 @@ The row's `math` and `fact` fields name the module and the theorem.
   `Leaves`' counterpart. So the fact the page shows comes from the math
   module.
 
-The checks keep the math half from running the semantics, and keep a
-proof from deriving the fact elsewhere. That the C half proves the model
+The checks verify the displayed theorem's declaring module, its
+permitted import closure, and its use in both proofs; they keep the
+math half from running the semantics. They do not stop `fact` from
+restating a lemma already proved in `Model.lean`, which the pure
+closure permits. That the C half proves the model
 by invariants, not by unrolling, is reviewed, not checked. Evaluating the
 model (the Lean function) by `decide` is allowed, and is the intended
 cheap route where the instance is small. `native_decide` is excluded by
@@ -2460,7 +2472,7 @@ every row does.
 
 The sizes are in lines of Lean, excluding generated program modules, with
 fib's and hanoi's directories (about 3.6k and 3.1k lines, most of them
-program-specific) as the reference. P1–P3 and #884 come first (section 1).
+program-specific) as the reference. P1–P3 come first (section 1); P1 and #884 have landed.
 
 1. **This note.** Docs only.
 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
