@@ -292,6 +292,21 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: common definitions above the comparison cap** (#979,
+`Driver.CLinkCheck.commonsCap`, 4 MiB). The link check decides
+`C.Linked.WF.commons` for each pair of common definitions of a name,
+which includes equal volatile bytes (`volRanges`). It compares them
+exactly for an object of at most `commonsCap` bytes. Above it, it
+accepts a pair only when both are arrays whose element is at most
+`commonsCap` bytes and whose one-element summaries agree (`volSumm`,
+`volEqB`), and otherwise refuses the link, with a diagnostic naming the
+cap (`link_commons_big`, `link_commons_cap` in
+`tests/lean/StructsTests.lean`). This is a limit of the check, not of
+the semantics: the check's `true` answer is the one proved, and the
+links it refuses, such as two common `struct F c[2][1 << 23]` with a
+volatile member, may satisfy `WF.commons`. #979 records the exact
+comparison that would lift it.
+
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
 `__attribute__((visibility(...)))` or C23 `[[gnu::visibility(...)]]`)

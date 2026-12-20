@@ -771,24 +771,53 @@ theorem volRangesWith_summ (T : Target) (cs : Array Composite) (tab : Nat → Li
             · simp [h0, h1, h2, volExpand]
   | _ => rfl
 
-/-- `volRanges T cs' n t' = volRanges T cs n t`, decided: by the
-summaries first (`volSumm`), then by the ranges. -/
+/-- The largest common object, in bytes, whose volatile bytes the link
+check compares with another common definition's exactly (`volEqB`): 4
+MiB. Above it, only arrays whose element is at most this size, by their
+summaries (`volSumm`); any other pair is refused, a completeness limit
+(docs/COMPLETENESS.md, *Refused: common definitions above the
+comparison cap*; #979). -/
+def commonsCap : Nat := 4194304
+
+/-- The summary of an object of type `t` costs at most an element of
+`commonsCap` bytes: an array, volatile itself, of an element of that
+size or less, or of an element `typeSize` does not size. -/
+def summCheap (T : Target) (cs : Array Composite) : QualType → Bool
+  | .mk (.array e _) q _ =>
+    q.volatile || match typeSize T cs e with
+      | some sz => decide (sz ≤ commonsCap)
+      | none => true
+  | _ => false
+
+/-- `volRanges T cs' n t' = volRanges T cs n t`, decided, at a bounded
+cost: exactly for an object of at most `commonsCap` bytes; above it, by
+the summaries (`volSumm`) when both are cheap (`summCheap`), and
+otherwise refused. -/
 def volEqB (T : Target) (cs' cs : Array Composite) (n : Nat) (t' t : QualType) : Bool :=
-  decide (volSumm T cs' (volTable T cs' t') n t' = volSumm T cs (volTable T cs t) n t) ||
-    decide (volRanges T cs' n t' = volRanges T cs n t)
+  if n ≤ commonsCap then decide (volRanges T cs' n t' = volRanges T cs n t)
+  else summCheap T cs' t' && summCheap T cs t &&
+    decide (volSumm T cs' (volTable T cs' t') n t' = volSumm T cs (volTable T cs t) n t)
 
 theorem volEqB_sound {T : Target} {cs' cs : Array Composite} {n : Nat} {t' t : QualType}
     (h : volEqB T cs' cs n t' t = true) : volRanges T cs' n t' = volRanges T cs n t := by
-  simp only [volEqB, Bool.or_eq_true, decide_eq_true_eq] at h
-  rcases h with h | h
-  · simp only [volRanges, volRangesWith_summ, h]
-  · exact h
+  unfold volEqB at h
+  split at h
+  · exact of_decide_eq_true h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [volRanges, volRangesWith_summ, h.2]
+
+/-- Some common definition of `s` is larger than `commonsCap`. -/
+def commonsBigB (L : Linked) (s : Sym) : Bool :=
+  (L.objDecls s).any fun d => d.2.common &&
+    match objSize L.target (L.comps d.1) d.2.type.ty with
+    | some n => decide (commonsCap < n)
+    | none => false
 
 /-- `C.Linked.WF.commons` on the symbol `s`, decided. A declaration is
 not compared with itself (its index in `objDecls`), so a lone common
 object computes no volatile ranges (`volRanges` of a large array of
 structures with a volatile member has a range per element), and two
-compare by their summaries first (`volEqB`). -/
+compare at a bounded cost (`volEqB`, `commonsCap`). -/
 def commonsOKB (L : Linked) (s : Sym) : Bool :=
   let ds := (L.objDecls s).zipIdx
   ds.all fun (d, i) => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
@@ -1195,7 +1224,10 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else if symOKPre true KC L s && !commonsOKB L s then
-        s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+        if commonsBigB L s then
+          s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size, or they are larger than Driver.CLinkCheck.commonsCap ({commonsCap} bytes) and the check cannot compare their volatile bytes by one array element (a limit of this check, #979: C.Linked.WF.commons)"
+        else
+          s!"the common definitions of '{s.name}' differ in alignment or in which bytes are volatile, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with

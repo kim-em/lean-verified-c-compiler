@@ -615,19 +615,35 @@ theorem link_commons :
       Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
   decide +kernel
 
+/-- Two units, each with `struct F c` (with `data[1]`) of type `t`,
+common. -/
+def commonsOf (t : QualType) : C.Linked :=
+  C.SemTestsLinkAttrs.LOf
+    [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with
+        composites := #[C.SemTestsCommon.fComp false] },
+      { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with type := t }] #[] with
+        composites := #[C.SemTestsCommon.fComp false] }]
+
 /-- `struct F c[1 << 24];` (with `data[1]`: 256 MiB, a volatile byte in
-each element), common, in two units: the link check compares the two
-definitions' volatile bytes by one element's (`volSumm`), not by the
-2^24 ranges of each. -/
+each element), common, in two units: above `commonsCap`, the link check
+compares the two definitions' volatile bytes by one element's
+(`volSumm`), not by the 2^24 ranges of each. -/
 theorem link_commons_big :
-    Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf
-      [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with
-          type := .mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none }] #[] with
-          composites := #[C.SemTestsCommon.fComp false] },
-        { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with
-          type := .mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none }] #[] with
-          composites := #[C.SemTestsCommon.fComp false] }]) = true := by
+    Driver.CLinkCheck.wfCheck
+      (commonsOf (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none)) = true := by
   decide +kernel
+
+/-- `struct F c[2][1 << 23];`: above `commonsCap`, with an element (`struct
+F[1 << 23]`, 128 MiB) above it too, so the check refuses the link
+without computing the ranges (a completeness limit, #979). -/
+def commonsNested : C.Linked :=
+  commonsOf (.mk (.array (.mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 23))) {} none) (.fixed 2)) {} none)
+
+theorem link_commons_cap : Driver.CLinkCheck.wfCheck commonsNested = false := by
+  decide +kernel
+
+-- The refusal names the cap.
+#guard (((Driver.CLinkCheck.coreProblem commonsNested).getD "").splitOn "commonsCap").length == 2
 
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/
