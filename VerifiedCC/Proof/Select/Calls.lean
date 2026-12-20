@@ -112,9 +112,13 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
   have hB : B < 2 ^ 64 := by have := hwf.top.2.2; unfold C.Mem.addrBound at this; omega
   obtain ⟨ρ', he, hon⟩ := entry_ok (P := selUnits O gs) (FL := FL) (a := enter u (selFunc opt fn) fr B outSP ρ hp)
     (R := rsv FL (enter u (selFunc opt fn) fr B outSP ρ hp) stk) rfl rfl hfl hB (show fr.size ≤ B by omega)
-    (fun x h => by
-      simp only [rsv, accReserved, Bool.and_eq_true, Bool.or_eq_true] at h
-      exact h.1.imp id (hstk x)) hro hx.params hin hb
+    (fun x h h1 h2 => by
+      simp only [enter] at h1 h2
+      simp only [rsv, ordReserved, accReserved, Bool.and_eq_true, Bool.or_eq_true] at h
+      rcases h with ⟨h | h, -⟩ | h
+      · exact h
+      · have := hstk x h; omega
+      · rw [hwf.volB_stack (by omega) (by omega)] at h; cases h) hro hx.params hin hb
   refine ⟨m', blk, hb, hblk, fun fa hfa => ?_⟩
   subst hfa
   have hon' : RegsOn (funcTemps fn) (ofFTemps (mergeT (entryTemps fn) FTemps.zero ρ')) ρ' :=

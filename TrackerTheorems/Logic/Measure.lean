@@ -33,6 +33,8 @@ def esz : Ast.Expr → Nat
   | .mk (.ptrDiff a b _) _ _ _ => esz a + esz b + 2
   | .mk (.cond c t e) _ _ _ => esz c + esz t + esz e + 3
   | .mk (.call f args _ _) _ _ _ => esz f + (args.toList.map ew).sum + 3
+  | .mk (.member e _ _) _ _ _ => esz e + 2
+  | .mk (.addrOf e) _ _ _ => esz e + 2
   | _ => 1
 
 mutual
@@ -50,11 +52,11 @@ def μl : List RExpr → Nat
   | k :: ks => μ k + μl ks
 end
 
-theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
-    (∀ e, (pureVal X m e).isSome → esz e = ew e) ∧ ∀ e, (ptrVal X m e).isSome → esz e = ew e := by
-  refine pureVal.mutual_induct X m (fun e => (pureVal X m e).isSome → esz e = ew e)
-    (fun e => (ptrVal X m e).isSome → esz e = ew e) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    ?_ ?_
+theorem esz_eq_ew_all (X : Ctx) (m : Mem) :
+    (∀ e, (pureVal X m e).isSome → esz e = ew e) ∧ (∀ e, (locVal X m e).isSome → esz e = ew e) ∧
+      ∀ e, (ptrVal X m e).isSome → esz e = ew e := by
+  apply pureVal.mutual_induct X m (fun e => (pureVal X m e).isSome → esz e = ew e)
+    (fun e => (locVal X m e).isSome → esz e = ew e) (fun e => (ptrVal X m e).isSome → esz e = ew e)
   all_goals intros
   all_goals rename_i hv
   all_goals first
@@ -65,16 +67,30 @@ theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
          ⟨_, _, _, _, _, _, _, _, _, h, hk, hte, htk, hx, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ |
          ⟨_, _, _, _, _, _, _, _, _, h, hta, hk, hx, -⟩ | ⟨_, _, _, _, _, h, hta, hx, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ <;> cases h <;>
+         ⟨_, _, _, _, _, _, _, _, _, h, htk, hp, hq, -⟩ |
+         ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h, hit, hvf, hp, ha, -⟩ <;> cases h <;>
          first | (exfalso; solve_by_elim) | simp_all [esz, ew, intConvKind])
     | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
+       rcases locVal_cases hq with ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, h, hp⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h <;>
+         first
+           | (exfalso; solve_by_elim)
+           | (obtain ⟨_, ha, -⟩ := locVal_member_inv hq
+              simp only [ha, Option.isSome_some, forall_const] at *; simp_all [esz, ew]; done)
+           | (simp only [hp, Option.isSome_some, forall_const] at *; simp_all [esz, ew]; done)
+           | (simp_all [esz, ew]; done))
+    | (obtain ⟨q, hq⟩ := isSome_iff'.mp hv
        rcases ptrVal_cases hq with ⟨a, cst, fe, ty, cat, loc, h, hd⟩ | ⟨a, i, sz, sub, ty, cat, loc, q, n, h, hq, hn, -⟩ |
-         ⟨_, _, _, _, _, _, _, _, h, -⟩ <;>
+         ⟨_, _, _, _, _, _, _, _, h, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h, hpt, hvf, hl, -⟩ |
+         ⟨_, _, _, _, _, _, _, h, hq, -⟩ | ⟨_, _, _, _, h, hl⟩ <;>
          cases h <;>
          first
            | (obtain ⟨r, t, l, b, blk, rfl, -⟩ := decayPtr_some ‹decayPtr _ _ _ = _›; simp [esz, ew])
            | (exfalso; solve_by_elim)
            | simp_all [esz, ew])
+
+theorem esz_eq_ew_both (X : Ctx) (m : Mem) :
+    (∀ e, (pureVal X m e).isSome → esz e = ew e) ∧ ∀ e, (ptrVal X m e).isSome → esz e = ew e :=
+  ⟨(esz_eq_ew_all X m).1, (esz_eq_ew_all X m).2.2⟩
 
 theorem esz_eq_ew {X : Ctx} {m : Mem} {e : Ast.Expr} (h : (pureVal X m e).isSome) : esz e = ew e :=
   (esz_eq_ew_both X m).1 e h
@@ -85,11 +101,12 @@ theorem esz_eq_ew_ptr {X : Ctx} {m : Mem} {e : Ast.Expr} (h : (ptrVal X m e).isS
 theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : μ r = W r := by
   induction h with
   | src hg =>
-    rcases hg with hv | ⟨_, _, _, rfl, _⟩ | hv | ⟨_, _, _, _, rfl, hv⟩
+    rcases hg with hv | ⟨_, _, _, rfl, _⟩ | hv | ⟨_, _, _, _, rfl, hv⟩ | ⟨_, _, _, _, _, rfl, hv⟩
     · simp [μ, W, esz_eq_ew hv]
     · simp [μ, W, esz, ew]
     · simp [μ, W, esz_eq_ew_ptr hv]
     · simp [μ, W, esz, ew, esz_eq_ew_ptr hv]
+    · simp [μ, W, (esz_eq_ew_all X m).2.1 _ hv]
   | val => simp [μ, W]
   | loc => simp [μ, W]
   | load _ _ ih => simp [μ, μl, W, Wl, ih]
@@ -106,6 +123,12 @@ theorem PE.μ_eq {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r)
   | unary _ _ ih => simp [μ, μl, W, Wl, ih]
   | logNot _ _ ih => simp [μ, μl, W, Wl, ih]
   | ptrDiff _ _ _ iha ihb => simp [μ, μl, W, Wl, iha, ihb]
+  | mloc => simp [μ, W]
+  | member _ _ ih => simp [μ, μl, W, Wl, ih]
+  | mload _ _ ih => simp [μ, μl, W, Wl, ih]
+  | mpload _ _ ih => simp [μ, μl, W, Wl, ih]
+  | addrOf _ _ ih => simp [μ, μl, W, Wl, ih]
+  | pconv _ _ ih => simp [μ, μl, W, Wl, ih]
 
 theorem μl_set {kids : List RExpr} {i : Nat} {k k' : RExpr} (hk : kids[i]? = some k) (h : μ k' < μ k) :
     μl (kids.set i k') < μl kids := by

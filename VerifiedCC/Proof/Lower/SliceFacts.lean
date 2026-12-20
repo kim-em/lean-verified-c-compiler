@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.VolFree
 
 /-!
 # The facts of the first slice
@@ -208,7 +209,7 @@ structure DefSliceAt (fl : Bool) (d : FunctionDecl) (body : FunctionBody) : Prop
   /-- No parameter is a `_Bool` (`Typed.func`). -/
   nobool : ∀ p ∈ body.params.toList, Typed.qIsBool p.var.type = false
   /-- Its type is the slice's (`Typed.func`). -/
-  fnTy : Typed.funTypeOk d.type fl = true
+  fnTy : Typed.funTypeOk (Slice.defType d body) fl = true
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
 theorem typedFunc_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
@@ -375,9 +376,11 @@ theorem abiOfs_unmarked : ∀ {cs : List CType} {ts : List Sty}, (∀ c ∈ cs, 
 /-- **A definition and its lowering are `DefOKAt`**, at either flag. -/
 theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSliceAt fl d body)
     (hcov : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true)
-    (hf : func Target.x86_64_linux P d body fl = .ok fn) : DefOKAt fl P d body fn := by
+    (hf : func Target.x86_64_linux P d body fl = .ok fn)
+    (hnv : ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux P.composites n p.var.type = []) :
+    DefOKAt fl P d body fn := by
   have hlen := params_length hf
-  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov, ?_⟩
+  refine ⟨hs.variadic, ?_, ⟨?_, ?_⟩, ?_, hcov, ?_, hnv⟩
   · refine pw_of_index (by simp [hlen]) fun i c t hc ht => ?_
     rw [List.getElem?_map] at hc ht
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.1 hc
@@ -451,7 +454,10 @@ theorem sliceFacts_setting {fl : Bool} {ps : List Program} [Profiles ps] {us : L
     (hl : ps.mapM (lowerAt fl) = .ok us) : DefsOKAt fl ps ∧ RetsOKAt fl ps ∧ ObjsPos ps := by
   refine ⟨fun u sym P d body fn hP hd hf => ?_, retsOKAt fl ps, fun u sym d body hd => ?_⟩
   · obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
+    have hV := objsNoVol_of_lower hl u sym d body hd
+    rw [CStep.comps_of_unit hP] at hV
     exact defOK (defSlice hl hP hmem hb) (defCovered hl hP hmem hb) hf
+      fun p hp => hV p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
   · obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
     obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
     rw [CStep.comps_of_unit hP]

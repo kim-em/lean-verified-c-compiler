@@ -976,6 +976,10 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .exit n => .exit n
   | .ret v => .ret v
   | .trap => .trap
+  | .dynExit ss j => .dynExit ss (setPaths B j)
+  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynFree ss => .dynFree ss
+  | .alloca x n => .alloca x n
 
 /-- A full expression as a statement (its value discarded). -/
 def exprStmt (X : SCtx) (e : Ast.Expr) (floats : Bool := false) : LM Lc.Stmt := do
@@ -1284,7 +1288,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
-    (sigOf? T f.type floats)
+    (sigOf? T (Frontend.Slice.defType f body) floats)
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }

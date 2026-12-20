@@ -255,14 +255,14 @@ def VExecRel (σ : VReg → VReg) (defs : List VReg) (ρ₀' ρ₀ : Regs) :
 
 theorem vexec_renU (S : Func → VReg → VReg) (P : List Mx.Unit) (FL : Bridge.FlatLayout) :
     vexec (P.map (renU S)) FL = vexec P FL := by
-  funext R a m i
+  funext R Ro a m i
   cases i <;> simp only [vexec, writable_renU]
 
 /-- **A renamed volatile access makes the original's event**, with what
 the original computes. -/
-theorem vexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) {a' a : Act} (hs : Same a' a)
+theorem vexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : Nat → Bool) {a' a : Act} (hs : Same a' a)
     (m : FMem) (i : Mx.Instr) (hu : ∀ v ∈ i.uses, a'.regs (σ v) = a.regs v) :
-    VExecRel σ i.defs a'.regs a.regs (vexec P FL R a' m (i.rename σ)) (vexec P FL R a m i) := by
+    VExecRel σ i.defs a'.regs a.regs (vexec P FL R Ro a' m (i.rename σ)) (vexec P FL R Ro a m i) := by
   cases i
   case vload w d x =>
     simp only [Instr.rename, vexec]
@@ -275,9 +275,9 @@ theorem vexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bo
   case vstore w x s =>
     simp only [Instr.rename, vexec]
     have hu' : ∀ v ∈ x.vregs ++ s.vregs, a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
-    rw [readOp_rename FL R hs m w s (fun v hv => hu' v (List.mem_append_right _ hv)),
+    rw [readOp_rename FL Ro hs m w s (fun v hv => hu' v (List.mem_append_right _ hv)),
       addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap]
-    cases readOp FL R a m w s with
+    cases readOp FL Ro a m w s with
     | ok v =>
       cases addrOf FL a x with
       | none => trivial

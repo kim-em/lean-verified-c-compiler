@@ -52,6 +52,7 @@ import VerifiedCC.Spike.Bridge.Reserved
 import VerifiedCC.Spike.Bridge.Proof
 import VerifiedCC.Spike.Progress
 import VerifiedCC.Target.Loaded
+import VerifiedCC.Target.PrefixMap
 import VerifiedCC.Spike.TargetTests
 import VerifiedCC.Spike.Codegen
 import VerifiedCC.Spike.CodegenProof.Example

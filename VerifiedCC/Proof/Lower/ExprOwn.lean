@@ -417,7 +417,7 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e ty k n p n₁ t al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hT' : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
     (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .lvalue e cf fe) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.T ty.ty fl = some t) (hal : C.alignOf X.T e.ty.ty = some al) :
     HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T e.ty))) []
@@ -461,12 +461,12 @@ theorem head_load {fl cf fe : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {e t
   rw [hT]
   rcases hcr with rfl | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
-      (hP.loadStuck hv hacc' (.refl _) hcu)
+      (fun h => hP.loadStuck hv hacc' (.refl _) hcu h hnv)
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadBool hw hpos hv hacc' hcu hb.2.2 hi) (rb_temp (by omega))
-      (by omega) (hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu)
+      (by omega) (fun h => hP.loadStuck hv hacc' (.inr ⟨rfl, rfl⟩) hcu h hnv)
 
 theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv ty kl kr n p n₁ t v n₂ al} (hT : X.T = L.target)
-    (hT' : L.target = Target.x86_64_linux)
+    (hT' : L.target = Target.x86_64_linux) (hnv : NoVolMem m)
     (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m fl kl n [] p n₁) (hs : styOf? X.T lv.ty.ty fl = some t)
     (hr : MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al) :
@@ -492,7 +492,7 @@ theorem head_assign {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {lv rv t
   obtain ⟨c, hacc', hch⟩ := hfin
   exact HeadOKAt.instr rfl (fun ρ' m' hi => by
       have h2 := step_assign (rv := rv) (ty := ty) hv hacc' hch hcl hcr hi; rw [h2.1]; exact h2.2) br.2.2 (by omega)
-    (hP.assignStuck hv hacc' hch hcl hcr)
+    (fun h => hP.assignStuck hv hacc' hch hcl hcr h hnv)
 
 omit hA in
 /-- A typed pointer type has a non-function pointee type (`void`

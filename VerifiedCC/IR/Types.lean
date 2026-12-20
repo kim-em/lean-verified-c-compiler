@@ -68,6 +68,10 @@ abbrev Sty.cint : Sty := .int .b32 true
 /-- `ptrdiff_t` and `intptr_t`: the type of pointer offsets. -/
 abbrev Sty.offset : Sty := .int .b64 true
 
+/-- `size_t`: the type of the byte counts of dynamic allocations
+(milestone 9, docs/design/VLA.md section 4.1). -/
+abbrev Sty.size : Sty := .int .b64 false
+
 /-- A temporary of type `t`. Temporaries are function-local and
 unbounded; they are not memory: their addresses cannot be taken. -/
 structure Temp (t : Sty) where
@@ -102,6 +106,28 @@ structure SlotDecl where
   gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
   regLike : Bool := false
   deriving DecidableEq, Repr
+
+/-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
+section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
+and `Cfg.Inst.dynAlloc` allocate at run time with a computed size. It
+has no static size; its alignment is `DynDecl.align`, 16: the alignment
+V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
+array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
+or `_Alignas`, which V10 leaves out of the admitted slice), and its block
+has no volatile bytes (V5). `writable` is
+false for a `const` array (C's `vlaKind`). A function keeps its dynamic
+slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
+structure DynDecl where
+  id : SlotId
+  writable : Bool := true
+  deriving DecidableEq, Repr
+
+/-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's
+minimum, which the admitted slice never exceeds). -/
+def DynDecl.align : Nat := 16
+
+/-- The declaration of dynamic slot `s` (the first with its identifier). -/
+def dynDecl (decls : List DynDecl) (s : SlotId) : Option DynDecl := decls.find? (·.id == s)
 
 /-- A reference to a symbol of the translation unit: an object or a
 function with external linkage (`internal = false`, one entity across the
@@ -138,10 +164,15 @@ mark for every parameter, `true` exactly at the pointers to functions,
 and `fnRet` exactly for such a result. Compatible prototyped C types
 get equal marks (`Proof.Common.map_isFnPtr_compatIn`), so the calls it
 emits through them match. The strictness therefore never makes an
-admitted program less defined: the intake takes only prototyped function
-types (`Slice.checkFunType`), and for an admitted call the IR's check is
+admitted program less defined: the intake takes prototyped function
+types, and a type without a prototype only for a static definition of
+the unit called directly, at the definition's entry type
+(`Slice.checkFunction`, `Slice.unprotoCallOk`, `Slice.defType`), and for an admitted call the IR's check is
 proved from C's (`Proof.Common.extSigOK_of_extCallOK` for an external
-call, the simulation for an internal one), so a call C17 accepts as
+call; the simulation for an internal one, from C's compatibility check
+for a prototyped definition and, for a direct call of a static K&R
+definition, whose entry signature C's check of the two source types does
+not fix, from `Slice.CallDefOK` and `call_sig_def`), so a call C17 accepts as
 compatible passes it: the signature check is never why such a call
 steps to `wrong`. A C17-compatible pair
 the IR would tell apart, such as an unprototyped `int pick();` against

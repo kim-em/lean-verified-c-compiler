@@ -53,6 +53,8 @@ the code of the terminator, tiled from scratch index `k`. -/
 def stut (opt : List Rules.Rule) (k : Nat) : List Cfg.Inst → Cfg.Term → List Mx.Instr
   | .alloc _ :: b, t => stut opt k b t
   | .free _ :: b, t => stut opt k b t
+  | .dynAlloc .. :: b, t => stut opt k b t
+  | .alloca .. :: b, t => stut opt k b t
   | .op i :: _, _ => (selInstr opt i k).1.dropLast
   | [], t => (selTerm opt t k).1
 
@@ -159,9 +161,9 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | vol h | volWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv FL a stk) a m i with h' | h'
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · rw [he] at h'; cases h'
-      · have : vexec P FL (rsv FL a stk) a m i = _ := h
+      · have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
   | _ => simp [exec] at he
 
@@ -237,7 +239,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
-  cases hfi : fa.instr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+  cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
@@ -246,7 +248,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
-  have hne := selInstr_ne_nil opt i k
+  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he
