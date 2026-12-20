@@ -128,8 +128,12 @@ values, so units take such addresses, and four cases arise:
 * the address of a function defined in the executable needs no GOT:
   `lea f(%rip)` links as a PIE;
 * a unit that takes the address of a shared library's function in a
-  function body (`int (*p)(int) = putchar;`) is refused at link time by
-  `ld`, under `-pie`, with the error above, which the driver passes on as
+  function body (`int (*p)(int) = putchar;`), so that the output carries a
+  PC-relative relocation against it, is refused at link time by `ld`,
+  under `-pie`, with the error above (a discarded `(void)putchar;`
+  emits none, so `ld` accepts it; the image check refuses it unless the
+  unit also calls `putchar`, `Open.declsFit`, as for any used declaration
+  the image does not define), which the driver passes on as
   the link's failure: the compile cannot tell a shared library's
   function from one another unit of the executable defines;
 * a non-PIE build is refused by the driver (`Driver.FnAddr`,
@@ -1673,10 +1677,13 @@ PLT-specific exception.
   designator to a pointer (C17 6.3.2.1p4: an initialiser `= f`, an
   assignment `g = f`; `return f;` from a function returning a function
   pointer, and explicit `&f`, the slice refuses until F3b), but not a
-  direct call `f()`. The refusal reads the address references the unit
-  emits: a static initialiser's condition the frontend folds emits none
-  (`static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0` are
-  admitted under `-fPIC`, and their output names no `ext`, #862).
+  direct call `f()`. The refusal is a conservative scan of the elaborated
+  bodies and the flattened static initialisers, not of the output: it
+  refuses `(void)ext;`, whose address lowering drops (Autoconf's
+  undeclared-builtins probe, docs/design/REAL-CODE.md), and does not see
+  a static initialiser's condition the frontend folds (`static F p = ext
+  ? impl : 0;` and `(&ext != 0) ? impl : 0` are admitted under `-fPIC`,
+  and their output names no `ext`, #862).
   Tests cover the initialiser, in a body and in static
   data, separately from an allowed direct call. The address of a `static`
   function, which no link exports, is unaffected. A test compiles the

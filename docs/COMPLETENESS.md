@@ -294,9 +294,11 @@ compiles; no internal error occurs across the test suite.
 
 **Refused: the address of a function with external linkage in a PIC
 compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
-docs/design/CODE-MODELS.md §10; it scans the address references the
-unit emits, and a static initialiser's condition that the frontend folds
-emits none: `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
+docs/design/CODE-MODELS.md §10; it is a conservative scan of the
+elaborated function bodies and the flattened static initialisers, not of
+the output: `(void)ext;` is refused though lowering emits no address of
+`ext`, and a static initialiser's condition that the frontend folds is in
+neither, so `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
 are admitted, with no reference to `ext` in the output, #862; `&ext ?
 impl : 0` the slice refuses, `slice.expr`). Under `-fpic` or `-fPIC` (and so in a
 `-shared` link of C sources), a unit that forms the address of a
@@ -311,7 +313,8 @@ and the reconstruction of `--check-image --c-unit` apply the same
 refusal. It is a driver
 refusal, not one of the compiler Theorem 1 covers, which accepts the
 unit under every code model. The fix needs the GOT slice (`pic`),
-which reaches exports through the GOT, and with it a decision on symbol
+which reaches exports through the GOT (and, for an address word in
+static data, a loader write the model checks), and with it a decision on symbol
 identity: under D1 (CODE-MODELS §10) a locally bound call and a
 preemptible GOT lookup could select different definitions, where the
 source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
@@ -341,7 +344,11 @@ function a kept lean-cc unit of the link defines with external linkage,
 and a direct call, are accepted.
 Compiling as a PIE is no workaround for a shared library's function
 (`putchar`): a PIE takes that address through the GOT too, and `ld`
-refuses our `lea putchar(%rip)` (CODE-MODELS §2), so the refusal's PIE
+refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has
+that relocation (a discarded `(void)putchar;` emits none, so `ld`
+accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
+still refuses a used declaration whose function the image does not
+hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
 advice names a function a unit of the executable defines.
 The compile cannot tell a declared function another unit defines from a
 shared library's, so a `-fno-pie` unit taking the address of a function
@@ -431,6 +438,16 @@ definition there it passes admission, emits no hidden reference, and
 this check does not apply. Workaround: give the definition the same hidden visibility
 (`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
 or drop the attribute from the declaration.
+
+**Known defect: a system-header definition named only by a retained
+typed initialiser** (#989). `Slice.prune` reaches definitions through
+the flattened initialisers, so it drops a system header's definition
+that only a typed initialiser names after the frontend folded its
+condition away: `static int *p = &fromheader ? &impl : 0;`, and since
+fn-ptr F3a `static F p = fromheader ? impl : 0;` with a header-defined
+function `fromheader`. The frontend's check after pruning then reports
+the unknown symbol, and the driver reports it as a bug of lean-cc: the
+unit is refused loudly, with no output.
 
 **Refused: a hidden reference only in an unused definition of a system
 header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The

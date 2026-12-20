@@ -6,7 +6,10 @@
    converted (6.3.2.3p7, 7.19p3). Loads and stores through it are
    ordinary function-pointer object accesses. The objects are the
    foreign component's (accept-env/fnptr-member-cast.c), which reads the
-   stored members back as members, and the tag beside one. A member access (`s->cb`), aggregate
+   stored members back as members (and calls the union's), and the tag
+   beside one. The first-member conversion may also be used inline, on a
+   pointer a call returns (`(*(F *)get_s())(41)`, `Slice.goodPun`); the
+   offset form is held in an `F *` first (inline, it is `slice.pun`). A member access (`s->cb`), aggregate
    assignment and definitions of these types stay refused until fn-ptr
    F3b. */
 typedef int (*F)(int);
@@ -19,6 +22,7 @@ struct T *get_t(void);
 int set_s(void);
 int set_t(void);
 long tag_t(void);
+int call_u(int x);
 
 static int inc(int x) { return x + 1; }
 static int dbl(int x) { return 2 * x; }
@@ -28,9 +32,10 @@ int main(void) {
   if (*ps) return 1;
   *ps = inc;
   if ((*ps)(41) != 42 || !set_s()) return 2;
+  if ((*(F *)get_s())(1) != 2) return 6;
   F *pu = (F *)get_u();
   *pu = dbl;
-  if ((*pu)(21) != 42) return 3;
+  if ((*pu)(21) != 42 || call_u(4) != 8 || (*(F *)get_u())(3) != 6) return 3;
   unsigned char *bytes = (unsigned char *)get_t();
   F *pt = (F *)(bytes + 8); /* struct T { long tag; F cb; }: cb's offset */
   if (*pt || set_t()) return 4;

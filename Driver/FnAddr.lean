@@ -64,10 +64,13 @@ PIC; non-PIE under `-fno-pie`). The replay of a recorded unit
 (`CUnit.compileRecorded`, `AstRecord.checkSource`) does not: it
 recompiles a record an earlier compile, which applied it, made.
 
-The scan reads the elaborated unit, and so covers the address
-references the unit emits: a static initialiser's constant condition the
-frontend folds emits none (`static F p = ext ? impl : 0;` and `(&ext !=
-0) ? impl : 0` are admitted, their output naming no `ext`: #862; the
+The scan is conservative, of the elaborated unit, not of what lowering
+emits: it refuses a reference whose address lowering then drops (`(void)
+ext;`, a discarded decay, 6.3.2.2p1, whose output names no `ext`), and it
+does not see a reference in neither its bodies nor its flattened
+initialisers' address items, such as a static initialiser's constant
+condition the frontend folds (`static F p = ext ? impl : 0;` and `(&ext
+!= 0) ? impl : 0` are admitted, their output naming no `ext`: #862; the
 slice refuses `&ext ? impl : 0`, `slice.expr`). It reads every global name the unit's function bodies refer to
 (as `C.exprRefs` does), except a direct callee, and the address items of
 its object definitions' flattened initialisers. A body's reference is
@@ -193,7 +196,7 @@ def firstDeclaredAddr (P : Program) : Option (String × SrcPos) :=
 
 /-- The refusal's text after the position. -/
 def refusalText (s : String) (how : String := "taken in a PIC compile (-fpic or -fPIC)")
-    (remedy : String := "to compile it, give the function internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs the GOT, which lean-cc does not emit yet (#859)") :
+    (remedy : String := "to compile it, give the function internal linkage (static), or call it directly, or, if a unit of the executable defines it, compile as a PIE (-fPIE, or the host compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs the GOT (and an address word in our data naming one, a loader write the model does not check yet), which lean-cc does not emit yet (#859)") :
     String × String :=
   (s!"the address of '{s}', a function with external linkage, {how} is ",
    s!" (a -shared link binds a library's references to its exported functions locally, -Bsymbolic-functions, so a non-PIE consumer's canonical PLT address of the same function could compare unequal to it, which C17 6.5.9p6 excludes; docs/design/CODE-MODELS.md §10). Direct calls are not affected, nor is a static function's address; {remedy}")
@@ -245,7 +248,7 @@ from units compiled as PIEs. -/
 def sharedRefusal (ps : List Program) : Option String :=
   ps.findSome? fun P => (firstExternalAddr P).map fun (f, pos) =>
     let (before, after) := refusalText f "taken by a unit of a shared object"
-      "to link it, give the function internal linkage (static), or call it directly, or, if one of these units defines it, link them into a PIE executable rather than a shared object (the unit's code model does not matter here); a shared library's function's address needs the GOT, which lean-cc does not emit yet (#859)"
+      "to link it, give the function internal linkage (static), or call it directly, or, if one of these units defines it, link them into a PIE executable rather than a shared object (the unit's code model does not matter here); a shared library's function's address needs the GOT (and an address word in our data naming one, a loader write the model does not check yet), which lean-cc does not emit yet (#859)"
     subsetRefusal .fnAddrPic (toString pos) before after
 
 /-- The driver's refusals of a function's address by code model: in a PIC

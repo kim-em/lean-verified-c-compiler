@@ -94,6 +94,7 @@ int main(void) {
      the frontend converts it since the pin of #887. */
   int (*n5)(int) = (int (*)(int))(void *)0;
   if (fp == (void *)0 || (void *)0 == fp || n5 != (void *)0 || !((void *)0 == n5)) return 19;
+  if (!((void *)0 != fp) || (void *)0 != n5) return 21;
   /* The same through <stddef.h>'s NULL (7.19p3), either way round. */
   int (*n6)(int) = NULL;
   if (fp == NULL || NULL == fp || n6 != NULL || !(NULL == n6)) return 20;
