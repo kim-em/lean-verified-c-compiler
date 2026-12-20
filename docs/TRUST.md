@@ -87,11 +87,12 @@ first review):
 - the driver's compile function returns `compileUnit`'s object
   unchanged: `Driver.CUnit.compileProgram_eq`, whose type must be
   exactly the statement committed in `main-compiler.txt`
-  (`compileProgram path tag prof cm hidden lvl p = Except.mapError (errorMessage path)
-  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl } p)`:
+  (`compileProgram path tag prof cm hidden lvl lines p = Except.mapError (errorMessage path)
+  (compileUnit { unitTag := tag, profile := prof, codeModel := cm, hiddenDefault := hidden, optLevel := lvl, debugLines := lines } p)`:
   the profile, the code model, the effective visibility (`hidden`:
-  `-fvisibility=hidden`, #245) and the optimisation level it is given
-  reach the `Opts` of the statements; that the driver gives the profile
+  `-fvisibility=hidden`, #245), the optimisation level and the line
+  rows (`lines`, *The line rows* below) it is given reach the `Opts` of
+  the statements; that the driver gives the profile
   its flags, its `-std=` or a record select (`Codegen.profile`,
   `Options.withStd`, a record's dialect), the code model of the PIE and
   PIC levels they select (`CUnit.codeModelOf` of `Options.pieLevel` and
@@ -148,12 +149,12 @@ C source, one trusts:
 - the frontend's elaboration of the C text into `Ast.Program`
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), all in
-  GNU extensions and present at the pin before this one too, refused by
-  the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
+  GNU extensions and present at `9d5795b4` and `a467f1b8` alike, refused
+  by the driver on the source path, #980 (`Driver/GnuFold.lean`, a scan of
   the preprocessed tokens, since the folded constant names nothing in the
   elaborated program; `--compile-frozen` has no tokens to scan, and a
-  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared `aligned(N)` folds
-  to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
+  frozen unit's theorem is about the AST as given): GNU `__alignof__` of a function declared
+  `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N; `driver.alignof-function`); of
   the pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
   GCC gives 8; also for `p += 1` and `p -= i`; `driver.alignof-assign`);
@@ -169,7 +170,7 @@ C source, one trusts:
   below, is unchanged); the module's docstring gives the shapes they
   refuse. Reported to lean-c-frontend (PR #978's review,
   round 1); each refusal is lifted, with its bullet here, when the
-  frontend's fix is pinned. A fourth, new at this pin,
+  frontend's fix is pinned. A fourth, new at `a467f1b8`,
   GNU `__alignof__` of a comma expression folded from its right operand
   only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
   refused on the source path (`driver.alignof-comma`). And on
@@ -295,6 +296,34 @@ driver that chooses and records the same unintended level passes its
 own check); those remain the obligations above. It covers the checked
 units' linked code and data, not the C library's, and record contents
 stay untrusted.
+
+**The line rows.** At a debug level above 0 (`-g`, `-g1`, `-g2`) a unit
+is compiled with `Compile.Opts.debugLines`, under which emission writes
+`.loc` line rows and their `.file` table (docs/DRIVER.md, *Line
+tables*). The statements quantify over each unit's `Opts`, this field
+included, and no execution rule reads the rows (`itemsModel` passes over
+them, above), so they hold for either value and for links that mix
+them. As with the level, what the driver is trusted for is which value
+reaches `compileProgram`: that `compileToAsm` passes
+`Codegen.debugLines` (the `driver-eq` and `emit-eq` equations of
+`main-compiler.txt` take it as a parameter, as they take the level);
+that the record writer (`CUnit.recordOf`, `UnitRecord.debugWord`)
+stores the level and DWARF version the unit was compiled at, and the
+replay (`UnitRecord.decode`, `CUnit.replayDriverOptions`,
+`CUnit.compileRecorded`) recompiles with them; that the AST record's
+identity names the value its unit was compiled with; that the checker
+of a record written for a compiled unit (`AstRecord.checkSource`)
+compares the recorded level and version with the unit note's, while the
+checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
+and version 0; and that
+a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
+only value a frozen unit is compiled with. A unit's DWARF version is an
+assembler option (`Build.debugAsmArgs`, `--gdwarf-N`), outside the
+printed assembly and so outside the record's hash; it is recorded but
+not yet read back from the object (docs/design/HARDENING.md, D1b3b).
+The sections GNU `as` writes from the rows (`.debug_line`,
+`.debug_info` and their companions) are not loaded and not in the
+model: the rows are unverified metadata.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass
@@ -589,7 +618,7 @@ would fit:
   X86Asm.x86_64` and whose sections are Kraken directives);
 - the C memory: `C.Mem.addrBound := 2 ^ 47`, x86-64's lower canonical
   half (an AArch64 user address space is usually `2 ^ 48`), and the
-  System V layouts assumed in `C/Value.lean`'s documentation;
+  System V layouts assumed in `C/Layout.lean`'s documentation;
 - the C semantics' System V rules, which take `T` but follow x86-64
   whatever it is: `C.localAlign` gives an automatic array of 16 bytes or
   more 16-byte alignment (the SysV x86-64 rule, GCC's behaviour there);
@@ -717,10 +746,13 @@ definition, though C17 6.9p3 does (a constraint, which GCC diagnoses in
 pedantic C17): such a unit is inside the totality domain. The units' own linking
 conditions, a premise, are the model's well-formedness check
 (`C.Linked.WF`), not a complete C17 link check. It compares the
-declarations of a name only among the symbols the units define or use
-(`Linked.syms`), so `extern int x;` in one unit and `extern long x;` in
-another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
-compatible types. And it compares alignments by divisibility
+types of a name's declarations only among the symbols the units define
+or use (`Linked.syms`), so `extern int x;` in one unit and `extern long
+x;` in another, with `x` unused, pass, though C17 6.2.2p2 and 6.2.7p2 ask
+compatible types. Its name guard (`Linked.WF.noreturnNames`) compares
+every function declaration with external linkage, used or not: an unused `_Noreturn int f(void);`
+in one unit and an unused `int r(void) __asm__("f");` in another fail
+it. And it compares alignments by divisibility
 (`Linked.WF.alignDef`), not the specifiers C17 6.7.5p8 asks to be
 equivalent, so `_Alignas(16) int g[6] = {1};` with `extern
 _Alignas(4) int g[6];` in another unit passes the intake and the link
@@ -1742,7 +1774,11 @@ assumes of the other code in the process:
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
-  The slice refuses `volatile`, so no compiled unit has one yet.
+  The slice refuses `volatile` on the objects and accesses it checks (an
+  unused declaration, and an unused table entry's members, are not
+  checked for it; the incomplete-entry check covers the whole table),
+  so no compiled
+  unit's linked modelled storage has a volatile byte yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -2933,7 +2969,7 @@ written, `Driver.VisAttr`, below). What is trusted:
   theorems'.
 * **The driver.** `Driver/Build.lean` (`verifiedUnhonoured`) refuses
   the visibilities the backend does not carry out; the unit record
-  (`vcc-unit-6`) and the AST record carry the visibility, and the
+  (`vcc-unit-7`) and the AST record carry the visibility, and the
   record's proof identity includes `hiddenDefault`.
 
 ### The dynamic loader (lane D, dynamically linked executables)
@@ -4184,7 +4220,7 @@ relocations against `.text`. These unwind tables are
   `__builtin_alloca` call anywhere in the unit), not by `compileObj`, so
   the totality statements and `Correctness.lean` are unchanged. The
   setting is recorded in both unit notes (`UnitRecord.Record.stackClash`,
-  `vcc-unit-6`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
+  `vcc-unit-7`; `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and the AST
   record (`config.codegen.stackClashProtection`), and every path that
   compiles or replays a unit re-runs the gate from the setting it
   compiles or replays under (the compile, the frozen compile, a note's

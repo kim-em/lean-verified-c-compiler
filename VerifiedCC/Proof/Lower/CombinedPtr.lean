@@ -254,7 +254,7 @@ no completion. -/
 theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.Mem} {p : C.Ptr}
     {fp : C.Footprint} {b off : Nat} (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ δ cs ρ' m') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') : ¬ PTail r δ sz p fp al b off m₁ x := by
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') (hnv : NoVolMem m₁) : ¬ PTail r δ sz p fp al b off m₁ x := by
   rintro ⟨q, q', m₂, rfl, hpa, hst, -⟩
   apply hn
   have hld := ptrStage_loaded h
@@ -284,7 +284,7 @@ theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.
     obtain ⟨rfl, rfl⟩ := hc
     rename_i q₀' hpa₀
     cases ptrAdd_det hpa hpa₀
-    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst⟩
+    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst ((noVolMem_commitAdd hnv _ _).hit _ _ _)⟩
 
 /-- **The lowered store of the stages**: the lowered memory after it is
 the store of the computed pointer into the memory after the `ptrAdd`. -/

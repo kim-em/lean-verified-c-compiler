@@ -364,19 +364,21 @@ end
 theorem cw_eq_ew {X : Ctx} {m : Mem} {e : Ast.Expr} (hg : Good X m e) : cw e = ew e := by
   induction e using cw.induct with
   | case3 a ty cat loc ih =>
-    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩
+    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, _, _, h, _⟩
     · obtain ⟨v, hv⟩ := isSome_iff.mp hv
       obtain ⟨-, x, hx, -⟩ := pureVal_logNot_inv hv
       simp [cw, ew, ih (.inl (by simp [hx]))]
     · cases h
     · simp [ptrVal] at hv
     · cases h
+    · cases h
   | case4 e h₁ h₂ h₃ => rw [cw.eq_4 e h₁ h₂ h₃]
   | _ =>
-    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩
+    rcases hg with hv | ⟨_, _, _, h, _⟩ | hv | ⟨_, _, _, _, h, _⟩ | ⟨_, _, _, _, _, h, _⟩
     · simp [pureVal] at hv
     · cases h
     · simp [ptrVal] at hv
+    · cases h
     · cases h
 
 theorem PE.wc {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) : Wc r = W r := by

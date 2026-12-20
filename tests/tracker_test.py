@@ -291,6 +291,16 @@ check("collect: a located bounds.size is a failure line, bounds.params a refusal
       and not collect.BUG.search("a.c:3:5: error: the function 'f' has 40 parameters [bounds.params]"))
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
+check("classify: a noreturn GCC ignores waits for the frontend",
+      gen.classify("slice.noreturn-attribute", "the attribute 'pure' on a function declared noreturn", rules)
+      == "frontend")
+check("classify: _Noreturn main is unsupported, not further function forms",
+      gen.classify("slice.function", "the function 'main' is _Noreturn; C17 6.7.4p4 forbids a function "
+                   "specifier on main", rules) == "unsupported"
+      and gen.classify("slice.function", "the function 'entry' is _Noreturn and has the symbol 'main', "
+                       "outside the slice", rules) == "unsupported"
+      and gen.classify("slice.asm-shared", "the function 'h' is _Noreturn and its symbol 'h2' is not its C "
+                       "name or is shared with another C name (__asm__), outside the slice", rules) == "asm")
 # const and restrict are in the intake (#222): a refused type that quotes
 # const is refused for its other part.
 check("classify: a qualified type is refused for what is not const",
@@ -2239,8 +2249,11 @@ try:
           and all(r_ == (None, None) for r_ in good_sums_)
           and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
-    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
-          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
+    check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
+          and sums0_.get("cells") == "First chain sums to 63042"
+          and sums0_.get("words") == "Word checksum is 45442d69"
+          and sums0_.get("records") == "Record checksum is a0ac0164")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")

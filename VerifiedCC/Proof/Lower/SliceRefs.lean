@@ -412,7 +412,7 @@ theorem check_parts {fl : Bool} {p : Program} (h : InSliceAt fl p) :
     (defsOf fl p).rejections.isEmpty = true ∧ (declsOf fl p).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact ⟨h.1.1.1.2, h.1.1.2⟩
+  exact ⟨h.1.1.1.1.2, h.1.1.1.2⟩
 
 /-- **The slice's references cover the used symbols.** -/
 theorem used_refs {fl : Bool} {p : Program} (h : InSliceAt fl p) : ∀ s ∈ C.usedSyms p, s ∈ (defsOf fl p).refs := by
@@ -488,7 +488,7 @@ theorem checkFunction_prototyped {fl : Bool} {f : FunctionDecl} (h : (checkFunct
     f.type.prototyped = true := by
   unfold checkFunction at h
   simp only [rej_append, isEmpty_append] at h
-  have := h.1.1.1.1.1.1
+  have := h.1.1.1.1.1
   unfold checkFunType at this
   simp only [rej_append, isEmpty_append] at this
   have := this.1.1
