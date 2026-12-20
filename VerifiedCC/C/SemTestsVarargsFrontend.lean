@@ -114,7 +114,7 @@ def shapesOf (ss : List Stmt) : List (String × Nat × Bool) :=
 /-- **The macros' nodes:** `va_start` has the one operand `ap` (no
 `parmN`), `va_copy` two, `va_end` one, `va_arg` one, of the type read;
 each operand is the `va_list` decayed to a pointer to the structure, as
-`Red.vaStart` ... `Red.vaArgOvf` take it. -/
+`Red.vaStart` ... `Red.vaArgSseOvf` take it. -/
 theorem frontend_va_nodes : True := by
   run_tac do
     expectOk (withProgram fun p => (stmtsOf p "f").map shapesOf)

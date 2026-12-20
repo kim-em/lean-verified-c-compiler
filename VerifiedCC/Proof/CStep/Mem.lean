@@ -495,6 +495,12 @@ theorem vaListGet_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off gp : Nat} {ovf 
   | mk _ _ h₁ h₂ h₃ =>
     exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
 
+theorem vaListGetFp_pres {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {ovf reg : Ptr}
+    (h : VaListGetFp m p b off m' fo ovf reg) : Pres m m' := by
+  cases h with
+  | mk _ _ h₁ h₂ h₃ =>
+    exact (commit_pres m p true).trans ((decode_pres h₁).trans ((vaPtrField_pres h₂).trans (vaPtrField_pres h₃)))
+
 /-- A bit-field read keeps the invariant: it only exposes (`Mem.BFRead`). -/
 theorem bfRead_pres {m m' : Mem} {bf : BitFieldLayout} {b : BlockId} {o : Nat} {v : Val}
     (h : BFRead m bf b o m' v) : Pres m m' := by

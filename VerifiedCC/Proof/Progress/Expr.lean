@@ -330,12 +330,10 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
     exact (vaListGet_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (vaListGet_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
-  | vaArgSse _ _ hg _ hd _ _ hl =>
-    exact (vaListGet_pres hg).trans ((decode_pres hd).trans
-      ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _))))
-  | vaArgSseOvf _ _ hg _ hd _ _ hl =>
-    exact (vaListGet_pres hg).trans ((decode_pres hd).trans
-      ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _))))
+  | vaArgSse _ _ hg _ _ hl =>
+    exact (vaListGetFp_pres hg).trans ((commitAdd_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hl =>
+    exact (vaListGetFp_pres hg).trans ((commit_pres _ _ _).trans ((load_pres hl).trans (setAt_pres _ _ _ _)))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs =>
     exact (loadV_pres hl).trans ((conv_pres hc₁).trans ((conv_pres hc₂).trans (store_pres hs)))
   | fincDec _ _ _ hl _ hs => exact (load_pres hl).trans (store_pres hs)

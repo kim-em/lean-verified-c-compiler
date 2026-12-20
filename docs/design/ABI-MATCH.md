@@ -1425,7 +1425,10 @@ counterparts; see the bullet above).
     outside the stack needs a C-level restriction.
   - **Recommend (a).**
 - **Q4. An environment-started `va_list` passed in.** (Historical:
-  settled by the layout semantics, §8's note of 2026-12-20, which keeps
+  settled by the layout semantics, §8's note of 2026-12-20. A callback
+  declared with a `va_list` parameter is still outside the ABI domain,
+  `DefCovered`; a covered callback given a pointer to the list, through
+  `void *`, reads the environment-owned areas under the layout rules,
   `VaEnvArea`.)
   - (a) Restriction for now (envBad via `DefCovered`, which takes
     `SigCovered .in`'s `va_list` exclusion to the body's parameters).

@@ -2543,8 +2543,9 @@ complex result is allowed (its premise excludes only structure and union
 results, and `vaLayout` places an empty list of variadic arguments), so
 `double _Complex f(int n, ...)` called as `f(0)` enters and returns as a
 non-variadic call does on x86-64; a complex argument is not, named or
-variadic: `vaLayout` has no place for it (`vaClass`), so
-`CallStep.internalVa` does not step, and `VaCallOut` (outside the
+variadic: neither `vaFixed` (for a named one) nor `vaLayout` (for a
+variadic one; the case this theorem checks) has a place for it
+(`vaClass`), so `CallStep.internalVa` does not step, and `VaCallOut` (outside the
 domain, not `Step.callUB`) covers `f(0, z)` whether or not `f` reads
 it. -/
 theorem cplx_va_paths (u gp fo o : Nat) (v : Val) :

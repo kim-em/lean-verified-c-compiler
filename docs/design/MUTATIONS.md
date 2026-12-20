@@ -3789,8 +3789,9 @@ still refuses both. The bit-field rules of literals (`Red.litPickBF` to
 
 One mutation per new rule of docs/C-SEMANTICS.md, *Variadic functions*
 (and for the `variadic = false` premise the rule adds to
-`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test
-that every INTEGER `va_arg` step from an area the units own reads a
+`CallStep.internal` and `internalVol`). `va_arg_reads_slot` is the test,
+on the fixtures' shape (`ap` at block 0, the areas at blocks 1 and 2,
+whole pointers), that every INTEGER `va_arg` step from an area the units own reads a
 slot holding an argument of an agreeing type, and
 `va_arg_sse_reads_slot` its SSE counterpart (an environment-owned area
 is read as bytes, `VaEnvArea`); the tests of the undefined cases (`va_arg_past_last_no_step`,
@@ -3837,7 +3838,8 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-class-double` | C/Varargs | vaClass: a floating type has no class, so a `double` has no layout | C/SemTestsVarargs `layout_double_reg` | not measured |
 | `va-entry-fp` | C/Step | CallStep.internalVa: `fp_offset` starts at 0, not past the general-purpose registers | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-arg-sse-advance` | C/Expr | Red.vaArgSse: `fp_offset` advances by 8, not 16 | C/SemTestsVarargs `va_arg_double_reg` | not measured |
-| `va-arg-sse-gp` | C/Expr | Red.vaArgSse: the slot's cursor is matched on `gp_offset` too | C/SemTestsVarargs `va_arg_double_skips_int` | not measured |
+| `va-arg-sse-needs-gp` | C/Expr | Red.vaArgSse: the list must also read as `VaListGet`, so an indeterminate `gp_offset` blocks an SSE read | C/SemTestsVarargs `va_arg_double_no_gp` | not measured |
+| `va-get-fp-field` | C/Varargs | VaListGetFp: decodes `gp_offset` in place of `fp_offset` | C/SemTestsVarargs `getFp_fields` | not measured |
 | `va-arg-sse-cursor` | C/Expr | Red.vaArgSse: the register slot's record is not matched on `overflow_arg_area` | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
 | `va-arg-sse-type` | C/Expr | Red.vaArgSse: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |
 | `va-arg-sse-ovf-type` | C/Expr | Red.vaArgSseOvf: no type check against the slot's argument | C/SemTestsVarargs `va_arg_sse_reads_slot` | not measured |

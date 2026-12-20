@@ -2274,9 +2274,9 @@ format has no rule). -/
   offset 4 of the structure, at most `176 - 16`, the value is read at
   `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (GCC tests
   `fp_offset > 175` instead, which agrees on every offset the layout
-  produces.) `VaListGet` decodes `gp_offset` and the two pointers, so
-  `gp_offset` must be determinate too, though the read does not use it;
-  `fp_offset` is decoded here. The checks
+  produces.) The list is read by `VaListGetFp`, which decodes
+  `fp_offset` and the two pointers but not `gp_offset`, which the read
+  does not use. The checks
   are `vaArgReg`'s, with the slot's cursor matched on `fp_offset` and
   `overflow_arg_area`: the other bank's register offset is ignored, so
   a `va_arg` of one class does not ask that the register arguments of
@@ -2288,32 +2288,28 @@ format has no rule). -/
   (`VaArgOK`); an environment-owned area is read as bytes (`VaEnvArea`,
   by the block's owner: writes into an area the units own leave its
   records in force), at any type of the class. -/
-  | vaArgSse {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo q bq oq m₂ v u t sg bo oo blk} :
+  | vaArgSse {ap ty p fp m b off m₁ fo ovf reg c q bq oq m₂ v u t sg bo oo blk} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →
-      Mem.Decode m₁ (.int 4 false) (Mem.getBytes blk₁ (off + 4) 4) m₁' (.int fo) →
-      fo.toNat + 16 ≤ vaFpEnd →
-      m₁'.PtrAdd (m₁'.norm reg) fo.toNat q → (m₁'.commitAdd reg fo.toNat).Load c 8 q bq oq m₂ v →
-      ((VaCursor m₁' ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo.toNat, bo, oo) ∧
-          VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁' bq) →
+      VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
+      m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
+          VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 4) ((bytesOfInt 4 (fo.toNat + 16)).map .int))
+        (m₂.setAt b (off + 4) ((bytesOfInt 4 (fo + 16)).map .int))
   /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
   once the vector registers are used up (`fp_offset` above `176 - 16`):
   the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
   past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s, but
   `overflow_arg_area` must name an area (`VaCursor`) even for an
   environment-owned one, as it is the address read. -/
-  | vaArgSseOvf {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo bo oo bq oq m₂ v u t sg blk} :
+  | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk} :
       vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
-      VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →
-      Mem.Decode m₁ (.int 4 false) (Mem.getBytes blk₁ (off + 4) 4) m₁' (.int fo) →
-      vaFpEnd < fo.toNat + 16 →
-      VaCursor m₁' ovf bo oo →
-      (m₁'.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
-      ((m₂.vaSlots bq oq = some (u, t, sg, fo.toNat, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
-        VaEnvArea m₁' bq) →
+      VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
+      VaCursor m₁ ovf bo oo →
+      (m₁.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
+      ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8))))
