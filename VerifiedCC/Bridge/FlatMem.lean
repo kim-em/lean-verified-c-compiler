@@ -114,10 +114,11 @@ emission proof covers the difference (`Proof.Emit.EnvMirror`,
 
 instance (lo sp a : Nat) : Decidable (below lo sp a) := inferInstanceAs (Decidable (_ ∧ _))
 
-/-- The capacity of a pending call out's argument window: the bytes
-above the call's return slot that the environment may use while the
-call is pending (`Target.Open.argWindow`; `Proof.Emit.argWindow_eq`
-checks the two agree). -/
+/-- The maximum extent of a pending call out's argument window above the
+call's return slot (`Target.Open.argWindow`; `Proof.Emit.argWindow_eq`
+checks the two agree). The window is cut at the stack's top, and what
+the environment may change there is the target's (`Target.Open.envBound`,
+`Target.Open.FreeStack`). -/
 def argWindow : Nat := 128
 
 /-- `x` lies in the argument window of a pending call out made with

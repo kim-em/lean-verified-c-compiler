@@ -23,8 +23,9 @@ linked bytes.
 
 That the model is the program's is part of the object (`Object.Models`,
 decision 53): each section of the model is the corresponding section of
-the program item by item (its CFI directives aside, which put no bytes in
-the section), each with the size the asm library's encoder
+the program item by item (its CFI directives and `.loc` line entries
+aside, which put no bytes in the section), each with the size the asm
+library's encoder
 gives it, and each symbol definition of the model is one of the
 program's symbols. What remains trusted is that the asm library's printer
 and the assembler encode each Kraken directive in that size
@@ -106,9 +107,9 @@ directive is itself, with its size; zero fill and alignment padding are
 `Link.blank` of their size, which in `.text` the model does not describe
 (execution never enters it) and in `.rodata`, `.data` and `.bss` stands
 for zero bytes (`Link.Linked.dirBytes`, the zero-initialised `.bss`).
-CFI directives are not items of the model (`itemsModel` passes over
-them). Other items (`.loc`, comments, assembler-filled alignment) have
-none, and refuse the object. -/
+CFI directives and `.loc` line entries are not items of the model
+(`itemsModel` passes over them). Other items (comments,
+assembler-filled alignment) have none, and refuse the object. -/
 def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
   | .kraken d => (dirSize? d).map (⟨d, ·⟩)
   | .zero n => some (Link.blank n)
@@ -119,10 +120,17 @@ def itemDir (pos : Nat) : Item X86Asm.x86_64 → Option Link.SDir
 directive (`.cfi_startproc`, `.cfi_def_cfa_offset`, ...) puts no bytes in
 its section: the assembler writes the call frame information it describes
 into `.eh_frame`, which the model does not describe. So it has no model
-directive and moves no offset. -/
+directive and moves no offset. Nor does a `.loc` line entry
+(`.loc file line column`): it sets the source position of the
+instructions that follow, and any line row the assembler writes for it
+goes into `.debug_line` (one with no instruction after it in its section
+gives none), which the model does not describe either; the file table
+it numbers into (`Program.files`) is a field of the program, not an
+item. -/
 def itemsModel : Nat → List (Item X86Asm.x86_64) → Option (List Link.SDir)
   | _, [] => some []
   | pos, .cfi _ :: its => itemsModel pos its
+  | pos, .loc _ _ _ :: its => itemsModel pos its
   | pos, it :: its => do
     let d ← itemDir pos it
     let ds ← itemsModel (pos + d.size) its

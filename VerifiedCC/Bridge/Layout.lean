@@ -111,9 +111,10 @@ def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.
 /-! ### Well-formedness -/
 
 /-- The function may call out of the units: it has an indirect call, or
-a direct call of a symbol of external linkage other than itself (as the
-back end's `Frame.callsOut` asks; a call of another unit's function
-counts, as the unit cannot tell). -/
+a direct call of a symbol of external linkage other than itself (the
+external-boundary cases of the back end's `Frame.callsOut`, which also
+gives the outgoing area to a direct call of more than six arguments; a
+call of another unit's function counts, as the unit cannot tell). -/
 def _root_.VerifiedCC.IR.Cfg.Func.callsOut (f : Cfg.Func) : Bool :=
   f.blocks.any fun (_, b) => b.body.any fun
     | .op (.call _ (.direct g) _ _) => !g.internal && g != f.name

@@ -133,9 +133,10 @@ theorem selBody_sub {opt : List Rules.Rule} {x : Cfg.Inst} :
       exact ⟨k', fun y hy => List.mem_append_right _ (hk y hy)⟩
 
 /-- **A function that may call out selects to one that has the outgoing
-area** (`Cfg.Func.callsOut`, `callsOut`): its call out selects to a
-`call` or `callInd` of the same symbol, which register allocation and SSA
-destruction keep. -/
+area** (`Cfg.Func.callsOut`, `callsOut`): a direct call out selects to
+a `call` of the same symbol, an indirect one to a `callInd` through the
+register holding the selected pointer, and register allocation and SSA
+destruction keep both. -/
 theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut = true) :
     callsOut (prepareFunc (Select.selFunc opt f)) = true := by
   unfold Cfg.Func.callsOut at h
