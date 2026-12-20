@@ -111,8 +111,9 @@ and its theorem inputs with the record's `identity`.
 files, with the same `lean-cc` and the same preprocessing environment,
 writes byte-identical objects and records (`tests/driver/ast-record.sh`
 checks this). At a debug level above 0 the same directory includes the
-same `PWD`: GNU `as` writes it as the compilation directory
-(`DW_AT_comp_dir`), so another spelling of the same directory gives
+same `PWD` for a unit with code: GNU `as` writes it as the compilation
+directory (`DW_AT_comp_dir`) of the debug sections it writes for such a
+unit (a data-only unit gets none), so another spelling of the same directory gives
 another object, until D1b3b controls that name (docs/design/HARDENING.md).
 The preprocessing environment includes the environment
 variables the preprocessor reads (`CPATH`, `C_INCLUDE_PATH`), the time

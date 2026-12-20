@@ -57,7 +57,7 @@ the proof identity names the optimisation level too
 as provenance, and a frozen unit is compiled and replayed at it. A
 record of another version is refused (`producerOf`) before its other
 fields are read; no older version is read compatibly (greenfield), and
-this lean-cc's version 4 also requires the PIC fields
+version 4 also required the PIC fields, as this lean-cc's version 5 does
 (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
@@ -395,6 +395,14 @@ def stackClashOf (j : Json) : Except String Bool := do
   | .bool b => return b
   | _ => throw "the record's stack-clash setting is not a boolean"
 
+/-- A record's debug level, `config.codegen.debugLevel`: 0, 1 or 2. The
+proof identity reads it alone (`identityOfInputs`: whether it is above
+0 is `Compile.Opts.debugLines`); `debugOf` reads it with the version. -/
+def debugLevelOf (j : Json) : Except String Nat := do
+  let some l := (natOf? (← field j ["config", "codegen", "debugLevel"])).filter (· ≤ 2)
+    | throw "the record's debug level is not 0, 1 or 2"
+  return l
+
 /-- A record's debug settings, `config.codegen.debugLevel` and
 `config.codegen.dwarfVersion`: the level 0, 1 or 2, and the DWARF version
 0 at level 0, else 2 to 5 (as a unit record's, `UnitRecord.debugOfWord`).
@@ -402,8 +410,7 @@ At a level above 0 the unit is compiled with line rows
 (`Compile.Opts.debugLines`); the version is an assembler option, outside
 the assembly. -/
 def debugOf (j : Json) : Except String (Nat × Nat) := do
-  let some l := (natOf? (← field j ["config", "codegen", "debugLevel"])).filter (· ≤ 2)
-    | throw "the record's debug level is not 0, 1 or 2"
+  let l ← debugLevelOf j
   let some v := natOf? (← field j ["config", "codegen", "dwarfVersion"])
     | throw "the record's DWARF version is not a number"
   unless (l == 0 && v == 0) || (l > 0 && 2 ≤ v && v ≤ 5) do
@@ -453,7 +460,7 @@ def identityOfInputs (j : Json) : Except String String := do
   let hidden ← hiddenOf j
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc knows"
-  let (dl, _) ← debugOf j
+  let dl ← debugLevelOf j
   return (Json.obj #[("unit", .str doc),
     ("opts", .obj #[("unitTag", .str (← strField j ["config", "unitTag", "tag"])),
                     ("profile", profileJson prof),
@@ -473,6 +480,9 @@ def identity (j : Json) : Except String String := do
     throw "the file is not an AST record"
   unless isNat j ["version"] formatVersion do
     throw s!"an AST record of another version than this lean-cc's ({formatVersion}) has no identity here"
+  -- A record's debug settings are a pair `debugOf` reads back, though
+  -- the identity names the level alone.
+  let _ ← debugOf j
   identityOfInputs j
 
 /-- Do two records name the same unit (`identity`: the same post-intake

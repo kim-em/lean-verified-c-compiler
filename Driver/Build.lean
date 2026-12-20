@@ -441,8 +441,10 @@ def generatedAsmArgs (o : Options) : Except String (Array String) := do
 /-- The assembler option that sets the DWARF version of a C unit's line
 table and compilation unit, at a debug level above 0
 (`Codegen.dwarfVersionOf`): GNU `as` 2.41 writes version 3 without it.
-The rows themselves are in the assembly (`.loc`); `gcc -g` is not
-passed, so `as` writes no line rows for the assembly's own lines. -/
+The rows are the assembly's own numbered `.file` and `.loc` directives,
+which name the C source: with them `as` writes no rows for the lines of
+the assembly file (without them, `--gdwarf-N` alone would make it write
+rows naming the `.s` file). -/
 def debugAsmArgs (c : Codegen) : Array String :=
   if c.debugLines then #[s!"-Wa,--gdwarf-{c.dwarfVersionOf}"] else #[]
 

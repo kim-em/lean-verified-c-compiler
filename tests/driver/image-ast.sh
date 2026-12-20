@@ -535,11 +535,11 @@ else fail "setup: lb1.o at -O1: $(tail -2 lb1.o.log lb1.o.fx.log)"; fi
 # An AST record of an earlier version (4, before the debug settings),
 # otherwise valid, is refused by version in both the image check and the
 # checked link.
-py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":5," in s; open(sys.argv[2],"w").write(s.replace("\"version\":5,", "\"version\":4,", 1))' b.o.vcc.json bv3.json || fail "setup: bv3.json"
+py 'import sys; s=open(sys.argv[1]).read(); assert "\"version\":5," in s; open(sys.argv[2],"w").write(s.replace("\"version\":5,", "\"version\":4,", 1))' b.o.vcc.json bv4.json || fail "setup: bv4.json"
 refused "check: a version-4 AST record is refused" "another version" lk18.log \
-  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv3.json
+  "$cc" --check-image=app --ast-record=a.o.vcc.json --ast-record=bv4.json
 refused "driver: a version-4 AST record is refused" "another version" lk19.log \
-  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv3.json)
+  "$cc" -nostdlib a.o b.o -o lk19 $(fr a.o.vcc.json bv4.json)
 
 echo "image-ast: $passes passed, $fails failed"
 [ "$fails" -eq 0 ]

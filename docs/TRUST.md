@@ -273,8 +273,11 @@ that the record writer (`CUnit.recordOf`, `UnitRecord.debugWord`)
 stores the level and DWARF version the unit was compiled at, and the
 replay (`UnitRecord.decode`, `CUnit.replayDriverOptions`,
 `CUnit.compileRecorded`) recompiles with them; that the AST record's
-identity names the value its unit was compiled with and its checker
-compares the recorded level and version with the unit note's; and that
+identity names the value its unit was compiled with; that the checker
+of a record written for a compiled unit (`AstRecord.checkSource`)
+compares the recorded level and version with the unit note's, while the
+checker of a frozen record (`AstRecord.checkFrozen`) requires level 0
+and version 0; and that
 a frozen compile and `ImageCert.check`'s reconstruction use `false`, the
 only value a frozen unit is compiled with. A unit's DWARF version is an
 assembler option (`Build.debugAsmArgs`, `--gdwarf-N`), outside the

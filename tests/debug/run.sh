@@ -39,6 +39,8 @@ fail() { echo "FAIL debug: $1"; nfail=$((nfail + 1)); nres=$((nres + 1)); }
 # A SKIP is a result line too: tests/run.sh's sub_harness counts it.
 skip() { echo "SKIP debug: $1"; nres=$((nres + 1)); }
 trailer() { echo "debug: $nres results"; }
+# has GREP-ARGS: grep -q of standard input that reads all of it (#58).
+has() { local r; grep -q "$@"; r=$?; cat > /dev/null; return $r; }
 cc="$root/.lake/build/bin/lean-cc"
 [ -x "$cc" ] || { fail "no lean-cc at $cc (lake build first)"; trailer; exit 1; }
 # The fixtures are compiled from a copy, by relative name, so that the
@@ -65,8 +67,11 @@ for h in sh:
 dbgsecs() { local t; t=$(secs "$1") || return 1; grep -cE '^\.(z?debug|gnu_debug)' <<< "$t" || :; }
 # The DWARF version of an object's first compilation unit, and of its
 # first line program; empty when it has none.
-civer() { LC_ALL=C readelf --debug-dump=info "$1" 2>/dev/null | awk '/^ +Version:/ { print $2; exit }'; }
-lnver() { LC_ALL=C readelf --debug-dump=rawline "$1" 2>/dev/null | awk '/^ +DWARF Version:/ { print $3; exit }'; }
+# Each fails if readelf does.
+civer() { local t; t=$(LC_ALL=C readelf --debug-dump=info "$1" 2>/dev/null) || return 1; awk '/^ +Version:/ { print $2; exit }' <<< "$t"; }
+lnver() { local t; t=$(LC_ALL=C readelf --debug-dump=rawline "$1" 2>/dev/null) || return 1; awk '/^ +DWARF Version:/ { print $3; exit }' <<< "$t"; }
+# crow OBJ: whether OBJ's decoded line table has a row of calls.c.
+crow() { local t; t=$(LC_ALL=C readelf --debug-dump=decodedline "$1" 2>/dev/null) || return 1; grep -qE '^calls\.c +[0-9]+ ' <<< "$t"; }
 # field12 OBJ: the debug field of OBJ's one unit record; fails without one.
 field12() {
   python3 -I -c 'import sys
@@ -99,9 +104,11 @@ while IFS='|' read -r flags level want; do
     else fail "levels: '$flags': debug sections ($nl here, $ng gcc's) or a debug field '$f12', expected none"; fi
     continue
   fi
-  l="$(civer lv.o)/$(lnver lv.o)"; g="$(civer lv-gcc.o)/$(lnver lv-gcc.o)"; gl=$(gcclevel lv-gcc.o)
-  if [ "$l" = "$want/$want" ] && [ "$g" = "$want/$want" ] && [ "$gl" = "$level" ] && [ "$f12" = "g$level:$want" ]; then
-    pass "levels: '$flags': level $level (gcc's DIEs, the record's g$level:$want), DWARF $want in .debug_info and .debug_line, as gcc's"
+  if ! l="$(civer lv.o)/$(lnver lv.o)" || ! g="$(civer lv-gcc.o)/$(lnver lv-gcc.o)" || ! gl=$(gcclevel lv-gcc.o); then
+    fail "levels: '$flags': readelf cannot read an object"; continue
+  fi
+  if [ "$l" = "$want/$want" ] && [ "$g" = "$want/$want" ] && [ "$gl" = "$level" ] && [ "$f12" = "g$level:$want" ] && crow lv.o; then
+    pass "levels: '$flags': level $level (gcc's DIEs, the record's g$level:$want), DWARF $want in .debug_info and .debug_line, as gcc's, with calls.c's rows"
   else fail "levels: '$flags': versions (info/line) $l here, $g gcc's, gcc's level $gl, record '$f12'; expected level $level, $want/$want"; fi
 done <<'EOF'
 |0|-
@@ -131,6 +138,15 @@ done <<'EOF'
 -ggdb0|0|-
 EOF
 
+# A unit without code (data alone) at -g records the setting and has no
+# rows and no debug section; its pre-note assembly is -g0's.
+printf 'int datum = 3;\nextern int other;\n' > data.c
+if "$cc" -g -c data.c -o dg.o 2> lv.err && "$cc" -g -S data.c -o dg.s 2>> lv.err && "$cc" -g0 -S data.c -o d0.s 2>> lv.err \
+   && f=$(field12 dg.o) && n=$(dbgsecs dg.o) && [ "$f" = g2:5 ] && [ "$n" = 0 ] \
+   && cmp -s <(sed '/\.note\.vcc\.unit/,$d' dg.s) <(sed '/\.note\.vcc\.unit/,$d' d0.s); then
+  pass "levels: a unit without code at -g records g2:5, has no debug section, and its assembly before the note is -g0's"
+else fail "levels: the unit without code at -g: '${f:-?}', ${n:-?} debug sections: $(head -1 lv.err)"; fi
+
 # --- Refused: level 3, which a later bare -g, -ggdb, -gdwarf or
 #     -gdwarf-N does not lower (gcc keeps its macro information).
 for flags in -g3 -ggdb3 "-g3 -g" "-g3 -ggdb" "-g3 -gdwarf" "-g3 -gdwarf-4" "-g1 -g3"; do
@@ -144,10 +160,10 @@ done
 # --- The modifiers. Positive: refused at -g, by name; accepted at -g0.
 for m in -gcolumn-info -gstrict-dwarf -grecord-gcc-switches -gstatement-frontiers -gvariable-location-views \
          -ginline-points -gas-locview-support -gz -gz=zlib; do
-  rm -f md.o md0.o
-  if "$cc" -g "$m" -c calls.c -o md.o 2> md.err; then fail "modifiers: -g $m was accepted"
-  elif grep -qF "lean-cc: '$m' is not supported" md.err && [ ! -e md.o ]; then
-    if "$cc" -g0 "$m" -c calls.c -o md0.o 2> md.err && n=$(dbgsecs md0.o) && [ "$n" = 0 ]; then pass "modifiers: $m refused at -g, accepted at -g0 (no debug section)"
+  rm -f md.o md1.o md0.o
+  if "$cc" -g "$m" -c calls.c -o md.o 2> md.err || "$cc" -g1 "$m" -c calls.c -o md1.o 2>> md.err; then fail "modifiers: -g or -g1 $m was accepted"
+  elif [ "$(grep -cF "lean-cc: '$m' is not supported" md.err)" = 2 ] && [ ! -e md.o ] && [ ! -e md1.o ]; then
+    if "$cc" -g0 "$m" -c calls.c -o md0.o 2> md.err && n=$(dbgsecs md0.o) && [ "$n" = 0 ]; then pass "modifiers: $m refused at -g and -g1, accepted at -g0 (no debug section)"
     else fail "modifiers: $m at -g0: $(head -1 md.err)"; fi
   else fail "modifiers: -g $m: $(head -1 md.err)"; fi
 done
@@ -159,7 +175,7 @@ lacks() {
   local s=$1 o=$2 why= sec info line
   sec=$(secs "$o") && info=$(LC_ALL=C readelf --debug-dump=info "$o") && line=$(LC_ALL=C readelf --debug-dump=rawline "$o") || return 1
   [ -n "$info" ] && [ -n "$line" ] || return 1
-  { [ "$(grep -c '^\s*\.loc ' "$s")" -gt 0 ] && ! grep -E '^\s*\.loc ' "$s" | grep -qvE '^\s*\.loc [0-9]+ [0-9]+ 0$'; } || why="$why; a .loc with a column or view (or none)"
+  { [ "$(grep -c '^\s*\.loc ' "$s")" -gt 0 ] && ! grep -E '^\s*\.loc ' "$s" | has -vE '^\s*\.loc [0-9]+ [0-9]+ 0$'; } || why="$why; a .loc with a column or view (or none)"
   ! grep -qE 'Set column to [1-9]' <<< "$line" || why="$why; a column in .debug_line"
   ! grep -qE '^\.debug_(loclists|loc|rnglists|ranges|pubnames|pubtypes|gnu_pubnames|gnu_pubtypes|names|macro|macinfo) ' <<< "$sec" || why="$why; a location, range, pubnames or macro section"
   ! grep -qE '\.dwo |^\.zdebug' <<< "$sec" || why="$why; a split or zlib-gnu section"
@@ -169,7 +185,7 @@ lacks() {
     case $n in .debug*) (( 0x$f & 0x800 )) && why="$why; a compressed debug section ($n)" ;; esac
   done <<< "$sec"
   ! grep -qE 'DW_AT_dwo_name|DW_AT_GNU_dwo_name|DW_TAG_skeleton_unit|DW_TAG_inlined_subroutine|DW_AT_entry_pc|DW_AT_GNU_entry_view|DW_AT_call_' <<< "$info" || why="$why; split, inline-point or view attributes"
-  { grep -E 'DW_AT_producer' <<< "$info" | grep -q 'GNU AS' && ! grep -E 'DW_AT_producer' <<< "$info" | grep -qE ' -[a-zA-Z]'; } || why="$why; a producer with recorded switches"
+  { grep -E 'DW_AT_producer' <<< "$info" | has 'GNU AS' && ! grep -E 'DW_AT_producer' <<< "$info" | has -E ' -[a-zA-Z]'; } || why="$why; a producer with recorded switches"
   echo "${why#; }"
 }
 # Negative: accepted at -g, the assembly the plain -g assembly, and each
@@ -182,10 +198,12 @@ if "$cc" -g -S calls.c -o plain.s 2> md.err && "$cc" -g -c calls.c -o plain.o 2>
            -gno-variable-location-views -gno-inline-points -gno-as-locview-support -gno-pubnames -gno-gnu-pubnames \
            -gno-split-dwarf -gz=none; do
     rm -f neg.s neg.o ./*.dwo
+    rm -f neg0.o
     if "$cc" -g "$m" -S calls.c -o neg.s 2> md.err && cmp -s neg.s plain.s && "$cc" -g "$m" -c calls.c -o neg.o 2>> md.err \
+       && "$cc" -g0 "$m" -c calls.c -o neg0.o 2>> md.err && n0=$(dbgsecs neg0.o) && [ "$n0" = 0 ] \
        && w=$(lacks neg.s neg.o) && [ -z "$w" ] && ! ls ./*.dwo > /dev/null 2>&1 \
        && { case $m in -gno-strict-dwarf|-gno-statement-frontiers) cmp -s neg.o plain.o ;; *) true ;; esac; }; then
-      pass "modifiers: -g $m accepted, the assembly -g's, its object without the features$(case $m in -gno-strict-dwarf|-gno-statement-frontiers) echo ", and the -g object itself" ;; esac)"
+      pass "modifiers: -g $m accepted (and at -g0), the assembly -g's, its object without the features$(case $m in -gno-strict-dwarf|-gno-statement-frontiers) echo ", and the -g object itself" ;; esac)"
     else fail "modifiers: -g $m: $(head -1 md.err) ${w:-} $(cmp neg.s plain.s 2>&1 | head -1)"; fi
   done
 else fail "modifiers: the plain -g compile, or its output has '${pw:-}': $(head -1 md.err)"; fi
@@ -200,15 +218,19 @@ else fail "modifiers: -gno-column-info -gcolumn-info was accepted or refused oth
 # --- -fdebug-prefix-map=: refused at -g (the names are not mapped yet,
 #     D1b3b), accepted at -g0.
 rm -f pm.o
-if ! "$cc" -g -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err && grep -qF "'-fdebug-prefix-map=$out=/src' is not supported" pm.err && [ ! -e pm.o ]; then
-  if "$cc" -g0 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err; then pass "-fdebug-prefix-map=: refused at -g, accepted at -g0"
+if ! "$cc" -g -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err && ! "$cc" -g1 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2>> pm.err \
+   && [ "$(grep -cF "'-fdebug-prefix-map=$out=/src' is not supported" pm.err)" = 2 ] && [ ! -e pm.o ]; then
+  if "$cc" -g0 -fdebug-prefix-map="$out"=/src -c calls.c -o pm.o 2> pm.err; then pass "-fdebug-prefix-map=: refused at -g and -g1, accepted at -g0"
   else fail "-fdebug-prefix-map= at -g0: $(head -1 pm.err)"; fi
 else fail "-fdebug-prefix-map= at -g: accepted or refused otherwise: $(head -1 pm.err)"; fi
 
 # --- The entry points without line rows refuse -g (their option lists
 #     have no debug setting); -fsyntax-only, which emits nothing, takes
 #     -g and -fdebug-prefix-map= both.
-for c in "--emit-c-unit=ec.cu -g calls.c|--emit-c-unit=FILE takes only" \
+# --emit-c-unit's control: the same arguments without -g succeed.
+if "$cc" --emit-c-unit=calls.c -o ec.s 2> ep.err && [ -s ec.s ]; then pass "entry points: --emit-c-unit=calls.c -o ec.s (the control) is accepted"
+else fail "entry points: the --emit-c-unit control: $(head -1 ep.err)"; fi
+for c in "--emit-c-unit=calls.c -g -o ec.s|--emit-c-unit=FILE takes only" \
          "--compile-frozen -g --ast=x.json|'-g' is not an option of a frozen compile" \
          "--check-image=nosuch -g --c-unit=calls.c|'-g' is not an option of --check-image"; do
   IFS='|' read -r args msg <<< "$c"; read -r -a a <<< "$args"
@@ -244,7 +266,7 @@ PY
 if "$cc" -g -gdwarf-4 -c calls.c -o rc-g.o 2> rc.err && "$cc" -g0 -c main.c -o rc-0.o 2>> rc.err \
    && "$cc" -g -gdwarf-4 -S calls.c -o rc-g.s 2>> rc.err && "$cc" -g0 -S main.c -o rc-0.s 2>> rc.err; then
   if fg=$(field12 rc-g.o) && f0=$(field12 rc-0.o) && n0=$(dbgsecs rc-0.o) \
-     && [ "$fg" = g2:4 ] && [ -z "$f0" ] && [ "$(civer rc-g.o)" = 4 ] && [ "$n0" = 0 ]; then
+     && v=$(civer rc-g.o) && [ "$fg" = g2:4 ] && [ -z "$f0" ] && [ "$v" = 4 ] && [ "$n0" = 0 ]; then
     pass "records: the -g -gdwarf-4 unit records g2:4 and has DWARF 4; the -g0 unit records nothing and has no debug section"
   else fail "records: the debug fields are '${fg-?}' and '${f0-?}', or an object cannot be read"; fi
   rm -f rc-app
@@ -322,28 +344,25 @@ for l in t:
     assert int(f.group(1)) == n, l
     n += 1
     m = re.match(r"#\d+\s+(?:0x[0-9a-f]+ in )?(\w+) \(.*\) at (\S+):(\d+)$", l)
-    print(m.group(1), os.path.basename(m.group(2)) + ":" + m.group(3) if m else "?? ?")
+    print((m.group(1) + " " + os.path.basename(m.group(2)) + ":" + m.group(3)) if m else "?? ?")
 assert n > 0
 PY
 }
-want_files="h calls.c g calls.c f calls.c main main.c "
+# The breakpoint's line, then each call's: g's of h on line 10, f's of g
+# on 14, main's of f on line 4 of main.c.
+want_frames="h calls.c:6,g calls.c:10,f calls.c:14,main main.c:4,"
 if ! command -v gdb > /dev/null; then
   if [[ -v CI ]]; then fail "gdb: not installed, and CI is set (the hosted workflow installs it)"
   else skip "gdb: not installed (the hosted workflow installs it; under CI its absence fails)"; fi
 else
   if gcc -g -O0 calls.c main.c -o gdb-gcc 2> gd.err && frames gdb-gcc > gdb-gcc.fr \
-     && [ "$(head -1 gdb-gcc.fr)" = "h calls.c:6" ] \
-     && [ "$(sed 's/:.*//' gdb-gcc.fr | tr '\n' ' ')" = "$want_files" ]; then
+     && [ "$(tr '\n' ',' < gdb-gcc.fr)" = "$want_frames" ]; then
     for lvl in -O0 -O1; do
       rm -f "gdb$lvl"
       if "$cc" $lvl -g -fvcc-require-image-check calls.c main.c -o "gdb$lvl" 2> gd.err && frames "gdb$lvl" > "gdb$lvl.fr"; then
-        if [ "$lvl" = -O0 ] && cmp -s "gdb$lvl.fr" gdb-gcc.fr; then
-          pass "gdb: -O0: break calls.c:6 stops in h at calls.c:6, and bt names gcc -g's frames and lines ($(tr '\n' ',' < gdb-gcc.fr))"
-        elif [ "$lvl" = -O1 ] && [ "$(head -1 "gdb$lvl.fr")" = "h calls.c:6" ] \
-             && [ "$(sed 's/:.*//' "gdb$lvl.fr" | tr '\n' ' ')" = "$want_files" ] \
-             && ! grep -qvE ':[1-9][0-9]*$' "gdb$lvl.fr"; then
-          pass "gdb: -O1: break calls.c:6 stops in h at calls.c:6, and bt names h g f in calls.c and main in main.c, each at a line ($(tr '\n' ',' < "gdb$lvl.fr"))"
-        else fail "gdb: $lvl: frames '$(tr '\n' ',' < "gdb$lvl.fr")', gcc's '$(tr '\n' ',' < gdb-gcc.fr)': $(head -3 "gdb$lvl.gdb" | tr '\n' ' ')"; fi
+        if [ "$(tr '\n' ',' < "gdb$lvl.fr")" = "$want_frames" ]; then
+          pass "gdb: $lvl: break calls.c:6 stops in h at calls.c:6, and bt names gcc -g -O0's frames and lines ($want_frames)"
+        else fail "gdb: $lvl: frames '$(tr '\n' ',' < "gdb$lvl.fr")', expected '$want_frames': $(head -3 "gdb$lvl.gdb" | tr '\n' ' ')"; fi
       else fail "gdb: $lvl: the build, gdb, or the stop: $(head -2 gd.err) $(grep -m1 '^Breakpoint 1, ' "gdb$lvl.gdb" 2>/dev/null)"; fi
     done
   else fail "gdb: the gcc -g control: frames '$(tr '\n' ',' < gdb-gcc.fr 2>/dev/null)' $(head -3 gdb-gcc.gdb 2>/dev/null | tr '\n' ' ')"; fi

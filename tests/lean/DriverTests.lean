@@ -4434,6 +4434,18 @@ def identityDbg (l v : String) : Option String :=
 #guard (identityDbg "2" "5").any (·.endsWith ",\"debugLines\":true}}") && (identityDbg "0" "0").any (·.endsWith ",\"debugLines\":false}}")
 #guard [("", "0"), ("0", ""), ("3", "5"), ("0", "5"), ("2", "0"), ("2", "1"), ("2", "6"), ("\"2\"", "5"), ("2", "5.5"), ("-1", "5")].all
   fun (l, v) => (identityDbg l v).isNone
+-- The direct inputs (`identityOfInputs`) name the level alone: at level 1
+-- with no DWARF version, they are a complete version-5 record's identity
+-- at level 1 (any version); the record itself needs its version.
+#guard (do
+    let cfg (v : String) := "\"unit\":{\"document\":\"d\"},\"config\":{\"unitTag\":{\"tag\":\"t\"},\"profile\":{\"aliasing\":\"unchecked\",\"restrict\":\"ignored\",\"fpContract\":\"off\",\"loops\":\"preserved\",\"overflow\":\"undefined\",\"std\":\"c17\"},\"codegen\":{\"debugLevel\":1," ++ v ++ "\"pie\":0,\"pic\":0,\"optLevel\":\"O0\",\"visibility\":\"default\"}}}"
+    let direct ← LeanCFrontend.Json.parse ("{" ++ cfg "")
+    let full ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":5," ++ cfg "\"dwarfVersion\":4,")
+    let noVer ← LeanCFrontend.Json.parse ("{\"format\":\"vcc-ast-record\",\"version\":5," ++ cfg "")
+    return ((Driver.AstRecord.identityOfInputs direct).toOption == (Driver.AstRecord.identity full).toOption,
+      (Driver.AstRecord.identity full).toOption.any (·.endsWith ",\"debugLines\":true}}"),
+      (Driver.AstRecord.identity noVer).toOption.isNone) : Except String _).toOption
+  == some (true, true, true)
 -- The PIC-only model and the level together: PIC level 2 at O1 names
 -- both (`pic`, `O1`), and is neither PIC level 2 at O0 nor PIE level 2 at O1.
 #guard (do

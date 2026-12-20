@@ -377,7 +377,7 @@ else
       # Every recorded compile of a C source (-c with a .c operand) has
       # -g; there are at least four (the four objects); and each object's unit
       # record names the debug setting (field 12, level 2 at DWARF 5:
-      # g2:5), so the objects were compiled with line rows.
+      # g2:5): the note says each was compiled at level 2, DWARF 5.
       if gdbg=$(python3 -I - "$LEANCC_INVOCATIONS" "$d/default" <<'PY'
 import glob, os, sys
 skip = {"-o", "-MF", "-MT", "-MQ", "-include", "-I", "-isystem", "-iquote", "-x", "-Xassembler", "-Xlinker"}

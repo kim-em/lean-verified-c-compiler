@@ -238,7 +238,8 @@ if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
 # The debug settings (version 5, D1b3a): a -g -gdwarf-4 record names
 # level 2 at DWARF 4 and an identity with line rows (debugLines), and
-# checks; its level edited to 0 is refused by the replayed assembly (the
+# checks, with its level and version spelled 2.0 and 40e-1 too; its
+# level edited to 0 is refused by the replayed assembly (the
 # rows), its level edited to 1 (the same assembly) and its version edited
 # by the object's note, and a level 3 or a
 # version at level 0 as not a debug setting.
@@ -248,6 +249,11 @@ dbgrec() {  # IN OUT PYTHON-EDIT: IN's record with r edited
 if "$cc" -g -gdwarf-4 -c lvs.c -o lvg.o -fvcc-ast-record=lvg.rec > r.log 2>&1 \
    && py 'import json; c = json.load(open("lvg.rec"))["config"]["codegen"]; assert (c["debugLevel"], c["dwarfVersion"]) == (2, 4), c' \
    && "$cc" --check-ast-record=lvg.rec lvg.o > k.log 2>&1 && has "matches lvg.o" < k.log \
+   && py 's = open("lvg.rec").read()
+for k, v in [("\"debugLevel\":2,", "\"debugLevel\":2.0,"), ("\"dwarfVersion\":4", "\"dwarfVersion\":40e-1")]:
+    assert s.count(k) == 1, k; s = s.replace(k, v)
+open("lvgn.rec", "w").write(s)' \
+   && "$cc" --check-ast-record=lvgn.rec lvg.o > k.log 2>&1 && has "matches lvg.o" < k.log \
    && dbgrec lvg.rec lvg0.rec 'c["debugLevel"] = 0; c["dwarfVersion"] = 0' \
    && ! "$cc" --check-ast-record=lvg0.rec lvg.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && dbgrec lvg.rec lvgl.rec 'c["debugLevel"] = 1' \
@@ -258,7 +264,7 @@ if "$cc" -g -gdwarf-4 -c lvs.c -o lvg.o -fvcc-ast-record=lvg.rec > r.log 2>&1 \
    && ! "$cc" --check-ast-record=lvg3.rec lvg.o > k.log 2>&1 && has "debug level is not 0, 1 or 2" < k.log \
    && dbgrec lvs.rec lvs05.rec 'c["dwarfVersion"] = 5' \
    && ! "$cc" --check-ast-record=lvs05.rec lvs.o > k.log 2>&1 && has "DWARF version is not 0 at debug level 0" < k.log; then
-  pass "check: a -g -gdwarf-4 record names level 2 at DWARF 4 and checks; its level or version edited, a level 3 and a version at level 0 are refused"
+  pass "check: a -g -gdwarf-4 record names level 2 at DWARF 4 and checks (spelled 2.0 and 40e-1 too); its level or version edited, a level 3 and a version at level 0 are refused"
 else fail "check: -g record ($(tail -2 r.log k.log))"; fi
 # The level and the visibility together: an -O1 -fvisibility=hidden
 # record of the level-sensitive unit names both (the settings, the
@@ -415,7 +421,7 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 3.0-style passes; a
+# The numeric members by value: each spelled 5.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
@@ -425,7 +431,7 @@ for k, v in [("\"version\":5,", "\"version\":5.0,"), ("\"size\":%d" % r["object"
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (3.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (5.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
 s = open("huge.rec").read(); assert "\"version\":5," in s

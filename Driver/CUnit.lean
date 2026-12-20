@@ -296,8 +296,9 @@ a path the compile reads against it is relative: the source's, one of
 the options' (`relativeIn`), or a directory of an include-path variable
 (`includePathVars`, `relativeSearchPath`; PR 61's second review),
 whose values the record keeps for the replay (PR 61's third review);
-otherwise it is `/`, so that the output does not depend on the
-directory it is compiled in. -/
+otherwise it is `/`, so that the record does not depend on the
+directory it is compiled in (at a debug level above 0 the object still
+does, through the compilation directory GNU `as` writes; D1b3b). -/
 def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""

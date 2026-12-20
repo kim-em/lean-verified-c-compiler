@@ -1227,7 +1227,8 @@ expands cannot be told reliably from the preprocessed text (`#include
 __FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
 name on its own, and decodes a `#line` name by its own rules; issue
 #19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
-and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
+and `-fdebug-prefix-map=` is accepted (a compile of C input at a debug
+level above 0 refuses it until D1b3b; *Code-generation settings*). `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
 `--dump-config`) is refused when the build assembles (`-c`, linking),
@@ -1447,11 +1448,16 @@ keeps its own, 2). A unit without code (declarations or data alone)
 has no rows and no debug section. That is
 enough for a debugger to set a breakpoint by line and for a backtrace
 to name file and line through compiled frames (tests/debug/run.sh,
-with `gdb`). There are no
-variable locations, types or scopes yet (`-g1`'s and `-g2`'s output is
-the same; HARDENING, D2). The level and the version are recorded in
+with `gdb`). The backend supplies no C variable locations, C types or
+lexical blocks yet (GNU `as` writes its own compilation-unit and
+subprogram DIEs), so `-g1` and `-g2` give the same assembly before the
+unit note and the same line information (the note's debug field, and so
+the object and AST record, differ; HARDENING, D2). The level and the version are recorded in
 the unit note and the AST record, and a checked link or `--check-image`
-replays the unit with them (the replayed assembly differs only between
+that replays a separately compiled unit from its note does so with them
+(a unit compiled in the linking invocation is checked from its
+in-memory compilation, and `--check-image --c-unit` compiles without
+`-g`, which it does not take; the replayed assembly differs only between
 level 0 and a level above it; the AST record's check compares the
 level and version with the note's). The DWARF version is not read back from
 the object yet, nor is the compilation directory controlled; the names
@@ -1669,8 +1675,9 @@ tag's logical inputs and no source fields: *Frozen units*):
   `-I` directory, an `-include` file, or a directory of `CPATH` or
   `C_INCLUDE_PATH`, which the frontend passes to its preprocessor, is
   relative, `CUnit.relativeIn`, `CUnit.relativeSearchPath`; otherwise
-  `/`, so that the output of a compile does not depend on its
-  directory);
+  `/`, so that the record does not depend on the compile's directory;
+  at a debug level above 0 the object still does, through the
+  compilation directory GNU `as` writes, until D1b3b);
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
 * `-std=`, `-w`;
