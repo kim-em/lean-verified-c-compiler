@@ -925,63 +925,72 @@ The flat activation (`IR/Cfg/Flat.lean`) and `Mx`'s (`Mx.Act`) gain:
 * the bytes between `sp` and the static frame that are not a live
   block's extent are reserved (the back end's: the rounding padding and
   the outgoing-argument area), as the frame's non-slot bytes are today.
-  (#645's C2b lets a host callee announce bytes in a pending call's
-  argument window, keep the announcement across a deeper callback and
-  end it before returning to the suspended caller: the later of 4b and
-  C2b specifies the handoff in both the flat semantics and `Mx`. Live
-  host announcements in a stack range (the pending call's argument
-  window, computed from the suspended activation's current `sp`, and a
-  released VLA reservation below the restored `sp`) are distinguished
-  from unannounced scratch bytes: listed operations on announced bytes
-  are accepted, memory agreement covers them, and the return snapshots
-  constrain them as the source's shared blocks (`Mem.SnapOK`), where
-  today's flat and `Mx` snapshot predicates leave reserved and free
-  stack bytes unconstrained; the bridge invariant (`StackOwn`, which
-  today excludes live host blocks in the stack) accounts for announced
-  stack blocks; and the running-access masks (the flat `runReserved`,
-  `Mx`'s running load and store rules) and emission's wait-to-run proof
-  (`envMirror_below`, whose `hwin` premise asks the whole window to be
-  reserved) are made aware of live announcements, including one
-  created in a call-in event's operations, so a compiled callback can
-  read and write an announced buffer in the suspended activation's
-  window, while unannounced scratch and backend homes stay reserved;
-  the post-operation lifetime check on resume is kept. The unlisted
-  changes the call-out rule allows (the argument window, and the
-  released reservation below the restored `sp`) exclude live
-  announcements, as `Open.FreeStack` does on the target: in both the
-  flat semantics and `Mx`, the scribble interval is the window or free
-  range minus the bytes announced in the incoming heap before the
-  event's listed operations, and minus those announced in the resulting
-  heap after them, so a host that announces `p + 8`, writes 7 and calls
-  back with `ops = []` cannot have the byte read as 8 (C17 6.2.4p2,
-  6.5.3.2p4); pinned for a buffer already announced at callback entry
-  and for one announced and written by the callback event's own
-  operations, in the window and in a released reservation above a
-  deeper callback's base.
-  Fixtures, at the open library boundary with an enclosing `.callIn`
-  (a call out from closed-startup `main` has none, so its announcement
-  fails earlier), asserting that the announcements succeed and the
-  actual snapshot byte: a host announcing one byte at `p + 8` in the
-  window of a call out at `%rsp = p` with a live VLA, writing 7, calling
-  back with register arguments and keeping it across the callback's
-  return (the snapshot holds 7); the same host calling `unsigned char
-  cb(unsigned char *q) { unsigned char v = *q; *q = 9; return v; }`
-  with `q = p + 8`, asserting the callback's result 7 and the snapshot
-  byte 9 (C17 6.2.4p2, 6.5.3.2p4); that window fixture continued
-  through the original foreign return, refused (`RetBreach`) when
-  `p + 8` stays announced and accepted when the return's operations
-  free it (the cutoff is `Abi.outWitness`'s `min (p + 128) top`, not
-  the geometric bound `p`); a host buffer in a released
-  reservation surviving a deeper callback whose base is below it; and
-  a callback-entry pair with one buffer in a released reservation that
-  meets `[stackLo, B)` for the callback's base `B` (missing its return
-  slot and initial frame): `.envBad` before parameter binding or a
-  frame-fit fault while the buffer is live (`Mem.EnvMeets`), and the
-  callback reusing the range when the call-in's operations `.free` it;
-  the pair for the released reservation, refused (`RetBreach`) when the
-  return leaves the announcement live in the resumed activation's
-  reusable stack, accepted when the return frees it and the next
-  allocation reuses its address.)
+  The environment's share of the stack is #645 C2b-i's model (PR #914,
+  in review; names and invariants per #914), which the dynamic state
+  extends by reading each activation's current `sp` in place of `base -
+  frame.size`:
+  - `Flat.EnvFree` (`Mx.EnvStack.windows` in `Mx`): the free stack
+    `[FL.stackLo, sp)` and every pending call's argument window
+    (`inWindows` over `pendSps`, each window `[sp, min (sp + argWindow)
+    top)` from the pending activation's `sp`), outside the
+    environment's live allocations. After a release, the bytes below
+    the restored `sp` are free stack by this definition, so a host may
+    announce a buffer in a released VLA reservation; `Owned` no longer
+    covers the stack. The unlisted changes (`Scribble`) are over
+    `EnvFree` of the heap before the listed operations and of the heap
+    after them, so a live announcement is never scribbled (a host that
+    announces `p + 8`, writes 7 and calls back with `ops = []` cannot
+    have the byte read as 8; C17 6.2.4p2, 6.5.3.2p4).
+  - `envReserved`: the suspended frames' reserved bytes outside every
+    argument window, which listed environment operations may not
+    touch; the dynamic padding and outgoing area of a suspended dynamic
+    activation are among its reserved bytes, measured from its current
+    `sp`.
+  - `accReserved`: a running activation's reserved bytes (`runReserved`,
+    with the dynamic reservation of section 4.4) except those of a
+    pending argument window that a live environment allocation covers,
+    so a compiled callback can read and write an announced buffer in a
+    suspended activation's window; unannounced scratch and backend homes
+    stay reserved.
+  - `SnapAt` (flat and `Mx`): the return snapshot agrees at every byte
+    that is neither `EnvFree` nor reserved outside an announced window
+    buffer.
+  - `heapDrop` at `extRet` (below `chainBase a stk`, the resuming
+    chain's top) and at `callIn` (below the callee's `sp'`): the flat and
+    `Mx` heaps forget the environment's stack buffers there, justified
+    at the C level by `C.RetBreach`, `StackOwn` and `C.Mem.EnvMeets`
+    (per #914, `HeapInv.drop`); emission relates the source heap to a
+    sublist of the target's (`HeapOK`), and `envMirror_windows` replaces
+    `envMirror_below`. With dynamic frames `chainBase` is unchanged (an
+    activation's base, not its `sp`), so a buffer in a released
+    reservation of the resuming chain is dropped at its `extRet`.
+  4b states these over the dynamic `sp` in whichever order it and #914
+  land (if #914 lands first, 4b extends its definitions; otherwise
+  #914 rebases onto 4b's `sp`). Fixtures (4b, at the open library
+  boundary with an enclosing `.callIn`, asserting that the
+  announcements succeed and the actual snapshot byte):
+  - a host announcing one byte at `p + 8` in the window of a call out at
+    `%rsp = p` with a live VLA, writing 7 and calling back with register
+    arguments, keeping it across the callback's return (the snapshot
+    holds 7);
+  - the same host calling `unsigned char cb(unsigned char *q) { unsigned
+    char v = *q; *q = 9; return v; }` with `q = p + 8` (result 7,
+    snapshot byte 9), for a buffer announced before the callback event
+    and for one announced and written by its own operations;
+  - that window continued through the original foreign return, refused
+    (`RetBreach`) when `p + 8` stays announced, accepted when the
+    return's operations free it (the cutoff is `Abi.outWitness`'s
+    `min (p + 128) top`, not `p`);
+  - a buffer announced in a released VLA reservation, surviving a
+    deeper callback whose base is below it, and dropped (`heapDrop`) at
+    the resuming `extRet`, with the C-level outcome `RetBreach` if the
+    return leaves it live in the resumed activation's reusable stack,
+    and acceptance, the next allocation reusing its address, if the
+    return frees it;
+  - a callback-entry pair with a buffer in a released reservation that
+    meets `[stackLo, B)` for the callback's base `B`: `.envBad` before
+    parameter binding (`Mem.EnvMeets`) while it is live, and the
+    callback reusing the range when the call-in's operations free it.
   Reservation is defined from the current `sp` of each activation,
   running or suspended: a release returns the bytes below the restored
   `sp` to the free stack at once, so the environment, a callback's
