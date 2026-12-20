@@ -619,7 +619,10 @@ structural comparison of `Ast.Program`).
      holds (GNU, `compoundAsList?`), and `struct S s = (struct S){1, (s.a
      = 9, 2)};` gives `s.a == 1` in C17 (the literal is its own object,
      6.5.2.5p4-p6, 6.7.9p13), 9 in the steps (GCC gives 9 too). Main
-     refused these too. Lifting it needs the frontend to keep the
+     refused these two, whose write is in a later value; it accepted the
+     first-value spelling `struct S { int x, y; } s = {(s.y = 9, 1), 2};`,
+     which its hoisting check did not look at, and which this check
+     refuses, a deliberate narrowing (C17 6.5.17p2, 6.7.9p19). Lifting it needs the frontend to keep the
      literal's origin in the steps, and then the rules below for
      structures.
   2. *A read of a subobject no earlier step stored*, in an array of
@@ -632,8 +635,11 @@ structural comparison of `Ast.Program`).
      gives 0 in the steps (C17 6.7.9p19 does not fix when the implicit
      zero is made relative to the evaluation, 6.7.9p23), and `{1, a[i]}`
      with `i == 0` reads the stored 1. Where no step has stored the
-     subobject, and no earlier value has written it (`{(a[2] = 9, 1),
-     a[2], 3}` reads 9, refused for the read after a write), the read is
+     subobject, and no write sequenced before the read has written it,
+     in an earlier value or in the same one (`{(a[2] = 9, 1), a[2], 3}`
+     and `{(a[1] = 9, a[1]), 3}` read 9, refused, the first for a read
+     after an earlier value's write, the second for reading and writing the object
+     in one value), the read is
      of an indeterminate value (no prefill for an
      array of scalars, `Step.initS`; a structure would read the
      prefill's 0, `Step.initAgg`, where C17 has an indeterminate,
@@ -641,7 +647,10 @@ structural comparison of `Ast.Program`).
      intake relying on the indeterminate-value rules (`c17-147`) for a
      read before any step, and for structures a prefill that keeps the
      indeterminate bytes of the subobjects the initialiser stores; the
-     zero and string steps among the stored paths, under the zero-or-string-step refusal of the entry above (their place relative to the value need not
+     zero and string steps among the stored paths, as the scalar elements
+     each initialises or by a lookup of typed subobject coverage, since a
+     string step's path `.buf` is not the path `.buf[0]` of a read of its
+     first character (`{"x", s.buf[0]}`, C17 6.7.9p14), under the zero-or-string-step refusal of the entry above (their place relative to the value need not
      be GCC's); and, for a variable index, a proof that it selects a
      stored element. A value that reads another object and only compares
      the object's address (`{1, n + (a != 0)}`) is refused too: the
@@ -708,7 +717,9 @@ structural comparison of `Ast.Program`).
   lean-c-frontend's decision 56 (lean-c-frontend#318) the frontend holds
   a range's value in a `__range.N` temporary when it reads an object, not
   only when it has side effects, both by a syntactic test (an lvalue
-  conversion anywhere in it, an unevaluated operand included:
+  conversion among the operands the frontend's traversal keeps, both arms
+  of a conditional included, a fixed-size `sizeof` operand or an
+  unselected `_Generic` association not:
   `[0 ... 1] = 1 ? 7 : n, [1] = 2` gets a temporary, refused, though its
   one surviving store reads nothing, C17 6.5.15p4; lifting that is the
   frontend's, testing only evaluated operands): the first surviving store of each
@@ -774,8 +785,10 @@ structural comparison of `Ast.Program`).
   reads in the later ones, with the temporary named by nothing else, and
   for a structure-valued range the whole-structure assignment and reads
   as well; lifting the
-  second needs the replicated value shared, or shown to have one
-  result.
+  second needs the replicated value shared, or shown safe to repeat:
+  one result, and the same definedness, effects and state as a single
+  evaluation (a direct AST client's `(ticks++, 7)` has one result but
+  increments twice).
 * **A unit that only queries a refused attribute name**
   (`slice.placement-attribute`, `Driver.PlacementAttr.queryRefused`,
   a source-path driver refusal outside `compileUnit`, which

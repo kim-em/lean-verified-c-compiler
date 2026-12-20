@@ -7586,7 +7586,7 @@ the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
 | `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and passes the replication check), so the test it removed is gone | — | — |
 
 Codex round 4 of #749: a write to a narrower union member leaves a wider
-one's bytes unspecified in C17, and a floating operation needs no
+one's other bytes unspecified in C17 (6.2.6.1p7), and a floating operation needs no
 floating constant. `s1-self-write-dirty` and `s1-range-float-op` were
 added and run once, killed by their named tests; the self-read hunks
 follow the `dirty` flag, and the round-2 and round-3 ones were rerun

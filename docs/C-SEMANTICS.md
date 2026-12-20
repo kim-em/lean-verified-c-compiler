@@ -5423,10 +5423,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   range promises (GCC 11.5 at `-O0` may compute an address such as `&x`
   again at each store, with the same result). A range of more than one element whose value reads
   an object (`[0 ... 1] = i`, since lean-c-frontend's decision 56) or
-  has side effects, by the frontend's syntactic test (an lvalue conversion anywhere in it, an
-  unevaluated operand included, `Elab.readsObject`, or a side effect,
-  `hasSideEffects`: `[0 ... 1] = 1 ? 7 : n` gets one too, though
-  evaluating it reads nothing, C17 6.5.15p4), the frontend holds in a `__range.N` temporary, and
+  has side effects, by the frontend's syntactic test (an lvalue conversion, `Elab.readsObject`,
+  or a side effect, `hasSideEffects`, among the operands its traversal
+  keeps, `TypedSource.foldE`: both arms of a conditional, so `[0 ... 1] =
+  1 ? 7 : n` gets one too, though evaluating it reads nothing, C17
+  6.5.15p4, but not a fixed-size `sizeof` operand or an unselected
+  `_Generic` association, so `sizeof(n + 1)` gets none, 6.5.3.4p2,
+  6.5.1.1p3), the frontend holds in a `__range.N` temporary, and
   such a literal, when a store that survives the overrides assigns the
   temporary, has no start step (`Red.litStart` and `Red.litStartAgg`
   require `¬ RangeTemp`, which looks at the surviving steps; below). Two expressions written separately differ in their
@@ -14327,10 +14330,13 @@ refusal.
   for the descent of source positions it looked for in the
   layout-ordered steps. Further refusals stand beside it: a GNU range of
   more than one element whose value reads an object or has side effects
-  (its `__range.N` temporaries, one per expression leaf that does, by the frontend's syntactic test (an lvalue conversion anywhere in it, an
-  unevaluated operand included, `Elab.readsObject`, or a side effect,
-  `hasSideEffects`: `[0 ... 1] = 1 ? 7 : n` gets one too, though
-  evaluating it reads nothing, C17 6.5.15p4), each refused by
+  (its `__range.N` temporaries, one per expression leaf that does, by the frontend's syntactic test (an lvalue conversion, `Elab.readsObject`,
+  or a side effect, `hasSideEffects`, among the operands its traversal
+  keeps, `TypedSource.foldE`: both arms of a conditional, so `[0 ... 1] =
+  1 ? 7 : n` gets one too, though evaluating it reads nothing, C17
+  6.5.15p4, but not a fixed-size `sizeof` operand or an unselected
+  `_Generic` association, so `sizeof(n + 1)` gets none, 6.5.3.4p2,
+  6.5.1.1p3), each refused by
   `checkLocal`, and the replicated reads of one when two stores of the
   same leaf survive, `checkReplicated`, both `slice.range`), a value
   naming the object with a zero or string step
@@ -14702,8 +14708,10 @@ refusal.
   Any other range of more than one element repeats each leaf of its value
   at each element: an expression as a store with the same value
   expression, in which the frontend's syntactic test finds no object read
-  and no side effect (an lvalue conversion in an unevaluated operand
-  counts as a read: `[0 ... 1] = 1 ? 7 : n` gets a temporary), a string as
+  and no side effect (among the operands the frontend's traversal keeps:
+  both arms of a conditional, so `[0 ... 1] = 1 ? 7 : n` gets a
+  temporary, but not a fixed-size `sizeof` operand, so `sizeof(n + 1)`
+  does not), a string as
   a string step, and `{}` as a zero step (a range of one element gets
   the ordinary initialiser's steps, so a scalar expression is one store,
   `[0 ... 0] = n++` included, and `[0 ... 0] = {n, 1}` two). For an automatic object
@@ -14728,8 +14736,9 @@ refusal.
   is accepted with floating types in the slice, `Slice.checkAt true`;
   the shipped `Slice.check` refuses its floating constant, `slice.expr`); each
   evaluation of `0.0 / 0.0` may give its own quiet NaN); lifting that refusal needs
-  the value shared or shown to have one result, not the temporary's
-  lift. A compound literal evaluates a repeated store expression once
+  the value shared, or shown safe to repeat (one result, and the same
+  definedness, effects and state as a single evaluation), not the
+  temporary's lift. A compound literal evaluates a repeated store expression once
   and holds it for each element (`Red.litHold`). For a
   direct AST client that replicates a value that reads an object in a
   declared object's stores (as the frontend did before decision 56), the
@@ -14771,6 +14780,15 @@ refusal.
   does). The intake does not refuse it; it is a divergence from decision
   43's baseline in the frontend's elaboration, which predates this
   change for values that do not name the object, not in the semantics.
+  A braced range into an array member is accepted where GCC 11.5
+  refuses it (`array initialized from non-constant array expression`):
+  `struct R { int x; int *p[1]; }; struct R r[2] = {[0 ... 1].p = {&r[0].x
+  + 0}};` at block scope; the frontend gives each element's `p[0]` the
+  address, and the value reads nothing, so the intake accepts it (lvcc
+  main refused it, `slice.init-order`, for naming `r`), as main already
+  accepted the same form not naming the object (`[0 ... 1].p = {&z}`, `z` a
+  local). It is a program outside GCC's dialect, accepted (a frontend
+  follow-up).
   A structure compound literal followed by a member override of the
   same subobject is elaborated differently from the pinned GCC, in a way
   C17 allows (DR 413; lvcc #829): the frontend elaborates the literal as

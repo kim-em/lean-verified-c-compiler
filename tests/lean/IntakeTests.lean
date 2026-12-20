@@ -137,6 +137,8 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = n, [0] = 1, [1] = 2}; return a[0]; }" == some ["slice.range"]
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n}; return a[0]; }" == some []
 #guard ids? "int f(int n) { int a[1] = {[0 ... 0] = n++}; return a[0] + n; }" == some []
+-- Its value, the postfix increment's, and its side effect are checked end
+-- to end against gcc by tests/intake/accept/range-one-postinc.c.
 -- Under `sizeof`, whose operand the frontend does not evaluate (C17
 -- 6.5.3.4p2) and erases: the range's temporary is left, and refused
 -- (docs/COMPLETENESS.md); a plain list leaves nothing.
@@ -144,8 +146,14 @@ private def range : String := "int g(void); int f(void) { int a[4] = {[0 ... 3] 
 #guard ids? "int f(int n) { return sizeof((int[2]){n, n}); }" == some []
 -- The frontend's test for a temporary is syntactic: an lvalue conversion
 -- in an unevaluated arm counts (C17 6.5.15p4), so one surviving store
--- that reads nothing still has its temporary, refused.
+-- that reads nothing still has its temporary, refused; a fixed-size
+-- `sizeof` operand, which the frontend does not keep, does not.
 #guard ids? "int f(int n) { int a[2] = {[0 ... 1] = 1 ? 7 : n, [1] = 2}; return a[0]; }" == some ["slice.range"]
+#guard ids? "int f(int n) { int a[2] = {[0 ... 1] = sizeof(n + 1)}; return a[0]; }" == some []
+-- A braced range into an array member, with an address in the object:
+-- accepted, where GCC 11.5 refuses it (docs/C-SEMANTICS.md, a program
+-- outside GCC's dialect; lvcc main refused it for naming `r`).
+#guard ids? "struct R { int x; int *p[1]; }; int f(void) { struct R r[2] = { [0 ... 1].p = { &r[0].x + 0 } }; return r[1].p[0] == &r[0].x; }" == some []
 -- Two ranges with temporaries: one `checkLocal` report per temporary and
 -- one `checkReplicated` report per initialiser.
 #guard ids? "int f(int n, int m) { int a[4] = {[0 ... 1] = n, [2 ... 3] = m}; return a[0]; }" ==
@@ -252,6 +260,9 @@ theorem self_read_rejected : True := by
       "int id(int); int f(void) { int a[2] = {1, id(a[0])}; return a[1]; }",
       -- A write and a read of a stored subobject in one value.
       "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }",
+      -- A write to the current destination, which no earlier step stored
+      -- and no later step stores (C17 6.5.17p2 sequences it before the 2).
+      "int f(void) { int a[2] = {1, (a[1] = 9, 2)}; return a[1]; }",
       -- A write to a subobject a later step stores 0 into: the pinned GCC
       -- (`-O0`) zeroes the array first and skips the stores of 0, so it
       -- returns 9, list order 0; in the first value too.
@@ -290,6 +301,9 @@ theorem self_use_reasons : True := by
       (elab? src).map fun p => (check p).toList.map (·.message)
     let has (src frag : String) : Bool :=
       (msgs src).map (fun ms => ms.length == 1 && ms.all (fun m => (m.splitOn frag).length > 1)) == some true
+    -- A fixed-size `sizeof` of the object: erased by the frontend, no use.
+    unless ids? "int f(void) { int a[2] = {sizeof a != 0, a[0]}; return a[1]; }" == some [] do
+      throwError "sizeof of the object"
     unless has "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }" "while reading nothing" do
       throwError m!"comparison: {repr (msgs "int f(void) { int a[2] = {a != 0, a[0]}; return a[1]; }")}"
     unless has "int f(void) { void *a[2] = {a, a[0]}; return a[1] != 0; }" "while reading nothing" do
@@ -308,6 +322,8 @@ theorem self_use_reasons : True := by
         "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }"] do
       unless has src "a form the slice does not look into" && !has src "an initialiser has a write" do
         throwError m!"admitted write blamed: {repr (msgs src)}"
+    unless has "int f(void) { int a[2] = {1, (a[0] = 9, a != 0)}; return a[1]; }" "its address passed on or compared" do
+      throwError "compared address"
     unless has "int f(void) { int a[2] = {1, (a[0] = 9, a[0])}; return a[1]; }" "reads and writes the object in one value" do
       throwError "read and write"
     -- No diagnostic names a compiler-internal temporary.
@@ -2489,6 +2505,9 @@ theorem range_float_op_rejected : True := by
     -- `!` of a floating constant: an integer result, accepted.
     let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
+    -- The shipped check refuses only its floating constants, not the range.
+    let r9 := idsAt? false "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
+    unless r9 == some ["slice.expr", "slice.expr"] do throwError m!"'!' of a constant, floats off: got {repr r9}"
     -- A floating result with no floating operation, comparison or
     -- conversion in it: the result type alone.
     let r10 := idsAt? true "struct S { double x; }; double f(void) { struct S a[2] = {[0 ... 1].x = (1 ? 1.5 : 2.5)}; return a[1].x; }"
