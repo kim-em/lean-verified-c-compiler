@@ -51,9 +51,13 @@ export VerifiedCC.Spike (BlockId Ptr AByte PlaceCon)
 inductive BlockKind where
   /-- An object (C11 3.15). `writable` is `false` only for read-only
   storage whose declared type does not carry it: a string literal's
-  block (6.4.5p7) and any read-only storage the environment provides
-  (`EnvStatic` leaves its kind open); modifying one is undefined. Every
-  object the program defines is `object true`, and which of its
+  block (6.4.5p7), an object no unit defines every declaration of
+  which is `const` (`InitBlock.objEnv`: a definition that is not
+  `const` would have a type incompatible with theirs, undefined by C17
+  6.2.7p2, so this is no less defined than C17), and any other read-only storage
+  the environment provides (`EnvStatic` leaves its kind open); modifying
+  one is undefined. Every object the program defines is `object true`,
+  and which of its
   bits are `const` is its declared type's (`Block.ConstAt`, C11 6.7.3p6:
   modifying an object defined with a `const`-qualified type is
   undefined; `Block.WritableAt`). -/

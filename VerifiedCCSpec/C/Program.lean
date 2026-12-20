@@ -610,9 +610,16 @@ exposure and sharing (which `InitMem` constrains):
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Its kind is `object true` and its writability comes from the declared
-type (`Block.ConstAt` of `Block.ty`: C17 6.7.3p6), and so do the bytes
-of its volatile-qualified subobjects (`Block.volatile`,
+An object a unit defines has kind `object true` and its writability
+comes from the declared type (`Block.ConstAt` of `Block.ty`: C17
+6.7.3p6). An object no unit defines is read-only storage (`object
+false`) when every declaration of it is `const` (`constObj`; the
+definition is too, 6.2.7p2, 6.7.3p10, and the environment may place it
+read-only, as `Correctness.writableNames` lets it), so that its bytes
+are read-only also where its declared type has no layout or the block
+is larger than that type; otherwise `object true`, writable as its
+declared type says. The bytes of its volatile-qualified subobjects
+also come from the declared type (`Block.volatile`,
 `volRanges`): of the definition's type, or for an object no unit
 defines, of every declaration's (compatible declarations have the same
 qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
@@ -637,7 +644,7 @@ inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
       (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
         0 < blk.size ∧ blk.size % n = 0) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = .object true → blk.owner = .env → 0 < blk.size →
+      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
         ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
