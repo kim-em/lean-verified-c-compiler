@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Logic.CallIn
 import VerifiedCC.Proof.CallSpec.TopLevel
+import TrackerTheorems.Logic.VaSlots
 
 /-!
 # Link monotonicity for the call-in bridge (#913)
@@ -283,15 +284,34 @@ theorem bfTouch_agree : BFTouch ⟨L', a⟩ = BFTouch ⟨L, a⟩ := by
 
 end Designation
 
+/-- **No variadic slot names a unit at or past `B`** (`Mem.vaSlots`):
+the memory premise of the link monotonicity, with `B` the smaller link's
+number of units. -/
+def NB (B : Nat) (m : Mem) : Prop := ∀ b o x, m.vaSlots b o = some x → x.1 < B
+
+theorem NB.of_eq {B : Nat} {m m' : Mem} (h : NB B m) (e : m'.vaSlots = m.vaSlots) : NB B m' :=
+  fun b o x hx => h b o x (e ▸ hx)
+
+theorem NB.slot {B : Nat} {m m' : Mem} {b o x} (h : NB B m) (e : m'.vaSlots = m.vaSlots)
+    (hx : m'.vaSlots b o = some x) : x.1 < B :=
+  h b o x (e ▸ hx)
+
 /-- **`L'` agrees with `L` on what the expression semantics reads for an
 activation of unit `u`**: `AgreeAt`, and the `va_arg` check of a slot
-passed from any unit (`VaArgOK`, which reads the passing unit's tables). -/
-structure CtxAgree (L L' : Linked) (u : Nat) : Prop where
+passed from a unit below `B` (`VaArgOK`, which reads the passing unit's
+tables); the memory premise `NB B` keeps every slot read below `B`. -/
+structure CtxAgree (L L' : Linked) (u B : Nat) : Prop where
   at_ : AgreeAt L L' u
-  va : ∀ u₀ t T v, VaArgOK L' u₀ t u T v ↔ VaArgOK L u₀ t u T v
+  va : ∀ u₀ < B, ∀ t T v, VaArgOK L' u₀ t u T v ↔ VaArgOK L u₀ t u T v
 
-theorem CtxAgree.symm {L L' : Linked} {u : Nat} (h : CtxAgree L L' u) : CtxAgree L' L u :=
-  ⟨h.at_.symm, fun u₀ t T v => (h.va u₀ t T v).symm⟩
+theorem CtxAgree.symm {L L' : Linked} {u B : Nat} (h : CtxAgree L L' u B) : CtxAgree L' L u B :=
+  ⟨h.at_.symm, fun u₀ hu t T v => (h.va u₀ hu t T v).symm⟩
+
+theorem Extends.ctxAgree {E : EnvSpec} {L L' : Linked} (hx : Extends E L L') {u : Nat} (hu : u < L.units.length) :
+    CtxAgree L L' u L.units.length := by
+  refine ⟨hx.agreeAt hu, fun u₀ hu₀ t T v => ?_⟩
+  unfold VaArgOK
+  rw [hx.target, compatTy_agree (hx.agreeAt hu₀) (hx.agreeAt hu)]
 
 set_option hygiene false in
 /-- The reads the expression-level transports rewrite by. -/
@@ -304,7 +324,6 @@ macro "agree_setup" : tactic => `(tactic| (
   have hR := hA.at_.resolve
   have hS := hA.at_.strBlock
   have hD := decayExtent_agree hA.at_
-  have hV := hA.va
   have hVT := volTouch_agree hA.at_
   have hVA := volTouchAgg_agree hA.at_
   have hBF := bfTouch_agree hA.at_))
@@ -322,56 +341,87 @@ macro "agree_cases" : tactic => `(tactic| (
     | (dsimp only; simp only [← hT, ← hC]; first
         | apply_case_ctor Red | apply_case_ctor RedUB | apply_case_ctor RedStar
         | apply_case_ctor AtomicStep | apply_case_ctor AtomicUBSome)
-  all_goals (try simp only [hT, hC, hE, hP, hU, hR, hS, hD, hV, hVT, hVA, hBF])
+  all_goals (try simp only [hT, hC, hE, hP, hU, hR, hS, hD, hVT, hVA, hBF])
   all_goals first
     | assumption
-    | exact fun ⟨r', m', h⟩ => ‹¬ ∃ _ _, _› ⟨r', m', hRed h⟩
-    | exact hFwd ‹_›))
+    | exact fun ⟨r', m', h⟩ => ‹¬ ∃ _ _, _› ⟨r', m', hRed (NB.of_eq hN (by va_close)) h⟩
+    | exact hFwd (NB.of_eq hN (by va_close)) ‹_›
+    | exact ‹NB _ _ → _› (NB.of_eq hN (by va_close))))
+
+set_option hygiene false in
+/-- The `va_arg` cases: the slot read names a unit below `B` (`NB`). -/
+macro "agree_va_reg" : tactic => `(tactic| (
+  rcases ‹(VaCursor _ _ _ _ ∧ _ ∧ _) ∨ VaEnvArea _ _› with ⟨h1, h2, h3⟩ | h1
+  · have hu := NB.slot hN (by va_close) h2
+    apply Red.vaArgReg
+    all_goals (try simp only [hT])
+    all_goals first | assumption | exact .inl ⟨h1, h2, (hA.va _ hu _ _ _).2 h3⟩
+  · apply Red.vaArgReg
+    all_goals (try simp only [hT])
+    all_goals first | assumption | exact .inr h1))
+
+set_option hygiene false in
+macro "agree_va_ovf" : tactic => `(tactic| (
+  rcases ‹(Mem.vaSlots _ _ _ = _ ∧ _) ∨ VaEnvArea _ _› with ⟨h2, h3⟩ | h1
+  · have hu := NB.slot hN (by va_close) h2
+    apply Red.vaArgOvf
+    all_goals (try simp only [hT])
+    all_goals first | assumption | exact .inl ⟨h2, (hA.va _ hu _ _ _).2 h3⟩
+  · apply Red.vaArgOvf
+    all_goals (try simp only [hT])
+    all_goals first | assumption | exact .inr h1))
 
 set_option maxHeartbeats 8000000 in
 /-- `Red` reads its link only at the activation's unit, and the
-`va_arg` checks (`CtxAgree`). -/
-theorem red_agree {L L' : Linked} {a : Act} (hA : CtxAgree L L' a.unit)
-    {r : RExpr} {m : Mem} {r' : RExpr} {m' : Mem} (h : Red ⟨L, a⟩ r m r' m') : Red ⟨L', a⟩ r m r' m' := by
+`va_arg` checks of the slots it reads (`CtxAgree`, `NB`). -/
+theorem red_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B)
+    {r : RExpr} {m : Mem} {r' : RExpr} {m' : Mem} (hN : NB B m) (h : Red ⟨L, a⟩ r m r' m') :
+    Red ⟨L', a⟩ r m r' m' := by
   agree_setup
-  have hRed : ∀ {r m r' m'}, Red ⟨L, a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := id
-  have hFwd : ∀ {r m r' m'}, Red ⟨L', a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := id
-  induction h
+  have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L, a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := fun _ h => h
+  have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun _ h => h
+  revert hN
+  induction h <;> intro hN
+  case vaArgReg => agree_va_reg
+  case vaArgOvf => agree_va_ovf
+  all_goals agree_cases
+
+set_option maxHeartbeats 8000000 in
+theorem redUB_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
+    (hN : NB B m) (h : RedUB ⟨L, a⟩ r m) : RedUB ⟨L', a⟩ r m := by
+  agree_setup
+  have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' :=
+    fun hn h => red_agree hA.symm hn h
+  have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun hn h => red_agree hA hn h
+  revert hN
+  induction h <;> intro hN
   agree_cases
 
 set_option maxHeartbeats 8000000 in
-theorem redUB_agree {L L' : Linked} {a : Act} (hA : CtxAgree L L' a.unit) {r : RExpr} {m : Mem}
-    (h : RedUB ⟨L, a⟩ r m) : RedUB ⟨L', a⟩ r m := by
+theorem atomicStep_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
+    {acc : AtomicAcc} {r' : RExpr} {m' : Mem} (hN : NB B m) (h : AtomicStep ⟨L, a⟩ r m acc r' m') :
+    AtomicStep ⟨L', a⟩ r m acc r' m' := by
   agree_setup
-  have hRed : ∀ {r m r' m'}, Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := fun h => red_agree hA.symm h
-  have hFwd : ∀ {r m r' m'}, Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun h => red_agree hA h
-  induction h
-  agree_cases
-
-set_option maxHeartbeats 8000000 in
-theorem atomicStep_agree {L L' : Linked} {a : Act} (hA : CtxAgree L L' a.unit) {r : RExpr} {m : Mem} {acc : AtomicAcc}
-    {r' : RExpr} {m' : Mem} (h : AtomicStep ⟨L, a⟩ r m acc r' m') : AtomicStep ⟨L', a⟩ r m acc r' m' := by
-  agree_setup
-  have hRed : ∀ {r m r' m'}, Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := fun h => red_agree hA.symm h
-  have hFwd : ∀ {r m r' m'}, Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun h => red_agree hA h
+  have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' :=
+    fun hn h => red_agree hA.symm hn h
+  have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun hn h => red_agree hA hn h
   cases h
   agree_cases
 
 set_option maxHeartbeats 8000000 in
-theorem atomicUBSome_agree {L L' : Linked} {a : Act} (hA : CtxAgree L L' a.unit) {r : RExpr} {m : Mem}
-    (h : AtomicUBSome ⟨L, a⟩ r m) : AtomicUBSome ⟨L', a⟩ r m := by
+theorem atomicUBSome_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
+    (hN : NB B m) (h : AtomicUBSome ⟨L, a⟩ r m) : AtomicUBSome ⟨L', a⟩ r m := by
   agree_setup
-  have hRed : ∀ {r m r' m'}, Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := fun h => red_agree hA.symm h
-  have hFwd : ∀ {r m r' m'}, Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun h => red_agree hA h
+  have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' :=
+    fun hn h => red_agree hA.symm hn h
+  have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun hn h => red_agree hA hn h
   cases h
   agree_cases
 
-theorem redStar_agree {L L' : Linked} {a : Act} (hA : CtxAgree L L' a.unit) {r : RExpr} {m : Mem} {r' : RExpr}
-    {m' : Mem} (h : RedStar ⟨L, a⟩ r m r' m') : RedStar ⟨L', a⟩ r m r' m' := by
-  agree_setup
-  have hRed : ∀ {r m r' m'}, Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' := fun h => red_agree hA.symm h
-  have hFwd : ∀ {r m r' m'}, Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun h => red_agree hA h
-  induction h
-  agree_cases
+theorem redStar_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
+    {r' : RExpr} {m' : Mem} (hN : NB B m) (h : RedStar ⟨L, a⟩ r m r' m') : RedStar ⟨L', a⟩ r m r' m' := by
+  induction h with
+  | refl => exact .refl
+  | step hp hr _ ih => exact .step hp (red_agree hA hN hr) (ih (NB.of_eq hN (Red.va hr)))
 
 end VerifiedCC.Logic.Link
