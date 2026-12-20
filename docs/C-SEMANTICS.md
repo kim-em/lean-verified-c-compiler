@@ -15501,8 +15501,9 @@ refusal.
   `(int)1.0`, `0.0 == 1.0` and `(int)(0.0 + 1.0)` are refused too, though
   they have one result, while `!1.5`, an integer test of a constant
   against 0 (6.5.3.3p5) with none of those nodes, passes this check (and
-  is accepted with floating types in the slice, `Slice.checkAt true`;
-  the shipped `Slice.check` refuses its floating constant, `slice.expr`); each
+  is accepted by the shipped `Slice.check`, `Slice.checkAt true` since
+  #692's S3b; the integer slice, `checkAt false`, refuses its floating
+  constant, `slice.expr`); each
   evaluation of `0.0 / 0.0` may give its own quiet NaN); lifting that refusal needs
   the value shared, or shown safe to repeat (one result, and the same
   definedness, effects and observable state and future behaviour as a

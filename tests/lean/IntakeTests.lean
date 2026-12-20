@@ -397,9 +397,10 @@ theorem self_use_reasons : True := by
       fun p => (check p).toList.map (·.message)
     unless rs.map (fun ms => !ms.isEmpty && ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
       throwError m!"internal name: {repr rs}"
-    -- A temporary of a type outside the slice is described, not named.
-    let rt := msgs "int f(double n) { double a[2] = {[0 ... 1] = n}; return 0; }"
-    unless rt.map (fun ms => ms.any (fun m => m.startsWith "the temporary the frontend holds a GNU range designator's value in, in 'f', has type 'double'") &&
+    -- A temporary of a type outside the slice is described, not named
+    -- (`long double`: `double` is in the slice since #692's S3b).
+    let rt := msgs "int f(long double n) { long double a[2] = {[0 ... 1] = n}; return 0; }"
+    unless rt.map (fun ms => ms.any (fun m => m.startsWith "the temporary the frontend holds a GNU range designator's value in, in 'f', has type 'long double'") &&
         ms.all (fun m => (m.splitOn "__range").length == 1)) == some true do
       throwError m!"temporary type: {repr rt}"
     -- A destination computed from the object: another object modified.
@@ -2637,7 +2638,9 @@ theorem range_float_op_rejected : True := by
     -- `!` of a floating constant: an integer result, accepted.
     let r8 := idsAt? true "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r8 == some [] do throwError m!"'!' of a constant: got {repr r8}"
-    -- The shipped check refuses only its floating constants, not the range.
+    -- The integer slice (`checkAt false`; the shipped check is
+    -- `checkAt true` since #692's S3b) refuses only its floating
+    -- constants, not the range.
     let r9 := idsAt? false "int f(void) { int a[2] = {[0 ... 1] = !1.5}; return a[1]; }"
     unless r9 == some ["slice.expr", "slice.expr"] do throwError m!"'!' of a constant, floats off: got {repr r9}"
     -- A floating result with no floating operation, comparison or
