@@ -112,17 +112,17 @@ have landed.
   accepts two kinds of program: the build of one `bench/run.py`
   workload, with one source of this repository and defines only (fib
   and hanoi), and a programs.toml classic that is one source of this
-  repository compiled with no other argument (`repo_source`; rgb).
+  repository compiled with no other argument (`repo_source`; rgb and ptrdiff).
   - `collect.py` records `unit_sha256` as an ordered list over the row's
     sources. A generation step's added units are not digested, a
     pre-existing gap noted in section 3.6.
   - generate.py's `theorem_of` attaches a bench row by its workload, and
-    a plain repository row (rgb, `bench == []`) by its matching plain
+    a plain repository row (rgb or ptrdiff, `bench == []`) by its matching plain
     recipe; both require one unit, and nothing attaches a multi-unit,
     fetched or generated row.
 - **The shared top level** (`TrackerTheorems/Top/`, #910). `Top.Facts`,
   `Top.c_run`, `Top.machine_run`, `outcome_of_reach` and the startup
-  lemmas are program-independent; fib, hanoi and rgb supply only their
+  lemmas are program-independent; fib, hanoi, rgb and ptrdiff supply only their
   `Facts`. `Top.Facts.main` fixes `Common.env A`, and
   `Top.Facts.funDefIn_main` requires every zero-parameter definition to
   be `main`.
@@ -188,7 +188,7 @@ helper(void)` in an exported object shares `helper` at startup
 shape. So the hosted starts use `Libc.hostedTopAt fm`, with `fm = syms
 "main"`: `hostedTop` with the `callIn`'s address fixed to `fm` (C17
 5.1.2.2.1p1), and `hostedTopArgv` takes the same address. `SymsAt` ties
-`fm` to `main`'s block. Fib, hanoi and rgb are restated with it. The
+`fm` to `main`'s block. Fib, hanoi, rgb and ptrdiff are restated with it. The
 restriction lives in the shared interface: `Top.Facts` is generalised
 to the world's environment, and its `funDefIn_main` (every
 zero-parameter definition is `main`) is replaced by the target derived
@@ -203,7 +203,7 @@ records are alike, and only arena exposes); section 3.5 lists that
 alternative's costs.
 
 **Only the listed contracts are installed.** So a world that lists only
-`putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi and rgb are restated as
+`putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi, rgb and ptrdiff are restated as
 `envOf {} …`. That is not `Common.env A` unfolded: `Common.env` installs
 `Libc.hostedTop`, which admits an entry at another address, and `envOf`
 installs `hostedTopAt (syms "main")`, which refuses it. Their `putchar`
@@ -211,7 +211,7 @@ call rules and the `PreTrue` argument carry over unchanged; the
 top-level wait is reproved under the address restriction.
 
 A world with a non-trivial precondition loses `PreTrue`. For those
-worlds, the stdio PR generalises the call rules from the global
+worlds, the stdio proof tools PR (PR 4) generalises the call rules from the global
 `PreTrue` to an obligation at each call: the precondition of the
 contract of the function called, at that call.
 
@@ -408,7 +408,7 @@ every row, so the checker's statement shape does not vary. It can hold
 vacuously (an RC4 call with no external calls), but it always carries an
 obligation where there are calls: even in a `putchar`-only world it requires every external
 call to be to `putchar` (a call to `puts` there reaches `Contract.any`).
-Fib, hanoi and rgb prove it from the call inventory of their derivations.
+Fib, hanoi, rgb and ptrdiff prove it from the call inventory of their derivations.
 
 **The corollary's proof keeps today's route.** `Main.compile_safe` holds
 for every environment `E` whose image area covers the footprint, so it
@@ -542,7 +542,7 @@ fact. Two repairs are implementable:
     the exact fixtures; the rules they test are each restriction alone
     and their composition. An `.argv`
     caller keeps its argument allocations, which must leave the
-    reservation, and every other `.main` world (fib's, hanoi's, rgb's)
+    reservation, and every other `.main` world (fib's, hanoi's, rgb's, ptrdiff's)
     keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
     writes to `stdout`, so their admitted executions do not change
     (section 3.1; the variant lands with this premise's PR, section
@@ -596,7 +596,7 @@ is recorded here as the alternative not taken. Exposure also happens inside a un
 pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
 7.20.1.4): arena converts its private static `arena_words` to
 `uintptr_t`, so arena depends on the answer too, though `putchar` is its
-only library call. Fib, hanoi and rgb expose nothing and are not affected.
+only library call. Fib, hanoi, rgb and ptrdiff expose nothing and are not affected.
 
 ### 3.6 The theorems.toml row and the checks
 
@@ -868,9 +868,13 @@ The rules every contract follows:
      excluded response is either impossible for glibc under the stated
      premises, or a named premise (section 4.9).
 2. **Reads are permitted, and writes are listed.**
-   - Every change the environment makes is a listed operation
-     (docs/TRUST.md, the environment's operations). A function that
-     changes memory lists its writes (`EnvOp.write`).
+   - Every change the environment makes to modelled memory is a listed
+     operation (docs/TRUST.md, the environment's operations). A function
+     that changes modelled memory lists its writes (`EnvOp.write`). The
+     library's private state is outside modelled memory (rule 6), and
+     the machine-level bytes the environment may change unlisted (the
+     free stack, `Open.Scribble`) are not the units' storage, so neither
+     is listed.
    - A real `strlen` or `printf` reads the units' memory. An operation
      list may record such reads (`EnvOp.read`), and a listed read checks
      the byte and can expose a pointer fragment. So each contract allows
@@ -957,9 +961,13 @@ The rules every contract follows:
    delivered to the call. Neither is a host `read` or `write`, which the
    buffering may do at other times (C17 7.21.3p3). `putchar`'s contract
    already reads output this way.
-6. **No foreign code, and the library's own state.** Every contract
-   inherits `putchar`'s premises: no callback, no handler, no signal, and
-   the library's private state outside modelled memory.
+6. **Foreign code, and the library's own state.** Every contract
+   inherits `putchar`'s premises in `VerifiedCCSpec/C/Libc.lean`: foreign
+   code (a constructor, an `atexit` handler, a signal handler) runs
+   inside the startup, `exit` or a call only as those premises allow,
+   the stricter ones inside a call; a signal that ends the process
+   during a call is outside the contract; and the library's private
+   state, its streams' buffers included, is outside modelled memory.
 7. **Diverging is `False`** for every function here. Each one returns.
    `Step.envIdle` is not checked, so an idle call is still a behaviour,
    which the facts allow (sections 5, 8.2 and 9).
@@ -974,7 +982,8 @@ The rules every contract follows:
    (`Beh.react` inside a library call). Only the stdio contracts admit
    `envStep`s at all.
 
-   The other contracts report their whole effect in the `extRet`: a
+   The other contracts report their whole effect on modelled memory in
+   the `extRet`: a
    `memcpy`'s or `memset`'s writes, an allocation, a release. That is a
    second named premise, by rule 1: a real call does its work before it
    returns, and the reads and writes are listed with the return. A run
@@ -1008,18 +1017,22 @@ So a world with both `putchar` and `fputs` gets a variant contract,
 `Libc.putcharS so`,
 where `so` is `syms "stdout"`. It is `putchar`'s contract with reads of
 the 8 bytes at `so` admitted, before or after the output. Worlds without
-`fputs` keep `Libc.putchar` unchanged, so fib's, hanoi's and rgb's `putchar`
+`fputs` keep `Libc.putchar` unchanged, so fib's, hanoi's, rgb's and ptrdiff's `putchar`
 call lemmas and internal derivations carry over (their top-level wait
 and new obligations are reproved, section 3.1). Sketch: PR 3 fixes the
-exact contract and its fixtures; the rule is that the reads are admitted
-exactly in worlds with `fputs`.
+exact contract and its fixtures; the rule is section 3.1's selector: an
+unlisted `putchar` gets `Contract.any`, a listed one gets `putcharS`
+exactly when `fputs` is listed too, and `Libc.putchar` otherwise.
 
 The premise of the variant reads as follows:
 
 - the units may read `stdout`, which then becomes modelled memory;
 - whenever the units read `stdout`, it holds the library's own `stdout`
   stream, open and of byte or no orientation;
-- the units do not use the stream's control object (`_IO_2_1_stdout_`).
+- the units do not use the stream's control object (`_IO_2_1_stdout_`);
+- the stream's buffer is not modelled memory, `Libc.putchar`'s buffer
+  premise carried over: a `setvbuf`-supplied array in modelled memory
+  is outside the contract (the programs call no `setvbuf` or `setbuf`).
 
 Nobody writes `stdout`, and that is enforced:
 
@@ -1089,7 +1102,8 @@ fixtures; the rules are:
   response's step verdict is rule 1's (decided by `C.Step` in
   Step.lean). The responses are `envStep`s while pending, each with at
   least one output (rule 8; a `printf` may write part of its output and
-  block, 7.21.3p3), and an `extRet`, all with any reads. Over all of
+  block, 7.21.3p3), and an `extRet`, all with any reads rules 2 and 4 permit (and of
+  `stdout` in a world with `fputs`, section 3.1). Over all of
   them the outputs in order are exactly `Fmt.render`'s bytes with the
   result their count as an `int`, or a prefix of them with a negative
   result (an output error, 7.21.6.3p3). The rendering is at most
@@ -1156,7 +1170,9 @@ those with a matching `extRet`.
 
 The byte is returned as `unsigned char` converted to `int` (C17
 7.21.7.1p2), so `0xff` returns 255. Sketch: PR 6 fixes the exact
-contract and its fixtures.
+contract and its fixtures; its premises include `stdin` open for byte
+input, of byte or no orientation (C17 7.21.2p4-5), as section 4.2's
+are for `stdout`.
 
 The statement is "on this input". A response that differs from this
 contract is outside it, and is a breach or impossible by rule 1's verdict
@@ -1489,7 +1505,7 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   infinite sequence of calls that each return: each row's `Reach`
   derivation proves the program terminates. So `Says` needs no `.react`
   case.
-- A `putchar` success writes its argument, so fib's, hanoi's and rgb's
+- A `putchar` success writes its argument, so fib's, hanoi's, rgb's and ptrdiff's
   `Outcome` implies the new `Says`. Their facts are reproved through a new
   `says_of_outcome`, reusing their internal derivations and `putchar`
   call lemmas; the top-level wait under `hostedTopAt` and the new
@@ -2160,9 +2176,9 @@ describe it, and that PR records the source it uses.
 
 ### 10.2 The reusable pieces
 
-**Per libc function**, beside the contract, each in the PR that adds the
-contract (PR 3 for stdio, PR 6 for `getchar`, PR 8 for the memory
-functions). Sketch: those PRs fix the exact lemma statements; the
+**Per libc function**, beside the contract, each in the PR that adds its
+proof tools (PR 4 for stdio, its contracts being PR 3's; PR 6 for `getchar`;
+PR 8 for the memory functions). Sketch: those PRs fix the exact lemma statements; the
 pieces and the obligations they carry are:
 
 - **The model.** `Fmt.render` (section 4.3), with lemmas tying it to
@@ -2384,9 +2400,9 @@ PR 1a. **TRUSTED: `Libc.hostedTopAt` and `Libc.CallIn`** (sections 3.1 and
      `Says W`, `written`, `OutFailed`, `Pending`, `Seg` and `Outcome`,
      with `says_of_outcome`, so the checker's `Common.Says W …` form and
      `Realizable`'s `¬ OutFailed` exist here. PR 3 extends them to the
-     other output functions. This changes fib's, hanoi's and rgb's
+     other output functions. This changes fib's, hanoi's, rgb's and ptrdiff's
      published `Says` (Q1 a: one written-bytes `Says` for every row,
-     with fib, hanoi and rgb re-proved under it). For the parts the
+     with fib, hanoi, rgb and ptrdiff re-proved under it). For the parts the
      headroom answer to Q5 changes (the stricter hosted caller variant,
      the startup domain and `Top.Facts.start`), PR 2 lands on the
      current callers and the PR that implements the headroom premise
