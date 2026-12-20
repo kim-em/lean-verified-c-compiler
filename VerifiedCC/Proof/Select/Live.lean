@@ -604,7 +604,7 @@ theorem accReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : Lis
 
 /-- The value a return delivers. -/
 theorem ret_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {v : Option AExpr}
-    (hS : ∀ x ∈ (Cfg.Term.ret v).uses, x ∈ S) :
+    (hS : ∀ x ∈ (Cfg.Term.ret v []).uses, x ∈ S) :
     (v.map fun e => (({ a with temps := t } : FAct).eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) =
       (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) := by
   rcases v with _ | ⟨ty, e⟩

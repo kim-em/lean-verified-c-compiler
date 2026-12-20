@@ -95,7 +95,7 @@ def checkLowered (p : LeanCFrontend.Ast.Program) (lc : IR.Lc.Unit) : Except Comp
 /-- A returned value has the function's result type (lane C's
 `Bridge.RetTyped`, decided). -/
 def retTypedB (fn : IR.Cfg.Func) : IR.Cfg.Term → Bool
-  | .ret (some e) => decide (some e.1 = fn.sig.ret)
+  | .ret (some e) _ => decide (some e.1 = fn.sig.ret)
   | _ => true
 
 /-- A call agrees with its signature (lane C's `Bridge.CallTyped`,
