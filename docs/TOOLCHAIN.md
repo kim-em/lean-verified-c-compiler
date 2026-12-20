@@ -24,15 +24,16 @@ through local paths. Bumping a pin is an ordinary commit that CI checks,
 and only to commits on the producer's `main` with green CI. (Until its
 milestones 3 and 4 reached its `main`, `lean-c-frontend` was pinned, at the
 human's request, to its pull-request branch `m4-expr`; it is now on `main`.)
-One temporary exception remains, approved by the coordinator: Kraken is
-pinned to its `integration` branch, the revision `lean-verified-asm`
-`main` pins too, until a compatible revision exists off it.
-(`lean-verified-asm` was on a compatibility branch for the `v4.38.0-rc1`
-bump until the TRUSTED repin that adopted its `main` together with
-`lean-c-frontend` `main`.) `lean-hardware-float` is at its `v4.38.0-rc1` tag, the revision
-Kraken pins too. Some of those commits still name an older toolchain in
-their own `lean-toolchain` (for a standalone build); in this workspace
-Lake builds them all with this repository's.
+For the port to `lean-hardware-float`'s value-type API (its release
+`v4.38.0-rc1-patch1`, `cc7213ac`), two pins are on the producers' port
+commits until those reach their `main` (`lean-c-frontend` is on its `main`, `cd0ea7c5`):
+`lean-verified-asm` on its branch
+`hwfloat-value-types` (`4bd7a3c3`), and Kraken on its branch
+`prep/hwfloat-value-types` (`ced3a53d`, a child of its `integration`
+`35c1bf14`), the revision that `lean-verified-asm` commit pins too.
+`lean-hardware-float` is at `cc7213ac`, the revision Kraken and
+`lean-verified-asm` pin too. All four name this repository's toolchain,
+`v4.38.0-rc1`, in their own `lean-toolchain`.
 
 A dependency's Lake package name is what `lakefile.toml` requires and what
 names its checkout under `.lake/packages/`: `LeanCFrontend` for
@@ -47,14 +48,15 @@ until Kraken switched to `hardwarefloat`; issue #60).
 | Dependency | Source | Pin | Status |
 |---|---|---|---|
 | Lean core and `Std` | the toolchain | `v4.38.0-rc1` | in use |
-| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `92db491270f571a8bc5233977e9f75b820f65cca` (its main after lean-c-frontend#289, which adds `LocalVar.notRegisterable`, with #283, GNU labels as values; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
-| `lean-verified-asm` (formerly `lean-x86-64-asm`) | `main` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), its v4.38.0-rc1 bump (lean-verified-asm#111) | `d905d0e3c61994d2a693204e69b1d17f2bb3a4be` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `35c1bf141`, the revision this repository pins |
-| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `030807f8bd929ce34eda7fadeb0fca2bf5cbc990` (tag `v4.38.0-rc1`, lean-hardware-float#77's merge on its `main`) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
-| Kraken | branch `integration` of `github.com/kim-em/kraken` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, the same revision as this repository's) | `35c1bf141c01885dcd01135abf90a5be1a7cf003` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` `main` pins too (the dependency exception: Kraken stays on `integration`, as no revision off it is compatible yet; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
+| `lean-c-frontend` | `main` of `github.com/kim-em/lean-c-frontend` (Lake package `LeanCFrontend`) | `cd0ea7c50ae810d1d628fed0591df9a5288b8e44` (its `main` after lean-c-frontend#324, its port to the lean-hardware-float value-type API, and #325, #326, #328 and #331, which adds `Member.declRange`; the library and namespace `LeanCFrontend` since lean-c-frontend#221) | in use: the driver elaborates C input with it, and `VerifiedCCSpec/Frontend/Slice.lean` checks its AST against the first slice, after the frontend's own `WellTyped` checker (`LeanCFrontend.Check.checkWellTyped`) accepts it. Its AST is not yet stable |
+| `lean-verified-asm` (formerly `lean-x86-64-asm`) | branch `hwfloat-value-types` of `github.com/kim-em/lean-verified-asm` (Lake package `lean-verified-asm`), its port to the lean-hardware-float value-type API (lean-verified-asm#150) | `4bd7a3c3a465d01d36b28b89a52d3391216a5658` | in use: emission builds `VerifiedAsm.Program X86Asm.x86_64` and the asm library checks and prints it; the encoder sizes instructions and the linking model resolves relocations. It pins Kraken `ced3a53db`, the revision this repository pins |
+| `lean-hardware-float` (formerly `lean-x86-float`) | `github.com/kim-em/lean-hardware-float`, Lake requirement `hardwarefloat` | `cc7213acfc97b9856cadf2565183914a0026baf9` (release `v4.38.0-rc1-patch1`, the value-type API) | a direct requirement (`lakefile.toml`, `hardwarefloat`), the revision Kraken pins too: the C semantics' floating point is its C view (`VerifiedCCSpec/C/Float.lean`), and Kraken's SSE semantics uses the same library. as a package of `lake-manifest.json`, the specification may import it (`scripts/spec-imports.sh`) |
+| Kraken | branch `prep/hwfloat-value-types` of `github.com/kim-em/kraken`, whose base is its `integration` (the `bump/v4.37.0-rc2` branch, `75260379`, plus the `lean-verified-asm` agent's topic branches, among them scalar SSE `00992c82d`, FMA3, and the `hardwarefloat` requirement, then the toolchain bump to `v4.37.0` and the float library at its `v4.37.0` tag, then the v4.38.0-rc1 import fix (`Lean.Elab.Deriving.ToExpr` moved to `Lean.Elab.Deriving.Meta.ToExpr`, `70202c2b7`) and the toolchain bump to `v4.38.0-rc1`, `6819b3fa6`, then its own `hardwarefloat` pin moved to `030807f8`, then its port to the lean-hardware-float value-type API at `cc7213a`, `ced3a53db`, on branch `prep/hwfloat-value-types`, the same `hardwarefloat` revision as this repository's) | `ced3a53db983040c1c1d5966c343cbd983cd133a` | pinned in `lakefile.toml`, the revision the pinned `lean-verified-asm` commit `4bd7a3c3` pins too (the dependency exception: Kraken stays off its `main` until the switch-back condition below holds; Kraken `main`, `7f5cad11`, lacks the 63 commits of `integration` up to `35c1bf14`); only the modules the compiler imports are built (Kraken's test modules use relative paths) |
 
 Switch back to upstream Kraken `main` (`github.com/AeneasVerif/kraken`)
 only once it is on the current toolchain and has every change the
-consumers need (PLAN.md, *Ground rules*).
+consumers need, among them a `hardwarefloat` requirement with the
+value-type API (PLAN.md, *Ground rules*).
 
 No Mathlib.
 

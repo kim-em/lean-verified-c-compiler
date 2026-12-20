@@ -597,25 +597,25 @@ def fltbN (b : Builtin) : ExprNode := .builtin b ⟨[.mk (.var (.local "x")) dbl
 /-- `fabs` is exact: the sign bit cleared, and nothing else changed, also
 for a NaN (its payload kept) and a signalling NaN (it stays signalling). -/
 theorem fabs_values :
-    X86Float.C.Double.UnPermitted .fabs negZero64 zero64 ∧ ¬ X86Float.C.Double.UnPermitted .fabs negZero64 negZero64 ∧
-      X86Float.C.Double.UnPermitted .fabs negOne64 one64 ∧ X86Float.C.Double.UnPermitted .fabs negInf64 inf64 ∧
-      X86Float.C.Double.UnPermitted .fabs negQnanP 0x7FF8000000000123 ∧
-      ¬ X86Float.C.Double.UnPermitted .fabs negQnanP qnan64 ∧
-      X86Float.C.Double.UnPermitted .fabs negSnan64 snan64 ∧ ¬ X86Float.C.Double.UnPermitted .fabs negSnan64 qnan64 := by
+    X86Float.C.Double.UnPermitted .fabs (.ofBits negZero64) (.ofBits zero64) ∧ ¬ X86Float.C.Double.UnPermitted .fabs (.ofBits negZero64) (.ofBits negZero64) ∧
+      X86Float.C.Double.UnPermitted .fabs (.ofBits negOne64) (.ofBits one64) ∧ X86Float.C.Double.UnPermitted .fabs (.ofBits negInf64) (.ofBits inf64) ∧
+      X86Float.C.Double.UnPermitted .fabs (.ofBits negQnanP) (.ofBits 0x7FF8000000000123) ∧
+      ¬ X86Float.C.Double.UnPermitted .fabs (.ofBits negQnanP) (.ofBits qnan64) ∧
+      X86Float.C.Double.UnPermitted .fabs (.ofBits negSnan64) (.ofBits snan64) ∧ ¬ X86Float.C.Double.UnPermitted .fabs (.ofBits negSnan64) (.ofBits qnan64) := by
   decide +kernel
 
 /-- `sqrt` is correctly rounded; `sqrt(-0.0)` is `-0.0` (F.10.4.5), and
 `sqrt(+inf)` is `+inf`; a negative operand gives any quiet NaN, of either
 sign, and no number (F.10.4.5: "invalid"); a signalling NaN anything. -/
 theorem sqrt_values :
-    X86Float.C.Double.UnPermitted .sqrt four64 two64 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt four64 four64 ∧
-      X86Float.C.Double.UnPermitted .sqrt three64 sqrt3 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt three64 (sqrt3 + 1) ∧
-      X86Float.C.Double.UnPermitted .sqrt negZero64 negZero64 ∧ ¬ X86Float.C.Double.UnPermitted .sqrt negZero64 zero64 ∧
-      X86Float.C.Double.UnPermitted .sqrt inf64 inf64 ∧
-      X86Float.C.Double.UnPermitted .sqrt negOne64 qnan64 ∧ X86Float.C.Double.UnPermitted .sqrt negOne64 negQnan64 ∧
-      ¬ X86Float.C.Double.UnPermitted .sqrt negOne64 zero64 ∧
-      X86Float.C.Double.UnPermitted .sqrt negInf64 negQnan64 ∧
-      X86Float.C.Double.UnPermitted .sqrt snan64 one64 := by
+    X86Float.C.Double.UnPermitted .sqrt (.ofBits four64) (.ofBits two64) ∧ ¬ X86Float.C.Double.UnPermitted .sqrt (.ofBits four64) (.ofBits four64) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits three64) (.ofBits sqrt3) ∧ ¬ X86Float.C.Double.UnPermitted .sqrt (.ofBits three64) (.ofBits (sqrt3 + 1)) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits negZero64) (.ofBits negZero64) ∧ ¬ X86Float.C.Double.UnPermitted .sqrt (.ofBits negZero64) (.ofBits zero64) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits inf64) (.ofBits inf64) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits negOne64) (.ofBits qnan64) ∧ X86Float.C.Double.UnPermitted .sqrt (.ofBits negOne64) (.ofBits negQnan64) ∧
+      ¬ X86Float.C.Double.UnPermitted .sqrt (.ofBits negOne64) (.ofBits zero64) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits negInf64) (.ofBits negQnan64) ∧
+      X86Float.C.Double.UnPermitted .sqrt (.ofBits snan64) (.ofBits one64) := by
   decide +kernel
 
 /-- `__builtin_fabs(-0.0)` steps to `+0.0`, settling the operand's
@@ -629,7 +629,7 @@ theorem fabs_step (m m' : Mem) (r : RExpr) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | fltBuiltin hb _ hp =>
     cases hb
-    simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
+    simp only [X86Float.C.Double.UnPermitted, IEEEFloat.F64.toBits_ofBits, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
       IEEEFloat.C.UnOp.isExact, ↓reduceIte] at hp
     subst hp
     have : IEEEFloat.C.UnOp.ref .binary64 .fabs negZero64 = zero64 := BitVec.eq_of_toNat_eq (by decide +kernel)
@@ -660,7 +660,7 @@ theorem sqrt_step (m : Mem) :
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | fltBuiltin hb _ hp =>
       cases hb
-      simp only [X86Float.C.Double.UnPermitted, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
+      simp only [X86Float.C.Double.UnPermitted, IEEEFloat.F64.toBits_ofBits, IEEEFloat.C.UnOp.Permitted, IEEEFloat.C.UnOp.PermittedBy,
         IEEEFloat.C.UnOp.isExact] at hp
       have hs : IEEEFloat.Bits.isSNaN (f := .binary64) four64 = false := by decide +kernel
       have hn : IEEEFloat.Bits.isNaN (f := .binary64) two64 = false := by decide +kernel
