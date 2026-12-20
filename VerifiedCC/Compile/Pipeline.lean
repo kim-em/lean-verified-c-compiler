@@ -24,8 +24,10 @@ LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ 
 **The prunes** (milestone 9, docs/design/VLA.md section 4.3,
 `Cfg.prune`): after linearisation and after the middle end's passes, the
 blocks of each dynamic function that no path from its entry reaches are
-removed, so that `Cfg.DynOk`, which the checks after the middle end
-decide, sees only reachable blocks. A unit with no dynamic function is
+removed, so that the checks after the middle end decide `Cfg.DynOk` of
+a well-formed (`Cfg.Ok`) unit: the checker decides it for a function
+whose blocks are all reachable (`DynOk.check_iff`), and rejects a
+dynamic function with an unreached block. A unit with no dynamic function is
 returned unchanged (`Proof.Prune.prune_static`), so today's outputs
 are: the lowering's units are static (milestone 9's interim), and so are
 the outputs of the schedule's passes (`Proof/Prune/Pipeline.lean`; a

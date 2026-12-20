@@ -387,12 +387,16 @@ exact forms:
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
-  named address (`sym` key) in `Refs g`: on the supported PLT path, a
+  named address (`sym` key) in `Refs g`, or with the pair among the
+  unit's import witnesses (`(r, call)` or `(r, addr)` in `g.imports`,
+  which `Cfg.prune` records for the references only removed blocks made,
+  milestone 9's PR 1c; docs/design/VLA.md section 4.3): on the supported PLT path, a
   direct call's relocation is what gives a shared-library function its
   PLT entry, which an address use need not (a direct call beside a
   foreign GOT use of the same function, which gives `.plt.got`, is the
   linker restriction of LINKING.md, not this path).
-  `foreignCallB` decides the `call` kind (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
+  `foreignCallB` decides the `call` kind, both sources included
+  (`foreignCallB_iff`). A witness of the plan (`Opt.Witness`) names the
   key it witnesses and its site;
 * `noSsa : P.needsSsa = false`: `Cfg.SsaInt` is M2's, and until M2 adds
   it to `Some`, no pass may set `needsSsa`;
@@ -647,11 +651,13 @@ the kind of that reference, such as a direct call, which a PLT link
 needs; decided per unit), one witness per pair. (A reference linearisation already discarded, after a
 `return`, is outside it.) Since milestone 9's prune (docs/design/VLA.md
 section 4.3), `Opt.Foreign g` also counts the unit's import witnesses
-(`Cfg.Unit.imports`), the pairs only blocks a prune removed referred
-to: those have no site left in any function, so they are kept by the
-unit itself, which every pass carries unchanged (`Pass.unit_imports`),
-not by the plan. The plan's domain is the references' pairs
-(`Opt.ForeignRef g`, `Foreign` without the import witnesses). It is checked on the whole candidate output, not removal by
+(`Cfg.Unit.imports`), which a prune records for the pairs only removed
+blocks referred to. The field keeps them: every pass carries it
+unchanged (`Pass.unit_imports`). The plan's domain is the blocks'
+references alone (`Opt.ForeignRef g`, a predicate that does not read the
+field): a recorded pair with no remaining reference has no site and is
+not in the plan, and a recorded pair that some block still refers to is
+in `ForeignRef g` and gets its first site in the plan as usual. It is checked on the whole candidate output, not removal by
 removal (two deletions that are each harmless can together erase the
 last use), and since `run` decides function by function, the decisions
 must compose: `prep g` computes once from the input unit `g` a witness

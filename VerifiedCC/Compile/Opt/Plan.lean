@@ -20,11 +20,16 @@ functions, blocks and positions. Each function's `run` receives it as a
 set (`UnitCtx.ofUnit`), and a candidate `f'` for `f` is accepted only if
 it keeps every designated reference that `f` holds (`keepsPlan`). The
 accepted functions then compose into a unit that keeps every such pair
-(`Opt.importsRef_of_keeps`, `Proof/Opt/Plan.lean`). The rest of
-`Foreign g`, the unit's import witnesses (`Cfg.Unit.imports`, pairs only
-blocks a prune removed referred to, with no site left), the plan does
-not name: every pass carries them with the unit (`Pass.unit_imports`),
-so `Opt.imports_of_keeps` keeps every foreign pair.
+(`Opt.importsRef_of_keeps`, `Proof/Opt/Plan.lean`). `ForeignRef g` is
+a predicate on the blocks' references alone: the plan does not read the
+unit's import witnesses (`Cfg.Unit.imports`, recorded by a prune for
+pairs only removed blocks referred to). A pair recorded there is kept by
+that field, which every pass carries unchanged (`Pass.unit_imports`);
+if some block also refers to it (a unit can hold both, as the prune's
+test input with a witness already recorded does, `DynOkTests`), it is
+in `ForeignRef g` too, and the plan names its first site as for any
+other. So `Opt.imports_of_keeps` keeps every pair of
+`Foreign g`.
 
 A site is a block's label and a position in its body (the body's length
 for its terminator). A function's references of a symbol, a direct call

@@ -9,13 +9,19 @@ import VerifiedCC.Compile.Opt.Plan
 # Pruning the unreachable blocks of a dynamic function
 
 Milestone 9, docs/design/VLA.md section 4.3. Linearisation can leave
-blocks no path from the entry reaches (code after a `return`, kept
-because a label in it is the target of an unreachable `goto`), and can
+blocks no path from the entry reaches: it emits a block for every
+labelled statement, whether or not a jump names the label, so a label
+after a `return` keeps the code after it (C17 6.8.1p4: a label does not
+change the flow; 6.8.6.4p2: the `return` has already left), and it can
 drop a declaration's straight-line allocation while keeping such a block
 (`int f(int n) { return 0; int a[n]; dead: a[0] = 7; return a[0]; }`).
-`Cfg.DynOk` asks every block of a dynamic function to be reachable, so
-the pipeline first prunes them (`Cfg.prune`), after linearisation and
-again after the middle end's passes:
+`Cfg.DynOk` itself constrains only the reachable blocks, but its checker
+decides it only for a dynamic function whose blocks are all reachable
+(the premise `AllReach` of `DynOk.check_iff`), and rejects one with an
+unreached block (`DynOk.check_unreached`). So the pipeline first prunes
+those blocks (`Cfg.prune`), after linearisation and again after the
+middle end's passes, which establishes that premise for every dynamic
+function (`Proof.Prune.pruneFunc_allReach`):
 
 * only a function with a dynamic form (`Func.hasDyn`: a `DynDecl`, a
   `dynAlloc` or an `alloca`) is pruned; a static function is returned

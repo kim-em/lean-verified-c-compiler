@@ -54,9 +54,10 @@ assembly (not its pass report). -/
 def prepLines (o : Opts) (p : LeanCFrontend.Ast.Program) : Except CompileError X64.Mx.Unit := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (linearise lc))
-  checkLinearised x64 r.1
-  return X64.prepare (X64.selectFor o r.1)
+  let r := Opt.runPasses (Opt.passesAt Opt.schedule o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))
+  let g := IR.Cfg.prune r.1
+  checkLinearised x64 g
+  return X64.prepare (X64.selectFor o g)
 
 /-- What the model of a section is made of: its kind, start label,
 alignment, and its directives' sizes (the directives themselves are the

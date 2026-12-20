@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Compile.Prune
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.IR.Lc.LowerTests
+import VerifiedCC.Proof.Opt.Pass
 
 /-!
 # Tests of `Cfg.DynOk`'s checker and of the prune
@@ -91,8 +92,11 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- A function with no dynamic form is accepted by the fast path.
 #guard accepts (one [] [.alloc [0], .free [0]])
 
--- A non-LIFO free: the first-allocated slot freed first.
-#guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1], .free [2]])
+-- A non-LIFO free: the first-allocated slot freed first, alone (no later
+-- `free` to reject instead), and the top slot freed alone; then both, in
+-- order.
+#guard rejects (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [1]])
+#guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2]])
 #guard accepts (one [1, 2] [.dynAlloc 1 n8, .dynAlloc 2 n8, .free [2], .free [1]])
 -- Two slots freed together in the wrong order (`freeAll` stamps each
 -- death), and in the right one.
@@ -131,6 +135,10 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- The entry block `free [s]; dynAlloc s; jump entry`: the `free` finds
 -- the empty stack (and the back edge another stack than the entry's).
 #guard rejects (fn [1] [(0, ⟨[], [.free [1], .dynAlloc 1 n8], jmp 0⟩)])
+-- With a matching `free` before the jump, the back edge brings the
+-- entry's `[]`, so the first `free` alone rejects; without it, accepted.
+#guard rejects (fn [1] [(0, ⟨[], [.free [1], .dynAlloc 1 n8, .free [1]], jmp 0⟩)])
+#guard accepts (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], jmp 0⟩)])
 -- A back edge with another stack than the loop header's, and the loop
 -- that frees on each trip.
 #guard rejects (fn [1] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.dynAlloc 1 n8], jmp 1⟩)])
@@ -144,10 +152,17 @@ def rejects (f : Func) : Bool := checkFunc f && !DynOk.check f
 -- a returned value, and an argument of a branch's second edge only.
 #guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .jump ⟨1, [⟨.ptr, .slot 1⟩]⟩⟩),
   (1, ⟨[⟨.ptr, ⟨4⟩⟩], [], ret⟩)])
-#guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .ret (some ⟨.ptr, .slot 1⟩) []⟩)])
+-- (The two return fixtures return a pointer from a function of pointer
+-- result, so that the accepted one passes the pipeline's `progExtra` too.)
+def retsPtr (f : Func) : Func := { f with sig := { params := [], ret := some .ptr } }
+
+#guard rejects (retsPtr (fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]], .ret (some ⟨.ptr, .slot 1⟩) []⟩)]))
 -- A returned value naming the slot its `first` frees: used before the
 -- free.
-#guard accepts (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .ret (some ⟨.ptr, .slot 1⟩) [1]⟩)])
+def retFirst : Func := retsPtr (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .ret (some ⟨.ptr, .slot 1⟩) [1]⟩)])
+
+#guard accepts retFirst &&
+  progExtra { target := "", globals := [], decls := [], funcs := [retFirst] }
 def branchSecond (stale : Bool) : Func :=
   fn [1] [(0, ⟨[], [.dynAlloc 1 n8, .free [1]],
       .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, [⟨.ptr, if stale then .slot 1 else .slot 0⟩]⟩⟩),
@@ -169,10 +184,12 @@ def outerInner (first : List SlotId) : Func :=
 
 /-! ### Pruning before the check -/
 
--- A valid `alloca` then a return, and an unreachable return block: the
--- checker rejects it unpruned (`DynOk.check_unreached`) and accepts it
--- pruned; a static function with the same unreachable block is accepted
--- unpruned.
+-- A valid `alloca` then a return, and an unreachable return block: it
+-- satisfies `Cfg.DynOk` (every stack empty; the unreachable block is
+-- unconstrained, `unreached_dynOk`), but the checker, outside its
+-- decision's premise `AllReach`, rejects it unpruned
+-- (`DynOk.check_unreached`) and accepts it pruned; a static function
+-- with the same unreachable block is accepted unpruned.
 def unreached : Func := fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], ret⟩), (1, ⟨[], [], ret⟩)]
 def unreachedStatic : Func := fn [] [(0, ⟨[], [], ret⟩), (1, ⟨[], [], ret⟩)]
 
@@ -180,13 +197,25 @@ def unreachedStatic : Func := fn [] [(0, ⟨[], [], ret⟩), (1, ⟨[], [], ret�
 #guard accepts (pruneFunc unreached) && (pruneFunc unreached).blocks.length == 1
 #guard accepts unreachedStatic && (pruneFunc unreachedStatic).blocks.length == 2
 
+/-- The unpruned `unreached` satisfies `Cfg.DynOk`, which the checker
+rejects: the rejection is of an input outside the decision's premise. -/
+theorem unreached_dynOk : DynOk unreached := by
+  refine .inr ⟨fun s hs => by simp [unreached, fn, Func.dynIds] at hs, fun _ => [], rfl, ?_⟩
+  intro l b hb _
+  simp only [Func.block, unreached, fn, List.lookup] at hb
+  split at hb
+  · cases hb; rfl
+  · split at hb
+    · cases hb; rfl
+    · cases hb
+
 -- A declaration is kept when a kept `free [s]` names it although its only
 -- site was pruned, so the checker rejects the missing site.
 def deadSite : Func := fn [1] [(0, ⟨[], [.free [1]], ret⟩), (1, ⟨[], [.dynAlloc 1 n8], ret⟩)]
 
 #guard checkFunc deadSite && checkFunc (pruneFunc deadSite)
 #guard (pruneFunc deadSite).dynIds == [1] && (pruneFunc deadSite).blocks.length == 1
-#guard !DynOk.check (pruneFunc deadSite)
+#guard !DynOk.check (pruneFunc deadSite) && !DynOk.oneSiteB (pruneFunc deadSite)
 
 -- A declaration no kept block names is dropped.
 def deadDecl : Func :=
@@ -207,7 +236,15 @@ def exprOnly : Func :=
 
 #guard [firstOnly, exprOnly].all fun f =>
   checkFunc f && (pruneFunc f).dynIds == [1] && (pruneFunc f).blocks.length == 1 &&
-    checkFunc (pruneFunc f) && !DynOk.check (pruneFunc f)
+    checkFunc (pruneFunc f) && !DynOk.check (pruneFunc f) && !DynOk.oneSiteB (pruneFunc f)
+
+-- Reachable blocks other than the entry are kept: both successors of a
+-- branch, and not a block no edge reaches.
+def branchy : Func :=
+  fn [] [(0, ⟨[], [.alloca ⟨7⟩ n8], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
+    (1, ⟨[], [], ret⟩), (2, ⟨[], [], ret⟩), (3, ⟨[], [], ret⟩)]
+
+#guard (pruneFunc branchy).blocks.map (·.1) == [0, 1, 2] && accepts (pruneFunc branchy) && rejects branchy
 
 /-! ### Positions -/
 
@@ -284,6 +321,15 @@ def objGlobal (defined : Bool) : Lc.Global :=
 
 #guard (prune { unitOf [addrDead obj] with globals := [objGlobal true] }).imports == []
 #guard (prune { unitOf [addrDead obj] with globals := [objGlobal false] }).imports == [(obj, .addr)]
+-- A witness-only call through SSA and the schedule's passes (each run by
+-- `Pass.apply`, as the pipeline does): the witness is carried, the import
+-- rule still finds the call (`foreignCallB`), and the plan has no site
+-- of it, since no block makes it.
+def throughMiddle : Cfg.Unit := (Opt.runPasses Opt.schedule (ssa (prune (unitOf [callsDead false])))).1
+
+#guard throughMiddle.imports == [(side, .call)] &&
+  VerifiedCC.Proof.Opt.foreignCallB throughMiddle side && (Opt.planOf throughMiddle).all (·.sym != side) &&
+  !throughMiddle.funcs.any (·.blocks.any (·.2.body.any fun | .op (.call ..) => true | _ => false))
 -- A unit with no dynamic function is returned as it is.
 #guard (prune (unitOf [unreachedStatic])).funcs.length == 1 && ((prune (unitOf [unreachedStatic])).funcs.head?.map
   (·.blocks.length)) == some 2 && (prune (unitOf [unreachedStatic])).imports == []

@@ -12,8 +12,10 @@ import VerifiedCC.Compile.Opt.Slots
 Milestone 9, docs/design/VLA.md section 4.3. `Cfg.DynOk f` holds of
 every function with no dynamic form (no `DynDecl`, `dynAlloc` or
 `Inst.alloca`: `Func.hasDyn`), by definition. For a function with one, it
-asks, of the function every block of which is reachable (the output of
-`Cfg.prune`, `Compile/Prune.lean`):
+asks the following of its reachable blocks; it does not ask that every
+block be reachable (an unreachable block is unconstrained), which is the
+checker's premise instead (`AllReach` in `check_iff`), established by
+`Cfg.prune` (`Compile/Prune.lean`):
 
 * **one site** (`OneSite`): each slot of `dyns` has exactly one
   `dynAlloc` in the function;

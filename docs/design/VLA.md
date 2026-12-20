@@ -1005,10 +1005,12 @@ into the block (joins and back edges), with the site and use checks
 over all blocks (all reachable after pruning). Since the entry's stack
 is `[]` and each reachable edge determines its target's stack, it
 decides the predicate: PR 1 proves both directions for a function that is the output of `Cfg.prune` (all blocks reachable), under `Cfg.FuncOk f` (lifted to the unit with `Cfg.Ok`); on an unpruned dynamic function, a direct caller gets a rejection whenever some block is unreached
-(so its equivalence with `Cfg.DynOk` is stated on pruned inputs only, and outside them it is a sound rejection; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
+(so its equivalence with `Cfg.DynOk` is stated on pruned inputs only; outside them a rejection enforces the checker's domain, pruned inputs, and does not mean that `Cfg.DynOk` fails: the unpruned `alloca` function below satisfies `Cfg.DynOk` and is rejected; a test calls it directly on an entry block holding a valid `Inst.alloca` then `ret`, with a second unreachable `ret` block, asserting rejection before pruning and acceptance after it, beside the static control, the same shape without the `alloca`, accepted unpruned by the fast path). Tests: the dead declaration and the retained
 dead label above. It is run by `Compile.checkLinearised` (after SSA
 construction too, which keeps it). That check runs after the middle
-end, so a CFG-changing pass (the scheduled branch folding) can leave a
+end, so a CFG-changing pass (a future branch-folding pass, once one is
+scheduled; today's schedule, constant folding, keeps both edges of
+`if (0)`) can leave a
 VLA branch unreachable, or a `DynDecl` with no site, after the first
 prune: the pipeline prunes again (with the `DynDecl` cleanup) after the
 middle end and before the check, and each such pass's proof keeps

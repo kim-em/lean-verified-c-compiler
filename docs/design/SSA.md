@@ -2039,9 +2039,10 @@ def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Pro
     Except CompileError B.Obj := do
   let lc ← lower p
   checkLowered p lc
-  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (linearise lc))  -- the level's passes
-  checkLinearised B r.1          -- B.ready, then progExtra (milestone 13's R1), after the passes
-  let obj ← B.emit o (B.select o r.1)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
+  let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))  -- the level's passes
+  let g := IR.Cfg.prune r.1      -- milestone 9's prunes (VLA.md 4.3): identity on static units
+  checkLinearised B g            -- B.ready, then progExtra (milestone 13's R1), then Cfg.DynOk, after the passes
+  let obj ← B.emit o (B.select o g)  -- x64.emit = emit o (destruct (alloc m)) place; select o = selectFor o
   pure (B.report obj r.2)
 -- compileWith B o p := compileWithPasses Opt.schedule B o p
 ```
