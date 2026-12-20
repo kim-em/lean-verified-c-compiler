@@ -4230,6 +4230,42 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# Every file in driver-reject/ is refused by the driver's own check after
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
+for f in "$root"/tests/intake/driver-reject/*.c; do
+  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id)"
+  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+done
+# Every file in driver-accept/ compiles and its program exits with the
+# status its `expect-exit:` line names: GCC 14's, where the host's gcc
+# (11) refuses the program, so the value is written down rather than
+# compared. Units that have several C names of one symbol and do not use
+# __builtin_constant_p are outside the driver's guard for
+# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
+# under -std=c17, whose redirections give a symbol two C names.
+for f in "$root"/tests/intake/driver-accept/*.c; do
+  n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
+  [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
+  if "$cc" "$f" -o "$out/da" 2>"$out/da.err"; then
+    "$out/da"; st=$?
+    if [ "$st" = "$want" ]; then pass "intake: $n compiles and exits $want"
+    else fail "intake: $n exits $st, expected $want"; fi
+  else fail "intake: $n: $(head -3 "$out/da.err")"; fi
+done
+printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
+  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
+else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
+printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
+  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
+elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4815,7 +4851,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
   && pass "intake: a static initialiser with 40 sizeof terms checked in 20 s" || fail "intake: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
 # PR #53, review 1: a pointer converted to a static _Bool is folded by
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
-printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
+printf 'int a[2];\n_Bool flag = a + 1;\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
@@ -4823,8 +4859,12 @@ else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of a
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
 # the fold would hide the null-pointer arithmetic. C23 is refused with C
 # input, so the regression is GNU17's (the C23 spellings are checked at
-# the helper level, DriverTests' bool_init_typeof).
-printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
+# the helper level, DriverTests' bool_init_typeof). Since
+# lean-c-frontend#357 the frontend refuses out-of-bounds and null
+# arithmetic itself where the conversion is not the _Bool object's own,
+# and an overflowing index is its const.overflow, so these use in-bounds
+# addresses (DriverTests' bool_init_* keep the frontend's refusals).
+printf 'int a[2]; _Bool b;\nint x = (__typeof__(b))(a + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
@@ -4842,23 +4882,27 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
 # _Bool one): they pass under both; the fallback's own case is
 # ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
-# ri-block-td's.
-for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
-         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+# ri-block-td's. Since lean-c-frontend#357 the frontend refuses null and
+# out-of-bounds arithmetic itself, an overflowing index is its
+# const.overflow, and an offsetof index outside its array is its
+# expr.offsetof-bounds (#341), so these forms use zero offsets and
+# in-bounds addresses and indexes, which it still folds.
+for t in 'ri-null|enum { I = 0 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483646 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
          'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
          'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
-         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
-         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
-         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
-         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 1 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 1);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 1);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);|4:14' \
          'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
          'ri-lit|long t = (long)(int *)0;|1:22' \
-         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
-         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
-         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }|2:70' \
+         'ri-pragma|enum { I = 0 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
@@ -5144,7 +5188,7 @@ if [ -n "$thr_hdr" ]; then
 fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
-printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
+printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 1) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
 if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "intake: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit-s.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object" "$out/s1.err" \
   && pass "intake: a cast to _Bool in a static structure's initialiser refused" || fail "intake: boolinit-s.c: $(head -3 "$out/s1.err")"; fi

@@ -1457,13 +1457,28 @@ def boolInitColsIn (d : LeanCFrontend.Dialect) (src : String) : Option (List (Na
   if ds.any (·.severity == .error) then none else
   some ((BoolInit.boolInitPtrsIn d "test.c" src p).map fun q => (q.line, q.col))
 
+/-- The identifiers of the frontend's error diagnostics on `src` in the
+dialect `d` (empty if it elaborates). -/
+def frontendErrors (d : LeanCFrontend.Dialect) (src : String) : List String :=
+  let opts : LeanCFrontend.Options := { dialect := d }
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull d "test.c" src
+  let errs (ds : Array LeanCFrontend.Diagnostic) := ((ds.filter (·.severity == .error)).map (·.id)).toList
+  if ds.any (·.severity == .error) then errs ds else errs (LeanCFrontend.Elab.elaborate opts sys tu).2
+
 /-- Issue #62: in C23 a cast to `typeof(true)` (and `typeof_unqual`, and
 GNU `__typeof__`) converts to `_Bool` with no `_Bool` keyword, and the
-frontend folds `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
-null-pointer arithmetic; `bool` is the `_Bool` keyword. All are refused
-outside `sizeof`. -/
+frontend folded `(typeof(true))((int *)0 + 1)` to 1, losing the undefined
+null-pointer arithmetic (since lean-c-frontend#357 it refuses that
+arithmetic itself, `init.not-constant`, where the object is no `_Bool`);
+`bool` is the `_Bool` keyword. All are refused outside the operand of
+`sizeof` or an alignment query (`alignof`, GNU `__alignof__`). -/
 theorem bool_init_typeof : True := by
-  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") (some [(1, 10)])
+  -- The frontend refuses the null-pointer arithmetic itself where the
+  -- object is no `_Bool` (lean-c-frontend#357, `init.not-constant`); the
+  -- cast is still refused on an address it accepts.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") none
+  run_tac expectEq (frontendErrors { std := .c23, gnu := false } "int x = (typeof(true))((int *)0 + 1);") ["init.not-constant"]
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "unsigned long n = alignof(typeof(true));") (some [])
@@ -1486,8 +1501,12 @@ theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
   run_tac expectEq (boolInitCols "_Bool g[2] = { 1, (_Bool)\"x\" };\n_Bool c = (int[]){1};") (some [(1, 20), (2, 12), (2, 11)])
   run_tac expectEq (boolInitCols "int f(void) { static _Bool s = (char **)8; return s; }") (some [(1, 33)])
-  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
-  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 100);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
+  -- An address outside `a` in a conditional's arm is the frontend's
+  -- refusal since lean-c-frontend#357; one inside it is still this check's.
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 100);") ["init.not-constant"]
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool f = 0 ? 1, 2 : (_Bool)(a + 1);\n_Bool g = (__typeof__(int) *)0 + 1;") (some [(2, 23), (3, 12)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (_Bool)(a + 1);\nint y[2] = { 1, (_Bool)a };\nenum { E = 3 };\nint z = E;") (some [(2, 10), (3, 18)])
   run_tac expectEq (boolInitCols "int g[4];\nunsigned long n = sizeof(g) / sizeof (g[0]) + (unsigned char)300;\nint m = sizeof g + sizeof g[1] * sizeof *g;\nint q = sizeof g[0] + (_Bool)g;") (some [(4, 24)])
   -- A generic selection in a `sizeof` operand is skipped whole (with no
   -- identifier in it, or one: the unit has no scope hazard); outside one
@@ -1526,24 +1545,30 @@ theorem bool_init_idents : True := by
   -- conversion the slice would refuse too), an offsetof index.
   run_tac expectEq (boolInitCols "unsigned x = __builtin_bswap32(1u);") (some [(1, 14)])
   run_tac expectEq (boolInitCols "int a[2];\nlong t = (long)&a[0];") (some [(2, 17)])
-  run_tac expectEq (boolInitCols "struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);") (some [(3, 49)])
+  -- (An index outside the array is the frontend's own refusal since
+  -- lean-c-frontend#341, `expr.offsetof-bounds`.)
+  run_tac expectEq (boolInitCols "struct S { int a[2]; };\nenum { I = 1 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);") (some [(3, 49)])
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);") ["expr.offsetof-bounds"]
   -- Codex round 1 on PR #795: forms the pinned frontend folds with no
   -- check of the pointer arithmetic (C17 6.5.6p8), its overflow, or the
-  -- definition of a name it uses (6.9p5): each is refused.
-  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *)0 + I);") (some [(2, 22)])
+  -- definition of a name it uses (6.9p5): each is refused. Since
+  -- lean-c-frontend#357 the frontend refuses null and out-of-bounds
+  -- arithmetic itself, so these cases use zero offsets and in-bounds
+  -- addresses, which it still folds.
+  run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *)0 + I);") (some [(2, 22)])
   run_tac expectEq (boolInitCols "enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);") (some [(2, 21)])
   run_tac expectEq (boolInitCols "enum { I = 2 };\nint x = (int)(unsigned *)(int *)I;") (some [(2, 25)])
-  run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a - 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = (int)((a + 1) ? (void *)1 : (void *)0);") (some [(2, 16)])
   run_tac expectEq (boolInitCols "int missing(void);\nint x = 0 && &missing;") (some [(2, 15)])
   run_tac expectEq (boolInitCols "int missing(void);\nint x = 1 ? 7 : !&missing;") (some [(2, 19)])
   run_tac expectEq (boolInitCols "int missing(void);\nint x = _Generic(&missing, int *: 1, default: 2);") (some [(2, 19)])
   -- The structure in the prototype makes this a scope-hazard unit, so
   -- the strict scan refuses `B` (the typedef scan's depth fix is tested
   -- by the structure and block cases below).
-  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);") (some [(3, 10)])
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 1);") (some [(3, 10)])
   -- The literal forms main admitted too (issue #807): a pointer
   -- declarator, a string literal's pointer, a compound literal.
-  run_tac expectEq (boolInitCols "int x = (int)((char *)0 + 5);\nlong y = (long)(int *)0;") (some [(1, 22), (2, 22)])
+  run_tac expectEq (boolInitCols "int x = (int)((char *)0 + 0);\nlong y = (long)(int *)0;") (some [(1, 22), (2, 22)])
   run_tac expectEq (boolInitCols "long x = (long)\"ab\";\nint y[2] = { 1, (int)sizeof(int[2]) };") (some [(1, 16)])
   -- A name an enumeration constant or integer typedef shares with a
   -- declaration in a block (an object, a parameter, a typedef of a
@@ -1557,29 +1582,29 @@ theorem bool_init_idents : True := by
   -- round 2 on PR #795; the first two cases). In a prototype or a
   -- `sizeof` operand the enumeration is inside parentheses, a scope
   -- hazard, so the strict scan refuses it there (the last two).
-  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 0);") (some [(3, 16)])
   run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)(P)(2147483647 + 1);") (some [(3, 15)])
-  run_tac expectEq (boolInitCols "typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);") (some [(3, 16)])
-  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 5);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 0);") (some [(3, 16)])
+  run_tac expectEq (boolInitCols "typedef char *P;\nint f(void) { return sizeof(enum { P = 3 }); }\nint y = (int)((P)0 + 0);") (some [(3, 16)])
   -- The typedef scan's depth: a `;` inside a structure the declaration
   -- declares does not end it, for a structure object's initialiser
   -- (`compInitBad`, where `boolTypedefs` is the only guard) and for a
   -- block-scope typedef name declared after such a structure.
-  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };") (some [(3, 26)])
-  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }") (some [(2, 70)])
+  run_tac expectEq (boolInitCols "typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };") (some [(3, 26)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }") (some [(2, 70)])
   -- A typedef name of `_Bool`, directly, through another typedef name,
   -- or declared in a block (shadowing a file-scope typedef of `int`), is
   -- refused; so is one declared with `typeof` after `typedef` (here of
   -- `int`: the scan does not look inside `typeof`), a restriction.
   -- Written before `typedef` (`__typeof__(1) typedef I;`) the name is
   -- `p.typedefs`' `int` and passes.
-  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a - 1);") (some [(3, 10)])
-  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a - 1);") (some [(4, 10)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nint x = (B)(a + 1);") (some [(3, 10)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = (C)(a + 1);") (some [(4, 10)])
   -- Nested inside an ordinary integer initialiser too (C17 6.5.6p8: the
   -- folded `a + 100` is undefined).
-  run_tac expectEq (boolInitCols "int a[2];\nint x = 1 + (_Bool)(a + 100);") (some [(2, 14)])
-  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);") (some [(4, 14)])
-  run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a - 1); return x; }") (some [(3, 48)])
+  run_tac expectEq (boolInitCols "int a[2];\nint x = 1 + (_Bool)(a + 1);") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);") (some [(4, 14)])
+  run_tac expectEq (boolInitCols "typedef int T;\nint a[2];\nint f(void) { typedef _Bool T; static int x = (T)(a + 1); return x; }") (some [(3, 48)])
   run_tac expectEq (boolInitCols "typedef __typeof__(1) I;\nint x = (I)1;") (some [(2, 10)])
   run_tac expectEq (boolInitCols "__typeof__(1) typedef I;\nint x = (I)1;") (some [])
   -- A typedef name of an enumerated type is refused (a restriction).
@@ -1625,14 +1650,18 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  int t = (__typeof__((int)sizeof(enum { N = 2 }))){3};\n  static int x = N;\n  return x + t;\n}") (some [(4, 18)])
   -- A tag body after an attribute argument naming an identifier; an
   -- attribute whose arguments name none is no hazard.
-  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  typedef __attribute__((aligned(N))) enum { N = 16 } T;\n  struct S { char c; T m; };\n  static int x = __builtin_offsetof(struct S, m);\n  return x;\n}") (some [(5, 18)])
+  run_tac expectEq (boolInitCols "enum { N = 1 };\nint f(void) {\n  typedef __attribute__((aligned(N))) enum { N = 16 } T;\n  struct S { char c; T m; };\n  static int x = __builtin_offsetof(struct S, m);\n  return x;\n}") none
+  -- Refused by the pinned frontend itself (source-order scopes, lean-c-frontend#371; a label address names a label).
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "enum { N = 1 };\nint f(void) {\n  typedef __attribute__((aligned(N))) enum { N = 16 } T;\n  struct S { char c; T m; };\n  static int x = __builtin_offsetof(struct S, m);\n  return x;\n}") ["unsupported.attribute", "decl.unknown-type", "expr.incomplete"]
   run_tac expectEq (boolInitCols "struct __attribute__((aligned(8))) S { int a; };\nenum { A = 3 };\nint x = A + sizeof(struct S);") (some [])
   -- A hazard unit's `sizeof` operands are scanned too.
   run_tac expectEq (boolInitCols "enum { N = 1 };\nint g(void) { return sizeof(struct { int a; }); }\nunsigned long x = sizeof(int[N]);\nunsigned long y = sizeof(int[2]);") (some [(3, 30)])
   -- Unary `&&`, a label's address, is refused: after an operator, and
   -- after a cast's `)` (a keyword's or a typedef name's); binary `&&` is
   -- not, after a parenthesised operand.
-  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  static int x = _Generic(0, int: 7, default: !&&L);\n  return x;\n}") (some [(3, 48)])
+  run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  static int x = _Generic(0, int: 7, default: !&&L);\n  return x;\n}") none
+  -- Refused by the pinned frontend itself (source-order scopes, lean-c-frontend#371; a label address names a label).
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int f(void) {\n  enum { L };\n  static int x = _Generic(0, int: 7, default: !&&L);\n  return x;\n}") ["stmt.undefined-label"]
   run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static long x = 0 && (long)&&L;\n  return x;\n}") (some [(4, 30)])
   run_tac expectEq (boolInitCols "typedef int T;\nint f(void) {\n  enum { L };\n  L: ;\n  static long x = 1 ? 7 : (T)&&L;\n  return x;\n}") (some [(5, 30)])
   run_tac expectEq (boolInitCols "enum { A = 1, B = 2 };\nint x = (A) && B;\nint y = (A + 1) && (B);") (some [])
@@ -1653,7 +1682,7 @@ theorem bool_init_idents : True := by
   run_tac expectEq (boolInitCols "enum { L };\nint f(void) {\n  L: ;\n  static int x = _Generic(0, int: 7, default: (long __attribute__(()))&&L);\n  return x;\n}") (some [(4, 53)])
   run_tac expectEq (boolInitCols "enum E { L };\nint f(void) {\n  L: ;\n  static int x = 1 ? 7 : (enum E)&&L;\n  return x;\n}") (some [(4, 34)])
   run_tac expectEq (boolInitCols "enum { A, B };\nint f(void) {\n  static int x = __builtin_types_compatible_p(int(int *A, int B[_Generic(A, default: 1)]), int(int *A, int B[1]));\n  return x;\n}") (some [(3, 50)])
-  run_tac expectEq (boolInitCols "enum { I = 5 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
+  run_tac expectEq (boolInitCols "enum { I = 0 };\nint x = (int)((char *(__attribute__(())))0 + I);") (some [(2, 22)])
   run_tac expectEq (boolInitCols "struct S { int m; }; int f(void) { (void)sizeof(enum { N=2 }); static int x = sizeof(__builtin_offsetof(struct S,m)); return x; }") (some [(1, 86)])
   -- Codex round 7 on PR #795 (Astra): a tag sharing an enumerator's
   -- spelling ends no value; a function or parenthesised declarator (a
@@ -1686,7 +1715,7 @@ theorem bool_init_idents : True := by
   -- unit whose initialiser's alignof operand is then scanned.
   run_tac expectEq (boolInitCols "enum {N=2}; int f(void){return __builtin_constant_p(sizeof(struct P *));} int x=_Alignof(int[N]);") (some [(1, 94)])
   -- Thread storage duration is checked the same way.
-  run_tac expectEq (boolInitCols "enum { A = 2 };\nint a[2];\n_Thread_local int t = A;\n_Thread_local int u = (_Bool)(a - 1);") (some [(4, 24)])
+  run_tac expectEq (boolInitCols "enum { A = 2 };\nint a[2];\n_Thread_local int t = A;\n_Thread_local int u = (_Bool)(a + 1);") (some [(4, 24)])
   run_tac expectEq (boolInitCols "int f(void) {\n  enum { L };\n  L: ;\n  static int x = 0 && &&L;\n  return x;\n}") (some [(4, 23)])
   run_tac expectEq (boolInitCols "enum { A = 1 };\nint x = A && 2;") (some [])
   -- An automatic object of a function definition is excluded (not only a
@@ -1706,9 +1735,13 @@ in it (written, through a typedef name, or by `typeof`) is refused
 (`BoolInit.compInitBad`); one naming objects (`&g`, a decayed array) is
 not. -/
 theorem bool_init_comp : True := by
-  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") (some [(2, 36)])
-  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 100) } };") (some [(3, 40)])
-  run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 100) };") (some [(3, 27)])
+  -- An address outside `a` in a member is the frontend's refusal since
+  -- lean-c-frontend#357.
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") none
+  run_tac expectEq (frontendErrors ({} : LeanCFrontend.Options).dialect "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 100), a };") ["init.not-constant"]
+  run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { (_Bool)(a + 1), a };") (some [(2, 36)])
+  run_tac expectEq (boolInitCols "typedef _Bool B;\nint a[2];\nstruct s { int x; } g[2] = { { 1 }, { (B)(a + 1) } };") (some [(3, 40)])
+  run_tac expectEq (boolInitCols "int a[2];\n_Bool b;\nunion u { int x; } g = { (__typeof__(b))(a + 1) };") (some [(3, 27)])
   run_tac expectEq (boolInitCols "int a[2];\nstruct s { int x; int *p; } g = { 7 % 3, &a[1] };\nstruct s h = { sizeof(int), a };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { static struct s { int x; } v = { (_Bool)f }; return v.x; }") (some [(1, 49)])
   trivial

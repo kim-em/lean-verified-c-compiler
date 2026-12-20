@@ -1061,6 +1061,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage the frontend's model keeps until the function
+  -- returns (GCC documents the aligned forms' storage as possibly
+  -- released at the end of the enclosing block). The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
@@ -2353,10 +2362,27 @@ def initNames : Stmt → List String
   | .case _ _ s | .default s | .label _ s => initNames s
   | _ => []
 
+/-- The objects a block item declares (`init`, with or without steps,
+possibly labelled): those whose declaration, in the block, is at it. -/
+def declNames : Stmt → List String
+  | .init x _ => [x]
+  | .case _ _ s | .default s | .label _ s => declNames s
+  | _ => []
+
+/-- The objects a block item declares without an initialiser (`init`
+with no steps, possibly labelled): those whose declaration makes them
+indeterminate each time it is reached (C17 6.8p3, `C.Step.initIndet`). -/
+def uninitNames : Stmt → List String
+  | .init x steps => if steps.isEmpty then [x] else []
+  | .case _ _ s | .default s | .label _ s => uninitNames s
+  | _ => []
+
 /-- A label (`isLabel`) or a `goto` of a function body, in source order
 (`pos`), with the objects initialised before it in the blocks around it
-(`inits`: it is in their scope, past their initialisation), the blocks
-around it that have an object with no initialisation among their items
+(`inits`: it is in their scope, past their initialisation), the objects
+declared without an initialiser before it in the blocks around it
+(`uninits`: it is in their scope, past their declaration), the blocks
+around it that have an object with no declaration among their items
 (`blocks`, numbered in source order), and the objects of the blocks
 around it (`scope`). -/
 structure JumpSite where
@@ -2364,6 +2390,7 @@ structure JumpSite where
   isLabel : Bool
   pos : Nat
   inits : List String
+  uninits : List String
   blocks : List Nat
   scope : List String
   deriving Repr, Inhabited
@@ -2371,38 +2398,41 @@ structure JumpSite where
 mutual
 /-- The labels and `goto`s of a statement, numbered from `n` (the
 statement's labels, `goto`s and blocks share the numbering), in the
-blocks `blks` with the objects `inits` initialised before it, among the
-objects `scope` of the blocks around it; and the next number. A label is found everywhere, inside loops, `if` arms and
-nested `switch`es, as a `goto` finds it (6.2.1p3). -/
-def sites (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) : Stmt → Nat × List JumpSite
+blocks `blks` with the objects `inits` initialised and the objects
+`uninits` declared without an initialiser before it, among the objects
+`scope` of the blocks around it; and the next number. A label is found
+everywhere, inside loops, `if` arms and nested `switch`es, as a `goto`
+finds it (6.2.1p3). -/
+def sites (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+    Stmt → Nat × List JumpSite
   | .label l s =>
-    let r := sites inits blks scope (n + 1) s
-    (r.1, ⟨l, true, n, inits, blks, scope⟩ :: r.2)
-  | .goto l => (n + 1, [⟨l, false, n, inits, blks, scope⟩])
-  | .case _ _ s | .default s => sites inits blks scope n s
+    let r := sites inits uninits blks scope (n + 1) s
+    (r.1, ⟨l, true, n, inits, uninits, blks, scope⟩ :: r.2)
+  | .goto l => (n + 1, [⟨l, false, n, inits, uninits, blks, scope⟩])
+  | .case _ _ s | .default s => sites inits uninits blks scope n s
   | .block xs body =>
-    let uninit := xs.toList.any fun x => !(body.toList.any fun s => x ∈ initNames s)
-    sitesArr inits (if uninit then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
+    let undeclared := xs.toList.any fun x => !(body.toList.any fun s => x ∈ declNames s)
+    sitesArr inits uninits (if undeclared then n :: blks else blks) (scope ++ xs.toList) (n + 1) body
   | .ite _ t e =>
-    let a := sites inits blks scope n t
-    let b := sites inits blks scope a.1 e
+    let a := sites inits uninits blks scope n t
+    let b := sites inits uninits blks scope a.1 e
     (b.1, a.2 ++ b.2)
-  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits blks scope n b
-  | .vlaExit _ j => sites inits blks scope n j
+  | .while _ b | .doWhile b _ | .for _ _ b _ | .switch _ b => sites inits uninits blks scope n b
+  | .vlaExit _ j => sites inits uninits blks scope n j
   -- A `goto *` is refused (`slice.computed-goto`); it has no named target.
   | .expr _ | .init _ _ | .computedGoto _ | .break | .continue | .ret _ | .null
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vmDecl _ | .vmStatic .. | .asm .. | .pragma _ => (n, [])
 
-def sitesArr (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesArr (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     Array Stmt → Nat × List JumpSite
-  | ⟨ss⟩ => sitesList inits blks scope n ss
+  | ⟨ss⟩ => sitesList inits uninits blks scope n ss
 
-def sitesList (inits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
+def sitesList (inits uninits : List String) (blks : List Nat) (scope : List String) (n : Nat) :
     List Stmt → Nat × List JumpSite
   | [] => (n, [])
   | s :: ss =>
-    let a := sites inits blks scope n s
-    let b := sitesList (inits ++ initNames s) blks scope a.1 ss
+    let a := sites inits uninits blks scope n s
+    let b := sitesList (inits ++ initNames s) (uninits ++ uninitNames s) blks scope a.1 ss
     (b.1, a.2 ++ b.2)
 end
 
@@ -2411,12 +2441,16 @@ end
 the slice relies on it), the jump enters the scope of an object past its
 initialisation (`[slice.jump-init]`, as for a `case` label:
 every initialised object is initialised before it is used), or it goes
-back (its label at or before it) while a block around both has an object
-declared without an initialiser, which C makes indeterminate again when
-the jump reaches its declaration again (6.8p3; the semantics does too,
-`C.Step.initIndet`, but the slice has not been checked against it, so it
-keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
-declaration reached again*; coarse: where the declaration is is not used); or it goes back over the
+back, in source order, across the declaration of an object declared
+without an initialiser whose block stays (declared before the `goto`,
+not before the label, and the object's block encloses the label), which
+C makes indeterminate again if the jump then reaches its declaration
+again (6.8p3; the semantics does
+too, `C.Step.initIndet`, but the slice has not been checked against it,
+so it keeps such jumps out: `[slice.goto-back]`; docs/C-SEMANTICS.md, *A
+declaration reached again*), or goes back (its label at or before it)
+while a block around both has an object with no declaration among its
+items (`init`, `declNames`), whose place is not known; or it goes back over the
 initialisation of an aggregate `agg` (a structure, union or array) whose
 block stays (initialised before the `goto`, not before the label, and in
 scope at the label), which would run again on the same object
@@ -2430,9 +2464,15 @@ def gotoProblems (loc : SrcPos) (agg : List String) (labels : List JumpSite) (g 
     (if l.inits.all (· ∈ g.inits) then ok else
       reject "slice.jump-init" loc
         s!"'goto {g.name}' jumps past the initialisation of an object into its scope (the jump would bypass the initialiser), outside the slice") ++
-    (if l.pos < g.pos && l.blocks.any (· ∈ g.blocks) then
-      reject "slice.goto-back" loc
-        s!"'goto {g.name}' jumps back inside a block with an object declared without an initialiser, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+    (if l.pos < g.pos then
+      match g.uninits.find? (fun x => x ∉ l.uninits && x ∈ l.scope) with
+      | some x => reject "slice.goto-back" loc
+          s!"'goto {g.name}' jumps back to before the declaration of '{x}', declared without an initialiser, in a block it stays in, which the jump could reach again (C17 6.8p3 makes it indeterminate again), outside the slice"
+      | none =>
+        if l.blocks.any (· ∈ g.blocks) then
+          reject "slice.goto-back" loc
+            s!"'goto {g.name}' jumps back inside a block with an object that has no declaration among its items, outside the slice"
+        else ok
      else ok) ++
     (if g.inits.any (fun x => x ∈ agg && x ∉ l.inits && x ∈ l.scope) then
       reject "slice.goto-reinit" loc
@@ -2468,7 +2508,7 @@ checks too). A body with no label and no `goto` (`hasJumps`) has
 nothing to check, and the jump sites are not built (issue #78). -/
 def checkGotos (loc : SrcPos) (agg : List String) (body : Stmt) : Result :=
   if !hasJumps body then ok else
-  let ss := (sites [] [] [] 0 body).2
+  let ss := (sites [] [] [] [] 0 body).2
   let labels := ss.filter (·.isLabel)
   (if (labels.map (·.name)).Nodup then ok else
     reject "slice.goto" loc "a label is defined twice in this function") ++

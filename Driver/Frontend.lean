@@ -218,8 +218,27 @@ fallback, and refuses a use. Complex types are not rejected by the
 profile, since the frontend's `<tgmath.h>` names them in its real
 functions' macros too; `frontendMacros` defines `__STDC_NO_COMPLEX__`,
 and the slice refuses a use (`slice.type`, `slice.complex`). The host
-preprocessing pass predefines the same (`profileCppArgs`). -/
-def frontendProfile : LeanCFrontend.Profile := .ofList [.annexF, .vla, .atomics]
+preprocessing pass predefines the same (`profileCppArgs`).
+
+Also refused by the profile, for now:
+* `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
+  GCC's `alloca` spelling of it, which the semantics has no rule for
+  until milestone 9. With the class selected, the frontend's preprocessor
+  gives `__has_builtin` 0 for the three builtins, so a program's
+  `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
+  refuses the node too (`slice.builtin`);
+* `nestedTagBody` (lean-c-frontend#361, a stopgap of its #347): a tag
+  body in the operands of the atomic builtins, which the frontend
+  elaborates out of source order (the memory order before the value), and
+  a tag body or a named tag reference in `__builtin_va_start`'s operands
+  after the first, which C23 discards with their declarations (in C17
+  the frontend elaborates the operand, to check C17 7.16.1.4p4's last
+  named parameter), so that their scope is not misread (#844);
+* `arraySelfInit`, the stopgap's other class, which since
+  lean-c-frontend#371 refuses nothing; kept so that it refuses again if
+  the frontend ever gives it cases. -/
+def frontendProfile : LeanCFrontend.Profile :=
+  .ofList [.annexF, .vla, .atomics, .alloca, .nestedTagBody, .arraySelfInit]
 
 /-- The macros the driver defines for the frontend, before the user's:
 `__STDC_NO_COMPLEX__` (see `frontendProfile`) and `__STDC_NO_THREADS__`
@@ -1066,6 +1085,26 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
+  -- Two C names of one symbol (`__asm__` labels): the pinned frontend
+  -- takes them for different objects, and can fold `__builtin_constant_p`
+  -- of an expression that compares their addresses to 1, discarding its
+  -- nonconstant operands (`(&a == &b) ? (double)x : 1.0`), where GCC
+  -- gives 0 (lean-c-frontend#382, #887 review round 3). The folding drops
+  -- the references, so the slice's `slice.asm-shared` never sees them.
+  -- Until the frontend's fix, a unit with such names (system headers'
+  -- included: glibc's `<signal.h>` has one in the ISO dialects) and a
+  -- `__builtin_constant_p` token anywhere in the preprocessed unit is
+  -- refused: a temporary guard for #382, broader than the defect, lifted
+  -- with its pin. (Folding the comparison itself to unequal, in a static
+  -- initialiser say, is GCC 14's behaviour.)
+  let shared := p.sharedGlobals.toList.map (·.name) ++ p.sharedFunctions.toList.map (·.name)
+  if let some n := shared.head? then
+    let constantP := (Syntax.lex fo'.dialect (displayName path) (text?.getD "")).1.any fun t =>
+      match t.kind with
+      | .ident "__builtin_constant_p" => true
+      | _ => false
+    if constantP then
+      return .error (subsetRefusal .asmSharedFold path s!"a unit that uses __builtin_constant_p and in which __asm__ labels give one symbol several C names ('{n}' is one) is " ": the pinned frontend can fold __builtin_constant_p of an expression comparing two such names' addresses to 1 where GCC gives 0 (lean-c-frontend#382); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
