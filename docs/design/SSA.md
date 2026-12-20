@@ -1326,8 +1326,8 @@ without `call`, `callInd` and the volatile accesses `vload` and
 baseline, contains no call and no volatile access, even for a source whose
 evaluation is undefined. Emission's checks on calls (argument counts)
 can then never refuse a tile, and an optional rule cannot introduce a
-compile-time failure (PLAN.md's totality requirement). Calls are
-`FixedRule`s (6.2).
+compile-time failure (PLAN.md's totality requirement). Calls and the
+volatile accesses are `FixedRule`s (6.2).
 
 **The operands' shape** (`Operands.Shaped m k o`) is what the tiler
 produces, whether or not the source evaluates:
@@ -1600,8 +1600,8 @@ and `Cfg.Term`; so `Sigs.all` is exhaustive, and an omitted signature,
 of a terminator say, fails `sigs_complete` rather than passing
 unnoticed. `coverage` checks that some baseline rule covers each table
 signature (those of expressions and straight-line instructions) with no
-side condition. Calls, terminators and the lifetime erasures, outside
-the table of tiles, are **fixed baseline rules**: a second kind of rule,
+side condition. Calls, the volatile accesses (`vload`, `vstore`),
+terminators and the lifetime erasures, outside the table of tiles, are **fixed baseline rules**: a second kind of rule,
 `FixedRule`, whose lowering is a function of the operation and whose
 soundness is a simulation-step lemma (a call suspends the frame, a
 terminator transfers control: neither is a straight-line `Mx.exec`
@@ -1636,7 +1636,7 @@ sequence, for the table's operations or for the fixed ones. Selection's totality
 **As implemented** (PR 6a). A signature is an `OpSig`: `.table s` with
 `s : TSig` (expressions and straight-line instructions), `.fixed s`
 with `s : FSig` (calls by callee kind and result type, `alloc`, `free`,
-the terminators); `sigOf` is the method of a class
+the terminators, and the volatile accesses by type); `sigOf` is the method of a class
 (`HasSig`), with an instance for each of `Expr t`, `IR.Instr`,
 `Cfg.Inst` and `Cfg.Term`. A fixed rule is indexed by its signature
 (`FixedRule s`, whose lowering takes the signature's node type
@@ -1781,8 +1781,8 @@ settled details:
   any `k`, and `RegsOn` constrains only the temporaries' registers, so
   the proof is otherwise unchanged. What is proved is refinement
   (`Select.correct_with`, which held under the old numbering too) and,
-  per table rule, `ScratchSsa` (the fixed lowerings of calls and
-  terminators, `FixedRule`, carry no such proof); that no scratch
+  per table rule, `ScratchSsa` (the fixed lowerings of calls,
+  terminators and volatile accesses, `FixedRule`, carry no such proof); that no scratch
   register is written twice in a whole function is not a theorem. Tests
   check it on fixtures (`SelectTests.scratchDefs`): across a block
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),

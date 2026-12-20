@@ -1076,7 +1076,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
     refine ⟨fun lb hlb i hi => ?_, fun lb hlb => ?_, fun q hq' => param_ok ht hf hfb hlow hq'⟩
     · have := (hb lb hlb).2.1 i hi
       cases i with
-      | op i => simp only [instExtra, Bool.and_eq_true, Bool.not_eq_true']; exact ⟨⟨this.1.1, this.2⟩, this.1.2.2.2⟩
+      | op i => simp only [instExtra, Bool.and_eq_true]; exact ⟨this.1.1, this.2⟩
       | alloc _ | free _ => rfl
     · have := (hb lb hlb).2.2
       cases hterm : lb.2.term with

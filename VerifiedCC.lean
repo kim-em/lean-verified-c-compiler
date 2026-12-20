@@ -290,6 +290,7 @@ import VerifiedCC.Proof.Select.Rel
 import VerifiedCC.Proof.Select.Sim
 import VerifiedCC.Proof.Select.Calls
 import VerifiedCC.Proof.Select.Terms
+import VerifiedCC.Proof.Select.Vol
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.State

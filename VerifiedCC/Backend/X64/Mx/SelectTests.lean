@@ -31,6 +31,12 @@ function.
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
   `ptrAdd_scales`, `ptrCmp_unsigned`, `load_slot_direct`;
+* volatile accesses (c-1b-ii): `vload_select`, `vstore_select`,
+  `vol_widths` (one access of the type's width), `vol_no_fusion` (with
+  or without the optional rules, the only instructions touching memory
+  are the volatile accesses: none is fused into an ALU operand),
+  `vol_not_merged`, `vol_not_merged_block` (two stores to one address
+  and two loads of it all stay, in order, in the body and in the block);
 * the optional rules' choices (`Rules.opt`): `ptrAdd_imm`, `ptrAdd_imm_neg`,
   `ptrAdd_imm_scale12`, `ptrAdd_imm_wrap` (one `add` of the immediate, at any scale), `ptrAdd_lea`, `ptrAdd_lea_1` (one `lea`),
   `ptrAdd_scale_other` (a scale `lea` lacks: the baseline),
@@ -338,6 +344,72 @@ theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
 theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+  decide +kernel
+
+/-! ### Volatile accesses (volatile part (c), c-1b-ii)
+
+A volatile access is selected by its fixed rule: its operands' code,
+then exactly one `vload` or `vstore` of the type's width. No tile fuses
+it into another instruction's memory operand, merges two of them, or
+drops one, with or without the optional rules. -/
+
+/-- A volatile load of a slot: one `vload`, no other code. -/
+theorem vload_select : (selInstr Rules.opt (.vload (ti 0) (.slot 3) 4 .plain) 0).1 =
+    [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] := by decide +kernel
+
+/-- A volatile store of a constant through a pointer temporary. -/
+theorem vstore_select : (selInstr Rules.opt (.vstore (.temp pt) (.const (s := true) (w := .b32) 7) 4) 0).1 =
+    [.vstore .b32 { base := .reg (tempReg pt) } (.imm 7)] := by decide +kernel
+
+/-- A `char` access is one byte wide, a pointer's eight. -/
+theorem vol_widths :
+    (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .plain) 0).1 =
+      [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
+    (selInstr Rules.opt (.vstore (.slot 3) (.temp pq) 8) 0).1 = [.vstore .b64 { base := .slot 3 } (.reg (tempReg pq))] := by
+  decide +kernel
+
+/-- Does an instruction have a memory operand (other than a volatile
+access's own address)? -/
+def memOperand : Mx.Instr → Bool
+  | .mov _ _ (.mem _) | .movx _ _ _ (.mem _) | .alu _ _ _ _ (.mem _) | .shift _ _ _ _ (.mem _)
+  | .setcc _ _ _ _ (.mem _) | .vstore _ _ (.mem _) => true
+  | .store .. | .vload .. | .vstore .. => true
+  | _ => false
+
+/-- **No fusion** (the negative test): `x := vol *p; y := x + 1;
+z := y * x; vol *p = z` selects, with the optional rules, to the
+volatile load, arithmetic on registers only, and the volatile store:
+the only instructions touching memory are the two volatile accesses,
+each once. -/
+def volBody : List Cfg.Inst :=
+  [.op (.vload (ti 0) (.temp pt) 4 .plain), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1))),
+   .op (.set (ti 2) (.bin .mul (.temp (ti 1)) (.temp (ti 0)))), .op (.vstore (.temp pt) (.temp (ti 2)) 4)]
+
+theorem vol_no_fusion :
+    ((selBody Rules.opt volBody 0).1.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
+    ((selBody [] volBody 0).1.filter memOperand) =
+      [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
+  decide +kernel
+
+/-- Two volatile stores to the same address, the second overwriting the
+first, and two loads of it, the second's value unused: all four stay, in
+order (no store is merged or dropped as dead, no load as unused). -/
+def vol2Body : List Cfg.Inst :=
+  [.op (.vstore (.slot 3) (.const (s := true) (w := .b32) 1) 4), .op (.vstore (.slot 3) (.const (s := true) (w := .b32) 2) 4),
+   .op (.vload (ti 0) (.slot 3) 4 .plain), .op (.vload (ti 1) (.slot 3) 4 .plain)]
+
+theorem vol_not_merged : (selBody Rules.opt vol2Body 0).1 =
+    [.vstore .b32 { base := .slot 3 } (.imm 1), .vstore .b32 { base := .slot 3 } (.imm 2),
+     .vload .b32 (tempReg (ti 0)) { base := .slot 3 }, .vload .b32 (tempReg (ti 1)) { base := .slot 3 }] := by
+  decide +kernel
+
+/-- The same at block level: `selBlock` adds only the terminator's code
+after the body's, so both stores and both loads reach the block. -/
+theorem vol_not_merged_block :
+    ((selBlock Rules.opt { params := [], body := vol2Body, term := .ret none } 0).1.body.filter memOperand) =
+    [.vstore .b32 { base := .slot 3 } (.imm 1), .vstore .b32 { base := .slot 3 } (.imm 2),
+     .vload .b32 (tempReg (ti 0)) { base := .slot 3 }, .vload .b32 (tempReg (ti 1)) { base := .slot 3 }] := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/

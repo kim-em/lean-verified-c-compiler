@@ -336,18 +336,12 @@ inductive Pat where
   | copy (d s : Pat)
   | farith (f : C.FFmt) (op : FBin) (a b : Pat)
   | fconv (f f' : C.FFmt) (a : Pat)
-  /-- A volatile load of type `t` (`IR.Instr.vload`), binding its
-  alignment. -/
-  | vload (t : Sty) (p : Pat)
-  /-- A volatile store of type `t` (`IR.Instr.vstore`), binding its
-  alignment. -/
-  | vstore (t : Sty) (p v : Pat)
   deriving DecidableEq, Repr
 
 /-- An instruction pattern. -/
 def Pat.isInstr : Pat → Bool
   | .set .. | .load .. | .store .. | .init .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt ..
-  | .intToPtr .. | .ptrTruth .. | .copy .. | .farith .. | .fconv .. | .vload .. | .vstore .. => true
+  | .intToPtr .. | .ptrTruth .. | .copy .. | .farith .. | .fconv .. => true
   | _ => false
 
 /-- A hole that matches any expression of type `t` (`?a` only a pointer). -/
@@ -364,8 +358,6 @@ def Pat.size : Pat → Nat
   | .fconv _ _ a => a.size + 1
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.size + 1
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b => a.size + b.size + 1
-  | .vload _ a => a.size + 1
-  | .vstore _ a b => a.size + b.size + 1
   | _ => 1
 
 /-- What a hole bound. -/
@@ -509,9 +501,6 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
       if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
   | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none
-  | .vload t' pp, @IR.Instr.vload t _ p al _ => if t = t' then withMeta [.nat al] (pp.matchE p) else none
-  | .vstore t' pp pv, @IR.Instr.vstore t p v al =>
-      if t = t' then withMeta [.nat al] (both (pp.matchE p) (pv.matchE v)) else none
   | _, _ => none
 
 /-- A top-level match: a pattern that is itself an `?e`, `?r` or `?a` hole
@@ -623,7 +612,7 @@ def destOf (i : IR.Instr) : Dest :=
 /-- A pattern of an instruction that defines a temporary. -/
 def Pat.defines : Pat → Bool
   | .set .. | .load .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt .. | .intToPtr .. | .ptrTruth ..
-  | .farith .. | .fconv .. | .vload .. => true
+  | .farith .. | .fconv .. => true
   | _ => false
 
 /-- The destinations the tiler gives a rule of pattern `p`: a temporary's
@@ -713,8 +702,6 @@ def Pat.holeKinds : Pat → List Pat
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.holeKinds
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b =>
       a.holeKinds ++ b.holeKinds
-  | .vload _ a => a.holeKinds
-  | .vstore _ a b => a.holeKinds ++ b.holeKinds
   | .sym | .slot | .null | .fconst _ => []
 
 /-- The kinds of metadata a pattern binds, outermost first. -/
@@ -726,8 +713,6 @@ def Pat.metaKinds : Pat → List MetaK
   | .set _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.metaKinds
   | .load _ a => .nat :: a.metaKinds
   | .store _ a b | .init _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
-  | .vload _ a => .nat :: a.metaKinds
-  | .vstore _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrAdd a b => .nat :: .whole :: (a.metaKinds ++ b.metaKinds)
   | .ptrDiff a b | .copy a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrCmp _ a b => a.metaKinds ++ b.metaKinds
@@ -896,14 +881,13 @@ inductive TSig where
   | ftoi (f : C.FFmt) (w : Bits) (s : Bool)
   | farith (f : C.FFmt) (op : FBin)
   | fconv (f f' : C.FFmt)
-  | vload (t : Sty)
-  | vstore (t : Sty)
   deriving DecidableEq, Repr
 
 /-- The signatures of the fixed rules: calls by callee kind and the result
 type of the call's signature (a call's arguments are expressions of their own, in
-any number), the lifetime instructions, and the terminators (an edge's
-arguments are not recorded: any number of them). -/
+any number), the lifetime instructions, the terminators (an edge's
+arguments are not recorded: any number of them), and the volatile
+accesses by type. -/
 inductive FSig where
   | callDirect (ret : Option Sty)
   | callInd (ret : Option Sty)
@@ -913,6 +897,11 @@ inductive FSig where
   | branch (w : Bits) (s : Bool)
   | ret (t : Option Sty)
   | trap
+  /-- A volatile access of type `t` (`IR.Instr.vload`, `vstore`; volatile
+  part (c)): not a table signature, so no rule, optional or baseline,
+  matches one and no tile fuses one into another instruction. -/
+  | vload (t : Sty)
+  | vstore (t : Sty)
   deriving DecidableEq, Repr
 
 /-- A signature of the IR. -/
@@ -953,8 +942,6 @@ def Pat.covers : Pat → TSig → Bool
   | .ftoi f w s a, .ftoi f' w' s' => f == f' && w == w' && s == s' && a.anyAt (.flt f)
   | .farith f op a b, .farith f' op' => f == f' && op == op' && a.anyAt (.flt f) && b.anyAt (.flt f)
   | .fconv f f₁ a, .fconv f' f₁' => f == f' && f₁ == f₁' && a.anyAt (.flt f)
-  | .vload t p, .vload t' => t == t' && p.anyAt .ptr
-  | .vstore t p v, .vstore t' => t == t' && p.anyAt .ptr && v.anyAt t
   | _, _ => false
 
 /-- The signature of an IR node. -/
@@ -1000,8 +987,8 @@ instance : HasSig IR.Instr where
     | .call _ (.indirect _) sig _ => .fixed (.callInd sig.ret)
     | .farith (f := f) _ op _ _ => .table (.farith f op)
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
-    | .vload (t := t) .. => .table (.vload t)
-    | .vstore (t := t) .. => .table (.vstore t)
+    | .vload (t := t) .. => .fixed (.vload t)
+    | .vstore (t := t) .. => .fixed (.vstore t)
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1058,27 +1045,29 @@ def Sigs.table : List TSig :=
     FFmt.all.map .ftruth ++ ints.flatMap (fun p => FFmt.all.map (.itof p.1 p.2)) ++
     FFmt.all.flatMap (fun f => ints.map fun p => .ftoi f p.1 p.2) ++
     FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
-    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f)) ++
-    Sty.all.map .vload ++ Sty.all.map .vstore
+    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
 
 /-- The fixed rules' signatures, at every scalar result type. -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
-    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap]
+    ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
+    Sty.all.map .vload ++ Sty.all.map .vstore
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 
 /-! ### Fixed rules
 
-Calls, the lifetime instructions and the terminators (SSA.md 6.2): a
-fixed lowering per signature, parametric in the expression tiler, which
-lowers their operand expressions. Their soundness is a simulation-step
-lemma each (a call suspends the frame, a terminator transfers control;
-neither is a straight-line `Mx.execs` run): `item_call`
+Calls, the lifetime instructions, the terminators (SSA.md 6.2) and the
+volatile accesses: a fixed lowering per signature, parametric in the
+expression tiler, which lowers their operand expressions. Their
+soundness is a simulation-step lemma each (a call suspends the frame, a
+terminator transfers control, a volatile access is a labelled step;
+none is a straight-line `Mx.execs` run): `item_call`
 (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`, `item_ret`,
-`item_trap` (`Proof/Select/Terms.lean`), and the erasure of `alloc` and
-`free` (`Proof/Select/Correct.lean`, `run_cases`). -/
+`item_trap` (`Proof/Select/Terms.lean`), `item_vol`
+(`Proof/Select/Vol.lean`), and the erasure of `alloc` and `free`
+(`Proof/Select/Correct.lean`, `run_cases`). -/
 
 /-- An expression tiler: what the fixed rules lower operands with. -/
 abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
@@ -1095,11 +1084,13 @@ def FSig.Node : FSig → Type
   | .ret none => Unit
   | .ret (some t) => Expr t
   | .trap => Unit
+  | .vload t => Temp t × Expr .ptr
+  | .vstore t => Expr .ptr × Expr t
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

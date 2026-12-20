@@ -153,18 +153,16 @@ theorem flt_shape_accepted :
 
 /-! ### Volatile accesses (volatile part (c))
 
-Selection lowers a volatile access with `load`'s or `store`'s tile, which
-makes no event, so its premise refuses one (`instExtra`, `Cfg.isVol`)
-until the tile makes the event (docs/TARGET-SEMANTICS.md, *Volatile
-accesses*). The same accesses, not volatile, pass. -/
+Selection lowers a volatile access by its fixed rule (`Rules.vloadRule`,
+`vstoreRule`), whose access is labelled with its event, so its premise
+accepts one since c-1b-ii (before, `instExtra` refused them, as
+`load`'s and `store`'s tile made no event). -/
 
-theorem vol_refused :
-    FuncExtra.check (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0) = false ∧
-    FuncExtra.check (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0) = false ∧
-    ShapeExtra.check (unitOf (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0)) = false ∧
-    ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = false ∧
-    ShapeExtra.check (unitOf (fn1 [.op (.load (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0)) = true ∧
-    ShapeExtra.check (unitOf (fn1 [.op (.store (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = true := by
+theorem vol_accepted :
+    FuncExtra.check (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0) = true ∧
+    FuncExtra.check (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0) = true ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vload (t := .cint) ⟨0⟩ (.slot 0) 4 .plain)] ret0)) = true ∧
+    ShapeExtra.check (unitOf (fn1 [.op (.vstore (.slot 0) (.const (s := true) (w := .b32) 1) 4)] ret0)) = true := by
   decide
 
 /-- `r f(p x) { return x; }` in `Mx`. -/
