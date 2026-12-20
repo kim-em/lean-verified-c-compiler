@@ -1482,6 +1482,11 @@ theorem bool_init_typeof : True := by
   -- (`Keyword.typeofStd`, apart from `__typeof__`): refused alike, and a
   -- typedef name declared with it may name `_Bool`.
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\ntypedef typeof(true) B;\nint x = (B)(a + 1);") (some [(3, 10)])
+  -- A typedef name declared with C23 `typeof` is taken to name `_Bool`
+  -- whatever its type (`typedefScan`), as for `__typeof__`.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "typedef typeof(1) I;\nint x = (I)1;") (some [(2, 10)])
+  -- A structure's initialiser (`compInitBad`) refuses the keyword too.
+  run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int a[2];\nstruct S { int n; };\nstruct S s = { (typeof(true))(a + 1) };") (some [(3, 17)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := true } "int a[2];\nint x = (typeof(true))(a + 1);") (some [(2, 10)])
   run_tac expectEq (boolInitColsIn { std := .c23, gnu := false } "int y = (typeof_unqual(true))1;\nint z = (bool)2;\nunsigned long n = sizeof (typeof(true));") (some [(1, 10), (2, 10)])
   -- The operand of C23 `alignof` is not evaluated either (#54).

@@ -157,9 +157,9 @@ theorem popcount_step (X : Ctx) (args : Array Ast.Expr) (ty : QualType) (fp : Fo
 /-- `sizeof` and `_Alignof` of a type are the constants the frontend
 computed (here `sizeof(long)` and `_Alignof(long)`, 8), and the operand
 is not evaluated. -/
-theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
-    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8 false) ty cat loc)) m (.val (.int 8) []) m ∧
-      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8 false) ty cat loc)) m (.val (.int 8) []) m :=
+theorem sizeof_alignof_value (X : Ctx) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) (e : Bool) :
+    Red X (.src (.mk (.sizeofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m ∧
+      Red X (.src (.mk (.alignofType (.mk (.int .long) {} none) 8 e) ty cat loc)) m (.val (.int 8) []) m :=
   ⟨.sizeofType, .alignofType⟩
 
 /-- `__builtin_clz(0)` has no step: in the slice (`NodeInSlice`), it is

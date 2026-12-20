@@ -622,8 +622,10 @@ theorem memcpyLen_shape {nd : ExprNode} {ty c l} {v : Int} (h : Slice.memcpyLen?
     obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
     exact ⟨hs, .inl rfl⟩
   | sizeofType t n e =>
-    obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
-    exact ⟨hs, .inr (.inl ⟨t, n, e, rfl, rfl⟩)⟩
+    cases e
+    · obtain ⟨rfl, hs⟩ := memcpySize_some (by simpa only [Slice.memcpyLen?] using h)
+      exact ⟨hs, .inr (.inl ⟨t, n, false, rfl, rfl⟩)⟩
+    · simp [Slice.memcpyLen?] at h
   | conv k x cf fe =>
     obtain ⟨nd', ity, ic, il⟩ := x
     cases nd' with

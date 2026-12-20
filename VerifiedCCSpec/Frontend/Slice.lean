@@ -865,10 +865,12 @@ number (`memcpySize?`): an integer constant or `sizeof` of type `size_t`
 the slice, not `volatile`, converted to `size_t` as an argument or by a cast
 (`16`, `(size_t)16`).
 This is a pattern on the operand, not constant folding. The lowering
-copies that many bytes by a fixed sequence of moves. -/
+copies that many bytes by a fixed sequence of moves. A `sizeof` marked
+`erasedVM` is not one: the size path does not reach `checkExpr`, whose
+`ExprNode.forbidden?` refuses the marker elsewhere. -/
 def memcpyLen? : Expr → Option Int
   | .mk (.intConst v) ty _ _ => memcpySize? ty v
-  | .mk (.sizeofType _ v _) ty _ _ => memcpySize? ty v
+  | .mk (.sizeofType _ v false) ty _ _ => memcpySize? ty v
   -- The constant converted has an integer type of the slice, not
   -- `volatile` (issue #28: the judgement admits an enumerated, `__int128`
   -- or `volatile` one, which the frontend never gives a literal).

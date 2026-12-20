@@ -866,6 +866,15 @@ theorem memcpy_value_discarded :
       [[], ["slice.expr"], ["slice.expr"]] := by
   decide +kernel
 
+/-- A `__builtin_memcpy` whose size is a `sizeof` or alignof marked
+`erasedVM` is refused (the size path does not reach `checkExpr`); the
+unmarked `sizeof` is admitted. -/
+theorem memcpy_size_erased_vm_rejected :
+    (idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.sizeofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)]))).isEmpty = false ∧
+      (idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, .mk (.alignofType intQ 4 true) sizeQ .rvalue (at_ "t.c")] vpQ)]))).isEmpty = false ∧
+      idsOf (check (inBody #[.expr (bi .memcpy #[vp0, vp0, sizeofQ 4] vpQ)])) = [] := by
+  decide +kernel
+
 private def convOf (q : QualType) : Expr :=
   .mk (.conv .cast (.mk (.intConst 16) q .rvalue (at_ "t.c")) true false) sizeQ .rvalue (at_ "t.c")
 

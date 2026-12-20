@@ -50,10 +50,11 @@ representation:
   longer a compound literal and a statement expression;
 * a statement expression is `stmtExpr locals body value`: its objects,
   its statements and its last expression statement
-  (`frontend_stmt_expr_shape`), an lvalue when that is
-  (`frontend_stmt_expr_lvalue`; but not of its own literal,
-  `frontend_stmt_expr_own_literal`), with no value when the last statement is
-  no expression statement (`frontend_stmt_expr_void`);
+  (`frontend_stmt_expr_shape`), always an rvalue: a body GCC 14 folds to
+  an lvalue is that lvalue, with no `stmtExpr` node
+  (`frontend_stmt_expr_lvalue`), and a literal of its own is read inside
+  (`frontend_stmt_expr_own_literal`); a trailing null statement is skipped
+  for the value (`frontend_stmt_expr_void`);
 * a label in a statement expression is found by `seekList` in its
   statements (`Cont.seekIn`), not by the function body's `seek`
   (`frontend_stmt_expr_label_inside`), and a jump into a statement
@@ -373,10 +374,9 @@ theorem frontend_stmt_expr_void : True := by
   run_tac do
     expectOk ((bodyOf "int f(int x) { ({ x++; ; }); return x; }").map fun
         | .block _ ss => ss.toList.findSome? fun
-          | .expr ⟨.stmtExpr _ b v, _, _, _⟩ => some (b.size, v.isSome)
-          | .expr ⟨.conv _ ⟨.stmtExpr _ b v, _, _, _⟩ _ _, _, _, _⟩ => some (b.size, v.isSome)
+          | .expr ⟨.stmtExpr _ #[.null] (some ⟨.incDec false true ⟨.var (.local x), _, _, _⟩ _ _ _, _, _, _⟩), _, _, _⟩ => some x
           | _ => none
-        | _ => none) (some (1, true))
+        | _ => none) (some "x")
   trivial
 
 /-- `({ L: x++; if (x < 3) goto L; x; })`: the label `L` is in the

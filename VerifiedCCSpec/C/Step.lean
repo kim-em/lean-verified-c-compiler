@@ -2305,8 +2305,10 @@ inductive Step : State → Option Event → State → Prop
       (∀ b ∈ bs, ∀ b' i, m.norm p ≠ .amb b b' i ∧ m.norm p ≠ .amb b' b i) →
       (∀ v, ov = some v → v.ty.quals.volatile = false) →
       Step (.expr (.loc p fp) .stmtVal (.stmtExpr bs ov body e c k) a stk m) none (.expr e' c k a stk (m.freeAll bs))
-  /-- A statement expression whose last statement is not an expression
-  statement has type `void` (GCC's manual): its value is `.void`, which
+  /-- A statement expression with no value (`none`: the frontend gives
+  none when the last item of its body that is not a null statement, a
+  pragma or a static assertion is not an expression statement) has type
+  `void` (GCC's manual): its value is `.void`, which
   a use that accepts a `void` operand takes (a cast to `void`, the left
   operand of a comma, an expression statement) or passes on (`Red.valR`:
   the right operand of a comma, 6.5.17p2, and the arms of a conditional,

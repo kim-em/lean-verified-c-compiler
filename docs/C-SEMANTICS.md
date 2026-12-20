@@ -2233,9 +2233,10 @@ pinned frontend in `SemTestsBuiltins2.lean`, `frontend_*`):
   expression whose value an address comparison of distinct objects
   decides (`int a, b, x;` and `(&a == &b) ? (double)x : 1.0`, which is
   the constant 1.0, as clang answers; GCC's answer depends on its
-  version and the expression's shape). A comparison of two C names of
-  one symbol is the exception, lean-c-frontend#382, refused for now
-  (*Names sharing a symbol and `__builtin_constant_p`*).
+  version and the expression's shape; the pin since `a467f1b8`, which
+  folds address comparisons as GCC 14 does, lean-c-frontend#382, gives
+  that example 0). A comparison of two C names of one symbol is 0, GCC
+  14's value (`tests/intake/driver-accept/asm-shared-constant-p.c`).
 - `__builtin_assume_aligned` and `__builtin_prefetch` are rejected by the
   frontend (`unsupported.builtin`), so they have no node and no rule
   here. When the frontend adds them, the intended meanings are as
@@ -6232,7 +6233,9 @@ the intake and the semantics. Strict C17 rejects it at file scope
   full expressions of their own (6.8p4), with sequence points between
   them. None of its accesses are in the enclosing expression's
   footprint: the value fills the hole with an empty footprint. So
-  `i++ + ({ +i; })` is defined (`stmt_expr_no_leak`), as `i++ + f()` is
+  `i++ + ({ +i; })` as a hand-built AST is defined (`stmt_expr_no_leak`;
+  the frontend folds `({ +i; })` to `i`, and `i++ + ({ int t = i; t; })`
+  is such a statement expression), as `i++ + f()` is
   when `f` reads `i` (6.5.2.2p10). An lvalue result is different:
   `({ i; })` designates `i` (below), and the enclosing expression's
   lvalue conversion reads it, in its own footprint, so `i++ + ({ i; })`
@@ -6250,10 +6253,13 @@ the intake and the semantics. Strict C17 rejects it at file scope
   (in the pin since `a467f1b8`) the frontend gives no such result: a
   statement expression is always an rvalue, its value converted inside
   it (C17 6.3.2.1p2), and one that GCC 14 folds to an lvalue (a body that
-  is only an lvalue expression, of a type other than an array, function
-  or qualified type) is that lvalue itself, with no `stmtExpr` node
+  is only such an expression; the frontend's docs/AST.md lists the forms,
+  among them a cast to the expression's own type, `({ (int)x; }) = 3`) is
+  that lvalue itself, with no `stmtExpr` node
   (`frontend_stmt_expr_lvalue`). So `Step.stmtExprLoc` is reached only by
-  ASTs built by hand, and its two stuck cases are no longer met: a
+  ASTs built by hand, and its stuck cases (also a pointer still ambiguous
+  between one of the statement expression's blocks and another) are no
+  longer met from the frontend: a
   volatile lvalue result, `({ v; })` with `v` a `volatile int`, is a value
   read once inside the statement expression, as in GCC
   (`stmt_expr_volatile_lvalue_stuck`, of a hand-built AST), and a result
@@ -6261,11 +6267,15 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `({ (int){42}; })`, is read inside, while the object is alive, as GCC
   reads it (`frontend_stmt_expr_own_literal`, `Step.stmtExprVal`; the
   hand-built `stmt_expr_own_lvalue_stuck` keeps the stuck lvalue case).
-  As in GCC 14, the value is that of the last item of the body that is
-  not a null statement, a pragma or a static assertion (`({ x++; ; })`
-  is `x++`'s, `frontend_stmt_expr_void`); when that item is not an
+  The value is that of the last item of the body that is not a null
+  statement, a pragma or a static assertion (`({ x++; ; })` is `x++`'s,
+  as in GCC 14, `frontend_stmt_expr_void`); when that item is not an
   expression statement (the AST's value is `none`), the semantics gives
-  `.void` (`Step.stmtExprVoid`).
+  `.void` (`Step.stmtExprVoid`). GCC 14 also skips a trailing declaration
+  (`sizeof (({ 1L; typedef int T; }))` is 8), which the pinned frontend
+  does not (it gives the statement expression type `void`, so that
+  `sizeof` is 1, and refuses its use as a value): a difference from GCC
+  in a GNU extension, reported to lean-c-frontend.
   GCC also takes the value of a last expression statement under a label
   (`({ goto L; L: 42; })` is 42), and so does the frontend since
   lean-c-frontend 9a423d8
@@ -14587,6 +14597,16 @@ earlier check of the driver) reports only those, with no placement
 refusal.
 
 ## Known imprecisions (TODO)
+
+* **Known wrong values in the frontend's folding of GNU extensions.**
+  GNU `__alignof__` of a function declared `aligned(N)` folds to 1
+  (GCC: N); `__alignof__` of the pointee of a pointer assignment's
+  result folds to the outer type's alignment (`__alignof__(*(char *)(p =
+  q))` with `long *p, *q` is 1, GCC 8); and `sizeof` of a statement
+  expression whose body ends in a declaration is `sizeof (void)`, 1
+  (GCC skips the declaration: 8). The semantics takes the folded
+  constants as written, and the intake does not refuse them yet (docs/TRUST.md). These are wrong
+  values, not less-defined cases.
 
 * **Block-scope `const` compound literals stay distinct** (6.5.2.5p7,
   which lets literals with `const`-qualified types share storage). The
