@@ -69,15 +69,15 @@ abbrev prReady (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos) (e : A
   ready1 (.global "print_rgb" none) t lv pT lf e prFty false tVoid bp x fpa
 
 theorem prArgs_fit (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) :
-    IntArgs L.target prBody.params.toList [(x : Int)] := by
+    ArgsFit L.target prBody.params.toList [.int (x : Int)] := by
   rw [prBody_params]
-  exact .cons (prParam_int hT) (fits_unsigned hx) .nil
+  exact .int (prParam_int hT) (fits_unsigned hx) .nil
 
 theorem bindParams_pr (hT : L.target = Target.x86_64_linux) (hx : x < 2 ^ 32) {pl : BlockId → Nat} {X : Nat}
     (hs : CallSlot m pl X) :
     BindParams L (Act.start u prDecl prBody) m prBody.params.toList [Val.int (x : Int)] (prAct u m.next)
       (prEntry m x) (List.range' m.next 1) := by
-  have := bindParams_ints (prArgs_fit hT hx) (a := Act.start u prDecl prBody) hs
+  have := bindParams_args (prArgs_fit hT hx) (a := Act.start u prDecl prBody) hs
   rwa [prBody_names] at this
 
 theorem pr_callsInternal (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh m) {y : Int} :
@@ -122,7 +122,7 @@ theorem pr_callStep_inv (hL : PrLink L E u bp bc bh) (hb : PrBlocks u bp bc bh m
   rw [hb₀] at hb'; cases hb'
   rw [hk₀] at hkd; cases hkd
   rw [hL.defn] at hdef; cases hdef
-  have := bindParams_ints_inv (prArgs_fit hL.target hx) hbind
+  have := bindParams_args_inv (prArgs_fit hL.target hx) hbind
   rw [prBody_names] at this
   obtain ⟨rfl, rfl, rfl⟩ := this
   rfl
