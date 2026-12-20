@@ -236,8 +236,8 @@ order = 35
 plan = "the-source-semantics"
 milestone = ""
 prs = []
-issues = [319]
-note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case; slice.call-order has no issue yet"
+issues = [319, 786]
+note = "what the guards refuse: docs/C-SEMANTICS.md, slice.call-order and slice.builtin-rmw; #319 is the slice.builtin-rmw case, #786 the slice.call-order refusals in real code"
 
 # --- Code models and later language slices ----------------------------------
 

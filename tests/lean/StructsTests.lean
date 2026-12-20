@@ -913,13 +913,18 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "static char buf[32]; static int len; char next(void);
   void f(void) { buf[len++] = next(); }" == some []
 #guard ids? "static char buf[32]; static int len; int put(int);
-  void f(void) { put(buf[--len]); }" == some []
+  void f(void) { len = 1; put(buf[--len]); }" == some []
 #guard ids? "struct S { int a; char b[4]; } s; int len; char next(void);
   void f(void) { s.b[len++] = next(); (&s)->a = (len = 2) + next(); }" == some []
 -- An automatic structure whose address is never taken is not reached
 -- through a pointer.
 #guard ids? "struct S { int a; int b; }; int *pick(void);
   int f(void) { struct S t = { 0, 0 }; return (t.a = 1) + *pick(); }" == some []
+-- With its address taken, a set() ordering the write before a read
+-- through the pointer is not ignored (C17 6.5.2.2p10, 6.5.13p4).
+#guard ids? "struct S { int a; int b; }; int flag; int set(void);
+  int f(void) { struct S t = { 0, 0 }; int *p = &t.a; return (t.a = 1, set()) + (flag && *p); }" ==
+  some ["slice.call-order"]
 -- Through a loaded pointer, a conversion or a conditional, or within one
 -- variable, they may be.
 #guard ids? "static char *bp; static int len; char next(void);
@@ -1183,12 +1188,19 @@ def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false) ptrQ .rva
 /-- `q[i]`, for a pointer `q` to `int`. -/
 def elemOf (q i : Expr) : Expr := .mk (.deref (addP i q) false) intTy .lvalue pos0
 
+/-- `a0[0] + ... + a(n-1)[0] + 1`, with arrays `a0`, ...: `n` distinct
+accesses, each by its array. -/
+def manyArr (n : Nat) : Expr :=
+  (manyVars.take n).foldl (fun e v => addI e (rv (elemOf (decayOf
+    (.mk (.var (.global v)) (.mk (.array intTy (.fixed 4)) {} none) .lvalue pos0)) one))) one
+
 /-- The variable an access is part of (`Slice.Expr.baseName?`):
 `buf[x = 1] = h(1)` is not refused, the write and the root's store being
 parts of two different variables; through a loaded pointer (`p[x = 1] =
 h(1)`), through a conversion of the decay (`((int *)buf)[x = 1] = h(1)`)
 and to the same variable (`buf[buf[1] = 1] = h(1)`, `*&x = (x = 1) + h(1)`)
-it is. -/
+it is. The cap counts element accesses by their arrays: 63 of them and a
+write pass, 64 and a write are past it. -/
 theorem d72_call_order_base :
     rejIds (Slice.fullChecks cs [] (asg (elemOf (decayOf bufG) (asg xG one)) (callOf one))) = [] ∧
       rejIds (Slice.fullChecks cs [] (asg (elemOf (rv pG) (asg xG one)) (callOf one))) = ["slice.call-order"] ∧
@@ -1200,7 +1212,9 @@ theorem d72_call_order_base :
         ["slice.call-order"] ∧
       rejIds (Slice.fullChecks cs []
         (asg (.mk (.deref (.mk (.addrOf xG) ptrQ .rvalue pos0) false) intTy .lvalue pos0)
-          (addI (asg xG one) (callOf one)))) = ["slice.call-order"] := by
+          (addI (asg xG one) (callOf one)))) = ["slice.call-order"] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyArr 63) (asg xG (callOf one)))) = [] ∧
+      rejIds (Slice.fullChecks cs [] (addI (manyArr 64) (asg xG (callOf one)))) = ["slice.call-order"] := by
   decide +kernel
 
 -- Packed members with variable length arrays (docs/C-SEMANTICS.md,

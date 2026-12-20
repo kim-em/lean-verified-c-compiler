@@ -17889,7 +17889,7 @@ MUTATIONS += [
          hunks=[("  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q\n", "  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q\n  | .mk (.conv .cast q _ _) _ _ _ => Expr.ptrBase? q\n")],
          test=(STRUCTS_TESTS, "d72_call_order_base")),
     dict(id="m72-call-order-base-same",
-         what="Slice.mayMeet: two parts of one variable (other than the variable itself) are taken as different objects",
+         what="Slice.Expr.baseName?: a member step or a dereference adds a suffix to the variable's key, so a part reached through either no longer meets the variable itself (*&x against x)",
          file=SLICE,
          hunks=[("  | .mk (.member e _ _) _ _ _ => Expr.baseName? e\n  | .mk (.deref p _) _ _ _ => Expr.ptrBase? p\n", "  | .mk (.member e _ _) _ _ _ => (Expr.baseName? e).map fun (u, x) => (u, x ++ \".\")\n  | .mk (.deref p _) _ _ _ => (Expr.ptrBase? p).map fun (u, x) => (u, x ++ \"*\")\n")],
          test=(STRUCTS_TESTS, "d72_call_order_base")),

@@ -13643,13 +13643,13 @@ over-approximation, and refuses more than the programs it is for:
   of two different variables (`Slice.Expr.baseName?`: the variable, a
   member of such a part, or a dereference of the address of one, taken
   by `&` or an array's decay and moved by pointer arithmetic, not
-  through a conversion, a conditional or a loaded pointer: such an
+  through another conversion, a conditional or a loaded pointer: such an
   access is to the variable's block or undefined, `Mem.PtrAdd`, and
   `Touch.Same` needs the same block, so `buf[len++] = next()`, `buf` an
   array and `len` another variable, stays in), one is through a pointer
   whose syntax shows no variable and the other is part of an automatic
   object whose address the function never takes, or their
-  sizes cannot alias. `buf[n++] = getc(fp)`, `q += *idp(q++)`, `x +=
+  sizes cannot alias. `buf[n++] = getc(fp)` (`buf` a pointer), `q += *idp(q++)`, `x +=
   ten(x = 4)` (at the root: the exemptions for a write in a call's
   arguments, or before a sequence point with a call after it, against
   the update around it apply to the root's store and read only, so

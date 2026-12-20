@@ -1,8 +1,9 @@
 /* Original work, Apache-2.0. A store to an element of a named array, or
    to a member of a named structure, around a call, with a write to
-   another variable unsequenced with it (C17 6.5.2.2p10, 6.5p2): the two
-   are different objects, so the call cannot order an access to one
-   object, and this is defined. The intake sees it through the variable
+   another variable that may be unsequenced with it (C17 6.5.2.2p10): the
+   two designate distinct objects, so they need no order to avoid a
+   conflict on one scalar object (6.5p2), and this is defined. The intake
+   sees it through the variable
    each access is part of (Slice.Expr.baseName?; docs/C-SEMANTICS.md,
    slice.call-order). */
 static char buf[8];

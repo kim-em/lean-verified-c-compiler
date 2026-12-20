@@ -3704,8 +3704,9 @@ def Expr.baseName? : Expr → Option (Bool × String)
 /-- The variable a pointer points into, when its syntax shows one
 (`Expr.baseName?`): the address of an lvalue that is part of it, by `&`
 or by an array's decay (`&x`, `&x.m`, `buf`), or such a pointer moved by
-pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion, a
-conditional, a comma, an assignment or a load does not show one. -/
+pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
+an array's decay, a conditional, a comma, an assignment or a load does
+not show one. -/
 def Expr.ptrBase? : Expr → Option (Bool × String)
   | .mk (.conv .arrayDecay e _ _) _ _ _ | .mk (.addrOf e) _ _ _ => Expr.baseName? e
   | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q
@@ -4202,8 +4203,10 @@ unsequenced write to any of them: also to another member of a union
 holding the structure, reached through a pointer, where C17 has distinct
 objects (6.5p2, 6.2.5p20), and also where a call's body orders the two
 (6.5.2.2p10; `fullChecks`' call-order check relates a whole access to
-the members of the same variable, `Expr.baseName?`, but not to another
-member of a union reached through a pointer). The slice admits a structure assignment
+the members of the same variable, `Expr.baseName?`, and pairs accesses
+through pointers whose syntax shows no variable, but it applies only to a
+full expression with a call, and this placement is checked whatever it
+finds). The slice admits a structure assignment
 only where no access is unsequenced with its store and no write with its
 read: as the whole of its full expression, or on a path from its root
 through successive comma operands (the right one only under a cast to
