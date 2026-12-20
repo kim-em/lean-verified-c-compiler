@@ -323,9 +323,9 @@ def tRefE : StaticInit :=
 /-- `struct { _Bool a, b; }` (composite 0) and `union { _Bool c; }`
 (composite 1). -/
 def aggComps : Array Composite :=
-  #[{ tag := some "S", isUnion := false, members := #[⟨some "a", boolTy, 0, none, 1, none, none⟩, ⟨some "b", boolTy, 1, none, 1, none, none⟩],
+  #[{ tag := some "S", isUnion := false, members := #[{ name := some "a", type := boolTy, offset := 0 }, { name := some "b", type := boolTy, offset := 1 }],
       size := 2, align := 1, complete := true, hasFlexibleArray := false, packed := false },
-    { tag := some "U", isUnion := true, members := #[⟨some "c", boolTy, 0, none, 1, none, none⟩],
+    { tag := some "U", isUnion := true, members := #[{ name := some "c", type := boolTy, offset := 0 }],
       size := 1, align := 1, complete := true, hasFlexibleArray := false, packed := false }]
 
 /-- `b` of type `ty`, with the typed initialiser `typed` and the
