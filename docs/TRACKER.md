@@ -922,27 +922,31 @@ program has:
   stream, not what reaches the file, which a later write error may
   lose); the premises of the contracts (`VerifiedCCSpec/C/Libc.lean`)
   are: `stdout` is open and of byte or no orientation, as at startup;
-  its buffer is the library's own, so not one `setvbuf(stdout, buf, …)`
-  supplied from the program's storage, which `putchar` would then write
-  (C17 7.21.5.6p2: defined C17, but outside the contract; the programs
-  call no `setvbuf`); code that is not the library's may run inside the
-  library's startup and `exit` (a constructor or `atexit` handler, a
-  signal handler, the toolchain's ordinary C runtime hooks, such as
-  GCC's `crtbegin.o`) only if it reads no modeled memory (startup and
-  `exit` list no reads), enters no unit (one call in, and no other),
-  and changes neither the exit value nor how the process ends (no
-  `_Exit(7)` or `abort()` from an `atexit` handler: so `exit`, if it is
-  called, is called with `main`'s value; whether it then ends the
-  process, or blocks in its flush, the theorems do not say); code that
-  runs inside a call of `putchar` (a signal handler, a stream with user
-  callbacks) makes no operation the model lists (no access to modeled
-  memory, no input or output, as the library's writes to a buffer
-  `setvbuf` supplied would be), enters no unit, does not end the
-  process, and does not change the call's return value; the rest of the
-  library's state that `putchar` touches (the stream's control object
-  and error indicator, which a unit reaches only through the library's
-  names or calls) is outside the memory the operations model; and no
-  signal ends the process during a call, at
+  its buffer is not memory the operations model, so not a unit's array
+  (or one the environment announced) that the library uses after
+  `setvbuf(stdout, buf, …)` or `setbuf(stdout, buf)` supplied it, which
+  `putchar` would then write (C17 7.21.5.6p2, 7.21.5.5p2: defined C17,
+  but outside the contract from the first such write; the programs call
+  no `setvbuf`); foreign code may run inside the library's startup and
+  `exit` (a constructor or `atexit` handler, a signal handler, code the
+  toolchain's ordinary C runtime hooks, such as GCC's `crtbegin.o`,
+  dispatch) only if it reads no modeled memory (startup and `exit` list
+  no reads), enters no unit (one call in, and no other), changes neither
+  the exit value nor how the process ends (no `_Exit(7)` or `abort()`
+  from an `atexit` handler: so `exit`, if it is called, is called with
+  `main`'s value; whether it then ends the process, or blocks in its
+  flush, the theorems do not say), and makes only operations the
+  environment may make (`Mem.EnvOps`: it starts no thread, among
+  others); foreign code that runs inside a call of `putchar` (a signal
+  handler, a stream with user callbacks) adds no operation the model
+  lists to the call's own (no access to modeled memory, no input or
+  output), enters no unit, does not end the process, and leaves the
+  call's response one the contract allows (the byte written and
+  returned, or `EOF`); the rest of the library's state that `putchar`
+  touches (the stream's control object and error indicator) is outside
+  the memory the operations model, and no unit accesses it, by a name
+  or through a pointer handed over; and no signal ends the process
+  during a call, at
   startup or in `exit`'s flush (premises of the contracts: `putchar`'s
   contract asks each call to return, while the open semantics also lets
   the environment idle in one for ever, a behaviour the fact allows); the program is called
