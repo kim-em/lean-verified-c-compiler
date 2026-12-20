@@ -720,12 +720,14 @@ bits of several, and no correlation is lost. `Mem` gets one counter,
    bytes as they are, except a pointer fragment in a scalar read that is
    not a whole pointer: a live block's becomes its concrete address
    byte, with today's exposure (an integer read exposes; a pointer-typed
-   read of a partly indeterminate pointer only reveals), and a dead
-   block's becomes indeterminate bits, as this branch's main's
-   `intAByte` makes it `.undef` (fresh identities, from
-   `Mem.undefNext`), unless #267's representation read rule applies
-   first. A value read from a partly determinate byte is a
-   `Val.mixed` of those bytes.
+   read of a partly indeterminate pointer only reveals), and so does a
+   dead block's, under the block's recorded or first revealed address
+   (`Mem.RevealDead`, since C2a of #267's indeterminate-read fix), so a
+   wide load mixing such a fragment and an unresolved byte keeps the
+   fragment's integer byte in its `Val.mixed`; fresh identities (from
+   `Mem.undefNext`) are only for bytes that stay unresolved, such as a
+   fragment of a pointer into a missing block. A value read from a
+   partly determinate byte is a `Val.mixed` of those bytes.
 4. *Value stores and copies.* Storing a value (`encode`) keeps the known
    bits and the mask of the bytes it copies (padding follows
    `PadStore`, as on main, 6.2.6.1p6) and gives its `.indet` bits fresh
@@ -760,9 +762,10 @@ it.
   as 0 in one place and 1 in another. A fragment `frag p i` has the bits
   of byte `i` of `p`'s address (a live block not yet placed is placed
   by the comparison, revealed without exposure; a dead block uses its
-  kept `blk.addr`, or, if it was never placed, one base address for
-  the block chosen with the valuation, a second component `α : BlockId
-  → Nat` beside `ν`, each fragment's pointer offset applied), so fragments and
+  kept `blk.addr`, or, if it was never placed, the address the
+  comparison reveals for it, `Mem.RevealDead`, which agrees with the
+  run's placement and is recorded, so later observations reuse it, each
+  fragment's pointer offset applied), so fragments and
   integer bytes compare by bits; the comparison makes no scalar use of a
   dangling pointer valid. A strong compare-exchange over never-written
   padding may then fail once, a representation mismatch (not a weak

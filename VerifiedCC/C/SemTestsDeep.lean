@@ -223,18 +223,14 @@ theorem revealMore_full {m₀ : Mem} : Mem.RevealMore mFullR m₀ → m₀ = mFu
 theorem full_not_placed : ¬ ∃ m₀, Mem.RevealMore mFullR m₀ ∧ m₀.AllPlaced := by
   rintro ⟨m₀, hr, hp⟩
   rw [revealMore_full hr] at hp
-  have := hp 1 oneBlk rfl rfl
+  have := hp 1 oneBlk rfl
   simp [oneBlk] at this
-
-/-- Nor to one by revealing live blocks only (`Mem.RevealLive`). -/
-theorem full_not_placedL : ¬ ∃ m₀, Mem.RevealLive mFullR m₀ ∧ m₀.AllPlaced :=
-  fun ⟨m₀, h, hp⟩ => full_not_placed ⟨m₀, h.toMore, hp⟩
 
 /-- **`Step.asmS0PlaceUB`'s witness**, in `mFullR` (restriction 1 (b)). -/
 theorem asm_s0_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanCFrontend.Ast.AsmInfo)
     (k : Cont) (a : Act) (stk : List Frame) :
     Step L E log (.stmt (.asm info #[] #[]) k a stk mFullR) none .wrong :=
-  .asmS0PlaceUB rfl full_not_placedL
+  .asmS0PlaceUB rfl full_not_placed
 
 /-- An `int` rvalue input, and a `void` one. -/
 def asmIntIn : LeanCFrontend.Ast.Expr := .mk (.intConst 0) SemTests.intTy .rvalue default
@@ -251,7 +247,7 @@ theorem asm_place_ub (L : Linked) (E : EnvSpec) (log : List Event) (info : LeanC
           fun ⟨_, h⟩ => by rcases h with h | ⟨_, _, h⟩ <;> cases h⟩)
     (by intro i j it jt _ _ _ _ _ _ _ _ _ _ _ _ hne hi hj
         rcases i with _ | _ <;> rcases j with _ | _ <;> simp_all [asmItems])
-    (full_not_placedL)
+    (full_not_placed)
 
 /-- `[some r] = rs.map some` gives `rs = [r]`. -/
 theorem rs_single {r : RExpr} {rs : List RExpr} (h : [some r] = rs.map some) : rs = [r] := by
@@ -271,7 +267,7 @@ theorem asm_place_refused_not_ub (L : Linked) (E : EnvSpec) (log : List Event) (
     rw [hl] at hok
     have := (hok _ (List.mem_singleton_self _)).2.1 ⟨rfl, _, _, rfl⟩
     exact Bool.false_ne_true this
-  | asmUB _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm.toMore, hpl⟩
+  | asmUB _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
   | asmVolUB _ _ _ _ _ _ _ _ _ _ _ _ _ _ hrm hpl => exact full_not_placed ⟨_, hrm, hpl⟩
   | allocaUB _ _ hp _ _ => cases hp
   | atomicUB hp har => cases hp; cases har

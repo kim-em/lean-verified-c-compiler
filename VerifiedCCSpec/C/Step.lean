@@ -2354,7 +2354,7 @@ inductive Step : State → Option Event → State → Prop
   for the accesses; for the outputs' old values, see `asmKill`). -/
   | asmEnter {r fp info outs ins res i k a stk m rs m₀ m₁ args vals regs ds xs ws roots m₂} : r.done = some fp →
       res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealLive m m₀ → m₀.AllPlaced →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots →
       NoConflict (asmFootprints (asmItems info outs ins rs) xs) → AsmDisjoint ws →
       AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView →
@@ -2363,7 +2363,7 @@ inductive Step : State → Option Event → State → Prop
   /-- An `asm` statement without operands (a basic `asm`, or an extended
   one with none) starts at once, in a complete placement, as
   `asmEnter`. -/
-  | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → Mem.RevealLive m m₀ →
+  | asmS0 {info outs ins k a stk m m₀ m₂} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → AsmShare (asmMemory info) [] m₀ m₂ →
       (E.asm info).pre (Event.eraseLog (m₂.histView log)) [] m₂.envView →
       Step (.stmt (.asm info outs ins) k a stk m) (some (.asm info []))
@@ -2386,7 +2386,7 @@ inductive Step : State → Option Event → State → Prop
   /-- See the premises, `AsmArgs`, `asmStoreUB` and `asmPlaceUB` (C11
   6.3.2.1p1, 6.5.3.2p4, 6.2.4p2, 6.7.3p6, 6.5p2; restriction 2). -/
   | asmUB {r fp info outs ins res i k a stk m rs m₀} : r.done = some fp → res.set i (some r) = rs.map some →
-      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealLive m m₀ → m₀.AllPlaced →
+      AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) → Mem.RevealMore m m₀ → m₀.AllPlaced →
       AsmOutsDisjoint L.target m₀ (asmItems info outs ins rs) →
       (¬ ∃ m₁ args vals regs ds xs ws roots m₂,
         AsmArgs L.target (L.comps a.unit) (L.enums a.unit) m₀ (asmItems info outs ins rs) m₁ args vals regs ds xs ws roots ∧
@@ -2394,9 +2394,9 @@ inductive Step : State → Option Event → State → Prop
         (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- A block without operands whose precondition fails, after the
-  addresses of every live block are fixed (`Mem.RevealLive`,
+  address of every block, live or dead, is fixed (`Mem.RevealMore`,
   `Mem.AllPlaced`, as for `asmUB`). -/
-  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealLive m m₀ →
+  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →
       m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre (Event.eraseLog (m₂.histView log)) [] m₂.envView) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The resource fallback of an `asm` block's start (`asmEnter`; see
@@ -2405,11 +2405,11 @@ inductive Step : State → Option Event → State → Prop
   | asmPlaceUB {r fp info outs ins res i k a stk m} {rs : List RExpr} : r.done = some fp →
       res.set i (some r) = rs.map some → AsmItemsOK L.target (L.comps a.unit) (asmItems info outs ins rs) →
       AsmOutsApart L.target m (asmItems info outs ins rs) →
-      (¬ ∃ m₀, Mem.RevealLive m m₀ ∧ m₀.AllPlaced) →
+      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.expr r (.asmOp info outs ins res i) k a stk m) none .wrong
   /-- The resource fallback of `asmS0`. -/
   | asmS0PlaceUB {info outs ins k a stk m} : outs.size + ins.size = 0 →
-      (¬ ∃ m₀, Mem.RevealLive m m₀ ∧ m₀.AllPlaced) →
+      (¬ ∃ m₀, Mem.RevealMore m m₀ ∧ m₀.AllPlaced) →
       Step (.stmt (.asm info outs ins) k a stk m) none .wrong
   /-- The block ends, after its operations, within its memory
   permissions (`Mem.AsmOps`), as its contract allows, falling through:

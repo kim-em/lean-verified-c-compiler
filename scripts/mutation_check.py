@@ -22360,12 +22360,12 @@ MUTATIONS += [
          hunks=[("  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → RevealDead m (m.norm p) m₁ → ExposeFrags m₁ bs m₂ →",
                  "  | fragDead {m m₁ m₂ p i bs} : ¬ LivePtr m (m.norm p) → m₁ = m → ExposeFrags m₁ bs m₂ →")],
          test=(C_TESTS_LF, "ownU_expose")),
-    dict(id="c2a-asm-entry-dead",
-         what="Step.asmS0UB: the placement is fixed by RevealMore, so the entry verdict can record a dead block's address",
-         file=C_STEP,
-         hunks=[("  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealLive m m₀ →",
-                 "  | asmS0UB {info outs ins k a stk m m₀} : outs.size + ins.size = 0 → Mem.RevealMore m m₀ →")],
-         test=(ASM_TESTS, "asm_dead_unrecorded_not_ub")),
+    dict(id="c2a-allplaced-live",
+         what="Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced",
+         file="VerifiedCCSpec/C/Asm.lean",
+         hunks=[("  ∀ b blk, m.blocks b = some blk → blk.addr.isSome = true",
+                 "  ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.addr.isSome = true")],
+         test=(ASM_TESTS, "asm_entry_places_dead")),
 ]
 
 if __name__ == "__main__":

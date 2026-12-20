@@ -7179,7 +7179,9 @@ declaration reached again, `Step.initIndet`)
 of an object that is not `register`-like picks the byte and writes it
 back (`Mem.LoadChar.pick`); a `register`-like object's byte stored as `.undef`
 (`Block.regLike`, set at `AllocLocals` from `regLikeIn`, C17 6.3.2.1p2)
-and a dead pointer's fragment still read as `.undef`. `RedUB.picked`
+and, at C1 (before C2a, section *A dead pointer's fragment reads as its address byte* below,
+which gives it its address byte), a dead pointer's fragment still read
+as `.undef`. `RedUB.picked`
 makes a redex undefined when some pick of the byte it reads as a
 character (`RedReadsChar`, `readTarget`) leaves it no step.
 
@@ -8029,4 +8031,4 @@ Registered and run once on the PR.
 | `c2a-deadaddr-any` | C/Mem | Mem.DeadAddr: any aligned, bounded address, also one over an object alive with the dead block | C/SemTestsLostFrag `deadAddr_avoids_live` | not measured |
 | `c2a-revealdead-unrecorded` | C/Mem | Mem.RevealDead.fresh: the revealed address is not recorded, so the read gives no byte | C/SemTestsLostFrag `own_unplaced_reads` | not measured |
 | `c2a-expose-noreveal` | C/Mem | ExposeFrags.fragDead: a dead block with no address is not revealed, so its fragment's read is undef | C/SemTestsLostFrag `ownU_expose` | not measured |
-| `c2a-asm-entry-dead` | C/Step | Step.asmS0UB: the placement is fixed by RevealMore, so the entry verdict can record a dead block's address | C/SemTestsAsm `asm_dead_unrecorded_not_ub` | not measured |
+| `c2a-allplaced-live` | C/Asm | Mem.AllPlaced: only the live blocks need an address, so an asm entry can leave a dead block unplaced | C/SemTestsAsm `asm_entry_places_dead` | not measured |

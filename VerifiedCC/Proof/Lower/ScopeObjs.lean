@@ -732,11 +732,11 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
     exact ScopeObjs.back hs (funBack_envOps hops)
   | asmEnter _ _ _ hrm _ ha _ _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_revealMore hrm.toMore).trans
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans
       (((funBack_asmArgs ha).trans (funBack_asmKill _ _)).trans (funBack_asmShare hsh)))
   | asmS0 _ hrm _ hsh _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
-    exact ScopeObjs.back hs ((funBack_revealMore hrm.toMore).trans (funBack_asmShare hsh))
+    exact ScopeObjs.back hs ((funBack_revealMore hrm).trans (funBack_asmShare hsh))
   | asmRet _ ho hv hst =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes, recordEv_scopes] at hs ⊢
     exact ScopeObjs.back hs (((funBack_asmOps ho).trans (funBack_ofAbiList hv)).trans (funBack_asmStores hst))

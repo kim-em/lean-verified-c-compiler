@@ -2378,7 +2378,7 @@ theorem x_to_block :
   have h2 : (openLTS LX EnvSpec.any).step
       (.stmt xBody.body (.endBlock [] .stop) (Act.start 0 xF xBody) [] (fnMem "x"), [hCall]) (some (.asm xInfo []))
       (xWait, [hCall, .asm xInfo []]) := by
-    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · obtain ⟨rfl, rfl⟩ := fnMem_block hb; rfl
     · have : asmMemory xInfo = false := by decide
       exact this ▸ .none
@@ -2520,7 +2520,7 @@ theorem y_runs :
       (.stmt yBody.body (.endBlock [] .stop) (Act.start 0 yF yBody) [] yMem, [hCall]) (some (.asm nopInfo []))
       (.wait [.asm nopInfo [] [] [] [] (.endBlock [] .stop) (Act.start 0 yF yBody)] yShared,
         [hCall, .asm nopInfo []]) := by
-    refine ⟨Step.asmS0 rfl .refl (fun b blk hb _ => ?_) ?_ trivial, rfl⟩
+    refine ⟨Step.asmS0 rfl .refl (fun b blk hb => ?_) ?_ trivial, rfl⟩
     · rcases yMem_block hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
     · have : asmMemory nopInfo = true := by decide
       exact this ▸ .memory expose_y

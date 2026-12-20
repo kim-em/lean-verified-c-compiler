@@ -513,23 +513,6 @@ inductive RevealMore : Mem → Mem → Prop
   | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealMore m₁ m₂ → RevealMore m m₂
   | dead {m m₁ m₂ p} : RevealDead m p m₁ → RevealMore m₁ m₂ → RevealMore m m₂
 
-/-- `m'` is `m` with the addresses of some more live blocks revealed
-(`Reveal.fresh`), and no dead block's: the placement of the live blocks,
-as `RevealMore` without its `dead` steps. A rule whose premise sees the
-whole memory, not only what a step does in it (an `asm` block's entry,
-whose contract's precondition reads `Mem.envView`), fixes the placement
-by this, so that it cannot tell two recordings of one placement apart:
-recording a dead block's address is a choice only an access to a
-fragment of it makes (`Mem.RevealDead`). -/
-inductive RevealLive : Mem → Mem → Prop
-  | refl {m} : RevealLive m m
-  | step {m m₁ m₂ b a} : Reveal m b m₁ a → RevealLive m₁ m₂ → RevealLive m m₂
-
-/-- Revealing live blocks is revealing more. -/
-theorem RevealLive.toMore {m m' : Mem} (h : RevealLive m m') : RevealMore m m' := by
-  induction h with
-  | refl => exact .refl
-  | step hr _ ih => exact .step hr ih
 
 /-- Reveal and expose a live block. -/
 inductive Expose (m : Mem) (b : BlockId) : Mem → Nat → Prop

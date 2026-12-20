@@ -62,7 +62,7 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_store, `VerifiedCC.Proof.CStep.rm_initialise, `VerifiedCC.Proof.CStep.rm_loadAgg,
     `VerifiedCC.Proof.CStep.rm_storeAgg, `VerifiedCC.Proof.CStep.rm_initAgg,
     `VerifiedCC.Proof.CStep.rm_exposeStep, `VerifiedCC.Proof.CStep.rm_exposeClosure,
-    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_revealLive, `VerifiedCC.Proof.CStep.rm_readOK,
+    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
     `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rmf_allocTls,
     `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
@@ -141,8 +141,6 @@ theorem rm_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : m'.retMasks = m
   cases h <;> rfl
 theorem rm_revealMore {m m' : Mem} (h : RevealMore m m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_revealLive {m m' : Mem} (h : RevealLive m m') : m'.retMasks = m.retMasks :=
-  rm_revealMore h.toMore
 theorem rm_expose {m m' : Mem} {b a} (h : Expose m b m' a) : m'.retMasks = m.retMasks := by
   cases h; rm_sat; rm_close
 theorem rm_share {m m' : Mem} {b a} (h : Share m b m' a) : m'.retMasks = m.retMasks := by
