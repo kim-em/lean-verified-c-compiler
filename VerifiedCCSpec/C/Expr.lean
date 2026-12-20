@@ -994,6 +994,20 @@ def boundVal (m : Mem) (b : BlockId) : Option Nat := do
   let bs ← (Mem.getBytes blk 0 8).mapM fun | .int v => some v | _ => none
   pure (natOfBytes bs)
 
+/-- The type of a variable length array object at its declaration in
+the activation `a`: each variable length replaced by its saved bound's
+value, the constant lengths kept (C17 6.7.6.2p5: the size of each
+instance of a variable length array type does not change during its
+lifetime). The declared type of its block (`Block.ty`). -/
+def vlaInst (a : Act) (m : Mem) : QualType → Option QualType
+  | .mk (.array e (.variable bnd)) q w => do
+    let b ← a.locals bnd
+    let n ← boundVal m b
+    let e' ← vlaInst a m e
+    pure (.mk (.array e' (.fixed n)) q w)
+  | .mk (.array e (.fixed n)) q w => (vlaInst a m e).map fun e' => .mk (.array e' (.fixed n)) q w
+  | t => some t
+
 /-- The exact size in bytes of an array type with variable lengths in
 the activation `a` of a function of the unit `P`: the product of the
 saved bounds and the constant lengths, and the size of the innermost
