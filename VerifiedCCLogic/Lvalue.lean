@@ -140,10 +140,13 @@ when its offset and the block's recorded alignment are multiples of the
 alignment `ptrAlign` gives for `q`. These are sufficient conditions, not
 C's: a pointer can be aligned for `q` with a weaker recorded block
 alignment (a placement that was revealed or forced), which this lemma
-does not cover. Where the conversion does more than add qualifiers, a
+does not cover. Where an explicit cast does more than add qualifiers, a
 misaligned result is undefined (C17 6.3.2.3p7), at the conversion
 itself; a conversion that only adds qualifiers keeps any pointer,
-misaligned or not (6.3.2.3p2, `castPtr_addsQuals`). -/
+misaligned or not (6.3.2.3p2, `castPtr_addsQuals`), and so does the
+implicit removal of a qualifier the frontend makes for an operand of a
+comparison (`p == q` for `int *p`, `const int *q`: `Red.convQualImplicit`,
+6.5.9p2, p6), which `castPtr` does not cover. -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :

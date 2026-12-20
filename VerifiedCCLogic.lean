@@ -54,7 +54,9 @@ only.
   does more than add qualifiers). An identity cast such as
   `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
   `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
-  nor is a null pointer constant's conversion (`.nullToPointer`).
+  nor is a null pointer constant's conversion (`.nullToPointer`), nor
+  the implicit removal of a qualifier from an operand of a comparison
+  (`Red.convQualImplicit`, defined with no alignment check).
 * `exec_assignLStmt`: assignment `lhs = e` of an integer or of an
   object or `void` pointer (a `.ptr` access chunk; not a function
   pointer, whose chunk is `.fnPtr`) through such an lvalue (`AssignLv`).
