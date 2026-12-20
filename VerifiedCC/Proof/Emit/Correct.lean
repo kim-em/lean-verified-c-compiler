@@ -53,10 +53,21 @@ This file reduces it to per-step obligations, and proves the reduction.
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
-  and memory equal outside the reserved bytes and the environment's
-  private ones (`MemAgree`). Waiting states match with the pending calls
-  and the same memory; faults, halts match themselves; a source that has
-  gone wrong matches anything.
+  the source's live allocations of the environment as `HeapOK` relates
+  them to the target's (the source forgets stack buffers, `heapDrop`),
+  and memory equal outside the bytes a program access may not touch
+  (`MemAgree` at `Mx.accReserved`; the environment's private bytes
+  included). Waiting states match with the pending calls (`Pend`), the
+  source's live allocations a sublist of the target's, the bound `sp` at
+  `Open.bound`, and memory
+  equal outside the bytes the environment may not touch
+  (`Mx.envReserved`) but for the source's share of the stack (`ECtx.O`:
+  the free stack below `sp` and the pending calls' argument windows,
+  outside the source's live allocations), where only the mapping agrees
+  (`WaitAgree`). Faults, halts and traps match as `Match` gives them (a
+  running target about to fault in its prologue, `PFault`, matches a
+  source fault); a source that has gone wrong (`.wrong`, `.envWrong`)
+  matches anything.
 * **The obligations** (`EmitSim`): one field per kind of source state
   (an instruction other than a call, a direct call, an indirect call,
   `jmp`, `br`, `ret`, the environment's turn). Each is the `Ev` of the
@@ -438,12 +449,14 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
 
 /-- Instruction `k` of block `l` of `c`'s function is one whose code
 continues, at its continuation (`contAddr`), with `callRet` of its
-result `ret` (the store of a result into its home, from `rax` or, a
-floating one, `%xmm0`; nothing for no result): a call (`CallSite`), or
+result `ret` (for a result of width `w`: a floating one moved from
+`%xmm0` into `rax`, the zero extension of `rax` from `w`, nothing at 64
+bits, then the store of `rax` into the result's home; nothing for no
+result): a call (`CallSite`), or
 a volatile load `vload w d _`, whose result is `(w, false, some d)`,
 from `rax` (volatile part (c)).
-A load's code is its address and its access (`callPre`), then exactly a
-call's `callRet`; its access's step completes the source's volatile
+A load's code is its address, its access's label (`volLabel`) and its
+access (`callPre`), then exactly a call's `callRet`; its access's step completes the source's volatile
 event, so the code after it is a continuation, as after a call's
 return. Only `ContAt` uses this: a frame's return address is a call's
 (`Rest`'s `CallSite`), never a load's. -/
@@ -498,9 +511,8 @@ def StackMapped (E : ECtx) (m : Mx.FMem) : Prop :=
 /-- Memory agrees outside the reserved bytes `R`, and the source's stack
 is mapped (`StackMapped`). The environment's
 private bytes (`Open.Private`) agree too: the source's environment makes
-the same changes to them as the target's (lane D2's `Mx` change (a); until
-it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
-`EnvPrivMirror`). The heap `h` is not used. -/
+the same changes to them as the target's (`envMirror`, under
+`EnvAgree`). The heap `h` is not used. -/
 structure MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop where
   agree : ∀ x, R x = false → byte M x = m x
   /-- The source's stack is mapped (the source never unmaps a stack byte). -/

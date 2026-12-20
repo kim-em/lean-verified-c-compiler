@@ -19,10 +19,12 @@ volatile accesses), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
-at each node it tries the optional rules `opt`, largest pattern first
-(the first of the largest, in list order), takes one whose pattern
-matches at the top (`Pat.matchTop`) and whose side condition accepts the
-match, and otherwise the baseline rule of the node's signature. It then
+at each expression root it visits (not a temporary, which `pick` gives
+its baseline rule, nor a subterm a hole takes directly, `tileHoleR`) it
+takes the optional rule of `opt` with the largest pattern among those
+that match at the top and whose side condition accepts the match
+(`candidates`, `munch`: the first of the largest), and otherwise the
+baseline rule of the node's signature. It then
 tiles the holes left to right from the scratch index (`tileHoles`: an
 `?e` hole by the tiler, an `?r` hole by the tiler and `toReg`, an `?a`
 hole as a memory operand: a symbol or slot address as its base
@@ -253,8 +255,8 @@ from scratch index `k`; and the next free index. -/
 def selTermK (opt : List Rule) : Cfg.Term → Nat → (List Mx.Instr × Mx.Term) × Nat
   | .jump e, k => (fixedFor .jump).lower (ET opt) e k
   | .branch (w := w) (s := s) c t f, k => (fixedFor (.branch w s)).lower (ET opt) (c, t, f) k
-  | .ret none, k => (fixedFor (.ret none)).lower (ET opt) () k
-  | .ret (some ⟨t, e⟩), k => (fixedFor (.ret (some t))).lower (ET opt) e k
+  | .ret none _, k => (fixedFor (.ret none)).lower (ET opt) () k
+  | .ret (some ⟨t, e⟩) _, k => (fixedFor (.ret (some t))).lower (ET opt) e k
   | .trap, k => (fixedFor .trap).lower (ET opt) () k
 
 /-- The code before a terminator, and the terminator. -/
@@ -305,10 +307,11 @@ theorem selTerm_branch (opt : List Rule) {w : Bits} {s : Bool} (c : Expr (.int w
         .br w .ne (toReg (ET opt _ c k)).2.1 (.imm 0) (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).2.1
           (selEdge (ET opt) f (selEdge (ET opt) t (toReg (ET opt _ c k)).2.2).2.2).2.1) := rfl
 
-theorem selTerm_retNone (opt : List Rule) (k : Nat) : selTerm opt (.ret none) k = ([], .ret none) := rfl
+theorem selTerm_retNone (opt : List Rule) (k : Nat) {first : List SlotId} :
+    selTerm opt (.ret none first) k = ([], .ret none) := rfl
 
-theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) :
-    selTerm opt (.ret (some ⟨t, e⟩)) k =
+theorem selTerm_ret (opt : List Rule) {t : Sty} (e : Expr t) (k : Nat) {first : List SlotId} :
+    selTerm opt (.ret (some ⟨t, e⟩) first) k =
       ((toReg (ET opt t e k)).1, .ret (some (Mx.width t, (toReg (ET opt t e k)).2.1))) := rfl
 
 theorem selTerm_trap (opt : List Rule) (k : Nat) : selTerm opt .trap k = ([], .trap) := rfl
@@ -441,8 +444,8 @@ def entryLabel (f : Cfg.Func) : IR.Label := (f.blocks.map (·.1)).foldl max 0 + 
 def termTemps : Cfg.Term → List (Nat × Sty)
   | .jump e => e.args.flatMap (·.2.temps)
   | .branch c t f => c.temps ++ t.args.flatMap (·.2.temps) ++ f.args.flatMap (·.2.temps)
-  | .ret none => []
-  | .ret (some e) => e.2.temps
+  | .ret none _ => []
+  | .ret (some e) _ => e.2.temps
   | .trap => []
 
 def instTemps : Cfg.Inst → List (Nat × Sty)

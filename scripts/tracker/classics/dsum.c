@@ -5,11 +5,10 @@
  * array of double, printed in hundredths with putchar (software tracker,
  * docs/TRACKER.md).
  *
- * The floats demo: its only constructs outside lean-cc's intake are
- * floating ones the slice still refuses, an array of double and the
- * pointer to double its subscript takes (#869). It replaced mandel.c
- * when #692's S3b took double scalars and mandel.c compiled. No string
- * literal is used and no variadic function is called.
+ * The floats demo from #692's S3b, which took double scalars and let
+ * mandel.c compile, until #869 took its array of double and the pointer
+ * to double its subscript takes; dnorm.c replaced it. No string literal
+ * is used and no variadic function is called.
  *
  * Every sample, every partial sum and the mean are exact in binary64
  * (C17 6.2.5p10, F.2), so the output is the same at every optimisation

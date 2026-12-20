@@ -13,7 +13,9 @@ state is related to a source state if the source silently reaches
 undefined behaviour or a contract violation (after which the target is
 unconstrained), if it is the fault state (a fault is permitted after any
 trace the source produces), or if the invariant `Inv` holds. The index
-is unused: every flat step is matched by at least one source step.
+is unused: every flat step is matched by at least one source step, or
+the source silently reaches undefined behaviour or a contract violation
+(`StepGoal`'s `SilentBad` branch).
 
 This file proves the simulation's obligations about final, undefined,
 contract-violating and stuck states, and reduces `Bridge.correct` to the
@@ -94,8 +96,10 @@ theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvRe
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
-/-- A running flat state always has a step. -/
-theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem) :
+/-- A running flat state has a step, unless it is at a return with a
+nonempty `first`, which has none. -/
+theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
+    (hret : ∀ v first, body = [] → term = .ret v first → first = []) :
     ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
   match body with
   | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
@@ -133,7 +137,8 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         cases h : a.edge FL (if v ≠ 0 then t else e) with
         | none => exact ⟨_, _, .branchWrong (.inr ⟨v, hc, h⟩)⟩
         | some r => obtain ⟨a', blk⟩ := r; exact ⟨_, _, .branch hc h⟩
-    | .ret v =>
+    | .ret v first =>
+      obtain rfl : first = [] := hret v first rfl rfl
       by_cases hr : ∃ r, (v.map fun e => (a.eval FL e.2).map fun x => (⟨e.1, x⟩ : FVal)) = some <$> r ∧
           (r.map (·.1)) = a.fn.sig.ret ∧ ∀ c dst rest term stk', stk = .internal c dst rest term :: stk' →
             (setDst c.temps dst r).isSome
@@ -190,12 +195,25 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
     rintro i t s (hb | rfl | ⟨ta, hI⟩) hnf
     · exact .inl hb
     · exact .inr (.inr (.inl trivial))
-    · refine .inr (.inr (.inr ?_))
-      have hg := rel_good hI.rel
+    · have hg := rel_good hI.rel
       cases t with
-      | run a body term stk f => exact .inr (run_progress a body term stk f)
-      | wait stk f sp h => exact .inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩
-      | trapped => exact .inl trivial
+      | run a body term stk f =>
+        by_cases hd : ∃ v x xs, body = [] ∧ term = .ret v (x :: xs)
+        · -- A return with a nonempty `first`: the block state is stuck.
+          obtain ⟨v, x, xs, rfl, rfl⟩ := hd
+          obtain ⟨c, log⟩ := s
+          have hr := hI.rel
+          cases c <;> try exact hr.elim
+          obtain ⟨rfl, rfl, -⟩ := hr
+          refine .inr (.inl ⟨_, .refl _, nofun, nofun, nofun, nofun, nofun, ?_⟩)
+          rintro l s' ⟨h, -⟩
+          cases h
+        · refine .inr (.inr (.inr (.inr (run_progress a body term stk f fun v first hb ht => ?_))))
+          cases first with
+          | nil => rfl
+          | cons x xs => exact absurd ⟨v, x, xs, hb, ht⟩ hd
+      | wait stk f sp h => exact .inr (.inr (.inr (.inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩)))
+      | trapped => exact .inr (.inr (.inr (.inl trivial)))
       | halted => exact absurd trivial hnf
       | fault => exact absurd rfl hg.2.2
       | wrong => exact absurd rfl hg.1

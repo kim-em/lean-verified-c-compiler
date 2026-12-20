@@ -408,6 +408,12 @@ interface with the environment; a used one does. -/
 /- Outside the first slice: rejected with the slice's reasons. -/
 #guard rejections "int f(int n) { goto l; { int x = 1; l: return x + n; } }" = ["slice.jump-init"]
 #guard rejections "int f(int n) { int i = 0; { l: ; int x; if (i) return x; x = n; i = 1; goto l; } }" = ["slice.goto-back"]
+-- Back to a label past the declaration of `x` (no initialiser): the jump
+-- does not reach it again (C17 6.8p3), so it is in the slice.
+#guard rejections "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" = []
+#guard (match lowerSrc "int f(int n) { int x; int i = 0; l: x = n + i; if (i++ < 3) goto l; return x; }" with
+  | .ok _ => true
+  | .error _ => false)
 #guard rejections "int f(int n) { if (n) goto l; n = 3; l: return n; }" = []
 -- (`s` is a structure and its initialiser names it, so `slice.init-order`
 -- too: `Slice.compSelfUseAt?`.)
@@ -1746,7 +1752,14 @@ with it (`Typed.checkAt true`, `Typed.check`'s pin). -/
 #guard typedAt "double g; float h = 1.5f; int f(int i) { double d = i; d += 2.0; d++; g = d; return (int)d + (h < g); }" =
   some (false, true)
 #guard typedAt "double g(double); double f(float x) { return g(x); }" = some (false, true)
-#guard typedAt "int f(double *p) { return 0; }" = some (false, false)
+-- A pointer to `double` is a slice type since #869: as an address it is
+-- typed off the floats slice too, and its element with it.
+#guard typedAt "int f(double *p) { return 0; }" = some (true, true)
+#guard typedAt "double f(double *p, int i) { return p[i] + *p; }" = some (false, true)
+-- An element's value alone, with no other floating value in the function
+-- (an integer result, the load discarded), against an address alone.
+#guard typedAt "int f(double *p, int i) { (void)p[i]; return 0; }" = some (false, true)
+#guard typedAt "double *f(double *p) { return p + 1; }" = some (true, true)
 /-- `double`, and the constant `1.0`. -/
 def dblTy : Ast.QualType := .mk (.float .double) {} none
 def oneD : Ast.Expr := .mk (.floatConst (.binary64 0x3FF0000000000000)) dblTy .rvalue pos0

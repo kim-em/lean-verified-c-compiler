@@ -44,7 +44,11 @@ predicates (`Frontend/`: `Slice`, `Typed`, `Bounds`, `Names`,
 object's model to its asm program; `Compile/Error.lean`: `Opts`,
 `CompileError`) and the statements (`Correctness.lean`, and
 `Hardening.lean` for the hardening guarantees). The library
-imports nothing from the compiler, the proofs, the driver or the tests:
+also owns definitions no main statement mentions. One of them is the
+classification of a frozen unit's system files
+(`Frontend/SystemFiles.lean`: `SystemFiles.systemFiles`, `isSystem`, and
+`intake`, `Slice.intake` with them; *The classification of a frozen
+unit's files* below). The library imports nothing from the compiler, the proofs, the driver or the tests:
 `scripts/spec-imports.sh` (run by `scripts/audit.sh` and `tests/run.sh`)
 checks that every module of its elaborated import closure is owned by the specification or by a declared
 dependency (an allowlist: the packages of `lake-manifest.json` and the
@@ -298,8 +302,81 @@ as part of the specification:
   `BinPermitted`, `ConvertPermitted`, `ToDoublePermitted`:
   `VerifiedCCSpec/C/Float.lean`), so a change to those predicates can
   change the permitted C behaviour without changing Kraken.
+The specification also depends on lean-c-frontend's pinned-record types
+(`Pinned.Manifest`, `Record`, `Event`, `InternalCpp.FileQuery`) through the
+classification of a frozen unit's files, which no statement mentions
+(below).
 `scripts/spec-imports.sh` checks that the specification imports only
 itself, these packages and the toolchain (an allowlist of owners).
+
+**The classification of a frozen unit's files.** No main statement
+mentions `VerifiedCC.Frontend.SystemFiles` (`Frontend/SystemFiles.lean`,
+#731). It is trusted as the definition of a frozen unit's intake: the
+files whose unused definitions `Slice.prune` may remove, a function of
+the pinned manifest and record alone (the interim classification,
+docs/LVCC-COMPILE.md, *The classification*, and the module's docstring,
+which state its rules).
+
+Two things rely on it. A consumer can state a property of a frozen
+unit's intake (lean-ffi-proofs' `LeanCImplements`). And the driver's
+frozen path runs this definition as it is (`Driver.FrozenIntake.pruned`),
+so the two prune by the same files, given the same manifest, record and
+AST. The driver accepts only a valid manifest, parsed with
+`Manifest.parse`, which runs `Manifest.validate`, whose digest is the one
+the record names (`Frozen.compile`). A consumer pairs them the same way:
+it parses the manifest, or validates a value it constructs, and then
+checks the digest, as tests/lean/FrozenKernelTests.lean does. The digest
+alone does not suffice. The canonical encoding omits the frontend root's
+`system` flag, so a constructed manifest with a user frontend root has
+the right digest but classifies the frontend's headers as user. A frozen unit's AST record stores
+the manifest and the pinned record (`intakeInputs.kind` is
+`pinned-record`), not the list, and its replay computes the
+classification again. `FrozenIntake.systemFiles` is only the sorted view
+of the computed list, which tests/lean/FrozenTests.lean checks.
+
+Its inputs are lean-c-frontend's pinned records, so
+`LeanCFrontend.Pinned.Manifest`, `Root`, `Record`, `Event` and
+`InternalCpp.FileQuery` are frontend types the specification now depends
+on, and it uses the frontend's `InternalCpp.joinPath`. `Manifest`, `Root`,
+`Record` and `Event` are defined in `LeanCFrontend.Pinned`, the only
+module that defines them. `FileQuery` is a type that `Event` refers to,
+defined in `LeanCFrontend.Preprocess.Internal.State`. The module imports
+`LeanCFrontend.Pinned`, whose import closure includes the elaborator and
+its dependencies. The
+definitions reached are those types, the types of their fields and
+`joinPath`, not the elaborator. A later repin can narrow the import to a
+light module of the record types, once lean-c-frontend has one
+(lean-c-frontend#355). Its own `dirOf` is the frontend's
+`InternalCpp.dirOf` by characters: `tests/lean/FrozenTests.lean` compares
+the two on a list of paths.
+
+The classifier (`systemFiles` and its helpers) is written over lists, and
+its own definitions use structural recursion only, which
+tests/lean/FrozenKernelTests.lean checks. The string operations it calls
+(`String.startsWith`, and the frontend's `joinPath`, through `endsWith`)
+are core Lean's, and some are defined by well-founded recursion. The
+kernel reduces them on the tested unit's paths.
+`intake` wraps `Slice.intake`, whose pruning uses well-founded recursion
+(`Slice.reachable`). The kernel still reduces it on a small unit, which
+`decide +kernel` shows: `tests/lean/FrozenKernelTests.lean` checks the
+classification, the pruned unit and the slice's rejections on an
+`include_c` literal.
+
+The classification decides only which definitions are prunable.
+`Slice.prune` removes those with internal (or no) linkage and no symbol
+attribute that its reference scan finds no kept definition referring to.
+So a file wrongly taken as system loses unused internal definitions, and
+the unit compiled, the one the theorems are about, is the pruned one. The
+scan can miss a reference that only a typed static initializer keeps
+(#503). The driver's intake then refuses the pruned unit, because it runs
+the frontend's checker on it again (`FrozenIntake.checkPruned`).
+`SystemFiles.intake` is the slice intake alone, without that check, so a
+consumer that needs the pruned unit to be well typed checks it. The driver
+shares only the classification and the pruning with it. The driver's
+decision on a frozen unit is the whole of `Driver.FrozenIntake` (its
+target and typing gates, the check of the pruned unit) followed by the
+compiler's `Compile.sourceCheck`, which also checks bounds, names, typing
+and scoping.
 
 **Trusted tooling outside the specification.** The linked-image check
 (`VerifiedCC/Target/LinkCheck.lean`, `Elf.lean`, `Disasm.lean`,
@@ -312,11 +389,36 @@ the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
 adapters that choose its input (PR #96's fourth review):
 `CUnit.unitOfObj`, which makes the check's compiled unit of an object
-(its sections, symbols and writable objects), and `CheckImage.postLink`
+(its sections, symbols, writable objects, hidden symbols and its table of
+volatile accesses, which the check carries unchecked), and `CheckImage.postLink`
 and its callers in `Driver/Main.lean`, which choose the units, the
 foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
+
+The linked-image check carries each unit's table of volatile accesses
+(`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
+into the placed component by `ImageCheck.place`) but does not verify it:
+nothing compares the table with the image's bytes. The table's
+correctness rests instead on the compiler's proofs
+(`Proof/Emit/LinkFacts.lean`): `emit_vols_eq` (an emitted object's table
+is `Emit.unitVols`, every volatile access of every block in code order),
+and `emit_vols` (every entry present is a label of its `.text` section
+immediately followed by the access's instruction, a read or a write of
+the entry's width as the entry says). A wrong table from a producer
+other than the compiler (a hand-made `CompiledUnit`, or an adapter that
+passed another table) would not be caught by the check, and can give the
+link model wrong metadata about which instructions make volatile
+accesses: the link keeps only entries at an instruction of the unit that
+are no symbol of it (`Link.Component.ownVols`), so an entry at an absent
+label is dropped, but a wrong entry at one of its instructions, or a
+missing one, reaches `Linked.vols`. No theorem's event relation
+reads that metadata today: a step's machine accesses are recorded by
+`Open.memLabel`, `Abi.AccsMatch` matches them against the source's block
+of events, and the volatile ranges (`Open.volRangesOf`, of the source's
+objects at the linked image's addresses) decide only whether an access
+that matches no event may be skipped; none of these consults the
+table.
 
 **Known weakness of the statements** (PR #96's second review; a
 follow-up issue). It predates the specification library (a second,
@@ -739,19 +841,27 @@ and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), arrays of
-floating types as objects and floating element accesses, pointers to
-floating types, qualified floating types, the run-time floating
+`sizeof`, stays in), qualified floating types (a `const double`
+object, element or pointee), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
 and `sqrt` from `<math.h>` are ordinary external calls), floating
 trailing arguments of a variadic call, and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
-any pragma in a function body (`slice.pragma`). Inside it: a structure's
-or a union's floating array member as storage, defined and initialised
-(`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
-need a pointer to a floating type; an automatic initialisation whose
-path meets an array of arrays is refused, `slice.init`, as for any
-element type, `Slice.rowsOnPath`), and, when the frontend elaborates it,
+any pragma in a function body (`slice.pragma`). Inside it: since #869,
+arrays of unqualified `float` and `double`, to any depth, and pointers
+to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
+`QualType.object?`, `QualType.elem?`), with their element accesses, and
+a structure's or a union's floating array member, defined, initialised
+and subscripted (`struct S { double a[2]; } s = {{1.0, 2.0}};`, then
+`s.a[0]`; an automatic initialisation whose path meets an array of
+arrays is refused, `slice.init`, as for any element type,
+`Slice.rowsOnPath`). These types are flag-independent, so the integer
+slice (`checkAt false`) admits them too, as storage and addresses
+only: every floating value needs the flag (`Typed.nodeF`), and so does
+every floating element's designator, even under `&` (`Slice.checkExpr`
+checks it with `checkObjTy`): `&a[1]` and `&*p` are refused there, `a + 1`
+and `p` admitted. And, when
+the frontend elaborates it,
 a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
 `FE_DYNAMIC`, both leaving the default rounding. The frontend itself
 rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS ON`
@@ -1609,10 +1719,11 @@ assumes of the other code in the process:
   gives every call out the same window; a function of ours that may
   call out keeps its outgoing argument area there and nothing else,
   docs/design/ABI-MATCH.md §4), and
-  bytes private to it (`Private`: outside the code, the guard, the stack,
-  our units' pieces, the extent of every object symbol our units declare,
+  bytes private to it (`Private`: below `2 ^ 47`, outside the code, the
+  guard, the stack, our units' pieces, the extent of every object symbol
+  our units declare, define nowhere and use in some unit, `C.usedSyms`,
   and its live allocations); it may map and unmap private bytes. A
-  foreign object no unit declares under any of its names (a GCC unit's
+  foreign object no unit declares and uses under any of its names (a GCC unit's
   own `count`, which its `next()` increments) has private bytes where
   they satisfy `Private` (outside the `.text` hull and the other
   ranges above, and no live allocation of the environment covers
@@ -1688,7 +1799,9 @@ assumes of the other code in the process:
   the form is a premise of the proposed whole-program corollary, not of
   boot; the closed C semantics boots that form and `int
   main(int argc, char *argv[])`, `C.MainDef`, whose target side, the
-  System V entry stack, is not modelled yet). This is an assumption of the closed semantics only: the
+  System V entry stack, is not modelled yet). The no-argument form is
+  an assumption of the driver's freestanding startup and of the
+  proposed corollary only, not of either closed semantics: the
   main theorems (`compile_refines`, `compile_no_stuck`, `compile_safe`)
   are about the open semantics, which start with the environment in
   control and neither require nor make a call of `main`, so they
@@ -1747,13 +1860,11 @@ assumes of the other code in the process:
   the link placed, so a section `--gc-sections` discarded is not one.
   Both are
   decidable checks of the linked program (as is `LinkLoaded.volsFit`,
-  milestone 4: every volatile object of no C size has an object symbol
-  whose size is a positive whole number of elements, and at an address
-  lies inside one foreign non-`.text` piece, disjoint from the other
-  declared objects, those of no size included; a volatile object with a
-  C size is disjoint from those of no size; a declaration of no size
-  whose symbol's size is zero or not a whole number of its elements
-  fails it beside any volatile object; it
+  milestone 4, `Open.volsFit`: the symbol table must give each
+  volatile object of no C size an extent, sized as the recorded `k` of
+  `Open.VolExtent.elems` asks and, at an address, in one foreign data
+  piece, and each volatile object's extent must keep apart from the
+  other declared objects' extents that `volsFit` lists; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -1785,7 +1896,8 @@ assumes of the other code in the process:
   failure to establish an object's extent from the symbol table, not
   evidence of undefined C: the loader rejects such an image, which is
   sound but incomplete (Codex's sixth review of PR #142). The
-  linked-image check establishes both for C units (`lean-cc --check-image
+  linked-image check establishes `objsFit` and `declsFit` (not
+  `volsFit`) for C units (`lean-cc --check-image
   --c-unit`, which carries their source interface, `CUnit.ifaceOfTagged`
   with the driver's unit tags replayed (`CUnit.uniqueTag`), to
   `ImageCheck.ifaceProblems`; `checkFile_nil`; PR 21's second review;
@@ -1836,9 +1948,17 @@ assumes of the other code in the process:
   a read of a byte copied from it that still holds a fragment of it. A foreign object that the linked units declare and one of
   them uses has its block from startup (`C.Linked.syms`, `C.usedSyms`,
   `C.InitBlock.objEnv`, under the conditions given there), so it is
-  among the candidates: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
+  among the candidates for an address inside or one past that modelled
+  block: a foreign `int a[2] = {0, 7}; int *p = a + 1;`,
   declared and used in our units, gives `*p` the current value of
-  `a[1]` where the load of `p` still reads the startup address.
+  `a[1]` where the load of `p` still reads the startup address. The
+  block's size is the one the declarations give: with only
+  `extern int a[];` in the units `objEnv` asks only a positive multiple
+  of `sizeof(int)`, the sizes available being left to the startup
+  memory and placement (`Main.ImageMem` under the main statements), so for a
+  foreign `int a[4]` it may be one `int`,
+  and then the address that `p = a + 2` holds at startup lies beyond
+  that block's one-past bound (C17 6.5.6p8).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and
@@ -1990,7 +2110,10 @@ assumes of the other code in the process:
   docs/TARGET-SEMANTICS.md, *Volatile accesses*): since PR C2c every
   instruction of ours that makes data accesses is one machine event
   listing them, from the accesses Kraken's step asks for
-  (`Target.OutA`, `Open.memLabel`), and the trusted matcher `AccsMatch`
+  (`Target.OutA`, `Open.memLabel`, the label of every `Open.Step` rule
+  that fetches one of our instructions, one that ends in a fault
+  included: it lists the step's granted accesses, and an empty list
+  gives a silent step). The trusted matcher `AccsMatch`
   (*Volatile accesses* above, under the ABI matching) decides which of
   them are the source's volatile events. A volatile event matches an
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
@@ -2001,8 +2124,9 @@ assumes of the other code in the process:
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
   table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
-  link still carries and the linked-image check does not check (every
-  compiled object's is empty, `compileObj_vols`). The trust is that the
+  link still carries and the linked-image check carries unchecked (until
+  volatile part (c)'s c-2 every object compiled from C has an empty one:
+  the lowering emits no volatile access). The trust is that the
   hardware makes exactly the data accesses Kraken's semantics asks for,
   each once and as one access (an event does not say whether the bus
   splits a misaligned access). Automatic volatile objects have no range
@@ -2572,8 +2696,8 @@ places each of our sections at a multiple of its alignment
 produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
 from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
 objects `compileObj` gives, the components the check places are theirs
-(`place_component`, with the empty volatile-access table every compiled
-object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+(`place_component`; the check carries each object's table of volatile
+accesses into its component unchanged), so the model is a `LinkedFrom compileObj`
 link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
 one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
 where the image places the sections is what the code, data and symbol
@@ -3604,7 +3728,8 @@ the executable-segment rule.
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
 its inputs (a frozen unit's replayed from its AST record,
-`-fvcc-frozen-record=`, and the link refused without it): freestanding (`-nostdlib`) or with the host C library, a PIE
+`-fvcc-frozen-record=`, and a checked final link refused when a
+frozen note the image carries has no matching record): freestanding (`-nostdlib`) or with the host C library, a PIE
 or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
 every `-shared` link, which is refused instead of linked unchecked
 (docs/DRIVER.md, *Shared objects*). A partial link (`-r`)
@@ -3686,9 +3811,10 @@ procedure proved sound (`Driver.CLinkCheck.wfCheck_sound`; the gate's
 `problem` is `none` exactly when `wfCheck` holds, `problem_eq_none`), so that
 `int a[4]` declared in one unit and `int a[1]` defined in another, which
 `ld` links, is refused. `C.Linked.WF` compares structures member by
-member but cannot see a member's alignment specifier, which C17 6.2.7p1
-also compares and the frontend drops (it keeps the effective
-alignment): the driver refuses such specifiers, and `aligned`
+member but not by a member's alignment specifier, which C17 6.2.7p1
+also compares: the frontend records it (`Member.alignas`, apart from
+the effective `Member.align`), but `C.memberMatch` reads neither. The
+driver refuses such specifiers, and `aligned`
 attributes, on members before elaboration (`Driver.alignedMemberAt`, a
 scan of the printed syntax tree in `Driver/Frontend.lean`, trusted), in
 system headers too, but for GCC's `max_align_t` exactly as printed
@@ -3701,8 +3827,11 @@ types (with each other and with their compatible integer types,
 6.7.2.2p4), and atomic and complex types, as C17 6.2.7p1 does, short of
 the restriction that two complete enumerated types of different units
 also share their compatible integer type (docs/C-SEMANTICS.md,
-*Type compatibility*, third departure), but the
-semantics has no values of them, so, as a restriction of the slice, the gate refuses any
+*Type compatibility*, third departure), and the semantics has
+accesses of complex and atomic scalar types (`C.chunkOf`) and ABI values
+of complete enumerated types (`C.ToAbi.enum`), so neither the comparison
+nor those values is what this keeps out: as a restriction of the slice,
+which admits no members of these types, the gate refuses any
 declaration of a linked symbol, used or not, whose type reaches a
 structure or union with such a member (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the
@@ -3762,7 +3891,15 @@ archive of them, assembly made by `lean-cc -S`) and linked in a later
 invocation are checked there from the unit records they carry (a note
 `.note.vcc.unit`; docs/DRIVER.md, *Checking separate links*): the driver
 reads the records in the link's inputs before the link (so that it links
-with the check's flags), recompiles each recorded unit from its source,
+with the check's flags), recompiles each recorded unit from its source
+(after the link, once for each distinct record the output carries
+that the invocation did not compile, `CheckImage.recordCounts`; a
+frozen unit's is replayed from its AST record instead,
+`-fvcc-frozen-record=`: once the output carries a frozen note, every
+record given so is replayed, and a failing one refuses the link, and a
+checked final link is refused unless each frozen note the output
+carries has an AST record whose replay gives that note; docs/DRIVER.md,
+*Frozen units*),
 and checks the image against those of them the link kept (a unit a
 `--gc-sections` link discarded whole is listed and not compared; *Units
 the link discarded* in docs/DRIVER.md). The records are never trusted

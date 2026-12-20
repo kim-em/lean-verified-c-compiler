@@ -21,7 +21,11 @@
 # and required parts that do not run. Fast: no build tool runs.
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
-# is never deleted or emptied, and every fixture is made below it.
+# is never deleted or emptied. The fixtures are made in a private
+# workspace under TMPDIR, or /tmp when TMPDIR is unset or empty
+# (make_workspace, as run.sh's), and OUTDIR
+# receives only the published logs and timing reports
+# (lean-link-times.jsonl; finish_run).
 #
 # Usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR
 set -uo pipefail

@@ -611,14 +611,15 @@ in link order) with the environment (`Open.ifaceOf`, the statements'
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
-/-- The prototypes of the foreign functions the C units `srcs` call
-(`ImageCheck.protosOf`), for the prototype comparison
+/-- The prototypes of the foreign functions the C units `srcs` refer to
+(`ImageCheck.protosOf`, which takes a unit's prototype only when that
+unit itself refers to the function, `C.usedSyms`), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
 C3, in a check given the C units' prototypes (`--c-unit`; a mixed
 `--check-image` with a registry `--unit` passes none), `--foreign=get:1`
-against the units' `int get(void);`, which a unit calls (a prototype no
-unit uses contributes nothing), is still refused. -/
+against the units' `int get(void);`, in a unit that refers to `get`, is
+still refused. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
@@ -631,7 +632,9 @@ def ifaceOfC (srcs : List (String × LeanCFrontend.Ast.Program)) : Target.Open.I
 /-- The compiled unit as the linked-image check's input: its sections as
 pieces (each anchored by its start label, with its alignment, which the
 check asks of its placement), its symbols, its writable objects
-(`Object.component`'s data) and its hidden symbols (`visProblems`). -/
+(`Object.component`'s data), its hidden symbols (`visProblems`) and its
+table of volatile accesses (`Obj.vols`, which the check carries into the
+placed component unchecked). -/
 def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.CompiledUnit where
   name
   pieces := o.sections.map fun s => { kind := s.kind, dirs := s.dirs, align := s.align }
@@ -639,6 +642,7 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   writable := o.writable
   hidden := o.asm.symbols.filterMap fun s =>
     if s.binding != .local && s.visibility == .hidden then some s.name else none
+  vols := o.vols
 
 /-- Does a unit among `us` have code or data that the linked-image check
 compares with the image (a piece with a directive of nonzero size)? A
@@ -647,9 +651,9 @@ nothing (PR 61's second review). -/
 def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
-/-- The foreign functions the units `ps` call, with their contracts: the
-prototyped declarations of external functions no unit defines and some
-unit uses (`ImageCheck.protosOf`), each with its prototype's contract
+/-- The foreign functions the units `ps` refer to, with their contracts:
+the prototyped declarations of external functions no unit defines, each
+in a unit that refers to the function (`ImageCheck.protosOf`), each with its prototype's contract
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
