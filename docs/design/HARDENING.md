@@ -930,7 +930,20 @@ design note before its first PR*.
   synthetic state is labelled as such. All
   four have the same exactness and their own negative witnesses (the
   restoration form keeps S2a's two lifetime rules), and `StackFrontier`'s domain is
-  extended to dynamic frames, over related reachable states (section
+  extended to dynamic frames. The public statement
+  (`StackFrontierStatement`, `VerifiedCCSpec/Hardening.lean`) receives
+  an opaque `Compiler`, its output and a target state, and the trusted
+  specification cannot name `Mx` activations, marks or emission's
+  simulation relation; so S2b states the covered executions in source
+  and target vocabulary: the target executions of the compiled image
+  that the public refinement relates to a C execution of the source
+  unit, up to the first undefined source step, where coverage ends
+  (the zero-mark fixture below shows that reachability and a valid
+  placement alone do not give the restore invariant). The mark, anchor
+  and counter invariants are derived inside the proof, from the
+  simulation, and the conditional single-step lemma, stated separately
+  from the guarantee that discharges its premises (over related
+  reachable states, section
   3's saved-mark and probe-loop invariant as the single-step premise,
   stated to constrain every restore's operand: at an epilogue's `mov
   %rbp, %rsp`, `%rbp` is the current frame's in-range anchor (an
