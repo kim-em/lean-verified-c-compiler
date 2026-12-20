@@ -210,7 +210,7 @@ def src7 : String :=
 /-- The named parameters' register and stack bytes (`vaFixed`), as
 `CallStep.internalVa` computes them from the definition, and how many
 arguments past the parameters the call passes. -/
-def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
+def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat × Nat) × Nat) := do
   let some f := p.functions.toList.find? (fun (f : FunctionDecl) => f.name == "h") | .error "no h"
   let some body := f.body | .error "h has no body"
   let ss ← stmtsOf p "k"
@@ -218,7 +218,7 @@ def fixedOf (p : Ast.Program) : Except String (Option (Nat × Nat) × Nat) := do
     | .ret (some (.mk (.call _ args fty _) _ _ _)) => some (args.size - fty.params.length)
     | _ => none
   let some n := ss.findSome? n? | .error "no call"
-  .ok (vaFixed Target.x86_64_linux 0 0 (body.params.toList.map (·.incoming.ty)), n)
+  .ok (vaFixed Target.x86_64_linux 0 48 0 (body.params.toList.map (·.incoming.ty)), n)
 
 /-- **Seven named integer parameters take the six registers and 8 bytes
 of the stack** (`vaFixed` gives `gp_offset` 48 and the overflow cursor at
@@ -230,7 +230,7 @@ theorem frontend_va_seven_named : True := by
   run_tac do
     expectOk ((match parse src7 with
       | .error ids => .error s!"rejected: {ids}"
-      | .ok p => .ok p) >>= fixedOf) (some (48, 8), 2)
+      | .ok p => .ok p) >>= fixedOf) (some (48, 48, 8), 2)
   trivial
 
 end VerifiedCC.C.SemTestsVarargsFrontend

@@ -661,7 +661,7 @@ def kidsOf : ExprNode → Option (List Ast.Expr)
   | .call f args _ _ => some (f :: args.toList)
   | .builtin b args _ _ => builtinKids b args
   | .complexPart _ e => some [e]
-  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg`, `Red.vaArgOvf`).
+  -- Varargs: `va_arg(ap, T)` (`Red.vaArgReg` ... `Red.vaArgSseOvf`).
   | .vaArg ap => some [ap]
   -- A bit-field member: its operand, the structure or union designator
   -- (`Red.bfLoad` and the other bit-field rules consume the node).
@@ -2231,14 +2231,14 @@ format has no rule). -/
   `reg_save_area` has no provenance (null, as in a `static va_list` never
   started; `va_start` and `va_copy` leave it pointing at a register save
   area): `Mem.PtrAdd` has no step from an address. -/
-  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t blk} :
+  | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
-      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+      ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
-      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b off ((bytesOfInt 4 (gp + 8 * w)).map .int))
@@ -2253,19 +2253,58 @@ format has no rule). -/
   neither has no step for a 16-byte `T`. An ambiguous `overflow_arg_area` is read at its second block
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
-  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t blk} :
+  | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk} :
       vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo →
       (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
-      ((m₂.vaSlots bq oq = some (u, t, gp, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
+      ((m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
       m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
-      (∀ u' t' gp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', bo', oo') →
+      (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+  /-- `va_arg(ap, T)` for `T` of the SSE class (`double`; `vaClass`), from
+  the register save area, as GCC's expansion reads it (psABI §3.5.7):
+  with `fp_offset`, read as an `unsigned int` at offset 4 of the
+  structure, at most `176 - 16`, the value is read at `reg_save_area +
+  fp_offset`, and `fp_offset` goes up by 16. The checks are `vaArgReg`'s,
+  with the slot's cursor matched on `fp_offset` and `overflow_arg_area`:
+  each bank is read in its own order, so a `va_arg` of one class does
+  not ask that the arguments of the other class before it were read (C17
+  7.16.1.1p2 makes reading out of order undefined: a refinement, as GCC's
+  expansion reads them so; docs/C-SEMANTICS.md, *Variadic functions*).
+  An argument of the other class in the slot read fails the type check
+  (`VaArgOK`). -/
+  | vaArgSse {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo q bq oq m₂ v u t sg bo oo blk} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →
+      Mem.Decode m₁ (.int 4 false) (Mem.getBytes blk₁ (off + 4) 4) m₁' (.int fo) →
+      fo.toNat + 16 ≤ vaFpEnd →
+      m₁'.PtrAdd (m₁'.norm reg) fo.toNat q → (m₁'.commitAdd reg fo.toNat).Load c 8 q bq oq m₂ v →
+      ((VaCursor m₁' ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo.toNat, bo, oo) ∧
+          VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁' bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 4) ((bytesOfInt 4 (fo.toNat + 16)).map .int))
+  /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
+  once the vector registers are used up (`fp_offset` above `176 - 16`):
+  the value is read at `overflow_arg_area`, and `overflow_arg_area` goes
+  past it by 8 (psABI §3.5.7). The checks are `vaArgSse`'s. -/
+  | vaArgSseOvf {ap ty p fp m b off m₁ gp ovf reg c blk₁ m₁' fo bo oo bq oq m₂ v u t sg blk} :
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      VaListGet m p b off m₁ gp ovf reg → m₁.blocks b = some blk₁ →
+      Mem.Decode m₁ (.int 4 false) (Mem.getBytes blk₁ (off + 4) 4) m₁' (.int fo) →
+      vaFpEnd < fo.toNat + 16 →
+      VaCursor m₁' ovf bo oo →
+      (m₁'.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
+      ((m₂.vaSlots bq oq = some (u, t, sg, fo.toNat, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
+        VaEnvArea m₁' bq) →
+      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8))))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
@@ -2630,10 +2669,10 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- refuses them (`slice.expr`, as `fabs` at every type).
   | .builtin .fabs .., ty => ty.ty = .float .double
   -- Varargs: `va_start`, `va_end`, `va_copy`, and `va_arg` at a type of
-  -- the INTEGER class (`Red.vaStart` ... `Red.vaArgOvf`), on a target
+  -- the INTEGER or SSE class (`vaClass`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
   | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
-  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaWords T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
@@ -2868,7 +2907,7 @@ def bfAccessed : RExpr → Option (Ast.Expr × CompositeId × Nat × QualType ×
 
 /-- The `va_list` structures a varargs redex accesses, with every operand
 evaluated, as its `Red` rule does (`vaStart`, `vaEnd`, `vaCopy`,
-`vaArgReg`, `vaArgOvf`): each pointer operand, with the operand's
+`vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`): each pointer operand, with the operand's
 expression. -/
 def vaAccessed : RExpr → List (Ptr × Option Ast.Expr)
   | .op (.builtin .vaStart args _ _) _ [.val (.ptr p) _] => [(p, args.toList[0]?)]

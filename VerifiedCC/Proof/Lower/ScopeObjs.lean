@@ -293,6 +293,12 @@ theorem funBack_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') 
     exact (funBack_vaListGet hg).trans ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
   | vaArgOvf _ _ hg _ _ _ _ _ hl =>
     exact (funBack_vaListGet hg).trans ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _)))
+  | vaArgSse _ _ hg _ hd _ _ hl =>
+    exact (funBack_vaListGet hg).trans ((funBack_decode hd).trans
+      ((funBack_commitAdd _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _))))
+  | vaArgSseOvf _ _ hg _ hd _ _ hl =>
+    exact (funBack_vaListGet hg).trans ((funBack_decode hd).trans
+      ((funBack_commit _ _ _).trans ((funBack_load hl).trans (funBack_setAt _ _ _ _))))
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact (funBack_loadV hl).trans ((funBack_conv hc₁).trans ((funBack_conv hc₂).trans (funBack_store hs)))
   | fincDec _ _ _ hl _ hs _ => exact (funBack_load hl).trans (funBack_store hs)

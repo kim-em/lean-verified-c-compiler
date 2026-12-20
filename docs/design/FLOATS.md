@@ -970,7 +970,10 @@ The design:
   floats flag the intake admits a variadic call with a floating named
   argument (`int g(double, ...)` called as `g(0.25, 1)`), whose `%al`
   counts that named SSE argument.
-  Variadic definitions stay rejected (`Slice.checkFunction`).
+  Variadic definitions stay rejected (`Slice.checkFunction`). The C
+  semantics lays out the SSE class in a variadic definition's register
+  save area since Quake Q4-1 (`vaClass`, `fp_offset`, `Red.vaArgSse`;
+  docs/C-SEMANTICS.md, *Variadic functions*), ahead of the compiler.
 
 ## 9. The compiler
 

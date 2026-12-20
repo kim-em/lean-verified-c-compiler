@@ -165,6 +165,10 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vaCopy _ hg => exact objPos_of_blocks rfl (objPos_setAt (objPos_commit (objPos_vaListGet hg hp) _ _) _ _ _)
   | vaArgReg _ _ hg _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_vaListGet hg hp) _ _)) _ _ _
   | vaArgOvf _ _ hg _ _ _ _ _ hl => exact objPos_setAt (objPos_load hl (objPos_commit (objPos_vaListGet hg hp) _ _)) _ _ _
+  | vaArgSse _ _ hg _ hd _ _ hl =>
+    exact objPos_setAt (objPos_load hl (objPos_commitAdd (objPos_decode hd (objPos_vaListGet hg hp)) _ _)) _ _ _
+  | vaArgSseOvf _ _ hg _ hd _ _ hl =>
+    exact objPos_setAt (objPos_load hl (objPos_commit (objPos_decode hd (objPos_vaListGet hg hp)) _ _)) _ _ _
   | fcompound _ _ _ hl hc₁ _ _ hc₂ hs _ =>
     exact objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_loadV hl hp)))
   | fincDec _ _ _ hl _ hs _ => exact objPos_store hs (objPos_load hl hp)

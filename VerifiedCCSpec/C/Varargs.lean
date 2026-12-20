@@ -27,13 +27,14 @@ the program's own reads of its bytes are reads of memory. So the semantics
 represents it with exactly that layout, in ordinary memory, and the
 environment needs no special rule for it.
 
-Only arguments of the INTEGER class (psABI §3.2.3) are laid out: the
-integer types and pointers, in one or two eightbytes. The SSE class
-(`float` promoted to `double`, and `double`) comes with the floating-point
-slice; `long double` (of the X87 class on the default target, passed in
-memory, and of the SSE class with `double`'s format on
+Arguments of the INTEGER class (psABI §3.2.3), the integer types and
+pointers in one or two eightbytes, and of the SSE class, `double` (a
+variadic `float` is promoted to it) and, as a named parameter, `float`,
+are laid out (`vaClass`). `long double` (of the X87 class on the default
+target, passed in memory, and of the SSE class with `double`'s format on
 `x86_64_linux_ldbl64`) is excluded by the slice's policy on every
-target. The layout is System V's, so the rules apply on a target whose
+target, and the complex types, structures and unions have no layout
+here. The layout is System V's, so the rules apply on a target whose
 `va_list` is (`Target.vaList = .sysvX86_64`); on another (AAPCS64) the
 macros are outside the slice and calls to variadic definitions outside
 the domain (`VaCallOut`).
@@ -53,6 +54,10 @@ def vaRegSaveSize : Nat := 176
 /-- The offset in the register save area past the general-purpose
 registers: `gp_offset` is at most this (psABI Figure 3.33). -/
 def vaGpEnd : Nat := 48
+
+/-- The offset in the register save area past the vector registers:
+`fp_offset` is at most this (psABI Figure 3.33), the area's size. -/
+def vaFpEnd : Nat := vaRegSaveSize
 
 /-- The size of the `va_list` structure, `struct __va_list_tag` (psABI
 Figure 3.34): `unsigned int gp_offset` at 0, `unsigned int fp_offset` at
@@ -95,6 +100,14 @@ def vaArgsOf (u : Nat) (ts : List CType) (vs : List Val) : List VaArg :=
 
 /-! ### The layout (psABI §3.2.3, §3.5.7) -/
 
+/-- The psABI class of an argument as laid out here (§3.2.3): INTEGER,
+in `w` eightbytes, or SSE, in the low eightbyte of a vector register or
+one eightbyte of the stack. -/
+inductive VaClass where
+  | int (w : Nat)
+  | sse
+  deriving DecidableEq, Repr
+
 /-- The number of eightbytes of an argument of the INTEGER class: one for
 an integer type of at most 8 bytes or a pointer, two for a 16-byte integer
 type (`__int128`). Other types have no layout here (`none`). -/
@@ -104,6 +117,16 @@ def vaWords (T : Target) (t : CType) : Option Nat :=
     | some n => if n ≤ 8 then some 1 else if n = 16 then some 2 else none
     | none => none
   | _ => none
+
+/-- The class of an argument or named parameter of type `t`: SSE for a
+floating type with an ABI format (`abiFmt`: `float` and `double`; a
+variadic `float` arrives promoted to `double`, C11 6.5.2.2p7), INTEGER
+as `vaWords` gives it otherwise. `long double` and the complex types
+have none (`noAbiTy`), nor do structures and unions. -/
+def vaClass (T : Target) (t : CType) : Option VaClass :=
+  match t with
+  | .float k => if (abiFmt T k).isSome then some .sse else none
+  | _ => (vaWords T t).map .int
 
 /-- Where an argument is: at an offset of the register save area, or of
 the overflow area. -/
@@ -115,55 +138,64 @@ inductive VaPlace where
 /-- `o` rounded up to a multiple of 16. -/
 def roundUp16 (o : Nat) : Nat := (o + 15) / 16 * 16
 
-/-- The place of the next INTEGER argument of `w` eightbytes, with `gp`
-bytes of the general-purpose registers and `o` bytes of the overflow area
-taken, and what is taken after it (psABI §3.2.3): the next `w` registers
-if they are all free; otherwise memory, at the next multiple of the
-argument's alignment there (8, or 16 for a 16-byte type), and then no
-register is taken, so a later one-eightbyte argument still gets the last
-register. -/
-def vaNext (gp o w : Nat) : VaPlace × Nat × Nat :=
-  if gp + 8 * w ≤ vaGpEnd then (.reg gp, gp + 8 * w, o)
-  else
-    let o' := if w = 2 then roundUp16 o else o
-    (.ovf o', gp, o' + 8 * w)
+/-- The place of the next argument of class `k`, with the register save
+area taken up to `gp` (general-purpose registers) and `fp` (vector
+registers) and `o` bytes of the overflow area taken, and what is taken
+after it (psABI §3.2.3). An INTEGER argument of `w` eightbytes takes the
+next `w` general-purpose registers if they are all free; otherwise
+memory, at the next multiple of its alignment there (8, or 16 for a
+16-byte type), and then no register is taken, so a later one-eightbyte
+argument still gets the last register. An SSE argument takes the next
+vector register, 16 bytes of the area, if one is free; otherwise 8 bytes
+of memory. The two banks are taken apart. -/
+def vaNext (gp fp o : Nat) : VaClass → VaPlace × Nat × Nat × Nat
+  | .int w =>
+    if gp + 8 * w ≤ vaGpEnd then (.reg gp, gp + 8 * w, fp, o)
+    else
+      let o' := if w = 2 then roundUp16 o else o
+      (.ovf o', gp, fp, o' + 8 * w)
+  | .sse => if fp + 16 ≤ vaFpEnd then (.reg fp, gp, fp + 16, o) else (.ovf o, gp, fp, o + 8)
 
-/-- The general-purpose register bytes and the stack bytes the named
-parameters of types `ps` take (the initial `gp_offset`, and the offset of
-the initial `overflow_arg_area`, psABI §3.5.7), placed as `vaNext` places
-arguments; `none` if one is not of the INTEGER class. -/
-def vaFixed (T : Target) : Nat → Nat → List CType → Option (Nat × Nat)
-  | gp, o, [] => some (gp, o)
-  | gp, o, t :: ts => match vaWords T t with
-    | some w => let (_, gp', o') := vaNext gp o w; vaFixed T gp' o' ts
+/-- The register save area's bytes and the stack bytes the named
+parameters of types `ps` take (the initial `gp_offset` and `fp_offset`,
+and the offset of the initial `overflow_arg_area`, psABI §3.5.7), placed
+as `vaNext` places arguments, from `gp`, `fp` and `o`; `none` if one has
+no class here (`vaClass`). -/
+def vaFixed (T : Target) : Nat → Nat → Nat → List CType → Option (Nat × Nat × Nat)
+  | gp, fp, o, [] => some (gp, fp, o)
+  | gp, fp, o, t :: ts => match vaClass T t with
+    | some k => let (_, gp', fp', o') := vaNext gp fp o k; vaFixed T gp' fp' o' ts
     | none => none
 
 /-- One variadic argument laid out: its place, the bytes of its value, the
 argument, and the `va_list` cursor at which it is the next argument (the
-`gp_offset` and the offset of `overflow_arg_area` before it, which
-`va_arg` reading the arguments in order reaches exactly then). -/
+`gp_offset`, the `fp_offset` and the offset of `overflow_arg_area`
+before it, which `va_arg` reading the arguments in order reaches exactly
+then). -/
 structure VaSlot where
   place : VaPlace
   bytes : List AByte
   arg : VaArg
   gp : Nat
+  fp : Nat
   ovf : Nat
 
-/-- The layout of the variadic arguments, after the named parameters'
-`gp` register bytes and `o` stack bytes: each argument's slot (`VaSlot`,
-its bytes `encode`d at its type's chunk), and the size of the overflow
-area. The bytes of a slot past the value (the upper half of a register
-holding an `int`) are not written, so stay indeterminate (psABI §3.2.3:
-their contents are undefined). `none` if an argument has no layout
-here. -/
-def vaLayout (T : Target) : Nat → Nat → List VaArg → Option (List VaSlot × Nat)
-  | _, o, [] => some ([], o)
-  | gp, o, x :: xs =>
-    match vaWords T x.ty, chunkOf T x.ty with
-    | some w, some c => match Mem.encode c x.val with
+/-- The layout of the variadic arguments, after the register save area's
+bytes up to `gp` and `fp` and the `o` stack bytes the named parameters
+take: each argument's slot (`VaSlot`, its bytes `encode`d at its type's
+chunk), and the size of the overflow area. The bytes of a slot past the
+value (the upper half of a register holding an `int`, the upper eight
+bytes of a vector register holding a `double`) are not written, so stay
+indeterminate (psABI §3.2.3: their contents are undefined). `none` if an
+argument has no layout here. -/
+def vaLayout (T : Target) : Nat → Nat → Nat → List VaArg → Option (List VaSlot × Nat)
+  | _, _, o, [] => some ([], o)
+  | gp, fp, o, x :: xs =>
+    match vaClass T x.ty, chunkOf T x.ty with
+    | some k, some c => match Mem.encode c x.val with
       | some bs =>
-        let (pl, gp', o') := vaNext gp o w
-        (vaLayout T gp' o' xs).map fun (r, n) => (⟨pl, bs, x, gp, o⟩ :: r, n)
+        let (pl, gp', fp', o') := vaNext gp fp o k
+        (vaLayout T gp' fp' o' xs).map fun (r, n) => (⟨pl, bs, x, gp, fp, o⟩ :: r, n)
       | none => none
     | _, _ => none
 
@@ -175,8 +207,8 @@ def Mem.setAt (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
 
 /-- Install a layout in the register save area `R` and the overflow area
 `O`: each argument's bytes at its place, and its unit, its type and the
-cursor at which it is next (`gp_offset`, and `overflow_arg_area` as the
-block `O` and an offset) recorded for the slot (`Mem.vaSlots`). -/
+cursor at which it is next (`gp_offset`, `fp_offset`, and
+`overflow_arg_area` as the block `O` and an offset) recorded for the slot (`Mem.vaSlots`). -/
 def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
   | [] => m
   | x :: r =>
@@ -186,7 +218,7 @@ def Mem.vaInstall (m : Mem) (R O : BlockId) : List VaSlot → Mem
     let m' := m.setAt b off x.bytes
     Mem.vaInstall
       { m' with vaSlots := fun b' o' =>
-          if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, O, x.ovf⟩ else m'.vaSlots b' o' }
+          if b' = b ∧ o' = off then some ⟨x.arg.unit, x.arg.ty, x.gp, x.fp, O, x.ovf⟩ else m'.vaSlots b' o' }
       R O r
 
 /-- Record that the `va_list` structure at offset `off` of block `b` is
@@ -269,7 +301,8 @@ value, so there is no reading. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.
-`fp_offset` is not read: no argument of the SSE class has a layout yet. -/
+`fp_offset` is read only by `va_arg` of a type of the SSE class
+(`Red.vaArgSse`, `Red.vaArgSseOvf`). -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
       Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →

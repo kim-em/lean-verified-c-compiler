@@ -3830,6 +3830,13 @@ the flexible-array flag (*The last gaps of type compatibility*):
 | `va-arg-ovf-slot` | C/Expr | Red.vaArgOvf: an overflow slot holding no argument may be read | C/SemTestsVarargs `va_arg_reads_slot` | not measured |
 | `va-arg-ovf-round` | C/Expr | Red.vaArgOvf: a 16-byte read is not rounded up to 16 | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
 | `va-arg-ovf-advance` | C/Expr | Red.vaArgOvf: `overflow_arg_area` does not advance | C/SemTestsVarargs `va_arg_overflow` | not measured |
+| `va-next-sse-bank` | C/Varargs | vaNext: an SSE argument in a vector register takes a general-purpose register too | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-next-sse-ovf` | C/Varargs | vaNext: an SSE argument in the overflow area takes 16 bytes, not 8 | C/SemTestsVarargs `layout_double_stack` | not measured |
+| `va-class-double` | C/Varargs | vaClass: a floating type has no class, so a `double` has no layout | C/SemTestsVarargs `layout_double_reg` | not measured |
+| `va-entry-fp` | C/Step | CallStep.internalVa: `fp_offset` starts at 0, not past the general-purpose registers | C/SemTestsVarargs `call_va_frame` | not measured |
+| `va-arg-sse-advance` | C/Expr | Red.vaArgSse: `fp_offset` advances by 8, not 16 | C/SemTestsVarargs `va_arg_double_reg` | not measured |
+| `va-arg-sse-gp` | C/Expr | Red.vaArgSse: the slot's cursor is matched on `gp_offset` too | C/SemTestsVarargs `va_arg_double_skips_int` | not measured |
+| `va-arg-sse-ovf-advance` | C/Expr | Red.vaArgSseOvf: `overflow_arg_area` advances by 16 past a `double`, not 8 | C/SemTestsVarargs `va_arg_double_ovf` | not measured |
 | `va-inslice` | C/Expr | NodeInSlice: `va_arg` is not of the slice (stuck, not undefined) | C/SemTestsVarargs `va_inSlice` | not measured |
 | `va-internal-variadic` | C/Step | CallStep.internal: may enter a variadic definition, without its frame | C/SemTestsVarargs `call_va_frame` | not measured |
 | `va-internalvol-variadic` | C/Step | CallStep.internalVol: the same | C/SemTestsVarargs `call_va_frame` | not measured |
@@ -5235,7 +5242,7 @@ each batch was run once on its own.
 | `atom-noreturn-nonatomic` | C/Step | Step.extRetNoreturnUB: atomic result type to OfAbiRet | C/SemTestsAtomics `noreturn_atomic_ext_ret_ub` | not measured |
 | `atom-va-argsok-nonatomic` | C/Step | CallStep.internalVa: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_param` | not measured |
 | `atom-va-fixed-nonatomic` | C/Step | CallStep.internalVa: vaFixed of the atomic parameter type | C/SemTestsVarargs `call_va_frame` | not measured |
-| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_double_out` | not measured |
+| `atom-vacallout-argsok-nonatomic` | C/Step | VaCallOut: ArgsOK of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_long_double_out` | not measured |
 | `atom-vacallout-fixed-nonatomic` | C/Step | VaCallOut: vaFixed of the atomic parameter type | C/SemTestsAtomics `call_va_atomic_not_out` | not measured |
 | `atom-volstore-mem` | C/Step | AtomicVolStep.store: the memory before the write kept | C/SemTestsAtomics `atomic_vol_store` | not measured |
 | `atom-va-ret-nonatomic` | C/Step | CallStep.internalVa: an atomic structure result entered | C/SemTestsVarargs `call_va_no_struct_ret` | not measured |
@@ -6836,7 +6843,7 @@ was run once and killed by its named test.
 | `m4vc1-asm-vol-items` | C/Step | Step.asmVolUB: a block whose operands have no meaning (`AsmItemsOK`) is undefined, not a refusal | C/SemTestsVolCases `asm_vol_mixed_not_ub` | not measured |
 | `m4vc1-volobj-slice` | C/Expr | RedUB.volObj: a node outside the slice (GNU `v += &g`) is undefined, not a refusal | C/SemTestsVolCases `vol_fnptr_add_not_ub` | not measured |
 | `m4vc1-volobj-nullptr` | C/Expr | RedUB.volObj: a `nullptr_t` access, outside `NodeInSlice`, is not judged | C/SemTestsVolCases `nullptr_vol_read_ub` | not measured |
-| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_double_not_ub` | not measured |
+| `m4vc1-volva-slice` | C/Expr | RedUB.volVa: `va_arg` of a `long double`, outside the slice, is undefined, not a refusal | C/SemTestsVolCases `va_vol_long_double_not_ub` | not measured |
 | `m4vc1-volranges-unnamed` | C/Volatile | compRanges: an unnamed volatile bit-field, padding, has volatile bytes | C/SemTestsVolCases `volRanges_unnamed_bitfield` | not measured |
 | `m4vc1-volagg-flex` | C/Expr | RedUB.volAgg: a whole read or assignment is judged at all its bytes, a flexible array member's too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |
 | `m4vc1-aggcopy-flex` | C/Volatile | aggCopyRanges: a structure's copy accesses its flexible array member's bytes too | C/SemTestsVolCases `agg_vol_flex_not_ub` | not measured |

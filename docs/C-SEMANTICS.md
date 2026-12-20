@@ -2807,7 +2807,7 @@ destination's padding through a character type is defined. Indeterminate member 
   its named parameters (`int h(struct pt p, ...)`, called as `h(t, 5)`)
   is entered by no rule, even if it never calls `va_start`: the named
   parameters must have a `va_list` layout (`vaFixed`, for
-  `CallStep.internalVa`), and `vaWords` gives a structure none. The call
+  `CallStep.internalVa`), and `vaClass` gives a structure none. The call
   is outside the domain, not undefined (`VaCallOut`,
   `call_va_named_agg_out`), though C17 defines it. A structure or union
   variadic argument to one, or a structure or union result, is outside
@@ -3866,10 +3866,10 @@ results are those of a GCC-compiled program in the profile's dialect.
   union results only); on AArch64 every call to a variadic definition of
   the units is outside the domain, `f(0)` included.
   A call to a variadic definition of the units with a complex argument,
-  named or variadic, is outside the domain (stuck, `VaCallOut`: a complex type is
-  a floating one for it, `isFltTy`, and `vaWords` has no layout for it),
+  named or variadic, is outside the domain (stuck, `VaCallOut`: `vaClass`
+  has no class for a complex type, so `vaLayout` and `vaFixed` no layout),
   whether or not the function reads the argument, and so is `va_arg(ap,
-  double _Complex)` (outside the slice: no `vaWords`).
+  double _Complex)` (outside the slice: no `vaClass`).
 * **Static initialisers**: the frontend gives a complex object's
   initialiser as its two parts' items, real first (`frontend_static`,
   `init_complex_bytes`).
@@ -6408,7 +6408,7 @@ shared bytes are in the snapshot (`callback_return_after_free`).
 For returns, see the `ret` constructors of `Step` (for a local's
 lifetime, C17 6.2.4p2).
 
-## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgOvf`)
+## Variadic functions (`Varargs.lean`, `CallStep.internalVa`, `Red.vaStart` ... `Red.vaArgSseOvf`)
 
 A variadic definition (6.9.1, `...`) is called with an argument for each
 named parameter and any number of others, none included (6.5.2.2p7:
@@ -6435,10 +6435,19 @@ apart from its representation:
   `va_list` structure `struct __va_list_tag { unsigned gp_offset;
   unsigned fp_offset; void *overflow_arg_area; void *reg_save_area; }`
   (24 bytes, aligned to 8) pointing into them. `vaLayout` places each
-  argument as the psABI passes it: in the next general-purpose register
-  (8 bytes, or two for a 16-byte `__int128`) while they last, and
-  otherwise in the overflow area, at the next multiple of its alignment
-  (8, or 16 for `__int128`); an argument that does not fit in the
+  argument as the psABI passes it, by its class (`vaClass`, §3.2.3): an
+  INTEGER one (an integer type or a pointer) in the next general-purpose
+  register (8 bytes, or two for a 16-byte `__int128`) while they last,
+  and otherwise in the overflow area, at the next multiple of its
+  alignment (8, or 16 for `__int128`); an SSE one (a `double`, a variadic
+  `float` arriving promoted to it, 6.5.2.2p7) in the next vector
+  register, the low 8 of its 16 bytes in the area from offset 48
+  (`layout_double_reg`), while they last, and otherwise in the next 8
+  bytes of the overflow area, in order with the INTEGER arguments there
+  (`layout_double_stack`); the two banks are taken apart. A `long
+  double` (the slice's policy, `noAbiTy`), a complex type, a structure
+  or union, or C23's `nullptr_t` has no class here, and a call passing
+  one is outside the domain (`VaCallOut`). An argument that does not fit in the
   registers left goes to memory and does not use them up, so a later
   one-eightbyte argument still takes the last register (§3.2.3:
   "If there are no registers available for any eightbyte of an argument,
@@ -6447,10 +6456,14 @@ apart from its representation:
   `overflow_arg_area` past the stack bytes they take (`vaFixed`): the
   overflow area stands for the call's stack arguments from the 16-byte
   aligned start of their area, so its offsets, and the rounding of a
-  `__int128` in it, are the stack's. `fp_offset` starts at 48 (no vector
-  register is used yet). Each argument's slot records the `va_list`
-  cursor (`gp_offset`, and `overflow_arg_area` as the overflow area and
-  an offset in it) at which it is the next argument (`VaSlot`).
+  `__int128` in it, are the stack's. `fp_offset` starts past the vector
+  registers the named parameters take (48 plus 16 for each named `float`
+  or `double` there, `fixed_gp`). Each argument's slot records the
+  `va_list` cursor (`gp_offset`, `fp_offset`, and `overflow_arg_area` as
+  the overflow area and an offset in it) at which it is the next
+  argument (`VaSlot`). The bytes of a slot past the value (the upper half
+  of a register holding an `int`, the upper 8 bytes of a vector register
+  holding a `double`) are not written and stay indeterminate (§3.2.3).
 
 **The target.** The representation is System V's, so the macros' rules
 (`Red.vaStart` ... `Red.vaArgOvf`, each with the premise) and `CallStep.internalVa` apply only
@@ -6523,7 +6536,9 @@ activation has none.
   parameter before the `, ...`, 7.16.1.4p4); the frontend rejects it
   (`expr.va-start`, `frontend_va_start_nonvariadic`). The frontend drops
   `parmN`, so `va_start` does not depend on it, as GCC's does not.
-* `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf`; the
+* `va_arg(ap, T)` (7.16.1.1; `Red.vaArgReg`, `Red.vaArgOvf` for `T`
+  of the INTEGER class, `Red.vaArgSse`, `Red.vaArgSseOvf` for `T` of the
+  SSE class, `double`; the
   frontend gives the node `T` unqualified and without `_Atomic`,
   `unqualNonAtomic`, so the check below sees `int` for
   `va_arg(ap, const int)` and `va_arg(ap, _Atomic int)`, and such a read
@@ -6543,9 +6558,13 @@ activation has none.
   *The va_arg Macro*): with `gp_offset` at most `48 - 8 w` for a `T` of
   `w` eightbytes, it reads at `reg_save_area + gp_offset` and adds `8 w`
   to `gp_offset`; otherwise it reads at `overflow_arg_area`, rounded up
-  to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. The
-  value is a load at `T` (`va_arg_first`, `va_arg_overflow`,
-  `va_arg_overflow_int128`). <a id="c17-47"></a>*More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
+  to 16 for a 16-byte `T`, and moves `overflow_arg_area` past it. For a
+  `double` `T` it reads `fp_offset` (offset 4 of the structure) instead:
+  at most `176 - 16`, it reads at `reg_save_area + fp_offset` and adds 16
+  to `fp_offset`; otherwise it reads at `overflow_arg_area` and moves it
+  past 8 bytes. The value is a load at `T` (`va_arg_first`,
+  `va_arg_overflow`, `va_arg_overflow_int128`, `va_arg_double_reg`,
+  `va_arg_double_ovf`). <a id="c17-47"></a>*More defined than C17 (7.16.1.1p2, 6.7.3p10): forbids* treating `va_arg` at a qualified or atomic type of an unqualified argument as unreachable, or one whose type name is an inline declarator to which appending `*` gives no type (`int (*)(void)`), which is read as the typedef spelling. It is undefined (no step) if:
   * the slot read holds no argument: reading past the last argument
     (7.16.1.1p2, "if there is no actual next argument";
     `va_arg_past_last_no_step`, `va_arg_ovf_past_last_no_step`);
@@ -6681,6 +6700,34 @@ of them undefined). <a id="c17-48"></a>*More defined than C17 (7.16.1.1p2, 6.5p2
 undefined or indeterminate, as GCC does on x86-64). Each forbids treating
 the case as unreachable, and some forbid more, as said:
 
+* the two register banks are read in their own orders: `va_arg` of a
+  `double` while the next argument is an INTEGER one in a register, or
+  of an INTEGER type while the next is a `double` in a vector register,
+  reads the next argument of its own class, skipping the other
+  (`Red.vaArgSse` matches the slot's cursor on `fp_offset` and
+  `overflow_arg_area`, `Red.vaArgReg` on `gp_offset` and
+  `overflow_arg_area`; `va_arg_double_skips_int`), as GCC's expansion
+  does. C17 makes it undefined: the type is not compatible with the
+  actual next argument's (7.16.1.1p2). In the overflow area the classes
+  share the cursor, so a read there of the wrong class is still
+  undefined (`VaArgOK`). <a id="c17-160"></a>*More defined than C17 (7.16.1.1p2): forbids* treating a `va_arg` of one class past an unread argument of the other class in the registers as unreachable, and reordering the two banks' reads;
+* the `va_list` is the psABI's structure and its areas are ordinary
+  memory (*Two views of the arguments*), so what C17 leaves to the
+  implementation is defined by that layout: reading or writing
+  `gp_offset`, `fp_offset` and the two pointers as the members of
+  `struct __va_list_tag` (after `va_start`, `fp_offset` is
+  `48 + 16 k` past `k` named floating parameters), reading the arguments'
+  bytes through `reg_save_area` and `overflow_arg_area`, and a `va_arg`
+  after the program set the members itself, which reads where the
+  members point as GCC's expansion does (still with the slot checks
+  where a slot has a record). C17 gives the representation of a
+  `va_list` no meaning (7.16p3): none of these is specified there. The
+  byte reads of a live `va_list` that C17 does define (6.2.6.1p4) stay
+  defined, so the concrete layout is nowhere less defined than C17's
+  opaque one (the requirement of #489, re-homed here from
+  docs/design/ABI-MATCH.md §8, PR F's abstract cursor, which the layout
+  semantics supersedes). <a id="c17-161"></a>*More defined than C17 (7.16p3, 7.16.1.1p2): forbids* keeping a `va_list`'s state anywhere but the psABI's structure and areas, or a layout other than §3.5.7's, and treating an access to the members or to the areas' bytes, or a `va_arg` after one, as unreachable;
+
 * returning without `va_end` (undefined, 7.16.1.3p2, 7.16.1p1) is defined. <a id="c17-49"></a>*More defined than C17 (7.16.1.3p2): forbids* treating a return without `va_end` as unreachable;
 * a `va_end` in another function than the `va_start` or `va_copy` it
   matches (7.16.1p1 asks the same function; undefined otherwise) is
@@ -6695,9 +6742,8 @@ the case as unreachable, and some forbid more, as said:
   `register`, with an array or function type, or with a type not
   compatible with its type after the default argument promotions
   (`short`), is undefined (7.16.1.4p4) and defined here, as with GCC.
-  (A `float` `parmN` would be too, but a call to a function with a
-  floating parameter is outside the domain, `VaCallOut`, so it never
-  reaches `va_start`). <a id="c17-52"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
+  (A `float` `parmN` is too: its vector register counts in `fp_offset`
+  as the psABI passes it, and `va_start` does not look at it.) <a id="c17-52"></a>*More defined than C17 (7.16.1.4p4): forbids* treating a `va_start` whose `parmN` is not the last named parameter, or is `register`, an array, a function or of a type that promotes, as unreachable;
 * a copy of a `va_list`'s bytes by other means (`memcpy`, or assigning
   the structure, `*d = *s` with `d` and `s` of type `__va_list_tag *`,
   which `Red.assignAgg` copies byte for byte, its pointers' provenance
@@ -6755,22 +6801,21 @@ the case as unreachable, and some forbid more, as said:
   `va_start` writes both pointers, so a list from it has provenance in
   at least one (`VaStarted`);
 
-* `va_arg` at a structure, union, enumerated or floating type, and
-  variadic arguments of those types (`vaWords`, `vaLayout`): the SSE
-  class (`double`) needs the vector registers' half of the register save
-  area and `fp_offset`, a follow-up now that floating values have ABI
-  values (external calls pass them), and would not bring in `long
-  double`, of the X87 class on the default target (passed in memory,
-  psABI §3.2.3) and of the SSE class on `x86_64_linux_ldbl64`, which the
-  slice's policy excludes on every target (`FltCallOut`); the structures wait for their
-  arguments. A call to a variadic definition of
-  the units with a floating argument, named or variadic, is outside the
-  domain, not undefined (`VaCallOut`, excluded from `Step.callUB` as
-  `FltCallOut` is; `call_va_double_out`): the callee may never read it.
-  So is one with any other variadic argument that has no layout, such
-  as a C23 `nullptr_t` one (`f(1, nullptr)`, `call_va_nullptr_out`:
-  `vaWords` has no case for it), which waits for its own layout (one
-  eightbyte, a null pointer's).
+* `va_arg` at a structure, union, enumerated, complex or `long double`
+  type, and variadic arguments of those types (`vaClass`, `vaLayout`):
+  `long double` is of the X87 class on the default target (passed in
+  memory, psABI §3.2.3) and of the SSE class on `x86_64_linux_ldbl64`,
+  and the slice's policy excludes it on every target (`FltCallOut`,
+  `noAbiTy`); the complex types wait for their classes (*Complex types*),
+  the structures for their arguments. `float` and `double`, of the SSE
+  class, are laid out (*Two views of the arguments*). A call to a
+  variadic definition of the units with an argument, named or variadic,
+  that has no layout is outside the domain, not undefined (`VaCallOut`,
+  excluded from `Step.callUB` as `FltCallOut` is;
+  `call_va_long_double_out`): the callee may never read it. So is one
+  with a C23 `nullptr_t` variadic argument (`f(1, nullptr)`,
+  `call_va_nullptr_out`: `vaClass` has no case for it), which waits for
+  its own layout (one eightbyte, a null pointer's).
   An argument that is the missing value of a function that ran off its
   end (6.9.1p12) keeps the call undefined, whatever its type
   (`call_va_missing_not_out`), and so do named parameters that cannot
@@ -7081,8 +7126,8 @@ type has no volatile part and, for an assignment, a known layout
 compare-exchange's `*expected` (`AtomicUBSome.volExpected`) when the
 node is of `AtomicNodeIn`; and an `asm` register output (see
 `Step.asmVolUB` and `asmRetVolUB`). So GNU `v += &g` with `g` a
-function, `va_arg` of a `double` and `(*p).f += 1.0L` stay refusals
-(`vol_fnptr_add_not_ub`, `va_vol_double_not_ub`, `bf_vol_ld_not_ub`);
+function, `va_arg` of a `long double` and `(*p).f += 1.0L` stay refusals
+(`vol_fnptr_add_not_ub`, `va_vol_long_double_not_ub`, `bf_vol_ld_not_ub`);
 for `asm` operands without a meaning or with overlapping register
 outputs, see `asm_vol_mixed_not_ub` and `asm_vol_overlap_not_ub`. When the lvalue names its object, a variable or a member
 of one (`s.a.b`; `(&s)->a`, since `*&s` designates `s`; `a[k].b`,
@@ -7651,7 +7696,7 @@ named atomic parameters are matched (`ArgsOK`) and laid out before the
 variadic arguments (`vaFixed`, psABI §3.5.7) as their unqualified types
 too, in `CallStep.internalVa` and `VaCallOut`: `f(1, 5)` for `int
 f(_Atomic int n, ...)` is entered with `gp_offset` 8, as for `int n`
-(`call_va_atomic_param`, `call_va_atomic_double_out`,
+(`call_va_atomic_param`, `call_va_atomic_long_double_out`,
 `call_va_atomic_not_out`). A result of atomic
 type is passed as its base too (`ToAbiRet` and `OfAbiRet` take
 `ret.ty.nonAtomic`; `ext_atomic_ret`, `retOut_atomic`). So an
@@ -9312,8 +9357,9 @@ The milestone 14 plan (#236) asks for more than this slice gives (follow-up
 #699): a second view, taken when control last passed to the
 environment and kept per pending call; allocator identity in each
 pointer's presentation (which needs an origin on `EnvOp.alloc`); the
-typed `va_list` cursor projection (AbiMatch PR F) in place of the raw
-slot records; and AbiMatch's proof that it preserves the view at the
+typed `va_list` cursor projection (AbiMatch PR F, since superseded by
+the layout semantics, docs/design/ABI-MATCH.md §8's dated note) in place
+of the raw slot records; and AbiMatch's proof that it preserves the view at the
 target. Function specifications (`CallSpec`, `CallEntry`) see the view
 too (#239, *Function specifications*).
 

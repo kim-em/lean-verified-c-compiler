@@ -1022,6 +1022,21 @@ instruction's accesses in order; an instruction with none is silent.
 
 ## 8. `va_list` as an abstract cursor (C semantics)
 
+**Superseded (2026-12-20).** PR F's abstract cursor is superseded by the
+layout semantics (coordinator ruling 2026-12-20, Quake Q4): the C
+semantics keeps the psABI's concrete `va_list` and argument areas
+(`Varargs.lean`, docs/C-SEMANTICS.md, *Variadic functions*), extended to
+the SSE class by Q4-1, and the rest of this section is history. #489's
+requirements are re-homed to docs/C-SEMANTICS.md, *Variadic functions*:
+the byte read of a live `va_list` stays defined (the bytes are ordinary
+memory; row `c17-161`), the saved-bound check is `VaShape` (unchanged),
+and the `va_start`/`va_copy` reinitialisation, the `va_end` in another
+function and the list after a call that was given it are the model
+choices there (rows `c17-49` to `c17-51` and `c17-54`). Nothing below
+binds the C semantics; its matching requirements, if any survive the
+layout semantics, belong to the boundary work that passes a `va_list` to
+the environment.
+
 This section records the decisions and the requirements PR F must meet.
 The detailed matching rules are settled against real code in PR F's own
 review ("Open for PR F", below; coordinator's ruling during PR #230's
