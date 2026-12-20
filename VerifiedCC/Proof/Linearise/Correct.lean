@@ -166,6 +166,14 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
         simp only [cact, Cfg.Func.slotDecl, Option.isSome_iff_exists]
         exact List.find?_isSome.2 ⟨d, hd, by simp⟩ |> Option.isSome_iff_exists.1
     | free ss => exact ⟨none, _, .free⟩
+    | dynAlloc s n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.dynAlloc s n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
+    | alloca x n =>
+      have := lineariseFunc_static a.fn (Proof.Lower.funcPre_of_check hck) lb blk (lookup_mem hb) (.alloca x n)
+        (by rw [hbody]; simp)
+      simp [Cfg.Inst.isDyn] at this
   | nil =>
     cases term with
     | jump e =>

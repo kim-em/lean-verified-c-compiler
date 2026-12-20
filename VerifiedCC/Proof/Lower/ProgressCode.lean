@@ -26,7 +26,8 @@ open VerifiedCC.IR VerifiedCC.Compile.Lower
 
 /-- A statement of the code still to run, before the boundary `B`, in
 function `fn`: an `exit` leaves an enclosing `block` or `loop` of `B`;
-a `scope`'s slots are declared. -/
+a `scope`'s slots are declared; a `dynAlloc`'s slot is a declared dynamic
+slot; no `dynFree` or `dynExit` (interim, milestone 9). -/
 def StOK (fn : Lc.Func) (B : Lc.Cont) : St → Prop
   | .exit n => (B.exitOut n).isSome
   | .scope ss _ => ∀ s ∈ ss, (slotDecl fn.slots s).isSome
@@ -34,6 +35,10 @@ def StOK (fn : Lc.Func) (B : Lc.Cont) : St → Prop
       ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
   | .switch _ b => ∀ n fs t, Lc.selectCase n b = some (fs, t) →
       ∀ ss, Lc.PathFrame.scope ss ∈ fs → ∀ s ∈ ss, (slotDecl fn.slots s).isSome
+  | .dynAlloc s _ => (dynDecl fn.dyns s).isSome
+  -- Milestone 9's PR 1b: the lowering makes no `dynFree` or `dynExit`,
+  -- whose steps ask for the slots' current instances, yet (PR 3).
+  | .dynFree _ | .dynExit .. => False
   | _ => True
 
 /-- **The first statement** of the code still to run is `StOK`. -/

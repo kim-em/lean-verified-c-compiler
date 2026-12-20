@@ -87,6 +87,8 @@ def Instr.tag : Instr → String
   | .fconv .. => "fconv"
   | .vload (t := t) .. => s!"vload {reprStr t}"
   | .vstore (t := t) .. => s!"vstore {reprStr t}"
+  | .ptrAddDyn _ _ _ sub _ => s!"ptrAddDyn {sub}"
+  | .ptrDiffDyn .. => "ptrDiffDyn"
 
 def tags : Lc.Stmt → List String
   | .skip => []
@@ -105,6 +107,10 @@ def tags : Lc.Stmt → List String
   | .goto l _ => [s!"goto {l}"]
   | .switch _ b => ["switch"] ++ tags b ++ ["end"]
   | .trap => ["trap"]
+  | .dynAlloc s _ => [s!"dynAlloc {s}"]
+  | .dynFree ss => [s!"dynFree {ss}"]
+  | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
+  | .alloca .. => ["alloca"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -1748,8 +1754,8 @@ def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
   | .instr (.call _ _ sig vs) => [(sig, vs.map fun v => (v.1, eNum v.2))]
   | .seq a b | .ite _ a b => callArgs a ++ callArgs b
   | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
-  | .label _ b | .case _ _ _ b | .dflt _ b => callArgs b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap => []
+  | .label _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => callArgs b
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
 
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/
