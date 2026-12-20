@@ -1,0 +1,1 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"c17","roots":[{"name":"frontend"},{"name":"sys","system":true,"package":"sys"},{"name":"src","package":"src"}],"source":"src"}

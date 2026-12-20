@@ -43,8 +43,8 @@ def instSlots : Cfg.Inst → List SlotId
 def termSlots : Cfg.Term → List SlotId
   | .jump e => argsSlots e.args
   | .branch c t f => exprSlots c ++ argsSlots t.args ++ argsSlots f.args
-  | .ret none => []
-  | .ret (some ⟨_, e⟩) => exprSlots e
+  | .ret none _ => []
+  | .ret (some ⟨_, e⟩) _ => exprSlots e
   | .trap => []
 
 def blockSlots (b : Cfg.Block) : List SlotId := b.body.flatMap instSlots ++ termSlots b.term
@@ -52,7 +52,7 @@ def blockSlots (b : Cfg.Block) : List SlotId := b.body.flatMap instSlots ++ term
 def termEdges : Cfg.Term → List Cfg.Edge
   | .jump e => [e]
   | .branch _ t f => [t, f]
-  | .ret _ | .trap => []
+  | .ret _ _ | .trap => []
 
 /-- The block with label `l` of a `Cfg` function. -/
 def lookup (f : Cfg.Func) (l : IR.Label) : Option Cfg.Block := (f.blocks.find? (·.1 == l)).map (·.2)
@@ -373,9 +373,12 @@ def instExtra : Cfg.Inst → Bool
 
 /-- A branch passes only temporaries to its blocks' parameters: both
 edges' arguments are computed before the branch, so they must be defined
-whichever edge is taken. -/
+whichever edge is taken. A return has an empty `first`: the flat
+semantics steps only such a return, while selection lowers every return
+alike. -/
 def termExtra : Cfg.Term → Bool
   | .branch _ t f => t.args.all isTempArg && f.args.all isTempArg
+  | .ret _ first => first.isEmpty
   | _ => true
 
 /-- A parameter's slot is declared, and large enough for the parameter's
