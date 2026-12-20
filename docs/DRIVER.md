@@ -88,7 +88,7 @@ with `allocaDecl`), anywhere in it (`VerifiedCC.C.hasDynAlloc`,
 case to lean-c-frontend#365's own node). The effective setting (the last
 of `-f[no-]stack-clash-protection`) is recorded in both unit notes, the
 source unit's (`UnitRecord.Record.stackClash`, field `stack-clash` of
-`vcc-unit-6`) and the frozen one's (`FrozenNote.stackClash`, of
+`vcc-unit-7`) and the frozen one's (`FrozenNote.stackClash`, of
 `vcc-unit-frozen-3`), and in the AST record
 (`config.codegen.stackClashProtection`), so that every path re-runs the
 gate from the setting it compiles or replays under: `-S` and `-c`
@@ -536,11 +536,18 @@ accepted, as GCC assembles it (to ELF64).
 
 **Code generation, recorded in `Codegen`.** `-O0`, `-O`/`-O1`, `-O2`,
 `-O3`, `-Os`, `-Og` (`-O0` means no optional optimisations); `-g`,
-`-g0`–`-g3`, `-ggdb…`, `-gdwarf[-N]`, and the debug-tuning `-g`
-options, which are accepted but set no field (`-gz=zlib` and
-`-grecord-gcc-switches`, say: those `Flags.classifyG` accepts, which
-are not all of GCC's, so `-gno-gnu-pubnames` is accepted and
-`-ggnu-pubnames` refused);
+`-g0`–`-g3`, `-ggdb`, `-ggdb0`–`-ggdb3`, `-gdwarf` and `-gdwarf-2` to
+`-gdwarf-5`, which set the level and the version (`debugLevel`,
+`dwarfVersion`, as GCC 11.5 does: the last numbered level wins, each
+`-ggdbN` as its `-gN`; a bare `-g`, `-ggdb`, `-gdwarf` or `-gdwarf-N`
+raises the level to 2 but never lowers it, so `-g3 -g` is level 3 and
+`-g1 -g` level 2; `-gdwarf-N` selects version N, and bare `-gdwarf`
+keeps a version already selected, else 5; `-g0` turns debug information
+off, and `-g0 -gdwarf-4` turns it on again at level 2), and the
+debug-tuning `-g` modifiers, recorded in order (`debugMods`;
+`-gz=zlib` and `-grecord-gcc-switches`, say: those `Flags.gModifier?`
+accepts, which are not all of GCC's, so `-gno-gnu-pubnames` is
+accepted and `-ggnu-pubnames` refused; `-gsplit-dwarf` is refused);
 the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`
 and `-f[no-]PIC` (one family, the last winning); `-fvisibility=`;
 `-ffunction-sections`, `-fdata-sections`; `-f[no-]stack-clash-protection`
@@ -557,7 +564,8 @@ asks of the backend:
 | Field | The backend must |
 |---|---|
 | `optLevel` | run no optional pass at `O0` (the verified backend: `Opts.optLevel`; at `O0` instruction selection uses no optional rule, `X64.rulesFor`) |
-| `debugLevel`, `dwarfVersion` | emit line information from level 1 (milestone 11 for variable locations; the verified backend emits CFI at every level) |
+| `debugLevel`, `dwarfVersion` | emit line information from level 1. The verified backend writes line rows and their file table at levels 1 and 2 (`Codegen.debugLines`, `Compile.Opts.debugLines`, *Line tables*) and assembles the unit with `--gdwarf-N` of the version (`Codegen.dwarfVersionOf`: 5 when none is given, GCC 11.5's default; `Build.debugAsmArgs`); level 3 (macro information) is refused; variable locations are later milestone 11 work; the backend emits CFI at every level |
+| `debugMods` | carry out each modifier that turns a feature on (column numbers, views, inline points, recorded switches, statement frontiers, strict DWARF, compression), and omit each one a negative modifier turns off. The verified backend has none of these features: at a debug level above 0 it refuses a positive modifier (the last of its family, `Flags.positiveModifiers`) and honours every negative one, its output having none of the feature (`-gno-statement-frontiers` and `-gno-strict-dwarf` leave the output as it is without them: statement frontiers are GCC-internal markers with no DWARF field of their own, and `-gno-strict-dwarf` permits extensions rather than removing a feature; `-gno-as-locview-support` only makes GCC number views itself when views are requested, which the backend never needs); at level 0 every modifier is a no-op |
 | `pie` | compile under the level's code model: the flag's level, `Codegen.pie` (`some 0` from `-fno-pie` (or `-fno-PIE`, `-fno-pic`, `-fno-PIC`), `some 1` from `-fpie`, `some 2` from `-fPIE`, `none` with no such flag; of several, the last wins). The effective level, `Options.pieLevel` (the flag's, else, when it is `none`, the host's default), has two uses: it seeds the predefined `__pie__`/`__PIE__`/`__pic__`/`__PIC__` macros, before the preprocessing options (`-U__PIE__`, say) apply, and, with the PIC level, it selects `Compile.Opts.codeModel` (`CUnit.codeModelOf pie pic`: `pie` at a PIE level above 0, else `pic` at a PIC level above 0, else `nonPic`). For one elaborated unit and tag `nonPic` and `pie` give the same code, since neither has aliases. `-fpic` and `-fPIC` give level `some 0` here, and their PIC level in `pic` |
 | `pic` | compile under the `pic` code model at a PIC level above 0: 1 from `-fpic`, 2 from `-fPIC`, when one of them is the last of the eight code-model flags (`-fPIC -fpie` is PIE level 1, `-fPIE -fpic` PIC level 1, `-fPIC -fno-pie` neither, as in gcc), else 0 (`Options.picLevel`; the driver accepts only a non-PIC or a PIE compile default, refusing a PIC-only one when it probes). This is the PIC-only level: when it is nonzero it seeds `__pic__` and `__PIC__` as it, leaving `__pie__` and `__PIE__` undefined, and selects `pic` (`CUnit.codeModelOf`): each external function the unit defines gets a local alias, which the unit's own direct calls of it target (docs/design/CODE-MODELS.md, section 10, D1); a unit that defines no external function has none, and its code is `nonPic`'s. Such an object can go into an executable, PIE or not, and the link is checked under the same conditions as any other (eager binding; *Checking separate links* gives every outcome. Some hosted links succeed unchecked, with a note saying why, when the host link does: the documented hosted exceptions (`Driver.uncheckedReason`, such as `-Wl,-z,lazy`), a link whose lean-cc units have no code or data (declarations alone), and one whose list of included lean-cc units is empty (an archive of recorded units the link took no member from, say). `-fvcc-require-image-check` refuses each of those. A freestanding link (`-nostdlib`) is refused instead unless its `main` is a checked unit's, as those rules require). A shared library is linked by the driver's checked `-shared` (PIC PR 6b, *Shared objects* below), which takes only `pic` units. The alias binds only the defining unit's own calls: one PIC object's calls of a function another defines stay ordinary calls in the object, and library-wide local binding is the `-shared` link's `-Bsymbolic-functions` (D1), not this compile side's |
 | `visibility` | give external definitions without a `visibility` attribute that visibility: `default` or `hidden` (`Compile.Opts.hiddenDefault`, `Codegen.hidden`; issue #245); `protected` and `internal` are refused (they matter for shared objects, milestone 6) |
@@ -627,7 +635,8 @@ no `R_X86_64_PLT32` relocation (a call's or a tail call's branch)
 refers to it; otherwise it makes it `LOCAL DEFAULT`. lld makes every
 one `LOCAL HIDDEN`; Lake's link of a Lean executable is lld's, so its
 hidden definitions are localised ones. It emits no debug
-information, no `.ident` and no path; and it gives no library
+information but, at a debug level above 0, line rows and their file
+table (*Line tables*); no `.ident` and no other path; and it gives no library
 function its library semantics. It always emits CFI (every function
 whose frame is below `2 ^ 31` bytes and whose code has `len` directives with `15 * len < 2 ^ 31`,
 at most 143,165,576; docs/TRUST.md, *Call frame information*), from which the
@@ -644,7 +653,7 @@ code is past the backend's CFI limits (`cfiFits`) gets none. So:
 
 | Honoured by the verified backend | Refused for C inputs |
 |---|---|
-| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g` at any level above 0 (and the `-g` options implying it); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
+| every `-O` level (`-O3` gives `-O2`'s code: both select the same optional rules, as no optional optimisation is specific to `-O3`, but each unit's record and AST record keep its own level, `O3` or `O2`); `-g0`, and `-g`, `-g1`, `-g2`, `-ggdb`, `-ggdb1`, `-ggdb2`, `-gdwarf`, `-gdwarf-2` to `-gdwarf-5` (line rows and their file table, *Line tables*); the negative `-g` modifiers, and the positive ones at level 0; the eight code-model flags `-f[no-]pie`, `-f[no-]PIE`, `-f[no-]pic`, `-f[no-]PIC`; `-fvisibility=default`, `-fvisibility=hidden`; `-ffunction-sections`, `-fdata-sections` (as no-ops); `-f[no-]stack-clash-protection` (every frame is probed whatever the setting); `-fomit-frame-pointer`; `-f[no-]unwind-tables`, `-f[no-]asynchronous-unwind-tables` (the tables are always emitted), `-f[no-]exceptions`; `-fno-builtin…`, `-fhosted`; `-fplt`; `-f[no-]semantic-interposition` (recorded; under `-fpic` or `-fPIC` the unit's direct calls of the external-linkage functions it defines target their local aliases with either form (a `static` function is called by its own unit-qualified label, as without PIC); the `semanticInterposition` row compares GCC and explains why the binding holds in an executable); `-fdebug-prefix-map=` at debug level 0 (accepted with no effect: no debug information, and so no debug path, is emitted; the unit records' paths are not mapped, *Paths in executables*); `-f[no-]ident`; tuning flags | `-fmacro-prefix-map=` and `-ffile-prefix-map=` (issue #19; preprocessing alone still passes them to gcc); `-g3`, `-ggdb3` (macro information); at a debug level above 0, a positive `-g` modifier (`-gcolumn-info`, `-gz`, …; *Code generation*) and `-fdebug-prefix-map=` (the line table's names are not mapped yet: docs/design/HARDENING.md, D1b3b), both in C code generation (`-fsyntax-only` takes them); `-fvisibility=protected`, `-fvisibility=internal`; `-fno-omit-frame-pointer`; `-fno-plt` |
 
 (`-ffreestanding` is refused with C input for another reason, below.)
 
@@ -853,7 +862,8 @@ assembly: its `-fpie`, `-fPIE` or `-fno-pie` (or `-fno-PIE`,
 elaborates the source afresh and prints its assembly, which is the text an
 earlier compile wrote before its unit note whenever both compile the same
 post-intake unit with the same `Compile.Opts` (its profile, code model,
-optimisation level, visibility and unit tag; other units or models can happen to give the same text, such as an
+optimisation level, visibility, line rows and unit tag; `--emit-c-unit`
+takes no `-g`, so it reproduces only a compile without line rows; other units or models can happen to give the same text, such as an
 alias-free unit under `pie` and `nonPic`). Inputs that can change the
 unit, the profile or the tag include a `-D` or a
 `-std=` the compile had (`--emit-c-unit` takes neither, and compiles
@@ -1217,7 +1227,8 @@ expands cannot be told reliably from the preprocessed text (`#include
 __FILE__` leaves no name in the code, GCC maps `__FILE_NAME__`'s base
 name on its own, and decodes a `#line` name by its own rules; issue
 #19). `-E`, `-M` and `-MM` keep the maps, through the host preprocessor,
-and `-fdebug-prefix-map=` is accepted. `-H` is refused under `-fsyntax-only`, which prints no
+and `-fdebug-prefix-map=` is accepted (a compile of C input at a debug
+level above 0 refuses it until D1b3b; *Code-generation settings*). `-H` is refused under `-fsyntax-only`, which prints no
 include tree. An assembler option that prints and exits without
 assembling (`-Wa,--version`, `--help`, `--target-help`,
 `--dump-config`) is refused when the build assembles (`-c`, linking),
@@ -1423,14 +1434,37 @@ one row per pass its level ran, in pass order; rows are grouped by
 
 ### Line tables
 
-C code generation with `-g` at a level above 0 is refused (above); D1b3
-(docs/design/HARDENING.md, *D: debug information*) accepts levels 1 and
-2 (`-g3` stays refused). The verified backend can already
-write line rows (`.loc file line 0`) and their file table (`.file N
-"name"`), from each function's presumed source positions, when a unit
-asks for them (`Mx.Unit.lines`); nothing in `lean-cc` does yet, and the
-test tool `vcc-line-rows` (tests/lean/LineRows.lean, tests/lines/run.sh)
-does. The rules (`VerifiedCC/Backend/X64/Lines.lean`):
+At debug levels 1 and 2 (`-g`, `-g1`, `-g2`, `-ggdb`, …; *Code
+generation*; `-g3` is refused) the verified backend writes line rows
+(`.loc file line 0`) and their file table (`.file N "name"`), from each
+function's presumed source positions (`Compile.Opts.debugLines`, set
+from the level by every compile and replay; docs/design/HARDENING.md,
+*D: debug information*), and the unit is assembled with `--gdwarf-N`
+(`-Wa,--gdwarf-5` by default). For a unit with code, GNU `as` then
+writes `.debug_line` and `.debug_info` (with `.debug_abbrev`,
+`.debug_aranges` and string sections); the compilation unit's header
+and the line program's carry that DWARF version (`.debug_aranges`
+keeps its own, 2). A unit without code (declarations or data alone)
+has no rows and no debug section. That is
+enough for a debugger to set a breakpoint by line and for a backtrace
+to name file and line through compiled frames (tests/debug/run.sh,
+with `gdb`). The backend supplies no C variable locations, C types or
+lexical blocks yet (GNU `as` writes its own compilation-unit and
+subprogram DIEs), so `-g1` and `-g2` give the same assembly before the
+unit note and the same line information (the note's debug field, and so
+the object and AST record, differ; HARDENING, D2). The level and the version are recorded in
+the unit note and the AST record, and a checked link or `--check-image`
+that replays a separately compiled unit from its note does so with them
+(a unit compiled in the linking invocation is checked from its
+in-memory compilation, and `--check-image --c-unit` compiles without
+`-g`, which it does not take; the replayed assembly differs only between
+level 0 and a level above it; the AST record's check compares the
+level and version with the note's). The DWARF version is not read back from
+the object yet, nor is the compilation directory controlled; the names
+in the file table are the presumed names as given (HARDENING, D1b3b).
+The test tool `vcc-line-rows` (tests/lean/LineRows.lean,
+tests/lines/run.sh) writes the rows of one unit without the driver. The
+rules (`VerifiedCC/Backend/X64/Lines.lean`):
 
 - one row per run of instructions with a new position, coalesced, with
   no column; code with no position continues the previous row; a
@@ -1625,8 +1659,9 @@ the `--c-unit` data of the unit (a frozen unit's note, `lean-cc
 --compile-frozen`, has its own format, `vcc-unit-frozen-3`, with the
 tag's logical inputs and no source fields: *Frozen units*):
 
-* a format word (`vcc-unit-6`; a record of another format, such as an
-  older lean-cc's `vcc-unit-5`, which has no stack-clash setting, or
+* a format word (`vcc-unit-7`; a record of another format, such as an
+  older lean-cc's `vcc-unit-6`, which has no debug setting,
+  `vcc-unit-5`, which has no stack-clash setting, or
   `vcc-unit-4`, which has no level or no visibility
   (two layouts of that word were written), or `vcc-unit-3`, is refused
   by name wherever a checked link needs it, so an object given to that
@@ -1640,8 +1675,9 @@ tag's logical inputs and no source fields: *Frozen units*):
   `-I` directory, an `-include` file, or a directory of `CPATH` or
   `C_INCLUDE_PATH`, which the frontend passes to its preprocessor, is
   relative, `CUnit.relativeIn`, `CUnit.relativeSearchPath`; otherwise
-  `/`, so that the output of a compile does not depend on its
-  directory);
+  `/`, so that the record does not depend on the compile's directory;
+  at a debug level above 0 the object still does, through the
+  compilation directory GNU `as` writes, until D1b3b);
 * the unit tag (`ob.tag`, which the anchors carry);
 * a 64-bit FNV-1a hash of the unit's printed assembly (`Obj.asm.print`);
 * `-std=`, `-w`;
@@ -1669,6 +1705,10 @@ tag's logical inputs and no source fields: *Frozen units*):
   (the last of `-f[no-]stack-clash-protection`; empty otherwise), under
   which the replay re-runs the dynamic-allocation gate
   (`CUnit.dynAllocGate`, *The rule*; milestone 9, 7a);
+* the debug setting (`UnitRecord.debugWord`): empty at level 0, else
+  `gL:V` for level L (1 or 2) and DWARF version V (2 to 5), at which the
+  replay recompiles the unit, with line rows above level 0 (the printed
+  assembly, whose hash the record keeps, has them; D1b3a);
 * the values of `CPATH` and `C_INCLUDE_PATH` at the compile, empty when
   unset, which the frontend's preprocessing reads from the driver's
   environment: the replay sets them so, whatever the link's environment
@@ -2176,7 +2216,10 @@ only logical names, *Frozen units*), and the linked
 executable keeps the notes, outside its loaded image. This is accepted.
 No prefix map rewrites them: `-ffile-prefix-map=` is refused when
 compiling or checking C (issue #19), and `-fdebug-prefix-map=` maps only
-debug paths, of which none are emitted; the replay needs the real ones. Rewriting them in the published
+debug paths: it is refused for C code generation (not `-fsyntax-only`,
+which emits nothing) at a debug level above 0 until the line
+table's names are mapped (docs/design/HARDENING.md, D1b3b), and at level
+0 none are emitted; the replay needs the real ones. Rewriting them in the published
 executable after the check is a follow-up.
 
 **Tests.** `tests/run.sh`, *Separate links*: separate
@@ -2350,7 +2393,7 @@ then runs it (`execute`), or prints it for `-###`.
 |---|---|
 | compile a C input to assembly | the verified backend: the `compile` function passed to `build` (`compileToAsm` in `Driver/Main.lean`: lean-c-frontend, the first-slice intake, `Compile.compileUnit`, the asm library's printer), with the code-generation settings; shown by `-###` as `"lean-cc" "-cc1" IN "-o" OUT`, followed, for C with a dependency file, by the dependency options the step carries out (`-MD`, shown so for `-MMD` too, `-MF SCRATCH`, `-MP`, `-MT`/`-MQ` targets). The backend is given the user's C source, which lean-c-frontend preprocesses itself; the step writes the dependency file from the files that preprocessing read (*Dependency files* above; `Driver/DepFile.lean`) |
 | publish a dependency file | the driver, for compiled C, and for every unit when several share the file (`shareDepFiles`, assembly with preprocessing among them, each writing a scratch file); shown by `-###` as `"lean-cc" "-copy" SCRATCH... FILE` |
-| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot` |
+| assemble generated assembly | `gcc -c -x assembler`, with the user's `-B` and `--sysroot`, and, for C compiled at a debug level above 0, `-Wa,--gdwarf-N` (`Build.debugAsmArgs`, *Line tables*) |
 | preprocess C (`-E`, `-M`, `-MM`, and the side pass of compiled C under `-save-temps` or `-H`, which writes no dependency file) | the `CppCommand` passed to `preprocess` and `build`; by default `hostCpp`, the host `gcc -E` |
 | preprocess or assemble the user's `.S`/`.s` | the host `gcc`, with the forwarded flags |
 | assemble the startup code of a freestanding link | `gcc -c -x assembler`, in a private directory |

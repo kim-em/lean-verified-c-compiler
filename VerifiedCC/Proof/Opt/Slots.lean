@@ -319,6 +319,11 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
       exact Nat.lt_of_lt_of_le (h3 b (List.mem_filter.1 hb').1) hn
     · show (Cfg.eraseEach a.live (a.instances ss)).Nodup
       rw [hlive]; exact h4.filter _
+  -- Milestone 9's dynamic allocations: `tailOk` refuses them (until PR 1d).
+  | dynAlloc | alloca =>
+    obtain ⟨⟨A, hA, D, hD, hi⟩, -⟩ := h.1
+    simp [tailOk] at hD
+  | dynAllocUB | allocaUB => trivial
   | jump ht =>
     obtain ⟨hb, vs, -, -, rfl⟩ := ht
     exact ⟨h.1.take (List.mem_singleton_self _) hb _ rfl rfl rfl, h.2⟩
@@ -330,8 +335,8 @@ theorem disc_step (hg : ∀ g ∈ gs, SlotDisc g) {s s' : Cfg.State × List Even
   | branchUB => trivial
   | edgeUB => trivial
   | branchEdgeUB => trivial
-  | @retInternal r a dst body term a' stk m v =>
-    have hn := (OwnK.freeAll m a.live).next
+  | @retInternal r first a dst body term a' stk m v =>
+    have hn := (OwnK.freeAll m (a.retFrees first)).next
     have hfr := h.2 _ (List.mem_cons_self ..)
     exact ⟨(ActDisc.setDst hfr dst v).mono hn, stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn⟩
   | retIndetUB => trivial

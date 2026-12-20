@@ -328,7 +328,10 @@ one unit, and its first stages hide its intake:
    backward `goto` when a block enclosing both the jump and its label
    declares an automatic object without an initialiser (a block-scope
    `static` is lifted and does not count), whether or not the jump
-   crosses it, `docs/C-SEMANTICS.md`), provenance 67 (36 conversions of computed pointers, 31
+   crosses it, `docs/C-SEMANTICS.md`; since narrowed to a jump back
+   across such a declaration in source order, within its block, or one
+   inside a block with an object that has no declaration item, such as
+   a compound literal's), provenance 67 (36 conversions of computed pointers, 31
    type-changing conversions used for an access), unsupported 13
    (`unsigned __int128` in `sqlite3Multiply128` and `sqlite3Multiply160`),
    d72-sequencing 13 (all `slice.call-order`), abi-domain 11 (the
@@ -455,9 +458,10 @@ are host tools, and which tests the TLS-disabled configuration skips.
 
 Built with `MALLOC=libc` (no jemalloc) and without TLS. 108 of the 146
 units (the Makefile's deleted `<stdatomic.h>` probe, `foo.c`, is left out) are compiled with `-g` (`DEBUG=-g -ggdb` in `src/Makefile`), and
-98 with `-Werror=deprecated-declarations` (`WARN`); `lean-cc` refuses
-both (`-g` until milestone 11; `-Werror=NAME` with C input until
-lean-c-frontend can make a warning an error). The bundled hiredis's
+98 with `-Werror=deprecated-declarations` (`WARN`); at the run
+`lean-cc` refused both (`-g` until milestone 11, accepted since its
+D1b3a; `-Werror=NAME` with C input until lean-c-frontend can make a
+warning an error). The bundled hiredis's
 seven compiles also pass a bare `-Werror` from its own `WARNINGS`
 (`deps/hiredis/Makefile`), which `WARN=` does not remove, and are
 compiled with `-fPIC` although Redis builds hiredis's `static` target
@@ -567,7 +571,8 @@ recorded `-std=c11 -Wall -Wextra`, as the limited-API modules do), two SIMD unit
 types and their builtins) and `_ctypes_test.c` (`#pragma pack`,
 unsupported attributes). Its build also passes `-fno-strict-overflow`
 (refused by design: it implies `-fwrapv` and `-fwrapv-pointer`), `-g`
-and `-fno-omit-frame-pointer` (refused until the backend has them), and
+and `-fno-omit-frame-pointer` (refused at the run until the backend has
+them; `-g` accepted since milestone 11's D1b3a), and
 a few units ask for `-msse3`, `-msse4.1`, `-msse4.2` or `-mavx2`
 (beyond the baseline target); a `lean-cc` configure would have to drop
 or not select each. Third, behind the atomics: `Python/pystate.c` defines `_Py_tss_tstate`,
@@ -616,7 +621,7 @@ literals*). The bootstrap is last.
 
 | Option | Who passes it | `lean-cc` today | Where it is fixed |
 |---|---|---|---|
-| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | refused: no debug information (milestone 11) | milestone 11. Until then, by D1 (a), each build turns it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
+| `-g` | Redis (`DEBUG`), SQLite's `configure` (default `CFLAGS`), CPython (`OPT`); Meson's default build type | accepted since M11 D1b3a: levels 1 and 2 give line tables (no variable locations yet; `-g3` refused) | milestone 11 (D1b3a, line tables; D2, variable locations). Before D1b3a, by D1 (a), each build turned it off with its own control: Meson `-Ddebug=false` (as `tests/build-systems` does), Redis `make DEBUG=`, SQLite `CFLAGS` given explicitly, CPython `OPT` in `configure`'s environment |
 | `-Werror=NAME` | Redis (`WARN`), CPython, a gcc-configured musl | refused with C input (the frontend cannot make warnings errors) | D2 (a): a lean-c-frontend request |
 | `-ffreestanding`, `-nostdinc` | a gcc-configured musl | refused with C input | the musl profile (D3) |
 | `-frounding-math` | a gcc-configured musl | refused by design: the floating profile fixes the rounding mode (the default MXCSR control bits) and does not implement `#pragma STDC FENV_ACCESS` (`docs/PROFILE.md`, *Floating point*) | not planned; see below |
@@ -843,7 +848,7 @@ the table's last two rows are the option-only lanes (`-g`,
 | tls, vla, complex | 9 (TLS: 9 for lowering, 10 for admission) | semantics merged for TLS (#156), VLAs and `alloca` (#157) and complex (#167), lowering and admission remaining; vla issue #26 | musl (complex 46, vla 10), Redis (vla 4), CPython, Expat's configure (4.3) | |
 | unsupported | — (the tracker's category: `long double`, `__int128`, `_BitInt`, other targets) | the source model's wide-integer conversions, `unsigned __int128` to `double` among them (#176), merged; the intake refuses the types | musl (270, `long double`), SQLite (13, `__int128`), Redis (5, `long double`) | PLAN.md excludes musl's `long double` code only; SQLite's `__int128` is a current intake restriction, avoided by building with `-DSQLITE_DISABLE_INTRINSIC` (recorded as the configuration); Redis's `llroundl` needs a PLAN.md exclusion or a patch (4.4) |
 | frontend | — | lean-c-frontend | CPython (351: 336 the pyatomic `#error`, 15 others, 3.7), musl (11: x87 asm constraints, an incomplete tentative definition) | the pyatomic units go with atomics; the 15 others and musl's 11 need routing (`conv.incompatible-pointer` is a constraint violation, refusing it is allowed) |
-| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` none | `-g` (4.1) | |
+| hardening-debug | 11 | stack-clash S1a merged (#792, `StackProbed`) and S1b1 (#834, the register classifier and how `%rsp` moves); `-g` line tables (D1b3a; variable locations D2) | `-g` (4.1) | |
 | codegen-settings | — | none | CPython (`-fno-omit-frame-pointer`) | |
 
 ### 5.2 By milestone
@@ -894,7 +899,7 @@ the table's last two rows are the option-only lanes (`-g`,
   one, `docs/design/CONCURRENCY.md`). (3) The concurrent image guarantee,
   which PLAN.md gives its own follow-up after milestone 10. Each
   project's record says which of these its run has.
-* **Milestone 11**: `-g` (4.1), and the hardening options. Of the
+* **Milestone 11**: `-g` (4.1; line tables since D1b3a), and the hardening options. Of the
   surveyed builds only the bootstrap passes one by default
   (`-fstack-clash-protection`, accepted today under decision 62:b's
   dated exception).
