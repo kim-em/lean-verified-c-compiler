@@ -212,7 +212,7 @@ worlds, the stdio PR generalises the call rules from the global
 `PreTrue` to an obligation at each call: the precondition of the
 contract of the function called, at that call.
 
-**Two contracts depend on the world.**
+**The `fputs`-dependent stdio contracts and caller.**
 
 - When both `putchar` and `fputs` are in `W.libc`, `putchar` gets
   `Libc.putcharS`: `putchar`'s contract with reads of `stdout` admitted
@@ -269,7 +269,7 @@ The `extDefs` records of section 8.4 use the same home.
 
 The contracts see memory only through the shared view, by address, with
 no names (`C.SharedView`). So a contract that has to recognise a symbol
-takes its address as a parameter, `syms`. Three need one: the hosted
+takes its address as a parameter, `syms`. Three roles need one: the hosted
 callers' entry (`main`), fputs's `stdout` argument, and the library
 call's entry. The statements
 tie `syms` to the program for exactly `W.names`:
@@ -479,8 +479,9 @@ rule 1). Two consequences the proofs keep:
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
   the fault arm.
-- A response with no source step (`EnvViolation` false, no ordinary
-  step and no `Step.envPlaceUB`) is impossible rather than `envBad`, so the source cannot pick a
+- A response with no source step (`EnvViolation` false, for an
+  assembly event `AsmViolation` false too, no ordinary step and no
+  `Step.envPlaceUB`) is impossible rather than `envBad`, so the source cannot pick a
   response that says nothing about the machine's values. It ends no
   guarantee: the matching relation still has to cover the machine run
   there.
@@ -879,11 +880,22 @@ The rules every contract follows:
      and 4 under their own review. Sketch: the implementing PRs fix the
      exact fixtures; the rules they test are `C.EnvViolation`'s and
      `C.AsmViolation`'s arms per event kind, the memory each condition
-     is judged in, the order of the operations, the quantifier over
-     placements, `RetShape`'s guard on every arm, and the three no-step
-     or fallback outcomes (no `EnvOps` outcome; `Step.envPlaceUB`'s
-     resource fallback to `.wrong`, which `Safe` excludes, section 3.5;
-     `RetBreach`).
+     is judged in, the order of the operations and the quantifier over
+     placements; the shape guards (`RetShape` on the `.extRet` arms of
+     `EnvViolation` and `EnvRespOK`, `CallInShape` for `.callIn`, and
+     `AsmViolation`'s unread-output guard for `.asmRet`); and the
+     verdict classes:
+     - a breach (`.envWrong`), with the event's shape guard met:
+       `EnvBadOps` establishes one even with no `EnvOps` outcome;
+       otherwise the operations have an outcome and one of that arm's
+       conditions fails (the contract, a pending call for a response,
+       the result or arguments being values of their types, the call
+       in's target, and the witness intervals: `EnvMeets` for a call
+       in, `RetBreach` for a return);
+     - the resource fallback (`Step.envPlaceUB`, to `.wrong`, which
+       `Safe` excludes, section 3.5): its own premises (`ContractOK`,
+       `EnvRespOK`, `EnvPlaceFail`) as well as no `EnvOps` outcome;
+     - no source step: none of the above and no ordinary step.
 
      So each
      excluded response is either impossible for glibc under the stated
@@ -1597,7 +1609,8 @@ and `Run`:
   is proved at each concrete wait by the call rule (section 10.2), from
   the memory predicates of that state. `h` is the history the call rules
   read `getchar`'s count and `free`'s live blocks from. A segment has no
-  call in, return or `.exit`, so it describes the trace through
+  `.callIn`, `.retOut` or `.exit` (a library call's `.extRet` is part of
+  it), so it describes the trace through
   iteration `i` of a loop.
 - `Outcome W out` is the full description. Its run is the call in, a
   `Seg` whose pieces concatenate to `out`, the return of 0 and the
@@ -2394,6 +2407,11 @@ Each `Says` fact in this table is one `Piece` of the whole text with
 `'\n'` as separator, a whole line. The checker accepts any literal
 separator (hanoi's published fact uses a space).
 
+Every row that passes private storage to the library (hello's and
+fizzbuzz's string literals, collatz's local format arrays, times' `row`)
+exposes, so its caller is selected by section 3.5's rule; fizzbuzz's
+composes with the `stdout` restriction.
+
 | Program | Fact | Needs (sections) |
 |---|---|---|
 | hello | line 0 = `hello, world` | printf (4.3), written text (5) |
@@ -2458,7 +2476,10 @@ program-specific) as the reference. P1–P3 come first (section 1); P1 and #884 
 2. **The statement generalisation** (`TrackerTheorems` and `scripts/tracker`;
    not trusted spec). About 800 lines of Lean and 1200 of Python and
    tests:
-   - `World` with `libc`, `WorldFits`, `envOf` with `putchar` only,
+   - `World` with `libc`, `WorldFits`, `envOf` with `putchar` only (so
+     PR 2 publishes only `.main` rows over `putchar`; drafts with other
+     start kinds or library entries stay ineligible until their
+     environment constructors land, PRs 3, 6, 8, 10 and 11),
      `syms`, `SymsAt`, units lists, `UnitOpts`, `Realizable`, the
      `CallsOK` slot, `Exits`, `Pending` and `Leaves` (all in
      `TrackerTheorems/Common.lean` or `Statements.lean`);
