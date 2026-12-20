@@ -25,7 +25,8 @@ comma of a call's arguments, a function type's parameters, or a comma
 expression GCC folds as the frontend does, `(0, p)`, is refused too). The
 operand is
 * after a `(` right after the keyword, that group, and, if a postfix
-  `(`, `[`, `.`, `->`, `++` or `--` follows it, the rest as below;
+  `(`, `[`, `.`, `->`, `++` or `--`, or the `{` of a compound literal,
+  follows it, the rest as below;
 * otherwise the tokens up to the first `,`, `;`, `)`, `]`, `}`, `?`, `:`
   or assignment operator outside parentheses, brackets and braces, which
   no unary expression contains (C17 6.5.3), so that every comma of the
@@ -77,9 +78,9 @@ def group : List Token → Nat → Bool × Option (List Token)
     | _ => group ts d
 
 /-- A postfix token, which continues an operand after a parenthesised
-group. -/
+group, or the `{` of a compound literal whose type name the group is. -/
 def isPostfix : TokKind → Bool
-  | .punct .lparen | .punct .lbracket | .punct .dot | .punct .arrow
+  | .punct .lparen | .punct .lbracket | .punct .lbrace | .punct .dot | .punct .arrow
   | .punct .inc | .punct .dec => true
   | _ => false
 

@@ -54,7 +54,7 @@ representation:
   an lvalue is that lvalue, with no `stmtExpr` node
   (`frontend_stmt_expr_lvalue`), and a literal of its own is read inside
   (`frontend_stmt_expr_own_literal`); a trailing null statement is skipped
-  for the value (`frontend_stmt_expr_void`);
+  for the value (`frontend_stmt_expr_trailing_null`);
 * a label in a statement expression is found by `seekList` in its
   statements (`Cont.seekIn`), not by the function body's `seek`
   (`frontend_stmt_expr_label_inside`), and a jump into a statement
@@ -370,7 +370,7 @@ theorem frontend_stmt_expr_own_literal : True := by
 /-- `({ x++; ; })`: as in GCC 14, the value is that of the last item that
 is not a null statement, so `x++`'s (lean-c-frontend#392); the null
 statement is the body, before the value. -/
-theorem frontend_stmt_expr_void : True := by
+theorem frontend_stmt_expr_trailing_null : True := by
   run_tac do
     expectOk ((bodyOf "int f(int x) { ({ x++; ; }); return x; }").map fun
         | .block _ ss => ss.toList.findSome? fun

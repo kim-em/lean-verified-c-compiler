@@ -6296,7 +6296,7 @@ the intake and the semantics. Strict C17 rejects it at file scope
   by the intake (`slice.expr`), as before.
   The value is that of the last item of the body that is not a null
   statement, a pragma or a static assertion (`({ x++; ; })` is `x++`'s,
-  as in GCC 14, `frontend_stmt_expr_void`); when that item is not an
+  as in GCC 14, `frontend_stmt_expr_trailing_null`); when that item is not an
   expression statement (the AST's value is `none`), the semantics gives
   `.void` (`Step.stmtExprVoid`). A labelled last expression statement
   still gives the value (below), and a last expression statement of type

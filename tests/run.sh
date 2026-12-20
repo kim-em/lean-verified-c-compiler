@@ -4240,9 +4240,9 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
-# status its `expect-exit:` line names: GCC 14's, where the host's gcc
-# (11) refuses the program, so the value is written down rather than
-# compared (each fixture's status is recorded, not computed). Units that
+# status its `expect-exit:` line names, recorded rather than computed:
+# GCC 14's where the host's gcc (11) refuses the program, and GCC's
+# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
 # longer refused for it (lean-c-frontend#382, fixed in the pin); a

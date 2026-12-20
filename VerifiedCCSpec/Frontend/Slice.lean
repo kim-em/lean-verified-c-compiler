@@ -130,8 +130,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   of a structure, union or array again, `gotoProblems`).
 * **Expressions.** Locals and globals; integer constants of the slice's
   integer types (with any suffix), and `sizeof` and `_Alignof` of a type
-  (`sizeofType`, `alignofType`), which the frontend folds to an
-  `unsigned long` constant; lvalue
+  (`sizeofType`, `alignofType`, unmarked: a node marked `erasedVM` is
+  refused, `slice.vla`), which the frontend folds to an `unsigned long`
+  constant; lvalue
   conversion, array-to-pointer decay, null pointer constants, `(void)`
   casts, conversions between integer types other than to `_Bool` (the
   integer promotions, the usual arithmetic conversions, conversion as if
@@ -866,8 +867,9 @@ the slice, not `volatile`, converted to `size_t` as an argument or by a cast
 (`16`, `(size_t)16`).
 This is a pattern on the operand, not constant folding. The lowering
 copies that many bytes by a fixed sequence of moves. A `sizeof` marked
-`erasedVM` is not one: the size path does not reach `checkExpr`, whose
-`ExprNode.forbidden?` refuses the marker elsewhere. -/
+`erasedVM` is not one: the size path does not reach `checkExpr`, and the
+`__builtin_memcpy` arm of `checkNode` refuses a marked size node as
+`slice.vla` itself. -/
 def memcpyLen? : Expr → Option Int
   | .mk (.intConst v) ty _ _ => memcpySize? ty v
   | .mk (.sizeofType _ v false) ty _ _ => memcpySize? ty v

@@ -149,7 +149,7 @@ C source, one trusts:
   (lean-c-frontend), and the external preprocessor when it is used.
   Known wrong values in it (GCC's, compared with GCC 11 and 14), which
   the intake does not yet refuse, all in GNU extensions and present at
-  the pin before this one too: GNU `__alignof__` of a function declared
+  `9d5795b4` and `a467f1b8` alike: GNU `__alignof__` of a function declared
   `aligned(N)` folds to 1 (`__alignof__(g)`, GCC gives N); of the
   pointee of a pointer assignment's result, to the outer type's
   alignment (`__alignof__(*(char *)(p = q))` with `long *p, *q` is 1,
@@ -159,7 +159,7 @@ C source, one trusts:
   its `sizeof` is 1 (`sizeof (({ 1L; typedef int T; }))`, GCC gives 8,
   skipping the declaration; a result-type difference, which also changes
   `__alignof__` and a `_Generic` selection on it). Reported to
-  lean-c-frontend (PR #978's review, round 1). A fourth, new at this pin,
+  lean-c-frontend (PR #978's review, round 1). A fourth, new at `a467f1b8`,
   GNU `__alignof__` of a comma expression folded from its right operand
   only (`__alignof__(*(char *)(tick(), p))` is 8, GCC gives 1), is
   refused on the source path (`driver.alignof-comma`). And on

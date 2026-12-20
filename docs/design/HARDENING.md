@@ -1969,7 +1969,7 @@ scheduled; the repin is that PR's predecessor (section 5,
   field at format version 1 would not tell a new unmarked document from
   an old one that erased the bound); with its consumer repin, a predecessor of
   milestone 9's 7b (docs/design/VLA.md section 3.4). This is
-  lean-c-frontend #386, in progress, which takes the second option: a
+  lean-c-frontend #386 (merged; in lvcc's pin since `a467f1b8`, PR #978), which takes the second option: a
   mandatory document-level `"capabilities": [...]` field containing
   `"sizeof-erased-vm"`, with the AST format version unchanged, and the
   per-node marker on the `sizeof` and `_Alignof` nodes whose variably

@@ -1520,6 +1520,11 @@ theorem alignof_comma_scan : True := by
   run_tac expectEq (alignofCommaCols "int x = __alignof__(long) * f(1, 2);") []
   run_tac expectEq (alignofCommaCols "int x = g(__alignof__ y, f(1, 2));") []
   run_tac expectEq (alignofCommaCols "int x = __alignof__ y ? f(1, 2) : 0;") []
+  run_tac expectEq (alignofCommaCols "int x = (__alignof__ y) + f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ y; int z = f(1, 2);") []
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ s.m + f(1, 2);") [9]
+  -- A compound literal's braces are part of the operand.
+  run_tac expectEq (alignofCommaCols "int x = __alignof__ (struct S){1, 2};") [9]
   -- `_Alignof`, which the frontend refuses of an expression, is not scanned.
   run_tac expectEq (alignofCommaCols "int x = _Alignof(int (*)(int, int));") []
   trivial
