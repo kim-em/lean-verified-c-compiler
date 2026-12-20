@@ -1493,19 +1493,29 @@ assumes of the other code in the process:
   (`%rdi`), the address of the space for the result (`C.InArgs.mem`,
   `C.inShapes`); the parameters' arguments follow. The environment must
   provide there, for the whole call, a live, exposed, writable object of
-  the result's size and alignment with no volatile part
-  (`Mem.Resolve`, `Block.volatile`; the callee's stores are no volatile
-  accesses, so the caller of `vdst = f()` with a volatile `vdst` must
-  pass a temporary and copy it): one it announced (`EnvOp.alloc`), one
-  of its own static objects present at startup (`InitMem`), or one of
-  the units' it can reach. A call in of
+  the result's size and alignment none of whose bytes is volatile
+  (`Mem.Resolve`; the callee's stores are no volatile accesses, so the
+  caller of `vdst = f()` with a volatile `vdst` must pass a temporary
+  and copy it): one it announced (`EnvOp.alloc`), one of its own static
+  objects present at startup (`InitMem`; not on the loaded image's
+  executions, whose startup memory has no block of the environment's
+  own static storage, `Correctness`, so there a private static buffer
+  of the host's must be announced), or one of the units' it can reach.
+  The semantics checks the volatility only where it records it, the
+  units' declarations' ranges (`VolHit` of `Block.volatile` over the
+  object's bytes; a volatile sibling elsewhere in the block does not
+  matter): for an object the environment announces or keeps, whose
+  volatility the semantics does not see, it stays this premise's
+  obligation. A call in of
   the right shapes (`C.CallInShape`), whose operations take place, and
   whose first argument is no such address is the environment's
   violation (no `InArgs`, `EnvViolation`); one of other shapes is
   impossible, as any is, and one whose operations fail at placement is
   `Step.envPlaceUB`'s, which skips only the lookup of the object: the
   address and the parameters must still decode (`InArgsDecode`), and
-  the target, coverage, shapes and contract are checked as before.
+  the target, coverage, shapes and contract are checked as before (so
+  with such operations even a null or misaligned address, which no
+  announcement could make good, is `Step.envPlaceUB`'s).
   So is a value's return the environment's violation when that object
   can no longer be stored into: the environment freed it while the
   activation waited for a call out, or it was an alias of memory the

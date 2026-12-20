@@ -74,12 +74,14 @@ event with one matches. The classifier is given no result type. For a
 call in whose result is a structure the C side returns in memory
 (`C.retInMem`), that side already makes the hidden pointer a leading
 INTEGER argument and the result an INTEGER value, so the call matches as
-one of scalars. Any other call to a function whose result is of class
-MEMORY (a call out, or an uncovered definition's) has no matching
-return, as its result is an aggregate (`RetAt`), and its arguments are
-checked as for a function without the hidden pointer: such a call is
-outside the guarantee (the intake refuses it), until the aggregates step
-adds the result type to the event.
+one of scalars. A call out to a function whose result is of class
+MEMORY has no matching return, as its result is an aggregate (`RetAt`),
+and its arguments are checked as for a function without the hidden
+pointer; a call in to an uncovered definition (a union result of class
+MEMORY, say) is a `callInUncovered` event, matched by its address and
+operations alone, no argument read. Such calls are outside the
+guarantee (the intake refuses them), until the aggregates step adds the
+result type to the event.
 -/
 
 namespace VerifiedCC.Target.Abi
@@ -114,8 +116,9 @@ the same supported widths (none at any other width), so that a call in's argumen
 the event's own shapes whatever the environment passed (`ArgsInAt`).
 The callee's definition is not consulted here. For a call in to a
 covered definition the C semantics may call in to (`C.CallInTarget`,
-`C.DefCovered`), `C.CallInShape` makes the shapes its parameters'
-incoming ones (`Param.incoming`: a K&R `float` parameter receives a
+`C.DefCovered`), `C.CallInShape` makes the shapes its incoming ones
+(`C.inShapes`: a result returned in memory's address first, then the
+parameters', by `Param.incoming`: a K&R `float` parameter receives a
 `double`); a call in to no target admits any shape, and is matched by
 the canonical `callIn fa [] ops (inWitness d)`. -/
 def abiTy : AbiVal → Option VerifiedAsm.Call.CType

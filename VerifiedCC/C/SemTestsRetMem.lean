@@ -145,7 +145,8 @@ theorem good_callIn :
       (.stmt sBody.body (.endBlock [] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) mGood.bumpAmb) :=
   .callIn trivial target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
-      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl rfl .nil)
+      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl
+      (by rintro ⟨-, _, h, -⟩; cases h) .nil)
     rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-! ### A bad address -/
@@ -214,16 +215,23 @@ theorem short_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mShort 0 sF sBody [.mk 
       have h24 : (LS.comps 0)[0].size = 24 := rfl
       omega
 
-/-- `mVol`'s only object is volatile. -/
+/-- `mVol`'s only object is volatile throughout its 24 bytes. -/
 theorem vol_obj (b : BlockId) (blk : Block) (hb : mVol.bumpAmb.blocks b = some blk) (ho : blk.isObject) :
-    blk.volatile ≠ [] := by
+    blk.volatile = [(0, 24)] ∧ blk.size = 24 := by
   by_cases h0 : b = 0
   · subst h0
     simp only [Mem.bumpAmb, mVol, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk, Block.isObject] at ho
   · by_cases h1 : b = 1
     · subst h1
-      simp only [Mem.bumpAmb, mVol, mem, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp
+      simp only [Mem.bumpAmb, mVol, mem, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      exact ⟨rfl, rfl⟩
     · simp [Mem.bumpAmb, mVol, mem, h0, h1] at hb
+
+theorem resolve_off {m : Mem} {q : Ptr} {n al : Nat} {b : BlockId} {off : Nat} (h : Mem.Resolve m q n al b off) :
+    ∃ blk, m.blocks b = some blk ∧ blk.isObject ∧ off + n ≤ blk.size := by
+  cases h with
+  | blk hb _ ho hle => exact ⟨_, hb, ho, hle⟩
+  | amb hb _ ho hle => exact ⟨_, hb, ho, by omega⟩
 
 /-- **No arguments for a call in to `s` with the address of a writable
 volatile object**: the callee's stores are no volatile accesses. -/
@@ -231,13 +239,17 @@ theorem vol_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mVol 0 sF sBody [.mk 64 4
   rintro ⟨m₂, vs, dest, h⟩
   cases h with
   | scalar hr => exact absurd hr (by decide)
-  | mem _ ha _ _ hres hb _ hv =>
+  | mem _ ha hn _ hres hb _ hv =>
+    cases hn
     cases ha with
     | funPtr hf => cases hf
     | ptr _ _ =>
-      obtain ⟨blk, hb', ho⟩ := resolve_obj hres
+      obtain ⟨blk, hb', ho, hle⟩ := resolve_off hres
       rw [hb] at hb'; cases hb'
-      exact vol_obj _ _ hb ho hv
+      obtain ⟨hvol, hsz⟩ := vol_obj _ _ hb ho
+      have h24 : (LS.comps 0)[0].size = 24 := rfl
+      rw [hvol] at hv
+      exact hv ⟨by omega, _, List.mem_singleton.2 rfl, by simp only; omega, by simp only; omega, by decide⟩
 
 /-- **Nor does a call in without the address read as one.** -/
 theorem no_inArgs_nil {m : Mem} : ¬ ∃ m₂ vs dest, InArgs LS m 0 sF sBody [] m₂ vs dest := by

@@ -740,11 +740,18 @@ the INTEGER class: it is read as a pointer to the result type (`OfAbi`,
 its provenance as an integer's), which must designate a live object
 the result can be stored into, of its size and alignment (`Resolve`, in
 the memory after `OfAbi`, whose provenance is only that of exposed
-blocks), writable, with no volatile part (`Block.volatile`: the callee's
-stores are no volatile accesses, so a volatile object is no space for
-the result, C17 6.7.3p8, and the caller's volatile accesses are its
-own): an object the environment announced (`EnvOp.alloc`), one of its
-own present at startup (`InitMem`), or one of the units' it can reach;
+blocks), writable, none of whose bytes is volatile (`VolHit` of the
+block's recorded volatile ranges, `Block.volatile`, over the object's
+bytes: the callee's stores are no volatile accesses, so a volatile
+object is no space for the result, C17 6.7.3p7, and the caller's
+volatile accesses are its own; a volatile sibling elsewhere in the
+block does not matter; the semantics sees only the ranges it records,
+the units' declarations', not those of an object the environment
+announces or keeps, whose volatility stays the environment's
+obligation): an object the environment announced (`EnvOp.alloc`), one
+of its own present at startup (`InitMem`, but not on the loaded image's
+executions, `Correctness`'s startup memory, which has no block of the
+environment's own static storage), or one of the units' it can reach;
 the parameters' arguments follow. A call in whose first argument is no such address has no
 `InArgs`: when its arguments have the right shapes (`CallInShape`;
 otherwise it is impossible) and its operations take place, the
@@ -752,7 +759,9 @@ environment's violation (`EnvViolation`, as for an argument that is no
 value of its parameter's type), an obligation of the environment
 (docs/TRUST.md); when they fail at placement, `EnvRespOK` skips only the
 lookup of the result object: the address and the parameters' arguments
-must still decode (`InArgsDecode`). -/
+must still decode (`InArgsDecode`), so an address that no announcement
+could make good (null, or misaligned) is then `Step.envPlaceUB`'s too,
+the placement failure taking precedence. -/
 inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
     List AbiVal → Mem → List Val → Option Ptr → Prop
   | scalar {args m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = false →
@@ -761,7 +770,7 @@ inductive InArgs (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) :
   | mem {a args m₀ p n al b off blk m₂ vs} : retInMem L.target (L.comps u) d.type.ret.ty = true →
       OfAbi L.target (L.comps u) (L.enums u) m (.pointer d.type.ret) a m₀ (.ptr p) →
       objSize L.target (L.comps u) d.type.ret.ty = some n → objAlign L.target (L.comps u) d.type.ret.ty = some al →
-      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable → blk.volatile = [] →
+      Mem.Resolve m₀ (m₀.norm p) n al b off → m₀.blocks b = some blk → blk.isWritable → ¬ VolHit blk.volatile off n →
       OfAbiList L.target (L.comps u) (L.enums u) m₀ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →
       InArgs m u d body (a :: args) m₂ vs (some p)
 
