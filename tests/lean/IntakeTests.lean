@@ -2115,8 +2115,13 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "#pragma STDC FENV_ACCESS ON\nint f(int x) { return x + 1; }" == some ["slice.fenv"]
 -- A builtin the frontend declares but does not fold.
 #guard ids? "int f(void) { return __builtin_object_size(0, 0); }" == some ["slice.builtin"]
--- A cast of a pointer to its own type (an identity `cast`).
-#guard ids? "int f(int *p) { return *(int *)p; }" == some ["slice.conv"]
+-- A cast of a pointer to its own type (an identity `cast`, #808), also
+-- through a typedef name, of a pointer to a structure and of a pointer to
+-- pointer; a cast to a type other than its own is a `pointerToPointer`.
+#guard ids? "int f(int *p) { return *(int *)p; }" == some []
+#guard ids? "typedef unsigned char byte; int f(byte *p, int u) { return ((byte *)p)[u]; }" == some []
+#guard ids? "struct s { int a; }; int f(struct s *p) { return ((struct s *)p)->a; }" == some []
+#guard ids? "int f(int **p) { return **(int **)p; }" == some []
 -- Conversions between object pointers and integer types, both ways, are
 -- in the slice since #440 PR 3b (C17 6.3.2.3p5, p6): to and from every
 -- integer type of the slice, signed or not, and `void *`; in a static
@@ -2325,13 +2330,25 @@ theorem fenv_rejected :
       (["slice.fenv"], []) := by
   decide +kernel
 
-/-- A cast of a pointer to its own type (the frontend's identity `cast`) is
-refused; a `pointerToPointer` conversion between identical types is
-accepted. -/
-theorem identity_cast_rejected :
+/-- A cast of a pointer to its own type (the frontend's identity `cast`,
+#808) is accepted, as is a `pointerToPointer` conversion between
+identical types; another integer conversion kind between identical
+pointer types (which the frontend never emits, `Scoped`'s note), and a
+`cast` of a pointer to an integer type, are refused. -/
+theorem identity_cast_accepted :
     (idsOf (check (withP #[.expr (ex (.conv .cast pV false false) ipQ)])),
-      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)]))) =
-      (["slice.conv"], []) := by
+      idsOf (check (withP #[.expr (ex (.conv .pointerToPointer pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .assign pV false false) ipQ)])),
+      idsOf (check (withP #[.expr (ex (.conv .cast pV false false) intQ)]))) =
+      ([], [], ["slice.conv"], ["slice.conv"]) := by
+  decide +kernel
+
+/-- A `cast` of `_Bool` to `_Bool` is no identity pointer cast
+(`Slice.identityPtrCast` asks a pointer): an integer conversion to
+`_Bool` is refused (its conversion is `toBool`). -/
+theorem identity_cast_int :
+    idsOf (check (inBody #[.expr (ex (.conv .cast (ex (.intConst 0) boolQ) false false) boolQ)])) =
+      ["slice.conv"] := by
   decide +kernel
 
 /-- An integer-to-pointer conversion is a type-changing conversion for

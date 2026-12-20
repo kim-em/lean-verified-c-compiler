@@ -876,8 +876,9 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   later operation that needs the alignment (an `int` load), not at a
   null comparison or a one-byte copy, so the direct spelling is less
   defined than that one. A cast of a pointer to its
-  own type, the frontend's identity `cast`, stays refused
-  (`tests/intake/reject/ptrcast.c`); `pointerToInt` and `intToPointer`
+  own type, the frontend's identity `cast`, is admitted since #808
+  (`Slice.identityPtrCast`, `C.Conv.castPtr`: the value unchanged;
+  `tests/intake/accept/ptrcast.c`); `pointerToInt` and `intToPointer`
   are admitted since #440 PR 3b (*Pointers and integers (#440 PR 3b)*).
 * `Slice.checkCondArms` (interim, Codex rounds 5 to 8 on #221): an
   access through `q` is refused (`slice.expr`,

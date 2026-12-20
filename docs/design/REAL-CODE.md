@@ -201,10 +201,10 @@ function-pointer casts (`(ini_reader)fgets`, and the same-type
 `.cast` of `ini_reader_string`), which are fn-ptr F3a (#752) and F3b,
 and one uninitialised automatic structure, aggregates PR A (#718). F3b
 keeps the refusal of the identity cast `(ini_reader)ini_reader_string`
-(C17 6.5.4p5 gives it no effect): that is issue #808, which every
-identity pointer cast the intake sees waits for (one in an unevaluated
-`sizeof` operand is accepted already), so `ini.c` (which compiles
-`ini_parse_string` whatever the tests run) needs #808 too.
+(C17 6.5.4p5 gives it no effect): that is issue #808, which admitted
+the identity casts of object pointers (`Slice.identityPtrCast`) but not
+yet of function pointers, so `ini.c` (which compiles
+`ini_parse_string` whatever the tests run) still needs that part.
 PLAN.md (milestone 5) lists these, and ordinary string-literal intake
 and lowering, which have landed since (`docs/C-SEMANTICS.md`, *String
 literals*). The Meson harness today

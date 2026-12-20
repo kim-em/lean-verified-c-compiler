@@ -576,6 +576,15 @@ def identityConv (src dst : QualType) : Bool :=
   | some a, some b => a == b
   | _, _ => false
 
+/-- A cast of a pointer of the slice to its own type (`(char *)s` for a
+`char *s`; the frontend's identity `cast`, lean-c-frontend `docs/AST.md`,
+*Conversions*): the value is unchanged (C17 6.5.4p5, 6.3p2;
+`C.Conv.castPtr`, which asks the two types to be compatible,
+`C.tyCompat`). Issue #808. -/
+def identityPtrCast (k : ConvKind) (src dst : QualType) : Bool :=
+  k == .cast && (QualType.slice? src matches some (.ptr _)) && identityConv src dst &&
+    C.tyCompat src.ty dst.ty
+
 /-- A conversion between two integer types of the slice (C17 6.3.1.1,
 6.3.1.3): the integer promotions, the usual arithmetic conversions,
 conversion as if by assignment, argument conversions and casts. Not to
@@ -791,23 +800,14 @@ def checkConv (loc : SrcPos) (k : ConvKind) (src dst : QualType) (floats : Bool 
   match k with
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
-    if intToIntConv src dst then ok
+    -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
+    if intToIntConv src dst || identityPtrCast k src dst then ok
     else match floats with
     | false =>
-      -- The frontend makes a cast of a pointer to its own type an identity
-      -- `cast` (lean-c-frontend `docs/AST.md`, *Conversions*), which the
-      -- semantics' `Conv.int` does not cover.
-      if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
-      else
-        reject "slice.conv" loc
-          s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
+      reject "slice.conv" loc
+        s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer types, not to _Bool)"
     | true =>
       if fltConvOk k src dst then ok
-      else if identityConv src dst then
-        reject "slice.conv" loc
-          s!"a cast of '{QualType.show src}' to its own type (an identity pointer cast) is outside the slice"
       else
         reject "slice.conv" loc
           s!"a {ConvKind.show k} from '{QualType.show src}' to '{QualType.show dst}' is outside the slice (only conversions between integer and floating types, not to _Bool)"

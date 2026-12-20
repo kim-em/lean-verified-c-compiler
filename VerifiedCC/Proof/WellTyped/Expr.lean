@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.WellTyped.ExprBase
+import VerifiedCC.Frontend.IdentityCastFacts
 import VerifiedCC.Proof.WellTyped.Program
 
 /-!
@@ -1188,13 +1189,15 @@ theorem flt_of_slice {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = som
 theorem intConv_ok {k : ConvKind} {loc : SrcPos} {a b : QualType}
     (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .assign ∨ k = .cast ∨ k = .defaultArgPromotion)
     (h : (Slice.checkConv loc k a b true).rejections.isEmpty = true) :
-    Slice.intToIntConv a b = true ∨ Slice.fltConvOk k a b = true := by
+    Slice.intToIntConv a b = true ∨ Slice.fltConvOk k a b = true ∨ Slice.identityPtrCast k a b = true := by
   revert h
   cases hi : Slice.intToIntConv a b
-  · cases hf : Slice.fltConvOk k a b
-    · rcases hk with rfl | rfl | rfl | rfl | rfl <;> simp only [Slice.checkConv, hi, hf, Bool.false_eq_true, ite_false] <;>
-        split <;> simp [reject_ne]
-    · intro; exact .inr rfl
+  · cases hp : Slice.identityPtrCast k a b
+    · cases hf : Slice.fltConvOk k a b
+      · rcases hk with rfl | rfl | rfl | rfl | rfl <;>
+          simp [Slice.checkConv, hi, hp, hf, reject_ne]
+      · intro; exact .inr (.inl rfl)
+    · intro; exact .inr (.inr rfl)
   · intro; exact .inl rfl
 
 /-- A conversion of the floats slice between integer and floating types
@@ -1240,18 +1243,23 @@ theorem res_conv (_hS : Setting Γ X) {k : ConvKind} {x : Expr} {fc fe : Bool} {
         Res X x → x.cat = .rvalue → Typed.expr X (.mk (.conv k x fc fe) ty c loc) true = true := by
       intro hkk hr hxc
       obtain ⟨hxe, -⟩ := hr.1 hxc
-      rcases intConv_ok hkk hk with hi | hfc
+      rcases intConv_ok hkk hk with hi | hfc | hid
       · obtain ⟨⟨a, ha⟩, b, hb, hbb⟩ := intToInt_parts hi
         have hf := conv_not_flt (not_float_of_slice ha) (not_float_of_slice hb)
         have hT : Typed.qIsIntTy ty = true ∧ (!Typed.qIsBool ty) = true := by
           constructor <;> simp [Typed.qIsIntTy, Typed.qIsBool, hb, hbb]
         rcases hkk with rfl | rfl | rfl | rfl | rfl <;>
           simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.intConv,
-            Bool.and_eq_true, Bool.true_and] <;>
-          exact ⟨⟨hxe, isIntTy_of_slice ha⟩, hT⟩
+            Bool.and_eq_true, Bool.or_eq_true, Bool.true_and] <;>
+          exact ⟨hxe, Or.inl ⟨isIntTy_of_slice ha, hT⟩⟩
       · have hf : (Typed.isFlt x || (Slice.QualType.flt? ty).isSome) = true := fltConv_flt hfc
         rcases hkk with rfl | rfl | rfl | rfl | rfl <;>
           simp only [Typed.expr, Typed.fltNode, hf, ↓reduceIte, Typed.nodeF, hxe, hfc, Bool.and_self]
+      · obtain ⟨rfl, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
+        have hf := conv_not_flt (not_float_of_slice hτ) (not_float_of_slice (hd.trans hτ))
+        simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.intConv,
+          Bool.and_eq_true, Bool.or_eq_true, Bool.true_and]
+        exact ⟨hxe, Or.inr hid⟩
     cases k
     case lvalue =>
       obtain ⟨hxc, -, hTe, -⟩ := hm
@@ -2315,9 +2323,9 @@ theorem memcpy_size (hS : Setting Γ X) {n : Expr} (hl : (Slice.memcpyLen? n).is
         (not_float_of_slice hsl)
       rcases hk with rfl | rfl <;>
         simp only [Typed.expr, Typed.fltNode, hf, Bool.false_eq_true, ↓reduceIte, Typed.node', Typed.intConv,
-          Bool.and_eq_true, Bool.true_and] <;>
-        exact ⟨⟨by simpa [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true] using hxe,
-          isIntTy_of_slice hik⟩, hT⟩
+          Bool.and_eq_true, Bool.or_eq_true, Bool.true_and] <;>
+        exact ⟨by simpa [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true] using hxe,
+          Or.inl ⟨isIntTy_of_slice hik, hT⟩⟩
 
 /-- **`__builtin_memcpy`**, whose value is discarded: `Typed.node'`'s
 conditions, from the slice's (`Slice.checkNode`) and the judgement's. -/

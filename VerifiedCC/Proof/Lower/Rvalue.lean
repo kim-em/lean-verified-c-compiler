@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.CodeRun
+import VerifiedCC.Frontend.IdentityCastFacts
 
 /-!
 # The lowering of `Typed` expressions succeeds
@@ -176,7 +177,14 @@ theorem node_convInt {cf fe : Bool} (hc : Compat X Y) {ty : QualType} {k e} (ih 
     (h : Typed.node' Y ty (.conv k e cf fe) fl = true) : Succ (rvalueNode X ty (.conv k e cf fe) fl) (ValOk ty) := by
   have key : Typed.expr Y e fl = true ∧ ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
       (Typed.isPtr e = true ∧ Typed.qIsPtr ty = true ∧ Slice.QualType.slice? ty = Typed.tyOf e)) := by
-    cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
+    have h' : Typed.expr Y e fl = true ∧ ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true ∧
+        Typed.qIsBool ty = false) ∨ Slice.identityPtrCast k e.ty ty = true) := by
+      cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
+    refine ⟨h'.1, ?_⟩
+    rcases h'.2 with ⟨ha, hb, -⟩ | hid
+    · exact Or.inl ⟨ha, hb⟩
+    · obtain ⟨-, ⟨τ, hτ⟩, hd, -⟩ := identityPtrCast_spec hid
+      exact Or.inr ⟨by simp [Typed.isPtr, Typed.tyOf, hτ], by simp [Typed.qIsPtr, hd, hτ], by simp [Typed.tyOf, hd]⟩
   -- With the flag, neither type is floating: the integer conversion.
   obtain ⟨he, hint | ⟨hp, hpty, hty⟩⟩ := key
   · obtain ⟨ke, hke⟩ := intTy_of hint.1

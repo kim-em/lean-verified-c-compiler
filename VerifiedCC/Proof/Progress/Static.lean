@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCC.Frontend.CopyFacts
+import VerifiedCC.Frontend.IdentityCastFacts
 
 /-!
 # From the source predicates to the expression invariant
@@ -325,6 +326,13 @@ theorem isIntTy_scalar {e : Ast.Expr} (h : Typed.isIntTy e = true) : (Slice.Qual
 
 theorem isIntTy_q {e : Ast.Expr} (h : Typed.isIntTy e = true) : Typed.qIsIntTy e.ty = true := h
 
+theorem ptrTy_ty {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some (.ptr τ)) :
+    ∃ p, q.ty = .pointer p := by
+  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
+  rcases ctype_slice ht with ⟨_, -, rfl, h'⟩ | ⟨q', τ', rfl, -⟩
+  · cases h'
+  · exact ⟨_, rfl⟩
+
 theorem arithOk_isSome {k : ArithKind} {τ : Option Slice.Ty} (h : Typed.arithOk k τ = true) :
     (arithIntOf k).isSome = true := by
   unfold Typed.arithOk at h
@@ -429,24 +437,26 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (.globalVar (hc.resolve f h hf))
   · cases h
 
-/-- An integer conversion kind, which `Scoped` admits on integers only. -/
+/-- An integer conversion kind, which `Scoped` admits on integers only,
+and as a `cast` on a pointer, `Typed`'s identity pointer cast
+(`Slice.identityPtrCast`, `C.CastSame`). -/
 theorem ge_convInt {fl cf fe : Bool} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
     (ih : IHE L a P B fl e) (hk : Typed.intConv k = true)
     (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe) fl = true) (h₂ : scN B (.conv k e cf fe) = true)
     (h₃ : ∀ s ∈ nodeRefs (.conv k e cf fe), s ∈ usedSyms P) : GE L a (.mk (.conv k e cf fe) ty c l) := by
   have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl = true ∧
-      ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true) ∨
-        ((Typed.isPtr e = true ∧ Typed.qIsPtr ty = true) ∧ Slice.QualType.slice? ty = Typed.tyOf e)) := by
+      ((Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true ∧ Typed.qIsBool ty = false) ∨
+        Slice.identityPtrCast k e.ty ty = true) := by
     cases k <;> simp_all [Typed.node', Typed.intConv]
   simp only [scN, Bool.and_eq_true] at h₂
-  have hc' : Typed.isIntTy e = true ∧ Typed.qIsIntTy ty = true := by
-    rcases hn.2.2 with h | ⟨⟨hp, -⟩, -⟩
-    · exact h
-    · simp [convOk, hk, hp] at h₂
-  have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
-    ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2⟩
   have hn' : NodeInSlice L.target (.conv k e cf fe) ty := by
-    cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
+    rcases hn.2.2 with hc' | hid
+    · have hint : (∃ k₁, e.ty.ty = .int k₁) ∧ ∃ k₂, ty.ty = .int k₂ :=
+        ⟨intTy_ty (isIntTy_q hc'.1), intTy_ty hc'.2.1⟩
+      cases k <;> simp only [Typed.intConv] at hk <;> first | exact Or.inl hint | cases hk
+    · obtain ⟨rfl, ⟨τ, hτ⟩, -, hcomp⟩ := identityPtrCast_spec hid
+      obtain ⟨p, hp⟩ := ptrTy_ty hτ
+      exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩))))))
   exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
 
 mutual

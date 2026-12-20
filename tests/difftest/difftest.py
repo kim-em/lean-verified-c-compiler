@@ -144,8 +144,9 @@ class Config:
         it cannot tell an identity pointer cast from the permitted
         conversions, so a reducer could
         turn `*(int *)(void *)&x` into `*(int *)&x`, an identity cast the
-        intake refuses, and keep a cut-compile-fail for the wrong reason:
-        a +voidptr case is reduced under the real slice check only. So is
+        intake refused before #808, and keep a cut-compile-fail for the
+        wrong reason: a +voidptr case is reduced under the real slice
+        check only (kept since #808, which admits that cast). So is
         a +strinit case: the strinit allowance admits its forms in
         contexts the intake refuses (see `check_slice.strinit_ok`; a
         `sizeof LIT` call in an array bound, a declaration jumped over)."""
