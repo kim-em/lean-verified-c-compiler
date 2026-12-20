@@ -99,9 +99,11 @@ esac
 
 CC_A=${CC_A:-gcc}
 CC_B=${CC_B:-gcc14-gcc}
-# One run at a time: the lock is held on this script until exit.
-exec 9<"$0"
-flock 9
+# One run at a time: the run re-executes itself under a lock on this
+# script (flock), held until it exits.
+if [ "${NRPROBE_LOCKED:-}" != 1 ]; then
+  NRPROBE_LOCKED=1 exec flock "$0" "$0"
+fi
 # Each slot's compiler is the release it stands for, checked before
 # anything is probed (two copies of one compiler would publish an
 # incomplete union).
