@@ -210,60 +210,10 @@ abbrev storePtrMem (m : Mem) (b : BlockId) (off : Nat) (p : Ptr) : Mem := setMem
 
 /-! ### Reading a pointer object -/
 
-theorem ptrCellAt_some {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    ∃ blk, m.blocks b = some blk ∧ ReadOK blk off 8 al ∧ Mem.wholePtr (Mem.getBytes blk off 8) = some p := by
-  unfold ptrCellAt at h
-  split at h
-  · rename_i blk hb
-    split at h
-    · exact ⟨blk, hb, ‹_›, h⟩
-    · cases h
-  · cases h
-
-theorem ptrCellAt_congr {m₁ m : Mem} {b : BlockId} (h : shapeOf m₁ b = shapeOf m b) (off al : Nat) :
-    ptrCellAt m₁ b off al = ptrCellAt m b off al := by
-  rcases shapeOf_eq h with ⟨h₁, h₂⟩ | ⟨blk₁, blk, h₁, h₂, e1, e2, e3, e4, e5, e6⟩
-  · simp [ptrCellAt, h₁, h₂]
-  · have hr : ReadOK blk₁ off 8 al = ReadOK blk off 8 al := by simp [ReadOK, Block.isObject, e1, e2, e3, e4, e5]
-    have hg : Mem.getBytes blk₁ off 8 = Mem.getBytes blk off 8 := by simp [Mem.getBytes, e6]
-    simp only [ptrCellAt, h₁, h₂, hr, hg]
-
 /-- **Revealing addresses changes no pointer object.** -/
 theorem ptrCellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) (off al : Nat) :
     ptrCellAt m' b off al = ptrCellAt m b off al :=
   ptrCellAt_congr (shapeOf_revealMore h b) off al
-
-/-- **A pointer object reads its pointer**, leaving the memory as it is. -/
-theorem load_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.Load .ptr al (.blk b off) b off m (.ptr p) := by
-  obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
-  exact .mk (resolve_at hb hok) hb (.ptrWhole hw)
-
-/-- **A pointer object's read has one outcome.** -/
-theorem load_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v : Val} (hl : m.Load .ptr al (.blk b off) b' off' m' v) :
-    b' = b ∧ off' = off ∧ m' = m ∧ v = .ptr p := by
-  obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
-  cases hl with
-  | mk hr hb' hd =>
-    obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
-    rw [hb] at hb'; cases hb'
-    simp only [Mem.commit, Chunk.size] at hd
-    cases hd with
-    | ptrWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl, rfl, rfl⟩
-    | ptrInts hw' => rw [hw] at hw'; cases hw'
-    | ptrIndet hw' => rw [hw] at hw'; cases hw'
-    | indet hc => exact absurd rfl hc
-
-theorem loadV_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.LoadV .ptr al (.blk b off) b off m (.ptr p) :=
-  Mem.LoadV.ofLoad (load_ptrCellAt h) (by simp)
-
-theorem loadV_ptrCellAt_inv {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v : Val} (hl : m.LoadV .ptr al (.blk b off) b' off' m' v) :
-    b' = b ∧ off' = off ∧ m' = m ∧ v = .ptr p := by
-  cases hl with
-  | other _ hl => exact load_ptrCellAt_inv h hl
 
 /-- A pointer object is a slot when its block is writable. -/
 theorem slotAt_of_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}

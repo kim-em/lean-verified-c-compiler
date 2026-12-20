@@ -315,7 +315,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
     {ik : IntKind} {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
     (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs (.ptr (.blk bk o₁)))
     (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
-    (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
+    (hok₀ : MemOK m₀)
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (hq : ptrVal ⟨L, a⟩ m₀ q = some (.blk bk o₂)) (hbk : bk < m₀.next) (hl : m₀.isLiveObject bk)
     (hsz : 0 < sz) (hmod : ((o₁ : Int) - o₂) % (sz : Int) = 0) (hk : ty.ty = .int ik)
@@ -323,7 +323,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
     Exec L E log (fun s => ∃ M fp, Keeps m₀ M ∧ MemOK M ∧
         s = .expr (.val (.int (((o₁ : Int) - o₂) / sz)) fp) c kk a stk M)
       (.expr (.src (diffCE rg tg lvg pTg lfg es ftyg geng tyg catg lg q sz ty cat loc)) c kk a stk m₀) := by
-  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hX hk
+  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hok₀.fresh hk
   have hpv : ∀ {M}, Keeps m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
     rw [argVals_alike (hRA hk)]; exact hv
   have hpq : ∀ {M}, Keeps m₀ M → ptrVal ⟨L, a⟩ M q = some (.blk bk o₂) := fun hk => by
@@ -380,9 +380,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
         · cases he
         · obtain ⟨he, rfl⟩ := plugRet_hole hpr₁
           cases he
-          have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M.next := fun x b hb =>
-            Nat.lt_of_lt_of_le (hX x b hb) hk'.next_le
-          have hra := readsAlike_of_keeps hX' hk₂
+          have hra := readsAlike_of_keeps (X := ⟨L, a⟩) hok.fresh hk₂
           refine .done (.inr ⟨M₂, _, rfl, ⟨⟨hk'.trans hk₂, hok₂⟩,
             .op (.val (reads_settleCall hfr)) (hpe.alike hra)⟩, ?_⟩)
           simp [μd, μ, μl]
@@ -401,7 +399,7 @@ theorem exec_initDiffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Eve
     {o₁ o₂ : Nat} {ik : IntKind} {vs : List Val} {k : Cont} {stk : List Frame} {m₀ : Mem} {b : BlockId}
     {lv : LocalVar} {n : Nat} {sg : Bool}
     (hs : CalleeSpec L E log a I bg es ftyg vs (.ptr (.blk bk o₁))) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
-    (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
+    (hok₀ : MemOK m₀)
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hiv : IntVar L.target lv n sg)
     (hcb : CellAt m₀ b n n) (hbl : b < m₀.next)
     (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
@@ -413,7 +411,7 @@ theorem exec_initDiffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Eve
     Exec L E log Q (.stmt (.init x #[.store #[] (diffCE rg tg lvg pTg lfg es ftyg geng tyg catg lg q sz ty cat loc)])
       k a stk m₀) := by
   refine exec_initEnter hb hlv hiv.not_comp (hiv.no_bf _)
-    ((exec_diffCall notAsm_init hs hI hok₀ hX hbg hv hq hbk hl hsz hmod hk hr).bind ?_)
+    ((exec_diffCall notAsm_init hs hI hok₀ hbg hv hq hbk hl hsz hmod hk hr).bind ?_)
   rintro _ ⟨M, fp, hk', hok, rfl⟩
   obtain ⟨blk, hblk, hcok⟩ := hcb
   exact exec_initValInt (s := sg) hiv.not_comp hiv.access hiv.not_vol ⟨blk, by rw [hk'.old b hbl]; exact hblk, hcok⟩
