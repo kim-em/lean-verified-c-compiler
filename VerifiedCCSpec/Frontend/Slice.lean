@@ -1065,6 +1065,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage the frontend's model keeps until the function
+  -- returns (GCC documents the aligned forms' storage as possibly
+  -- released at the end of the enclosing block). The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
@@ -4287,6 +4296,28 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
+/-- **No incomplete entry with members**: in the table the frontend saves
+after elaboration, an entry left incomplete (a structure or union
+declared and never defined, C17 6.7.2.3p7-9; complete at the end of its
+definition's list, p4) has no members (a defined
+one's members are installed with `complete := true`), so an entry that
+is incomplete but lists members is a malformed table, which no C
+program elaborates to, and is refused, every entry of the table whether
+or not the unit uses it. Its members would otherwise reach the
+semantics: when this unit declares an object of its type and leaves it
+unused, another unit uses a compatible complete declaration of it, and
+the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
+members of complete entries only), its block's volatile bytes
+(`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
+those the malformed members contribute. The first such entry is
+reported, with no source position (a malformed entry has no reliable
+one). -/
+def checkIncomplete (p : Program) : Result :=
+  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)" }] }
+  | none => ok
+
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
@@ -4417,7 +4448,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
+    (checkIncomplete p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

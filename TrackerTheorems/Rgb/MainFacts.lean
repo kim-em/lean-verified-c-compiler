@@ -101,7 +101,6 @@ theorem pv_rdS {x : Int} (hc : cellVal M (b + 1) 4 false 4 = some x) (l₁ l₂ 
 theorem pv_cvI {k : ConvKind} {v : Int} (hk : intConvKind k = true) (h0 : 0 ≤ v) (h1 : v < 2 ^ 32)
     (l₁ l₂ : SrcPos) : pureVal (mX L u b) M (cvI k v l₁ l₂) = some v := by
   simp [pureVal, hk, Expr.ty, QualType.ty, intTy, convInt, hT, wrapU, QualType.quals]
-  refine ⟨rfl, ?_⟩
   show v % 2 ^ 32 = v
   omega
 
@@ -119,7 +118,6 @@ set_option maxRecDepth 4000 in
 theorem pv_cond2 (l : List SrcPos) : pureVal (mX L u b) M (cond2 l) = some (if x < 256 then 1 else 0) := by
   rw [pureVal, pv_rdA hT hc, pv_cvI hT (k := .usualArith) rfl (by decide) (by decide)]
   simp [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
-  refine ⟨rfl, ?_⟩
   split <;> split <;> omega
 
 /-- `a == 255`. -/

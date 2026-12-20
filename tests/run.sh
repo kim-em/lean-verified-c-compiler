@@ -30,6 +30,7 @@ area_list=(
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
   "emit: tests/emit/smoke.sh"
   "lines: the line rows (tests/lines/run.sh): vcc-line-rows' rows assembled and decoded, against gcc -g's, the placeholder and the file table"
+  "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
   "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
@@ -451,7 +452,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-6\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-7\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1241,7 +1242,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-6\x00")
+i = b.index(b"vcc-unit-7\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1882,16 +1883,16 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
   #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-6 descriptor; -O1 and -O2 select the same rules, so the
+  #   vcc-unit-7 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-6\0")
+i = b.find(b"vcc-unit-7\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
     lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-6\0", i + 1)
+    i = b.find(b"vcc-unit-7\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2321,14 +2322,14 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-6" and fs[-1] == b"" and len(fs) - 1 == 15 + int(fs[14]), fs[:15]
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[12:]
+assert fs[0] == b"vcc-unit-7" and fs[-1] == b"" and len(fs) - 1 == 16 + int(fs[15]), fs[:16]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[13:]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-6' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-7' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -2530,7 +2531,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-6", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-7", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -4266,6 +4267,42 @@ for f in "$root"/tests/intake/reject/*.c; do
        && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# Every file in driver-reject/ is refused by the driver's own check after
+# elaboration (Driver/Refusal.lean), for the code its `expect:` line names.
+for f in "$root"/tests/intake/driver-reject/*.c; do
+  n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
+  [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
+  if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
+  elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$f" | has -F -- "outside the verified subset"; then
+    pass "intake: the driver refuses $n ($id)"
+  else fail "intake: the driver refuses $n: expected [$id], got: $(head -3 "$out/dr.err")"; fi
+done
+# Every file in driver-accept/ compiles and its program exits with the
+# status its `expect-exit:` line names: GCC 14's, where the host's gcc
+# (11) refuses the program, so the value is written down rather than
+# compared. Units that have several C names of one symbol and do not use
+# __builtin_constant_p are outside the driver's guard for
+# lean-c-frontend#382 (driver.asm-shared-fold), as is glibc's <signal.h>
+# under -std=c17, whose redirections give a symbol two C names.
+for f in "$root"/tests/intake/driver-accept/*.c; do
+  n=${f#"$root"/tests/}; want=$(sed -n 's/.*expect-exit: \([0-9]*\).*/\1/p' "$f")
+  [ -n "$want" ] || { fail "intake: $n has no expect-exit: line"; continue; }
+  if "$cc" "$f" -o "$out/da" 2>"$out/da.err"; then
+    "$out/da"; st=$?
+    if [ "$st" = "$want" ]; then pass "intake: $n compiles and exits $want"
+    else fail "intake: $n exits $st, expected $want"; fi
+  else fail "intake: $n: $(head -3 "$out/da.err")"; fi
+done
+printf '#include <signal.h>\nint main(void) { return 0; }\n' > "$out/sig.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sig.c" 2>"$out/sig.err"; then
+  pass "intake: <signal.h> under -std=c17 is outside the driver's guard for lean-c-frontend#382"
+else fail "intake: <signal.h> under -std=c17: $(head -3 "$out/sig.err")"; fi
+printf '#include <signal.h>\nint main(void) { return __builtin_constant_p(1); }\n' > "$out/sigcp.c"
+if "$cc" -std=c17 -fsyntax-only "$out/sigcp.c" 2>"$out/sig.err"; then
+  fail "intake: <signal.h> under -std=c17 with __builtin_constant_p must be refused (driver.asm-shared-fold)"
+elif grep -F -- "[driver.asm-shared-fold]" "$out/sig.err" | has -F -- "$out/sigcp.c"; then
+  pass "intake: <signal.h> under -std=c17 with __builtin_constant_p is refused (driver.asm-shared-fold)"
+else fail "intake: <signal.h> under -std=c17 with __builtin_constant_p: $(head -3 "$out/sig.err")"; fi
 # A label's address in a static initialiser (lean-c-frontend#283) is
 # refused twice at the object, line 10: for the function it records
 # (GlobalVar.labelOwner) and for the items of its flattened initialiser
@@ -4948,7 +4985,7 @@ timeout 20 "$cc" -fsyntax-only "$out/sizeofs.c" 2>"$out/s1.err" \
   && pass "intake: a static initialiser with 40 sizeof terms checked in 20 s" || fail "intake: sizeofs.c (exit $?): $(head -3 "$out/s1.err")"
 # PR #53, review 1: a pointer converted to a static _Bool is folded by
 # the frontend without checking its arithmetic (Driver/BoolInit.lean).
-printf 'int a[2];\n_Bool flag = a + ((2147483647 + 1) == 0);\nint main(void) { return flag; }\n' > "$out/boolinit.c"
+printf 'int a[2];\n_Bool flag = a + 1;\nint main(void) { return flag; }\n' > "$out/boolinit.c"
 if "$cc" -fsyntax-only "$out/boolinit.c" 2>"$out/s1.err"; then fail "intake: a pointer in a static _Bool initialiser (boolinit.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer in a static _Bool initialiser refused" || fail "intake: boolinit.c: $(head -3 "$out/s1.err")"; fi
@@ -4956,8 +4993,12 @@ else grep -q "^lean-cc: $out/boolinit.c:2:14: this token of the initialiser of a
 # keyword (C23's typeof(true), GNU17's __typeof__ of a _Bool object);
 # the fold would hide the null-pointer arithmetic. C23 is refused with C
 # input, so the regression is GNU17's (the C23 spellings are checked at
-# the helper level, DriverTests' bool_init_typeof).
-printf '_Bool b;\nint x = (__typeof__(b))((int *)0 + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
+# the helper level, DriverTests' bool_init_typeof). Since
+# lean-c-frontend#357 the frontend refuses out-of-bounds and null
+# arithmetic itself where the conversion is not the _Bool object's own,
+# and an overflowing index is its const.overflow, so these use in-bounds
+# addresses (DriverTests' bool_init_* keep the frontend's refusals).
+printf 'int a[2]; _Bool b;\nint x = (__typeof__(b))(a + 1);\nint main(void) { return x; }\n' > "$out/booltypeof.c"
 if "$cc" -std=gnu17 -fsyntax-only "$out/booltypeof.c" 2>"$out/s1.err"; then fail "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser (booltypeof.c, -std=gnu17) must be refused"
 else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool" "$out/s1.err" \
   && pass "intake: a pointer converted to __typeof__ of a _Bool in a static initialiser refused (-std=gnu17)" || fail "intake: booltypeof.c: $(head -3 "$out/s1.err")"; fi
@@ -4975,23 +5016,27 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
 # _Bool one): they pass under both; the fallback's own case is
 # ri-hazard, and the typedef scan's depth fix is ri-struct-td's and
-# ri-block-td's.
-for t in 'ri-null|enum { I = 5 };\nint x = (int)((char *)0 + I);|2:22' \
-         'ri-ovf|enum { I = 2147483647 };\nint x = (int)(void *)(I + 1);|2:21' \
+# ri-block-td's. Since lean-c-frontend#357 the frontend refuses null and
+# out-of-bounds arithmetic itself, an overflowing index is its
+# const.overflow, and an offsetof index outside its array is its
+# expr.offsetof-bounds (#341), so these forms use zero offsets and
+# in-bounds addresses and indexes, which it still folds.
+for t in 'ri-null|enum { I = 0 };\nint x = (int)((char *)0 + I);|2:22' \
+         'ri-ovf|enum { I = 2147483646 };\nint x = (int)(void *)(I + 1);|2:21' \
          'ri-and|extern int missing;\nint x = 0 && &missing;|2:15' \
          'ri-cond|extern int missing;\nint x = 1 ? 7 : !&missing;|2:19' \
          'ri-generic|extern int missing;\nint x = _Generic(&missing, int *: 1, default: 2);|2:19' \
-         'ri-offsetof|struct S { int a[2]; };\nenum { I = 7 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
-         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 100);|3:10' \
-         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 100);|3:14' \
-         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 100);|4:14' \
+         'ri-offsetof|struct S { int a[2]; };\nenum { I = 1 };\nunsigned long x = __builtin_offsetof(struct S, a[I]);|3:49' \
+         'ri-nested-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nint x = (B)(a + 1);|3:10' \
+         'ri-td|typedef _Bool B;\nint a[2];\nint x = 1 + (B)(a + 1);|3:14' \
+         'ri-td2|typedef _Bool B;\ntypedef B C;\nint a[2];\nint x = 1 + (C)(a + 1);|4:14' \
          'ri-obj|int x;\nunsigned long t = (unsigned long)&x;|2:35' \
          'ri-lit|long t = (long)(int *)0;|1:22' \
-         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 5);|3:16' \
-         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 100) };|3:26' \
-         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 5); return x; }|2:70' \
-         'ri-pragma|enum { I = 5 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
+         'ri-shadow|typedef char *P;\nint f(void) { enum { P = 3 }; return P; }\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-proto|typedef char *P;\nint g(enum { P = 1 } k);\nint y = (int)((P)0 + 0);|3:16' \
+         'ri-struct-td|typedef _Bool Pred(struct { int key; } *), B;\nint a[2];\nstruct { int m; } s = { (B)(a + 1) };|3:26' \
+         'ri-block-td|typedef int T;\nint f(void) { typedef struct { int k; } S, *T; static int x = (int)((T)0 + 0); return x; }|2:70' \
+         'ri-pragma|enum { I = 0 };\nint x = (int)((char *_Pragma("vendor"))0 + I);|2:39' \
          'ri-hazard|enum { N = 1 };\nint f(void) {\n  enum { K = sizeof(char[sizeof(enum { N = 2 })][N]) };\n  static int x = K;\n  return x;\n}|4:18'; do
   n=${t%%|*}; r=${t#*|}; body=${r%|*}; at=${r##*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
@@ -5277,7 +5322,7 @@ if [ -n "$thr_hdr" ]; then
 fi
 # The same through a static structure's member (its initialiser is folded
 # member by member, Driver/BoolInit.lean, compInitBad).
-printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 100) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
+printf 'int a[2];\nstruct s { int x; } g = { (_Bool)(a + 1) };\nint main(void) { return g.x; }\n' > "$out/boolinit-s.c"
 if "$cc" -fsyntax-only "$out/boolinit-s.c" 2>"$out/s1.err"; then fail "intake: a cast to _Bool in a static structure's initialiser (boolinit-s.c) must be refused"
 else grep -q "^lean-cc: $out/boolinit-s.c:2:[0-9]*: this token of the initialiser of an integer, structure or union object" "$out/s1.err" \
   && pass "intake: a cast to _Bool in a static structure's initialiser refused" || fail "intake: boolinit-s.c: $(head -3 "$out/s1.err")"; fi
@@ -5358,10 +5403,10 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-6: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the stack-clash setting field 11, the count
-# field 14; Codex round 25 on PR #206, #424, #245, milestone 9 PR 7a.)
-assert fs[0] == b"vcc-unit-6", fs[:1]
+# (vcc-unit-7: the PIE level is field 8, the optimisation level field 9,
+# the visibility field 10, the stack-clash setting field 11, the debug
+# setting field 12, the count field 15; Codex round 25 on PR #206, #424, #245, milestone 9 PR 7a.)
+assert fs[0] == b"vcc-unit-7", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -5375,14 +5420,15 @@ assert fs[8] in (b"0", b"1", b"2"), fs[8]
 assert fs[9] == b"O0", fs[9]
 assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
 assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
+assert fs[12] == b"", fs[12]  # compiled without -g
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[14] == b"0" and len(fs) == 15, fs[14:]
+assert fs[15] == b"0" and len(fs) == 16, fs[15:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 15 and len(fs) == 15 + int(fs[14]), fs
+assert len(fs) >= 16 and len(fs) == 16 + int(fs[15]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -5407,14 +5453,15 @@ else fail "--emit-c-unit without -o: $(cmp "$out/emitO.s" "$out/emitU.s" 2>&1 | 
 if "$cc" --emit-c-unit="$s1/accept/control.c" -o - > "$out/emitD.s" 2>"$out/emitO.err" && [ -s "$out/emitD.s" ] \
    && cmp -s "$out/emitD.s" "$out/emitU.s"; then pass "--emit-c-unit -o - prints the text it writes with -o FILE"
 else fail "--emit-c-unit -o -: $(cmp "$out/emitD.s" "$out/emitU.s" 2>&1 | head -1)"; fi
-# Settings the verified backend does not carry out are refused for C input.
-for f in -g -fno-omit-frame-pointer -fvisibility=protected -fno-plt; do
+# Settings the verified backend does not carry out are refused for C input
+# (-g3: -g itself is carried out since M11 D1b3a, below).
+for f in -g3 -fno-omit-frame-pointer -fvisibility=protected -fno-plt; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" 2>"$out/s1.err"; r=$?
   if [ "$r" -eq 1 ] && grep -qxF "lean-cc: '$f' is not supported: the verified backend that compiles '$s1/accept/control.c' does not implement it (docs/DRIVER.md, Code-generation settings)" "$out/s1.err" && [ ! -e "$out/cg.o" ]
   then pass "compile: $f refused with C input (exit 1)"; else fail "compile: $f: exit $r, $(head -3 "$out/s1.err")"; fi
 done
-for f in -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -fasynchronous-unwind-tables -fexceptions -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
+for f in -g -g1 -fpie -fno-pie -fomit-frame-pointer -O2 -fno-asynchronous-unwind-tables -fasynchronous-unwind-tables -fexceptions -ffunction-sections -fdata-sections -fstack-clash-protection -O3 -fvisibility=hidden; do
   rm -f "$out/cg.o"
   "$cc" $f -c "$s1/accept/control.c" -o "$out/cg.o" && [ -s "$out/cg.o" ] && pass "compile: $f accepted with C input" || fail "compile: $f with C input"
 done
@@ -6339,6 +6386,17 @@ PY
       else fail "unwind: the $lvl $pie image has no retained .rela.eh_frame entry for each compiled function"; fi
     done
   done
+  # With -g (line rows and the DWARF sections GNU as writes from them,
+  # D1b3a), the frames unwind as without it, and the image is checked.
+  for lvl in -O0 -O2; do
+    rm -f "$uo/lccg" "$uo/lccg.txt"
+    if "$cc" $lvl -g -fvcc-require-image-check "$uw/chain.c" "$uo/bt.o" -o "$uo/lccg" 2>"$uo/lccg.err" \
+       && LC_ALL=C readelf -SW "$uo/lccg" | has ' \.debug_line ' \
+       && timeout 20 "$uo/lccg" > "$uo/lccg.txt" && cmp -s "$uo/lccg.txt" "$uo/ref.txt" \
+       && "$cc" --check-image="$uo/lccg" 2>>"$uo/lccg.err"; then
+      pass "unwind: _Unwind_Backtrace through lean-cc $lvl -g frames is gcc's, and --check-image accepts the image"
+    else fail "unwind: $lvl -g: $(head -2 "$uo/lccg.err") $(tr '\n' ' ' 2>/dev/null < "$uo/lccg.txt")"; fi
+  done
   # The controls link -O1's assembly by gcc: unchanged it gives gcc's
   # backtrace; without its CFI the walk ends normally at h's frame, which
   # has no region (FDE), so it is named "?"; without
@@ -6421,6 +6479,19 @@ if area lines; then
 "$root/tests/lines/run.sh" > "$out/lines.log" 2>&1; lrc=$?
 sub_harness "lines tests" lines "$out/lines.log" "$lrc"
 fi # lines
+
+if area debug; then
+# --- lean-cc -g (tests/debug/run.sh, M11 D1b3a): the levels and DWARF
+#     versions against gcc's, the -g modifiers' verdicts and the absence
+#     of what the negative ones turn off, -fdebug-prefix-map= at -g, the
+#     records' debug setting replayed and refused when switched on or
+#     off, the entry points without rows refusing -g, glibc's
+#     backtrace() and gdb (a breakpoint by line, bt with file and line;
+#     skipped without gdb, failed under CI). Its last line is its
+#     trailer, "debug: N results" (sub_harness).
+"$root/tests/debug/run.sh" > "$out/debug.log" 2>&1; drc=$?
+sub_harness "debug tests" debug "$out/debug.log" "$drc"
+fi # debug
 
 if area regalloc; then
 # --- The register allocator on the intake corpus as it is now, and a
@@ -6784,9 +6855,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-6: fields 8
+  # records the PIC level and the hidden visibility (vcc-unit-7: fields 8
   # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-6\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-7\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

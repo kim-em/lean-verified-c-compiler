@@ -69,7 +69,8 @@ r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
 assert open("fnv1a.rec","rb").read().endswith(b"}\n"), "no final newline"
-assert r["format"] == "vcc-ast-record" and r["version"] == 4
+assert r["format"] == "vcc-ast-record" and r["version"] == 5
+assert (r["config"]["codegen"]["debugLevel"], r["config"]["codegen"]["dwarfVersion"]) == (0, 0)
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
 assert r["unit"]["sha256"] == hashlib.sha256(r["unit"]["document"].encode()).hexdigest()
 assert r["object"]["sha256"] == hashlib.sha256(open("fnv1a.o","rb").read()).hexdigest()
@@ -166,7 +167,7 @@ if "$cc" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec >
    && py 'import json; r = json.load(open("lvsc.rec")); assert r["config"]["codegen"]["stackClashProtection"] is True' \
    && "$cc" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has "matches lvsc.o" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = False; json.dump(r, open("lvscf.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has "stack-clash setting or preprocessing than the record" < k.log \
+   && ! "$cc" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has "stack-clash setting, debug setting or preprocessing than the record" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r, open("lvscd.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has "no member 'config.codegen.stackClashProtection'" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = None; json.dump(r, open("lvscn.rec", "w"))' \
@@ -209,7 +210,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-6\0")
+i = b.index(b"vcc-unit-7\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -235,6 +236,36 @@ if "$cc" -O1 -c lvs.c -o lvs.o -fvcc-ast-record=lvs.rec > r.log 2>&1 && "$cc" -O
    && py 'import json; a = json.load(open("lvs.rec")); b = json.load(open("lvs0rec.rec")); assert b["config"]["codegen"]["optLevel"] == "O0"; assert a["object"]["asmSha256"] != b["object"]["asmSha256"]'; then
   pass "check: an -O1 record names its level and checks, and its assembly (before the note) differs from the -O0 one's"
 else fail "check: -O1 record ($(tail -2 r.log k.log))"; fi
+# The debug settings (version 5, D1b3a): a -g -gdwarf-4 record names
+# level 2 at DWARF 4 and an identity with line rows (debugLines), and
+# checks, with its level and version spelled 2.0 and 40e-1 too; its
+# level edited to 0 is refused by the replayed assembly (the
+# rows), its level edited to 1 (the same assembly) and its version edited
+# by the object's note, and a level 3 or a
+# version at level 0 as not a debug setting.
+dbgrec() {  # IN OUT PYTHON-EDIT: IN's record with r edited
+  py 'import json, sys; r = json.load(open(sys.argv[1])); c = r["config"]["codegen"]; exec(sys.argv[3]); json.dump(r, open(sys.argv[2], "w"))' "$@"
+}
+if "$cc" -g -gdwarf-4 -c lvs.c -o lvg.o -fvcc-ast-record=lvg.rec > r.log 2>&1 \
+   && py 'import json; c = json.load(open("lvg.rec"))["config"]["codegen"]; assert (c["debugLevel"], c["dwarfVersion"]) == (2, 4), c' \
+   && "$cc" --check-ast-record=lvg.rec lvg.o > k.log 2>&1 && has "matches lvg.o" < k.log \
+   && py 's = open("lvg.rec").read()
+for k, v in [("\"debugLevel\":2,", "\"debugLevel\":2.0,"), ("\"dwarfVersion\":4", "\"dwarfVersion\":40e-1")]:
+    assert s.count(k) == 1, k; s = s.replace(k, v)
+open("lvgn.rec", "w").write(s)' \
+   && "$cc" --check-ast-record=lvgn.rec lvg.o > k.log 2>&1 && has "matches lvg.o" < k.log \
+   && dbgrec lvg.rec lvg0.rec 'c["debugLevel"] = 0; c["dwarfVersion"] = 0' \
+   && ! "$cc" --check-ast-record=lvg0.rec lvg.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
+   && dbgrec lvg.rec lvgl.rec 'c["debugLevel"] = 1' \
+   && ! "$cc" --check-ast-record=lvgl.rec lvg.o > k.log 2>&1 && has "debug setting" < k.log \
+   && dbgrec lvg.rec lvgv.rec 'c["dwarfVersion"] = 5' \
+   && ! "$cc" --check-ast-record=lvgv.rec lvg.o > k.log 2>&1 && has "debug setting" < k.log \
+   && dbgrec lvg.rec lvg3.rec 'c["debugLevel"] = 3' \
+   && ! "$cc" --check-ast-record=lvg3.rec lvg.o > k.log 2>&1 && has "debug level is not 0, 1 or 2" < k.log \
+   && dbgrec lvs.rec lvs05.rec 'c["dwarfVersion"] = 5' \
+   && ! "$cc" --check-ast-record=lvs05.rec lvs.o > k.log 2>&1 && has "DWARF version is not 0 at debug level 0" < k.log; then
+  pass "check: a -g -gdwarf-4 record names level 2 at DWARF 4 and checks (spelled 2.0 and 40e-1 too); its level or version edited, a level 3 and a version at level 0 are refused"
+else fail "check: -g record ($(tail -2 r.log k.log))"; fi
 # The level and the visibility together: an -O1 -fvisibility=hidden
 # record of the level-sensitive unit names both (the settings, the
 # identity), and checks; its visibility or its level edited alone is
@@ -256,7 +287,7 @@ if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 &
    && "$cc" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has "matches lvsp1.o" < k.log \
    && "$cc" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has "matches lvsp0.o" < k.log \
    && py 'import json; r = json.load(open("lvsp1.rec")); r["config"]["codegen"]["pie"] = 0; json.dump(r, open("lvsp1x.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" < k.log; then
+   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting or preprocessing than the record" < k.log; then
   pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
 else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
 # The level and the PIC-only model together: a -fPIC -O1 record of a
@@ -273,7 +304,7 @@ if "$cc" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["pic"] = 0; json.dump(r, open("lvcp.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["source"]["pic"] = 0; json.dump(r, open("lvcs.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" < k.log \
+   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting or preprocessing than the record" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvcl.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
   pass "check: a -fPIC -O1 record names pic 2, PIE level 0 and O1 and checks; its code model, its level or its provenance PIC level edited alone is refused"
@@ -390,21 +421,21 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 3.0-style passes; a
+# The numeric members by value: each spelled 5.0-style passes; a
 # fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":4,", "\"version\":4.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+for k, v in [("\"version\":5,", "\"version\":5.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
              ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (3.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (5.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":4," in s
-open("huge.rec","w").write(s.replace("\"version\":4,", "\"version\":4e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":5," in s
+open("huge.rec","w").write(s.replace("\"version\":5,", "\"version\":5e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -648,7 +679,7 @@ __attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 
 C
 if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
   mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
-  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility, stack-clash setting or preprocessing than the record" \
+  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility, stack-clash setting, debug setting or preprocessing than the record" \
     --check-ast-record=expdefh.rec expdef.o
 else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:
@@ -686,13 +717,15 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":4,/"version":5,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":5,/"version":6,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the debug settings" "another version" \
+  --check-ast-record=<(sed 's/"version":5,/"version":4,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the level in the identity" "another version" \
-  --check-ast-record=<(sed 's/"version":4,/"version":3,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":5,/"version":3,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the visibility" "another version" \
-  --check-ast-record=<(sed 's/"version":4,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":5,/"version":2,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the edition" "another version" \
-  --check-ast-record=<(sed 's/"version":4,/"version":1,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":5,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.
