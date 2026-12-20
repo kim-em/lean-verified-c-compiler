@@ -191,7 +191,7 @@ also with a floating computation type: *Floating compound assignment and
 `nullptr_t` loads, stores and comparisons (*Small constructs*), and `call` (direct, through a function pointer, internal or external);
 also `compoundLit` and `stmtExpr`, with the refusals of *Compound
 literals and statement expressions* (the intake still rejects both
-nodes), and structure and union values (lvalue conversion, assignment,
+nodes, but for a statement expression at statement position), and structure and union values (lvalue conversion, assignment,
 arguments and results: *Structures and unions as values*; the intake
 does not accept them yet).
 Statements: `expr`, `init` (scalar stores into the object, an element or
@@ -330,7 +330,7 @@ parameters, `slice.call`, `Typed.callArity`), volatile objects in the intake
 (volatile reads, stores, and integer and pointer compound assignment and
 `++`/`--` have rules: *Volatile accesses*, *Volatile read-modify-write*;
 those with a floating computation type have none yet), compound literals and
-statement expressions in the intake (the semantics has their rules: *Compound literals and statement
+statement expressions other than at statement position in the intake (the semantics has their rules: *Compound literals and statement
 expressions*), the builtins other than those of *Builtins*,
 atomics (the semantics has their rules: *Atomics*; the
 intake refuses them). Thread-local storage has its semantics (*Thread-local
@@ -5867,9 +5867,17 @@ does not get this rule.
 
 The semantics gives rules to compound literals (C17 6.5.2.5) and to GNU
 statement expressions (GCC's manual, *Statement Exprs*) ahead of the
-compiler. The intake still refuses every `compoundLit` and `stmtExpr`
-node (`Slice`, `slice.expr`), so no proof uses these rules yet, and no
-program the intake accepts reaches the states they leave stuck. A
+compiler. The intake still refuses every `compoundLit` node, and every
+`stmtExpr` node (`Slice`, `slice.expr`) but one at statement position
+(`Frontend.Stmt.voidStmtExpr?`): the whole of an expression statement,
+alone, under a conversion to `void`, or as the right operand of a comma
+whose left operand is a `(void) sizeof` constant (glibc's `assert` in a
+GNU dialect), with no objects and no value, whose statements have no
+label, jump, declaration or `switch` (`seStmtOk`; `slice.stmt-expr`).
+Such a statement runs by `Step.stmtExprS`, its statements and
+`Step.stmtExprVoid`, which the proofs use; no other rule of this
+section is reached by a program the intake accepts, nor any state they
+leave stuck. A
 file-scope literal has no such node: the frontend lowers it to a static
 object and an address initialiser, which the intake checks as globals
 and the existing startup semantics initialises (*Storage*, below). That
@@ -6331,8 +6339,10 @@ the intake and the semantics. Strict C17 rejects it at file scope
   `Step.initS` and keeps its old bytes until the steps write them, so an
   initialiser that reads an element not yet written sees the earlier
   value, not zero. So
-  when the intake accepts statement expressions, `slice.goto-reinit` must
-  cover jumps inside them (`Step.gotoInS`) too.
+  when the intake accepts labels in statement expressions (it refuses
+  them at statement position, `slice.stmt-expr`, and every other
+  statement expression), `slice.goto-reinit` must cover jumps inside
+  them (`Step.gotoInS`) too.
 * **Jumping in** (GCC: not permitted), by `goto` or by a `switch`'s
   `case` or `default` label, is refused by the frontend
   (`stmt.jump-into-stmt-expr`; `frontend_stmt_expr_jump_into`). So no

@@ -2007,6 +2007,37 @@ private def has (id : String) (src : String) : Bool :=
 -- statement expression.
 #guard ids? "int f(int n) { int r = 0; ({ int a[n]; a[0] = 42; (void)(r = a[0]); }); return r; }" ==
   some ["slice.type", "slice.expr"]
+-- A statement expression at statement position (`Stmt.voidStmtExpr?`):
+-- with no objects and no value, as the whole expression statement, under
+-- a conversion to `void`, or as glibc's `assert` makes it, the comma after
+-- a `(void) sizeof` constant. Its statements are checked as statements,
+-- another such statement expression among them.
+#guard ids? "int f(int x) { ({ x++; ; }); return x; }" == some []
+#guard ids? "int f(int x) { (void)({ if (x) x = 1; }); return x; }" == some []
+#guard ids? ("void abort(void); int f(int x) { ((void) sizeof ((x) ? 1 : 0), " ++
+  "__extension__ ({ if (x) ; else abort(); })); return x; }") == some []
+#guard ids? "int f(int x) { ({ while (x) { x--; } }); return x; }" == some []
+#guard ids? "int f(int x) { ({ ({ x++; ; }); ; }); return x; }" == some []
+-- Its statements are checked as any: a value outside the slice in them is.
+#guard ids? "int f(int x) { ({ x = ({ x; }); ; }); return x; }" == some ["slice.expr"]
+-- A label, a jump (also a `break` of a loop inside it), a declaration in
+-- a block inside it, or a `switch`, in its statements: `slice.stmt-expr`.
+#guard ids? "int f(int x) { ({ if (x) goto out; ; }); out: return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { for (;;) { ({ break; ; }); } return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { for (;;) { ({ continue; ; }); } return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { for (;;) { ({ for (;;) break; ; }); } return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { ({ if (x) return 1; ; }); return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { ({ { int t = 1; x = t; } ; }); return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { ({ switch (x) { default: ; } ; }); return x; }" == some ["slice.stmt-expr"]
+#guard ids? "int f(int x) { ({ l: x++; ; }); return x; }" == some ["slice.stmt-expr"]
+-- Not at statement position, or with objects or a value: the node, which
+-- `slice.expr` refuses.
+#guard ids? "int f(int x) { ({ int t = 1; x = t; ; }); return x; }" == some ["slice.expr"]
+#guard ids? "int f(int x) { ({ x; }); return x; }" == some ["slice.expr"]
+#guard ids? "int f(int x) { ({ (void)({ x++; ; }); }); return x; }" == some ["slice.expr"]
+#guard ids? "int f(int x) { ((void)0, ({ x++; ; })); return x; }" == some ["slice.expr"]
+#guard ids? "int f(int x) { int y = ({ x++; x; }); return y; }" == some ["slice.expr"]
+#guard ids? "int f(int x) { return ({ x++; ; }), x; }" == some ["slice.expr"]
 -- A `goto` out of a statement expression in an `asm` operand, from a VLA's
 -- scope (wrapped in its `vlaExit` since lean-c-frontend#197): refused, as an
 -- `asm` statement.

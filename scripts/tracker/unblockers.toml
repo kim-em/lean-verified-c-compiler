@@ -732,6 +732,13 @@ code = "slice.expr"
 match = "statement expression"
 unblocker = "gnu-ext"
 
+# A statement expression at statement position (Stmt.voidStmtExpr?) whose
+# statements have a label, a jump, a declaration or a switch: the rest of
+# the statement-expression extension, after PR 1 (gnu-ext).
+[[rule]]
+code = "slice.stmt-expr"
+unblocker = "gnu-ext"
+
 # A pointer subtraction whose element size is 2^63 bytes or more
 # (Slice.ptrDiffScaleOk): a size bound, as the bounds.* refusals are, not
 # an aggregate. The frontend's declarators refuse such types, so no
