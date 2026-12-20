@@ -10884,7 +10884,8 @@ inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
 the attributes, but for an explicit default or hidden visibility
 (`SymbolAttrs.visOnly`, with `Linked.WF.visDef`: *Visibility and
-interposition*), and inline-only definitions (`Linked.WF`). Common
+interposition*), and inline-only definitions among a unit's `functions`
+(`Linked.WF`; `sharedFunctions` is not looked at). Common
 symbols (`GlobalVar.common`): *Common symbols*, under *Linking*; the
 intake rejects them.
 Units that have the attributes get their meaning from **symbol
@@ -11449,8 +11450,9 @@ resolution drops them.
   attribute (other than on a declaration that is inert, `Linked.inertObj`,
   `Linked.inertFun`: a declaration, not an alias, whose symbol the link
   does not have and no typed initialiser of its unit names), an
-  inline-only definition or a common symbol (which the template may
-  enlarge, with GNU as's `.comm c,8,32`, or define) is refused (**model
+  inline-only definition among `functions` or a common symbol, that is,
+  every link that is not `Linked.plain` (a template may enlarge a common
+  symbol, with GNU as's `.comm c,8,32`, or define it), is refused (**model
   restriction**; `ResolveOK.asmPlain`, `asmTemplates`;
   `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`,
   `frontend_asm_bound`, `common_asm_refused`). One section of a unit holds one kind of
@@ -11901,7 +11903,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | an alias whose target is internal in another unit declaring the alias | `AliasOK` | `alias_static_clash_refused` |
 | a modifiable object in `.data.rel.ro` | `objSection` (`sectionOK`) | `section_names` |
 | an external reference to `__start_S` or `__stop_S` for a section `S` of the units named by C identifier characters, which neither a unit nor the environment defines | `noBounds` (`boundSyms`, `boundRef`, `boundsFree`) | `section_bounds_refused`, `typed_bounds_refused`, `pack_bounds_not_live` |
-| a non-empty `asm` template of units with something to resolve (an attribute other than on an inert declaration, an inline-only definition, or a common symbol: `Linked.plain`) | `asmPlain` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `common_asm_refused` |
+| a non-empty `asm` template of units that are not `Linked.plain` (an attribute other than on an inert declaration, an inline-only definition among `functions`, or a common symbol) | `asmPlain` (`asmTemplates`) | `asm_bound_refused`, `asm_macro_bound_refused`, `asm_weak_refused`, `common_asm_refused` |
 | two kinds of entity (code, modifiable data, read-only data) in one section of a unit | `sectionKinds` | `section_conflict_refused`, `section_2d_const_refused` |
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |

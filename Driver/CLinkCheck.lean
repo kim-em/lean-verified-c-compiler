@@ -736,28 +736,40 @@ def volHeldComp : QualType → Option Nat
 /-- The composites still to look at (`todo`) have a member with a
 volatile part (`C.hasVolatile` of its type, or a composite it holds,
 at any depth): a walk of the table `cs` with the composites seen
-(`seen`), each looked at once, so its cost is the members of the
-composites it reaches. Out of fuel it answers `true` (the caller then
-refuses). -/
+(`seen`), each looked at once and skipped after (`dropWhile`), so its
+cost is the members of the composites it reaches. The fuel counts the
+composites looked at; out of it, the walk answers `true` (the caller
+then refuses). -/
 def volMembersB (cs : Array Composite) : Nat → List Nat → Std.HashSet Nat → Bool
   | 0, _, _ => true
-  | _ + 1, [], _ => false
-  | fuel + 1, c :: todo, seen =>
-    if seen.contains c then volMembersB cs fuel todo seen else
-    match cs[c]? with
-    | none => volMembersB cs fuel todo (seen.insert c)
-    | some k =>
-      k.members.any (fun m => hasVolatile m.type) ||
-        volMembersB cs fuel (k.members.toList.filterMap (volHeldComp ·.type) ++ todo) (seen.insert c)
+  | fuel + 1, todo, seen =>
+    match todo.dropWhile seen.contains with
+    | [] => false
+    | c :: todo =>
+      match cs[c]? with
+      | none => volMembersB cs fuel todo (seen.insert c)
+      | some k =>
+        k.members.any (fun m => hasVolatile m.type) ||
+          volMembersB cs fuel (k.members.toList.filterMap (volHeldComp ·.type) ++ todo) (seen.insert c)
 
 /-- An object of type `t`, with the table `cs`, has a volatile part at
 any depth (`C.VolPart`), or the walk ran out of fuel: decided at the
-cost of the members of the composites it holds, with no volatile ranges
-computed. The fuel covers every composite once and every member's push
-once. -/
+cost of the members of the composites it holds (none for a type that
+holds no composite), with no volatile ranges computed. The fuel covers
+every entry of the table once. -/
 def volPartB (cs : Array Composite) (t : QualType) : Bool :=
   hasVolatile t ||
-    volMembersB cs (cs.size + cs.foldl (fun n k => n + k.members.size) 0 + 2) (volHeldComp t).toList {}
+    match volHeldComp t with
+    | none => false
+    | some c => volMembersB cs (cs.size + 1) [c] {}
+
+/-- `commonsOKB` without its comparison of volatile bytes: which
+diagnostic a failure gets (`coreProblemWith`). -/
+def commonsBaseB (L : Linked) (s : Sym) : Bool :=
+  (L.objDecls s).all fun d => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
+    match objSize L.target (L.comps d.1) d.2.type.ty with
+    | some _ => (L.objDecls s).all fun d' => !d'.2.common || decide (d'.2.align = d.2.align)
+    | none => false)
 
 /-- Some common definition of `s` has a volatile part (`volPartB`). -/
 def commonsVolB (L : Linked) (s : Sym) : Bool :=
@@ -1178,7 +1190,11 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
             s!"'{s.name}' is a thread-local object (_Thread_local, __thread), which the compiler does not support yet"
         else s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
       else if symOKPre true KC L s && !commonsOKB L s then
-        if commonsVolB L s then
+        if !((L.objDecls s).all (·.2.threadLocal) || (L.objDecls s).all (!·.2.threadLocal)) then
+          s!"the declarations of '{s.name}' do not agree on _Thread_local (C11 6.7.1p3: C.Linked.WF.tlsAgree)"
+        else if !commonsBaseB L s then
+          s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+        else if commonsVolB L s then
           s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
         else
           s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"

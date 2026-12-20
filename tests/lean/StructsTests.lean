@@ -653,6 +653,22 @@ theorem link_commons_vol : Driver.CLinkCheck.wfCheck commonsVol = false := by
 -- The refusal names #979.
 #guard (((Driver.CLinkCheck.coreProblem commonsVol).getD "").splitOn "#979").length == 2
 
+/-- A common `volatile int c`, and the same with `_Alignas(16)`. -/
+def gcVol : GlobalVar := { C.SemTestsCommon.gc with type := .mk (.int .int) { volatile := true } none }
+
+def gcVol16 : GlobalVar := { gcVol with align := 16 }
+
+-- An alignment mismatch is reported as such, not as #979's limit.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2
+
+-- So is a disagreement on `_Thread_local` (a third unit's thread-local
+-- declaration of `c`).
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[gcVol] #[],
+  C.SemTestsLinkAttrs.unitOf #[{ C.SemTests.gv "c" .external .declaration with
+    type := gcVol.type, threadLocal := true }] #[]])).getD "").splitOn "_Thread_local").length == 2
+
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/
 def linkedAt (ca cb : Array Composite) (ia ib : Nat) : C.Linked :=
