@@ -207,7 +207,7 @@ theorem term_uses (h : RunAt a' [] term' a [] term l b done) :
   have := h.temps x (by rw [liveBefore_nil]; exact mem_liveOut.mpr (.inl hx))
   rw [h.done_eq] at this; exact this
 
-theorem retVal_eq {r : Option AExpr} (h : RunAt a' [] term' a [] (.ret r) l b done) :
+theorem retVal_eq {r : Option AExpr} (h : RunAt a' [] term' a [] (.ret r []) l b done) :
     retVal instrSem (gs.map ssa) a' (r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
       retVal instrSem gs a r := by
   cases r with

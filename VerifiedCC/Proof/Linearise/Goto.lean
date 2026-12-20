@@ -340,7 +340,7 @@ theorem goto_spec {a : Lc.Act} (hck : a.fn.check = true) (hinj : SlotsInj a.slot
     have hbkpre : BuildK a'.slots pre k.base K := hbk.congr fun x hx => hout x fun h => hdisj x hx (mem_frameSlots.1 h)
     have hall := hbkpre.append hbk'
     rw [← hfs, hbase] at hall
-    have htop : KI a.fn.body (lineariseFunc a.fn) a'.slots [] (.scope bs .stop) ([], .ret none) := by
+    have htop : KI a.fn.body (lineariseFunc a.fn) a'.slots [] (.scope bs .stop) ([], .ret none []) := by
       refine .top ?_
       rw [hPdef, ← hbs]
       exact List.map_congr_left fun x hx => hout x fun h => hfP x (hrestF x (mem_frameSlots.1 h)) hx

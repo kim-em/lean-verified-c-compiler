@@ -108,13 +108,13 @@ theorem branch_inv {w : Bits} {s : Bool} {c' : Expr (.int w s)} {t' f' : Edge}
   | ret => cases hc
   | trap => cases hc
 
-theorem ret_inv {r' : Option AExpr} (h : RunAt a' body' (.ret r') a body term l b done) :
-    ∃ r, term = .ret r ∧ r' = r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body))) := by
+theorem ret_inv {r' : Option AExpr} (h : RunAt a' body' (.ret r' []) a body term l b done) :
+    ∃ r, term = .ret r [] ∧ r' = r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body))) := by
   have hc := h.cterm
   cases term with
   | jump e => cases hc
   | branch => cases hc
-  | ret r => cases hc; exact ⟨r, rfl, rfl⟩
+  | ret r f => cases hc; exact ⟨r, rfl, rfl⟩
   | trap => cases hc
 
 theorem trap_inv (h : RunAt a' body' Term.trap a body term l b done) : term = .trap := by
