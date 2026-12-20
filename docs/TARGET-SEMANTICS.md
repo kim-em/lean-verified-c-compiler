@@ -416,10 +416,16 @@ Steps:
   reads `rsp - 16`). And `btc qword [rsp - 8], rcx` is a stack access
   when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
   the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
-  moves the address (`rcx = 64` accesses `rsp`). The base must be `rsp`: an access through another
+  moves the address (`rcx = 64` accesses `rsp`). At a narrower address
+  size both conditions apply, the word offset being added modulo the
+  address size before the zero extension: `bt dword [esp - 8], ecx` is a
+  stack access exactly when `rsp - 8` lies below `2^32` and
+  `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
-  witnesses it. This holds whatever the operation:
+  witnesses it (an instruction's implicit stack access is classified on
+  its own: the return-address push of `call [rax]` is one,
+  `ImplicitStackFault` below). This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
   `inc`, the shifts, the bit tests, `push [m]`, `pop [m]`, `call [m]` and
   `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
@@ -434,8 +440,10 @@ Steps:
   at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
   bit index access their operand displaced by the word offset. `lea` and
   `prefetch` access no memory. A memory
-  operand is on the stack when its base is `rsp` (any index and
-  displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
+  operand is on the stack when its base is `rsp` and it has no segment
+  override (`OnStack`; any index and displacement, and `StackAddr` then
+  checks the address; an `fs:` or `gs:` operand adds that segment's
+  base, so `fs:[rsp]` is not on the stack); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
   whatever the explicit operand (the implicit access uses all of `rsp`; the
   address size governs only the explicit operand):
@@ -712,7 +720,7 @@ since a foreign definition may win: PR 18's third review); no
 object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
-a non-`const` object (C17 6.7.3p6; a declaration and its definition have
+a non-`const` object (C17 6.7.3p7; a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
 extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
@@ -1244,9 +1252,13 @@ six) and legacy `extInj` over the link's externs, until their removal
 from the open path (#552). Besides `Boundary`, `Open.LinkLoaded` asks `objsFit`: every
 object in `objs` whose name the symbol table defines as an object is
 defined at least as large as its declarations (the C semantics gives an
-environment object a block of the declared size, `C.InitBlock.objEnv`;
-a smaller foreign definition makes the declarations incompatible, C11
-6.2.7p2). `objsFit` is decidable, for a link check to establish.
+environment object a block of the declared size, `C.InitBlock.objEnv`,
+and a smaller foreign definition would leave bytes the units may access
+but the environment owns). `objsFit` compares sizes only: an ELF
+symbol's size establishes nothing about the C types of the declarations
+(C11 6.2.7p2 is a question about types, and a foreign definition may
+have none, in assembly say), so a link it refuses need not be undefined
+C. `objsFit` is decidable, for a link check to establish.
 Each entry of `objs` carries the declarations' size and alignment (the
 frontend's `GlobalVar.align`, `_Alignas` included, as the lowering
 aligns the object). It also asks `declsFit` (integration round 3),
@@ -1377,9 +1389,13 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 ## Volatile accesses (milestone 4; decision 50, `Target/X64/Open.lean`, `Event.lean`, `Abi.lean`)
 
 Every access to a volatile object is an event of the C semantics,
-`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*).
-An ordinary and a volatile access can use the same instruction, so the
-target cannot tell them apart from the bytes. Since PR C2c the target
+`C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
+except a volatile atomic exchange, whose one event is
+`C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`,
+docs/C-SEMANTICS.md, *Atomics*). *Matching* below has no case for
+`volRMW`, so no machine event matches it; the intake refuses every
+atomic operation (`slice.atomic`). An ordinary and a volatile access
+can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target
 does not try: every data access of ours is in a machine event (*Labels*
 above), and the trusted relation decides which accesses are the source's
 volatile ones (*Matching*, below), against the static volatile ranges,
@@ -1511,7 +1527,7 @@ source access is matched in order, and the target may make others.
 bytes, `Open.Ops.read` and `Open.Ops.write`, are its own operations,
 `EnvOp`s, not volatile events.) At the source, an access through a
 non-volatile lvalue that touches an object defined `volatile` is
-undefined (C17 6.7.3p6, `C.RedUB.volObj`, `C.VolTouch`), so an
+undefined (C17 6.7.3p7, `C.RedUB.volObj`, `C.VolTouch`), so an
 unmatched target access there, which ends the matched part, is allowed
 for the storage both models track: the objects of our units with static
 storage whose type has a volatile part (here) and whose blocks record
@@ -1625,11 +1641,19 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares and uses is in the footprint where the linked model keeps
+  declares and uses (a use is a reference of a unit's definitions,
+  `C.usedSyms`, so a global only declared counts as undeclared) is in
+  the footprint where the linked model keeps
   its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
   symbol of modelled size 0, a writable assembly `count` with no
-  `.size`, say, reserves no byte), so a foreign function returning its
-  address cannot announce a span that meets that extent; outside the
+  `.size`, say, reserves no byte). When a foreign function returns its
+  address, a response announcing a span that meets that extent can be
+  a target step (`Open.Ops.alloc` has no footprint check); in the
+  source, under the statements' premise that `E.imageArea` covers the
+  footprint, the allocation is a bad operation
+  (`C.Mem.EnvBadOps.allocBad`) when the return has an admissible shape
+  and its operations before the allocation are permitted, so the
+  guarantee ends at that return (`Open.footprint`); outside the
   image area, an announcement is still subject to the allocation's
   other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
   8 (d)).

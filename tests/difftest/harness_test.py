@@ -3,7 +3,9 @@
 """Unit tests of the differential and ABI harnesses' building blocks
 (docs/TESTING.md, *Self-tests*): each test is a regression for a way the
 harnesses could pass without testing anything. Run by quick.sh; prints
-one PASS/FAIL line per test and exits non-zero if any fails.
+one PASS/FAIL line per test (or a SKIP line for a test the host cannot
+run: no compiler with -ftrivial-auto-var-init, no sanitizer build) and
+exits non-zero if any fails.
 
 Usage: python3 -I harness_test.py
 """

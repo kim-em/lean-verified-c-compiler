@@ -405,11 +405,14 @@ theorem frontend_stmt_expr_jump_into : True := by
       | .ok _ => throwError m!"{src}: the jump into is accepted"
   trivial
 
-/-- A GNU range designator whose value has no side effects,
-`(int[3]){[0 ... 1] = i, [2] = ++i}`, is a store per element of the
-range, each with the same value expression (here `i`): the semantics
-evaluates it once and holds the value for both stores (`litHold`,
-`SemTestsCompLit.lit_range_once`), as GCC does, so a sibling's `++i`
+/-- A GNU range designator whose value the frontend deems free of side
+effects, `(int[3]){[0 ... 1] = i, [2] = ++i}`, is replicated: a store
+per element of the range, each with the same value expression (here
+`i`; checked here with the frontend's `==` on expressions, and that
+`++i`'s differs). The semantics' hold step (`Red.litHold`) holds the
+value evaluated for one of these stores for every pending store with
+the same expression term (`litHold`, `SemTestsCompLit.lit_range_once`), so
+it is evaluated once, as GCC 11.5 at `-O0` does, and a sibling's `++i`
 cannot fall between two reads. -/
 theorem frontend_lit_range_shared : True := by
   run_tac do
@@ -432,9 +435,12 @@ the second. The semantics evaluates a literal's values in any order
 value, `convAtWrite`, only as the first pending one), so without a
 guard a store could read the temporary before it is assigned. The
 semantics refuses a literal whose store assigns it (`RangeTemp`,
-`SemTestsCompLit.lit_range_temp_stuck`), the shape checked here, and the
-intake refuses the temporary (`Slice.isRangeTemp`, `slice.range`) for
-literals as for declarations. -/
+`SemTestsCompLit.lit_range_temp_stuck`), and the intake refuses the
+temporary (`Slice.isRangeTemp`, `slice.range`) for literals as for
+declarations. Checked here: that the function has such a temporary
+among its locals, and that the literal has two steps, the first a store
+assigning a `__range.` local; the second step's expression (that it
+reads the temporary) is not checked. -/
 theorem frontend_lit_range_temp : True := by
   run_tac do
     match parse "int f(void) { int i = 0; int *p = (int[2]){[0 ... 1] = ++i}; return p[1]; }" with

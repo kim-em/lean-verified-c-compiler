@@ -188,7 +188,7 @@ structure Component where
   pieces : List Piece
   defs : List SymDef
   /-- For one of our units: the objects it defines or declares that its
-  code may modify (C17 6.7.3p6: not `const`), by label, with their sizes;
+  code may modify (C17 6.7.3p7 (N1570's p6): not `const`), by label, with their sizes;
   see `LinkError.readOnlyObject` and `Linked.relroKept`. -/
   writable : List (Label × Nat) := []
   /-- For one of our units, its table of volatile accesses: for each
@@ -233,9 +233,12 @@ Codex's second review of PR #142) that is no symbol `c` defines (a
 symbol's label is erased when its definition is preempted, `erase`, and
 the name would then resolve to the winner's address; Codex's first
 review). Any other label of the link is distinct
-(`LinkError.duplicateLabel`). The other entries are dropped, so their
-instructions are no volatile accesses, and one of theirs that touches a
-volatile range has no step. -/
+(`LinkError.duplicateLabel`). The other entries are dropped. No step
+reads the table (`Linked.vols`): since abi-match PR C2c the open
+semantics has no volatile-access gate, and the volatile accesses at the
+target are related to the source's by `Abi.AccsMatch`, over the volatile
+ranges (`Open.volRangesOf`), so a dropped entry changes no step
+(docs/TARGET-SEMANTICS.md, *The table*). -/
 def ownVols (c : Component) : List (Label × VolAcc) :=
   c.vols.filter fun e => c.instrLabels.contains e.1 && !c.defs.any (·.name == e.1)
 
@@ -295,8 +298,8 @@ inductive LinkError where
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
   overlaps the `.rodata` hull (`Linked.toImage`):
-  for instance a non-`const` declaration (C17 6.7.3p6, 6.2.7p2) that a
-  foreign `.rodata` definition satisfies, where a store the source permits
+  for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),
+  6.2.7p2) that a foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
   marks it read-only (`Lower.global`, Integration A), so the units never
   store to it and a foreign `.rodata` definition of it links. -/

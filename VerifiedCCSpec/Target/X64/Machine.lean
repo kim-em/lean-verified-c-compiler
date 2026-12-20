@@ -62,13 +62,15 @@ that exhaustion is witnessed by an actual stack access or probe (PLAN.md,
 *Finite stack*). The faulting access is a stack access when every
 instruction at `pc` is a stack operation (`StackOp`: it accesses memory
 only at its implicit stack access and its memory operands, at least one
-access, every memory operand based on `rsp`) each of whose memory
-operands addresses the stack slot it names (`StackInstrAt`, `StackAddr`:
+access, every memory operand based on `rsp` with no segment override, so
+that an instruction with an `fs:[rsp]` operand is not one) each of whose
+memory operands addresses the stack slot it names (`StackInstrAt`, `StackAddr`:
 the address Kraken computes, at the instruction's address size, is
 `rsp + disp` at the 64-bit address size; so `[esp - 8]` is the stack slot
-`[rsp - 8]` exactly when the truncation does not move it, and
-`[rsp + rcx*8 - 8]` exactly when the index and any bit-test word offset
-together contribute nothing); or
+`[rsp - 8]` exactly when the truncation does not move it, or, for a bit
+test with a register bit index, exactly when its word offset and the
+truncation together do not, and `[rsp + rcx*8 - 8]` exactly when the
+index and any bit-test word offset together contribute nothing); or
 when the fault is
 that of the instruction's implicit stack access (`ImplicitStackFault`): a
 write at `rsp - n` by `push` of `n` bytes or at `rsp - 8` by `call`, a
@@ -611,16 +613,21 @@ def Operation.ImplicitStack {w : Width} : Operation w → Prop
 /-- An operation that accesses the stack and nothing else in memory: it
 accesses memory (implicitly on the stack, `Operation.ImplicitStack`, or
 through at least one memory operand), and every memory operand it
-accesses is based on `rsp` (`OnStack`; `StackInstrAt` checks the
-addresses, displaced by `Operation.wordOffset`). So, whatever the
+accesses is based on `rsp` with no segment override (`OnStack`, which an
+`fs:[rsp]` operand fails; `StackInstrAt` checks the addresses, displaced
+by `Operation.wordOffset`). So, whatever the
 operation (`mov`, `movzx`, `add`, `cmp`, `xchg`, `call [m]`, `jmp [m]`,
 `bt`/`bts`/`btr`/`btc [m], r`, ...), a refused access is a stack access
 through `StackInstrAt` exactly when the operation is a `StackOp` and
 every explicit memory operand addresses its stack slot (`leave`, whose
 memory accesses `Operation.memOperands` does not list, never is); `movs` and `stos`, which access memory away
-from their operands, never are this way. An implicit stack access can
-qualify on its own (`ImplicitStackFault`: the push of `call [rax]`, its
-explicit operand off the stack). -/
+from their operands, never are this way. This characterises
+`StackInstrAt` only, not every stack access: a fault of the implicit
+stack access qualifies on its own (`ImplicitStackFault`, in
+`StackFaultAt`), whatever the explicit operands, so the return-address
+push of `call [rax]` and the push of `push qword [rbx]` are stack
+accesses although neither operation is a `StackOp` (its explicit operand
+is off the stack), while their explicit operand's load is not. -/
 def StackOp {w : Width} (op : Operation w) : Prop :=
   match Operation.memOperands op with
   | some as => (Operation.ImplicitStack op ∨ as ≠ []) ∧ ∀ a ∈ as, OnStack a
@@ -673,7 +680,8 @@ memory operand of `op` (eighteenth review): for a bit test `bt`, `bts`,
 `btr` or `btc [m], r` of width `w` with a register bit index
 (`Operation.offsetReg`), the bit index `r` (signed) divided by `w` bits,
 rounded down, times `w` bytes, so the word holding bit `r` counted from
-`m` (Kraken's `Operation.interp`, `wordOff`); `0` for every other
+`m` (Kraken's `MachineData.bitTest`, which `Operation.interp` runs for
+all four bit tests, its `wordOff`); `0` for every other
 operation. With registers `r` at the start of the step: Kraken reads the
 register before it changes one. -/
 def Operation.wordOffset {w : Width} (r : Reg64s) (op : Operation w) : Int :=

@@ -1680,10 +1680,12 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 
 /-! ### GNU range designators without a temporary
 
-A GNU range designator (`[lo ... hi] = x`) whose value has no side
-effects gets no `__range.N` temporary (`checkLocal`): the frontend gives
-each element of the range a store of the same elaborated `x`, at the same
-position, so `x` is evaluated once per element. GCC's documentation
+A GNU range designator (`[lo ... hi] = x`) whose value the frontend's
+conservative classifier deems free of side effects gets no `__range.N`
+temporary (`checkLocal`); one it deems effectful gets one even when it has
+no side effect (every call, for instance). For the former the frontend
+gives each element of the range a store of the same elaborated `x`, at the
+same position, so `x` is evaluated once per element. GCC's documentation
 promises only that its side effects happen once; GCC can recompute a
 side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
@@ -2689,9 +2691,10 @@ def CType.boolHeld : CType → Bool
   | _ => false
 
 mutual
-/-- The type holds a type the semantics does not model at any depth
-through pointers, arrays and function types: a complex or atomic type
-(the semantics has no values of either: a restriction). -/
+/-- The type holds a type the slice does not admit at any depth
+through pointers, arrays and function types: a complex or atomic type.
+The semantics has rules for both (`Complex.lean`, `Atomic.lean`); the
+slice refuses them until the compiler supports them: a restriction. -/
 def CType.unmodelled : CType → Bool
   | .complex _ | .atomic .. => true
   | .pointer q | .array q _ => QualType.unmodelled q
@@ -3222,8 +3225,15 @@ member naming an enumerated type, or holding a complex or atomic type
 function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
-type with its compatible integer type too, 6.7.2.2p4), but has no values of them, and `memberOk` keeps them out of the entries held by value
-but not of those reached through a pointer member. An unused declaration's type
+type with its compatible integer type too, 6.7.2.2p4), so the comparison
+is not what this keeps out. The reasons differ by type. An enumerated
+type's values are carried through its compatible integer type, but the
+semantics has no load of an enumerated member object (`memberOk`). Complex
+values have semantic rules (`Complex.lean`) and atomic objects have atomic
+operations (`Atomic.lean`), but the compiler's slice admits neither type
+(`CType.unmodelled`): their compiler support is pending. `memberOk` keeps
+these members out of the entries held by value but not of those reached
+through a pointer member. An unused declaration's type
 is compared only if another unit defines or uses its symbol: the
 driver's link check refuses such a declaration then
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration

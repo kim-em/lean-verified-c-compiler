@@ -3482,10 +3482,13 @@ sixth review of PR #142).
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
 
 `Linked.Resolves` and what it requires (`Linked.ResolveOK`), in
-`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. The compiler's
-slice still refuses every inline-only definition, and every attribute on
-a definition or on a declaration that a definition refers to (it does
-not look at other declarations).
+`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. When these
+mutations were added (semantics first), the compiler's slice refused
+every inline-only definition, and every attribute on a definition or on
+a declaration that a definition refers to (it does not look at other
+declarations). It still refuses the inline-only definitions; of the
+attributes it now admits a visibility alone, the default or hidden
+(`Slice.checkAttrs` in `VerifiedCCSpec/Frontend/Slice.lean`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

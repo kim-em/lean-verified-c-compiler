@@ -600,8 +600,10 @@ theorem store_heap_ok :
   ⟨_, .instr rfl, nofun⟩
 
 /-- ... and nothing else: not the padding after a read-only object, nor
-mapped foreign bytes, nor a symbol of the units an allocation of the
-environment covers. -/
+mapped foreign bytes, nor the read-only `k` when an allocation of the
+environment covers it (the heap arm of `writableB` grants nothing in a
+symbol's extent; a writable declared object such as `y` would stay
+writable through its own arm). -/
 theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
   .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
 theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=

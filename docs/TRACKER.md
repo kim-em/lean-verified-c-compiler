@@ -48,7 +48,8 @@ own page.
 
 ```sh
 bench/fetch.sh coremark embench-iot benchmarksgame sqlite lua expat zlib inih \
-  nauty quake glibc-libm linux-lib lean4-compile-bench
+  nauty quake glibc-libm linux-lib lean4-compile-bench b-con-crypto wjcryptlib \
+  siphash blake2 monocypher tiny-aes tiny-regex heatshrink jsmn branchless-utf8 sha-2
 python3 -I scripts/tracker/collect.py --lean-cc .lake/build/bin/lean-cc --out results.json
 python3 -I scripts/tracker/generate.py --results results.json --bench bench/results/*.json --out site
 ```
@@ -563,9 +564,12 @@ the repository's x86-64 target (docs/PROFILE.md):
 | `wjcrypt-aes` | `[wjcryptlib]` | Unlicense | FIPS 197 (2001) appendix C, the 128-, 192- and 256-bit keys, encrypted and decrypted |
 | `zlib-adler32` | `[zlib]` (the milestone 5 record) | Zlib | Adler-32 of "Wikipedia", and a 100000-byte input whole, in pieces, and in two halves combined |
 
-The other rows are compiled only: a backlog of real code that lean-cc
-does not take yet, each shown on the index with what blocks it. They are
-the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
+The other rows are compiled only (they have no driver, so they are not
+linked or run): a backlog of real code, each row that lean-cc does not
+take yet shown on the index with what blocks it. Some of them compile
+already (WjCryptLib's MD5, RC4, SHA-256 and SHA-512, `branchless-utf8`
+and amosnier's SHA-256, say): being compiled only is the row's
+configuration, not a refusal. They are the rest of `[b-con-crypto]` (AES, Blowfish, DES) and of `[wjcryptlib]`
 (the AES modes, MD5, RC4, SHA-1, SHA-256, SHA-512), and `[siphash]`
 (SipHash and HalfSipHash), `[blake2]` (BLAKE2b and BLAKE2s, `ref/`),
 `[monocypher]`, `[tiny-aes]`, `[tiny-regex]`, `[heatshrink]`, `[jsmn]`
@@ -844,10 +848,11 @@ program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
-each link), so an edit between invocations drops the theorem; an edit
-made and reverted within a single compiler invocation is not detected
-(the digests bound what was on disk between invocations, not what one
-compiler read).
+each link), so a disagreement at any of these samples drops the
+theorem; an edit made after one sample and undone before the next,
+within one compiler invocation or between two, is not detected (the
+digests bound what was on disk at the samples, not what a compiler
+read).
 The page does not check the proofs: the `theorems` area of `tests/run.sh` does (below).
 
 *What a theorem is about.* Its subject is the unit recorded in the

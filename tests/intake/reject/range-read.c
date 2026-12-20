@@ -4,8 +4,11 @@
    the value, so i is read once per element. The semantics makes the
    stores in list order but evaluates the values in any order (C17
    6.7.9p23), so ++i can come between the two reads, giving {0, 1, 1}
-   and a division by zero; GCC evaluates the value
-   once, so a[0] == a[1] and f returns 1. A replicated value is accepted
+   and a division by zero. GCC 11.5 at -O0 -fPIE reads i once, before
+   ++i, and stores that value into a[0] and a[1] (at -O1 and -O2 it
+   folds f to return 1), so a[0] == a[1] and f returns 1; GCC documents
+   only that the value's side effects are not repeated for each
+   element, not that a value with none is read once. A replicated value is accepted
    only when it reads no object.
    expect: slice.range */
 int f(void) {

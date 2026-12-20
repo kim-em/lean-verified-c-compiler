@@ -205,12 +205,15 @@ The flat environment may not allocate over `Owned` memory (the stack and
 the 16 bytes below it, the units' defined objects, their functions):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
-function of the environment that they declare), which the flat machine
-then treats as not writable by the program (`Cfg.writableB`). The source
-rejects both through the image's area (`EnvSpec.imageArea`,
-`Mem.EnvBadOps.allocBad`), which `Bridge.Correct` asks to cover them
-(`ImageAreaOK`): the C semantics knows no layout and no stack, and would
-otherwise accept an allocation over a block of the units it has not
+function of the environment that they declare). Two separate rules
+apply there. In the flat machine, the heap arm of `Cfg.writableB` makes
+no byte in a symbol's extent writable, so the allocation leaves a byte
+there as writable as it was: a writable object the units declare but do
+not define stays writable through the declared-object arm, and any other
+byte there stays not writable. The source rejects both allocations
+through the image's area (`EnvSpec.imageArea`, `Mem.EnvBadOps.allocBad`),
+which `Bridge.Correct` asks to cover them (`ImageAreaOK`): the C
+semantics knows no layout and no stack, and would otherwise accept an allocation over a block of the units it has not
 revealed, over the stack, or over a symbol that has no block (a
 declaration the units do not use, which `Cfg.syms` leaves out, as
 `C.Linked.syms` does, but the layout places, `FlatLayout.WF.sym`). -/

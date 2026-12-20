@@ -107,9 +107,10 @@ inductive Event where
   objects on the same stack*; #645 PR C2): no live announcement may meet
   it after the operations (`Mem.EnvMeets`, `EnvViolation`), and while
   the call is in progress the environment may announce nothing in the
-  part of it the call holds (`activeCalls`, `EnvSpec.area`). The linked
-  environment's `EnvSpec.imageArea` still covers the whole modelled
-  stack (`Open.footprint`), so a caller may announce no stack byte yet
+  part of it the call holds (`activeCalls`, `EnvSpec.area`). The main
+  statements take an environment whose fixed `EnvSpec.imageArea` covers
+  the loaded image's footprint, the whole modelled stack included
+  (`Open.footprint`), so a caller may announce no stack byte yet
   (an `EnvOp.alloc` there is refused, `EnvOps.alloc`), and these rules
   refuse nothing more for an execution the ABI relation matches.
   Contracts never see the witness (`Event.erase`). -/
@@ -819,12 +820,18 @@ structure EnvSpec where
   executable's data segment. That keeps allocations off mapped
   segments, but not off every address of the footprint, which may
   include unmapped bytes (below the stack): the area is an explicit
-  premise, not a consequence of Linux's behaviour. An allocation
-  meeting it is a contract violation (`Mem.EnvBadOps.allocBad`), also
-  over a block of the units whose address the semantics has not
-  revealed, and over the stack, which the semantics does not know
-  (docs/C-SEMANTICS.md, *The environment*). It restricts nothing else:
-  blocks are placed as before (`Mem.Consistent`). -/
+  premise, not a consequence of Linux's behaviour. The area is fixed for
+  the whole execution; the step rules judge an allocation against the
+  area after the trace `log`, `EnvSpec.area log`, which adds the stack
+  the calls in progress hold (`activeCalls`). An allocation meeting it
+  is a contract violation (`Mem.EnvBadOps.allocBad`), also over a block
+  of the units whose address the semantics has not revealed, and over
+  the stack: the held ranges cover only the stack the calls in progress
+  hold, and the main statements ask this area to cover the loaded
+  image's footprint, the whole modelled stack included
+  (`Open.footprint`; docs/C-SEMANTICS.md, *The environment*). It
+  restricts nothing else: blocks are placed as before
+  (`Mem.Consistent`). -/
   imageArea : Nat → Prop := fun _ => False
   /-- **The top-level caller's contract** (PR 21's third review): which
   responses the environment may make while nothing is pending (no

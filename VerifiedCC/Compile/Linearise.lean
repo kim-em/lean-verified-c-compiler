@@ -51,9 +51,12 @@ labelled statements are their `Lc` labels, `0`, ..., `n - 1`
 `n`; the entry block is always a fresh block, so it is no jump's
 target.
 
-An `exit` with fewer enclosing constructs than it names, which `Lc.Ok`
-rules out, becomes `ret none`, so the output is well formed for every
-input (`Linearise.ok`).
+An `exit` with fewer enclosing constructs than it names becomes
+`ret none`. The output is well formed for a well-formed input
+(`Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)`), not for every input:
+`Lc.Ok` rules out such an `exit` and a `goto` to a label the body does
+not have (`Stmt.gotosOk`), whose jump would go to a block that does not
+exist.
 
 Owner: lane B.
 -/

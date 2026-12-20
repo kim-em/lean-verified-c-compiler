@@ -1016,9 +1016,9 @@ theorem noreturn_ext_ret_ub (m : Mem) (hbr : ¬ RetBreach log m) :
   ⟨.extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
     by decide +kernel⟩
 
-/-- A response that is no return of an `int` (no result) is not one
-`extRet` takes, so it is no undefined behaviour of the units (it is the
-environment's violation, `envBad`). -/
+/-- A response that is no return of an `int` (no result) fails
+`RetShape`: no step takes it, neither `extRet` nor `envBad`, so it is no
+undefined behaviour of the units. -/
 theorem noreturn_ext_bad_ret (m : Mem) :
     ¬ Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet none [])) .wrong := by
   intro h

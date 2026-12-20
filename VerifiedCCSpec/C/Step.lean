@@ -1352,7 +1352,10 @@ trace; the object is not exposed by it), and the value as an ABI value.
   (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
-  sees the last value the program stored (docs/PROFILE.md, *Volatile*;
+  decodes the object's current modelled bytes: what the program last
+  stored there, with any bytes the environment's operations have written
+  since (an `EnvOp.write` in a response, `Mem.EnvOps.write`; in an `asm`
+  block's, `Mem.AsmOps.write`) (docs/PROFILE.md, *Volatile*;
   docs/TRUST.md). Reading an indeterminate value, or a pointer to a
   dead object, has no ABI value and is undefined (an explicit
   restriction, as for arguments).
@@ -2557,7 +2560,7 @@ inductive Step : State → Option Event → State → Prop
   non-volatile lvalue that touches an object defined `volatile`
   (`"+r"(*(int *)&v)` for `volatile int v`). The semantics reads it
   before the block (`AsmArgs.outRW`), so the program accesses the object
-  through a non-volatile lvalue (C17 6.7.3p6). For a write-only one, see
+  through a non-volatile lvalue (C17 6.7.3p7 (N1570's p6)). For a write-only one, see
   `asmRetVolUB`. -/
   | asmVolUB {r fp info outs ins res i k a stk m m₀ rs e p fq c al b off blk} {j : Nat} {it : AsmItem} : r.done = some fp →
       res.set i (some r) = rs.map some → outs[j]? = some e → (asmItems info outs ins rs)[j]? = some it →
@@ -2569,7 +2572,7 @@ inductive Step : State → Option Event → State → Prop
   /-- The block ends as `asmRet` would end it, and a register output's
   store after it (`AsmStores`, of a non-volatile type: `AsmItemsOK`)
   touches an object defined `volatile`: `"=r"(*(int *)&v)` for `volatile
-  int v` stores through a non-volatile lvalue (C17 6.7.3p6), undefined
+  int v` stores through a non-volatile lvalue (C17 6.7.3p7 (N1570's p6)), undefined
   after the block's end; a block that never ends stores nothing. The
   destinations keep no lvalue, so this is judged by the bytes
   (`VolHit`): an output `u.i` of `union { volatile int v; int i; } u`

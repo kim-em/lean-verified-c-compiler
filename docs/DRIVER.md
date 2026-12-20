@@ -2351,7 +2351,12 @@ its preprocessor command (which has its own predefined macros,
 `docs/PREPROCESSING.md` there) should become the `CppCommand`, so that
 `-E`, `-E -dM`, `-M`, `-MM`, `-save-temps`' `.i` and `-H` describe exactly
 what is compiled. Until then `hostCpp` is used for those, and the
-frontend preprocesses the C it compiles itself. The dependency file of
+frontend preprocesses the C it compiles itself. The two can answer a
+query differently: `__has_builtin(__builtin_alloca)` is 1 in the host
+pass (GCC's) and 0 in the frontend's, which does not support that
+builtin, so a unit that tests it can pass `-fsyntax-only` and fail
+`-E`, or have a `-save-temps` `.i` or `-H` tree of another branch than
+the one compiled. The dependency file of
 compiled C already follows the frontend: it is written from the files its
 preprocessing read (issue #540).
 
@@ -2387,8 +2392,10 @@ compiler detection, and each is tested:
   lean-cc's compared with gcc's rule for each unit alone, with gcc's own
   last-unit file as a control where gcc's link succeeds, and the outputs'
   kinds compared where a dependency path names an object) in the same
-  directory, and the exit status,
-  standard output and every file left behind must be identical (macros under
+  directory: both must succeed or both fail (`same_as_gcc` compares the
+  exit statuses as zero or nonzero only, so gcc's 1 and lean-cc's 2
+  agree), and standard output and every file left behind must be
+  identical (macros under
   each accepted flag, dependency files, `-save-temps` files, objects and
   linked executables). Each rejected flag must be rejected with a diagnostic
   naming it while gcc accepts it. A self-check makes sure that a wrapper which
@@ -2419,13 +2426,14 @@ compiler detection, and each is tested:
   phase of Autoconf (`AC_PROG_CC`, `AC_PROG_CPP`, `AC_PROG_CC_C_O`, a header
   check), CMake (`project(… C)`, `check_c_source_compiles`) and Meson
   (`project(…, 'c')`, `has_argument`), with `CC=lean-cc`, each skipped if
-  the tool is not installed. A one-line C program decides what is expected:
-  if it builds, detection must succeed; if it fails with the diagnostic that
-  C needs `lean-c-frontend`, detection must fail, and the check that decided
-  the failure (Autoconf's last check before its error in `config.log`,
-  CMake's "simple test program" output, Meson's sanity check) must show that
-  same diagnostic; any other failure of the one-line program is a failure of
-  the suite. Where a tool runs
+  the tool is not installed. A one-line C program (`int main(void) {
+  return 0; }`) must first compile, link and run; if it does not, the
+  suite fails at once and no tool is run. Detection must then succeed, or
+  fail as an expected rejection: the check that decided the failure
+  (Autoconf's last check before its error in `config.log`, CMake's
+  "simple test program" output, Meson's sanity check) must show the
+  slice's refusal of the tool's own test program (lean-cc's `outside the
+  slice` diagnostic for a `.c` file, with a `[slice.…]` identifier). Where a tool runs
   `--version`, its log must contain lean-cc's version banner. The probe
   projects fail when their feature checks fail (the header check,
   `check_c_source_compiles`, `has_argument`), and each is first configured

@@ -1671,9 +1671,10 @@ node and then on every type it records (`table_complete`, and
 ### 6.3 Tiling, termination and composition
 
 The tiler is maximal munch over each expression tree: at each node it
-tries the optional rules, largest pattern first, takes the first whose
-pattern matches and whose side condition holds, tiles the holes'
-subexpressions recursively, and otherwise uses the baseline rule.
+collects, in list order, the optional rules whose pattern matches and
+whose side condition holds, takes the one with the largest pattern (the
+first of the largest, in list order), tiles the holes'
+subexpressions recursively, and with no such rule uses the baseline rule.
 
 * **Termination**: holes bind strict subterms (the matcher returns them
   with `sizeOf` proofs), so tiling is well-founded on the expression's
@@ -1726,9 +1727,11 @@ from 0, so machine SSA (the last bullet above) was not established. The
 settled details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
-  `opt`, tries them at each node largest pattern first (the first of the
-  largest, in list order), and otherwise takes `baselineFor` of the
-  node's signature; it is well-founded on the expression's size
+  `opt`; at each node it collects those that match and accept, in list
+  order (`Select.candidates`), and takes the one with the largest
+  pattern, the first of the largest on a tie (`Select.munch`, folding
+  `Select.larger`), and with none `baselineFor` of the node's
+  signature; it is well-founded on the expression's size
   (`Pat.matchTop_size`). A temporary is a leaf: no rule is tried at it,
   so its operand is always its own register with no code (a branch's
   edge arguments, temporaries, have no code whatever `opt` is).
@@ -1975,8 +1978,10 @@ Lc.lts lcs E                ⊑  C.openLTS …            Lower.correct
 ```
 
 the first (emission) a `RefinesBy` up to the ABI event relation
-(`Abi.EvMatch`), the others each a `Refines`, chained by
-`Sem.Refines.trans` in `Main/Compose.lean`, as today. Every new link is between two instances of one existing
+(`Abi.EvMatch`), the others each a `Refines`, chained in
+`Main/Compose.lean`, as today: the `Refines` links with one another by
+`Sem.Refines.trans`, and the emission link with their composite by
+`Sem.RefinesBy.trans_refines`. Every new link is between two instances of one existing
 semantics, from initial states of the same shape (`(.wait [] m₀, [])`,
 `Mx.init FL f₀`), so the links need no new semantics and no trusted
 definition.

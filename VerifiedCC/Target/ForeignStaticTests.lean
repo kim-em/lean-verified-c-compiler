@@ -12,7 +12,9 @@ import VerifiedCC.Proof.CStep.Mem
 A foreign function that returns the address of its own static storage
 (GCC's `int *get(void) { static int x = 7; return &x; }`) exposes an
 object the source semantics has no block for: the units declare no `x`,
-and the startup memory has only the symbols' blocks (`Main.ImageMem`).
+and the startup memory has only the static objects' blocks, the
+symbols' and the units' string literals' (`C.Linked.statics`,
+`Main.ImageMem`).
 The contract format describes it as an **announcement**: the response
 that first hands out the address allocates the object (`EnvOp.alloc`) and
 writes its current bytes (`EnvOp.write`), so the returned pointer has the
@@ -26,8 +28,9 @@ at 4096:
   pointer to it (`Mem.IntToPtr`, `OfAbi.ptr`); `announce_step`: the
   return steps on with that pointer as the call's value;
   `unannounced_no_provenance`:
-  without the announcement the same address has empty provenance (so
-  `*get()` is undefined, the reading Codex's finding describes);
+  without the announcement the same address has empty provenance in the
+  test's memory, which is empty (`Mem.empty`; so `*get()` is
+  undefined, the reading Codex's finding describes);
 * the contract (`getSpec`): its first return must announce `x`, later
   ones must not (the object is live already); `announce_allowed`, and
   `unannounced_envBad`: under it, the return without the announcement is

@@ -14,8 +14,9 @@ import VerifiedCC.Proof.Emit.ArgWindow
   memory (`Open.EnvMem`) while it has control, the source's environment
   does too (`Mx.EnvResp`), keeping the reserved bytes and agreeing
   elsewhere, or the source's environment breaks its contract
-  (`Mx.EnvRespBad`). It needs the reserved bytes above the free stack and
-  mapped (`WaitFrames`: `waitFrames`, from `Pend` and `StackMapped`).
+  (`Mx.EnvRespBad`). It needs the reserved bytes at or above the wait
+  state's bound `sp`, in the stack, and mapped (`WaitFrames`:
+  `waitFrames`, from `Pend` and `StackMapped`).
 * **`extRet`** (`emitSim_extRet`): the pending call's continuation
   (`ContAt`), the result's upper bits as the code after the call will
   zero-extend them (`retRegs`). The source's result is the low bits of
@@ -31,8 +32,8 @@ namespace VerifiedCC.Proof.Emit
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
 
-/-- The reserved bytes of a waiting source lie above the environment's
-free stack and in the stack, and are mapped in its memory (`waitFrames`). -/
+/-- The reserved bytes of a waiting source lie at or above its bound `sp`
+and in the stack, and are mapped in its memory (`waitFrames`). -/
 def WaitFrames (E : ECtx) : Prop :=
   ∀ s ctl h stk m sp hp, Match E (.wait s ctl h) (.wait stk m sp hp) →
     ∀ y, Mx.stkReserved stk y = true →

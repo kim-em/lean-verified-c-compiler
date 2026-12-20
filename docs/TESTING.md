@@ -31,9 +31,11 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
-generator or tool is fetched (see *Third-party generators*); the only
-third-party input is the c-testsuite corpus (see *Corpora*). Python is
-always run as `python3 -I`.
+generator or tool is fetched (see *Third-party generators*); the
+third-party inputs are the c-testsuite corpus and the listed test files
+of the pinned lean-c-frontend (see *Corpora*), and the pinned real
+projects the build-systems tests build, expat, zlib and inih (*Build
+systems*). Python is always run as `python3 -I`.
 
 ## The compiler under test
 
@@ -456,17 +458,18 @@ them, `sizeof`, integer suffixes).
 
 `difftest.py run` does the following for each seed:
 1. It generates `prog.c`.
-2. It compiles `prog.c` with the compiler under test, then links it with
-   gcc and `rt.c`; and it has the compiler under test deliver the
-   program itself (`CC prog.c rt.o -o prog`, *The compiler under test*).
-   If this fails, the class is `cut-compile-fail`, `cut-link-fail` or
-   `cut-deliver-fail`.
+2. It compiles `prog.c` with the compiler under test (`CC -c`).
 3. It checks that `prog.c` is in the first slice (*The slice check*),
    independently of whether the compiler under test compiled it. If not,
-   the class is `out-of-slice`.
+   the class is `out-of-slice`, and nothing is linked.
 4. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
    that mark a broken program (implicit declarations, missing returns,
-   pointer/int conversions).
+   pointer/int conversions), and links it. Then it links the compiler
+   under test's object with gcc and `rt.c`, and has the compiler under
+   test deliver the program itself (`CC prog.c rt.o -o prog`, *The
+   compiler under test*). If the compile of step 2, this link or the
+   delivery fails, the class is `cut-compile-fail`, `cut-link-fail` or
+   `cut-deliver-fail`.
 5. It runs the reference and both compiled programs, with a 10 s
    timeout. A program that cannot be started at all (a launch failure,
    for instance an executable on a `noexec` file system) is
@@ -1032,7 +1035,8 @@ one that stopped early, or returned 0 having run nothing, is not a pass
 and bench tests, end the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
-- the unit tests of `harness_test.py`, each a regression for a way the
+- the unit tests of `harness_test.py` (run by `tests/difftest/quick.sh`
+  only; they cover both harnesses' pieces), each a regression for a way the
   harnesses could pass without testing: empty seed ranges, launch
   failures, the two lean-cc refusals (exit 1 with the message; a crash, a
   timeout or another status after it is broken) and the slice-check
@@ -1063,7 +1067,7 @@ by `tests/run.sh`) check:
   probes;
 - the generators are seed-reproducible, and their output passes the
   lexical check and, whenever `lean-cc` has the frontend, the real slice
-  check (360 differential programs, 200 ABI pairs); the opt-in function
+  check (1,320 differential programs, 200 ABI pairs); the opt-in function
   pointers are rejected by both;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1

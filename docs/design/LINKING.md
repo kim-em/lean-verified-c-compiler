@@ -755,7 +755,20 @@ both are refused, docs/DRIVER.md, *Shared objects*). For those the driver
 prints a note on standard error (`Driver.uncheckedNote`), and
 `-fvcc-require-image-check` refuses the link instead. This is a
 temporary deviation from PLAN.md (*Testing*, item 6), recorded in
-docs/TRUST.md. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+docs/TRUST.md. A link in scope, where the check is mandatory, can
+still leave it nothing to check, and the check does not run: one that
+included none of the recorded units its inputs carry (an archive of
+lean-cc's units of which it took no member), or whose kept units have
+no code or data (declarations alone, `CUnit.hasCheckedBytes`). An
+executable's link of either kind gets a note (`Driver.uncheckedNote`,
+with that reason), and `-fvcc-require-image-check` refuses it after the
+link, publishing nothing; a freestanding one is refused before that by
+the checked-`main` requirement (`CLinkCheck.mainProblem`), and under
+`-shared` each is refused (docs/DRIVER.md, *Shared objects*). A link whose image carries the
+units' records but none of their symbols, one that seems to have
+discarded every unit or whose symbols were stripped, is refused
+(`ImageCheck.Problem.allDiscarded`), not let through as one that
+checks nothing. Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its

@@ -94,7 +94,7 @@ def holdsComp : CType → Bool
 
 /-- The object type `t` has a volatile-qualified part at any depth, with
 the unit's composite table `cs`: it is volatile, or an array of elements
-with one, or a structure or union with a member with one (C17 6.7.3p6;
+with one, or a structure or union with a member with one (C17 6.7.3p7 (N1570's p6);
 `hasVolatile` does not look into members). A relation, as a structure's
 members are found through the table. A compound literal with such a
 part is outside the domain (`Red.litStart`, `Red.litStartAgg`). -/

@@ -53,10 +53,13 @@ This file reduces it to per-step obligations, and proves the reduction.
   and calls below (`Rest`/`Pend`: each frame's return address, saved
   registers, base, the environment's calls in and the pending external
   calls, with the callee-saved registers the environment must get back),
-  and memory equal outside the reserved bytes and the environment's
-  private ones (`MemAgree`). Waiting states match with the pending calls
-  and the same memory; faults, halts match themselves; a source that has
-  gone wrong matches anything.
+  the same live allocations of the environment, and memory equal outside
+  the reserved bytes (`MemAgree`; the environment's private bytes
+  included). Waiting states match with the pending calls (`Pend`), the
+  same live allocations, the bound `sp` at `Open.bound`, and memory
+  equal outside the reserved bytes but for the free stack below `sp`,
+  where only the mapping agrees (`WaitAgree`); faults, halts match
+  themselves; a source that has gone wrong matches anything.
 * **The obligations** (`EmitSim`): one field per kind of source state
   (an instruction other than a call, a direct call, an indirect call,
   `jmp`, `br`, `ret`, the environment's turn). Each is the `Ev` of the
@@ -495,9 +498,8 @@ def StackMapped (E : ECtx) (m : Mx.FMem) : Prop :=
 /-- Memory agrees outside the reserved bytes `R`, and the source's stack
 is mapped (`StackMapped`). The environment's
 private bytes (`Open.Private`) agree too: the source's environment makes
-the same changes to them as the target's (lane D2's `Mx` change (a); until
-it lands, the `extRet` and `callIn` obligations state it as a hypothesis,
-`EnvPrivMirror`). The heap `h` is not used. -/
+the same changes to them as the target's (`envMirror`, under
+`EnvAgree`). The heap `h` is not used. -/
 structure MemAgree (E : ECtx) (h : Open.Heap) (R : Nat → Bool) (M : DataMem) (m : Mx.FMem) : Prop where
   agree : ∀ x, R x = false → byte M x = m x
   /-- The source's stack is mapped (the source never unmaps a stack byte). -/

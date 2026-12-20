@@ -1128,11 +1128,23 @@ theorem problem_eq_none (progs : List Program) :
     cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int
-main(void)` (or `int main()`), the form `Open.mainEntry` calls (of the
-two `C.MainDef` boots): the freestanding startup (`Driver.startupAsm`)
-calls the global `main` with no arguments, so a `main(int argc, char
-**argv)` would read whatever the argument registers hold (PR 21's fifth
-review). The definition must be one of the units checked here (compiled
+main(void)` (or `int main()`): `some` message unless the checked units
+define at least one function `main` with external linkage, and every
+such definition has no parameters (`FunctionBody.params` empty), returns
+`int` and is not variadic. This is the freestanding driver's own source
+restriction, not the target's: the target's boot (`Open.CStep.boot`)
+calls the label `main` silently and asks nothing of its type, and
+`int main(void)` is the planned condition of the closed corollary; of
+the two forms `C.MainDef` boots, the freestanding startup
+(`Driver.startupAsm`) calls the global `main` with no arguments, so a
+`main(int argc, char **argv)` would read whatever the argument registers
+hold (PR 21's fifth review). The check reads each definition as intake
+elaborates it, its declaration's type and its body's parameters: the
+empty identifier list of `int main() { ... }` specifies no parameters
+(C17 6.7.6.3p14), so that definition passes as `int main(void)` does
+(the two types are compatible, 6.7.6.3p15, and neither is variadic),
+while an old-style definition with an identifier list has parameters and
+fails. The definition must be one of the units checked here (compiled
 in this invocation, or replayed as a checked unit: from an object's unit
 record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would
