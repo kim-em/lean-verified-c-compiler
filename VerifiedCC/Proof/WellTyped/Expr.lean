@@ -870,7 +870,11 @@ theorem elem_size_pos {P : Program} : ∀ {q : QualType} {τ : Ty} {s : Nat}, Sl
   | .mk (.pointer _) _ _, _, _, _, hs => by
     simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
     subst hs; decide
-  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _ | .mk (.float _) _ _, _, _, h, _
+  -- `float` and `double` (#869).
+  | .mk (.float k) _ _, _, _, _, hs => by
+    simp only [QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; cases k <;> decide
+  | .mk .void _ _, _, _, h, _ | .mk (.enum _) _ _, _, _, h, _
   | .mk (.complex _) _ _, _, _, h, _ | .mk (.function _) _ _, _, _, h, _
   | .mk (.composite _) _ _, _, _, h, _ | .mk .nullptr _ _, _, _, h, _ | .mk (.atomic ..) _ _, _, _, h, _ => by
     simp [Slice.QualType.elem?, Slice.CType.slice?] at h
@@ -912,6 +916,9 @@ theorem elemSize_pos {P : Program} {e : Expr} {τ : Ty} {sz : Nat} {loc : SrcPos
     cases τ with
     | fn r ps => exact hnf r ps rfl
     | _ => simp [Slice.Ty.isFnPtr, Compile.Lower.isFnPtr, QualType.ty] at h'
+  case float k =>
+    simp only [ptrElemSize, QualType.ty, sizeOfTy, Option.some.injEq] at hs
+    subst hs; cases k <;> decide
   case array e n =>
     simp only [Slice.CType.slice?, Option.map_eq_some_iff, Ty.ptr.injEq] at ht
     obtain ⟨τ', hτ', -⟩ := ht
@@ -1309,14 +1316,18 @@ theorem res_fnDecay (hS : Setting Γ X) {x : Expr} {fc fe : Bool} {ty : QualType
   have hf : (Typed.isFlt x || (Slice.QualType.flt? ty).isSome) = false := by
     refine conv_not_flt ?_ (not_float_of_slice hτ)
     intro k hk
+    have h1 := hT.1
     have h2 := hT.2
     rw [hτ] at h2
+    simp only [Typed.qIsFnPtr, hτ, Option.any_some] at h1
     revert hk h2
     generalize x.ty = q
     obtain ⟨t, qs, w⟩ := q
     intro hk h2
     simp only [QualType.ty] at hk; subst hk
-    simp [Slice.CType.slice?, Slice.QualType.elem?] at h2
+    cases k <;> simp only [Slice.CType.slice?, Slice.QualType.elem?] at h2 <;> (try split at h2) <;>
+      simp only [Option.map_some, Option.map_none, Option.some.injEq, reduceCtorEq] at h2 <;>
+      (subst h2; simp [Slice.Ty.isFnPtr] at h1)
   cases hw with
   | conv hC hcat hok hcf hx =>
     refine Res.rv hcat ?_ hv
@@ -1609,6 +1620,14 @@ theorem sigTy_of_elem {t : CType} {q : Quals} {w : Option String}
         · simp_all
       · cases h
     | _ => simp [Slice.QualType.elem?, Slice.CType.slice?] at h
+  -- `float` and `double`, unqualified (#869): `SigTy`'s floating case.
+  | float k =>
+    refine ⟨?_, hf, .inr (.inr (.inr (.inr ⟨k, rfl⟩)))⟩
+    cases k <;> simp only [Slice.QualType.elem?] at h <;> split at h
+    all_goals first
+      | (rename_i hp; rw [plain_iff.1 hp]; exact sliceQuals_empty)
+      | assumption
+      | simp [Slice.CType.slice?] at h
   | _ =>
     simp only [Slice.QualType.elem?] at h
     split at h
