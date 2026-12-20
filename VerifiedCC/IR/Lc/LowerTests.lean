@@ -85,6 +85,8 @@ def Instr.tag : Instr → String
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"
   | .fconv .. => "fconv"
+  | .vload (t := t) .. => s!"vload {reprStr t}"
+  | .vstore (t := t) .. => s!"vstore {reprStr t}"
 
 def tags : Lc.Stmt → List String
   | .skip => []

@@ -2807,8 +2807,12 @@ def reachAll (cs : Array Composite) (p : Composite → Bool) (roots : List Nat) 
 
 /-- No member of the entry names an enumerated type (`CType.hasEnum`)
 or holds a complex or atomic type (`CType.unmodelled`). A restriction
-of the slice, which has no values of these types in structures and
-unions; their compatibility across units the link check establishes as
+of the slice, which admits no members of these types in the structures
+and unions reachable from the declarations it checks (`checkLinkReach`'s
+roots): an unused declaration reaching such a structure passes the
+intake, and the separate-link check refuses it when another unit
+contributes the symbol (`CLinkCheck.enumUnitsOK`; DriverTests
+`link_enum_unused`); their compatibility across units the link check establishes as
 C17 6.2.7p1 does (`C.tyCompatIn`), so it is not what this keeps out. -/
 def linkFree (d : Composite) : Bool :=
   d.members.all fun m => !QualType.hasEnum m.type && !CType.unmodelled m.type.ty
@@ -2827,9 +2831,12 @@ rather than modelling at the granularity of members); not `volatile`
 (neither are the slice's scalars, `QualType.slice?`: a structure with a
 `volatile` member would otherwise be zeroed, initialised and copied by
 accesses that are not the member's volatile ones); of a type naming
-no enumerated type (`CType.hasEnum`: the semantics has no values of an
-enumerated type, so the slice keeps them out of structures and unions,
-as it does elsewhere);
+no enumerated type (`CType.hasEnum`: the semantics carries an enumerated
+type's values through its compatible integer type, C17 6.7.2.2p4, but
+has no load of an enumerated member object, and the aggregate value
+store, `PadStore`, needs a layout, `LaidOut`, that it cannot establish
+for one, so the slice keeps them out of structures
+and unions, as it does elsewhere);
 not `_Bool`, nor an array of `_Bool` (`CType.boolHeld`: a `_Bool`
 member's byte is reachable through another member of a union or through
 the padding-preserving stores of its structure, and the zero runs and
@@ -4006,10 +4013,34 @@ definition when nothing the unit keeps refers to it (`prune`), and then
 checks the rest (`check`): a use of a helper, through a macro or
 directly, keeps it, and it is checked whole like any other definition.
 
-The provenance is the frontend's: the files that the preprocessor's line
-markers flag as system headers (flag 3, `LeanCFrontend.FrontendResult.systemFiles`).
-These are the host's headers and the frontend's own, which it puts on the
-`-isystem` path; a user file is one only with `#pragma GCC system_header`.
+On the ordinary source path the provenance is the frontend's: the
+presumed file names of the tokens whose file is a system header by its
+include context (`sysFile`, which the lexer takes from a line marker's
+flag 3 only when the marker enters a file, returns to one or names
+another file; `LeanCFrontend.FrontendResult.systemFiles`). The line
+markers the preprocessor emits, and the presumed names they give, decide
+it. A file can become a system file in several ways: it is found through
+the system search path (the frontend's own, which it puts on the
+`-isystem` path, the host's, and those of `C_INCLUDE_PATH`); it is a
+quoted header found beside a system includer, whose status it inherits;
+it is an included file (in the primary file the pragma is ignored, with
+a warning) that uses `#pragma GCC system_header`, and an emitted marker
+carrying flag 3 then enters or returns to it or names another presumed
+file (the return from a nested include actually entered, or a change of
+presumed file name), not before; or its input has a GNU marker with
+flag 3, and the marker the preprocessor emits for it enters or returns
+to a file or names another presumed file (a header beginning
+`# 1 "h.h" 3`, whose presumed name `h.h` differs from the resolved path,
+`headerIntake` in tests/lean/DriverTests.lean). An emitted marker with
+neither flag 1 nor flag 2 that keeps the presumed name changes only its
+tokens' flag at the lexer, though the preprocessor's updated status can
+still pass to a quoted child or appear on a later return marker. The conditions are in
+docs/LVCC-COMPILE.md (*The record*, the `intakeInputs` row). A frozen
+unit's system files are not these. They are classified from its pinned
+record's manifest (its search order and `system` flags), the recorded
+inclusion searches, and the identity and read observations; a
+linemarker's flag is no evidence there (docs/LVCC-COMPILE.md, *Frozen
+units*, *The classification*).
 The pruned unit, not the elaborated one, is the unit of the slice predicate
 and the one compiled (`intake`), so the two cannot differ. Removing a
 definition with internal linkage that nothing kept refers to does not

@@ -450,7 +450,7 @@ cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-5\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-6\x00"):].split(b"\x00")[8].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -1240,7 +1240,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-5\x00")
+i = b.index(b"vcc-unit-6\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1844,16 +1844,16 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
   #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-5 descriptor; -O1 and -O2 select the same rules, so the
+  #   vcc-unit-6 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-5\0")
+i = b.find(b"vcc-unit-6\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
     lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-5\0", i + 1)
+    i = b.find(b"vcc-unit-6\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -2272,7 +2272,7 @@ else fail "separate link: unused archive: $(head -3 "$out/stage.err")"; fi
 #     the link is checked and runs.
 #     (The old layout itself, as an older lean-cc wrote it: the unit's -S
 #     text, its note's descriptor given the format word vcc-unit-3 and
-#     no level or visibility field (fields 9 and 10), its length and
+#     no level, visibility or stack-clash field (fields 9 to 11), its length and
 #     padding recomputed, then assembled.)
 v3s() {  # SRC OUT.o: SRC (in $sl/src, compiled with -Iinc) with a vcc-unit-3 note
   (cd "$sl/src" && "$cc" -S -Iinc "$1" -o "$2.s") && python3 -I -c '
@@ -2283,14 +2283,14 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-5" and fs[-1] == b"" and len(fs) - 1 == 14 + int(fs[13]), fs[:14]
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[11:]
+assert fs[0] == b"vcc-unit-6" and fs[-1] == b"" and len(fs) - 1 == 15 + int(fs[14]), fs[:15]
+fs = [b"vcc-unit-3"] + fs[1:9] + fs[12:]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-5' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-6' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -2492,7 +2492,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-5", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "2", "-o", sl + "/evil.dep"]
+fs = ["vcc-unit-6", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "2", "-o", sl + "/evil.dep"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -3513,8 +3513,38 @@ for u in a b; do
   [ -e "$out/two-unit/gcc-$u.o" ] || gcc -O0 -c "$fx/$u.c" -o "$out/two-unit/gcc-$u.o" || fail "driver: gcc -c two-unit/$u.c"
 done
 # --- Reproducibility: identical inputs give identical bytes.
-"$cc" -S "$fx/a.c" -o "$out/r1.s"; (cd "$out" && "$cc" -S "$fx/a.c" -o r2.s)
-cmp -s "$out/r1.s" "$out/r2.s" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# reproducible_s CC SRC DIR: both compiles of SRC (from the current
+# directory and from DIR) succeed and give identical assembly, written
+# afresh (a stale pair that cannot be removed fails the check).
+reproducible_s() {
+  rm -f "$3/r1.s" "$3/r2.s" && [ ! -e "$3/r1.s" ] && [ ! -e "$3/r2.s" ] || return 1
+  "$1" -S "$2" -o "$3/r1.s" && (cd "$3" && "$1" -S "$2" -o r2.s) && cmp -s "$3/r1.s" "$3/r2.s"
+}
+reproducible_s "$cc" "$fx/a.c" "$out" && pass "reproducible assembly output" || fail "reproducible assembly output"
+# A compile that fails is no reproducibility, even when it leaves the
+# same bytes twice: a stand-in compiler writes its -o file, then exits
+# with the status REPRO_FAIL_AT names for its call (0 0: both succeed, the
+# control; 1 0: the first fails; 0 1: the second). With REPRO_NOWRITE it
+# writes nothing and succeeds: identical stale outputs left from before
+# must not pass for its own. With REPRO_DIFF its second call writes
+# other bytes: two successful compiles that differ fail.
+mkdir -p "$out/repro-fail"
+printf '#!/bin/sh\nn=$(cat "$REPRO_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$REPRO_COUNT"\n[ -n "${REPRO_NOWRITE:-}" ] && exit 0\nb=same; [ -n "${REPRO_DIFF:-}" ] && [ $n = 2 ] && b=other\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo $b > "$2"; shift; done\nset -- $REPRO_FAIL_AT\nshift $((n - 1)); exit "$1"\n' > "$out/repro-fail/cc"
+chmod +x "$out/repro-fail/cc" || fail "reproducible assembly output: the stand-in compiler could not be made"
+for at in "0 0" "1 0" "0 1" "nowrite" "differ"; do
+  rm -f "$out/repro-fail/count"
+  nw=; [ "$at" = nowrite ] && { nw=1; echo stale > "$out/repro-fail/r1.s"; echo stale > "$out/repro-fail/r2.s"; }
+  df=; [ "$at" = differ ] && df=1
+  fa=$at; case $at in nowrite|differ) fa="0 0" ;; esac
+  if REPRO_COUNT="$out/repro-fail/count" REPRO_FAIL_AT="$fa" REPRO_NOWRITE=$nw REPRO_DIFF=$df \
+     reproducible_s "$out/repro-fail/cc" "$fx/a.c" "$out/repro-fail"; then
+    r=passes
+  else r=fails; fi
+  case "$at:$r" in
+    "0 0:passes"|"1 0:fails"|"0 1:fails"|"nowrite:fails"|"differ:fails") pass "reproducible assembly output: stand-in compiles ($at): $r the check" ;;
+    *) fail "reproducible assembly output: stand-in compiles ($at) must $([ "$at" = "0 0" ] && echo pass || echo fail) the check" ;;
+  esac
+done
 
 # --- Per-pass compile-time report.
 # report_meets REPORT PYTHON-CONDITION: the first line of the time report
@@ -3610,6 +3640,55 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
 done
 [ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
   || fail "constant folding: 6 * 7 not folded as expected"
+#   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
+#   at -O0 a 32-bit copy whose source and destination share a register
+#   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
+#   every other level the copy is 64-bit and destruction drops it, so
+#   neither that pattern nor a kept 64-bit self-copy (`movq %rX, %rax;
+#   movq %rax, %rX`) is left. b1.c's f converts a computed 32-bit value;
+#   b1w.c narrows an unsigned long with nonzero upper bits, so the
+#   64-bit copy carries them in the 32-bit temporary's register, and
+#   stores, compares, returns and widens the result. Each program's
+#   result is the same at every level.
+printf 'unsigned f(int a, int b) { unsigned u = (unsigned)(a - b); return u + 1u; }\nint main(void) { return f(5, 3) == 3u && f(0, 1) == 0u ? 0 : 1; }\n' > "$out/b1.c"
+printf 'unsigned long g(unsigned long a) { return (unsigned)a; }\nunsigned h(unsigned long a) { unsigned u = (unsigned)a; return u; }\nint main(void) {\n  unsigned long a = 0x1234567800000001UL;\n  unsigned long w = h(a);\n  return g(a) == 1 && w == 1 && h(a) == 1u ? 0 : 1;\n}\n' > "$out/b1w.c"
+#   b1_count FILE.s KIND [FUNC]: the number of same-register copies
+#   through rax, with the zero-extension between (KIND movl) or without
+#   (KIND movq), in the whole file or in function FUNC's body only.
+b1_count='import re, sys
+L = [l.strip() for l in open(sys.argv[1])]
+if len(sys.argv) > 3:
+    i = L.index(sys.argv[3] + ":")
+    L = L[i:L.index(".cfi_endproc", i)]
+n = 0
+if sys.argv[2] == "movl":
+    for i in range(1, len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i - 1])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and L[i] == "movl %eax, %eax" and a.group(1) == c.group(1))
+else:
+    for i in range(len(L) - 1):
+        a = re.fullmatch(r"movq %(r\w+), %rax", L[i])
+        c = re.fullmatch(r"movq %rax, %(r\w+)", L[i + 1])
+        n += bool(a and c and a.group(1) == c.group(1))
+print(n)'
+bok=1
+for p in b1 b1w; do
+  "$cc" -O0 "$out/$p.c" -o "$out/$p-O0" && timeout --kill-after=10 60 "$out/$p-O0" || bok=0
+  for lvl in -O1 -O2 -O3 -Os -Og; do
+    "$cc" $lvl -S "$out/$p.c" -o "$out/$p$lvl.s" && [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movq)" = 0 ] || bok=0
+    #   g's widening of its 32-bit result is a real zero-extension
+    #   (`movx`), so in b1w.c only h (the narrowing set by the copy) has
+    #   no movl pattern left.
+    if [ $p = b1w ]; then [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl h)" = 0 ] || bok=0
+    else [ "$(python3 -I -c "$b1_count" "$out/$p$lvl.s" movl)" = 0 ] || bok=0; fi
+    "$cc" $lvl "$out/$p.c" -o "$out/$p$lvl" && timeout --kill-after=10 60 "$out/$p$lvl" || bok=0
+  done
+done
+"$cc" -O0 -S "$out/b1.c" -o "$out/b1-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1-O0.s" movl)" -gt 0 ] || bok=0
+"$cc" -O0 -S "$out/b1w.c" -o "$out/b1w-O0.s" && [ "$(python3 -I -c "$b1_count" "$out/b1w-O0.s" movl h)" -gt 0 ] || bok=0
+[ $bok = 1 ] && pass "32-bit copies: the same-register movl %eax, %eax copy is emitted at -O0 and gone, with no 64-bit self-copy left, at -O1, -O2, -O3, -Os and -Og, with the same results (upper bits carried through a narrowing included)" \
+  || fail "32-bit copies: the -O0 copy pattern, its absence (or a kept self-copy) at the other levels, or a result differs"
 # A checked separate link of two objects recompiles both for the image
 # check: each replay is recorded too, with its unit's own counts. Both
 # units are compiled at -O1, and each has code that depends on the level
@@ -5137,10 +5216,10 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-5: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the count field 13; Codex round 25 on PR #206,
-# #424, #245.)
-assert fs[0] == b"vcc-unit-5", fs[:1]
+# (vcc-unit-6: the PIE level is field 8, the optimisation level field 9,
+# the visibility field 10, the stack-clash setting field 11, the count
+# field 14; Codex round 25 on PR #206, #424, #245, milestone 9 PR 7a.)
+assert fs[0] == b"vcc-unit-6", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -5153,14 +5232,15 @@ assert fs[8] in (b"0", b"1", b"2"), fs[8]
 # A compile with no level is at -O0 (the default level).
 assert fs[9] == b"O0", fs[9]
 assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
+assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[13] == b"0" and len(fs) == 14, fs[13:]
+assert fs[14] == b"0" and len(fs) == 15, fs[14:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 14 and len(fs) == 14 + int(fs[13]), fs
+assert len(fs) >= 15 and len(fs) == 15 + int(fs[14]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -5896,7 +5976,7 @@ for r in rows:
     if len(ps) < 2:
         continue
     r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5920,7 +6000,7 @@ for r in rows:
         sys.exit("theorems: more proved rows than shared modules to misname as their ast")
     m = others.pop(0)
     r = dict(r, ast=f"TrackerTheorems/{m}.lean")
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns, mod = r["namespace"], f"TrackerTheorems.{m}"
     for st, p in zip(r["statements"], r["proofs"]):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -5937,7 +6017,7 @@ for r in rows:
     if len(r.get("proofs", [])) != 2:
         continue
     r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v)}\n" for k, v in r.items()))
+    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
     ns = r["namespace"]
     for st, p, t in zip(r["statements"], r["proofs"], templates):
         expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
@@ -6006,6 +6086,42 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"
 else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
+# A classic that is no bench workload is one source of this repository,
+# with nothing else that would change the unit: a row with defines, two
+# sources, another record or kind, or a path out of the repository is
+# refused.
+if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+base = {"name": "p", "title": "t", "kind": "classic", "record": "repo", "root": "scripts/tracker/classics",
+        "srcs": ["p.c"], "link": True, "run": True}
+def refused(p):
+    try:
+        ta.repo_source("p", p)
+    except ta.InputError:
+        return True
+    return False
+ok = ta.repo_source("p", base) == "scripts/tracker/classics/p.c"
+# An empty list of build settings adds nothing.
+ok = ok and ta.repo_source("p", dict(base, defs=[], incs=[], repo_incs=[], repo_srcs=[], libs=[], gen=[])) \
+    == "scripts/tracker/classics/p.c"
+# A name beginning with two dots is in the repository.
+ok = ok and ta.repo_source("p", dict(base, root=".", srcs=["..x/p.c"])) == "..x/p.c"
+# What only its run is given does not change the unit: wc's row has stdin.
+ok = ok and ta.repo_source("p", dict(base, args=["x"], stdin="i.txt", unset_env=["E"], inputs=["d"])) \
+    == "scripts/tracker/classics/p.c"
+progs = {p["name"]: p for p in ta.tomlsubset.loads(open(ta.PROGRAMS, encoding="utf-8").read())["program"]}
+ok = ok and ta.repo_source("wc", progs["wc"]) == os.path.normpath(os.path.join(progs["wc"]["root"], progs["wc"]["srcs"][0]))
+for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
+            {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}, {"kind": "software"}):
+    ok = ok and refused(dict(base, **bad))
+sys.exit(0 if ok else 1)
+PY
+then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
+else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
 fi # theorems
 
 if area link-image; then
@@ -6502,9 +6618,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-5: fields 8
+  # records the PIC level and the hidden visibility (vcc-unit-6: fields 8
   # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-5\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-6\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then

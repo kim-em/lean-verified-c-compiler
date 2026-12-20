@@ -32,8 +32,9 @@ every function of the units it transforms (`fold_unit`) meets it.
 The code a state carries is that of its running activation (the rest
 of a block, and its function) and of each suspended frame; every step
 reads expressions only through their values
-(`Expr.eval`), instructions only through their steps (`InstrStep`, which
-evaluates their operands), and a function only through its header and
+(`Expr.eval`), instructions only through their steps (`InstrStep`, or
+`VolInstrStep` for a volatile access, with its event; both evaluate
+their operands: `exec_map`, `vexec_map`), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
 -/
 
@@ -122,10 +123,25 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.farith <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
 
+theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
+    VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
+  cases i <;> simp only [mapInstr] <;> constructor <;> intro h <;> cases h <;>
+    first
+      | (apply VolInstrStep.load <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply VolInstrStep.store <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+
 end
 
 theorem isCall_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isCall (mapInstr k i) = isCall i := by
   cases i <;> rfl
+
+theorem isVol_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isVol (mapInstr k i) = isVol i := by
+  cases i <;> rfl
+
+theorem volEv_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) (ev : C.Event) :
+    VolEv (mapInstr k i) ev ↔ VolEv i ev := by
+  cases i <;> simp only [mapInstr] <;> first | rfl |
+    (cases ev <;> first | exact Iff.rfl | (rename_i d _ v; cases d <;> cases v <;> exact Iff.rfl))
 
 theorem block_map (k : (t : Sty) → Expr t → Expr t) (f : Func) (l : Label) :
     (mapFunc k f).block l = (f.block l).map (mapBlock k) := by
@@ -435,6 +451,11 @@ theorem RwOk.exec (a : Act) (m : C.Mem) (i : Instr) (ρ' : Temps) (m' : C.Mem) :
       instrSem.exec (a.ctx gs) a.temps m i ρ' m' := by
   rw [hK.ctx]; exact exec_map (hK.eval _ _) _ _ _ _ _ _
 
+theorem RwOk.vexec (a : Act) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
+    instrSem.vexec ((rwAct K a).ctx gs') (rwAct K a).temps m (mapInstr (K a.unit a.fn) i) ev ρ' m' ↔
+      instrSem.vexec (a.ctx gs) a.temps m i ev ρ' m' := by
+  rw [hK.ctx]; exact vexec_map (hK.eval _ _) _ _ _ _ _ _ _
+
 theorem RwOk.retVal (a : Act) (r : Option AExpr) :
     Cfg.retVal instrSem gs' (rwAct K a) (r.map fun x => ⟨x.1, K a.unit a.fn x.1 x.2⟩) = Cfg.retVal instrSem gs a r := by
   cases r with
@@ -531,8 +552,17 @@ rewritten states. -/
 theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.Event} {s' : State}
     (h : Step instrSem gs E log s l s') : Step instrSem gs' E log (rwState K s) l (rwState K s') := by
   cases h with
-  | op hc he => exact .op (by rwa [isCall_map]) ((hK.exec _ _ _ _ _).mpr he)
-  | opUB hc hn => exact .opUB (by rwa [isCall_map]) fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
+  | op hc hv he =>
+    exact .op (by rwa [isCall_map]) (by rwa [isVol_map]) ((hK.exec _ _ _ _ _).mpr he)
+  | opUB hc hv hn =>
+    exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
+  | vol hv he hx =>
+    show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
+    rw [← rwFrame_recordEv]
+    exact .vol (by rwa [isVol_map]) ((volEv_map _ _ _).mpr he) ((hK.vexec _ _ _ _ _ _).mpr hx)
+  | volUB hv hn =>
+    exact .volUB (by rwa [isVol_map]) fun ⟨ev, ρ', m', he, hx⟩ =>
+      hn ⟨ev, ρ', m', (volEv_map _ _ _).mp he, (hK.vexec _ _ _ _ _ _).mp hx⟩
   | call hc => exact .call (hK.callStep_fwd hc)
   | callUB hn => exact .callUB fun ⟨l, s, hc⟩ => hn ((hK.callStep_iff).mp ⟨l, s, hc⟩)
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
@@ -650,14 +680,26 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         simp only [rwState, List.map_cons, mapInst] at h
         generalize hi : mapInstr (K a.unit a.fn) i = i' at h
         cases h with
-        | op hc he =>
+        | op hc hv he =>
+          subst hi
+          rw [isVol_map] at hv
+          rw [isCall_map] at hc
+          exact ⟨_, .op hc hv ((hK.exec _ _ _ _ _).mp he), rfl⟩
+        | opUB hc hv hn =>
           subst hi
           rw [isCall_map] at hc
-          exact ⟨_, .op hc ((hK.exec _ _ _ _ _).mp he), rfl⟩
-        | opUB hc hn =>
+          rw [isVol_map] at hv
+          exact ⟨_, .opUB hc hv fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
+        | vol hv he hx =>
           subst hi
-          rw [isCall_map] at hc
-          exact ⟨_, .opUB hc fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
+          rw [isVol_map] at hv
+          refine ⟨_, .vol hv ((volEv_map _ _ _).mp he) ((hK.vexec _ _ _ _ _ _).mp hx), ?_⟩
+          simp only [rwState, rwFrame_recordEv]; rfl
+        | volUB hv hn =>
+          subst hi
+          rw [isVol_map] at hv
+          exact ⟨_, .volUB hv fun ⟨ev, ρ', m', he, hx⟩ =>
+            hn ⟨ev, ρ', m', (volEv_map _ _ _).mpr he, (hK.vexec _ _ _ _ _ _).mpr hx⟩, rfl⟩
         | call hc =>
           cases i <;> simp only [mapInstr, Instr.call.injEq, reduceCtorEq] at hi
           obtain ⟨rfl, rfl, rfl, rfl⟩ := hi

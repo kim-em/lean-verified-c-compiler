@@ -72,6 +72,8 @@ def Instr.vregs : Instr → List VReg
   | .fneg _ d a | .fcvt _ _ d a | .itof _ _ _ d a | .ftoi _ _ _ d a | .ftest _ d a => [d, a]
   | .call _ args ret => args.map (·.reg) ++ (ret.bind (·.2.2)).toList
   | .callInd f args ret => f :: args.map (·.reg) ++ (ret.bind (·.2.2)).toList
+  | .vload _ d a => d :: a.vregs
+  | .vstore _ a s => a.vregs ++ s.vregs
 
 def Edge.vregs (e : Edge) : List VReg := e.args
 

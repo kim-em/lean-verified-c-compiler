@@ -13,8 +13,9 @@ For emission's totality (`Emit.total'`: `NamesOk.refs`, and the
 `unitChecks` clauses `callResolved`, `callDeclared`, `callArgsOk`): the
 code the lowering of a `Typed` function produces refers only to symbols
 the unit declares, by their linkage (`SymGood`: `refOf s ln` with
-`C.declLinkage P s = some ln`), and only to symbols its definitions
-use (`s ∈ C.usedSyms P`); and every call is a direct call of a function
+`C.declLinkage P s = some ln`) and only to symbols its definitions
+use (`s ∈ C.usedSyms P`), or to the internal object of one of its string
+literals (`P.strings`, by its symbol); and every call is a direct call of a function
 the unit declares, through a prototyped type compatible with the
 declaration's, at the signature of its call type (`Slice.callType`:
 that type, extended by the trailing arguments' types for a variadic
@@ -103,6 +104,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2
   | .farith _ _ a b => ESyms G a ∧ ESyms G b
   | .fconv _ a => ESyms G a
+  | .vload _ p _ _ => ESyms G p
+  | .vstore p v _ => ESyms G p ∧ ESyms G v
 
 /-- A symbol of unit `P` by its linkage, used by its definitions (`S`),
 or the internal symbol of one of its string literals (`Lower.strGlobal`). -/

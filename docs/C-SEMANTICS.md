@@ -220,7 +220,17 @@ The intake also rejects a function declared with internal linkage
 (`static`), never defined in its unit and used by it (`C.usedSyms`;
 `slice.static`, `Slice.checkStaticDecl`). C17 6.9p3 makes a used one a
 constraint violation; the back end's symbol placement has no case for an
-internal symbol without a definition. An unused one (`static int
+internal symbol without a definition. "Used" here is the elaborated
+unit's retained reference (`C.usedSyms`), not C17's source use: C17
+6.9p3 counts every use in an expression except as part of the operand of
+`sizeof` or `_Alignof` whose result is an integer constant, while the
+elaborated unit has lost the references that constant folding dropped,
+so `static int f(void); int x = 1 ? 0 : f();` uses `f` in C17 but has
+no retained reference, and the elaborated-AST check (`slice.static`)
+accepts it (docs/TRUST.md, the units' own linking conditions); the
+driver's source path refuses that unit for another reason, the static
+initialiser's token scan, which admits no such identifier
+(`driver.bool-init`, `Driver.BoolInit`). An unused one (`static int
 unused(void);`) is accepted (PR 21's third review): the lowering keeps a
 body-less declaration only when `C.usedSyms` has it (`Lower.unit`), so it
 takes no part in the program (`tests/intake/accept/static-unused.c`). The check runs on the unit the intake keeps, after an
@@ -2312,9 +2322,14 @@ so a packed bit-field member of an unpacked structure is accepted,
 (of objects, and of members: `Member.align` must be the member type's
 alignment), alignment specifiers and `aligned` attributes on members
 even of the type's own alignment (C17 6.2.7p1 compares the specifiers
-across units, which the frontend does not keep: the driver's source path refuses them
-on the syntax tree (a frozen AST keeps only their effect), `Driver.alignedMemberAt`, in system headers too,
-but for GCC's `max_align_t`)
+across units. The elaborated AST records their effect: a member's
+resulting alignment is `Member.align`, and apart from it the strongest
+effective explicit alignment of each kind, `Member.alignas` (its
+`_Alignas` specifiers: `_Alignas(4) _Alignas(8)` gives `8`, `_Alignas(0)`
+alone none) and `Member.gnuAligned` (its `aligned` attributes). No check compares them across units yet, so the driver's
+source path refuses them on the syntax tree, `Driver.alignedMemberAt`,
+in system headers too, but for GCC's `max_align_t`; the intake's own
+check reads only `Member.align`)
 and alignments above 16, `const` and `volatile` members
 (and arrays of such elements; a structure with a `volatile` member is
 outside the slice whatever its objects' initialisers store), members of
@@ -5337,8 +5352,8 @@ typedef that sets no bound (*Excluded* below).
   `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
   node, `.builtin .embedder args "__builtin_alloca"`, with its operand
   converted to `unsigned long` (`frontend_alloca`). **Model choice:**
-  the semantics gives that node, in a unit whose `builtins` contain
-  `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
+  the semantics gives that node, in a unit whose first declaration of
+  the name in `builtins` is `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
   stuck (`alloca_needs_decl`). The operand is evaluated
   (`alloca_unfolds`). The call allocates a new block of `n` bytes,
@@ -5732,16 +5747,28 @@ the intake and the semantics. Strict C17 rejects it at file scope
   instance's values are seen until each write. The frontend's steps are
   in initialiser-list order (lean-c-frontend 63fa194,
   kim-em/lean-c-frontend#166), and the writes follow them (*Known
-  imprecisions*). A GNU range designator whose value has no side
-  effects is a store per element, each with the same value expression
-  (`frontend_lit_range_shared`). GCC evaluates the value once, so the
-  value evaluated for one of them is held for all (`litHold`;
-  `lit_range_once`): a sibling initialiser with a side effect cannot
+  imprecisions*). The model evaluates a pending store's expression term
+  once and holds its value for every pending store with an equal term,
+  source positions included (`litHold`; `lit_range_once`). That is how a
+  GNU range designator's replicated value is shared: which stores carry
+  equal terms is the frontend's elaboration (an expression its
+  conservative classifier deems effectful, in a range over more than one
+  element, gets a temporary instead, and a literal with a retained store
+  assigning one does not start; the unoverridden scalar case is
+  `frontend_lit_range_shared`). This is the model's sharing
+  rule: a sibling initialiser with a side effect cannot
   fall between two reads (`(int[3]){[0 ... 1] = i, [2] = ++i}` has
-  `p[0] == p[1]`). Two expressions written separately differ in their
+  `p[0] == p[1]`). This is the model's rule, not a description of GCC's
+  code: GCC's documentation promises only that, when a range's value is
+  evaluated, its side effects are not repeated for each element (an overridden one's may be omitted altogether: GCC 11.5 makes no call of `bump` for `int a[2] = {[0 ... 1] = bump(), [0] = 0, [1] = 1};`, as C17 6.7.9p19's footnote allows), and GCC can compute a value with none again for
+  each element (GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
+  `(int *[4]){[0 ... 3] = &x}`). Two expressions written separately differ in their
   source positions (`Expr.loc`: its byte offset in the preprocessed
-  text tells apart two expansions of one macro), so only a range's
-  stores share a value. The shared expression is compared as a term
+  text tells apart two expansions of one macro), so in practice a
+  range's stores are the ones that share a value; terms the frontend
+  synthesizes at the default position (the remaining characters of two
+  overridden string members, C17 6.7.9p14 and p19) can also be equal,
+  and sharing them changes no value. The shared expression is compared as a term
   (the frontend's `BEq` on expressions is opaque to the logic). A GNU
   range designator with side effects (`[0 ... 1] = ++i`), whose first
   store assigns a temporary that the later ones read, could have a later
@@ -6691,8 +6718,15 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   character read of an indeterminate (`.undef`) byte of an object that
   is not `register`-like writes back the byte it picks (`Mem.LoadChar.pick`,
   *Bytes and the uninitialised-read rule*). The block's
-  address is revealed (`Mem.Reveal`: it is in the trace), but the block
-  is not exposed or shared: the event lets no one else reach the object.
+  address is revealed (`Mem.Reveal`: it is in the trace), but the event
+  does not expose or share the block: it lets no one else reach the
+  object. The decoding can expose, as for any load, before the event's
+  reveal: a non-pointer read of bytes holding a live pointer fragment
+  exposes that pointer's block when the pointer has block provenance
+  (`ExposeFrags.fragLive`, *Bytes and the uninitialised-read rule*; a
+  null pointer's fragments, `.addr 0`, expose nothing), so a volatile character read of a byte of
+  an object that holds a pointer to itself exposes the object's own
+  block.
   The event's value is the value read as an ABI value (`VolAbi`): an
   integer's bits as `ToAbi` has them; a floating value's bit pattern; a
   pointer's address, revealed but
@@ -9161,8 +9195,28 @@ review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
 block for: the startup memory has only the symbols' blocks
-(`Main.ImageMem`), and the private static is no symbol of the link
-model (a local symbol), so not in the image's area either. The contract
+(`Main.ImageMem`), and the private static is, in the case this
+paragraph describes, no symbol of the link model, so it contributes no
+extent to `objRanges` under its own name. That does not put it outside
+the footprint (between two `.text` pieces it lies in the `.text` hull,
+say), nor outside the area the source's allocation guard reads,
+`E.area log` (the image's fixed `E.imageArea` with the stack the trace's
+calls in progress hold): the example takes both as conditions (below). Its own contribution
+to `objRanges` depends on the linked model's symbol table
+(`L.symbols`): in a shared object or a dynamically linked executable the
+ELF reader can keep a local function or object of nonzero size in an
+allocated section as a localised definition (`Elf.File.localCandidate`,
+`Elf.File.rawSymbols`), and the model of an executable then leaves the
+localised foreign definitions out (`ImageCheck.modelWith`); where
+`L.symbols` keeps `x`'s local `STT_OBJECT` (GCC's `x.0`, of size 4)
+with its size, that extent is in the loaded image's footprint, so,
+under the main statements' premise that `E.imageArea` covers the
+footprint, the announcement below is a bad operation
+(`EnvBadOps.allocBad`; restriction 8 (d)). Its absence from `L.symbols` is not enough for the
+announcement either: the announced span must lie wholly outside
+`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack and unit pieces,
+with the allocation's other guards (`Mem.EnvOps.alloc`) and, at the
+target, the bytes mapped and writable. The contract
 describes it as an *announcement*: the response that first hands out
 the address allocates the object (`EnvOp.alloc a n`) and writes its
 current bytes (`EnvOp.write`), in its operations. `Step.extRet` applies
@@ -9171,7 +9225,10 @@ after them), so the returned address designates the new block, shared,
 exposed and writable, holding the bytes written, and `*get()` is
 defined. At the target the same operations are listed operations of the
 environment over the mapped, writable bytes of `x`, which they leave as
-they were (`Open.Ops`), recording the allocation: the real execution,
+they were (`Open.Ops`), recording the allocation (`announce_target`
+shows this of the operations alone, for loaded bytes outside the
+read-only data; it does not establish that `x` lies outside the
+footprint): the real execution,
 read with these operations in its trace, is a target behaviour. A
 contract for `get` should require the announcement in its first return
 and none in later ones (the object is live, and a second allocation over
@@ -13745,18 +13802,36 @@ profile refusal):
   differ in kind:
   - contract violations, which end the guarantee at the violating
     event: restriction 6 (an environment object on the stack), the
-    accesses restriction 15 makes the environment's, and an announced
+    accesses restriction 15 makes the environment's, an announced
     thread start or main-thread exit (restriction 16, on the source
-    side);
+    side), and restriction 8's, each in an event of an admissible
+    shape: an announcement the allocation's guards refuse (in
+    `E.area log`, (b) and (d): `EnvBadOps.allocBad`), after a permitted
+    prefix of its operations; and an unannounced return a contract that
+    requires the announcement rejects, when its entire operation list is
+    permitted (`unannounced_envBad`); each is `envBad` at its event. An ordinary ABI response with a wrong shape
+    (a malformed `asmRet` can instead be an `AsmViolation`), or one
+    whose earlier operation is impossible (a read reporting a shared
+    byte's wrong value) after a permitted prefix, before any operation
+    has already decided the verdict (an earlier `EnvBadOps.writeBad`
+    makes the response `envBad` whatever follows), is no step at all,
+    and the allocation is never reached;
   - limits of the initial state's representation, with no violating
     event: restriction 7 (a foreign pointer in foreign startup data is
     integer bytes in `Main.ImageStart`; a unit's load of it rebuilds a
     pointer from the stored address, with its provenance from the
     candidates, `Mem.IntToPtr`, so a null test of the
-    loaded `p` can succeed while a later use that needs the lost
-    provenance, as `*p`, is undefined in the source), restriction 8 (storage an
-    announcement cannot describe), and restriction 15's pointer to a
-    private object named only in a template;
+    loaded `p` can succeed while a later supported access that needs the
+    lost provenance, as `*p` for an `int *p`, is undefined in the source),
+    and restriction
+    15's pointer to a private object named only in a template;
+  - limits of the boundary's representation, with no violating event,
+    for a return that proceeds by `C.Step.extRet`: restriction 8's
+    storage that is never announced (storage a foreign call allocates
+    after startup and returns unannounced: the pointer is rebuilt from
+    the candidates in the memory after the return's operations), and its
+    (a) and (c), read-only data (a pointer into `.rodata` first returned
+    long after startup) and the provenance of announced bytes;
   - operations the target model lacks: restriction 16's thread start
     and main-thread exit are not in `Open.Ops`, so the `envBad`
     exception does not cover the real execution, and the theorems say
@@ -15267,9 +15342,14 @@ refusal.
   reaches flagged operations without it. The intake refuses every
   flagged operation (`slice.fenv`), so no compiled program meets it; a
   model of the floating-point environment (docs/PROFILE.md) lifts it. *Less defined than C17 (7.6.1): kept out by* `slice.fenv` for a flagged operation (tests/lean/IntakeTests.lean, the source guard `#pragma STDC FENV_ACCESS ON` with `x > 1.0`; `fenv_rejected` checks a hand-built flagged node) and, with floats, for the file-scope pragma itself, in any state (`fenvPragmas`; the `!x` guards, since the frontend does not flag an implicit truth test); a floating builtin such as `__builtin_sqrt` in its scope is refused by the builtin's own gate (`slice.expr`, which `Slice.checkExpr` returns before checking the builtin's type or operand; a `double` declaration or enclosing expression can add its own `slice.type` outside the floats slice), not by `slice.fenv`.
-* The decidable slice predicate of the theorems (`InSlice`) lives with
-  the compiler; the semantics does not depend on it. It holds of the
-  unit the intake returns (`Slice.intake`): the elaborated unit without
+* The decidable slice predicate of the theorems (`InSlice`) is defined
+  in the trusted specification beside the intake
+  (`VerifiedCCSpec.Frontend.Slice`); the semantics does not depend on
+  it. It holds of the unit the intake returns (`Slice.intake`) if and
+  only if the intake's rejection array is empty, by definition (`intake`
+  returns `check` of the pruned unit, and `InSlice` is that `check`
+  finds nothing): a pruned unit with rejections, which the driver
+  refuses, does not satisfy it. That unit is the elaborated unit without
   the definitions of system headers with internal linkage that nothing
   else in the unit refers to and that have no symbol attribute (a `used`
   one, which GCC emits all the same, or one in a `section`, which may be
@@ -15277,18 +15357,30 @@ refusal.
   `<math.h>` defines `static inline` helpers on `float` and `double`).
   That unit is also the one compiled, so the theorems' domain and the
   compiled unit are the same program.
-* **GNU range designators whose value has no side effects**
-  (`[lo ... hi] = x`): a store per element, each with the same value
-  expression. A compound literal evaluates it once and holds the value
-  for each element (`Red.litHold`), as GCC does. A declared object's
+* **GNU range designators whose value has no side effects** by the
+  frontend's conservative classifier (`[lo ... hi] = x`): the value
+  expression term replicated, with no temporary, into each retained
+  store (when an override leaves one store, `int a[2] = {[0 ... 1] = i,
+  [1] = 5};`, nothing is shared and `slice.range` does not apply; a
+  statement expression in a range over more than one element gets a
+  temporary even with no side effect: the first retained store assigns
+  it and any remaining ones read it, none when overrides leave none, in
+  which case the AST still declares the `__range` local and
+  `Slice.checkLocal` still refuses it, `slice.range`). A compound literal evaluates it once and holds the value
+  for each element (`Red.litHold`), the model's sharing rule (GCC's
+  documentation promises only that, when the value is evaluated, its
+  side effects are not repeated for each element, and an overridden one's
+  may be omitted; and GCC can compute a value with none again for each element:
+  GCC 11.5 at `-O0 -fPIE` computes `&x` four times for
+  `(int *[4]){[0 ... 3] = &x}`). A declared object's
   stores each evaluate it again: the writes are made in step order, and
   the evaluations in any order 6.7.9p23 allows for the expanded list
   (`Step.initStore`, `Step.initEarly`; for values with no implicit
   conversion, `convAtWrite`), so another value of the list
   (`struct P a[2] = {[0 ... 1].x = i, [0].y = ++i};`, whose steps store
   `a[0].x` and `a[1].x` before `a[0].y`) can be evaluated between the
-  two reads, a result GCC's single evaluation excludes, which can lead to
-  undefined behaviour the program does not have under GCC (`1 / (a[0].x
+  two reads, a result a single evaluation excludes, which can lead to
+  undefined behaviour a single evaluation does not have (`1 / (a[0].x
   == a[1].x)`). The intake refuses such a declaration (`slice.range`,
   `Slice.checkReplicated`): two stores of one initialiser whose values
   have the same byte offset in the preprocessed text (the frontend's
@@ -15304,8 +15396,13 @@ refusal.
   change (the value evaluated once and held for the range's stores, as
   for a compound literal). *Less defined than GNU C (C17 6.7.9p23 makes
   the initializer expressions' evaluations indeterminately sequenced,
-  and 6.7.9p19 orders the initialisation in list order; the
-  evaluate-once rule of `[lo ... hi]` is GNU's range designators'): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
+  and 6.7.9p19 orders the initialisation in list order; GNU's range
+  designators promise that the side effects of a `[lo ... hi]` value,
+  when it is evaluated, are not repeated for each element (an overridden
+  one's may be omitted), and promise no single evaluation of a value without them:
+  the comparison with GCC is the measured `range-seed.c` case below, where
+  GCC 11.5 at `-O0 -fPIE` evaluates the value once; the other fixtures
+  test the conservative refusal): kept out by* `slice.range` (tests/intake/reject/range-seed.c, a witness the current steps still tell apart: `int a[3] = {[0] = seed(a + 1), [1 ... 2] = *p + 1};`, with `int *p = &z` initially and `seed(q)` setting `p = q` and `*q = 1`, where the first range store changes what the second evaluation reads (`a[2] == 3`), and a single evaluation gives `a[2] == 2` (seed first, GCC 11.5's order) or 1, in either order C17 6.7.9p23 allows; range-read.c and range-read-member.c, refusal tests of the replicated reads with no temporary, whose example `++i` can be evaluated between the reads (`Step.initEarly`); range.c, the generated range temporary).
 * A static object's bit-field initialised from a floating constant out
   of the field's range (`struct { int a:3; } s = { 8.0 };`, undefined
   by 6.3.1.4p1) has the frontend's flattened bytes, which convert to
@@ -15678,8 +15775,19 @@ refusal.
   the operation defined. Milestone 10 will replace the negative rule with
   positive undefined cases, one per access and kind, each labelled like
   `AtomicAcc` with no default (concurrency design, R12).
-* No proofs about the semantics yet (progress, the interpreter soundness
-  and adequacy results of PLAN.md).
+* Progress is proved for linked units that are typed and scoped
+  (`C.progress`, VerifiedCC/Proof/Progress/Main.lean: from `UnitsAt`,
+  which asks the x86-64 target and `Frontend.TypedAt` and
+  `Proof.Progress.Scoped` of each unit, and a startup memory up to recorded
+  placement facts, `InitMemUpTo`, no behaviour of the open semantics,
+  `C.openLTS`, from the waiting state `(.wait [] m₀, [])` is stuck). `InSlice` alone
+  is not enough (`ScopeTests.checkGap` passes it with a local whose
+  binding is never allocated). `Main.progressUnits` takes the units'
+  `Typed` and `Scoped`, and `Main.compile_no_stuck` discharges them from
+  `Intake`. The
+  interpreter soundness and adequacy results of PLAN.md, relating the
+  frontend's reference interpreter to this semantics, are not proved
+  yet.
 
 ## Validation
 
