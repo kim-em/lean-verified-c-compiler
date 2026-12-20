@@ -116,13 +116,15 @@ symbol resolution sees it:
   with, a common symbol `s` of the units: a common symbol of its own of
   that name, which the linker merges with theirs (and may make larger or
   more aligned), a foreign object's regular definition, whose storage
-  GNU ld uses, or a shared library's strong definition that prevails
-  over the common one (GNU ld then binds the executable's references to
-  the library's object, through a copy of it, `R_X86_64_COPY`, or through
-  its address, `R_X86_64_GLOB_DAT`; observed for a non-weak library
-  definition, while a library's weak one left the common allocated and
-  zero-filled). Whether it does is a fact of the link, which `overrides`
-  records. Resolution counts a unit's common definition as strong
+  GNU ld uses, or a shared library's definition, strong or weak, that
+  GNU ld selects over the common one (it then binds the executable's
+  references to the library's object, through a copy of it,
+  `R_X86_64_COPY`, or through its address, `R_X86_64_GLOB_DAT`; observed
+  for a strong library definition, and for a weak one in some orders of
+  the inputs, with `--as-needed`, but not in others, where the common
+  stayed allocated and zero-filled). `overrides s` is the fact of the
+  link: whether foreign storage supplies or merges with the units'
+  common symbol, whatever the foreign definition's binding. Resolution counts a unit's common definition as strong
   (`defsExt`; a classification of this model, not GNU ld's precedence),
   so `ResolveOK.envStrong` refuses each of these.
 * `bounds n`: a component of the environment refers to `__start_n` or

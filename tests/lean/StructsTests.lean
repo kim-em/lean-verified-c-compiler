@@ -615,6 +615,20 @@ theorem link_commons :
       Driver.CLinkCheck.wfCheck C.SemTestsCommon.LFam = false := by
   decide +kernel
 
+/-- `struct F c[1 << 24];` (with `data[1]`: 256 MiB, a volatile byte in
+each element), common, in two units: the link check compares the two
+definitions' volatile bytes by one element's (`volSumm`), not by the
+2^24 ranges of each. -/
+theorem link_commons_big :
+    Driver.CLinkCheck.wfCheck (C.SemTestsLinkAttrs.LOf
+      [{ C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with
+          type := .mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none }] #[] with
+          composites := #[C.SemTestsCommon.fComp false] },
+        { C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gF with
+          type := .mk (.array (.mk (.composite 0) {} none) (.fixed (2 ^ 24))) {} none }] #[] with
+          composites := #[C.SemTestsCommon.fComp false] }]) = true := by
+  decide +kernel
+
 /-- As `linked`, with the type entry `ia` of unit 0's table and entry `ib`
 of unit 1's. -/
 def linkedAt (ca cb : Array Composite) (ia ib : Nat) : C.Linked :=

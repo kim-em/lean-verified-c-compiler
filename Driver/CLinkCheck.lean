@@ -725,16 +725,76 @@ theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = tru
       rw [hb] at e
       exact ⟨bs, by simpa using hb, by simpa using e.symm⟩
 
+/-- `volRangesWith`, with an array whose element has some volatile bytes
+but not all kept as its element's size and ranges, not repeated over its
+elements: a summary that two objects of one size share only when their
+ranges agree (`volRangesWith_summ`), so that comparing the ranges of a
+large common array costs no more than comparing one element's. -/
+def volSumm (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat) :
+    QualType → List (Nat × Nat) ⊕ (Nat × List (Nat × Nat))
+  | t@(.mk (.array e _) q _) =>
+    if q.volatile then .inl (wholeRange size) else
+    match typeSize T cs e with
+    | some sz =>
+      if sz = 0 then .inl [] else
+      let rs := volRangesWith T cs tab sz e
+      if rs = [] then .inl []
+      else if rs = [(0, sz)] then .inl (wholeRange (size / sz * sz))
+      else .inr (sz, rs)
+    | none => .inl (volRangesWith T cs tab size t)
+  | t => .inl (volRangesWith T cs tab size t)
+
+/-- The ranges a summary stands for. -/
+def volExpand (size : Nat) : List (Nat × Nat) ⊕ (Nat × List (Nat × Nat)) → List (Nat × Nat)
+  | .inl rs => rs
+  | .inr (sz, rs) => ((List.range (size / sz)).flatMap fun k => rs.map (shiftRange (k * sz))).foldr pushRange []
+
+theorem volRangesWith_summ (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) (size : Nat)
+    (t : QualType) : volRangesWith T cs tab size t = volExpand size (volSumm T cs tab size t) := by
+  rcases t with ⟨ty, q, a⟩
+  cases ty with
+  | array e n =>
+    simp only [volSumm, volRangesWith]
+    by_cases hq : q.volatile = true
+    · simp [hq, volExpand]
+    · simp only [hq, Bool.false_eq_true, if_false]
+      cases typeSize T cs e with
+      | none => rfl
+      | some sz =>
+        simp only
+        by_cases h0 : sz = 0
+        · simp [h0, volExpand]
+        · by_cases h1 : volRangesWith T cs tab sz e = []
+          · simp [h0, h1, volExpand]
+          · by_cases h2 : volRangesWith T cs tab sz e = [(0, sz)]
+            · simp [h0, h2, volExpand]
+            · simp [h0, h1, h2, volExpand]
+  | _ => rfl
+
+/-- `volRanges T cs' n t' = volRanges T cs n t`, decided: by the
+summaries first (`volSumm`), then by the ranges. -/
+def volEqB (T : Target) (cs' cs : Array Composite) (n : Nat) (t' t : QualType) : Bool :=
+  decide (volSumm T cs' (volTable T cs' t') n t' = volSumm T cs (volTable T cs t) n t) ||
+    decide (volRanges T cs' n t' = volRanges T cs n t)
+
+theorem volEqB_sound {T : Target} {cs' cs : Array Composite} {n : Nat} {t' t : QualType}
+    (h : volEqB T cs' cs n t' t = true) : volRanges T cs' n t' = volRanges T cs n t := by
+  simp only [volEqB, Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with h | h
+  · simp only [volRanges, volRangesWith_summ, h]
+  · exact h
+
 /-- `C.Linked.WF.commons` on the symbol `s`, decided. A declaration is
 not compared with itself (its index in `objDecls`), so a lone common
 object computes no volatile ranges (`volRanges` of a large array of
-structures with a volatile member has a range per element). -/
+structures with a volatile member has a range per element), and two
+compare by their summaries first (`volEqB`). -/
 def commonsOKB (L : Linked) (s : Sym) : Bool :=
   let ds := (L.objDecls s).zipIdx
   ds.all fun (d, i) => !d.2.common || (decide (d.2.status = .tentative) && d.2.init.isNone &&
     match objSize L.target (L.comps d.1) d.2.type.ty with
     | some n => ds.all fun (d', j) => !d'.2.common || (decide (d'.2.align = d.2.align) &&
-        (i == j || decide (volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type)))
+        (i == j || volEqB L.target (L.comps d'.1) (L.comps d.1) n d'.2.type d.2.type))
     | none => false)
 
 theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
@@ -765,7 +825,7 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     refine ⟨hal, ?_⟩
     rcases hv with rfl | hv
     · rw [hi] at hj; cases hj; rfl
-    · exact hv
+    · exact volEqB_sound hv
 
 /-- The conditions of `C.Linked.WF` on one symbol, checked (soundly),
 and the compiler slice's refusal of thread-local objects unless

@@ -10727,10 +10727,13 @@ of one unit into one definition (6.9.2p2), zero-initialised unless the
 unit also has an external definition of the identifier with an
 initialiser (`int x; int x = 7;` defines `x` as 7). Two units that each
 have a definition of the same symbol are undefined in ISO C (6.9p5), and
-GCC's default `-fno-common` rejects two ordinary ones. GCC still makes a
-definition with the `common` attribute common under `-fno-common`, and
-GNU ld then lets an ordinary definition of another unit prevail over it;
-the model refuses that pair (a **model restriction**). The definitions:
+GCC's default `-fno-common` rejects two ordinary ones. GCC still makes
+an external tentative definition with the `common` attribute common
+under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
+lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
+`section` attribute, for instance), and GNU ld then lets an ordinary
+definition of another unit prevail over it; the model refuses that pair
+(a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
 definitions: *Linkage attributes and inline definitions*; common
 symbols: below); a link it refuses has no semantics.
