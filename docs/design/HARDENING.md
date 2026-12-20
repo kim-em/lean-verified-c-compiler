@@ -147,18 +147,20 @@ and for the companion's hardening checkers (below).
 same milestone 11 diagnostic (`whyHardening`); code generation at an
 effective debug level above 0, as a setting the verified backend did
 not honour (`Build.verifiedUnhonoured`; since D1b3a, only level 3, and
-at a level above 0 the positive `-g` modifiers and
-`-fdebug-prefix-map=`): the `-g` flags themselves are
+at a level above 0 the positive `-g` modifiers; D1b3a also refused
+`-fdebug-prefix-map=` there, which D1b3b honours): the `-g` flags themselves are
 parsed, `-fsyntax-only -g1` passes, and so does `-c -gdwarf-4 -g0`,
 whose effective level is 0; and, when the driver compiles or checks C
 (`-fsyntax-only`, `-c`, `-S`, linking), `-ffile-prefix-map=` and
 `-fmacro-prefix-map=` (issue #19: the frontend's preprocessor does not
 apply them), which `-E`, `-M` and `-MM` keep through the host
-preprocessor. It accepts `-fno-stack-protector`, `-fcf-protection=none`
-and `-fdebug-prefix-map=`, none of which changes verified C emission
-(no protection is ever on, and no debug paths were emitted; since
-D1b3a, `-fdebug-prefix-map=` is accepted for C code generation only at
-level 0); for
+preprocessor. It accepts `-fno-stack-protector` and
+`-fcf-protection=none`, neither of which changes verified C emission
+(no protection is ever on), and `-fdebug-prefix-map=`, which before
+D1b3a changed nothing (no debug paths were emitted) and which D1b3a
+accepted for C code generation only at level 0; since D1b3b, at a debug
+level above 0, it maps the names C code generation writes (D1b3b,
+below). For
 user assembly (`.S`, `.s`) the driver forwards these flags and the debug
 modifiers to GCC, where they act (`-c -g -fdebug-prefix-map=OLD=NEW
 main.S` can change the emitted paths).
@@ -778,7 +780,7 @@ metadata that assumption does not cover.
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b (prefix maps, the compilation directory, the read-back) and D1b4 (statement positions) not started |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3a | D2, which needs D1b3's lines and compilation unit | in progress: D1b1 (positions through the passes, #902) and D1b2 (the rows and the file table, #921) implemented; D1b3a (`-g` in the driver, records and replay) implemented; D1b3b-i (prefix maps, the compilation directory) implemented; D1b3b-ii (the read-back) and D1b4 (statement positions) not started |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
@@ -940,7 +942,7 @@ design note before its first PR*.
   premise, which the gate establishes for every unit it lets through
   under the flag. 7a (landed, #879) records the effective setting in
   both notes (`UnitRecord.Record.stackClash`, format `vcc-unit-6`, since
-  D1b3a `vcc-unit-7`;
+  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`;
   `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and in the AST record
   (`config.codegen.stackClashProtection`), and reconstructs it on replay
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
@@ -1474,10 +1476,10 @@ sketched:
   Split in two PRs (coordinator ruling, 20 Dec): D1b3a accepts `-g` and
   carries the exit criterion; D1b3b adds the prefix maps, the
   compilation directory and the debug-section read-back. Until D1b3b,
-  `-fdebug-prefix-map=` at a debug level above 0 is refused for C code
-  generation (a name the compiler cannot yet map would reach the output
-  unmapped; `-ffile-prefix-map=` is refused for C already, R3), and the
-  DWARF version is not read back.
+  `-fdebug-prefix-map=` at a debug level above 0 was refused for C code
+  generation (a name the compiler could not yet map would have reached
+  the output unmapped; `-ffile-prefix-map=` is refused for C already,
+  R3); until D1b3b-ii the DWARF version is not read back.
 - **D1b3a. TRUSTED: levels, versions and modifiers, records and
   replay.** Needs D1b2.
   PLAN.md gives line tables to milestone 14, which owns the deliverable;
@@ -1555,7 +1557,7 @@ sketched:
   *Status:* implemented (`Driver/Flags.lean`, `classifyG`,
   `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
   `debugAsmArgs`; the unit record's format `vcc-unit-7` and the AST
-  record's version 5; tests/debug/run.sh, the `debug` area, and the
+  record's version 5, since D1b3b `vcc-unit-8` and version 6; tests/debug/run.sh, the `debug` area, and the
   `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
   emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
   gone. The `gdb` tests and the Meson exit
@@ -1607,9 +1609,11 @@ sketched:
   path. The rows do not determine the unit's name: GNU `as` 2.41 takes
   `DW_AT_name` from `.file 0` (with `.file 0 "/mapped" "original.c"` and
   rows only in a placeholder `.file 1`, the CU is named `original.c`),
-  so when the primary file's presumed name is itself refused (`#line 1
-  ""` before any code) D1b3b writes the placeholder as `.file 0`'s name
-  too. The checks assert `DW_AT_name` separately from the decoded rows
+  so D1b3b writes the unit's name as `.file 0`'s: as implemented, GCC
+  11.5's name for the unit, the source path as given (checked on the
+  host: GCC names the unit `a.c` after `#line 1 "other.c"` and after
+  `#line 1 ""`), under the maps, with the placeholder only when the
+  mapped path is refused (the status below). The checks assert `DW_AT_name` separately from the decoded rows
   (the debug sections of two independent invocations compared, and the
   `-S` round trip), with the raw-assembler controls kept as their own fixtures. Tested with a
   destination absent from the host, in the two-root and the `-S`
@@ -1648,11 +1652,59 @@ sketched:
   with absolute include paths, then linked and checked (separate link
   and standalone `--check-image`) from directory B, where the
   preprocessing record's sentinel is `/` but the debug compilation
-  directory is A; the complete debug sections of one source compiled under
+  directory is A; the complete debug sections of one source (with no
+  internal-linkage function, and code that does not depend on the root)
+  compiled under
   a map from two roots, byte-identical and with no unmapped root, with
   overlapping and chained rules (`/old=/middle` and `/middle=/final`
   mapping `/old/a.c` once); `-S` then the documented assembly against
   `-c`.
+  Split in two PRs (coordinator ruling, 20 Dec): D1b3b-i, the prefix
+  maps and the compilation directory, and D1b3b-ii, the debug-section
+  read-back. The map rules are GCC 11.5's, checked on this host: each
+  `-fdebug-prefix-map=` argument is split at its last `=` (an argument
+  without `=` is refused, as GCC refuses it), an empty OLD matches every
+  name, the last given map that is a plain string prefix of a name
+  wins, and it is applied once; GCC maps the compilation directory
+  too. The maps are a field of the theorem options
+  (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
+  unit's identity, and the unit records (`vcc-unit-8`) and AST records
+  (version 6) carry them and the mapped compilation directory. Under
+  DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
+  (a)), before the printed program rather than after the note (with
+  `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites
+  their directory entries, so `.file 1 "inc/h.h"` would become
+  `sub/h.h` under a late `.file 0 "/L" "sub/a.c"`): it lies outside the
+  printed program and so outside the assembly hash, and is a function of
+  the recorded settings (`CUnit.file0Asm`), which the replay gives again
+  (tested). One difference from GCC remains: for chained
+  maps (`/old=/middle`, `/middle=/final`) GCC's line-table directory 0 is
+  `/final`, because GCC also passes its maps to `as`, which maps the
+  directory GCC gave it again; lean-cc's is `/middle`, the compilation
+  directory, mapped once. For the same reason GCC's file entry 0 (the
+  `.file 0` name) can be mapped twice where its `DW_AT_name` and file 1
+  are mapped once (`/old/a.c` gives `.file 0 "/final" "/final/a.c"` and
+  `.file 1 "/middle/a.c"`), so a consumer that attributes rows to entry 0
+  sees another name than for lean-cc, whose entry 0 is `/middle/a.c`. The compilation unit's name (`.file 0`'s) is
+  GCC's: the source path as given, under the maps, or the placeholder
+  when the mapped name is refused (`CUnit.debugUnitName`), not a
+  presumed name, so `#line 1 ""` before any code leaves it the path (the
+  placeholder rule above applies to the rows); under DWARF 4 and older
+  there is no `.file 0`, and `as` names the unit after the file table's
+  first name (a header's, when the first function comes from one;
+  accepted as documented, coordinator ruling 20 Dec; the trusted file
+  table order change is #988). The
+  maps cover the debug sections' paths only: a `static` function's
+  symbol is named after the unit's tag, which is derived from the
+  physical source path, and `as` copies the symbol's name into the debug
+  information, so the sections of such a unit still differ by root until
+  R2b's logical tags.
+  *Status:* D1b3b-i implemented (`Target/PrefixMap.lean`, `mapName`; `Backend/X64/Lines.lean`, `mapPos`;
+  `Driver/Flags.lean`, `Codegen.debugPrefixMap`; `Driver/Build.lean`,
+  `debugAsmArgs`, `assembleEnv`, `compDirRefusal?`,
+  `compDirFileRefusal?`; `Driver/CUnit.lean`, `debugCompDir`, `debugUnitName`, `file0Asm`;
+  tests/debug/run.sh's maps cases, tests/driver/ast-record.sh). D1b3b-ii,
+  the read-back, is not started.
 - **D1b4. Statement positions.** Needs D1b3a and the frontend's statement
   positions (section 8). A bare `return`, `break` or `goto` gets its own
   line; a breakpoint on a standalone `break` stops there.
@@ -1769,7 +1821,7 @@ exception).
 | `-gdwarf-N` | `-gdwarf-2` to `-gdwarf-5` accepted (since D1b3a, the unit assembled with `--gdwarf-N`; it raises the level where GCC's does); other `N` refused | D1b3a: the versions the host `as` writes on the printed path |
 | `-g3` | parsed; C code generation refused | C code generation refused (no macro information) |
 | the `classifyG` debug modifiers (`-gcolumn-info`, `-gstrict-dwarf`, `-grecord-gcc-switches`, `-gstatement-frontiers`, `-gvariable-location-views`, `-ginline-points`, `-gas-locview-support`, `-gz`, `-gz=zlib`; `-gno-column-info`, `-gno-strict-dwarf`, `-gno-record-gcc-switches`, `-gno-statement-frontiers`, `-gno-variable-location-views`, `-gno-inline-points`, `-gno-as-locview-support`, `-gno-pubnames`, `-gno-gnu-pubnames`, `-gno-split-dwarf`, `-gz=none`) | since D1b3a: at a debug level above 0 the positive ones refused for C code generation and the negative ones accepted; at level 0 all accepted, no effect (forwarded to GCC for user assembly; other `-gz=` spellings refused) | D1b3a: at a debug level above 0, the positive ones refused; a negative form accepted only where the output provably lacks the feature (tested), refused otherwise; `-gno-strict-dwarf` and `-gno-statement-frontiers` accepted with identical output (tested; the latter does not suppress statement rows, plain `.loc` rows still carrying `is_stmt`) |
-| `-fdebug-prefix-map=` | since D1b3a: refused for C code generation at a debug level above 0; at level 0 accepted, maps nothing (forwarded to GCC for user assembly) | D1b3a: refused for C code generation at a debug level above 0; D1b3b: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
+| `-fdebug-prefix-map=` | since D1b3b: at a debug level above 0, the compiler maps every debug name it writes, the compilation directory included, as GCC 11.5 does; at level 0 accepted, maps nothing (forwarded to GCC for user assembly) | D1b3a: refused for C code generation at a debug level above 0; D1b3b: the compiler maps every debug name, the compilation directory included (one owner, never passed to `as` as a list); R2b: also the records' paths |
 | `-ffile-prefix-map=`, `-fmacro-prefix-map=` | refused when compiling or checking C; kept for `-E`, `-M`, `-MM` | R3 |
 | `-D_FORTIFY_SOURCE=N` | a macro; glibc's gate stays off in the predefined environment (no `__OPTIMIZE__`); forced on (`-D__OPTIMIZE__`), a wrapper's object-size nodes are refused at intake, while macro forms such as `printf` and `fprintf` expand to calls of `__printf_chk` and `__fprintf_chk`, ordinary external calls (section 2) | F2c: a call of a `__*_chk` function without an installed exact contract refused, under any macro setting; F3: activation of levels 1 and 2; glibc's downgrade of a request above 2 refused (its `#warning` made an error), on the macro state where `<features.h>` is processed; F4: level 3 as Q13 rules |
 

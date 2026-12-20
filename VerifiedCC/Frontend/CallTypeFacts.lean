@@ -8,8 +8,14 @@ import VerifiedCCSpec.Frontend.Slice
 # Facts about `Slice.callType`
 
 The type a call passes its arguments as (the varargs calls slice): its
-result, prototype and named parameters are the call's type's, and it is
-the call's type when that is not variadic.
+result is the call's type's; its parameters are the call type's named
+parameters followed, for a variadic type or one without a prototype, by
+the trailing arguments' types (all the arguments' types, promoted by the
+frontend, without a prototype); and it is always prototyped and not
+variadic, so it is the call's type exactly when that is prototyped and
+not variadic. Also the type a definition is
+entered at (`Slice.defType`), and what a direct call's callee satisfies
+(`Slice.CallDefOK`).
 -/
 
 namespace VerifiedCC.Frontend
@@ -24,12 +30,80 @@ open LeanCFrontend LeanCFrontend.Ast
   unfold Slice.callType; split <;> rfl
 
 @[simp] theorem Slice.callType_prototyped (fty : FunType) (args : Array Expr) :
-    (Slice.callType fty args).prototyped = fty.prototyped := by
-  unfold Slice.callType; split <;> rfl
+    (Slice.callType fty args).prototyped = true := by
+  unfold Slice.callType; split
+  · rfl
+  · rename_i h; simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at h; exact h.2
 
-theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false) (args : Array Expr) :
-    Slice.callType fty args = fty := by
-  simp [Slice.callType, h]
+@[simp] theorem Slice.callType_variadic' (fty : FunType) (args : Array Expr) :
+    (Slice.callType fty args).variadic = false := by
+  unfold Slice.callType; split
+  · rfl
+  · rename_i h; simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at h; simpa using h.1
+
+theorem Slice.callType_of_not_variadic {fty : FunType} (h : fty.variadic = false) (hp : fty.prototyped = true)
+    (args : Array Expr) : Slice.callType fty args = fty := by
+  simp [Slice.callType, h, hp]
+
+/-! ### The type a definition is entered at (`Slice.defType`) -/
+
+@[simp] theorem Slice.defType_variadic (f : FunctionDecl) (b : FunctionBody) :
+    (Slice.defType f b).variadic = f.type.variadic := by
+  unfold Slice.defType; split <;> rfl
+
+@[simp] theorem Slice.defType_ret (f : FunctionDecl) (b : FunctionBody) :
+    (Slice.defType f b).ret = f.type.ret := by
+  unfold Slice.defType; split <;> rfl
+
+@[simp] theorem Slice.defType_prototyped (f : FunctionDecl) (b : FunctionBody) :
+    (Slice.defType f b).prototyped = true := by
+  unfold Slice.defType; split
+  · assumption
+  · rfl
+
+theorem Slice.defType_of_prototyped {f : FunctionDecl} (h : f.type.prototyped = true) (b : FunctionBody) :
+    Slice.defType f b = f.type := by
+  simp [Slice.defType, h]
+
+/-! ### A direct call's callee (`Slice.unprotoCallOk`) -/
+
+/-- What a direct call of `d` through the type `fty` with the arguments
+`args` satisfies (`Slice.unprotoCallOk`): both `d`'s type and `fty` are
+prototyped, or `d` is a definition the call's type (`callType`) is
+compatible with, at the type it is entered at (`defType`). -/
+def Slice.CallDefOK (d : FunctionDecl) (fty : FunType) (args : Array Expr) : Prop :=
+  (d.type.prototyped = true ∧ fty.prototyped = true) ∨
+    ∃ b, d.body = some b ∧ C.funCompat (Slice.defType d b) (Slice.callType fty args) = true
+
+theorem Slice.callDefOK_of {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {l₂ : SrcPos} {d : FunctionDecl}
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+      fty args = true)
+    (hd : fs.toList.find? (·.symbol == f) = some d) : Slice.CallDefOK d fty args := by
+  simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | ⟨-, h⟩
+  · exact .inl h
+  · right
+    split at h
+    · exact ⟨_, ‹_›, h⟩
+    · cases h
+
+/-- A direct call of `d` that is not through a prototype of a function
+declared with one: its type is compatible with `d`'s (`C.funCompat`), and
+without a prototype has no parameters. -/
+theorem Slice.unprotoCall_compat {fs : Array FunctionDecl} {fty : FunType} {args : Array Expr} {f : String}
+    {ty₁ : QualType} {c₁ : ValueCat} {l₁ : SrcPos} {cf fe : Bool} {ty₂ : QualType} {c₂ : ValueCat}
+    {l₂ : SrcPos} {d : FunctionDecl}
+    (h : Slice.unprotoCallOk fs (.mk (.conv .functionDecay (.mk (.var (.global f)) ty₁ c₁ l₁) cf fe) ty₂ c₂ l₂)
+      fty args = true)
+    (hd : fs.toList.find? (·.symbol == f) = some d) (hn : ¬ (d.type.prototyped = true ∧ fty.prototyped = true)) :
+    (fty.prototyped = true ∨ fty.params = []) ∧ C.funCompat d.type fty = true := by
+  simp only [Slice.unprotoCallOk, hd, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | ⟨⟨⟨hp, -⟩, hc⟩, -⟩
+  · exact absurd h hn
+  · refine ⟨?_, hc⟩
+    simpa [Bool.or_eq_true, List.isEmpty_iff] using hp
 end
 
 

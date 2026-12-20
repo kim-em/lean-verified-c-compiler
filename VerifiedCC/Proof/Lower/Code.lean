@@ -375,6 +375,20 @@ inductive LowArgsAt (X : ECtx) : Bool → List Ast.Expr → Nat → List St → 
       LowArgsAt X fl (e :: es) n (c ++ cs) (v :: vs) n₂
 end
 
+/-- What a call's callee lowers to, of its source expression `fn`: for a
+named function, the direct callee of its reference (`CalleeRAt.direct`).
+It holds of the call node whatever its operand has become, so the
+simulation of a call can tell which function a direct call names. -/
+def CalleeOf (X : ECtx) (fn : Ast.Expr) (c : Callee) : Prop :=
+  ∀ f, directOf fn = some f → ∃ ln, C.declLinkage X.P f = some ln ∧ c = .direct (refOf f ln)
+
+theorem calleeOf_of {X : ECtx} {fl : Bool} {fn : Ast.Expr} {n : Nat} {code : List St} {c : Callee} {n' : Nat}
+    (h : CalleeRAt X fl fn n code c n') : CalleeOf X fn c := by
+  cases h with
+  | direct hd hl => intro f hf; rw [hd] at hf; cases hf; exact ⟨_, hl, rfl⟩
+  | indirect hd _ => intro f hf; rw [hd] at hf; cases hf
+
+
 /-- `rvalue X e` without `floats`. -/
 abbrev LowR (X : ECtx) := LowRAt X false
 /-- `lvalue X e` without `floats`. -/
