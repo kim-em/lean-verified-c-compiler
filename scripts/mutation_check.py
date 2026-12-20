@@ -15170,9 +15170,10 @@ MUTATIONS += [
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
-# --- Milestone 4, volatile, part (c1): a non-volatile access that touches a
-# byte of a volatile subobject is undefined (C17 6.7.3p6), with each block's
-# volatile bytes (`volRanges`) recorded at every allocation.
+# --- Milestone 4, volatile, part (c1): a non-volatile access to an object
+# defined volatile is undefined (C17 6.7.3p7 (N1570's p6)): by designation for
+# a named lvalue, by the block's volatile bytes (`volRanges`, recorded at every
+# allocation) where the designation is not recovered.
 MUTATIONS += [
     dict(id="m4vc1-volobj",
          what="RedUB.volObj: a non-volatile access to a volatile object is never undefined",
@@ -15415,7 +15416,7 @@ MUTATIONS += [
          hunks=[("  0 < n ∧ ∃ r ∈ rs,", "  0 ≤ n ∧ ∃ r ∈ rs,")],
          test=(VOL_TESTS, "empty_no_hit")),
     dict(id="m4vc1-voltable-rounds",
-         what="volTable: one level only, so a structure nested in another has no ranges",
+         what="volTable: one level only, so the ranges a structure inherits from an unqualified nested one are lost",
          file=C_VOLF,
          hunks=[("(fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1)",
                  "(fun d tab => compRanges T cs tab d) (fun _ => []) [] 1")],
@@ -15623,7 +15624,7 @@ MUTATIONS += [
                  "    match some acc with\n    | some acc =>\n      subscriptObj X (natIdx acc)\n")],
          test=(VOL_TESTS, "char_and_void_trip_designation")),
     dict(id="m4vc1-voltable-deps",
-         what="volTable: the structures and unions a member holds are not computed, so a structure nested in another has no ranges",
+         what="volTable: the structures and unions a member holds are not computed, so the ranges inherited from unqualified nested ones are lost",
          file=C_VOLF,
          hunks=[("  d.members.toList.flatMap (topComps ·.type)\n", "  []\n")],
          test=(VOL_TESTS, "volRanges_nested")),
