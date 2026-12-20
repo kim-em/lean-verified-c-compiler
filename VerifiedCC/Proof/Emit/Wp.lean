@@ -80,6 +80,81 @@ theorem WpF.mono {I : Image} {m : DataMem} {F : Fault → Prop} {Q Q' : MachineS
   | require_exec_access _ _ ih => simp only [WpF] at h ⊢; exact ⟨h.1, ih () h.2⟩
   | _ => exact h
 
+/-! ### Granted accesses
+
+`AccA P A e`: every data access of the effect tree `e` that the
+permissions `P` grant satisfies `A`. Those are the accesses `OutA` lists
+(`AccA.out`), which label the open process's step (`Open.memLabel`).
+`WpA` is `WpF` with it. With `A` the avoidance of the volatile ranges
+(`SpanAvoid`, `OpenRun.lean`), a step whose effect tree satisfies `WpA`
+has a label quiet in them (`QuietIn`), which the boundary relation
+matches to no event (`ECtx.quiet`, issue #998). -/
+
+/-- Every data access of the effect tree that the permissions `P` grant
+satisfies `A`. -/
+def AccA (P : Perms) (A : DataAccess → Prop) : Effects → Prop
+  | @Kraken.Effects.undefined _ α _ ret => ∀ a : α, AccA P A (ret a)
+  | .require_read_access span ok => P.read span → A (.read span) ∧ AccA P A (ok ())
+  | .require_write_access span ok => P.write span → A (.write span) ∧ AccA P A (ok ())
+  | .require_exec_access _ ok => AccA P A (ok ())
+  | _ => True
+
+/-- The accesses `OutA` lists satisfy `A`. -/
+theorem AccA.out {P : Perms} {A : DataAccess → Prop} {e : Effects} {o : Outcome MachineData}
+    {accs : List DataAccess} (hA : AccA P A e) (ho : OutA P e o accs) : ∀ a ∈ accs, A a := by
+  induction ho with
+  | undefined ret a _ ih => simp only [AccA] at hA; exact ih (hA a)
+  | readOk h _ ih | writeOk h _ ih =>
+    simp only [AccA] at hA
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact (hA h).1
+    · exact ih (hA h).2 x hx
+  | execOk _ _ ih => simp only [AccA] at hA; exact ih hA
+  | _ => intro _ hx; cases hx
+
+theorem AccA.mono {P : Perms} {A A' : DataAccess → Prop} (hA : ∀ a, A a → A' a) {e : Effects}
+    (h : AccA P A e) : AccA P A' e := by
+  induction e with
+  | @undefined α _ ret ih => simp only [AccA] at h ⊢; exact fun a => ih a (h a)
+  | require_read_access _ _ ih | require_write_access _ _ ih =>
+    simp only [AccA] at h ⊢; exact fun hp => ⟨hA _ (h hp).1, ih () (h hp).2⟩
+  | require_exec_access _ _ ih => simp only [AccA] at h ⊢; exact ih () h
+  | _ => trivial
+
+/-- Every effect tree meets a condition every access meets. -/
+theorem AccA.of_all {P : Perms} {A : DataAccess → Prop} (hA : ∀ a, A a) (e : Effects) : AccA P A e := by
+  induction e with
+  | @undefined α _ ret ih => simp only [AccA]; exact fun a => ih a
+  | require_read_access _ _ ih | require_write_access _ _ ih =>
+    simp only [AccA]; exact fun _ => ⟨hA _, ih ()⟩
+  | require_exec_access _ _ ih => simp only [AccA]; exact ih ()
+  | _ => trivial
+
+/-- `WpF`, and every access the permissions grant satisfies `A`. -/
+def WpA (I : Image) (m : DataMem) (A : DataAccess → Prop) (F : Fault → Prop) (Q : MachineState → Prop)
+    (e : Effects) : Prop :=
+  WpF I m F Q e ∧ AccA (I.perms m) A e
+
+theorem WpA.out {I : Image} {m : DataMem} {A : DataAccess → Prop} {F : Fault → Prop} {Q : MachineState → Prop}
+    {e : Effects} {o : Outcome MachineData} {accs : List DataAccess} (hw : WpA I m A F Q e)
+    (ho : OutA (I.perms m) e o accs) :
+    (∀ a ∈ accs, A a) ∧ (∀ s, o = .next s → Q s) ∧ (∀ f, o = .fault f → F f) ∧ (∀ m, o ≠ .unimplemented m) :=
+  ⟨hw.2.out ho, WpF.out hw.1 ho.out⟩
+
+theorem WpA.mono {I : Image} {m : DataMem} {A : DataAccess → Prop} {F : Fault → Prop} {Q Q' : MachineState → Prop}
+    (hQ : ∀ s, Q s → Q' s) {e : Effects} (h : WpA I m A F Q e) : WpA I m A F Q' e :=
+  ⟨h.1.mono hQ, h.2⟩
+
+theorem WpA.monoA {I : Image} {m : DataMem} {A A' : DataAccess → Prop} {F : Fault → Prop} {Q : MachineState → Prop}
+    (hA : ∀ a, A a → A' a) {e : Effects} (h : WpA I m A F Q e) : WpA I m A' F Q e :=
+  ⟨h.1, h.2.mono hA⟩
+
+/-- **The bridge**: `WpF` is `WpA` for a condition every access meets. -/
+theorem WpA.of_wpF {I : Image} {m : DataMem} {A : DataAccess → Prop} {F : Fault → Prop} {Q : MachineState → Prop}
+    (hA : ∀ a, A a) {e : Effects} (h : WpF I m F Q e) : WpA I m A F Q e :=
+  ⟨h, AccA.of_all hA e⟩
+
 /-- A pc where the boundary does not intercept and an instruction may be
 fetched. -/
 def Plain (I : Image) (pc : Int64) : Prop :=

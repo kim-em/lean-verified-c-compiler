@@ -298,19 +298,23 @@ load's access: after its `callPre`. -/
   /-- **The one emptiness fact of the emission proof**: the boundary
   relation's context has no volatile range (`ECtx.X`, whose ranges are
   the layout's, `FlatLayout.vols`, which `Emit.layout` takes from the
-  link, `Target.Open.volRangesOf`). Only `ECtx.quiet` reads it: it matches
+  link, `Target.Open.volRangesOf`). Only `ECtx.quietNil` reads it: it matches
   an ordinary instruction's memory label to the empty block
   (`Abi.AccsMatch.skip`) without knowing the label's spans. Every other
   part of the proof is general in the ranges (`Mx`'s ordinary accesses
   refuse the layout's volatile bytes, `exec_ord`, `readOp_ord`). Dropping
   this premise is the label-avoidance threading volatile part (c), c-2,
   owes (issue #998): every access an ordinary instruction makes
-  touches no volatile range, threaded through `WpF` and `OReach` at every
-  machine-memory site (about 300 uses across 25 files of Proof/Emit).
-  Today the lowering refuses every volatile object of static storage
+  touches no volatile range, threaded through `WpA` and `OReachIn`
+  (`SpanAvoid`, `QuietIn`) at every machine-memory site (about 300 uses
+  across 25 files of Proof/Emit). Today the lowering refuses every volatile object of static storage
   duration (`Proof.Iface.global_noVol`), so the ranges are empty
   (`Proof.Iface.vols_of`, `Main.volRanges_lower`). -/
   quietVol : E.X.volRanges = []
+  /-- **No volatile byte lies in the stack** (`Bridge.FlatLayout.WF.volB_stack`:
+  every volatile range is in a symbol's extent, outside the stack), so an
+  access to the stack avoids the volatile ranges (`Placed.spanAvoid_stack`). -/
+  volsOff : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → E.FL.volB x = false
 
 /-! ## Ordinary accesses under `ordReserved`
 
@@ -421,6 +425,48 @@ theorem readOp_ord_ok {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame
     {o : Mx.Opnd} {v : BitVec 64} (h : Mx.readOp FL (Mx.ordReserved FL a stk) a m w o = .ok v) :
     Mx.readOp FL (Mx.accReserved FL a stk) a m w o = .ok v :=
   WrongOr.ok (readOp_wrongOr accReserved_ord FL a m w o) h
+
+/-! ## Accesses that avoid the volatile ranges
+
+An access avoids the layout's volatile ranges (`SpanAvoid`, which makes
+the open process's label quiet in them, `QuietIn`) when none of its
+bytes is volatile (`spanAvoid_of_volB`): an access to the stack
+(`Placed.spanAvoid_stack`), and one `Mx`'s ordinary access checks
+(`spanAvoid_ord`). -/
+
+/-- **An access none of whose bytes is volatile avoids the volatile
+ranges.** -/
+theorem spanAvoid_of_volB {FL : Bridge.FlatLayout} {a : DataAccess}
+    (h : ∀ x, a.span.lower.val ≤ x → x < a.span.upper.val → FL.volB x = false) : SpanAvoid FL.vols a := by
+  intro r hr h1 h2
+  refine (Nat.lt_or_ge r.1 a.span.upper.val).elim (fun hu => ?_) Or.inl
+  refine (Nat.lt_or_ge a.span.lower.val r.2).elim (fun hl => ?_) Or.inr
+  exfalso
+  have hx := h (max r.1 a.span.lower.val) (by omega) (by omega)
+  have hv : FL.volB (max r.1 a.span.lower.val) = true := by
+    simp only [Bridge.FlatLayout.volB, List.any_eq_true, decide_eq_true_eq]
+    exact ⟨r, hr, by omega, by omega⟩
+  rw [hx] at hv; cases hv
+
+/-- **An access to the stack avoids the volatile ranges**
+(`Placed.volsOff`). -/
+theorem Placed.spanAvoid_stack {E : ECtx} (hP : Placed E) {a : DataAccess}
+    (hlo : E.I.base.stackLo ≤ a.span.lower.val) (hhi : a.span.upper.val ≤ E.I.base.top) :
+    SpanAvoid E.X.volRanges a :=
+  spanAvoid_of_volB fun x h1 h2 => hP.volsOff x (by omega) (by omega)
+
+/-- **An access of the bytes `[p, p + n)`, which `Mx`'s ordinary access
+allows (`ordReserved`, so they include no volatile byte), avoids the
+volatile ranges.** -/
+theorem spanAvoid_ord {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} {p n : Nat}
+    (ht : Bridge.Flat.touches (Mx.ordReserved FL a stk) p n = false) {acc : DataAccess}
+    (hlo : acc.span.lower.val = p) (hhi : acc.span.upper.val = p + n) : SpanAvoid FL.vols acc := by
+  refine spanAvoid_of_volB fun x h1 h2 => ?_
+  simp only [Bridge.Flat.touches, List.any_eq_false, List.mem_range] at ht
+  have hx := ht (x - p) (by omega)
+  rw [show p + (x - p) = x by omega] at hx
+  simp only [Mx.ordReserved, Bool.or_eq_true, not_or] at hx
+  simpa using hx.2
 
 /-- The innermost call in of `ctl` returns to foreign code. -/
 def EnvForeign (I : Open.Image) (ctl : List Open.Ctl) : Prop :=
