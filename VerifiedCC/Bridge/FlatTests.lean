@@ -34,8 +34,9 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
 * a call in with too little stack faults (`callIn_low_faults`), one with
   enough does not (`callIn_low_ok_not_fault`);
 * the environment may not read a reserved byte (`env_read_reserved_bad`),
-  nor allocate over the stack (`env_alloc_stack_bad`); it may allocate
-  over mapped memory the units do not own (`env_alloc_heap_ok`);
+  nor allocate over the 16 bytes below the stack (`env_alloc_stack_bad`);
+  it may allocate over mapped memory the units do not own
+  (`env_alloc_heap_ok`), the free stack included (`env_alloc_free_stack_ok`);
 * `exit` carries the environment's operations (`exit_read_reserved_bad`,
   `exit_halts`);
 * the environment calls a function at its address: a call in at an

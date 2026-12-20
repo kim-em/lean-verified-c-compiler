@@ -511,8 +511,9 @@ instance {E : ECtx} {h : Open.Heap} {R : Nat → Bool} {M : DataMem} {m : Mx.FMe
 
 /-- Memory agrees outside the reserved bytes `R` while the environment
 has control with free stack `F` (whichever the caller supplies: `Match`
-the target's below `Open.bound`; `WaitAgree.congr` moves it to another
-that is the same outside `R`, such as the source's `ECtx.O.free`): on
+the source's `ECtx.O.free`, the free stack and the pending calls'
+argument windows outside the source's live allocations, with `R` the
+bytes the environment may not touch, `Mx.envReserved`): on
 the free stack only the mapping (the environment may change those bytes;
 in today's `Match` at a pending call out, the target's `call` has
 written its return address there), elsewhere the bytes. -/

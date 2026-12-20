@@ -540,10 +540,14 @@ Notes:
   D3), has its outgoing argument
   area, `Frame.outArea` = 128 bytes, at the bottom of its frame,
   `[rsp, rsp + 128)` during the body, below the edge buffer. Those bytes
-  are emission's own (`Mx.Act.reserved`), so the simulation relation
-  asks nothing of them (`Proof/Emit/ArgWindow.lean`:
+  are emission's own (`Mx.Act.reserved`) while the function runs. While
+  its call out is pending they are the environment's argument window:
+  the suspended frames read nothing there, so rebuilding them asks
+  nothing of those bytes (`Proof/Emit/ArgWindow.lean`:
   `reserved_of_window`, `Pend.congr_window`; `SimEnv`'s
-  `envBound_window`, `Pend.congrW`). The compiler's bound follows: at
+  `envBound_window`, `Pend.congrW`), but a stack buffer the environment
+  announces there is a live allocation, whose bytes the relation keeps
+  equal (`Mx.accReserved`, `MemAgree`, the snapshot `SnapAt`). The compiler's bound follows: at
   most 6 INTEGER arguments in registers and 16 on the stack, 22 in all
   (`Slice.maxCallArgs`, `Typed.callArity`; `Bounds` bounds the
   parameters of definitions, used declarations and called function types

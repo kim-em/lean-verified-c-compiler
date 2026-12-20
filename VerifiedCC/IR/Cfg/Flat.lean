@@ -162,7 +162,10 @@ def accReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Boo
 /-- The reserved bytes the environment's listed operations may not
 touch at a wait state with call stack `stk`: the suspended frames'
 reserved bytes outside every pending call's argument window
-(`inWindows`). -/
+(`inWindows`). The windows leave the return addresses reserved for the
+layouts `Bridge.FrameLayout.WF.out` admits (a function that calls out
+keeps its window below its slots and return address); the semantics
+does not check it. -/
 def envReserved (FL : FlatLayout) (stk : List FFrame) (x : Nat) : Bool :=
   stackReserved stk x && !inWindows FL.top (pendSps stk) x
 
@@ -465,7 +468,8 @@ is neither the environment's (`EnvFree`: the free stack `[FL.stackLo,
 sp)` and the pending calls' argument windows, outside its live
 allocations `h`) nor a reserved byte of the suspended frames `stk`
 outside the stack buffers the environment announced in an argument
-window; an unreserved byte at `sp` itself must agree. The environment's
+window; an unreserved byte at `sp` outside every argument window must
+agree. The environment's
 bytes and those reserved bytes are unconstrained: the target's bytes
 there need not be the flat memory's (`Mx.SnapAt`). -/
 def SnapAt (FL : FlatLayout) (stk : List FFrame) (sp : Nat) (h : Heap) (m : FMem) (s : C.Snapshot) : Prop :=

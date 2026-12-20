@@ -58,6 +58,8 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `envStep_needs_pending` (operations during a pending external call),
   `extRet_discarded`, `extRet_discarded_shape` (a discarded result keeps
   the call's width),
+  `extRet_drops_stack_buffers`, `callIn_drops_stack_buffers` (the source
+  forgets the environment's stack buffers where the units' frames go),
   `env_write_retaddr_envBad`, `env_write_readonly_envBad`,
   `env_write_retaddr_not_ok`, `env_alloc_unmapped_not_ok` (an
   allocation covers mapped bytes, and the environment may not map a
@@ -69,7 +71,8 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
 * the snapshot at a return to the environment (`SnapAt`) agrees with
   the memory outside the environment's stack (the free stack
   `[stackLo, sp)` and the pending calls' argument windows, outside the
-  live allocations) and the reserved bytes: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
+  live allocations) and the reserved bytes outside a live allocation in
+  an argument window: `snapAt_rejects_sp`, `snapAt_rejects_below_lo`; inside them
   it may disagree: `snapAt_free_any`, `snapAt_reserved_any`.
 -/
 
@@ -566,13 +569,23 @@ def pendDisc : State := .wait [.pending (actP (regs2 0 0)) (some (.b32, false, n
 
 /-- At the return the source forgets the environment's buffers in the
 stack below the resuming chain's top (`heapDrop`): the chain's frames
-reuse those bytes (the buffer `[0x360, 0x370)` lies in the call's
-argument window); an allocation outside the stack is kept. -/
+reuse those bytes (the buffer `[0x370, 0x380)` lies in the call's
+argument window, above the wait bound `0x368`); an allocation outside
+the stack is kept. -/
 theorem extRet_drops_stack_buffers :
-    L.step (.wait [.pending (actP (regs2 0 0)) none [] (.ret none)] mem0 0x368 [(0x360, 0x370), (0x2000, 0x2008)])
+    L.step (.wait [.pending (actP (regs2 0 0)) none [] (.ret none)] mem0 0x368 [(0x370, 0x380), (0x2000, 0x2008)])
       (some (.extRet none []))
       (.run { actP (regs2 0 0) with regs := regs2 0 0, heap := [(0x2000, 0x2008)] } [] (.ret none) [] mem0) :=
   Step.extRet rfl ⟨mem0, mem0, scr, .nil, scr⟩ rfl
+
+/-- A call in forgets the buffers its operations leave below the callee's
+stack pointer `sp'` (`[0x380, 0x388)`, below `0x400`). -/
+theorem callIn_drops_stack_buffers :
+    L.step (init FL mem0) (some (.callIn 0x1000 [.mk 32 5] [.alloc 0x380 8] 0x100 0x400))
+      (.run (enter 0 incF fr 0x400 0x400 ρin []) [.alu .add .b32 (r 1) (r 0) (.imm 1)] (.ret (some (.b32, r 1))) [] mem0) :=
+  Step.callIn (u := 0) (fn := incF) (fr := fr) (b := incB) (sp' := 0x400)
+    ⟨mem0, mem0, scr, .alloc (by decide) .nil, scr⟩ rfl rfl rfl (by unfold EnvSP; decide) (by decide) rfl
+    (show ArgsIn _ _ _ from ⟨rfl, by decide, trivial⟩)
 
 /-- A discarded `int` result still has the call's width: a 32-bit result
 returns without changing the caller's registers ... -/

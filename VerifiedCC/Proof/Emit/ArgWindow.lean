@@ -12,11 +12,12 @@ While a call out is pending, the target lets the environment change the
 the callee owns its stack arguments, psABI §3.2.3). A function that may
 call out (`callsOut`) has its outgoing argument area there: the frame's
 bottom, `[sp, sp + outAreaOf f)`, below the edge buffer
-(`Layout.outEnd`). This file shows that emission's simulation relation
-reads none of those bytes:
+(`Layout.outEnd`). This file shows that the frames emission's simulation
+relation rebuilds read none of those bytes (a stack buffer the
+environment announces there is a live allocation, whose bytes
+`MemAgree` and `WaitAgree` keep equal, `Mx.accReserved`):
 
-* they are the activation's reserved bytes (`reserved_of_window`), on
-  which `MemAgree` and `WaitAgree` ask nothing (`WaitAgree.congr_reserved`);
+* they are the activation's reserved bytes (`reserved_of_window`);
 * the homes, the save slots and the return address of the frame lie
   above them (`actHomes_congr_window`, `SaveByte.above_window`), so the
   pending calls and the frames below them read only bytes at

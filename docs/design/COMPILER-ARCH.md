@@ -477,8 +477,10 @@ the target of its simulation).
   `Bridge.InitRel (genvOf gs) gs FL m₀ f₀`, in an environment whose image area
   covers the layout's memory of the units and every symbol's extent
   (`ImageAreaOK gs E FL`: `E.imageArea`, the addresses at which the
-  environment never allocates, contains the stack, the 16 bytes below
-  it, the units' objects and functions and the symbols they declare),
+  environment never allocates, contains `Owned` (the 16 bytes below the
+  stack, the units' initialized objects and their functions) and the
+  extents of the symbols they declare; the linked footprint today also
+  reserves the whole stack),
   for units with `ProgOk gs`, `FuncSymsUnique gs` and
   `FreshAllocs' gs E m₀`,
   `Refines (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) (Cfg.lts gs E)

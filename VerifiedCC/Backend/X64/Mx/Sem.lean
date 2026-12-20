@@ -33,11 +33,12 @@ width), so that its relation to the machine is not width-indexed.
 Selection's relation is about the low bits only.
 
 **What is undefined (`wrong`).** A program access to a byte that is not
-mapped, or that is reserved for the code generator (`Act.reserved`: the
-bytes of a frame that are not slots: return address, spill slots, saved
-registers; `pending`: a pending external call's alignment pad), except
-a byte of a pending call's argument window inside a live allocation of
-the environment (a stack buffer it announced there, `accReserved`), a store
+mapped; one to a byte reserved for the code generator (`Act.reserved`:
+the bytes of a frame that are not slots: return address, spill slots,
+saved registers; `pending`: a pending external call's alignment pad),
+unless the byte lies in a pending call's argument window inside a live
+allocation of the environment (a stack buffer it announced there,
+`accReserved`; the byte must still be mapped); a store
 to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
@@ -191,7 +192,11 @@ def chainBase : Act → List Frame → Nat
 /-- The reserved bytes the environment's listed operations may not touch
 at a wait state with call stack `stk` (as `Cfg.envReserved`): the
 suspended frames' reserved bytes outside every pending call's argument
-window. -/
+window. The windows leave the return addresses and the saved registers
+reserved only for frames whose outgoing area lies at their bottom, below
+the rest, as emission's do (`Proof.Emit.FrameOK.out_le`, as
+`Bridge.FrameLayout.WF.out` asks of the flat layout); the semantics does
+not check it, and the refinements are proved for those layouts. -/
 def envReserved (FL : FlatLayout) (stk : List Frame) (x : Nat) : Bool :=
   stkReserved stk x && !inWindows FL.top (pendSps stk) x
 
@@ -252,7 +257,8 @@ that is neither the environment's (`O.free stk sp h`; under
 calls' argument windows, outside `h`) nor a reserved byte of the
 suspended frames `stk` (an alignment pad included) outside the stack
 buffers the environment announced in an argument window; under
-`EnvStack.windows`, an unreserved byte at `sp` itself must agree. Those
+`EnvStack.windows`, an unreserved byte at `sp` outside every argument
+window must agree. Those
 are the bytes where emission keeps `Mx`'s memory (the byte equality of
 `Proof.Emit.WaitAgree`). The environment's bytes and those reserved
 bytes are unconstrained. -/

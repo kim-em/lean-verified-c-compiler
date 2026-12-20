@@ -17,10 +17,14 @@ both semantics so that the environment behaves identically in each.
 The flat machine does not know which objects are alive or shared, so it
 constrains the environment only where the back end needs it to:
 * reading or writing a byte the back end reserved (frame bytes that are
-  not slots, a pending call's pad; the predicate `R`) breaks the
+  not slots, a pending call's pad; the predicate `R`, `Cfg.envReserved`,
+  which leaves out the pending calls' argument windows) breaks the
   environment's contract (as in the spike);
-* allocating an object over memory the units own (their static objects,
-  the stack and the 16 bytes below it; the predicate `O`) breaks it too:
+* allocating an object over memory the units own (their static objects
+  with an initializer, their functions and the 16 bytes below the stack;
+  the predicate `O`, `Cfg.Owned`) breaks it too; the stack itself is not
+  owned, so the environment may announce a stack buffer in its free
+  stack or a pending call's argument window:
   the units' objects stay where the layout put them whether or not their
   addresses were ever observed, so an environment object placed over one
   would be a second live object at its address;
@@ -104,12 +108,12 @@ def heapAfter : Heap → List C.EnvOp → Heap
   | h, _ :: ops => heapAfter h ops
 
 /-- The live allocations `h` without those meeting `[lo, hi)` (both
-nonempty): the environment's stack buffers where the units' frames go
+nonempty; an empty range drops nothing): the environment's stack buffers where the units' frames go
 when they resume (`Cfg.FStep.extRet`, `Cfg.FStep.callIn`). The block
 semantics makes a live one there the environment's violation
 (`C.RetBreach`, `C.Mem.EnvMeets`); the flat machine forgets it. -/
 def heapDrop (lo hi : Nat) (h : Heap) : Heap :=
-  h.filter fun r => !(decide (lo < r.2) && decide (r.1 < hi) && decide (r.1 < r.2))
+  h.filter fun r => !(decide (lo < hi) && decide (lo < r.2) && decide (r.1 < hi) && decide (r.1 < r.2))
 
 theorem inHeap_heapDrop {lo hi : Nat} {h : Heap} {x : Nat} (hx : inHeap (heapDrop lo hi h) x = true) :
     inHeap h x = true ∧ (x < lo ∨ hi ≤ x) := by

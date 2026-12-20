@@ -141,10 +141,11 @@ def CallsOK (FL : FlatLayout) (log : List Event) (t : FState) : Prop :=
   | _ => True
 
 /-- The activation's frame keeps its bottom `argWindow` bytes free of
-slots (`FrameLayout.WF.out`, for a function that may call out): while
-its call out is pending they are the environment's (`Flat.inWindow`). -/
+slots, below its return address (`FrameLayout.WF.out`, for a function
+that may call out): while its call out is pending they are the
+environment's (`Flat.inWindow`). -/
 def _root_.VerifiedCC.IR.Cfg.FAct.Room (a : FAct) : Prop :=
-  argWindow ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
+  argWindow + 8 ≤ a.fl.size ∧ ∀ d ∈ a.fn.slots, ∀ o, a.fl.slotOff d.id = some o → o + argWindow ≤ a.fl.size
 
 /-- Every pending call's activation has room for the argument window. -/
 def PendRoom : List FFrame → Prop
@@ -264,8 +265,9 @@ def FreshAllocs' (gs : List Cfg.Unit) (E : EnvSpec) (m₀ : Mem) : Prop :=
 
 /-! ### The environment's allocations
 
-The flat environment may not allocate over `Owned` memory (the stack and
-the 16 bytes below it, the units' defined objects, their functions):
+The flat environment may not allocate over `Owned` memory (the 16 bytes
+below the stack, the units' defined objects, their functions; the stack
+itself is not owned, so it may announce a stack buffer there):
 that is a contract violation (`Flat.EnvBadOps.allocBad`). It may
 allocate over the extent of another symbol of the units (an object or
 function of the environment that they declare), which the flat machine

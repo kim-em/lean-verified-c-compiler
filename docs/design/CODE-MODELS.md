@@ -1383,7 +1383,10 @@ names another, and that PR may refine, merge or replace them.
   `tests/run.sh`, a gcc host calling a library from the checked
   `-shared` link: they check the outputs the machine gives. Their
   coverage by the theorem comes with #645's PR C.
-  PR C2b-i proves the chain below the C level over these rules. The
+  PR C2b-i proves the refinements below the C level over the
+  argument windows; of the caller-side rules above it uses only the
+  shipped C2a checks (`C.RetBreach`, `C.Mem.EnvMeets`), and the linked
+  footprint still reserves the whole stack. The
   flat and `Mx` semantics give the environment the free stack and every
   pending call's argument window, outside the live allocations
   (`Flat.EnvFree`, `Mx.EnvStack.windows`), so an announced stack buffer

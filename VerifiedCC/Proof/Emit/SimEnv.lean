@@ -307,7 +307,7 @@ theorem emitSim_extRet {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hEA : Env
 /-- **The `envStep` field**: the environment's operations during a
 pending external call, from `envMirror`; the call stays pending on both
 sides, so the pending frames read only reserved bytes, which the
-environment keeps (`Pend.congrR`). -/
+environment keeps outside the argument windows (`Pend.congrW`). -/
 theorem emitSim_envStep {E : ECtx} (hV : AlValid E) (hN : SlotsNodup E) (hEA : EnvAgree E) (hWF : WaitFrames E)
     (hg : E.I.base.guardLo ≤ E.I.base.stackLo) :
     ∀ s sv ra dest ctl h stk m sp hp ops t',
