@@ -235,9 +235,11 @@ def SymsAt (S : C.Linked) (W : World) (c₀ : C.State × List C.Event) (syms : S
 ```
 
 - **A world that does not fit fails the theorem.** So does a link that is
-  not well formed: `(S os).WF` is the template's first conjunct. Without
-  it, units with incompatible declarations would make `C.openInit`
-  unsatisfiable, and the statement vacuous (C17 6.2.7p2, 6.9p5).
+  not well formed: `(S os).WF` is the template's first conjunct. Units
+  with incompatible declarations make `C.openInit` unsatisfiable (C17
+  6.2.7p2, 6.9p5), so the universal conjunct alone would be vacuous;
+  `Realizable`, which needs an `openInit` witness, would also fail, but
+  the explicit conjunct states the requirement directly.
   `Main.compile_safe` needs `WF` too, as fib's `machine_run` shows.
 - **A missing or misspelt name fails the theorem.** `WorldFits` is a
   conjunct of the C theorem, not a premise (section 3.3), and is proved
@@ -325,8 +327,9 @@ satisfies would escape the check.
 
 `CallsOK` is section 4.10's conjunct: the C17 conditions on library calls
 and steps that the contracts cannot see. It is part of the template for
-every row, so the checker's statement shape does not vary. It is never
-trivially true: even in a `putchar`-only world it requires every external
+every row, so the checker's statement shape does not vary. It can hold
+vacuously (an RC4 call with no external calls), but it always carries an
+obligation where there are calls: even in a `putchar`-only world it requires every external
 call to be to `putchar` (a call to `puts` there reaches `Contract.any`).
 Fib and hanoi prove it from the call inventory of their derivations.
 
@@ -410,8 +413,17 @@ fact. Two repairs are implementable:
   is not enough, since later allocations consume the space. The premise
   must bound everything the environment may allocate:
   - the startup's blocks;
-  - the top-level caller's allocations, which the world's caller can
-    forbid;
+  - the top-level caller's allocations. `hostedTopAt` and `hostedTopS`,
+    like `hostedTop`, admit read-free allocations in the entry, which
+    could take the last interval a later exposure (times' `row`) needs.
+    So under this alternative the hosted callers admit no allocation in
+    the entry (a conditional change to their proposed definitions), and
+    the `argv` and library callers' allocations are part of the reserved
+    budget. The premise is a condition on the startup and the image area,
+    preserved by every entry the caller admits, and proved for every
+    `ImageStart` state `compile_safe` covers. The tests include a startup
+    that passes the initial check followed by an entry allocation that
+    takes the last eligible interval (refused by the caller);
   - each contracted allocator's total, which for listsort is
     20000 nodes.
 
@@ -518,7 +530,10 @@ The negative fixtures for these are otherwise valid drafts.
   `FACT` in both.
 - The list is the `ast` modules' programs in order, and `W` is the
   `world` module's `world` (or `{}` with no `world`).
-- `FACT` is one of the accepted forms:
+- `FACT` is one of the accepted forms, chosen by `W.start`: the `Says`
+  forms for a hosted start, `Leaves` for `.call`. A `.call` row whose fact
+  is a `Says` (a group-D draft saying `x` is printed, nothing about the
+  digest) is a negative fixture.
   - `Common.Says W (Common.Piece sep k s)`, with literal arguments, a
     non-empty `s` and the statement's `W`;
   - the conjunction, `fun b => Common.Says W … b ∧ Common.Exits W n b`,
@@ -600,13 +615,18 @@ The recording compile is not the timed one: producing the record (two
 AST round trips, an object read, digests) would add to the published
 compile time of rows with theorems only. collect.py makes the recording
 compile as a separate, untimed invocation with the same flags, and
-requires its object to be byte-identical to the timed compile's. That
-establishes that the recorded AST produces the measured object. It does
+requires its object to be byte-identical to the timed compile's. With
+`--reps N`, the build overwrites one object per attempt, keeps the
+minimum time and links the last object, so collect.py keeps the object
+digest and dependency inventory of every timed attempt, and requires all
+of them equal to the recording compile's; a faster attempt that produced
+a different object attaches no theorem (tested). That establishes that the recorded AST produces the measured object. It does
 not establish that the timed invocation elaborated the same AST: a
 `__has_include` answer that controls only an unused declaration can
 change the AST and leave the object unchanged. The guarantee is stated at
 the object level: the theorem is about the recorded AST, which compiles
-to the object that was measured and run.
+to the object that was measured, and, for a linked row, run. A
+compile-only row (group D) is measured and not run.
 
 Committed bench rows (fib, hanoi) keep today's attachment predicate
 unchanged (the page section below states both predicates). Their modules
@@ -651,15 +671,22 @@ for each generated module:
 checks the manifest against the row fields and against the repository's
 own files (our drivers and `unit.c`s, the stdin files, the args), and
 reports SKIP for everything about the generated module. With the cache,
-it regenerates the module and requires its SHA-256 to equal the
-manifest's, so a changed AST on replay is caught.
+it regenerates the whole manifest entry from the verified inputs, every
+field the page consumes included (the AST document's digest, the
+dependency digests, the inputs), and requires it equal to the committed
+entry, so a changed AST on replay is caught, and so is an entry whose
+module digest is right and whose AST digest is stale (tested).
 
 A full replay needs both the verified cache and the module's system
 headers. So one designated environment is the replay host for these
 rows: the tracker collection job's, whose headers generate the modules.
 
 - **Before merge.** A PR that adds or changes such a row or a module they
-  import, or changes an input every such proof depends on
+  import, changes any affected row's generation or proof inputs (a
+  driver such as `scripts/tracker/packages/crypto/md5-driver.c`, a
+  row-specific header, a generator input, a package pin, its
+  `tests/MANIFEST` record; tested with a driver-only change), or changes
+  an input every such proof depends on
   (theorem-proofs.py, theorem-ast.py, `scripts/audit.sh`, the lakefile's
   targets, `lean-toolchain`, the lean-cc frontend), runs a gate in that
   environment, in this order: regenerate the modules and compare their
@@ -793,10 +820,15 @@ The rules every contract follows:
      theorem prove more, namely that the program makes no such call. That
      is sound.
    - An `allowed` that rules out a response glibc can give turns that
-     real run into `envBad`, where the theorem says nothing (a response
-     of the right shape whose operations have an outcome; a wrong-shaped
-     one, or one with a disagreeing read, has no source step at all,
-     section 3.4). So each
+     real run into `envBad`, where the theorem says nothing. The verdict
+     follows `C.EnvViolation`'s order, used throughout this note: a
+     response of the wrong shape has no source step; otherwise its
+     operations are taken in order, and it is a breach if a bad operation
+     (`EnvBadOps`) comes before any read that disagrees with memory, or
+     if they all have an outcome (`EnvOps`) and the contract refuses it;
+     it has no source step if a read disagrees with memory before any bad
+     operation. The tests take the same two operations, a bad write and a
+     disagreeing read, in both orders (section 3.4). So each
      excluded response is either impossible for glibc under the stated
      premises, or a named premise (section 4.9).
 2. **Reads are permitted, and writes are listed.**
@@ -896,9 +928,8 @@ The rules every contract follows:
    second named premise, by rule 1: a real call does its work before it
    returns, and the reads and writes are listed with the return. A run
    whose environment reports part of the effect in an earlier `envStep`
-   is `envBad` there, provided its operations have an outcome (`EnvOps`)
-   or are bad operations (`EnvBadOps`); one whose first read disagrees
-   with memory has no source step at all (section 3.4). The tests include a correct partial write in an
+   is `envBad` there, under rule 1's order (no read disagreeing with
+   memory before the first bad operation, if any). The tests include a correct partial write in an
    `envStep` (refused, by this premise) and a wrong byte at the return
    (refused, by the contract).
 
@@ -908,10 +939,10 @@ The rules every contract follows:
    return. C17 7.21.3p3 does not fix how a call's work is grouped into
    responses, and the reads are optional, so a real run that blocks after
    reading is described by the behaviour that omits them. A run whose
-   environment reports a read-only response anyway, with reads that agree
-   with memory, is `envBad` there, and the guarantee ends before it; a
-   read-only response whose first read disagrees with memory has no
-   source step (section 3.4). The tests include both.
+   environment reports a read-only response anyway is, under rule 1's
+   order, `envBad` there when no read disagrees with memory before any
+   bad operation, and the guarantee ends before it; otherwise it has no
+   source step. The tests include both.
 
 ### 4.2 `putchar`, and `stdout` as an object
 
@@ -926,8 +957,9 @@ So a world with both `putchar` and `fputs` gets a variant contract,
 `Libc.putcharS so`,
 where `so` is `syms "stdout"`. It is `putchar`'s contract with reads of
 the 8 bytes at `so` admitted, before or after the output. Worlds without
-`fputs` keep `Libc.putchar` unchanged, so fib's and hanoi's proofs do
-not move. Both forms are tested: a success with a read, and an `EOF`
+`fputs` keep `Libc.putchar` unchanged, so fib's and hanoi's `putchar`
+call lemmas and internal derivations carry over (their top-level wait
+and new obligations are reproved, section 3.1). Both forms are tested: a success with a read, and an `EOF`
 with a read.
 
 The premise of the variant reads as follows:
@@ -1109,10 +1141,8 @@ operation, then `EOF` with none; C17 7.21.7.1p2), the last byte, and
 repeated `EOF`.
 
 The statement is "on this input". A response that differs from this
-contract is outside it, and is a breach when it has the right shape (an
-`int` result, C17 7.21.7.6) and its operations have an outcome; a
-wrong-shaped result or a disagreeing read makes it impossible (section
-3.4): another
+contract is outside it, and is a breach or impossible by rule 1's order
+(section 4.1; the shape is an `int` result, C17 7.21.7.6): another
 byte, or `EOF` before the end. After the last byte, a read error returns the same `EOF` as the
 end of the file, and the trace cannot tell them apart. The contract
 accepts both. That is right for wc, whose output depends only on the
@@ -1265,8 +1295,8 @@ The contracts treat failures in two ways:
 - **Input and allocation failures are premises.** A `getchar` response
   other than the fixed input's, and `malloc` returning null for `n > 0`,
   change what the program computes. A fact covering them would need
-  per-program disjuncts. The contracts exclude them, so such a run, with
-  a response of the right shape, is `envBad`, and the statement reads
+  per-program disjuncts. The contracts exclude them, so such a run is
+  `envBad` where rule 1's order makes the response a breach, and the statement reads
   "on this input, with memory enough".
   So is `malloc(0)`'s non-null result.
 
@@ -1419,7 +1449,9 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
   `.react` case.
 - A `putchar` success writes its argument, so fib's and hanoi's
   `Outcome` implies the new `Says`. Their facts are reproved through a new
-  `says_of_outcome`, with no change to their C-side proofs.
+  `says_of_outcome`, reusing their internal derivations and `putchar`
+  call lemmas; the top-level wait under `hostedTopAt` and the new
+  obligations are new proofs (section 3.1, PR 2).
 
 This changes the meaning of the two published statements. Today, after a
 failed `putchar`, the later attempts still count; the new form cuts at
@@ -1771,8 +1803,10 @@ premise:
   one-past block at once. Startup establishes freshness; the body
   preserves it;
 - it is preserved by `callTop`'s operations, proved once (`inv_callTop`);
-- it is established at startup (`StartupEstablishes`), both from
-  `openInit`'s states and from the pinned `ImageStart` states;
+- it is established at startup: by `StartupEstablishes` for `openInit`'s
+  states, and by a separate pinned-start lemma for `ImageStart`'s, whose
+  constraint lists `Main.pin` makes non-empty (`InitMem.constraints` is
+  `[]`, so `StartupEstablishes` does not apply to them directly);
 - it is re-established at the return, since the functions do not write
   those (`const`) objects;
 - it holds at every yield inside the invocation, as `CImplementsFrom`'s
@@ -2119,8 +2153,11 @@ The group A programs are roman, cells, arena, lcg, ptrdiff, rgb, words and
 records. They need the prerequisite layer (section 1), and, for their
 output loops, `Reach.loop` or their own `Reach` induction. Arena also
 needs section 3.5's answer: it converts its static `arena_words` to
-`uintptr_t`, an exposure inside the unit. They are otherwise not this
-note's subject.
+`uintptr_t`, an exposure inside the unit. Several make internal pointer
+calls: roman's `roman(n, buf)`, arena's `alloc` returning a pointer,
+ptrdiff's `find`, cells' `sum_chain`, words' and records' `bytes_of` and
+`checksum`. Where P1–P3 do not supply those call rules, they come from
+section 7's (PR 7). They are otherwise not this note's subject.
 
 "No extra libc" below means no contract beyond the driver's `putchar`.
 Each `Says` fact in this table is one `Piece` of the whole text with
@@ -2213,7 +2250,11 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    - the waiting lemmas and call rules for `printf`, `puts` and `fputs`,
      and for `putcharS` (fizzbuzz's newlines), generalising
      `Logic/Putchar.lean`'s, which assumes `Libc.putchar`;
-   - the per-call precondition obligation that replaces `PreTrue`;
+   - the per-call precondition obligation that replaces `PreTrue`,
+     quantified over every ready call redex and every exposure outcome
+     before it, so a precondition is never discharged only on the
+     observed path (fixture: `putchar(0) + strlen(NULL)` in either
+     evaluation order);
    - `Seg` composition, `Reach.loop`, and locals in a loop body;
    - the exposure question of section 3.5.
 5. **The stdio programs.** **hello** first, as the pilot of PRs 3–4, at
