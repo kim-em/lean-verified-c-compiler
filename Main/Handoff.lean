@@ -23,6 +23,7 @@ def unitOf (name : String) (o : Object) : CompiledUnit where
   writable := o.writable
   hidden := o.asm.symbols.filterMap fun s =>
     if s.binding != .local && s.visibility == .hidden then some s.name else none
+  vols := o.vols
 
 /-- The piece of `Object.component` for the section `s` at `b`. -/
 def secPiece (s : ObjSection) (b : Nat) : Piece := { foreign := false, kind := s.kind, base := b, dirs := s.dirs }
@@ -75,12 +76,13 @@ theorem zipIdx_pieces {g : UnitPiece × Nat → Except Problem Piece}
 
 /-- `place`'s component of a compiled object: its pieces are the
 object's sections, each at its anchor's address, and its other fields the
-object's, but for the volatile-access table, which `place` leaves empty. -/
+object's (the volatile-access table included, which `place` carries
+unchecked). -/
 theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : String} {o : Object}
     {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c.pieces = (o.sections.zip (c.pieces.map (·.base))).map (fun x => secPiece x.1 x.2) ∧
       c.pieces.length = o.sections.length ∧
-      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = [] ∧ c.relro = [] ∧ c.foreign = false := by
+      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = o.vols ∧ c.relro = [] ∧ c.foreign = false := by
   unfold place at h
   simp only [bind, Except.bind] at h
   split at h
@@ -96,32 +98,16 @@ theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : 
 
 /-- **The adapter equality** (#293's twelfth review, P3 10): `place`'s
 component of a compiled object is the object's own link component
-(`Object.component`) at the bases it placed, given that the object has no
-volatile accesses, as every compiled one has (`compileObj_vols`); `place`
-keeps no volatile-access table. -/
+(`Object.component`) at the bases it placed. -/
 theorem place_component {secs : List Elf.Section} {syms : List Elf.Symbol} {name : String} {o : Object}
-    {c : Component} (h : place secs syms (unitOf name o) = .ok c) (hv : o.vols = []) :
+    {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c = o.component (c.pieces.map (·.base)) := by
   obtain ⟨hp, -, hd, hw, hvl, hr, hf⟩ := place_unitOf h
   cases c
   simp only at hp hd hw hvl hr hf ⊢
   subst hd hw hvl hr hf
-  simp only [Object.component, hv]
+  simp only [Object.component]
   simpa [secPiece] using hp
-
-/-- A compiled object lists no volatile access (`Proof.Emit.emit_vols`:
-until volatile part (c)). -/
-theorem compileObj_vols {o : Compile.Opts} {p : LeanCFrontend.Ast.Program} {obj : Object}
-    (h : Compile.compileObj o p = .ok obj) : obj.vols = [] := by
-  unfold Compile.compileObj at h
-  cases hc : Compile.compileUnit o p with
-  | error e => simp [hc, Except.map] at h
-  | ok u =>
-    simp only [hc, Except.map, Except.ok.injEq] at h
-    subst h
-    obtain ⟨lc, -, -, -, -, -, -, obj₀, he, rfl⟩ := Compile.compileUnit_ok.mp hc
-    have hv := Proof.Emit.emit_vols he
-    exact hv
 
 /-- The checker's units of the compiled objects `objs`, named `names`
 (`List.zip`: give as many names as objects, or the extra ones are dropped). -/
@@ -215,7 +201,7 @@ theorem linkedFrom_of_placed
     {fc : Component} (hfc : fc.foreign = true) {envRet : Label} {L : Linked}
     (hl : link (ours ++ [fc]) envRet = .ok L) :
     Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) [fc] envRet L := by
-  obtain ⟨hlo, hco⟩ := mapM_getElem hobjs
+  obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
   have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
@@ -224,7 +210,7 @@ theorem linkedFrom_of_placed
     have := hpu i (by omega) h1
     simpa [unitsOf] using this
   refine linkedFrom_of_components hobjs hn (by omega)
-    (fun i h1 h2 => place_component (hplace i h1 h2) (compileObj_vols (hco i (by omega) h2)))
+    (fun i h1 h2 => place_component (hplace i h1 h2))
     (fun i h1 h2 => (place_unitOf (hplace i h1 h2)).2.1)
     (fun x hx => by simpa using LinkCheck.filterMap_nil hal x hx) (by simpa using hfc) hl
 
@@ -274,7 +260,7 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
   have hal := PieTransfer.model_alignErrors hm hu
   refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hfc, hl, linkedFrom_of_placed hobjs hn hu hal hfc hl, fun hpi β hβ => ⟨hat hpi β hβ, ?_⟩⟩
   have A := hat hpi β hβ
-  obtain ⟨hlo, hco⟩ := mapM_getElem hobjs
+  obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
   have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
@@ -287,7 +273,7 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
   · intro i h1 h2
     simp only [List.getElem_map]
     have h1' : i < ours.length := by simpa using h1
-    have hc := place_component (hplace i h1' h2) (compileObj_vols (hco i (by omega) h2))
+    have hc := place_component (hplace i h1' h2)
     have hb : (ours[i].rebase β).pieces.map (·.base) = (ours[i].pieces.map (·.base)).map (· + β) := by
       simp [Component.rebase, Piece.rebase, Function.comp_def]
     rw [hb, ← component_rebase, ← hc]

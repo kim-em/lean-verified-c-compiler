@@ -74,6 +74,13 @@ def symLabel (o : Opts) (g : SymRef) : String :=
 def blockLabel (o : Opts) (fi : Nat) (l : IR.Label) : String :=
   s!".Lv{encTag o.unitTag}_{fi}_{l}"
 
+/-- The local label of instruction `j` of block `l` of function `fi`, a
+volatile access: just before its access instruction (`SCtx.instrAt`), the
+label of its entry in the unit's table of volatile accesses
+(`Link.Component.vols`, `Emit.unitVols`). -/
+def volLabel (o : Opts) (fi : Nat) (l : IR.Label) (j : Nat) : String :=
+  s!".Lv{encTag o.unitTag}_{fi}_v{l}v{j}"
+
 /-- The local label of the trampoline `n` of function `fi` (an edge with
 arguments of a conditional branch). -/
 def trampLabel (o : Opts) (fi : Nat) (n : Nat) : String :=
@@ -474,6 +481,20 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   -- read before it, and the homes' reads and writes are ordinary.
   | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
+
+/-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
+a volatile access, its label (`volLabel`) just before the access
+instruction (the load's read, the store's final write). -/
+def SCtx.instrAt (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
+  | .vload w d a => c.addr a ++ .label (volLabel c.o c.fi l j) :: loadAt w .rax ++ zext w .rax ++ c.stV d .rax
+  | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ .label (volLabel c.o c.fi l j) :: storeAt w
+  | i => c.instr i
+
+/-- The code of the instructions `is` of block `l`, the first numbered
+`j`. -/
+def SCtx.bodyFrom (c : SCtx) (l : IR.Label) : Nat → List Mx.Instr → Code
+  | _, [] => []
+  | j, i :: is => c.instrAt l j i ++ c.bodyFrom l (j + 1) is
 
 /-- Jump to label `l`. -/
 def jumpTo (l : Kraken.Label) : Code := [leaLabel .r11 l, i64 (w := .W64) (.jmp (.reg (r64 .r11)) false)]

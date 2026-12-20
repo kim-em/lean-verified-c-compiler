@@ -443,10 +443,80 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
     · cases h
   · cases h
 
-/-- An emitted unit lists no volatile access (milestone 4: until
-volatile part (c)). -/
-theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
-    (h : emit o u alloc = .ok obj) : obj.vols = [] := by
+/-- The access instruction a volatile-access entry `acc` labels: the
+read (`loadAt`) or the final write (`storeAt`) of `acc.bytes` bytes,
+as `acc.write` says. -/
+def VolAccInstr (acc : Link.VolAcc) (i : _root_.Instr) : Prop :=
+  ∃ w : Bits, acc.bytes = w.bytes ∧
+    (acc.write = false ∧ loadAt w .rax = [.instr i] ∨ acc.write = true ∧ storeAt w = [.instr i])
+
+/-- An entry of a block's table is the label of one of its volatile
+accesses, at its position. -/
+theorem blockVols_spec {o : Opts} {fi : Nat} {l : IR.Label} {lab : String} {acc : Link.VolAcc} :
+    ∀ {j : Nat} {is : List Mx.Instr}, (lab, acc) ∈ blockVols o fi l j is →
+      ∃ k i, is[k]? = some i ∧ lab = volLabel o fi l (j + k) ∧ volAccOf i = some acc
+  | _, [], h => by simp [blockVols] at h
+  | j, i :: is, h => by
+    simp only [blockVols, List.mem_append] at h
+    rcases h with h | h
+    · cases hv : volAccOf i with
+      | none => simp [hv] at h
+      | some acc' =>
+        simp only [hv, Option.map_some, Option.toList_some, List.mem_singleton, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨0, i, rfl, rfl, hv⟩
+    · obtain ⟨k, i', hk, hl, ha⟩ := blockVols_spec h
+      exact ⟨k + 1, i', by simpa using hk, by rw [hl]; congr 1; omega, ha⟩
+
+/-- The code of a volatile access at position `j` of block `l`: its
+label, then its access instruction. -/
+theorem instrAt_vol (c : SCtx) (l : IR.Label) (j : Nat) {i : Mx.Instr} {acc : Link.VolAcc}
+    (h : volAccOf i = some acc) :
+    ∃ pre i' post, c.instrAt l j i = pre ++ .label (volLabel c.o c.fi l j) :: .instr i' :: post ∧
+      VolAccInstr acc i' := by
+  cases i <;> simp only [volAccOf, reduceCtorEq, Option.some.injEq] at h <;> subst h
+  case vload w d a =>
+    obtain ⟨i', hi'⟩ : ∃ i', loadAt w .rax = [.instr i'] := by cases w <;> exact ⟨_, rfl⟩
+    refine ⟨c.addr a, i', zext w .rax ++ c.stV d .rax, ?_, w, rfl, .inl ⟨rfl, hi'⟩⟩
+    simp [SCtx.instrAt, hi']
+  case vstore w a o =>
+    obtain ⟨i', hi'⟩ : ∃ i', storeAt w = [.instr i'] := by cases w <;> exact ⟨_, rfl⟩
+    refine ⟨c.ldOp w .rax o ++ c.addr a, i', [], ?_, w, rfl, .inr ⟨rfl, hi'⟩⟩
+    simp [SCtx.instrAt, hi']
+
+theorem bodyFrom_vol (c : SCtx) (l : IR.Label) {acc : Link.VolAcc} :
+    ∀ {j k : Nat} {is : List Mx.Instr} {i : Mx.Instr}, is[k]? = some i → volAccOf i = some acc →
+      ∃ pre i' post, c.bodyFrom l j is = pre ++ .label (volLabel c.o c.fi l (j + k)) :: .instr i' :: post ∧
+        VolAccInstr acc i'
+  | _, _, [], _, h, _ => by simp at h
+  | j, 0, i :: is, i₀, h, hv => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
+    obtain ⟨pre, i', post, he, hacc⟩ := instrAt_vol c l j hv
+    exact ⟨pre, i', post ++ c.bodyFrom l (j + 1) is, by simp [SCtx.bodyFrom, he], hacc⟩
+  | j, k + 1, i :: is, i₀, h, hv => by
+    obtain ⟨pre, i', post, he, hacc⟩ := bodyFrom_vol c l (j := j + 1) (k := k) (by simpa using h) hv
+    refine ⟨c.instrAt l j i ++ pre, i', post, ?_, hacc⟩
+    rw [show j + (k + 1) = j + 1 + k by omega]
+    simp [SCtx.bodyFrom, he]
+
+theorem blocksCode_vol (c : SCtx) {lab : String} {acc : Link.VolAcc} :
+    ∀ {n : Nat} {bs : List (IR.Label × Mx.Block)}, (lab, acc) ∈ bs.flatMap (fun lb => blockVols c.o c.fi lb.1 0 lb.2.body) →
+      ∃ pre i post, blocksCode c n bs = pre ++ .label lab :: .instr i :: post ∧ VolAccInstr acc i
+  | _, [], h => by simp at h
+  | n, lb :: bs, h => by
+    rw [List.flatMap_cons, List.mem_append] at h
+    rcases h with h | h
+    · obtain ⟨k, i, hk, rfl, hv⟩ := blockVols_spec h
+      obtain ⟨pre, i', post, he, hacc⟩ := bodyFrom_vol c lb.1 (j := 0) hk hv
+      refine ⟨[.label (blockLabel c.o c.fi lb.1)] ++ pre, i', post ++ (c.term n lb.2.term).1 ++ blocksCode c (n + 2) bs,
+        ?_, hacc⟩
+      simp [blocksCode, blockCode, he]
+    · obtain ⟨pre, i, post, he, hacc⟩ := blocksCode_vol c (n := n + 2) h
+      exact ⟨blockCode c n lb ++ pre, i, post, by simp [blocksCode, he], hacc⟩
+
+/-- **An emitted unit's table of volatile accesses** is `unitVols`. -/
+theorem emit_vols_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) : obj.vols = unitVols o u := by
   unfold emit at h
   simp only [] at h
   split at h
@@ -456,6 +526,35 @@ theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj
       · cases h
     · cases h
   · cases h
+
+/-- **Every entry of an emitted unit's table of volatile accesses labels
+its access** (`Link.Component.vols`): its label is a label of the
+unit's `.text` section, immediately followed there by the access's
+instruction, which reads (`loadAt`) or, for a write, writes
+(`storeAt`) the entry's number of bytes. -/
+theorem emit_vols {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj : Obj}
+    (h : emit o u alloc = .ok obj) {lab : String} {acc : Link.VolAcc} (hm : (lab, acc) ∈ obj.vols) :
+    ∃ s ∈ obj.sections, s.kind = .text ∧ ∃ pre i post,
+      s.dirs.map (·.directive) = pre ++ .label lab :: .instr i :: post ∧ VolAccInstr acc i := by
+  rw [emit_vols_eq h] at hm
+  unfold unitVols at hm
+  obtain ⟨⟨f, fi⟩, hfm, hm⟩ := List.mem_flatMap.mp hm
+  have hf : u.funcs[fi]? = some f := List.mk_mem_zipIdx_iff_getElem?.mp hfm
+  let c := sctxOf o (funcNames u) fi f (alloc f)
+  have hm' : (lab, acc) ∈ f.blocks.flatMap (fun lb => blockVols c.o c.fi lb.1 0 lb.2.body) := hm
+  obtain ⟨pre, i, post, hb, hacc⟩ := blocksCode_vol c (n := 0) hm'
+  obtain ⟨s, hs, hk, -, spre, spost, hd⟩ := section_of_func o u alloc hf
+  refine ⟨s, (emit_ok_eq h).2.1 ▸ hs, hk,
+    (.label (startLabel o .text) :: spre.map (·.directive)) ++ (entryLabels o fi f ++
+      prologue c.toFCtx f.params f.pflt ++ jumpTo (blockLabel o fi f.entry) ++ pre), i,
+    post ++ trampsCode c 0 f.blocks ++ [.label (endLabel o fi)] ++ spost.map (·.directive), ?_, hacc⟩
+  have hsz : ∀ x : Code, (sized x).map (·.directive) = x := fun x => by simp [sized, Function.comp_def]
+  have hb' : blocksCode (sctxOf o (funcNames u) fi f (alloc f)) 0 f.blocks =
+      pre ++ .label lab :: .instr i :: post := hb
+  rw [hd]
+  simp only [List.map_cons, List.map_append, hsz, emitFunc_eq, hb']
+  simp
+  rfl
 
 /-- **`StoreWritable` of a link's context**: the stack is not read-only
 (the loader), our modifiable objects are not (the link), and the

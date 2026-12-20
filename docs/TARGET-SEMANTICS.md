@@ -1428,8 +1428,11 @@ link is distinct. Labels are resolved like every other, so the table
 follows the code through relocation. The table is carried by the model
 link only: the linked-image check (`Target.ImageCheck`, the driver's
 `CompiledUnit`) does not carry or check it, so a passing check says
-nothing about a table; until volatile part (c) every compiled unit's
-table is empty (`emit_vols`).
+nothing about a table; it carries the table (`CompiledUnit.vols`)
+unchecked. The compiler labels each volatile access just before its
+access instruction (`Emit.volLabel`, `SCtx.instrAt`) and lists the label
+with the access's kind and width (`Emit.unitVols`). `emit_vols` proves
+that every entry labels such an instruction.
 
 **The volatile ranges** (`Iface.vols`, `Open.volsOf`, `Open.volRangesOf`,
 `Abi.Ctx.volRanges`). The interface lists the globals whose type has a
@@ -1534,8 +1537,8 @@ through a non-volatile `_Atomic` lvalue of a volatile object
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
 types and operations, so no accepted program makes one.
 
-Until volatile part (c) the compiler lists no access (`emit_vols`) and
-lowers no object with a volatile part (`Lower.global`; the intake's
+Until volatile part (c)'s c-2 the compiler emits no volatile access, so
+its tables are empty, and it lowers no object with a volatile part (`Lower.global`; the intake's
 `Bounds.checkGlobal` refuses one, `bounds.volatile`), so the theorems'
 boundary relation has no volatile range (`NoVol`), and every access is
 `skip`ped.

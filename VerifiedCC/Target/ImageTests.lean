@@ -298,6 +298,17 @@ theorem place_ok : True := by
   run_tac expectEq (placed [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]) (some [0x401020, 0x403010])
   trivial
 
+/-- `place` carries the unit's table of volatile accesses into the
+placed component (`CompiledUnit.vols`, unchecked; `Main.Handoff.place_unitOf`). -/
+def placedVols (vols : List (Label × VolAcc)) : Option (List (Label × VolAcc)) :=
+  ((place placeSecs [symAt "aux" 0x401020, symLocal "aux_data" 0x403010]
+    { ImageUnits.aux with vols }).map (·.vols)).toOption
+
+theorem place_vols : True := by
+  run_tac expectEq (placedVols [(".Lvaux_0_v1v0", ⟨true, 4⟩)]) (some [(".Lvaux_0_v1v0", ⟨true, 4⟩)])
+  run_tac expectEq (placedVols []) (some [])
+  trivial
+
 theorem place_ambiguous : True := by
   run_tac expectEq (placeProblem [symAt "aux" 0x401020, symAt "aux" 0x401030, symLocal "aux_data" 0x403010]) (true, false)
   trivial

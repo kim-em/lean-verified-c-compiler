@@ -27,7 +27,8 @@ open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Backend.X64 VerifiedCC.Proof.Em
   VerifiedCC.Proof.Emit.FrameGolden
 
 /-- The golden of the emission tests' `unit1` (`spillAll`): slots, a call of an internal function, calls out.
-`volx` (volatile accesses) and its datum `vcount` were added after the golden was taken: the other lines are unchanged. -/
+`volx` (volatile accesses) and its datum `vcount` were added after the golden was taken: the other lines are unchanged.
+Each of `volx`'s accesses has its label (`volLabel`) just before its access instruction. -/
 def golden_unit1 : String := r#"	.globl add3
 	.type add3, @function
 	.type u1.twice, @function
@@ -297,13 +298,16 @@ volx:
 .Lvu1_4_0:
 	movq 48(%rsp), %rcx
 	lea 2(%rcx), %rcx
+.Lvu1_4_v0v0:
 	movzwl (%rcx), %eax
 	movzx %ax, %eax
 	movq %rax, 40(%rsp)
 	movq 40(%rsp), %rax
 	movq 48(%rsp), %rcx
+.Lvu1_4_v0v1:
 	movb %al, (%rcx)
 	movq 48(%rsp), %rcx
+.Lvu1_4_v0v2:
 	movq (%rcx), %rax
 	movq %rax, 32(%rsp)
 	movq 48(%rsp), %rcx
@@ -311,8 +315,10 @@ volx:
 	movzwl (%rcx), %eax
 	movq 48(%rsp), %rcx
 	lea 5(%rcx), %rcx
+.Lvu1_4_v0v3:
 	movw %ax, (%rcx)
 	lea u1.vcount(%rip), %rcx
+.Lvu1_4_v0v4:
 	movl (%rcx), %eax
 	movl %eax, %eax
 	movq %rax, 24(%rsp)
@@ -366,6 +372,13 @@ zeros:
 "#
 
 #guard printed opts1 unit1 spillAll == golden_unit1
+
+/- `unit1`'s table of volatile accesses (`unitVols`, `Obj.vols`): `volx`'s
+five accesses, in code order, each at the label the golden shows just
+before its access instruction, with its kind and width. -/
+#guard unitVols opts1 unit1 ==
+  [(".Lvu1_4_v0v0", ⟨false, 2⟩), (".Lvu1_4_v0v1", ⟨true, 1⟩), (".Lvu1_4_v0v2", ⟨false, 8⟩),
+    (".Lvu1_4_v0v3", ⟨true, 2⟩), (".Lvu1_4_v0v4", ⟨false, 4⟩)]
 
 /-- The golden of `regsUnit` under `regsAl`: callee-saved registers saved and restored. -/
 def golden_regs : String := r#"	.globl regsInner

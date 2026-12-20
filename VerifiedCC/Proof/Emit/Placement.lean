@@ -44,10 +44,48 @@ open VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X6
 abbrev sctxOf (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) : SCtx :=
   SCtx.ofFunc o fns fi f a
 
+/-! ### The code of a block's instructions (`SCtx.bodyFrom`) -/
+
+/-- An instruction other than a volatile access has `SCtx.instr`'s code
+at every position. -/
+theorem instrAt_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (hv : i.isVol = false) :
+    c.instrAt l j i = c.instr i := by
+  cases i <;> first | rfl | cases hv
+
+@[simp] theorem bodyFrom_nil (c : SCtx) (l : IR.Label) (j : Nat) : c.bodyFrom l j [] = [] := rfl
+
+theorem bodyFrom_cons (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) (is : List Mx.Instr) :
+    c.bodyFrom l j (i :: is) = c.instrAt l j i ++ c.bodyFrom l (j + 1) is := rfl
+
+theorem bodyFrom_cons_of {c : SCtx} {l : IR.Label} {j : Nat} {i : Mx.Instr} (is : List Mx.Instr)
+    (hv : i.isVol = false) : c.bodyFrom l j (i :: is) = c.instr i ++ c.bodyFrom l (j + 1) is := by
+  rw [bodyFrom_cons, instrAt_of hv]
+
+/-- An instruction `Mx.exec` runs to `.ok` is no volatile access (`exec`
+is stuck on one). -/
+theorem isVol_of_exec {P : List Mx.Unit} {FL : Bridge.FlatLayout} {R : Nat → Bool} {a : Mx.Act} {m : Mx.FMem}
+    {i : Mx.Instr} {r : Mx.Regs × Mx.FMem} (h : Mx.exec P FL R a m i = .ok r) : i.isVol = false := by
+  cases i <;> first | rfl | simp [Mx.exec] at h
+
+theorem bodyFrom_append (c : SCtx) (l : IR.Label) :
+    ∀ (j : Nat) (xs ys : List Mx.Instr), c.bodyFrom l j (xs ++ ys) = c.bodyFrom l j xs ++ c.bodyFrom l (j + xs.length) ys
+  | j, [], ys => by simp
+  | j, x :: xs, ys => by
+    simp only [List.cons_append, bodyFrom_cons, bodyFrom_append c l (j + 1) xs ys, List.append_assoc, List.length_cons]
+    congr 3; omega
+
+/-- The code of the instructions from `k` on, numbered from `j + k`. -/
+theorem bodyFrom_take_drop (c : SCtx) (l : IR.Label) (j k : Nat) (xs : List Mx.Instr) :
+    c.bodyFrom l j xs = c.bodyFrom l j (xs.take k) ++ c.bodyFrom l (j + k) (xs.drop k) := by
+  by_cases hk : k ≤ xs.length
+  · conv => lhs; rw [← List.take_append_drop k xs]
+    rw [bodyFrom_append, List.length_take, Nat.min_eq_left hk]
+  · rw [List.take_of_length_le (by omega), List.drop_of_length_le (by omega)]; simp
+
 /-- The code of one block: its label, its instructions, its terminator
 (`n` numbers its trampolines). -/
 def blockCode (c : SCtx) (n : Nat) (lb : IR.Label × Mx.Block) : Code :=
-  [.label (blockLabel c.o c.fi lb.1)] ++ lb.2.body.flatMap c.instr ++ (c.term n lb.2.term).1
+  [.label (blockLabel c.o c.fi lb.1)] ++ c.bodyFrom lb.1 0 lb.2.body ++ (c.term n lb.2.term).1
 
 /-- The code of the blocks `bl`, the first one's trampolines numbered from `n`. -/
 def blocksCode (c : SCtx) : Nat → List (IR.Label × Mx.Block) → Code
@@ -61,7 +99,7 @@ def trampsCode (c : SCtx) : Nat → List (IR.Label × Mx.Block) → Code
 
 theorem blocks_fold (c : SCtx) : ∀ (bl : List (IR.Label × Mx.Block)) (bs ts : Code) (n : Nat),
     bl.foldl (fun (acc : Code × Code × Nat) (lb : IR.Label × Mx.Block) =>
-      (acc.1 ++ [.label (blockLabel c.o c.fi lb.1)] ++ lb.2.body.flatMap c.instr ++ (c.term acc.2.2 lb.2.term).1,
+      (acc.1 ++ [.label (blockLabel c.o c.fi lb.1)] ++ c.bodyFrom lb.1 0 lb.2.body ++ (c.term acc.2.2 lb.2.term).1,
        acc.2.1 ++ (c.term acc.2.2 lb.2.term).2, acc.2.2 + 2)) (bs, ts, n) =
       (bs ++ blocksCode c n bl, ts ++ trampsCode c n bl, n + 2 * bl.length)
   | [], bs, ts, n => by simp [blocksCode, trampsCode]
@@ -121,14 +159,15 @@ theorem blocks_split (l : IR.Label) : ∀ (bl : List (IR.Label × Mx.Block)) (b 
 `l`, from the start of the function's code (its first entry label). -/
 def instrOff (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) (l : IR.Label) (b : Mx.Block) (k : Nat) : Nat :=
   (headCode o fns fi f a).length + (blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks)).length + 1 +
-    ((b.body.take k).flatMap (sctxOf o fns fi f a).instr).length
+    ((sctxOf o fns fi f a).bodyFrom l 0 (b.body.take k)).length
 
 theorem instrOff_succ (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) (l : IR.Label) (b : Mx.Block)
     {k : Nat} {i : Mx.Instr} (hi : b.body[k]? = some i) :
-    instrOff o fns fi f a l b (k + 1) = instrOff o fns fi f a l b k + ((sctxOf o fns fi f a).instr i).length := by
+    instrOff o fns fi f a l b (k + 1) = instrOff o fns fi f a l b k + ((sctxOf o fns fi f a).instrAt l k i).length := by
   unfold instrOff
-  rw [List.take_add_one, hi]
-  simp [List.flatMap_append]
+  have hk : k < b.body.length := (List.getElem?_eq_some_iff.1 hi).1
+  rw [List.take_add_one, hi, Option.toList_some, bodyFrom_append, List.length_take, Nat.min_eq_left (by omega)]
+  simp [bodyFrom_cons]
   omega
 
 /-- **The code from instruction `k` of block `l` on**: the instructions
@@ -136,14 +175,14 @@ theorem instrOff_succ (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
 theorem emitFunc_from (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) {l : IR.Label} {b : Mx.Block}
     (hb : f.block l = some b) (k : Nat) :
     ∃ post, emitFunc o fns fi f a = (emitFunc o fns fi f a).take (instrOff o fns fi f a l b k) ++
-      ((b.body.drop k).flatMap (sctxOf o fns fi f a).instr ++
+      ((sctxOf o fns fi f a).bodyFrom l k (b.body.drop k) ++
         ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post) ∧
       ((emitFunc o fns fi f a).take (instrOff o fns fi f a l b k)).length = instrOff o fns fi f a l b k := by
   obtain ⟨rest, hp⟩ := blocks_split l f.blocks b hb
   have hcode : emitFunc o fns fi f a =
       (headCode o fns fi f a ++ blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks) ++ [Kraken.Directive.label (blockLabel o fi l)] ++
-        (b.body.take k).flatMap (sctxOf o fns fi f a).instr) ++
-      ((b.body.drop k).flatMap (sctxOf o fns fi f a).instr ++ ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
+        (sctxOf o fns fi f a).bodyFrom l 0 (b.body.take k)) ++
+      ((sctxOf o fns fi f a).bodyFrom l k (b.body.drop k) ++ ((sctxOf o fns fi f a).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++
         (blocksCode (sctxOf o fns fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++ trampsCode (sctxOf o fns fi f a) 0 f.blocks ++
           [.label (endLabel o fi)])) := by
     rw [emitFunc_eq]
@@ -151,12 +190,11 @@ theorem emitFunc_from (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a
     rw [blocksCode_append]
     simp only [blocksCode, blockCode, headCode, List.append_assoc, Nat.zero_add]
     rw [← hp]
-    have : b.body = b.body.take k ++ b.body.drop k := (List.take_append_drop k b.body).symm
-    conv => lhs; rw [this]
-    simp only [List.flatMap_append, List.append_assoc]
+    rw [bodyFrom_take_drop _ l 0 k b.body, Nat.zero_add]
+    simp only [List.append_assoc]
     rfl
   have hlen : (headCode o fns fi f a ++ blocksCode (sctxOf o fns fi f a) 0 (blocksBefore l f.blocks) ++ [Kraken.Directive.label (blockLabel o fi l)] ++
-      (b.body.take k).flatMap (sctxOf o fns fi f a).instr).length = instrOff o fns fi f a l b k := by
+      (sctxOf o fns fi f a).bodyFrom l 0 (b.body.take k)).length = instrOff o fns fi f a l b k := by
     simp [instrOff]; omega
   refine ⟨blocksCode (sctxOf o fns fi f a) (2 * (blocksBefore l f.blocks).length + 2) rest ++ trampsCode (sctxOf o fns fi f a) 0 f.blocks ++
     [.label (endLabel o fi)], ?_, ?_⟩
@@ -176,31 +214,34 @@ def ectxOf (E : ECtx) (u fi : Nat) (f : Mx.Func) : SCtx := sctxOf (E.opts u) (E.
 /-- The code of a call before its result's store (`callRet`): the
 stack arguments and the INTEGER argument moves, for an indirect call the
 target into `r10`, the SSE argument moves, then `%al` (`alSet`) and the
-`call`, in that order. For a volatile load (`vload`), its address and
-its access, after which its code is a call's `callRet` (`instr_vload`):
-the store of a result into its destination's home, when there is one.
-Empty for other instructions. -/
-def callPre (c : SCtx) : Mx.Instr → Code
+`call`, in that order. For a volatile load (`vload`) at position `j` of
+block `l`, its address, its label (`volLabel`) and its access, after
+which its code is a call's `callRet` (`instrAt_vload`): the store of a
+result into its destination's home, when there is one. Empty for other
+instructions. -/
+def callPre (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
   | .call f args _ =>
       stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ sseMoves c.toFCtx args ++
         [alSet (sseArgs args).length, i64 (w := .W64) (.call (relTo (callLabel c.o c.fns f)) false)]
   | .callInd g args _ =>
       stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ sseMoves c.toFCtx args ++
         [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
-  | .vload w _ a => c.addr a ++ loadAt w .rax
+  | .vload w _ a => c.addr a ++ .label (volLabel c.o c.fi l j) :: loadAt w .rax
   | _ => []
 
-theorem instr_call (c : SCtx) (f : SymRef) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.call f args ret) =
-      callPre c (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
+theorem instr_call (c : SCtx) (l : IR.Label) (j : Nat) (f : SymRef) (args : List Mx.Arg)
+    (ret : Option (Bits × Bool × Option Mx.VReg)) :
+    c.instrAt l j (.call f args ret) =
+      callPre c l j (.call f args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
 
-theorem instr_callInd (c : SCtx) (g : Mx.VReg) (args : List Mx.Arg) (ret : Option (Bits × Bool × Option Mx.VReg)) :
-    c.instr (.callInd g args ret) =
-      callPre c (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
+theorem instr_callInd (c : SCtx) (l : IR.Label) (j : Nat) (g : Mx.VReg) (args : List Mx.Arg)
+    (ret : Option (Bits × Bool × Option Mx.VReg)) :
+    c.instrAt l j (.callInd g args ret) =
+      callPre c l j (.callInd g args ret) ++ callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) := rfl
 
-theorem instr_vload (c : SCtx) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
-    c.instr (.vload w d a) = callPre c (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
-  simp [SCtx.instr, SCtx.ldOp, callPre, callRet]
+theorem instrAt_vload (c : SCtx) (l : IR.Label) (j : Nat) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instrAt l j (.vload w d a) = callPre c l j (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instrAt, callPre, callRet]
 
 /-- **A placement of the emitted code** in the open image. -/
 structure Placed (E : ECtx) : Prop where
@@ -229,7 +270,7 @@ structure Placed (E : ECtx) : Prop where
 load's access: after its `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
-    E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) i).length
+    E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) l k i).length
   /-- No byte of the stack is read-only. -/
   stackRW : ∀ x, E.I.base.stackLo ≤ x → x < E.I.base.top → ¬ E.I.base.ReadOnlyAt x
   /-- The stack ends below `2 ^ 64`. -/
@@ -296,10 +337,10 @@ theorem placed_from {E : ECtx} (hP : Placed E) {u fi : Nat} {un : Mx.Unit} {f : 
     {b : Mx.Block} {ctl : List Open.Ctl} (hu : E.P[u]? = some un) (hf : un.funcs[fi]? = some f)
     (hb : f.block l = some b) (henv : EnvForeign E.I ctl) (k : Nat) :
     ∃ post, PlacedAt E.I.base (E.pl.body u fi l k)
-      (sized ((b.body.drop k).flatMap (ectxOf E u fi f).instr ++
+      (sized ((ectxOf E u fi f).bodyFrom l k (b.body.drop k) ++
         ((ectxOf E u fi f).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post)) ∧
       ORunnable E.I ctl (E.pl.body u fi l k)
-      (sized ((b.body.drop k).flatMap (ectxOf E u fi f).instr ++
+      (sized ((ectxOf E u fi f).bodyFrom l k (b.body.drop k) ++
         ((ectxOf E u fi f).term (2 * (blocksBefore l f.blocks).length) b.term).1 ++ post)) := by
   simp only [ectxOf]
   obtain ⟨post, hcode, hlen⟩ := emitFunc_from (E.opts u) (E.fns u) fi f (E.al f) hb k

@@ -639,6 +639,7 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   writable := o.writable
   hidden := o.asm.symbols.filterMap fun s =>
     if s.binding != .local && s.visibility == .hidden then some s.name else none
+  vols := o.vols
 
 /-- Does a unit among `us` have code or data that the linked-image check
 compares with the image (a piece with a directive of nonzero size)? A

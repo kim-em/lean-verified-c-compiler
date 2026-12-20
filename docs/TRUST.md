@@ -318,6 +318,22 @@ foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
 
+The linked-image check carries each unit's table of volatile accesses
+(`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
+into the placed component by `ImageCheck.place`) but does not verify it:
+nothing compares the table with the image's bytes. The table's
+correctness rests instead on the compiler's proof `emit_vols`
+(`Proof/Emit/LinkFacts.lean`): every entry of an emitted unit's table is
+a label of its `.text` section immediately followed by the access's
+instruction, a read or a write of the entry's width as the entry says.
+The table is how the link model knows which instructions make volatile
+accesses (`Link.Component.ownVols`). A wrong table from a producer other
+than the compiler (a hand-made `CompiledUnit`, or an adapter that passed
+another table) would not be caught by the check. Such a table would mark
+the wrong instructions, or miss some, as volatile accesses, so the
+theorems' account of which machine accesses are volatile events would no
+longer be about the program that runs.
+
 **Known weakness of the statements** (PR #96's second review; a
 follow-up issue). It predates the specification library (a second,
 that totality asked only for an object and not that the objects link,

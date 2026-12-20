@@ -143,7 +143,7 @@ def emitFunc (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assign
   let (blocks, tramps, _) := f.blocks.foldl (fun (acc : Code × Code × Nat) (l, b) =>
     let (bs, ts, n) := acc
     let (tc, tt) := c.term n b.term
-    (bs ++ [.label (blockLabel o fi l)] ++ b.body.flatMap c.instr ++ tc, ts ++ tt, n + 2)) ([], [], 0)
+    (bs ++ [.label (blockLabel o fi l)] ++ c.bodyFrom l 0 b.body ++ tc, ts ++ tt, n + 2)) ([], [], 0)
   entryLabels o fi f ++ (prologue c.toFCtx f.params f.pflt ++
     jumpTo (blockLabel o fi f.entry) ++ blocks ++ tramps ++ [.label (endLabel o fi)])
 
@@ -289,7 +289,8 @@ def codePos (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignm
     let (blocks, tramps, _) := f.blocks.foldl (fun (acc : List (Option LinePos) × List (Option LinePos) × Nat) (l, b) =>
       let (bs, ts, n) := acc
       let (tc, tt) := c.term n b.term
-      (bs ++ [none] ++ (b.body.zip (t.bodyOf l b.body.length)).flatMap (fun (i, p) => List.replicate (c.instr i).length p) ++
+      (bs ++ [none] ++ (b.body.zip (t.bodyOf l b.body.length)).zipIdx.flatMap
+          (fun ((i, p), j) => List.replicate (c.instrAt l j i).length p) ++
         List.replicate tc.length (t.termOf l), ts ++ List.replicate tt.length none, n + 2)) ([], [], 0)
     List.replicate ((entryLabels o fi f).length + (prologue c.toFCtx f.params f.pflt).length +
       (jumpTo (blockLabel o fi f.entry)).length) none ++ blocks ++ tramps ++ [none]
@@ -429,6 +430,29 @@ structure Emitted where
   defs : List Link.SymDef
   frames : List (String × Bridge.FrameLayout)
   writable : List (String × Nat) := []
+  vols : List (String × Link.VolAcc) := []
+
+/-! ### The table of volatile accesses -/
+
+/-- The volatile access an `Mx` instruction makes, if any: a `vload`'s
+read, a `vstore`'s write, of its width in bytes. -/
+def volAccOf : Mx.Instr → Option Link.VolAcc
+  | .vload w _ _ => some { write := false, bytes := w.bytes }
+  | .vstore w _ _ => some { write := true, bytes := w.bytes }
+  | _ => none
+
+/-- The entries of the instructions `is` of block `l` of function `fi`,
+the first numbered `j`: each volatile access's label (`volLabel`, which
+`SCtx.instrAt` puts just before its access instruction) with its
+access. -/
+def blockVols (o : Opts) (fi : Nat) (l : IR.Label) : Nat → List Mx.Instr → List (String × Link.VolAcc)
+  | _, [] => []
+  | j, i :: is => ((volAccOf i).map fun acc => (volLabel o fi l j, acc)).toList ++ blockVols o fi l (j + 1) is
+
+/-- The table of a unit's volatile accesses (`Link.Component.vols`):
+every volatile access of every block of every function, in code order. -/
+def unitVols (o : Opts) (u : Mx.Unit) : List (String × Link.VolAcc) :=
+  u.funcs.zipIdx.flatMap fun (f, fi) => f.blocks.flatMap fun (l, b) => blockVols o fi l 0 b.body
 
 /-- The external symbols that have a `visibility` attribute, indexed
 once per unit (`Mx.Unit.visAttrs`; the first entry of a name wins, as
@@ -555,7 +579,8 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if u.lines then filesOf (lineTbl u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
-    writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size) }
+    writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size)
+    vols := unitVols o u }
 
 /-! ### The checks emission's correctness relies on -/
 
@@ -1253,7 +1278,7 @@ def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except Comp
       if hd : nodupB (e.defs.map (·.name)) ∅ = true then
         .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
               models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
-              tag := o.unitTag, writable := e.writable }
+              tag := o.unitTag, writable := e.writable, vols := e.vols }
       else
         .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
     else

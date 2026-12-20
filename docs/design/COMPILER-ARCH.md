@@ -743,6 +743,11 @@ the target of its simulation).
   reads and writes, spill slots) are ordinary, labelled steps that match
   no source event, erasable as every ordinary access is while the
   volatile ranges are empty (`volRanges = []`, until c-1c).
+  The access instruction is labelled (`volLabel`, just before it in
+  `SCtx.instrAt`'s code for the instruction's block position, which
+  every body proof runs through `SCtx.bodyFrom`), and the unit's table
+  of volatile accesses (`Obj.vols`, `unitVols`) lists that label with
+  the access's kind and width (`emit_vols`).
   `Proof/Emit/OpenAccess.lean` (one access per load or store directive,
   when its bytes do not wrap past `2 ^ 64`, as the loaded image's mapped
   bytes ensure; `ev_accessAt`), `SimVol.lean`
