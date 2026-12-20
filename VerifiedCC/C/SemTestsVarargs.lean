@@ -1985,7 +1985,7 @@ theorem call_va_long_double_out :
 (the negative of `callUB_notVa`): an expression whose redexes are all
 calls outside the domain (`VaCallOut`), with no other undefined
 behaviour in it, no call of `__builtin_alloca`, no statement expression
-and no node on structure values, has no step to `.wrong`; it is stuck.
+and no node on structure values, has no step to `.wrong`.
 Not as an operand of an `asm` block. As `fltCallOut_no_ub`
 (SemTestsFloat) for `FltCallOut`; `call_va_long_double_no_ub` is an
 instance. -/

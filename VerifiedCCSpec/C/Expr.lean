@@ -2273,9 +2273,11 @@ format has no rule). -/
   `vaClass`), from the register save area, as the psABI's algorithm
   reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
   offset 4 of the structure, at most `176 - 16`, the value is read at
-  `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (GCC tests
+  `reg_save_area + fp_offset`, and `fp_offset` goes up by 16. (For `double`, GCC tests
   `fp_offset > 175` instead, which agrees on every offset the layout
-  produces.) The list is read by `VaListGetFp`, which decodes
+  produces; GCC traps on `va_arg(ap, float)`, which can only step here
+  from an environment's area, `VaEnvArea`: a model extension, as a
+  variadic `float` arrives promoted, C17 6.5.2.2p7.) The list is read by `VaListGetFp`, which decodes
   `fp_offset` and the two pointers but not `gp_offset`, which the read
   does not use. The checks
   are `vaArgReg`'s, with the slot's cursor matched on `fp_offset` and

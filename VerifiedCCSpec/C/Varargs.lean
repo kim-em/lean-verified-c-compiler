@@ -189,7 +189,9 @@ take: each argument's slot (`VaSlot`, its bytes `encode`d at its type's
 chunk), and the size of the overflow area. The bytes of a slot past the
 value (the upper half of a register holding an `int`, the upper eight
 bytes of a vector register holding a `double`) are not written, so stay
-indeterminate (psABI §3.2.3: their contents are undefined). `none` if an
+indeterminate: the model's choice (psABI §3.2.3 leaves an INTEGER
+register's excess bits unspecified and gives no value to the rest of a
+vector register). `none` if an
 argument has no layout here. -/
 def vaLayout (T : Target) : Nat → Nat → Nat → List VaArg → Option (List VaSlot × Nat)
   | _, _, o, [] => some ([], o)
@@ -304,8 +306,10 @@ value, so there is no reading. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.
-`fp_offset` is read only by `va_arg` of a type of the SSE class
-(`Red.vaArgSse`, `Red.vaArgSseOvf`), which take `VaListGetFp` instead. -/
+Of the macros, only `va_arg` of a type of the SSE class interprets
+`fp_offset` as a cursor (`Red.vaArgSse`, `Red.vaArgSseOvf`, which take
+`VaListGetFp` instead); `va_copy` copies its bytes with the rest, and
+a program may read it as a member. -/
 inductive VaListGet (m : Mem) (p : Ptr) : BlockId → Nat → Mem → Nat → Ptr → Ptr → Prop
   | mk {b off blk m₁ gp m₂ ovf m₃ reg} : m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk →
       Mem.Decode (m.commit p true) (.int 4 false) (Mem.getBytes blk off 4) m₁ (.int gp) →
