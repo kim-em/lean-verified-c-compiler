@@ -159,18 +159,18 @@ labelled `Step.vol`. -/
 theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Instr} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {ev : C.Event} {ρ : Regs} {m' : Mx.FMem}
     {l : Option C.Event} {t' : Mx.State}
-    (he : vexec P FL (rsv a stk) a m i = .ok (ev, ρ, m')) (hs : Step P FL (.below FL) (.run a (i :: is) t stk m) l t') :
+    (he : vexec P FL (rsv FL a stk) a m i = .ok (ev, ρ, m')) (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
     l = some ev ∧ t' = .run { a with regs := ρ } is t stk m' := by
   cases hs with
   | vol h =>
-      have : vexec P FL (rsv a stk) a m i = _ := h
+      have : vexec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this; exact ⟨rfl, rfl⟩
   | volWrong h =>
-      have : vexec P FL (rsv a stk) a m i = _ := h
+      have : vexec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
   | exec h | execWrong h =>
-      rcases exec_or_vexec_stuck P FL (rsv a stk) a m i with h' | h'
-      · have : exec P FL (rsv a stk) a m i = _ := h
+      rcases exec_or_vexec_stuck P FL (rsv FL a stk) a m i with h' | h'
+      · have : exec P FL (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
       · rw [he] at h'; cases h'
   | _ => simp [vexec] at he
@@ -188,13 +188,13 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     (hv : Cfg.isVol i = true) :
     ItemOK gs O opt FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
-  cases hfi : fa.vinstr FL (Cfg.runReserved fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+  cases hfi : fa.vinstr FL (Cfg.accReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
   | none => exact .inl (silentBad_wrong (Cfg.FStep.volWrong hv hfi))
   | some r =>
   obtain ⟨ev, temps, m'⟩ := r
   have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
     mem_funcTemps hlb (by simp only [blockTemps, List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨_, hib, hp⟩))
-  have hfi' : fa.vinstr FL (rsv a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
+  have hfi' : fa.vinstr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (ev, temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (opt := opt) hB.act.on i hS hfi' k
   have hstut : stut opt k (.op i :: b) fterm = pre := by simp only [stut, hc, List.dropLast_concat]

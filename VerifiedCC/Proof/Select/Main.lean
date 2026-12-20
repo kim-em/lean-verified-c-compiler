@@ -45,7 +45,7 @@ Proved:
   units `gs` with `∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g`, a layout with
   `FL.WF gs`, and an initial flat memory `f₀` that maps the stack
   `[FL.stackLo, FL.top)` (`Bridge.InitRel`'s `stackMapped` gives it),
-  `Sem.Refines (Mx.lts (selUnits O gs) FL (.below FL)) (Mx.init FL f₀)
+  `Sem.Refines (Mx.lts (selUnits O gs) FL (.windows FL)) (Mx.init FL f₀)
     (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀)`
   (`Proof/Select/Correct.lean`; `Main.Chain.refines` uses it with each
   unit's `X64.rulesFor` of its options). Its corollaries:
@@ -53,7 +53,7 @@ Proved:
   each unit with the rules it is paired with), `Select.correct_per ps`
   (`ps : List (Compile.Opts × Cfg.Unit)`, each unit with `selectFor` of
   its options), and the special case of one list `opt` for every unit,
-  `Select.correct_with opt`, with `Mx.lts (gs.map (selectWith opt)) FL (.below FL)`,
+  `Select.correct_with opt`, with `Mx.lts (gs.map (selectWith opt)) FL (.windows FL)`,
   and `Select.correct` (`opt = Rules.opt`). The proof is by the backward simulation
   `Select.bsim` with relation `Select.RS`: `Select.R`
   (`Proof/Select/Sim.lean`, `Proof/Select/Rel.lean`) to a flat state
