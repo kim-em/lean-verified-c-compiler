@@ -58,7 +58,7 @@ violation under the statements' premise that `E.imageArea` covers
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
 and the emission proof covers the window beyond the flat semantics'
-free stack (`Proof/Emit/EnvMirror.lean`, `envMirror_below`).
+free stack (`Proof/Emit/EnvMirror.lean`, `envMirror_windows`).
 
 Owner: lane C (types and `WF`); lane E produces values of these types.
 -/

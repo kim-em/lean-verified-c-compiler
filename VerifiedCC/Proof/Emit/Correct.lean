@@ -57,8 +57,11 @@ This file reduces it to per-step obligations, and proves the reduction.
   the reserved bytes (`MemAgree`; the environment's private bytes
   included). Waiting states match with the pending calls (`Pend`), the
   same live allocations, the bound `sp` at `Open.bound`, and memory
-  equal outside the reserved bytes but for the free stack below `sp`,
-  where only the mapping agrees (`WaitAgree`). A source fault matches a
+  equal outside the bytes the environment may not touch
+  (`Mx.envReserved`) but for the source's share of the stack (`ECtx.O`:
+  the free stack below `sp` and the pending calls' argument windows,
+  outside the source's live allocations), where only the mapping agrees
+  (`WaitAgree`). A source fault matches a
   target fault, or a running target at the entry of a function whose
   frame does not fit, whose probes are to fault (`PFault`); halts match
   themselves, and a target trap the source's `.trapped`; a source that
