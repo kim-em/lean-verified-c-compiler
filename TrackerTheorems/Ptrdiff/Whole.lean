@@ -302,6 +302,11 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
     rw [objSize_table o] at hn; cases hn
     exact ⟨_, initBytes_table o, rfl⟩
+  commons := by
+    intro s hs d hd hc
+    obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
+    have : (staticDef "table").common = false := by rfl
+    rw [this] at hc; cases hc
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 
