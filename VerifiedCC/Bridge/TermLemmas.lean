@@ -202,6 +202,9 @@ theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : C.Block �
 theorem Covered.sub {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : Covered ta m O) (hm : AliveIn m m') :
     Covered ta m' O := fun b blk a hb hal => h b blk a (hm b blk hb hal) hal
 
+theorem VolAt.sub {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) (hm : AliveIn m m') :
+    VolAt ta m' V := fun b blk a i hb hal => h b blk a i (hm b blk hb hal) hal
+
 theorem StackOwn.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {L : List BlockId} {C : List ActiveCall}
     (h : StackOwn FL ta m L C) (hk : Keeps m m') : StackOwn FL ta m' L C := by
   intro b blk' x hb' hal hta
@@ -343,7 +346,8 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   have hunch : ∀ b ∈ stkLive stk, (m.freeAll a.live).blocks b = m.blocks b := fun b hb =>
     freeAll_not_mem _ (fun h => live_not_stk hI ha hf hst hn h hb)
   refine ⟨hI'.fmem ?_, hsr.ext hext, StackRel.unchanged hext (NoRevive.freeAll _ _) hst hunch,
-    ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub⟩,
+    ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub,
+      VolAt.sub hfi.vol hsub⟩,
     ?_, ?_, hext⟩
   · intro b blk x i hb hal' _ hta hi
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'

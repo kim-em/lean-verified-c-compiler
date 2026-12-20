@@ -72,6 +72,61 @@ theorem Avoids.keeps {ta' : TA} {m' : Mem} {R : Nat → Bool} {sel : Block → B
     exact h b blk a i hb (e3 ▸ hal) ho' (by rw [← hsel blk blk' e4 (hk.ty b blk blk' hb hb') e1]; exact hs)
       hta' (e1 ▸ hi)
 
+/-! ### Volatile bytes
+
+The flat machine's ordinary accesses refuse the layout's volatile bytes
+(`Cfg.ordReserved`, `FlatLayout.vols`; volatile part (c), c-1c-ii-b).
+Such a byte meets no live object except as one of that object's own
+volatile bytes (`VolAt`), so an access the source makes, which hits no
+volatile byte of its object (`IR.NoVolHit`), touches none (`VolAt`,
+`Bridge/Init.lean`). -/
+
+/-- With no bytes, `VolAt` is trivial. -/
+theorem VolAt.of_false {V : Nat → Bool} (h : ∀ x, V x = false) : VolAt ta m V :=
+  fun _ _ a i _ _ _ _ _ hv => absurd hv (by rw [h (a + i)]; decide)
+
+/-- An access of `n` bytes at offset `off` of a live object that hits
+none of its volatile bytes touches no byte of `V`. -/
+theorem VolAt.byte {V : Nat → Bool} (h : VolAt ta m V) {b : BlockId} {blk : Block} {a off n i : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    (hoff : off + n ≤ blk.size) (hnv : NoVolHit m b off n) (hi : i < n) : V (a + off + i) = false := by
+  cases hv : V (a + off + i) with
+  | false => rfl
+  | true =>
+    exfalso
+    obtain ⟨-, r, hr, h1, h2, h3⟩ :=
+      h b blk a (off + i) hb hal ho hta (by omega) (by rw [← Nat.add_assoc]; exact hv)
+    exact hnv blk hb ⟨by omega, r, hr, by omega, by omega, h3⟩
+
+theorem VolAt.touches {V : Nat → Bool} (h : VolAt ta m V) {b : BlockId} {blk : Block} {a off n : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    (hoff : off + n ≤ blk.size) (hnv : NoVolHit m b off n) : Flat.touches V (a + off) n = false := by
+  simp only [Flat.touches, List.any_eq_false, List.mem_range]
+  intro i hi
+  rw [h.byte hb hal ho hta hoff hnv hi]
+  simp
+
+theorem VolAt.keeps {ta' : TA} {m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) (hk : Keeps m m')
+    (hta : ∀ b, (m.blocks b).isSome → ta' b = ta b) : VolAt ta' m' V := by
+  intro b blk' a i hb' hal ho hta' hi hv
+  cases hb : m.blocks b with
+  | none => rw [hk.gone b hb] at hb'; cases hb'
+  | some blk =>
+    obtain ⟨blk₁, h₁, e1, -, e3, e4, -, -⟩ := hk.kept b blk hb
+    rw [hb'] at h₁; cases h₁
+    have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
+    rw [hta b (by simp [hb])] at hta'
+    rw [hk.vol b blk blk' hb hb']
+    exact h b blk a i hb (e3 ▸ hal) ho' hta' (e1 ▸ hi) hv
+
+theorem touches_or (R V : Nat → Bool) (a n : Nat) :
+    Flat.touches (fun x => R x || V x) a n = (Flat.touches R a n || Flat.touches V a n) := by
+  simp only [Flat.touches]
+  generalize List.range n = l
+  induction l with
+  | nil => rfl
+  | cons x l ih => simp only [List.any_cons, ih]; cases R (a + x) <;> cases V (a + x) <;> simp
+
 /-! ### Widths and chunks -/
 
 theorem chunk_size (t : Sty) : (Cfg.chunkOf t).size = t.width / 8 := by
@@ -563,13 +618,14 @@ theorem fltConv_fmt {fm fm' : FFmt} {a r : Val} (h : FltConv fm fm' a r) : isFlt
 /-- **Instructions.** Whenever the source can execute an instruction
 other than a call or a volatile access (`vol_instr_sim`), the flat machine executes it, and the source can make
 a related step. -/
-theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R W : Nat → Bool}
+theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R V W : Nat → Bool}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
-    (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hW : Avoids ta m W wSel)
+    (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hV : VolAt ta m V)
+    (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
     {i : Instr} (hd : i.isDyn = false) {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) :
-    ∃ ρ' m' temps f', a.instr FL R W f i = some (temps, f') ∧
+    ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
   cases hs with
@@ -591,10 +647,11 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
         rwa [fnChunk_size] at this
     obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
     have htouch := hR.touches hb hal ho rfl hta hoff
+    have hvt := hV.touches hb hal ho hta hoff hnv
     refine ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL' hnv, hI', hext, hk,
       (hρ.ext hext).set x hv⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
-      Cfg.loadBytes, ← chunk_size, htouch, Bool.false_eq_true, ↓reduceIte, hread]
+      Cfg.loadBytes, ← chunk_size, touches_or, htouch, hvt, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hread]
     rfl
   | @store t p e al _ q v b off m' hp he hS hnv =>
     obtain ⟨xa, hxa, hra⟩ := ev p hp
@@ -604,10 +661,11 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨blk, a₀, hb, hal, ho, hwr, hta, hoff, rfl, hk⟩ := hI.store_loc htt hS
     obtain ⟨f', hw, hI', hext⟩ := hI.store_n (chunk_ne_bool t) (width_eq t) htt hrv.1 hS
     have hR' := hR.touches hb hal ho rfl hta hoff
+    have hvt := hV.touches hb hal ho hta hoff hnv
     have hW' := hW.touchesW hb hal ho hwr hta hoff
     refine ⟨ρ, _, a.temps, f', ?_, .store hp he hS hnv, hI', hext, hk, hρ.ext hext⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
-      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
+      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, touches_or, hR', hvt, hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
     rfl
   | @init t p e al _ q v b off m' s hp he hS hsl hnv =>
@@ -618,6 +676,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl, hk⟩ := hI.init_loc htt hS
     obtain ⟨f', hw, hI', hext⟩ := hI.init_n (chunk_ne_bool t) (width_eq t) htt hrv.1 hS
     have hR' := hR.touches hb hal ho rfl hta hoff
+    have hvt := hV.touches hb hal ho hta hoff hnv
     have hW' : Flat.touches W (a₀ + off) (Cfg.chunkOf t).size = false := by
       simp only [Flat.touches, List.any_eq_false, List.mem_range]
       intro i hi
@@ -625,7 +684,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       simp
     refine ⟨ρ, _, a.temps, f', ?_, .init hp he hS hsl hnv, hI', hext, hk, hρ.ext hext⟩
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
-      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
+      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, touches_or, hR', hvt, hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
     rfl
   | @ptrAdd x p k _ q n q' whole scale hp hk hW hA =>
@@ -768,17 +827,20 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       · have := hI.disjoint bd bs blkd blks ad as hbb hbd hbs htad htas
           (overlap_of_alive ((hI.aliveIff bd blkd hbd).1 hald) ((hI.aliveIff bs blks hbs).1 hals))
         intro i hi j hj; omega
-    have hok : ∀ i < n, R (as + os + i) = false ∧ R (ad + od + i) = false ∧ W (ad + od + i) = false ∧
+    have hok : ∀ i < n, (R (as + os + i) || V (as + os + i)) = false ∧
+        (R (ad + od + i) || V (ad + od + i)) = false ∧ W (ad + od + i) = false ∧
         (f (ad + od + i)).isSome ∧ (f (as + os + i)).isSome := by
       intro i hi
       obtain ⟨w₁, hw₁, -⟩ := hI.contents bd blkd ad (od + i) hbd hald hod htad (by omega)
       obtain ⟨w₂, hw₂, -⟩ := hI.contents bs blks as (os + i) hbs hals hos htas (by omega)
-      rw [Nat.add_assoc, Nat.add_assoc]
-      exact ⟨hR bs blks as (os + i) hbs hals hos rfl htas (by omega),
-        hR bd blkd ad (od + i) hbd hald hod rfl htad (by omega),
+      rw [hV.byte hbs hals hos htas hoffs hnvs hi, hV.byte hbd hald hod htad hoffd hnvd hi,
+        Nat.add_assoc, Nat.add_assoc]
+      exact ⟨by rw [hR bs blks as (os + i) hbs hals hos rfl htas (by omega)]; rfl,
+        by rw [hR bd blkd ad (od + i) hbd hald hod rfl htad (by omega)]; rfl,
         hW bd blkd ad (od + i) hbd hald hod (wSel_of_writableBytes hwr (by omega) hoffd) htad (by omega),
         by rw [hw₁]; rfl, by rw [hw₂]; rfl⟩
-    obtain ⟨f', hc, hf'⟩ := copyBytes_spec (R := R) (W := W) (f := f) (by omega) (by omega) hok hdisj
+    obtain ⟨f', hc, hf'⟩ := copyBytes_spec (R := fun x => R x || V x) (W := W) (f := f) (by omega) (by omega)
+      hok hdisj
     obtain ⟨ws, hread⟩ := hI.read_some hbs hals hos htas hoffs
     obtain ⟨hl, hrel⟩ := hI.read_rel hbs hals hos htas hoffs hread
     obtain ⟨hl', hall⟩ := readBytes_spec hread

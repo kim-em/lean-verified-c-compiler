@@ -126,7 +126,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
         | none => exact ⟨_, _, .volWrong hv h⟩
         | some r => obtain ⟨ev, temps, f'⟩ := r; exact ⟨_, _, .vol hv h⟩
       | false =>
-        cases h : a.instr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
+        cases h : a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) f i with
         | none => exact ⟨_, _, .instrWrong hc' hv h⟩
         | some r => obtain ⟨temps, f'⟩ := r; exact ⟨_, _, .instr h⟩
   | [] =>

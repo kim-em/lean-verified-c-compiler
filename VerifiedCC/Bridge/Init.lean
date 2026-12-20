@@ -51,6 +51,14 @@ def FunInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatL
     blk.alive = true ∧ blk.owner ≠ .envHeap ∧ ∃ s, genv s = some b ∧ ta b = FL.symAddr s ∧
       isFuncSym gs s = true ∧ FunKindOK gs s uo x
 
+/-- Every byte of `V` inside a live object is a volatile byte of that
+object (`C.VolHit` of its volatile ranges): of the layout's volatile
+bytes (`FlatLayout.volB`), which the flat machine's ordinary accesses
+refuse (`Cfg.ordReserved`; volatile part (c), c-1c-ii-b). -/
+def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
+  ∀ b blk a i, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
+    i < blk.size → V (a + i) = true → C.VolHit blk.volatile i 1
+
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)
     (m₀ : Mem) (f₀ : FMem) : Prop where
@@ -83,6 +91,8 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   writable object of the units). -/
   writableW : ∀ b blk a, m₀.blocks b = some blk → blk.alive = true → blk.isObject = true →
     wSel blk = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
+  /-- The layout's volatile bytes inside an object are its volatile bytes. -/
+  vol : VolAt ta m₀ FL.volB
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)

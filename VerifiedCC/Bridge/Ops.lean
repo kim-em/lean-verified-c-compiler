@@ -189,12 +189,15 @@ structure Keeps (m m' : Mem) : Prop where
     (blk'.addr = none → blk.addr = none)
   /-- Every block keeps its declared type. -/
   ty : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.ty = blk.ty
+  /-- Each block keeps its volatile ranges. -/
+  vol : ∀ b blk blk', m.blocks b = some blk → m'.blocks b = some blk' → blk'.volatile = blk.volatile
 
 namespace Keeps
 variable {m m' m'' : Mem}
 
 theorem refl (m : Mem) : Keeps m m :=
-  ⟨fun _ h => h, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl⟩
+  ⟨fun _ h => h, fun _ blk h => ⟨blk, h, rfl, rfl, rfl, rfl, rfl, id⟩, fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl,
+    fun _ _ _ h h' => by rw [h] at h'; cases h'; rfl⟩
 
 theorem trans (h₁ : Keeps m m') (h₂ : Keeps m' m'') : Keeps m m'' where
   gone b h := h₂.gone b (h₁.gone b h)
@@ -205,10 +208,13 @@ theorem trans (h₁ : Keeps m m') (h₂ : Keeps m' m'') : Keeps m m'' where
   ty b blk blk₂ hb hb₂ := by
     obtain ⟨blk₁, hb₁, -⟩ := h₁.kept b blk hb
     exact (h₂.ty b blk₁ blk₂ hb₁ hb₂).trans (h₁.ty b blk blk₁ hb hb₁)
+  vol b blk blk₂ h h₂' := by
+    obtain ⟨blk₁, h₁', -⟩ := h₁.kept b blk h
+    exact (h₂.vol b blk₁ blk₂ h₁' h₂').trans (h₁.vol b blk blk₁ h h₁')
 
 theorem ofBlocks (h : m'.blocks = m.blocks) : Keeps m m' :=
   ⟨fun b hb => by rw [h]; exact hb, fun b blk hb => ⟨blk, by rw [h]; exact hb, rfl, rfl, rfl, rfl, rfl, id⟩,
-    fun b blk blk' hb hb' => by rw [h, hb] at hb'; cases hb'; rfl⟩
+    fun b blk blk' hb hb' => by rw [h, hb] at hb'; cases hb'; rfl, fun b blk blk' hb hb' => by rw [h, hb] at hb'; cases hb'; rfl⟩
 
 theorem ofGrow (h : Grow m m') : Keeps m m' where
   gone b hb := (h.none_iff b).2 hb
@@ -219,6 +225,9 @@ theorem ofGrow (h : Grow m m') : Keeps m m' where
     | none => rfl
     | some x => have := ha x hx; simp at hn; simp [hn] at this
   ty b blk blk' hb hb' := by
+    obtain ⟨a, e, s, h', -⟩ := h.same b blk hb
+    rw [h'] at hb'; cases hb'; rfl
+  vol b blk blk' hb hb' := by
     obtain ⟨a, e, s, h', -⟩ := h.same b blk hb
     rw [h'] at hb'; cases hb'; rfl
 
@@ -233,6 +242,10 @@ theorem setBytes {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (off :
     · subst e; rw [hb] at h'; cases h'; exact ⟨_, Mem.update_self _ _ _, rfl, rfl, rfl, rfl, rfl, id⟩
     · exact ⟨blk', by rw [Mem.update_ne _ _ e]; exact h', rfl, rfl, rfl, rfl, rfl, id⟩
   ty b' blk₀ blk' h₀ h' := by
+    by_cases e : b' = b
+    · subst e; rw [hb] at h₀; cases h₀; rw [Mem.update_self] at h'; cases h'; rfl
+    · rw [Mem.update_ne _ _ e, h₀] at h'; cases h'; rfl
+  vol b' blk₀ blk' h₀ h' := by
     by_cases e : b' = b
     · subst e; rw [hb] at h₀; cases h₀; rw [Mem.update_self] at h'; cases h'; rfl
     · rw [Mem.update_ne _ _ e, h₀] at h'; cases h'; rfl
