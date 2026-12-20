@@ -902,8 +902,8 @@ design note before its first PR*.
   is not given the interim guarantee on that path. The static theorems quantify over every
   `compileObj` code section, and a dynamic frame (which restores `%rsp`
   from a saved mark) is outside `StackProbed`, so from 7b
-  until S2b, S1a's `emit_stackProbed` and `compileObj_stackProbed` and S1b2's guarantee carry
-  the premise that the unit has no dynamic allocation: 7b
+  on, S1a's `emit_stackProbed` and `compileObj_stackProbed` and S1b2's section-wide guarantee carry
+  the premise that the unit has no dynamic allocation (S2b keeps it there and covers dynamic units by a separate statement): 7b
   adds it (it must, since the proof no longer holds without it), and,
   as it changes the text of S1b2's trusted statement, it is TRUSTED on
   that account too.
@@ -1011,8 +1011,16 @@ design note before its first PR*.
   related state before the release fails the dynamic frontier premise
   (successful emission and a valid anchor alone do not certify a
   restore);
-  the static forms keep the state-local lemma), the no-dynamic-allocation premise is
-  removed, and 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
+  the static forms keep the state-local lemma). The section-wide
+  state-local statement keeps its no-dynamic-allocation premise, since
+  emission puts static and dynamic functions in one `.text` section and
+  that statement quantifies over every instruction of it, so in a mixed
+  unit it would reach a dynamic restore whose operand its state premises
+  leave unconstrained; a mixed unit is covered instead by the dynamic
+  whole-execution statement, for every state of a covered execution,
+  static functions included. Tests: a mixed unit, for which the
+  section-wide statement's premise fails and the dynamic statement
+  applies. 7a's refusal (which 7b keeps) is lifted. Until S2b, the guarantee's
   domain is static frames, and a unit with a dynamic allocation compiled
   with `-fstack-clash-protection` is refused, from the first PR that
   admits one.
