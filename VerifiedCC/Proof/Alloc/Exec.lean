@@ -240,6 +240,56 @@ theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Boo
       first | trivial | exact ⟨rfl, upd_set _ _ _ _⟩
   | call f args ret => trivial
   | callInd f args ret => trivial
+  | vload _ _ _ => trivial
+  | vstore _ _ _ => trivial
+
+/-! ### Volatile accesses -/
+
+/-- The outcomes of a renamed volatile access and of the original. -/
+def VExecRel (σ : VReg → VReg) (defs : List VReg) (ρ₀' ρ₀ : Regs) :
+    Res (C.Event × Regs × FMem) → Res (C.Event × Regs × FMem) → Prop
+  | .ok (e₁, ρ', m₁), .ok (e₂, ρ, m₂) => e₁ = e₂ ∧ m₁ = m₂ ∧ Upd σ defs ρ₀' ρ₀ ρ' ρ
+  | .wrong, .wrong => True
+  | .stuck, .stuck => True
+  | _, _ => False
+
+theorem vexec_renU (S : Func → VReg → VReg) (P : List Mx.Unit) (FL : Bridge.FlatLayout) :
+    vexec (P.map (renU S)) FL = vexec P FL := by
+  funext R a m i
+  cases i <;> simp only [vexec, writable_renU]
+
+/-- **A renamed volatile access makes the original's event**, with what
+the original computes. -/
+theorem vexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) {a' a : Act} (hs : Same a' a)
+    (m : FMem) (i : Mx.Instr) (hu : ∀ v ∈ i.uses, a'.regs (σ v) = a.regs v) :
+    VExecRel σ i.defs a'.regs a.regs (vexec P FL R a' m (i.rename σ)) (vexec P FL R a m i) := by
+  cases i
+  case vload w d x =>
+    simp only [Instr.rename, vexec]
+    rw [addrOf_rename FL hs x (by simpa [Instr.uses] using hu)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes <;> first | trivial | exact ⟨rfl, rfl, upd_set _ _ _ _⟩
+  case vstore w x s =>
+    simp only [Instr.rename, vexec]
+    have hu' : ∀ v ∈ x.vregs ++ s.vregs, a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [readOp_rename FL R hs m w s (fun v hv => hu' v (List.mem_append_right _ hv)),
+      addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap]
+    cases readOp FL R a m w s with
+    | ok v =>
+      cases addrOf FL a x with
+      | none => trivial
+      | some p =>
+        simp only [res_ok_bind, res_ofOption_some]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w v) with
+        | ok m' => exact ⟨rfl, rfl, upd_none _ _⟩
+        | wrong => trivial
+        | stuck => trivial
+    | wrong => trivial
+    | stuck => trivial
+  all_goals trivial
 
 /-! ### Calls -/
 

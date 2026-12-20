@@ -5349,8 +5349,8 @@ typedef that sets no bound (*Excluded* below).
   `void *__builtin_alloca(unsigned long)`) gets an embedder builtin
   node, `.builtin .embedder args "__builtin_alloca"`, with its operand
   converted to `unsigned long` (`frontend_alloca`). **Model choice:**
-  the semantics gives that node, in a unit whose `builtins` contain
-  `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
+  the semantics gives that node, in a unit whose first declaration of
+  the name in `builtins` is `allocaDecl` (`Program.builtins`), the meaning of GCC's builtin
   (GCC manual, *Other Builtins*). Every other embedder builtin stays
   stuck (`alloca_needs_decl`). The operand is evaluated
   (`alloca_unfolds`). The call allocates a new block of `n` bytes,

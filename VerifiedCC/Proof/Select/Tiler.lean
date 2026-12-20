@@ -226,6 +226,8 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
     cases q <;> cases r' <;> simp_all [Regs.setW_other]
   | call => simp [exec] at h
   | callInd => simp [exec] at h
+  | vload => simp [exec] at h
+  | vstore => simp [exec] at h
 
 /-- A run writes only its instructions' definitions. -/
 theorem execs_frame : ∀ {a : Act} {m : FMem} {is : List Mx.Instr} {ρ : Regs} {m' : FMem},
