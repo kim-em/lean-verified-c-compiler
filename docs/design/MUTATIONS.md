@@ -4592,7 +4592,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-vm-ptr-incdec-post` | C/Expr | Red.vmPtrIncDec: prefix and postfix values swapped | VerifiedCC/C/SemTestsVolRMW `vm_ptr_inc` | not measured |
 | `vla-vol-vm-ptr-compound-order` | C/VolRMW | VolRMW.vmPtrCompound: the write's event before the read's | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_add_events` | not measured |
 | `vla-vol-vm-ptr-incdec-post` | C/VolRMW | VolRMW.vmPtrIncDec: a postfix operator's value is the new pointer | VerifiedCC/C/SemTestsVolRMW `vol_vm_ptr_postinc_events` | not measured |
-| `s1-range-hoisted` | Frontend/Slice | Slice.replicatedAt?: the reads of a GNU range's hoisted temporaries count as replicated values | tests/lean/IntakeTests `range_hoisted_accepted` | not measured |
+| `s1-range-hoisted` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `vla-vm-ptr-compound-nc` | C/Expr | Red.vmPtrCompound: the read of the pointer need not be unsequenced-conflict-free with the index | VerifiedCC/C/SemTestsVolRMW `vm_ptr_add_conflict` | not measured |
 | `vla-accessed-vm-compound` | C/Expr | accessed: a completed += on a pointer to a VLA accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_vol_obj_ub` | not measured |
 | `vla-accessed-vm-held` | C/Expr | accessed: a completed += on a pointer to a VLA with its read held accesses nothing | VerifiedCC/C/SemTestsVolCases `vm_ptr_compound_held_vol_obj_ub` | not measured |
@@ -4606,7 +4606,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-nodein-exchange-nv` | C/Atomic | AtomicNodeIn: a volatile exchange is not an atomic redex; a valid one still steps (`Step.atomicVol`, `tas_void_steps`), and one with no volatile step (through a null object pointer, say) loses `Step.atomicVolUB` and is stuck, not undefined | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
-| `s1-user-initv` | Frontend/Slice | Slice.checkLocal: a C local renamed __initv.N is not refused | tests/lean/IntakeTests `user_initv_rejected` | not measured |
+| `s1-user-initv` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 
 ## Pointer subtraction in the intake (#706)
 
@@ -5684,9 +5684,9 @@ early only as the head step, in a declaration
 | `s1-init-order-adjacent` | Frontend/Slice | Slice.descentAt?: a position equal to the one before it is out of order | tests/lean/IntakeTests `init_order_rejected` | |
 | `s1-init-order-steps` | Frontend/Slice | Slice.checkInitOrder: a value with a side effect naming the object, with a zero or string step, is in the slice | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `s1-reads-nothing-float` | Frontend/Slice | Slice.ExprNode.readsNothing: a floating constant is taken to read memory | tests/lean/IntakeTests `init_order_float_consts` | the floats-slice guards |
-| `s1-names-local-var` | Frontend/Slice | Slice.ExprNode.namesLocal: a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
-| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.namesLocal: a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
-| `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.namesLocal: the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-var` | Frontend/Slice | Slice.Expr.mentionsLocal (Slice.ExprNode.namesLocal until #749 round 13): a local's name is not taken for the object being initialised | tests/lean/IntakeTests `init_order_names_rejected` | |
+| `s1-names-local-call` | Frontend/Slice | Slice.ExprNode.anyKid (Slice.ExprNode.namesLocal until #749 round 13): a call's arguments are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | the `set(&s.a.x)` guard |
+| `s1-names-local-comma` | Frontend/Slice | Slice.ExprNode.anyKid (Slice.ExprNode.namesLocal until #749 round 13): the operands of a binary operator, a comma among them, are not looked at | tests/lean/IntakeTests `init_order_names_rejected` | |
 | `cl-zero-agg-foot` | C/Expr | Red.litZeroAgg: the zero step of a structure or union leaves its writes out of the footprint | C/SemTestsCompLit `lit_zero_split` | |
 
 ### The lean-c-frontend 521a0a90 repin
@@ -5749,8 +5749,8 @@ killed in their named tests.
 | `s1-path-layout-rest` | Frontend/Slice | Slice.pathLayoutLE: the steps after an equal first step are not compared | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-store-runs` | Frontend/Slice | Slice.storeRuns: a store out of layout order continues the run | tests/lean/IntakeTests `init_order_list_steps` | |
 | `s1-merge-stable` | Frontend/Slice | Slice.mergeStores: of two stores of one place, the later run's comes first | tests/lean/IntakeTests `init_order_list_steps` | |
-| `s1-init-pure-hoisted` | Frontend/Slice | Slice.Expr.initPure: the read of a hoisted temporary counts as a read | tests/lean/IntakeTests `init_order_hoisted_read` | |
-| `s1-hoisted-read-volatile` | Frontend/Slice | Slice.Expr.hoistedRead: a volatile object's read is taken for a hoisted temporary's | tests/lean/IntakeTests `init_order_hoisted_read` | |
+| `s1-init-pure-hoisted` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-read-volatile` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `s1-prune-shared-globals` | Frontend/Slice | Slice.prune: the other names of a removed object's symbol are kept | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-strs` | Frontend/Slice | Slice.prune: the literals of a kept other name's inline body are removed | tests/lean/IntakeTests `prune_shared_names` | |
 | `s1-prune-shared-refs` | Frontend/Slice | Slice.prune: what a kept other name's inline body refers to may be removed | tests/lean/IntakeTests `prune_shared_names` | |
@@ -5758,13 +5758,13 @@ killed in their named tests.
 | `atom-casokwbback-none` | C/Atomic | AtomicUBSome.casOkWBBack: the premise that `*expected` cannot be written back is reversed (the rule then applies when the write-back can be made, not when it cannot) | C/SemTestsAtomics `cas_writeback_readonly_ub`, which proves `AtomicUBSome.casOkWBBack` of a read-only `*expected` directly | |
 | `atom-casfail-nowb` | C/Atomic | AtomicStep.casFail: a failing compare-exchange with write-back has no step | C/SemTestsAtomics `cas_writeback_failure` | |
 | `atom-entry-atomic-incoming` | C/Step | entryVal: an argument to a K&R atomic integer parameter whose incoming type is atomic (the frontend's, lean-c-frontend#143) is not converted | C/SemTestsAtomics `knr_atomic_bool_bind_atomic_incoming` | |
-| `s1-hoisted-block` | Frontend/Slice | Slice.checkStmt: a block's values evaluated before the stores of the object they name are not looked at | tests/lean/IntakeTests `init_hoisted_rejected` | the hoisted-value guards |
-| `s1-hoisted-reads` | Frontend/Slice | Slice.hoistedSelfRef?: a hoisted value that is an address that cannot be undefined (`Expr.hoistSafe`) is refused | tests/lean/IntakeTests `init_hoisted_rejected` | |
-| `s1-hoisted-unsafe-add` | Frontend/Slice | Slice.Expr.hoistSafe: a hoisted pointer addition of a constant is taken to be defined past one past the end | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-idx-conv` | Frontend/Slice | Slice.Expr.constIdx?: a converted index is taken at its unconverted value | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-addr-one-past` | Frontend/Slice | Slice.Expr.hoistSafe: `&` of a subscript one past the end is refused | tests/lean/IntakeTests `hoisted_unsafe_rejected` | |
-| `s1-hoisted-names` | Frontend/Slice | Slice.hoistedSelfRef?: a value naming the object the run after it initialises is not taken for a hoisted one | tests/lean/IntakeTests `init_hoisted_rejected` | |
-| `s1-hoisted-temp-only` | Frontend/Slice | Slice.hoistedSelfRef?: any local's initialiser naming the next object (a compound literal, say) is taken for a hoisted temporary (Codex round 9) | tests/lean/IntakeTests `init_hoisted_rejected` | |
+| `s1-hoisted-block` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-reads` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-unsafe-add` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-idx-conv` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-addr-one-past` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-names` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
+| `s1-hoisted-temp-only` | Frontend/Slice | retired (lean-c-frontend decision 56, lean-c-frontend#318): the frontend no longer hoists initialiser values into `__initv.N` temporaries, and `Slice.checkHoisted`, `Expr.hoistSafe`, `Expr.hoistedRead` and `isUserInitvName` are deleted | — | — |
 | `s1-asm-shared-forbidden` | Frontend/Slice | Slice.ExprNode.forbidden?: a reference through another name of a shared symbol is not forbidden | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-node` | Frontend/Slice | Slice.checkNode: a reference through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
 | `s1-asm-shared-callee` | Frontend/Slice | Slice.checkCallee: a call through another name of a shared symbol is in the slice | tests/lean/IntakeTests `asm_shared_rejected` | |
@@ -7815,3 +7815,125 @@ killed by its named test.
 | `c-viol-callin-meets` | C/Step | EnvViolation (callIn): a call in meeting a live announcement is no violation | C/SemTestsStackOwnCall `callIn_callable_envWrong` | not measured |
 | `c-envstep-image` | C/Step | Step.envStep: the operations are judged over the image's area only | C/SemTestsStackOwn `alloc_frames_no_step` | not measured |
 | `c-extret-guard` | C/Step | Step.extRet: a return leaving an announcement below the witness still resumes the caller | C/SemTestsStackOwn `ret_leak_only_envWrong` | not measured |
+
+## The lean-c-frontend 14f507a3 repin (its decision 56)
+
+The frontend evaluates every initialiser value in place, at its own step
+(lean-c-frontend's decision 56, lean-c-frontend#318), so it no longer
+hoists a value naming the object into an `__initv.N` temporary, and holds
+the value of a GNU range of more than one element in a `__range.N`
+temporary when it reads an object as well as when it has side effects. `Slice.checkHoisted`, `Expr.hoistSafe`,
+`Expr.hoistedRead`, `hoistedSelfRef?` and `isUserInitvName` are deleted,
+and `Expr.initPure` is `Expr.readsNothing`. The eleven mutations of that
+code are retired (their rows above say so): `s1-range-hoisted`,
+`s1-hoisted-block`, `s1-hoisted-reads`, `s1-hoisted-unsafe-add`,
+`s1-hoisted-idx-conv`, `s1-hoisted-addr-one-past`, `s1-hoisted-names`,
+`s1-hoisted-temp-only`, `s1-init-pure-hoisted`,
+`s1-hoisted-read-volatile` and `s1-user-initv`. No mutation is added.
+
+Codex round 2 of #749 found that a value reading a subobject before any
+step stores it sees the zero prefill, and that a replicated floating
+operation may choose another NaN at each store. Four mutations were
+added, run once and killed by their named tests:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read` | Frontend/Slice | Slice.selfReadAt?: a value reading a subobject no earlier step stored is in the slice | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-read-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a read of the object counts as a permitted use (since the merge of lvcc main's #785; before it, a read of any constant path counted as stored) | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-read-whole` | Frontend/Slice | Slice.checkInitOrder: a whole-object store is checked for self-reads too | tests/lean/IntakeTests `self_write_stored_accepted` | not measured |
+| `s1-range-float` | Frontend/Slice | Slice.replicatedAt?: a replicated floating operation is in the slice | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 3 of #749: an address of the object stored by an earlier
+step can carry a later read past the stored-path check, and a floating
+constant under a conversion escapes a check of the value's own type.
+Two mutations were added, run once and killed by their named tests, with
+the round-2 four rerun (6/6); `s1-range-float-inner` was retired in round 4:
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read-leak` | Frontend/Slice | retired with the merge of lvcc main's #785: no read of the object is accepted any more in an initialiser `selfReadAt?` checks (a single whole-object store is not checked), so no stored address can carry one past the check (`s1-self-write-dirty` keeps the `dirty` flag's write case) | — | — |
+| `s1-range-float-inner` | Frontend/Slice | retired in round 4: `Expr.floatValued` has no rule for a floating constant inside the value any more, which counts only under a floating operation, a floating comparison or a conversion from it (`!1.5` is under none and passes the replication check), so the test it removed is gone | — | — |
+
+Codex round 4 of #749: a write to a narrower union member leaves a wider
+one's other bytes unspecified in C17 (6.2.6.1p7), and a floating operation needs no
+floating constant. `s1-self-write-dirty` and `s1-range-float-op` were
+added and run once, killed by their named tests; the self-read hunks
+follow the `dirty` flag, and the round-2 and round-3 ones were rerun
+(7/7 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-write-dirty` | Frontend/Slice | Slice.selfReadAt?: a value writing the object leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-range-float-op` | Frontend/Slice | Slice.Expr.floatValued: a floating operation with no floating constant is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 5 of #749: a write to a subobject that a later step stores 0
+into is undone in list order, while the pinned GCC zeroes a large object
+first and skips the stores of 0. `s1-self-write-any` and
+`s1-self-write-zero` were added and run once, killed by their named
+test; the self-read hunks follow `Expr.selfUsesStored`'s separate read
+and write path lists, and the round-2 to round-4 ones and
+`s1-init-order-steps`, whose test's witnesses now write a stored
+subobject, were rerun (10/10 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-write-any` | Frontend/Slice | Slice.Expr.selfUsesStored: a write to any constant path of the object is accepted | tests/lean/IntakeTests `self_read_rejected` | not measured |
+| `s1-self-write-zero` | Frontend/Slice | Slice.nonzeroStored: a later store of 0 counts as one GCC makes after the write | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 6 of #749: the frontend elaborates a compound literal of a
+structure's type that initialises it as the braced list it holds, so,
+when a step has a member path, a value naming the object that may read
+or modify an object (not `Expr.initPure`) is refused
+(`Slice.compSelfUseAt?`; `{1, &s.x}` passes). `s1-self-comp` was added and run once, killed
+by its named test; `s1-init-order-steps` now names
+`init_order_steps_rejected`, whose array witnesses reach the zero-step
+check, and the round-2 to round-5 mutations were rerun (11/11 killed).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-comp` | Frontend/Slice | Slice.compSelfUseAt?: a value naming an object with a structure in it is checked as for an array of scalars | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 7 of #749: the stored-address witnesses had moved under the
+structure check, so a mutation of the pure-value update is added with
+an array-of-pointers witness, `void *a[2] = {a, a[0]};`.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-self-read-pure` | Frontend/Slice | Slice.selfReadAt?: a stored value naming the object that reads nothing leaves what earlier stores wrote known | tests/lean/IntakeTests `self_read_rejected` | not measured |
+
+Codex round 9 of #749: `Expr.floatValued`'s result-type test had no
+witness of its own; `[0 ... 1].x = (1 ? 1.5 : 2.5)` is one.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-range-float-type` | Frontend/Slice | Slice.Expr.floatValued: a floating result type alone is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 10 of #749: `Expr.floatValued`'s comparison and conversion
+arms, each with a witness of an integer result type (`0.0 == 1.0`,
+`(int)1.0`).
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `s1-range-float-cmp` | Frontend/Slice | Slice.Expr.floatValued: a floating comparison is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+| `s1-range-float-conv` | Frontend/Slice | Slice.Expr.floatValued: a conversion from a floating value is not looked for | tests/lean/IntakeTests `range_float_op_rejected` | not measured |
+
+Codex round 13 of #749: since round 11 the initialiser checks attribute a
+use of the object to a value by `Expr.mentionsLocal`, so `Expr.namesLocal`
+had no caller left and is deleted. Its three mutations, `s1-names-local-var`,
+`s1-names-local-comma` and `s1-names-local-call`, are retargeted to
+`Expr.mentionsLocal` and the `Expr.anyNode` walk under it (the variable
+test, the binary-operator operands and a call's arguments), with the same
+named test, `init_order_names_rejected`.
+
+Merging lvcc main's #785 (the values of an initialiser list evaluated in
+any order, `Step.initEarly`) made a read of the object one a value may
+make before the store it reads, so `Expr.selfUsesStored` takes no read
+of the object any more (`int a[2] = {1, a[0]};` is refused).
+`s1-self-read` follows the new line, `s1-self-read-any` is retargeted to
+the lvalue arm, `s1-self-read-leak` is retired, `s1-self-read-whole`
+names `self_write_stored_accepted`, and `s1-self-read-pure` has a write
+after a stored address as its witness (`void *a[2] = {a, (a[0] = 0,
+(void *)0)};`). Run once on 61f13ae6 with `s1-self-write-dirty`,
+`s1-self-write-any` and the two `checkCompInit` hunks the merge moved
+(`m4s-r1-union-init`, `m4s-r3-comp-init-struct`): 8/8 killed by their
+named tests.
