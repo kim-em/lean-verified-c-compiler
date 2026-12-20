@@ -5134,6 +5134,7 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
   okV (verdict "i" none' [{ eA with present := false }] false false)
 -- Compressed sections: refused whenever there are units to check.
 #guard errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "compressed" &&
+  errHas (verdict "i" { present := true, compressed := true, units := [] } [eA] false false) "LTO debug section is refused once decompressed too" &&
   errHas (verdict "o" { present := true, compressed := true, units := [] } [{ eA with present := false }] true false) "compressed" &&
   errHas (verdict "i" { present := true, compressed := true, units := [] } [{ eA with present := false }] false false) "compressed" &&
   okV (verdict "i" { present := true, compressed := true, units := [] } [] false false)

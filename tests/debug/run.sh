@@ -766,12 +766,13 @@ rbref "an ld -r object of one -g unit and a GNU link-once debug contribution (.g
 rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
 rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" "$cc" --check-image=rb-v3
 # A link that strips the debug sections (allowed): checked in its inputs
-# and reported as delivering none; --check-image reports no debug
-# information and gives no verdict.
+# and reported as delivering none; --check-image notes that the image
+# has no .debug_info or .debug_line section and gives no verdict.
 rm -f rb-st
 if "$cc" -fvcc-require-image-check -Wl,--strip-debug c4.o m4.o -o rb-st 2> rb.err && ./rb-st \
-   && grep -qF "the image has no .debug_info or .debug_line section" rb.err \
-   && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no .debug_info or .debug_line section, though the unit" rb.err; then
+   && grep -qF "the image has no .debug_info or .debug_line section (the link removed them); its units' were checked in the link's inputs" rb.err \
+   && [ "$(dbgsecs rb-st)" = 0 ] && "$cc" --check-image=rb-st 2> rb.err && grep -qF "rb-st: no .debug_info or .debug_line section, though the unit" rb.err \
+   && grep -qF "debug information, so no DWARF version is checked" rb.err; then
   pass "readback: a link under -Wl,--strip-debug links checked with a note, and --check-image notes that no DWARF version is checked"
 else fail "readback: -Wl,--strip-debug: $(head -2 rb.err)"; fi
 # A link that compresses them (allowed, inputs uncompressed): the link

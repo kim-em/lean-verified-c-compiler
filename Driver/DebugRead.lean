@@ -525,7 +525,7 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
   if d.compressed then
     let how := if input then "rebuild it without -gz or -Wa,--compress-debug-sections, or decompress it with objcopy --decompress-debug-sections"
       else "link it without -Wl,--compress-debug-sections, or check an uncompressed copy (objcopy --decompress-debug-sections)"
-    throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: {how})"
+    throw s!"lean-cc: {file}: its debug sections are compressed, which the debug-section check does not read (not supported yet: {how}; a GNU link-once or LTO debug section is refused once decompressed too)"
   let want := us.filter (·.present)
   if !d.present then
     match want.head? with
