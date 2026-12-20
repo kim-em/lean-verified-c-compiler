@@ -7872,7 +7872,7 @@ EVAL_EXEMPT = {
     ("tests/lean/FrozenKernelTests.lean", 154, "#eval show CoreM Unit from do"):
         "reads the environment's SystemFiles constants (no well-founded recursion, no other implementation) "
         "and throws if one is; adds nothing",
-    ("tests/lean/LogicTests.lean", 1357, "run_elab do"):
+    ("tests/lean/LogicTests.lean", 1358, "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
 }
