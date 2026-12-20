@@ -148,8 +148,10 @@ def Cont.base : Cont → Cont
     | b => b
 
 /-- Add the block `b` at the end of the instances of the outermost scope
-of an activation's continuation (`Cont.base`, the parameters'): the
-block of an `alloca` (`C.Cont.addBase`). It survives every exit from an
+of an activation's continuation, the parameters' scope `.scope bs
+.stop` (as `C.Cont.addBase`'s `.endBlock bs .stop`; a continuation with
+no such frame keeps no new block, as in C): the block of an `alloca`.
+It survives every exit from an
 inner scope (`exit`, `goto`, the end of a scope); it dies with the
 outermost frame: at a return, after the instances of every inner scope,
 or when falling off the end of the body (`skipScope` ends the outermost
@@ -160,9 +162,8 @@ def Cont.addBase (b : BlockId) : Cont → Cont
   | .seq s k => .seq s (k.addBase b)
   | .block k => .block (k.addBase b)
   | .loop body k => .loop body (k.addBase b)
-  | .scope bs k => match k.base with
-    | .stop => .scope (bs ++ [b]) k
-    | _ => .scope bs (k.addBase b)
+  | .scope bs .stop => .scope (bs ++ [b]) .stop
+  | .scope bs k => .scope bs (k.addBase b)
 
 /-- The current instances of the slots `ss` of a scope, if they are
 among the instances `keep` of the scopes the jump starts in: the scope
@@ -456,10 +457,12 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.dynAlloc s n) k a stk m) none
         (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object d.writable)).2 } stk
           (allocDyn m sz (.object d.writable)).1)
-  /-- An undefined dynamic allocation (`C.Step.vlaAllocUB`): the size is
-  not an integer (an indeterminate value, or none), or no placement can
-  hold the block (explicit restriction, docs/C-SEMANTICS.md,
-  *Restrictions*, 1 (a)). -/
+  /-- An undefined dynamic allocation of a declared slot
+  (`C.Step.vlaAllocUB`): the size is not an integer (an indeterminate
+  value, or none), or no placement can hold the block (explicit
+  restriction, docs/C-SEMANTICS.md, *Restrictions*, 1 (a)). The
+  declaration comes first: an undeclared slot has no step, whatever the
+  size. -/
   | dynAllocUB {s n k a stk m d} : dynDecl a.fn.dyns s = some d →
       (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
       Step (.stmt (.dynAlloc s n) k a stk m) none .wrong

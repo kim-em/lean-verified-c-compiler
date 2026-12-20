@@ -238,8 +238,8 @@ violation, holds when no model-only failure is reachable.
   function's byte extent, not its C-side size.) The
   headers are the target, the ordered symbol list, the string records
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
-  declarations, and for each function its name, signature, slots and
-  parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  declarations, and for each function its name, signature, slots,
+  dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -381,8 +381,9 @@ exact forms:
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
   direct and indirect calls, `sym r` for each symbol named, `slot fn s`
-  for each slot named (in an expression, an `alloc` or a `free`) with
-  the function naming it. `Foreign g` is the pairs `(r, call)` and
+  for each slot named (in an expression, an `alloc`, a `free`, a
+  `dynAlloc`'s slot, or a return's `first`, milestone 9) with the
+  function naming it. `Foreign g` is the pairs `(r, call)` and
   `(r, addr)` of symbols `r` that `g` does not define (no function and
   no object definition with that reference, linkage included; an object
   declaration is not a definition) with a direct call (`call` key) or a
@@ -443,8 +444,10 @@ next instruction or terminator needs (`instrOps`; a jump's arguments, a
 returned value, and for a branch its condition, or the taken edge's
 arguments once the condition has a truth value), whatever else fails
 in the step (the step enters undefined behaviour either way,
-`genuine_step`),
-each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+`genuine_step`); the instructions counted are the `.op` ones, so a
+dynamic allocation whose size fails (`dynAlloc s (1 / 0)` of a declared
+`s`, `alloca (1 / 0)`) is left out for now and is model-only (milestone
+9, interim), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
 states are genuine, a newly defined inner operand exposing an outer
@@ -700,7 +703,7 @@ The bridge's premises on `gs₁` come from the contract:
 
 | Premise | From |
 |---|---|
-| `ProgOk gs₁` | `Pre.ok` and the pipeline's `progExtra` check of `gs₁` (`Main.progOk_of_pipeline`) |
+| `ProgOk gs₁` | `Pre.ok`, the pipeline's `progExtra` check of `gs₁`, and `Bridge.StaticProg gs₁` (no dynamic form of milestone 9, interim), from its `ShapeExtra` check (`Main.staticProg_of_shapeExtra`; `Main.progOk_of_pipeline`) |
 | `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |

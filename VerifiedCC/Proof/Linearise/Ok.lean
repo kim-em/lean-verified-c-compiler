@@ -44,7 +44,7 @@ def ScopesIn (S : List SlotId) : Lc.Stmt → Prop
   | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b => ScopesIn S b
   | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ => True
   -- Milestone 9's dynamic statements: excluded (`Lc.Ok` has none) until
-  -- milestone 9's PR 1c/1d proves their linearisation.
+  -- milestone 9's PR 1d proves their linearisation and removes this.
   | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => False
 
 /-- Every `goto` of `s` jumps to a label below `N`, through scopes of

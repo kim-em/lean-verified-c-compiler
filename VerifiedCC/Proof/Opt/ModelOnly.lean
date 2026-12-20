@@ -26,7 +26,10 @@ terminator arms of `Genuine`: a jump's arguments, a returned value, and
 for a branch its condition, or the taken edge's arguments only, once the
 condition has a truth value), is in one of the listed undefined cases of an integer operator
 (`ExprUB`, `BinUB`), on operands that are determinate integers within
-their type's range. Each case is stated by its reason, not as "the
+their type's range. Only `.op` instructions count: a dynamic allocation
+whose size fails (a declared `dynAlloc s (1 / 0)`, `alloca (1 / 0)`)
+steps to `.wrong` but is left out of the list for now, so it is
+model-only (milestone 9, interim). Each case is stated by its reason, not as "the
 operator has no result", so a change to the C semantics' operators'
 undefined cases does not change the reasons. Which states are genuine
 still follows operand evaluation and reachability: a change that newly

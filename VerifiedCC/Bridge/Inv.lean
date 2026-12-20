@@ -257,8 +257,9 @@ def StaticInst : Inst → Prop
   | .dynAlloc .. | .alloca .. => False
   | _ => True
 
-/-- A return frees no dynamic instances first (interim, as
-`StaticInst`; such a return has no flat step: stuck). -/
+/-- A return's `first` list is empty (interim, as `StaticInst`). The
+flat machine has no step at a return whose `first` is nonempty (stuck),
+whether or not its slots have live instances. -/
 def StaticTerm : Term → Prop
   | .ret _ first => first = []
   | _ => True

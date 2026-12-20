@@ -96,8 +96,9 @@ inductive Stmt where
   -- section 4.1).
   /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
   `vlaBytes n` bytes (C's `vlaAllocV`): indeterminate, aligned to 16,
-  read-only for a `const` array; undefined where `n` is not an integer
-  or no placement holds the new block (`vlaAllocUB`). -/
+  read-only for a `const` array. For a declared `s` it is undefined
+  where `n` is not an integer or no placement holds the new block
+  (`vlaAllocUB`); an undeclared `s` has no step at all, whatever `n`. -/
   | dynAlloc (s : SlotId) (n : Expr .size)
   /-- The end of the current instances of the dynamic slots `ss`, in
   order (C's `vlaFreeS`). -/
@@ -517,8 +518,10 @@ them enclose the statement); every call agrees with its signature; every
 
 **Interim (milestone 9, PR 1b):** a dynamic statement (`dynAlloc`,
 `dynFree`, `dynExit`, `alloca`) fails the check, so `Lc.Ok`, the premise
-of `Linearise.correct`, excludes them; the lowering produces none until
-milestone 9's PR 3, and PR 1d replaces this with their own conditions
+of `Linearise.correct`, excludes them; the lowering produces none yet
+(the VLA objects' statements from milestone 9's PR 3, `alloca` from PR
+7c-2), and PR 1d, which proves their linearisation, replaces this with
+their own conditions
 (docs/design/VLA.md section 4.1: a `dynExit`'s `j` a jump). -/
 def Stmt.check (ret : Option Sty) (depth : Nat) : Stmt → Bool
   | .skip => true

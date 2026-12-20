@@ -110,9 +110,11 @@ structure SlotDecl where
 /-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
 section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
 and `Cfg.Inst.dynAlloc` allocate at run time with a computed size. It
-has no static size; its alignment is `DynDecl.align`, 16 (V10: the
-System V AMD64 ABI's alignment of a variable length array, C's
-`vlaAlign`), and its block has no volatile bytes (V5). `writable` is
+has no static size; its alignment is `DynDecl.align`, 16: the alignment
+V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
+array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
+or `_Alignas`, which V10 leaves out of the admitted slice), and its block
+has no volatile bytes (V5). `writable` is
 false for a `const` array (C's `vlaKind`). A function keeps its dynamic
 slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
@@ -120,7 +122,8 @@ structure DynDecl where
   writable : Bool := true
   deriving DecidableEq, Repr
 
-/-- The alignment of every dynamic slot's instance (V10). -/
+/-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's
+minimum, which the admitted slice never exceeds). -/
 def DynDecl.align : Nat := 16
 
 /-- The declaration of dynamic slot `s` (the first with its identifier). -/

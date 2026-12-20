@@ -600,8 +600,10 @@ inductive Step : State → Option Event → State → Prop
         (.run body term
           { a with slots := setSlot a.slots s (allocDyn m sz (.object d.writable)).2, live := (allocDyn m sz (.object d.writable)).2 :: a.live }
           stk (allocDyn m sz (.object d.writable)).1)
-  /-- A dynamic allocation whose size is not an integer, or whose block
-  no placement can hold, is undefined (as C's `vlaAllocUB`). -/
+  /-- A dynamic allocation of a declared slot whose size is not an
+  integer, or whose block no placement can hold, is undefined (as C's
+  `vlaAllocUB`). An undeclared slot (`Func.dynDecl` none) has neither
+  this step nor `dynAlloc`: it is stuck, whatever the size. -/
   | dynAllocUB {s n body term a stk m d} : a.fn.dynDecl s = some d →
       (¬ ∃ sz, R.eval (a.ctx gs) a.temps n = some (.int sz) ∧
         ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
@@ -609,9 +611,10 @@ inductive Step : State → Option Event → State → Prop
   /-- `x := __builtin_alloca(n)` (as C's `Step.alloca`): a new writable
   block of the size `n` evaluates to, its pointer in `x`, appended at the
   end of the live list (as `Cont.addBase` puts it in C): no `free` names
-  it, so it dies when the activation returns (`Act.retFrees`), after the
-  instances allocated by `alloc` and `dynAlloc` (unless a nonempty
-  `first`'s), the older `alloca` blocks before it. -/
+  it, so it dies when the activation returns (`Act.retFrees`): the
+  instances of a nonempty `first` die first, then the rest of the live
+  list in order, so the `alloca` blocks die after every `alloc` and
+  `dynAlloc` instance still live, the older before the newer. -/
   | alloca {x n body term a stk m sz} : R.eval (a.ctx gs) a.temps n = some (.int sz) →
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.run (.alloca x n :: body) term a stk m) none
