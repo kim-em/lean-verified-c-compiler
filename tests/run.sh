@@ -6028,7 +6028,8 @@ then pass "theorems: a relative header path makes the header list malformed; a d
 else fail "theorems: a relative header path makes the header list malformed; a document not of its digest is refused"; fi
 # A classic that is no bench workload is one source of this repository,
 # with nothing else that would change the unit: a row with defines, two
-# sources, another record or a path out of the repository is refused.
+# sources, another record or kind, or a path out of the repository is
+# refused.
 if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" <<'PY'
 import importlib.util, os, sys
 spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
@@ -6055,12 +6056,12 @@ ok = ok and ta.repo_source("p", dict(base, args=["x"], stdin="i.txt", unset_env=
 progs = {p["name"]: p for p in ta.tomlsubset.loads(open(ta.PROGRAMS, encoding="utf-8").read())["program"]}
 ok = ok and ta.repo_source("wc", progs["wc"]) == os.path.normpath(os.path.join(progs["wc"]["root"], progs["wc"]["srcs"][0]))
 for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
-            {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}):
+            {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}, {"kind": "software"}):
     ok = ok and refused(dict(base, **bad))
 sys.exit(0 if ok else 1)
 PY
-then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source or a path outside the repository is refused"
-else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source or a path outside the repository is refused"; fi
+then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
+else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
 fi # theorems
 
 if area link-image; then

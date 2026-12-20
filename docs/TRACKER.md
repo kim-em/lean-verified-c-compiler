@@ -840,7 +840,11 @@ discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads (or, for a classic that
-is no workload, a build from this repository's files with none), its one source path,
+is no workload, a build from this repository's files with none, by the
+plain recipe: its recorded build names that one repository file and the
+same defines, and records no include directories, `FLAGS_STR`,
+generation step, driver or extra link arguments, so a row given any of
+these shows no theorem), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is

@@ -1976,25 +1976,31 @@ def load_theorems(path=THEOREMS, root=REPO):
     return out
 
 
-def repo_recipe(b):
-    """Whether the recorded build `b` (collect.py's `build`) is a
-    repository-source classic's: one source, compiled with nothing but its
-    defines (no include directories, no FLAGS_STR, no generation step, no
-    driver) and linked with no libraries, as theorem-ast.py's repo_source
-    requires of the row. A row whose build was not recorded (its
-    generation failed, or inputs were missing) has none."""
-    return (isinstance(b, dict) and isinstance(b.get("sources"), list) and len(b["sources"]) == 1
-            and not b.get("incs") and not b.get("flags_str") and not b.get("libs") and not b.get("gen")
-            and not b.get("driver") and not b.get("driver_calls"))
+def repo_recipe(b, t):
+    """Whether the recorded build `b` (collect.py's `build`) is the plain
+    recipe of the repository-source classic `t` (theorem-ast.py's
+    repo_source): its one source this repository's file `t` records
+    (collect.py's {"repo": path}), compiled with the defines `t` records
+    and nothing else (include directories, FLAGS_STR, a generation step and
+    a driver each recorded, and none) and linked with no extra link
+    arguments (libc, for putchar, is the link's own). A row whose build was
+    not recorded (its generation failed, or inputs were missing) has none."""
+    if not isinstance(b, dict):
+        return False
+    srcs = b.get("sources")
+    one = (isinstance(srcs, list) and len(srcs) == 1 and isinstance(srcs[0], dict)
+           and isinstance(srcs[0].get("repo"), str) and os.path.normpath(srcs[0]["repo"]) == t.get("src"))
+    return (one and b.get("defs") == t.get("defs") and b.get("incs") == [] and b.get("flags_str") is False
+            and b.get("libs") == [] and b.get("gen") == [] and b.get("driver") == []
+            and "driver_calls" in b and b["driver_calls"] is None)
 
 
 def theorem_of(thms, p):
     """The theorem of the result program `p`: its name's row, if `p` was
     built from that program's workloads (programs.toml's `bench`), or, for
-    a program that is no workload, from this repository's files (`record`
-    "repo", no workloads) by a repository-source recipe (`repo_recipe`),
-    and its
-    one unit is the source the theorem's module records, not another
+    program that is no workload, a classic built from this repository's
+    file (`record` "repo", no workloads) by the plain recipe
+    (`repo_recipe`), and its one unit is the source the theorem's module records, not another
     program given the same name (`collect.py --programs`) or a build of
     another source: the result's source digest and defines (collect.py
     records them) are the module's. A result without them shows none."""
@@ -2006,7 +2012,7 @@ def theorem_of(thms, p):
     b = p.get("build")
     built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
                                or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"
-                                   and repo_recipe(b)))
+                                   and p.get("kind") == "classic" and repo_recipe(b, t)))
     ok = (built and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
           and os.path.normpath(units[0]) == t["src"]

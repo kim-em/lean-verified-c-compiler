@@ -5,8 +5,9 @@ theorems, as Lean (docs/TRACKER.md, Theorems; issue #698).
 
 For each row of scripts/tracker/theorems.toml, the program is the unit
 lean-cc compiles for the tracker program's source with its build's
-defines (its bench/run.py workload, as collect.py builds it): this script
-runs
+defines (its bench/run.py workload, as collect.py builds it; or, for a
+classic of one source of this repository that is no workload, that
+source with no defines): this script runs
 
     lean-cc -O1 -std=gnu17 DEFS -c -x c SRC -o OBJ -fvcc-ast-record=REC
 
@@ -96,12 +97,13 @@ REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "
 
 
 def repo_source(name, p):
-    """The source of a programs.toml row that is one source of this
-    repository (record "repo", one entry of srcs, under root), compiled
+    """The source of a programs.toml row that is a classic of one source of
+    this repository (kind "classic", record "repo", one entry of srcs,
+    under root), compiled
     with no defines, include directories or other units; InputError if
     the row is not of that form."""
     srcs = p.get("srcs")
-    if (p.get("record") != "repo" or not isinstance(p.get("root"), str) or not isinstance(srcs, list)
+    if (p.get("kind") != "classic" or p.get("record") != "repo" or not isinstance(p.get("root"), str) or not isinstance(srcs, list)
             or len(srcs) != 1 or not isinstance(srcs[0], str)
             or any(p[k] != [] for k in set(p) - REPO_KEYS)):
         raise InputError(f"{name}: not a program of programs.toml built from one bench workload"
