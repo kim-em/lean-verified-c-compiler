@@ -401,11 +401,12 @@ def selftest():
         merges("a marker size past 9999, which git accepts, is used", base, ours, golden("0", x5, B, C), 1,
                lines(S0, "<" * 10000 + " ours", r("a.x", "def", "4"), "=" * 10000, r("a.x", "def", "5"),
                      ">" * 10000 + " theirs", r("a.y", "def", "2"), r("a.z", "def", "3")), ["10000"])
-        merges("several conflicts are each written, with the clean edits between them (exit 1)",
-               golden("0", A, B, C, b7), golden("1", x4, B, C, b7), golden("2", x5, y5, C, ("b.a", "def", "9", "M")), 1,
+        merges("several conflicts are each written, with the clean edits between and after them (exit 1)",
+               golden("0", A, B, C, b7), golden("1", A, B, z6, b7), golden("2", A, y5, ("a.z", "def", "7", "M"),
+                                                                       ("b.a", "def", "9", "M")), 1,
                lines("<<<<<<< ours", "T statement %s M" % ("1" * 64), "=======", "T statement %s M" % ("2" * 64),
-                     ">>>>>>> theirs", "<<<<<<< ours", r("a.x", "def", "4"), "=======", r("a.x", "def", "5"),
-                     ">>>>>>> theirs", r("a.y", "def", "5"), r("a.z", "def", "3"), r("b.a", "def", "9")))
+                     ">>>>>>> theirs", r("a.x", "def", "1"), r("a.y", "def", "5"), "<<<<<<< ours", r("a.z", "def", "6"),
+                     "=======", r("a.z", "def", "7"), ">>>>>>> theirs", r("b.a", "def", "9")))
         e1, e2 = base.replace("(its type)", "(edited)"), base.replace("(its type)", "(changed)")
         trc, want = text_merge(base, e1, e2, 11)
         rc, got, fell = run(base, e1, e2, ["11"])
@@ -415,6 +416,10 @@ def selftest():
         # fixture breaks one rule and is otherwise a golden.
         falls_back("a fingerprint that is not 64 hex digits",
                    base, base.replace("a.y def " + "2" * 64, "a.y def 22"), golden("0", A, B, z6))
+        falls_back("a 65-digit fingerprint",
+                   base, base.replace("a.y def " + "2" * 64, "a.y def " + "2" * 65), golden("0", A, B, z6))
+        falls_back("a fingerprint with an upper-case hex digit",
+                   base, base.replace("a.y def " + "2" * 64, "a.y def " + "2" * 63 + "A"), golden("0", A, B, z6))
         falls_back("a 64-character fingerprint that is not hex",
                    base, base.replace("a.y def " + "2" * 64, "a.y def " + "g" * 64), golden("0", A, B, z6))
         falls_back("a theorem row (the writer skips theorems)", base, golden("0", ("a.x", "theorem", "1", "M"), B, C),
@@ -422,7 +427,9 @@ def selftest():
         falls_back("an unknown kind", base, golden("0", ("a.x", "deff", "1", "M"), B, C), golden("0", A, y5, C))
         falls_back("a doubled space", base, base.replace("a.x def", "a.x  def"), golden("0", A, y5, C))
         falls_back("an empty last field", base, base.replace(" M\na.y", " \na.y"), golden("0", A, B, z6))
-        falls_back("a tab in a field", base, base.replace(" M\n", " \t\n", 2), golden("0", A, y5, C))
+        falls_back("a tab in the statement line's field", base, base.replace("T statement", "T\tstatement"),
+                   golden("0", A, y5, C))
+        falls_back("a tab in a row's field", base, base.replace("a.x def", "a.x\tdef"), golden("0", A, y5, C))
         falls_back("a fifth field", base, base.replace("a.x def " + "1" * 64 + " M", "a.x def " + "1" * 64 + " M extra"),
                    golden("0", A, y5, C))
         falls_back("rows out of order", base, golden("0", B, A, C), golden("0", A, B, z6))
@@ -454,28 +461,30 @@ def selftest():
               trc2 >= 2 and rc2 == trc2 and got2 == want2 and fell2)
         falls_back("no statement line", base, "\n".join(header_of("T")) + "\n", golden("0", A, y5, C))
         falls_back("an empty base (an add/add merge)", "", ours, theirs)
-        falls_back("text that is not UTF-8", base, b(base) + b"\xff\n", golden("0", A, y5, C))
+        falls_back("text that is not UTF-8 (in a module field of a valid row)", base,
+                   b(base).replace(b"3" * 64 + b" M\n", b"3" * 64 + b" M\xff\n"), golden("0", A, y5, C))
         falls_back("an unclosed « (in the module field: the four fields stay)", base,
                    golden("0", ("a.x", "def", "1", "«M"), B, C), golden("0", A, y5, C))
         # git merge-file refuses a NUL as binary (exit 255): ours is kept,
         # and the status is a conflict (1), not a failure of the merge.
         nul = base.replace("a.x def", "a.x\x00 def")
         rc, got, fell = run(base, nul, golden("0", A, y5, C))
-        check("a NUL, which git merge-file refuses, leaves ours as it is, a conflict (exit 1)",
-              rc == 1 and got == b(nul) and fell)
+        trc, _ = text_merge(base, nul, golden("0", A, y5, C))
+        check("a NUL, which git merge-file refuses (exit %d), leaves ours as it is, a conflict (exit 1)" % trc,
+              not 0 <= trc <= 127 and rc == 1 and got == b(nul) and fell)
         # Every golden of the tree reads back to itself, and merges with
         # itself to itself: the driver's order is the tool's.
         gdir = os.path.join(root, "tests", "statement-deps")
         names = sorted(n for n in os.listdir(gdir) if n.endswith(".txt") and n != "elided.txt")
         check("the tree has goldens to check (%d)" % len(names), len(names) > 0)
         for n in names:
-            t = read(os.path.join(gdir, n))
             try:
+                t = read(os.path.join(gdir, n))
                 m, c = merge_text(t, t, t)
                 ok = c == 0 and m == t and n == fields(parse(t)[0])[0] + ".txt"
-            except Malformed as e:
+            except (Malformed, UnicodeDecodeError, OSError) as e:
                 ok = False
-                print("  %s: %s" % (n, e))
+                out_.write("  %s: %s\n" % (n, e))
             check("%s parses and is written back byte for byte" % n, ok)
         # The goldens statement-deps.sh writes: its two lists, read by its
         # own parser, each with mt_list set explicitly.
@@ -487,7 +496,7 @@ def selftest():
         ok = r_.returncode == 0 and len(out) > 2 and re.match(r"^[0-9]+$", out[0]) and re.match(r"^[0-9]+$", out[1])
         na, ns = (int(out[0]), int(out[1])) if ok else (0, 0)
         listed = out[2:2 + na + ns] if ok else []
-        check("main-theorems.txt lists theorems (%d) and main-statements.txt statement definitions (%d)" % (na, ns),
+        check("main-theorems.txt and main-statements.txt each give names, as statement-deps.sh parses them (%d, %d)" % (na, ns),
               bool(ok) and na > 0 and ns > 0 and len(listed) == na + ns and not set(listed[:na]) & set(listed[na:]))
         # A scratch repository with this tree's .gitattributes and no other
         # attribute source, and a git with no config of the caller's.
