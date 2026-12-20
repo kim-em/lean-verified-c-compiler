@@ -56,7 +56,8 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bp bc br bn b x s i M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
     Reach (openLTS L E) (fun c => P c.2) W Q
-      (.expr (ready1 (.global "putchar" none) t lv pT lf e pcFty false tInt bc w fpa) .discard K (mA u b) [] M, log) := by
+      (.expr (ready1 (.global "putchar" none) t lv pT lf e pcFty false tInt bc w fpa) .discard K (mA u b) [] M,
+        log) := by
   haveI := hLp.pre
   have hT := hi.target
   obtain ⟨d₀, hd₀⟩ := hLp.d₀
@@ -77,9 +78,11 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
 
 /-- **`print_uint((unsigned long)rand_seeded(r, s));`** (module
 documentation), its arguments `es` of types `int` and `unsigned int`,
-of values `r` and `s` in range; `y` is the state the call leaves. -/
-theorem reach_puRand (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀ c, PutW c → W c)
-    (hi : MInv L E u bp bc br bn b x s i M) (hx : x < 2 ^ 64) {r : Int} {sd : Nat} (hr₀ : -2 ^ 31 ≤ r)
+of values `r` and `s` in range, given `rand_seeded`'s specification
+(`RandSpec`); `y` is the state the call leaves. -/
+theorem reach_puRand (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hrs : RandSpec L E u bn)
+    (hW : ∀ c, PutW c → W c) (hi : MInv L E u bp bc br bn b x s i M) (hx : x < 2 ^ 64) {r : Int} {sd : Nat}
+    (hr₀ : -2 ^ 31 ≤ r)
     (hr₁ : r < 2 ^ 31) (hsd : sd < 2 ^ 32) {y : Nat} (hy : step (seedOf r sd x) = y) {es : Array Ast.Expr}
     (hv : argVals (mX L u b) M es.toList = some [.int r, .int (sd : Int)])
     (hty : es.toList.map (·.ty.ty) = [.int .int, .int .uint])
@@ -93,7 +96,7 @@ theorem reach_puRand (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : 
   have hT := hi.target
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal (value y), [], rfl, .nil, .inl rfl⟩
   refine only_exprS.reach hP₀ ?_
-  refine Exec.reach (exec_call1CastR notAsm_discard (randCallee hLr log rfl hr₀ hr₁ hsd hx hty) hi.randInv hi.ok
+  refine Exec.reach (exec_call1CastR notAsm_discard (randCallee hLr hrs log rfl hr₀ hr₁ hsd hx hty) hi.randInv hi.ok
     (refBlock_global_m hLp.resolve) (refBlock_global_m hLr.resolve) hv rfl rfl) hP₀ ?_
   rintro _ ⟨M₁, fpa, hR, hok₁, hfa, rfl⟩
   rw [hy] at hR

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Lcg.Loop1
 import TrackerTheorems.Lcg.Loop2
+import TrackerTheorems.Lcg.MainSpec
 
 /-!
 # `main` makes the calls of `putchar` for `output`
@@ -90,24 +91,21 @@ theorem pre_nil {log₀ : List Event} (hP : ∀ p, WritesPre output p → P (log
   simpa using pre_seg hP h hw hlog [] ⟨[], seg, [], (List.nil_append _).symm, .nil, .inl rfl⟩
 
 /-- **`main` makes the calls of `putchar` for `output`** (module
-documentation): from its entry in `m₀` (sound, with no definition of
-`putchar` fixed but one the calls may fix, the blocks of `print_uint`,
-`putchar` and `rand_seeded` live, and `next`'s block, not a function's,
-holding 1), with the traces of those calls in progress allowed (`P`)
-and every state waiting in a call of `putchar` allowed (`W`), a
-derivation of `Reach` from its entry to its `return 0`, the calls made
-(`Writes output`), each having returned as the contract allows, from
-which the continuation `hk` goes on; the states waiting in a call (where
-the environment may idle, or break its contract) are its allowed
-waits. -/
-theorem main_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀ c, PutW c → W c)
-    (log₀ : List Event) (m₀ : Mem) (hok₀ : MemOK m₀) (hext₀ : ExtInv L E u pcFty m₀) (hpb₀ : PBlocks u bp bc m₀)
-    (hrb₀ : RandBlock u br m₀) (hnc₀ : NextCell bn m₀ 1) (hdis : bn ≠ bp ∧ bn ≠ bc ∧ bn ≠ br)
-    (hP : ∀ p, WritesPre output p → P (log₀ ++ p))
-    (hk : ∀ evs m k, Writes output evs → MemOK (m.freeAll k.scopes) →
-      Reach (openLTS L E) (fun c => P c.2) W Q (.ret (.int 0) k (mA u m₀.next) [] m, log₀ ++ evs)) :
-    Reach (openLTS L E) (fun c => P c.2) W Q
-      (.stmt mainBody.body (.endBlock [] .stop) (Act.start u mainDecl mainBody) [] m₀, log₀) := by
+documentation, `MainSpec`): from its entry in `m₀` (sound, with no
+definition of `putchar` fixed but one the calls may fix, the blocks of
+`print_uint`, `putchar` and `rand_seeded` live, and `next`'s block, not
+a function's, holding 1), with the traces of those calls in progress
+allowed (`P`) and every state waiting in a call of `putchar` allowed
+(`W`), a derivation of `Reach` from its entry to its `return 0`, the
+calls made (`Writes output`), each having returned as the contract
+allows, from which the continuation goes on; the states waiting in a
+call (where the environment may idle, or break its contract) are its
+allowed waits. -/
+theorem main_spec : MainSpecOK := by
+  intro L E u bp bc br bn hL hrs P W Q hW log₀ m₀ hok₀ hext₀ hpb₀ hrb₀ hnc₀ hP hk
+  have hLp := hL.pl
+  have hLr := hL.rand
+  have hdis := hL.dis
   haveI := hLp.pre
   have hT := hLp.target
   -- The state after the reseed, named.
@@ -207,7 +205,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀
       exact ⟨blk', by rw [← hM₅]; exact hb', ha'.trans (haI₄.trans haI), hs'.trans (hsI₄.trans hsI)⟩ }
   -- The first loop.
   rw [show log₀ = log₀ ++ ([] : List Event) from (List.append_nil _).symm]
-  refine loop1_spec (rT := rT) (rP := rP) (puT := puT) (puP := puP) (pcT := pcT) (pcP := pcP) (l := l) hLp hLr hW
+  refine loop1_spec (rT := rT) (rP := rP) (puT := puT) (puP := puP) (pcT := pcT) (pcP := pcP) (l := l) hLp hLr hrs hW
     log₀ (fun p hp => hP p (hout ▸ hp.append _)) (fun evs₁ M hw₁ hi₁ => ?_) 10 0 rfl _ [] hi₀ .nil
   have h₂ : output = (firstLine ++ decimal (value x₇)) ++ (['\n'] ++ (decimal (sumVals 100000 x₇) ++ ['\n'])) := by
     rw [hout, List.append_assoc]
@@ -219,7 +217,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀
   refine reach_of_rule (fun h => exec_nullSeqEnd (exec_nullEnd (exec_nullSeq h))) hPa ?_
   -- `print_uint((unsigned long)rand_seeded(1, 7u));`
   have hy : step (seedOf 1 7 (iter 10 1)) = x₇ := by simp [seedOf, hx₇]
-  refine reach_puRand hLp hLr hW hi₁ (iter_lt 10 1 (by decide)) (r := 1) (sd := 7) (by decide) (by decide)
+  refine reach_puRand hLp hLr hrs hW hi₁ (iter_lt 10 1 (by decide)) (r := 1) (sd := 7) (by decide) (by decide)
     (by decide) hy (pv_args1 _ _) (args1_ty _ _) (pre_seg hP hout hw₁ rfl) fun evs₂ M₂ hw₂ hi₂ => ?_
   have hw₁₂ : Writes (firstLine ++ decimal (value x₇)) (evs₁ ++ evs₂) := hw₁.append hw₂
   have hl₂ : log₀ ++ evs₁ ++ evs₂ = log₀ ++ (evs₁ ++ evs₂) := List.append_assoc _ _ _
@@ -239,7 +237,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀
     access_int hT⟩, cellAt_of_cellVal hi₃.ci, pv_cI 0 _⟩) hPc (reach_of_rule exec_nullSeq hPc ?_)
   have hi₄ : MInv L E u bp bc br bn b (iter 0 x₇) (sumVals 0 x₇) 0 (storeMem M₃ (b + 1) 4 0) :=
     hi₃.storeI (i' := 0) (by decide)
-  refine Exec.reach (loop2_spec (rT := rT) (rP := rP) (l := l) hLr hx₇lt
+  refine Exec.reach (loop2_spec (rT := rT) (rP := rP) (l := l) hLr hrs hx₇lt
     (Q := fun st => ∃ M', st = .stmt .null _ (mA u b) [] M' ∧
       MInv L E u bp bc br bn b (iter 100000 x₇) (sumVals 100000 x₇) 100000 M')
     (fun M' hi' => .done ⟨M', rfl, hi'⟩) 100000 0 rfl _ hi₄) hPc ?_
@@ -267,7 +265,7 @@ theorem main_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀
   -- `return 0;`
   obtain ⟨blkS', hbS', haS', -⟩ := hi₈.sblk
   obtain ⟨blkI', hbI', haI', -⟩ := hi₈.iblk
-  have hfin := hk _ _ (.seq [.ret (some (cI 0 l[72]!))] (.endBlock [b, b + 1] (.endBlock [] .stop))) hw
+  have hfin := hk _ _ (.seq [.ret (some (cI 0 l[72]!))] (.endBlock [b, b + 1] (.endBlock [] .stop))) (mA u b) hw rfl
     (by simpa [Cont.scopes] using hi₈.ok.freeAll_two hbS' haS' hbI' haI' (by bomega))
   simp only [List.append_assoc] at hPe hfin ⊢
   exact reach_of_rule (fun h => exec_nullSeq (exec_ret rfl h)) hPe hfin

@@ -62,8 +62,8 @@ variable {L : Linked} {E : EnvSpec} {u bp bc br bn : Nat} {b : BlockId} {P : Lis
 `putchar` for the rest of the first line, or the environment idles or
 breaks its contract during one; then the continuation `hk` goes on, with
 `next` holding `iter 10 1` and `i` holding 10. -/
-theorem loop1_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : ∀ c, PutW c → W c)
-    (log₀ : List Event) (hP : ∀ p, WritesPre firstLine p → P (log₀ ++ p))
+theorem loop1_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hrs : RandSpec L E u bn)
+    (hW : ∀ c, PutW c → W c) (log₀ : List Event) (hP : ∀ p, WritesPre firstLine p → P (log₀ ++ p))
     (hk : ∀ evs M, Writes firstLine evs → MInv L E u bp bc br bn b (iter 10 1) 0 10 M →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M, log₀ ++ evs)) :
     ∀ n j, j + n = 10 → ∀ M evs, MInv L E u bp bc br bn b (iter j 1) 0 j M → Writes (pieces j) evs →
@@ -93,7 +93,7 @@ theorem loop1_spec (hLp : PLink L E u bp bc) (hLr : RandLink L u br bn) (hW : �
     refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
     have hpiece : piece j = decimal (value (iter (j + 1) 1)) ++ [if j = 9 then '\n' else ' '] := by rw [piece]
     -- `print_uint((unsigned long)rand_seeded(0, 0));`
-    refine reach_puRand hLp hLr hW hi (iter_lt j 1 (by decide)) (r := 0) (sd := 0) (by decide) (by decide)
+    refine reach_puRand hLp hLr hrs hW hi (iter_lt j 1 (by decide)) (r := 0) (sd := 0) (by decide) (by decide)
       (by decide) (y := iter (j + 1) 1) (by simp [seedOf, iter]) (pv_args0 hT _ _ _) (args0_ty _ _ _)
       (fun p hp => hPl p (hpiece ▸ hp.append _)) fun evs₁ M₁ hw₁ hi₁ => ?_
     have hPa : P (log₀ ++ evs ++ evs₁) := hPl _ (hpiece ▸ (WritesPre.done hw₁).append _)

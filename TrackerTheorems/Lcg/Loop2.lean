@@ -40,7 +40,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event} {u bp bc br bn : Nat} {b 
 /-- **`main`'s second loop**, after `j` passes, makes the rest of them
 and reaches the continuation (`hk`) with `next` holding `iter 100000 x₀`,
 `sum` holding `sumVals 100000 x₀` and `i` holding 100000. -/
-theorem loop2_spec [E.PreTrue] (hLr : RandLink L u br bn) (hx₀ : x₀ < 2 ^ 64)
+theorem loop2_spec [E.PreTrue] (hLr : RandLink L u br bn) (hrs : RandSpec L E u bn) (hx₀ : x₀ < 2 ^ 64)
     (hk : ∀ M, MInv L E u bp bc br bn b (iter 100000 x₀) (sumVals 100000 x₀) 100000 M →
       Exec L E log Q (.stmt .null K (mA u b) stk M)) :
     ∀ n j, j + n = 100000 → ∀ M, MInv L E u bp bc br bn b (iter j x₀) (sumVals j x₀) j M →
@@ -60,7 +60,7 @@ theorem loop2_spec [E.PreTrue] (hLr : RandLink L u br bn) (hx₀ : x₀ < 2 ^ 64
     -- `sum += (unsigned long)rand_seeded(0, 0);`
     refine only_exprS.exec ?_
     have hy : step (seedOf 0 0 (iter j x₀)) = iter (j + 1) x₀ := by simp [seedOf, iter]
-    have hcs := randCallee (E := E) hLr log (a := mA u b) rfl (r := 0) (s := 0) (x := iter j x₀) (by decide)
+    have hcs := randCallee hLr hrs log (a := mA u b) rfl (r := 0) (s := 0) (x := iter j x₀) (by decide)
       (by decide) (by decide) (iter_lt j x₀ hx₀) (es := #[cI 0 l[54]!, cU0 l[55]! l[56]!]) (args0_ty _ _ _)
     rw [hy] at hcs
     have hv := value_lt (iter (j + 1) x₀)

@@ -87,14 +87,15 @@ theorem callStep_rand (hL : RandLink L u br bn) (ha : a.unit = u) {pl : BlockId 
 
 /-- **A call `rand_seeded(r, s)` returns the next value**, as the
 generic interface for a callee that changes the caller's memory says
-(`CalleeSpecR`), given `RandLink`: the call is made from an activation
+(`CalleeSpecR`), given `RandLink` and `rand_seeded`'s specification
+(`RandSpec`, which `randSpecOK` proves): the call is made from an activation
 of unit `u`, with argument expressions of types `int` and `unsigned
 int` whose values are `r` and `s`, in range, from a sound memory
 (`MemOK`) with `RandInv` for the state `x < 2 ^ 64`; it returns
 `value (step x')`, `x' = seedOf r s x`, in a memory `RandRet` relates
 to the caller's. -/
-theorem randCallee (hL : RandLink L u br bn) (log : List Event) (ha : a.unit = u) {r : Int} {s x : Nat}
-    (hr₀ : -2 ^ 31 ≤ r) (hr₁ : r < 2 ^ 31) (hs : s < 2 ^ 32) (hx : x < 2 ^ 64) {es : Array Ast.Expr}
+theorem randCallee (hL : RandLink L u br bn) (hrs : RandSpec L E u bn) (log : List Event) (ha : a.unit = u)
+    {r : Int} {s x : Nat} (hr₀ : -2 ^ 31 ≤ r) (hr₁ : r < 2 ^ 31) (hs : s < 2 ^ 32) (hx : x < 2 ^ 64) {es : Array Ast.Expr}
     (hty : es.toList.map (·.ty.ty) = [.int .int, .int .uint]) :
     CalleeSpecR L E log a (RandInv u br bn x) (RandRet bn (step (seedOf r s x))) br es rFty [.int r, .int (s : Int)]
       (.int (value (step (seedOf r s x)))) where
@@ -117,7 +118,7 @@ theorem randCallee (hL : RandLink L u br bn) (log : List Event) (ha : a.unit = u
     rw [hkd'] at hkd; cases hkd
     rw [hL.defn] at hdef; cases hdef
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_rand_inv hL.target hr₀ hr₁ hs hbind
-    refine randSpec hL r s x hr₀ hr₁ hs hx _ _ _ hok hnc fun k m₂ a' hfn hk₂ hok₂ => ?_
+    refine hrs r s x hr₀ hr₁ hs hx _ _ _ hok hnc fun k m₂ a' hfn hk₂ hok₂ => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact rDecl_noreturn L
     exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk _ fp e' hk₂ hok₂ hpr
 end
