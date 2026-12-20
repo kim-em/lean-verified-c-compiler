@@ -45,7 +45,7 @@ before the slice check. The scan needs no elaborated program:
     rolled back too (#844's v4). Not a reference, with no body and not
     the whole declaration (`struct S;`, 6.7.2.3p7), to a tag named earlier
     at file scope, which is visible there and declares nothing new
-    (6.7.2.3p8);
+    (6.7.2.3p9);
   - a tag body after an attribute (`__attribute__`, `[[...]]`) or
     `_Alignas` argument naming an identifier, in the same declaration's
     specifiers: the frontend resolves a GNU attribute's argument after the
@@ -148,7 +148,7 @@ def tagStep (a : TagSt) (t : Token) : TagSt :=
   -- A tag keyword inside a generic selection or `__builtin_constant_p` is
   -- refused unless it names, with no body, a tag named before at file
   -- scope, which stays visible (a reference declares nothing new,
-  -- 6.7.2.3p7 and p8).
+  -- 6.7.2.3p9).
   let (gHit, gref) : Option SrcPos × Option (SrcPos × Option String) := match a.gref, k with
     | some (p, none), .ident n => (none, some (p, some n))
     | some (p, none), _ => (some p, none)

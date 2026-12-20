@@ -1381,6 +1381,7 @@ theorem defect_volatile_literal : True := by
   run_tac expectEq ((defectOf "volatile typedef int V;\nint f(int n) { int r = (V){n}; return r; }").map (·.1)) (some .volatileLiteral)
   run_tac expectEq ((defectOf "typedef volatile int V;\nV typedef W;\nint f(int n) { int r = (W){n}; return r; }").map (·.1)) (some .volatileLiteral)
   run_tac expectEq ((defectOf "volatile int v;\ntypedef __typeof__(v) V;\nint f(int n) { int r = (V){n}; return r; }").map (·.1)) (some .volatileLiteral)
+  run_tac expectEq ((defectOf "void f(void) { typedef volatile int V; int x = (V){1}; (void)x; }").map (·.1)) (some .volatileLiteral)
   trivial
 
 /-- `driver.alignof-expr` (#899): GNU `__alignof__` of an expression, in
@@ -1394,6 +1395,7 @@ theorem defect_alignof_expr : True := by
   run_tac expectEq (nearMiss "typedef long T;\nstruct S { char c; };\nint f(void) { return __alignof__(long long) + __alignof__(const int) + __alignof__(struct S) + __alignof__(T) + _Alignof(T); }") true
   -- A compound literal's type name (Codex round 1).
   run_tac expectEq ((defectOf "int f(void) { return __alignof__(long){0}; }").map (·.1)) (some .alignofExpr)
+  run_tac expectEq ((defectOf "typedef long T;\nenum { U = 1 };\nint f(void) { long T2 = 0; return __alignof__(U) + (int)T2; }").map (·.1)) (some .alignofExpr)
   trivial
 
 /-! Placement attributes the frontend drops (`Driver.PlacementAttr`,
