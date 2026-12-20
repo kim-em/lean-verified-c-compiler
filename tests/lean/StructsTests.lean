@@ -955,8 +955,13 @@ hand-made expressions over the table `cs` (entry 11 the union
   void f(void) { (k ? b1 : b2)[len++] = next(); }" == some ["slice.call-order"]
 #guard ids? "static int a[4]; int next(void);
   void f(void) { a[a[0]++] = next(); }" == some ["slice.call-order"]
-#guard ids? "int a[4], len; int next(void);
-  int f(void) { return (len = 1) + (((const int *)a)[0] + next()); }" == some ["slice.call-order"]
+/-- A pointer conversion the intake otherwise takes (here adding a
+qualifier) shows no variable (`Slice.Expr.ptrBase?`), so the access
+through it may meet `len`. -/
+theorem d72_call_order_conv : True := by
+  run_tac expectEq (ids? "int a[4], len; int next(void);
+  int f(void) { return (len = 1) + (((const int *)a)[0] + next()); }") (some ["slice.call-order"])
+  trivial
 -- A decay takes the array's address too, and an array parameter is a
 -- pointer (C17 6.3.2.1p3, 6.7.6.3p7).
 #guard ids? "int flag; int set(void);

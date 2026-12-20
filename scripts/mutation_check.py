@@ -17958,7 +17958,7 @@ MUTATIONS += [
          what="Slice.Expr.ptrBase?: a pointer-to-pointer conversion keeps the variable",
          file=SLICE,
          hunks=[("  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q\n", "  | .mk (.ptrAdd q _ _ _) _ _ _ => Expr.ptrBase? q\n  | .mk (.conv .pointerToPointer q _ _) _ _ _ => Expr.ptrBase? q\n")],
-         test=(STRUCTS_TESTS, "d72_call_order_base")),
+         test=(STRUCTS_TESTS, "d72_call_order_conv")),
     dict(id="m72-call-order-size",
          what="Slice.sizeMayAlias: accesses of any two sizes count as possibly to one object",
          file=SLICE,
