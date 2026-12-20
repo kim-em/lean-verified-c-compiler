@@ -37,56 +37,78 @@ it does not prove are left as goals, after the main one.
   the activation) is not covered yet.
 * A loop with no invariant is run through: its test is split, and the
   second time its test is met on a path, `c_exec` stops there and
-  leaves the goal. A branch whose condition is decided the other way
-  (below) is closed.
+  leaves the goal. A branch whose hypothesis `c_exec` refutes (below)
+  is closed; any other is left.
 * A condition (`condVal`, `exec_whileC_auto` and the like) leaves each
   branch in a memory observing the test's (`Observed m m'`).
-* **What `c_exec` knows.** Three checks use the context: the discharger
-  on a side condition, the check that a side condition is false (which
-  leaves the goal as it was), and the closing of a branch. Each is
-  tried on the context as it is, then on its *normal form*
-  (`CExec.normalize`), in which, in the goal and in every hypothesis
-  nothing else depends on:
+* **The context: best effort.** `c_exec` uses the facts in the context
+  to discharge side conditions, to see that a rule does not apply, and
+  to close branches, by the checks below and no others. They are not
+  complete: a side condition it does not discharge, a branch whose
+  hypothesis it does not refute, and a rule it does not see is
+  inapplicable are left to the caller (as goals, or as an applied rule's
+  premises). That is the expected behaviour, not a defect.
+
+  The checks run on the context as it is, then on its *normal form*
+  (`CExec.normalize`): `simp only … at *`, so in the goal and in every
+  hypothesis nothing else depends on,
   - a value (`condVal`, `cvalOf`, `pureVal`, `valOf`) in a memory `m'`
-    is the value in `m`, for every hypothesis `Observed m m'` with `m'`
-    not `m` (`Observed.condVal_eq` and the like), repeatedly. So the
-    memories are taken back along their chains of observations, and
-    facts about any two memories whose chains reach the same memory
-    (one observing the other through any number of steps, or a common
-    origin) are about one memory. A memory with two observations in the
-    context is taken back along one of them, and none is taken when
-    the observations form a cycle;
-  - a condition value is the pure value when the two agree on the
-    expression (`condPure`: `condVal_eq_pureVal`, `cvalOf_eq_valOf`),
-    and a pure value is `none` (`valOf` 0) when they do not
-    (`pureVal_eq_none_of_condPure`), so a fact stated with either
-    evaluator serves the rules of both.
+    becomes the value in `m`, for each hypothesis `Observed m m'` with
+    `m'` not `m` (`Observed.condVal_eq` and the like), repeatedly: along
+    chains of observations and to a common origin; a memory with two
+    observations is taken back along one of them, and a cycle of
+    observations defeats the normal form;
+  - a condition value becomes the pure value where `condPure` is decided
+    true (`condVal_eq_pureVal`, `cvalOf_eq_valOf`), and a pure value
+    becomes `none` (`valOf` 0) where it is decided false
+    (`pureVal_eq_none_of_condPure`, `valOf_eq_zero_of_condPure`).
 
-  In each form, the three checks also *evaluate* (`CExec.evalPrep`):
-  the side condition, or the branch hypothesis, is simplified with
-  `condVal`, `pureVal`, `cvalOf` and `valOf` unfolded on the expression's
-  constructors and with the context's value equations (`pureVal … = …`,
-  `valOf … = …`, `condVal … = …`, `cvalOf … = …`, either way round; a
-  `condVal` one also as `cvalOf`) rewritten first, at every
-  subexpression. So a value the context gives for an operand serves in
-  a larger condition: `c ≠ 0` decides `c || p++`, `c && p++` (whose
-  side condition is then false) and `!c`. A side condition is also
-  discharged as a whole (`c_disch`: `assumption`, `rfl`, `decide`, `simp
-  [*]`), and decided false by `decide` or by reducing it. A branch is
-  closed when its hypothesis (`valOf … ≠ 0` and the like) is refuted: by
-  `contradiction` (an earlier branch's hypothesis), by reducing it (`if
-  (2 * 3 || n)`), or by evaluation. Only `False` is proved from the
-  context: the branch's own goal is never closed by a hypothesis.
+  *Evaluation* (`CExec.evalPrep`) simplifies one goal or hypothesis with
+  the context's value equations (an equation one side of which is
+  `condVal`, `pureVal`, `cvalOf` or `valOf` applied, either way round; a
+  `condVal` one also as `cvalOf`) as rewrites tried first at every
+  subterm, then `condVal`, `pureVal`, `cvalOf` and `valOf` unfolded on
+  the expression's constructors (the ASTs unfolded alike, `astCtors`).
 
-  The scope is exact: hypotheses are recognised by their syntactic head
-  (`Observed …`, an equation one side of which is `condVal`, `pureVal`,
-  `cvalOf` or `valOf` applied, and, for `c_disch`, any hypothesis
-  matching the goal, `….isSome` ones included), with no unfolding of
-  the caller's definitions, abbreviations or `let` values; and
+  - *Discharge* (`discharge`): the discharger (`c_disch`, or `disch :=
+    tac`), then evaluation of the side condition (`evalCloses`).
+  - *Rollback* (`decidedFalse`, then `decidedFalseNormal` on the normal
+    form): a side condition left is decided false by `decide`, by
+    reduction (`of_decide_eq_true rfl`), by `simp [*]`, or by
+    evaluation refuting it (`evalRefutes`); with witnesses still
+    unknown, by `simp [*]` taking it to `False`.
+  - *Branch closing* (`refute`, `refuteIn`): `False` from the branch
+    hypothesis, by `contradiction`, by reduction (`exact absurd h
+    (of_decide_eq_true rfl)`, as for `if (2 * 3 || n)`), or by
+    evaluation refuting it.
+
+  Scope: hypotheses are recognised by their syntactic head (`Observed …`,
+  a value equation as above; and, for `c_disch`, whatever `assumption`
+  and `simp [*]` use, `….isSome` hypotheses included), with no
+  unfolding of the caller's definitions, abbreviations or `let` values;
   `condPure` is decided by `decide` on the expression, so it needs the
   nodes down to the decision to be closed terms, as in the frontend's
   frozen programs (an AST built from a local parameter is taken as
   neither).
+
+  What does hold:
+  - every goal `c_exec` closes is closed by a proof term, built by the
+    rules and the tactics above (`c_disch` or the caller's `disch`) and
+    checked by the kernel with the declaration; `c_exec` itself
+    introduces no unproved step, and no assumption beyond the standard
+    ones its tactics' proofs use;
+  - when it decides that a side condition of a rule it applied is false,
+    it restores that step's goal unchanged and stops there;
+  - every goal it leaves is the goal it was given, or a premise of a
+    rule it applied (the rules above, `exec_loop`, `exec_loopFor`, the
+    loop's return edge), with only that premise's own binders and
+    hypotheses introduced (a branch hypothesis, an observed memory and
+    its `Observed`, a successor memory), or a witness such a premise
+    mentions that no other premise determined. It adds no hypothesis of
+    its own: what it derives on the way (normal forms, evaluations)
+    either closes a goal or is discarded. A goal it leaves may still
+    carry an impossible hypothesis, a branch hypothesis it did not
+    refute, exactly as the rule states it.
 * `c_exec (names := [h₁, h₂, …])` names the branch hypotheses one per
   branch, in the order the branches are run, depth first: for one
   condition, the branch where it is nonzero gets `h₁ : valOf … ≠ 0`
@@ -190,7 +212,8 @@ simp set that evaluates with them: each value equation, either way
 round, as a rewrite tried before unfolding (a `condVal` one also as
 `cvalOf`, `cvalOf_eq`), then `condVal`, `pureVal`, `cvalOf` and `valOf`
 unfolded, `condVal_eq_pureVal` where `condPure` is decided. So an
-operand's value given by the context serves inside a larger condition. -/
+operand's value given by the context can serve inside a larger
+condition. -/
 def evalPrep (g : MVarId) (h : Option FVarId) (target : Bool) :
     TacticM (MVarId × Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
   let eqs ← g.withContext do
@@ -688,9 +711,9 @@ def refuteIn (g : MVarId) (h : FVarId) : TacticM Bool := g.withContext do
   -- Decided by evaluation with the context's values (`evalPrep`).
   evalRefutes g h
 
-/-- Close a branch whose hypothesis `h`, the condition's value, is decided
-the other way (`refuteIn`), in the context as it is or in its normal form
-(`normalize`). -/
+/-- Try to close a branch whose hypothesis `h`, the condition's value, is
+decided the other way (`refuteIn`), in the context as it is or in its
+normal form (`normalize`): true if it is closed, else nothing is kept. -/
 def refute (g : MVarId) (h : FVarId) : TacticM Bool := do
   let n ← g.withContext h.getUserName
   let saved ← saveState
@@ -803,7 +826,8 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
           let (_, mg₀) ← mg.introN 2
           mg := mg₀
         let (h, mg') ← mg.intro n
-        -- A branch whose condition is decided the other way is closed.
+        -- A branch whose hypothesis `refute` refutes is closed; any other
+        -- is kept.
         if ← refute mg' h then continue
         mg := mg'
       else

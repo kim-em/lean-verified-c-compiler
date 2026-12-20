@@ -174,8 +174,8 @@ theorem condVal_cellsEq {X : Ctx} {m₁ m : Mem} (h : CellsEq m₁ m) (e : Ast.E
     exact pureVal_cellsEq h e
   | _ => simp_all [condVal, ptrVal_cellsEq h, aliveB_cellsEq h]
 
-/-- An observation keeps every condition's value (`c_exec` carries a
-condition decided before it across, `CExec.observedLemmas`). -/
+/-- An observation keeps every condition's value (`c_exec`'s normal form
+rewrites with it, `CExec.observedLemmas`). -/
 theorem Observed.condVal_eq {X : Ctx} {m m' : Mem} (h : Observed m m') (e : Ast.Expr) :
     condVal X m' e = condVal X m e :=
   condVal_cellsEq h.cellsEq e
@@ -193,7 +193,7 @@ theorem condVal_of_pureVal {X : Ctx} {m : Mem} {e : Ast.Expr} {v : Int} (h : pur
 (`condVal_eq_pureVal`): `e` is no pointer comparison, `&&` or `||`, nor
 `!` of one or of an operand `intTy` refuses. Otherwise its pure value is
 `none` (`pureVal_eq_none_of_condPure`). A function of `e`'s nodes down
-to its first that is not `!`, which `c_exec` decides (`decide`). -/
+to its first that is not `!`, which `c_exec` tries to decide (`decide`). -/
 def condPure : Ast.Expr → Bool
   | .mk (.cmp _ .pointer _ _ _) _ _ _ => false
   | .mk (.logNot a) _ _ _ => intTy a.ty && condPure a
