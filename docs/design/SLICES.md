@@ -1431,16 +1431,17 @@ the slice check: under `-std=c17` the frontend rejects it first
 `-std=gnu17` it reaches the check; and with it a `__builtin_memcpy` operand converted
 from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
 `&fp`: a copy of a function pointer object's bytes passes its address,
-an object pointer, which F3a admits). Also refused until F3b: the
-null pointer constant `(void *)0` compared with a function pointer, in
-either order, or cast to one (`p == (void *)0`, `(void *)0 == p`, so
-`p == NULL` with glibc's `NULL`, and `(F)(void *)0`; C17 6.3.2.3p3), which
-the frontend converts by `pointerToPointer` between `void *` and the
-function pointer type rather than as a null pointer constant
-(`nullToPointer`); F3b takes the frontend's fix
-(tests/intake/reject/fnptr-null-eq.c, fnptr-null-eq-rev.c,
-fnptr-null-cast.c). `F q = (void *)0;`, `q = 0` and `q == 0` are
-admitted. A known gap: the frontend folds a static initialiser's
+an object pointer, which F3a admits). The null pointer constant
+`(void *)0` compared with a function pointer, in either order, or cast
+to one (`p == (void *)0`, `(void *)0 == p`, so `p == NULL` with glibc's
+`NULL`, and `(F)(void *)0`; C17 6.3.2.3p3) is admitted since the
+lean-c-frontend pin of #887, which converts it as a null pointer
+constant (`nullToPointer`; tests/intake/accept/funptr.c). An earlier
+frontend gave it as `pointerToPointer` between `void *` and the function
+pointer type, which the slice refused with a message naming F3b
+(`checkConv`'s `nullSrc`, `checkCmpR`); those refusals remain for such a
+frontend's output. `F q = (void *)0;`, `q = 0` and `q == 0` are
+admitted too. A known gap: the frontend folds a static initialiser's
 constant condition and keeps only the selected arm, so a refused form
 in the condition, such as `&f` or a conversion above, reaches no check
 (`static F p = &f ? f : 0;` is admitted, its value correct; #862, the
