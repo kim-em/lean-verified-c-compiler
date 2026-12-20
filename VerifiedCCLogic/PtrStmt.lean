@@ -107,13 +107,14 @@ theorem exec_initEnter {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv
   | initStoreBF hs' => rw [hbf'] at hs'; cases hs'
 
 /-- **An integer initialiser's value stored**: the object's cell then
-holds it (`Step.initV`), and the declaration is done. -/
+holds it (`Step.initV`), and the declaration is done. The block may be
+read-only (`ReadAt`): `const long d = …;`. -/
 theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s : Bool} {al : Nat} {v : Int}
     {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.int n s, al))
-    (hvol : ty.quals.volatile = false) (hc : CellAt m b n al)
+    (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 n al)
     (h : Exec L E log Q (.stmt .null k a stk (storeMem m b n v))) :
     Exec L E log Q (.expr (.val (.int v) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
-  have hinit := initialise_cell (s := s) hc v
+  have hinit := initialise_cellAt (s := s) hc v
   refine Exec.det (.initV hacc hvol hinit) ?_ ?_
   · intro l st hs
     cases hs
@@ -121,7 +122,7 @@ theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s :
     case initV =>
       rename_i c' al' m'' hacc' _ hin
       rw [hacc] at hacc'; cases hacc'
-      exact ⟨rfl, by rw [initialise_cell_inv hc hin]⟩
+      exact ⟨rfl, by rw [initialise_cellAt_inv hc hin]⟩
     all_goals exfalso
     case initAggUB => simp_all [holdsComp]
     all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
@@ -131,7 +132,7 @@ theorem exec_initValInt {k a stk m} {b : BlockId} {ty : QualType} {n : Nat} {s :
 holds it (`Step.initV`, `storePtrMem`), and the declaration is done. -/
 theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q : Ptr} {fp : Footprint}
     (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target ty = some (.ptr, al))
-    (hvol : ty.quals.volatile = false) (hc : SlotAt m b 0 8 al)
+    (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 8 al)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m) := by
   have hinit := initialise_ptrCell hc q
@@ -149,12 +150,13 @@ theorem exec_initValPtr {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q 
   exact Exec.det .initNil (by intro l st hs; cases hs <;> simp_all) h
 
 /-- **A declaration of a pointer object with a pure initialiser**,
-`int *end = table + 12;`: its cell holds the pointer. -/
+`int *end = table + 12;`: its cell holds the pointer. The block may be
+read-only (`ReadAt`): `int *const end = table + 12;`. -/
 theorem exec_initPtr {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar} {al : Nat} {q : Ptr}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
     (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
     (hacc : accessOf L.target lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
-    (hc : SlotAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
+    (hc : ReadAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q)
     (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) := by
   refine exec_initEnter hb hlv hcomp hbf ((exec_ptr notAsm_init (by simp [hv])).bind ?_)

@@ -415,7 +415,7 @@ theorem exec_initDiffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Eve
     ((exec_diffCall notAsm_init hs hI hok₀ hbg hv hq hbk hl hsz hmod hk hr).bind ?_)
   rintro _ ⟨M, fp, hk', hok, rfl⟩
   obtain ⟨blk, hblk, hcok⟩ := hcb
-  exact exec_initValInt (s := sg) hiv.not_comp hiv.access hiv.not_vol ⟨blk, by rw [KeepsP.old hk' hbl]; exact hblk, hcok⟩
+  exact exec_initValInt (s := sg) hiv.not_comp hiv.access hiv.not_vol ⟨blk, by rw [KeepsP.old hk' hbl]; exact hblk, readOK_of_cellOK hcok⟩
     (h M hk' hok)
 
 end VerifiedCC.Logic

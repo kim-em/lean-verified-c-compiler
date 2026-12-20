@@ -75,7 +75,7 @@ theorem bindParams_cons_ptr {q : Ptr} (h : BindParams L a m (p :: ps) (.ptr q ::
     rw [hsz] at hsz'; cases hsz'
     rw [hacc] at hacc'; cases hacc'
     rw [hev] at hin
-    rw [initialise_ptrCell_inv hcell hin] at hrest
+    rw [initialise_ptrCell_inv hcell.readAt hin] at hrest
     exact ⟨_, rfl, hrest⟩
   | consFlt => cases ‹FltConv _ _ _ _›
 
@@ -89,7 +89,7 @@ theorem bindParams_cons_ptr_exists {q : Ptr} (hsz : sizeOf L.target p.var.type.t
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl)
     (hrest : BindParams L (a.bind p.var.name m.next) (storePtrMem (paramAlloc L a m p sz).1 m.next 0 q) ps vs a' m' bs) :
     BindParams L a m (p :: ps) (.ptr q :: vs) a' m' (m.next :: bs) := by
-  have hin := initialise_ptrCell hcell q
+  have hin := initialise_ptrCell hcell.readAt q
   rw [← hev] at hin
   exact .cons hsz hacc hpl hin hrest
 

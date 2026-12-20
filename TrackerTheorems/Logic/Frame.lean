@@ -798,7 +798,7 @@ theorem exec_initPtrVar {E : EnvSpec} {log : List Event} {Q : State → Prop} {x
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hi : PtrVar L.target lv) (hc : CellAt m b 8 8)
     (hv : ptrVal ⟨L, a⟩ m e = some q) (h : Exec L E log Q (.stmt .null k a stk (storePtrMem m b 0 q))) :
     Exec L E log Q (.stmt (.init x #[.store #[] e]) k a stk m) :=
-  exec_initPtr hb hlv hi.not_comp (hi.no_bf _) hi.access hi.not_vol (slotAt_of_cellAt hc) hv h
+  exec_initPtr hb hlv hi.not_comp (hi.no_bf _) hi.access hi.not_vol hc.readAt hv h
 
 /-- The read of an integer local or parameter whose cell holds `x`. -/
 theorem readVal_intVar {a : Act} {m : Mem} {y : String} {b : BlockId} {lv : LocalVar} {n : Nat} {sg : Bool} {x : Int}

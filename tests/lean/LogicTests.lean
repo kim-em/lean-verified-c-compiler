@@ -1063,7 +1063,21 @@ example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Fr
     (hc : SlotAt m b 0 8 8) (hv : ptrVal ⟨L, a⟩ m e = some q) :
     Exec L E log (fun st => ∃ m', st = .stmt .null k a stk m' ∧ ptrCellAt m' b 0 8 = some q)
       (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
-  exec_initPtr hb hlv hcomp hbf hacc hvol hc hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc q⟩)
+  exec_initPtr hb hlv hcomp hbf hacc hvol hc.readAt hv (.done ⟨_, rfl, ptrCellAt_storePtrMem hc q⟩)
+
+/-- `int *const e = <pure pointer>;` initialises a read-only block too
+(`ReadAt`: no writability, C17 6.7.3p7 and 6.7.9p11). -/
+example {E : EnvSpec} {L : Linked} {a : Act} {m : Mem} {k : Cont} {stk : List Frame} {log : List Event}
+    {b : BlockId} {lv : LocalVar} {e : Expr} {q : Ptr} {blk : Block} (hb : a.locals "e" = some b)
+    (hlv : a.localVar "e" = some lv) (hcomp : holdsComp lv.type.ty = false)
+    (hbf : bfSubobject L.target (L.comps a.unit) lv.type [] = none)
+    (hacc : accessOf L.target lv.type = some (.ptr, 8)) (hvol : lv.type.quals.volatile = false)
+    (hblk : m.blocks b = some blk) (hok : ReadOK blk 0 8 8) (hro : blk.isWritable = false)
+    (hv : ptrVal ⟨L, a⟩ m e = some q) :
+    Exec L E log (fun st => st = .stmt .null k a stk (storePtrMem m b 0 q) ∧ ¬ SlotAt m b 0 8 8)
+      (.stmt (.init "e" #[.store #[] e]) k a stk m) :=
+  exec_initPtr hb hlv hcomp hbf hacc hvol ⟨blk, hblk, hok⟩ hv
+    (.done ⟨rfl, fun ⟨blk', hb', _, hw⟩ => by rw [hblk] at hb'; cases hb'; simp [hro] at hw⟩)
 
 /-! ### `c_exec` at its edges -/
 
