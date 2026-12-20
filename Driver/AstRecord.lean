@@ -152,7 +152,8 @@ def codegenJson (c : Codegen) (pie pic : Nat) : Json :=
   .obj #[("optLevel", .str (optLevelName c.optLevel)), ("pie", num pie), ("pic", num pic),
          ("visibility", .str (visibilityName c.visibility)),
          ("functionSections", .bool c.functionSections),
-         ("dataSections", .bool c.dataSections)]
+         ("dataSections", .bool c.dataSections),
+         ("stackClashProtection", .bool c.stackClashProtection)]
 
 /-- The members both producers' records begin with: the format, the
 producer (`input` names which), the toolchain, the pins, and the
@@ -214,6 +215,10 @@ def toJson (s : Source) : Except String Json := do
     throw "the unit's visibility is not default or hidden"
   unless s.opts.hiddenDefault == s.codegen.hidden && s.note.hidden == s.codegen.hidden do
     throw "the unit's visibility is not the one of its code-generation settings"
+  -- The stack-clash setting, under which the check re-runs the
+  -- dynamic-allocation gate (`stackClashOf`), is the note's.
+  unless s.note.stackClash == s.codegen.stackClashProtection do
+    throw "the unit record's stack-clash setting is not the one of its code-generation settings"
   -- The profile's edition is the one the note's dialect selects, as the
   -- check asks (`checkWith`).
   unless editionOf (if s.note.std.isEmpty then none else some s.note.std) == some s.opts.profile.std do
@@ -263,7 +268,11 @@ def frozenToJson (s : FrozenSource) : Json :=
     ("config", .obj #[("unitTag", .obj #[("tag", .str o.note.tag), ("namespace", .str o.note.ns),
                                           ("root", .str o.note.root), ("path", .str o.note.path)]),
                       ("profile", profileJson o.opts.profile),
-                      ("codegen", codegenJson o.settings.codegen o.note.pie 0)]),
+                      -- The stack-clash setting is copied from `out.note`;
+                      -- that the object's note is that one is the CLI's
+                      -- check (`Main`), and the record check rejects a
+                      -- disagreement.
+                      ("codegen", codegenJson { o.settings.codegen with stackClashProtection := o.note.stackClash } o.note.pie 0)]),
     ("object", objectJson s.object o.asm),
     ("frozen", .obj #[("noteFormat", .str UnitRecord.frozenVersion),
                       ("manifest", .str o.input.record.manifest), ("main", .str o.input.record.main)])])
@@ -359,6 +368,17 @@ def hiddenOf (j : Json) : Except String Bool := do
   | "hidden" => return true
   | "default" => return false
   | v => throw s!"the record's visibility '{v}' is not default or hidden"
+
+/-- A record's `config.codegen.stackClashProtection`: whether the unit was
+compiled under `-fstack-clash-protection`, under which its check re-runs
+the dynamic-allocation gate (`CUnit.dynAllocGate`; `checkSource`,
+`checkFrozen`) and which the object's unit record must also name. Not a
+theorem input (no `Compile.Opts` field: the flag changes no code), so not
+in the proof identity (`identityOfInputs`). -/
+def stackClashOf (j : Json) : Except String Bool := do
+  match ← field j ["config", "codegen", "stackClashProtection"] with
+  | .bool b => return b
+  | _ => throw "the record's stack-clash setting is not a boolean"
 
 /-- The name of a code model in a record's proof identity. -/
 def codeModelName : VerifiedAsm.CodeModel → String
@@ -465,6 +485,9 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   -- recompiled at and which the object's note must also record.
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc compiles at"
+  -- The dynamic-allocation gate, under the recorded setting.
+  let sc ← stackClashOf j
+  CUnit.dynAllocGate "the record's unit" sc q
   let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie pic) hidden lvl q
   let asm := ob.asm.print
   ensure ((← strField j ["object", "asmSha256"]) == Sha256.hashString asm)
@@ -475,8 +498,8 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   ensure (d.tag == tag && d.level == lvl && d.hash == UnitRecord.hex16 (UnitRecord.fnv1a64 asm))
     "the object's unit record names another tag, optimisation level or assembly than the record's unit compiles to"
   -- The provenance the note also records: the source, the tag's path,
-  -- the dialect, the PIE and PIC levels, the visibility and the
-  -- preprocessing inputs. (`codegen`'s other settings change no compiled
+  -- the dialect, the PIE and PIC levels, the visibility, the stack-clash
+  -- setting and the preprocessing inputs. (`codegen`'s other settings change no compiled
   -- code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
@@ -485,10 +508,10 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       (← strField j ["source", "std"]) == d.std &&
       (← field j ["source", "noWarnings"]).render == (jn d.noWarnings).render &&
       isNat j ["source", "pie"] d.pie && pie == d.pie && isNat j ["source", "pic"] d.pic && pic == d.pic &&
-      hidden == d.hidden &&
+      hidden == d.hidden && sc == d.stackClash &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath)
-    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility or preprocessing than the record"
+    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting or preprocessing than the record"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
@@ -574,16 +597,19 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- recompiled at and which the object's note must also record.
   let some lvl := optLevelOfName? (← strField j ["config", "codegen", "optLevel"])
     | throw "the record's optimisation level is not one this lean-cc compiles at"
+  -- The dynamic-allocation gate, under the recorded setting.
+  let sc ← stackClashOf j
+  CUnit.dynAllocGate "the record's unit" sc q
   let ob ← CUnit.compileProgram "the record's unit" tag prof (CUnit.codeModelOf pie 0) false lvl q
   let text := ob.asm.print
   if asm then frozenAsm j text
   let note : UnitRecord.FrozenNote :=
-    { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 text), pie, level := lvl, ns, root, path }
+    { tag, hash := UnitRecord.hex16 (UnitRecord.fnv1a64 text), pie, level := lvl, stackClash := sc, ns, root, path }
   if let some notes := notes then
     let [n] := notes | throw s!"the object carries {notes.length} lean-cc unit records, not one"
     let d ← UnitRecord.decodeFrozen n
     ensure (d == note)
-      "the object's unit record names another tag, assembly, PIE level, optimisation level, namespace, root or path than the record's unit compiles to"
+      "the object's unit record names another tag, assembly, PIE level, optimisation level, stack-clash setting, namespace, root or path than the record's unit compiles to"
   return (note, ob, prof, text)
 
 /-- Are the record `j`'s members its producer's: no top-level `top` and no

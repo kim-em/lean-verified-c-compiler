@@ -4490,6 +4490,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
 | `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
 | `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-dynalloc-vla` | C/Vla | hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate, `CUnit.dynAllocGate`, lets it through) | VerifiedCC/C/SemTestsVla `dyn_vla_nested` | not measured |
 | `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
 | `vla-alloc-ub-placeable` | C/Step | Step.vlaAllocUB: a VLA that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `vla_alloc_keeps_cont` | not measured |
 | `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |
@@ -5980,9 +5981,12 @@ killed by the named test of `VerifiedCC/Target/ObjModelsTests.lean`.
 |---|---|---|---|---|
 | `m53-dirsize-instr` | Target/X64/Obj | dirSize?: every instruction has size 0, not its encoding's | Target/ObjModelsTests `instr_size` | not measured |
 | `m53-itemdir-align` | Target/X64/Obj | itemDir: alignment padding is empty | Target/ObjModelsTests `align_pad` | not measured |
-| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment, `.loc`) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
+| `m53-itemdir-other` | Target/X64/Obj | itemDir: an item with no model directive (a comment) is an empty one | Target/ObjModelsTests `comment_none` | not measured |
 | `m247-items-cfi-refused` | Target/X64/Obj | itemsModel: a CFI directive is an item with no model directive, so a program with CFI has no model | Target/ObjModelsTests `cfi_skipped` | not measured |
 | `m247-items-cfi-bytes` | Target/X64/Obj | itemsModel: a CFI directive moves the offset by a byte | Target/ObjModelsTests `cfi_no_bytes` | not measured |
+| `d1a-items-loc-refused` | Target/X64/Obj | itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model | Target/ObjModelsTests `loc_skipped` | not measured |
+| `d1a-items-loc-bytes` | Target/X64/Obj | itemsModel: a `.loc` line entry moves the offset by a byte | Target/ObjModelsTests `loc_no_bytes` | not measured |
+| `d1a-items-loc-dir` | Target/X64/Obj | itemsModel: a `.loc` line entry is an empty model directive of its own | Target/ObjModelsTests `loc_shared_offset` | not measured |
 | `m53-alignof` | Target/X64/Obj | alignOf: alignment items are ignored, so every section has alignment 1 | Target/ObjModelsTests `alignOf_max` | not measured |
 | `m53-sec-kind` | Target/X64/Obj | ObjSection.Models: the kind is not the program section's | Target/ObjModelsTests `kind_rejected` | not measured |
 | `m53-sec-start` | Target/X64/Obj | ObjSection.Models: the section need not open with its start label | Target/ObjModelsTests `start_rejected` | not measured |

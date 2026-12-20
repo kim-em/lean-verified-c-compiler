@@ -112,4 +112,160 @@ with that name (lean-c-frontend's lookup, `find?`), is `allocaDecl`. -/
 def IsAlloca (P : Program) (nm : String) : Prop :=
   nm = allocaName ∧ P.builtins.find? (·.name == allocaName) = some allocaDecl
 
+/-- `IsAlloca`, decided (`isAllocaCall_iff`). -/
+def isAllocaCall (P : Program) (nm : String) : Bool :=
+  nm == allocaName && decide (P.builtins.find? (·.name == allocaName) = some allocaDecl)
+
+theorem isAllocaCall_iff (P : Program) (nm : String) : isAllocaCall P nm = true ↔ IsAlloca P nm := by
+  simp only [isAllocaCall, IsAlloca, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+
+/-! ### Dynamic allocations
+
+**Which units have a dynamic allocation**: the AST predicate
+`hasDynAlloc`. A dynamic allocation is a statement `Stmt.vlaAlloc`
+(the allocation of a variable length array's block: `Step.vlaAllocS`
+starts evaluating its size, and `Step.vlaAllocV` allocates and binds the
+block once that is evaluated, C17 6.2.4p7, 6.7.6.2p5) or a
+call of `__builtin_alloca` in the form the semantics recognises
+(`IsAlloca`, `Step.alloca`: an embedder builtin node named `allocaName`
+in a unit elaborated with `allocaDecl`), anywhere in the unit: at any
+depth of the statements of every function body (`functions` and the
+inline definitions of `sharedFunctions`), in statement expressions,
+compound literals' and declarations' initialisers, bound expressions,
+`asm` operands, and in the static initialisers of `globals` and
+`sharedGlobals` (the frontend's checker gives the latter none).
+
+The driver's gate under `-fstack-clash-protection` (`CUnit.dynAllocGate`,
+docs/DRIVER.md, *The rule*; docs/design/HARDENING.md
+section 5, S2a) refuses a unit for which this holds, on every path that
+compiles or replays one. Milestone 9's admission PR (7b) uses this same
+definition as the no-dynamic-allocation premise of the C-level
+statements, `Main.StackFrontierStatement` and `compileObj_stackProbed`,
+which the gate establishes for every unit it lets through under the
+flag. `emit_stackProbed` (and S1b2's `emit` corollary) quantifies over
+an `Mx.Unit`, which has no C AST, so 7b gives it a machine-IR premise of
+its own (no dynamic frame in the unit) and connects the two by a
+lowering fact: a unit without a dynamic allocation lowers to one without
+a dynamic frame. Milestone 9's 7c retargets the `alloca`
+case to lean-c-frontend#365's own node for `__builtin_alloca` once the
+frontend is repinned to it. -/
+
+/-- The expression node is a call of `__builtin_alloca` that unit `P`'s
+semantics allocates by (`IsAlloca`, `isAllocaCall_iff`). -/
+def allocaNode (P : Program) : ExprNode → Bool
+  | .builtin .embedder _ nm _ => isAllocaCall P nm
+  | _ => false
+
+mutual
+/-- A dynamic allocation in the expression, at any depth (`hasDynAlloc`). -/
+def Expr.hasDynAlloc (P : Program) : Expr → Bool
+  | .mk n _ _ _ => allocaNode P n || ExprNode.kidsDynAlloc P n
+
+/-- A dynamic allocation in the operands of the node, its arguments, a
+compound literal's initialiser or a statement expression. -/
+def ExprNode.kidsDynAlloc (P : Program) : ExprNode → Bool
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => Expr.hasDynAlloc P e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      Expr.hasDynAlloc P a || Expr.hasDynAlloc P b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      Expr.hasDynAlloc P a || Expr.hasDynAlloc P b || Expr.hasDynAlloc P c
+  | .call g args _ _ => Expr.hasDynAlloc P g || Expr.argsDynAlloc P args
+  | .builtin _ args _ _ => Expr.argsDynAlloc P args
+  | .compoundLit _ steps => Expr.stepsDynAlloc P steps
+  | .stmtExpr _ body v => Stmt.arrDynAlloc P body || Expr.optDynAlloc P v
+
+def Expr.argsDynAlloc (P : Program) : Array Expr → Bool
+  | ⟨es⟩ => Expr.listDynAlloc P es
+
+def Expr.listDynAlloc (P : Program) : List Expr → Bool
+  | [] => false
+  | e :: es => Expr.hasDynAlloc P e || Expr.listDynAlloc P es
+
+def Expr.optDynAlloc (P : Program) : Option Expr → Bool
+  | none => false
+  | some e => Expr.hasDynAlloc P e
+
+def Expr.stepsDynAlloc (P : Program) : Array InitStep → Bool
+  | ⟨st⟩ => Expr.stepListDynAlloc P st
+
+def Expr.stepListDynAlloc (P : Program) : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => Expr.hasDynAlloc P e || Expr.stepListDynAlloc P st
+  | _ :: st => Expr.stepListDynAlloc P st
+
+/-- A dynamic allocation in the statement, at any depth: a `vlaAlloc`
+statement, or one in its expressions or statements. -/
+def Stmt.hasDynAlloc (P : Program) : Stmt → Bool
+  | .vlaAlloc _ _ _ => true
+  | .expr e => Expr.hasDynAlloc P e
+  | .init _ steps => Expr.stepsDynAlloc P steps
+  | .block _ body => Stmt.arrDynAlloc P body
+  | .ite c t e => Expr.hasDynAlloc P c || Stmt.hasDynAlloc P t || Stmt.hasDynAlloc P e
+  | .while c b | .switch c b => Expr.hasDynAlloc P c || Stmt.hasDynAlloc P b
+  | .doWhile b c => Stmt.hasDynAlloc P b || Expr.hasDynAlloc P c
+  | .for c st b _ => Expr.optDynAlloc P c || Expr.optDynAlloc P st || Stmt.hasDynAlloc P b
+  | .case _ _ b | .default b | .label _ b => Stmt.hasDynAlloc P b
+  | .ret e => Expr.optDynAlloc P e
+  | .vlaBound _ e | .computedGoto e => Expr.hasDynAlloc P e
+  | .vlaExit _ j => Stmt.hasDynAlloc P j
+  | .asm _ outs ins => Expr.argsDynAlloc P outs || Expr.argsDynAlloc P ins
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def Stmt.arrDynAlloc (P : Program) : Array Stmt → Bool
+  | ⟨ss⟩ => Stmt.listDynAlloc P ss
+
+def Stmt.listDynAlloc (P : Program) : List Stmt → Bool
+  | [] => false
+  | st :: ss => Stmt.hasDynAlloc P st || Stmt.listDynAlloc P ss
+end
+
+mutual
+/-- A dynamic allocation in a static initialiser. The expressions in a
+static initialiser are constant expressions or string literals (C17
+6.7.9p4), and a constant expression contains no evaluated call (6.6p3);
+an unevaluated one is allowed (6.6p3's exception:
+`sizeof(__builtin_alloca(12))`, whose operand is not evaluated,
+6.5.3.4p2), the containing expression still meeting 6.6p6-9. C does not
+erase that operand: that the unit keeps no
+allocation node for it is the frontend's (it folds the `sizeof`), and
+that a checked unit has none here is the intake's. The case is covered
+so that the predicate depends on neither. -/
+def StaticInit.hasDynAlloc (P : Program) : StaticInit → Bool
+  | .scalar e => Expr.hasDynAlloc P e
+  | .array ⟨xs⟩ | .struct ⟨xs⟩ => StaticInit.listDynAlloc P xs
+  | .union _ x => StaticInit.hasDynAlloc P x
+  | .string _ | .zero => false
+
+def StaticInit.listDynAlloc (P : Program) : List StaticInit → Bool
+  | [] => false
+  | x :: xs => StaticInit.hasDynAlloc P x || StaticInit.listDynAlloc P xs
+end
+
+/-- A dynamic allocation in the function's body, if it has one. -/
+def FunctionDecl.hasDynAlloc (P : Program) (f : FunctionDecl) : Bool :=
+  match f.body with
+  | some b => Stmt.hasDynAlloc P b.body
+  | none => false
+
+/-- A dynamic allocation in the object's static initialiser, if it has one. -/
+def GlobalVar.hasDynAlloc (P : Program) (g : GlobalVar) : Bool :=
+  match g.init with
+  | some i => StaticInit.hasDynAlloc P i.typed
+  | none => false
+
+/-- **The unit has a dynamic allocation** (the section's docstring): in
+a body of `functions` or `sharedFunctions`, or a static initialiser of
+`globals` or `sharedGlobals`. -/
+def hasDynAlloc (P : Program) : Bool :=
+  P.functions.toList.any (FunctionDecl.hasDynAlloc P) || P.sharedFunctions.toList.any (FunctionDecl.hasDynAlloc P) ||
+    P.globals.toList.any (GlobalVar.hasDynAlloc P) || P.sharedGlobals.toList.any (GlobalVar.hasDynAlloc P)
+
 end VerifiedCC.C

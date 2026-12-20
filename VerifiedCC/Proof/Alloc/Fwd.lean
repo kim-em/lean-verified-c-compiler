@@ -73,6 +73,27 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         rw [exec_renU, hrun.same.reserved, stkReserved_rel hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | @vol _ i is _ _ _ ev ρ m' h =>
+      have hrel := vexec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+      rw [h] at hrel
+      cases ht : vexec P FL (fun x => a.reserved x || stkReserved stk x) a' m (i.rename (S a.fn)) with
+      | ok p =>
+        rcases p with ⟨ev', ρ', m''⟩
+        rw [ht] at hrel
+        obtain ⟨rfl, -, -⟩ := hrel
+        refine ⟨_, Step.vol (ρ := ρ') (m' := m'') ?_⟩
+        rw [vexec_renU, hrun.same.reserved, stkReserved_rel hstk]; exact ht
+      | wrong => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | @volWrong _ i is _ _ _ h =>
+      have hrel := vexec_rename P FL (fun x => a.reserved x || stkReserved stk x) hrun.same m i (regs_uses hrun)
+      rw [h] at hrel
+      cases ht : vexec P FL (fun x => a.reserved x || stkReserved stk x) a' m (i.rename (S a.fn)) with
+      | wrong =>
+        refine ⟨_, Step.volWrong ?_⟩
+        rw [vexec_renU, hrun.same.reserved, stkReserved_rel hstk]; exact ht
+      | ok p => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | callInt h1 h2 h3 h4 h5 h6 =>
       have habi := regs_args hrun
       obtain ⟨ρ', h6'⟩ := argsIn_fwd hS h6

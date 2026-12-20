@@ -7551,7 +7551,7 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 789, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
@@ -11930,6 +11930,11 @@ MUTATIONS += [
          file=C_VLA,
          hunks=[("def vlaAlign (al : Nat) : Nat := max al 16", "def vlaAlign (al : Nat) : Nat := al")],
          test=(VLA_TESTS, "vla_alloc_block")),
+    dict(id="vla-dynalloc-vla",
+         what="hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate lets it through)",
+         file=C_VLA,
+         hunks=[("  | .vlaAlloc _ _ _ => true\n  | .expr e => Expr.hasDynAlloc P e", "  | .vlaAlloc _ _ _ => false\n  | .expr e => Expr.hasDynAlloc P e")],
+         test=(VLA_TESTS, "dyn_vla_nested")),
     dict(id="vla-alloc-ub",
          what="Step.vlaAllocUB: a VLA that no placement holds is not undefined",
          file=C_STEP,
@@ -14404,7 +14409,7 @@ MUTATIONS += [
                  '  | .align _ .explicit => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'align_pad')),
     dict(id='m53-itemdir-other',
-         what='itemDir: an item with no model directive (a comment, `.loc`) is an empty one',
+         what='itemDir: an item with no model directive (a comment) is an empty one',
          file=OBJ,
          hunks=[('  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => none\n',
                  '  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => some (Link.blank 0)\n')],
@@ -14419,6 +14424,21 @@ MUTATIONS += [
          file=OBJ,
          hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '  | pos, .cfi _ :: its => itemsModel (pos + 1) its\n')],
          test=(OBJ_MODELS_TESTS, 'cfi_no_bytes')),
+    dict(id='d1a-items-loc-refused',
+         what='itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '')],
+         test=(OBJ_MODELS_TESTS, 'loc_skipped')),
+    dict(id='d1a-items-loc-bytes',
+         what='itemsModel: a `.loc` line entry moves the offset by a byte',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => itemsModel (pos + 1) its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_no_bytes')),
+    dict(id='d1a-items-loc-dir',
+         what='itemsModel: a `.loc` line entry is an empty model directive of its own',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => (Link.blank 0 :: ·) <$> itemsModel pos its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_shared_offset')),
     dict(id='m53-alignof',
          what='alignOf: alignment items are ignored, so every section has alignment 1',
          file=OBJ,
