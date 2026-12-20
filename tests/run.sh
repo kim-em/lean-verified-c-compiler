@@ -5412,7 +5412,7 @@ done
 # line, consistent with its status.
 python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
 mapfile -t ilh < "$out/intake-lean-h.log"
-if [ "${#ilh[@]}" -ne 1 ] || [ "$(cat "$out/intake-lean-h.log"; printf x)" != "${ilh[0]}"$'\n'x ]; then
+if [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
   fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
 else
   case "$r:${ilh[0]}" in

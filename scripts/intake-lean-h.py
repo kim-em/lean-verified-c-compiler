@@ -6,55 +6,57 @@
 The unit is tests/intake/lean-h/src/fnv1a.c, which includes the Lean
 toolchain's <lean/lean.h>, elaborated in the pinned environment of
 tests/intake/lean-h/lean.json by vcc-frozen-fixture (the elaboration
-include_c runs). The manifest's system roots are machine roots, bound
-here in a scratch copy of the package (never in the checkout), and only
-there (no CFRONTEND_ROOTS, no roots file above the copy): `lean` to the
-include directory of the repository's Lean toolchain (`lean
---print-prefix`, refused unless `lean --version` is lean-toolchain's
-release), `clang` to its include/clang, and `usr` to /usr/include. This
-script writes tests/lean/IntakeLeanHUnit.lean: the program (the canonical
-encoding of the elaborated, pre-intake unit, as `ast_document% "DOC"`,
-TrackerTheorems/Embed.lean) and its system files
+include_c runs). The manifest's system roots are `frontend`, whose headers
+the frontend itself supplies, and three machine roots, which this script
+binds: `lean` to the include directory of the repository's Lean toolchain
+(`lean --print-prefix`, refused unless `lean --version` is
+lean-toolchain's release), `clang` to its include/clang, and `usr` to
+/usr/include. The binding is a local binding file written only into a
+scratch copy of the manifest and the source, in a new temporary directory
+(under TMPDIR, refused inside a Lake workspace's packages; it is in the
+checkout only if TMPDIR is), and it is the only binding the tool reads
+(no CFRONTEND_ROOTS, and a lakefile in the copy ends the search for roots
+files there). This script writes tests/lean/IntakeLeanHUnit.lean: the
+program (the canonical encoding of the elaborated, pre-intake unit, as
+`ast_document% "DOC"`, TrackerTheorems/Embed.lean) and its system files
 (`Driver.FrozenIntake.systemFiles` of the pinned record, the
 classification the frozen intake prunes by). Its header names the
 repository's inputs (the source's SHA-256 as the pinned record read it,
 the manifest's SHA-256, the frontend's revision, the toolchain) and, for
 each system file of a machine root, the SHA-256 of the bytes the pinned
-record read (a header of the frontend itself has none: the frontend's
-revision pins it).
+record read (a header of the frontend has none: the frontend's revision
+pins it).
 
   python3 -I scripts/intake-lean-h.py [--check]      (Python 3.11 or later)
 
-The fixture tool is the repository's own vcc-frozen-fixture, which this
-script builds first (`lake query vcc-frozen-fixture`, which builds it and
-names the executable), so that it is the
-pinned frontend's (the clean checkout of the revision the lakefile
-requires and lake-manifest.json locks, in .lake/packages, with no
-package override). With --check, the committed module
-is left as it is, and the result is one line. The check first validates
-the module's header and the recorded inputs against the checkout, the
-toolchain and the frontend checkout, then the machine headers; only when
-they all match does it build the tool and elaborate (in a scratch
-directory). So a SKIP, or a FAIL before that point, means nothing was
-built or elaborated:
+The fixture tool is the repository's own vcc-frozen-fixture, built and
+located by `lake query vcc-frozen-fixture`, so that it is the pinned
+frontend's (the clean checkout of the revision the lakefile requires and
+lake-manifest.json locks, in .lake/packages, with no package override).
+With --check, the committed module is left as it is, and the result is
+one line. The check first validates the module's header and the recorded
+inputs against the checkout, the toolchain and the frontend checkout,
+then looks at every machine header the module lists; only when they all
+match does it build the tool and elaborate (in a scratch directory). So a
+SKIP, or a FAIL before that point, means nothing was built or elaborated:
   FAIL if the committed module's opening is not the one the generator
        renders for the inputs and headers it names (each input line once;
        the count of system headers, then exactly that many lines, naming
        the files of its `systemFiles` in order), if it names other
        repository inputs than the checkout's now, if the toolchain `lean`
        selects is not lean-toolchain's or the frontend checkout is not the
-       clean locked one, if any step fails or any header cannot be read, or
-       if the module is not what the fixture gives now;
-  SKIP if a header of a machine root the module lists is missing on this
-       host or has other bytes (the reason is printed): its program cannot
-       be reproduced here. The module records each machine header's
-       digest, so any change of a header's bytes skips the comparison,
-       whether or not it changes the program;
+       clean locked one, if a listed machine header exists but is not a
+       regular file or cannot be read, if any step fails, or if the module
+       is not what the fixture gives now;
+  SKIP otherwise, if a listed machine header is missing on this host or
+       its bytes are not the recorded ones (the first such is printed):
+       the comparison is skipped, whether or not those bytes would change
+       the program (a comment edit, say, need not);
   PASS otherwise.
 The FAIL checks of the header come before any SKIP, so a change of the
-source, the manifest or a pin fails on every host, and the inputs and the
-module are read again before a PASS or SKIP: a change during the check
-fails it. Exit status 1 on FAIL.
+source, the manifest or a pin fails on every host. The inputs and the
+module are read again before a PASS or SKIP, and a difference from the
+first reading fails the check. Exit status 1 on FAIL.
 """
 import argparse
 import hashlib
@@ -101,6 +103,10 @@ def sha256(path):
 
 
 def run(cmd, env=None):
+    # No inherited GIT_* variable redirects a git command, and a Lean panic
+    # aborts (a non-zero status) rather than printing and going on.
+    env = {k: v for k, v in (os.environ if env is None else env).items() if not k.startswith("GIT_")}
+    env["LEAN_ABORT_ON_PANIC"] = "1"
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=REPO)
     except OSError as e:
