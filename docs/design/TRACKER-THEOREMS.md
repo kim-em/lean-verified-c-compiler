@@ -228,7 +228,9 @@ contract of the function called, at that call.
 **Types.** `envOf` takes the linked program `S` for the contracts' types
 (`Contract.type`, section 4.1, rule 3). A function's home unit,
 `homeOf S f`, follows the existing rule for a scalar contract: a type
-that refers to no composite has home unit 0, as `Libc.putchar` fixes it,
+that refers to no unit-local composite or enumeration has home unit 0,
+as `Libc.putchar` fixes it (`ExtDefOK` consults the home unit's
+enumeration table too, C17 6.7.2.2p4),
 and `ExtDefOK` compares that index exactly. A type that refers to a
 composite (`fputs`'s `FILE *`) has as home (proposed tie-breaker,
 section 14) the first unit whose own
@@ -470,8 +472,10 @@ rule 1). Two consequences the proofs keep:
   (`[.write bad 1, .read a 66]`, `bad` outside shared storage) is
   `EnvBadOps.writeBad` and steps to `.envWrong`; an `.asmRet` with an
   `.unread` output is impossible. The fixtures pair the empty-operation
-  case with these, and section 4.1's two-order fixture uses this
-  unsolicited response. No `AbiMatch` constructor
+  case with these, and section 4.1's two-order fixture uses both this
+  unsolicited response and an ordinary pending-call `envStep` with the
+  same memory and operations, since they enter different violation
+  predicates. No `AbiMatch` constructor
   matches such a response, so it never
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
@@ -533,7 +537,8 @@ fact. Two repairs are implementable:
     reservation, and every other `.main` world (fib's, hanoi's, rgb's)
     keeps `hostedTopAt`, or `hostedTopS` where section 3.1 restricts
     writes to `stdout`, so their admitted executions do not change
-    (section 3.1, PR 1a). A `.call` world keeps its descriptor caller,
+    (section 3.1; the variant lands with this premise's PR, section
+    12). A `.call` world keeps its descriptor caller,
     `callTop` (section 8.1), whose admitted buffer placements are
     subject to the reservation like the startup's. The hosted proof interface (`Top.Facts.start` and
     `Facts.main`) then takes the qualified startup and the caller's
@@ -769,8 +774,9 @@ check. The requirements:
    (`build.link`, `build.run`) is the row's in programs.toml, and for a
    runnable row its lean-cc run was reached; a compile-only collection
    of hello from another table attaches nothing. Its ordered units, their
-   source digests, its non-system inputs, defines, stdin and arguments
-   equal the recorded ones. Arguments and defines are compared as their
+   source digests, its non-system inputs, defines, stdin, arguments and
+   resolved ordered link arguments (`libs` and any generated
+   `link-args`) equal the recorded ones. Arguments and defines are compared as their
    bytes before the collector's path redaction (strrev with `/var/hello`
    displays as `hello`), and absent `args` is kept apart from `[]`.
 4. **Inputs are stable at the sampling points.** collect.py samples the
@@ -816,7 +822,8 @@ where their prerequisites are present (requirement 5).
 The program's own modules (statements, models, proofs) are original work,
 and are committed. Kim kept this rule for third-party sources we do not
 modify (section 13, Q4). A freely licensed third-party source that a row
-wants or needs to modify is vendored instead: committed to the repository
+wants or needs to modify is vendored instead (ledger 170, Q4; PLAN.md's
+dated note on vendoring, #930): committed to the repository
 with its licence's notice, so its AST is committed like rgb's, provided
 the unit includes no fetched, unmodified third-party header; a unit that
 does keeps replay, since its AST reproduces that header too (C17
@@ -907,7 +914,8 @@ The rules every contract follows:
 3. **Each contract gives the type** (`Contract.type`: C17 7.21.6.3p1 and
    the others) in its home unit, `homeOf S f` (section 3.1).
    `ExtDefOK` checks it against every unit's declaration (6.2.7p2). The
-   home is unit 0 for a type with no composite, and for `FILE`-typed
+   home is unit 0 for a type with no unit-local composite or
+   enumeration, and for `FILE`-typed
    functions the first unit (the proposed tie-breaker) whose tables give it a compatible prototyped
    type over that unit's `FILE` (section 3.1).
 4. **A pointer argument designates its object by provenance.** A string
@@ -1696,7 +1704,9 @@ answered a). The strrev PR (PR 11) does three things first:
   a real run uses `st.top` = `%rsp` at `_start`;
 - adds a Lean test that a call-in announcing blocks at or above `top` is
   accepted (not `allocBad` against `Open.footprint`) and meets neither
-  witness interval;
+  witness interval, including a block beginning exactly at `top` with a
+  witness ending there, and a refused control overlapping the last byte
+  below `top`;
 - records one gdb check on the compiled strrev that `argv` equals `%rsp`
   at `_start` plus 8.
 
@@ -2454,7 +2464,7 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      other output functions. This changes fib's, hanoi's and rgb's
      published `Says` (Q1 a: one written-bytes `Says` for every row,
      with fib, hanoi and rgb re-proved under it). For the parts the
-     headroom answer to Q5 changes (the hosted caller variant of PR 1a,
+     headroom answer to Q5 changes (the stricter hosted caller variant,
      the startup domain and `Top.Facts.start`), PR 2 lands on the
      current callers and the PR that implements the headroom premise
      revises them;
@@ -2565,12 +2575,15 @@ Each program PR waits for the contracts and tools it uses.
 **What touches `VerifiedCCSpec`.** Apart from the conditional changes
 below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 
-- PR 1a: `hostedTopAt` and the `CallIn` descriptor; under section 3.5's
-  headroom alternative, also the `.main` caller variant that admits no
-  entry allocation, selected by `envOf` for `.main` worlds with an
-  exposure,
-  with the paired verdict as its test (fib's world accepts a read-free
-  entry allocation, times' refuses it);
+- PR 1a: `hostedTopAt` and the `CallIn` descriptor;
+- the PR implementing Q5's headroom premise: the `.main` caller variant
+  that admits no entry allocation, with direct contract tests (it
+  refuses a read-free entry allocation that `hostedTopAt` accepts). The
+  same PR first makes `envOf` select it for `.main` worlds with an
+  exposure, so it carries the world-level verdicts: fib's world accepts
+  that allocation, and times' and arena's refuse it (arena's world
+  record is like fib's, section 3.1, so the pair shows selection is by
+  exposure, not by `printf` in `W.libc`);
 - PR 3: the stdio contracts, `Fmt`, `StrAt`, `putcharS` and `hostedTopS`;
 - PR 6: `getcharFrom`;
 - PR 8: the memfns, `malloc` and `free`;
@@ -2580,7 +2593,8 @@ below, only `VerifiedCCSpec/C/Libc.lean`, or its split:
 `Libc.putchar` and `Libc.hostedTop` are unchanged. Each of these is a
 TRUSTED PR with Codex rounds. With Q5's answer (the headroom premise),
 the bridge's entry predicate in `VerifiedCCSpec/C/CallSpec.lean` is a
-further one (section 8.4), and so is the stricter hosted caller (PR 1a).
+further one (section 8.4), and so is the stricter hosted caller (with
+the headroom PR).
 
 The statement-dependency golden (docs/TRUST.md) follows the main
 theorems' statements, which quantify over every environment and name
