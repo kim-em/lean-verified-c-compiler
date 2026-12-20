@@ -45,7 +45,9 @@ What each estimate rests on (unchanged from the 11:30 snapshot unless said):
 - **8.** 2a, B1 (#895) is merged. The rest of the pass schedule is ahead.
 - **9.** VLA 7a (#879) and volatile c-1b-i (#909) are merged; volatile
   c-1b-ii (#918) is re-gating. The VLA design (#873) is at Codex round 34,
-  and VLA 7b waits on lean-c-frontend #386; that is what holds the range.
+  and VLA 7b waits on our next lean-c-frontend pin bump, after #887, to
+  take lean-c-frontend #386 (merged at `870a92d5`); that is what holds the
+  range.
 - **10.** Waits on milestone 9's atomics; no PR in flight.
 - **11.** D1b1 (#902) is merged; D1b2 (#921) is re-gating.
 - **12.** RC-1b (#848) is at Codex round 9. The estimate follows the
