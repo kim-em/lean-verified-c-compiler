@@ -162,7 +162,7 @@ need nothing. `vfL sz pc` has `z` of symbol size `sz` (a function if
 `fn`), in a 16-byte piece at `0x1000` with `w` at offset 4 and `v` at
 offset 12 (no piece if `pc` is `none`). -/
 def vfL (sz : Nat) (pc : Option (Bool × Link.SecKind)) (fn : Bool := false) : Link.Linked :=
-  { relro := [], pieces := match pc with
+  { relro := [], profile := .exe, pieces := match pc with
       | some (foreign, kind) => [{ Link.opaquePiece kind 0x1000 16 [("z", 0), ("w", 4), ("v", 12)] with foreign }]
       | none => [],
     externs := [], exported := [], envRet := "",
