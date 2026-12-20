@@ -16,10 +16,12 @@ C17 6.5.7p3), so that `hex8 v`, for the shifts `28, 24, …, 0`, is the 8
 digits of the low 32 bits of `v`, most significant first (of a 32-bit
 `unsigned`, all of it), which
 
+    int i;
     for (i = 28; i >= 0; i -= 4)
       putchar(hex[(v >> i) & 15u]);
 
-passes to `putchar`. `u32` and `rotl32` are the `unsigned` arithmetic
+passes to `putchar` (`i` signed: an `unsigned` counter would wrap after
+`0` and the next shift be undefined, C17 6.2.5p9, 6.5.7p3). `u32` and `rotl32` are the `unsigned` arithmetic
 (modulo `2 ^ 32`, C17 6.2.5p9) of a checksum's step `s << k | s >> (32 - k)`,
 for `0 < k < 32` (`k = 0` would shift by 32, undefined under 6.5.7p3).
 -/

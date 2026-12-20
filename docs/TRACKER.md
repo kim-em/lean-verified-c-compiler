@@ -930,7 +930,7 @@ program has:
   character view converted back to a pointer to the word; for records,
   `Common.Piece '\n' 0 "a0ac0164"`: the same for an array of
   structures, `checksum` reading each record's `key` and `val` members
-  through the pointer converted back to the structure's type), or, where the
+  through the pointer converted back to a pointer to the structure), or, where the
   environment broke its contract, or idled for ever in a call of
   `putchar`, those passed before are a prefix of characters that have
   it, or the environment stopped before calling the program in (nothing

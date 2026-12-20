@@ -21,12 +21,16 @@ parameters, the only one the environment can call in with none
 its startup is defined (`startupOK`: `pool`'s initialiser, it has none,
 holds no address and no scalar). A startup memory is one the proofs
 start from (`memOK_start`, by the generic `Logic.memOK_initMem`), and
-the environment's operations before the call in, which read nothing,
-leave `main`'s precondition (`MainPre`, `mainPre_start`): no definition
-of `putchar` fixed, the blocks of `print_long`, `putchar` and
-`sum_chain` alive, `pool`'s block the 1024-byte private writable object
-it is at startup (`init_pool`; not shared, so kept, `Top.keep_after`),
-and the next block id past the symbols'.
+the environment's operations before the call in, which make no reads of
+modeled memory (`Libc.NoReads`, with the other `EnvOps` and
+block-ownership premises), leave `main`'s precondition (`MainPre`,
+`mainPre_start`): any binding of `putchar` one the calls agree with
+(`ExtInv`; at the actual startup none is bound, which `MainPre` does not
+expose), the blocks of `print_long`, `putchar` and `sum_chain` alive,
+`pool`'s block of the shape `PoolBlock` asks, a live, private, writable
+1024-byte object (the startup block is one, `init_pool`, and, not
+shared, is kept, `Top.keep_after`), and the next block id past the
+symbols'.
 -/
 
 namespace TrackerTheorems.Cells
@@ -106,8 +110,10 @@ theorem cells_match : ∀ a ∈ [10, 11], ∃ c, ((linked o).comps 0)[a]? = some
   · refine ⟨_, rfl, rfl, rfl, fun _ => ⟨rfl, rfl, ?_⟩⟩
     exact ⟨_, List.Perm.refl _, rfl, by rfl⟩
 
-/-- Types of the unit naming `struct cell` or `union value` are
-compatible with themselves (`Linked.compatTy_self`). -/
+/-- Types of the unit all of whose composite entries are `struct cell`
+(10) or `union value` (11), those `tyCompatIn (selfRel [10, 11])`
+accepts, are compatible with themselves (`Linked.compatTy_self`); a type
+also naming another composite, such as `FILE`, is not covered here. -/
 theorem compat_cells {t₁ t₂ : CType} (h : tyCompatIn (selfRel [10, 11]) ((linked o).enumRel 0 0) t₁ t₂ = true) :
     (linked o).CompatTy 0 0 t₁ t₂ :=
   Linked.compatTy_self [10, 11] (cells_match o) h
@@ -350,14 +356,17 @@ end
 memory where a compatible definition is already fixed; at the actual
 startup none is), the blocks of
 `print_long` and `putchar` (`PlBlocks`) and of
-`sum_chain` alive, `pool`'s the 1024-byte private writable object it is
-at startup (`PoolBlock`), and the next block id past the symbols'. -/
+`sum_chain` alive, `pool`'s block of the shape `PoolBlock` asks (a
+live, private, writable 1024-byte object, its bytes not constrained;
+that the startup block is one and is kept is `poolBlock_after`'s
+proof), and the next block id past the symbols'. -/
 def MainPre (o : Compile.Opts) (A : Nat → Prop) (m : Mem) : Prop :=
   ExtInv (linked o) (Common.env A) 0 pcFty m ∧ PlBlocks 0 3 1 m ∧ SumBlock 0 2 m ∧ PoolBlock 0 m ∧ 5 ≤ m.next
 
 /-- **`pool`'s block at `main`'s entry**: as at startup (`init_pool`),
-since the environment's operations before the call in, which read
-nothing, keep a block that is not shared. -/
+since the environment's operations before the call in, which make no
+reads of modeled memory (`Libc.NoReads`), keep a block that is not
+shared (with `EnvOps`' other premises). -/
 theorem poolBlock_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : PoolBlock 0 m₁ := by

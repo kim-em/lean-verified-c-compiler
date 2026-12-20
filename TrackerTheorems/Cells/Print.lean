@@ -15,8 +15,10 @@ import TrackerTheorems.Writes
 environment with `PlLink` (`printSpecOK`). The proof is by well-founded
 induction on the argument `n`, as ptrdiff's is (without its branch for a
 negative argument, which cells' `print_long` does not have). With the
-parameter's cell holding `n` (`PlInv`: the caller's memory with the
-parameter's block pushed, up to the definitions bound, `PushedE`), the
+parameter's cell holding `n` (`PlInv`, the entry frame: the caller's
+memory with the parameter's block pushed, up to the definitions bound,
+`PushedE`; after the recursive call, which allocates and frees its own
+block, the memory is related to it by `KeepsE` instead), the
 body calls itself on `n / 10` if `n ≥ 10`, which makes the calls for the
 decimal digits of `n / 10` (the induction hypothesis), and calls
 `putchar` for `n`'s last digit. At the end the parameter's block dies
@@ -33,8 +35,10 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-! ### The frame -/
 
-/-- **The memory of `print_long`'s body**, from the caller's `m`, its
-parameter's cell holding `x`: sound and with any definition of
+/-- **The memory at the entry of `print_long`'s body** (the entry frame;
+after the recursive call `next` has moved past `m.next + 1`, and the
+proof relates that memory to this one by `KeepsE`), from the caller's
+`m`, its parameter's cell holding `x`: sound and with any definition of
 `putchar` already fixed one the calls agree with; the parameter's block `m.next` pushed onto `m`,
 up to the definitions bound; the cell holding `x`, its block live and
 private. -/

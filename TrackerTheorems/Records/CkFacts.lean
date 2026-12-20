@@ -159,8 +159,10 @@ abbrev ckEntry (m : Mem) (bd : BlockId) : Mem := pushArgs m ckBody.params.toList
 /-- `checksum`'s local `x`. -/
 def ckLV (x : String) : LocalVar := ((Act.start 0 ckDecl ckBody).localVar x).get!
 
-/-- **An activation of `checksum`'s block** (in a pass of its loop, the
-loop body's earlier bindings of `b` and `r` stay, shadowed): of unit
+/-- **An activation of `checksum`'s block** (between passes of its loop the
+activation still maps `b` and `r` to the previous pass's blocks, then
+dead; re-entering the loop body rebinds them to fresh blocks, `Act.bind`
+replacing the entries, C17 6.2.4p6): of unit
 `u`, `checksum`'s, its parameters `recs` and `n` in the blocks `b` and
 `b + 1`, its locals `s` and `i` in `b + 2` and `b + 3`. -/
 structure CkA (u : Nat) (b : BlockId) (A : Act) : Prop where
@@ -284,9 +286,11 @@ variable {L : Linked} {u : Nat} {b c : BlockId} {A : Act} {M : Mem} (hT : L.targ
   (hC : L.comps u = program.composites) (hA : CkA u b A)
 include hT hC hA
 
-/-- **`r->j`**, for `r` holding the pointer `o` bytes into a live object
-block with the 8 bytes of a record from there: the `unsigned` at the
-member's offset (C17 6.5.2.3p4). -/
+/-- **`r->j`**, for `r`'s cell holding the eight fragments of the pointer
+`o` bytes into a live object block (`ptrCellAt`) with the 8 bytes of a
+record from there: the member's location is `o` plus its offset (C17
+6.5.2.3p4), and its value is what reading the `unsigned` there gives
+(`cellValAt`, 6.3.2.1p2; `none` unless those bytes are integer bytes). -/
 theorem pureVal_rMem {j : Nat} {mb : Member} (hmb : memberOf program.composites 10 j = some mb)
     (hvm : mb.type.quals.volatile = false) (hle : mb.offset ≤ 8) {bd : BlockId} {o : Nat} {blk : Block}
     (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o)) (hblk : M.blocks bd = some blk) (hal : blk.alive = true)
@@ -307,8 +311,8 @@ theorem pureVal_rMem {j : Nat} {mb : Member} (hmb : memberOf program.composites 
   exact pureVal_memberInt rfl hvol hloc (access_tcU hT)
 
 /-- **`(s << 7 | s >> 25) ^ (r->key * 31u + r->val)`** is `step s k v`,
-for `s`'s cell holding `s` and `r`'s the pointer `o` bytes into a live
-object block whose record there has the members `k` and `v`. -/
+for `s`'s cell holding `s` and `r`'s the eight fragments of the pointer
+`o` bytes into a live object block (`ptrCellAt`) whose record there has the members `k` and `v`. -/
 theorem pureVal_stepE {s k v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : Int)) (hs32 : s < 2 ^ 32)
     {bd : BlockId} {o : Nat} {blk : Block} (hr : ptrCellAt M (c + 1) 0 8 = some (.blk bd o))
     (hblk : M.blocks bd = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true) (hin : o + 8 ≤ blk.size)
@@ -345,8 +349,8 @@ theorem pureVal_stepE {s k v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s 
 
 omit hC in
 /-- **`&recs[i]`**, the argument of `bytes_of`, is the pointer `8 i`
-bytes into the array's block, for `recs`'s cell holding the array's
-start and `i`'s holding `i < 6`. -/
+bytes into the array's block, for `recs`'s cell holding the fragments
+of a pointer to the array's start (`ptrCellAt`) and `i`'s holding `i < 6`. -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi6 : i < 6) (hD : CellAt M bd 48 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (8 * i))] := by
@@ -363,8 +367,8 @@ theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.
   simp [argVals, argVal, hpv, hel]
 
 omit hC in
-/-- **`(const struct rec *)b`**, for `b` holding the pointer `8 i` bytes
-into the array's block, is the same pointer: it is aligned for
+/-- **`(const struct rec *)b`**, for `b`'s cell holding the fragments of
+the pointer `8 i` bytes into the array's block (`ptrCellAt`), is the same pointer: it is aligned for
 `struct rec` (C17 6.3.2.3p7). -/
 theorem ptrVal_castB (hP : L.prog u = program) {bd : BlockId} {i : Nat}
     (hb : ptrCellAt M c 0 8 = some (.blk bd (8 * i))) (hD : CellAt M bd 48 16) (l : List SrcPos) (f₁ f₂ : Bool) :

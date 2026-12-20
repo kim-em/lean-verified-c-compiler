@@ -96,8 +96,9 @@ theorem exec_callV {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
 initialised by a call of `g` returning the pointer `q` (C17 6.7.9p11),
 as in `exec_callV`: every execution makes the call, which returns in a
 sound memory `M` that keeps the caller's, then stores `q` in the cell,
-and goes on from `storePtrMem M b 0 q` (of which `MemOK` and `Keeps`
-are not claimed: the store changes the cell, C17 6.7.9p11). -/
+and goes on from `storePtrMem M b 0 q`: `M` is the framed, sound memory
+at the return, and the continuation establishes what it needs of
+`storePtrMem M b 0 q` (C17 6.7.9p11). -/
 theorem exec_initPtrCall {Q : State → Prop} {x : String} {k : Cont} {stk : List Frame} {m₀ : Mem} {b : BlockId}
     {lv : LocalVar} {q : Ptr}
     (hs : CalleeSpec L E log a I bg es ftyg vs (.ptr q)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)

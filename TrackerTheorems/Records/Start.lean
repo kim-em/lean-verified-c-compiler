@@ -11,8 +11,9 @@ import TrackerTheorems.Logic.HexLoop
 
 The linked unit's symbols are `hex` (block 0, the unit's
 `static const char hex[] = "0123456789abcdef";`), `putchar`, `bytes_of`,
-`checksum` and `main` (blocks 1 to 4), and it has no string literals
-(`hex`'s initialiser is its own array's, not a literal's object). In a
+`checksum` and `main` (blocks 1 to 4), and it has no separate string-literal blocks (`Linked.strs = []`: the
+quoted initialiser of `hex`, a string literal, C17 6.4.5, initialises
+the named array, 6.7.9p14, and its bytes are `hex`'s own). In a
 startup memory (`C.InitMem`) `hex`'s block is the unit's private,
 read-only 17-byte object holding the code units of
 `"0123456789abcdef"` and its terminating null (`init_hex`), by the

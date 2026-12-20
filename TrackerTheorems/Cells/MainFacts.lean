@@ -16,7 +16,10 @@ locations and pointers of its member accesses to the pool (`loc_*`,
 pool's block (its cells are 16 bytes, C17 6.5.2.1p2, 6.5.6p8), within it
 or one past its end for `0 ≤ e ≤ 64`; a cell, read or selected, needs
 `0 ≤ e < 64` (6.5.3.2p3, 6.5.6p8), as the member lemmas ask, and
-`loc_cellE` computes only the designator.
+`loc_cellE` computes only the model's location: at `e = 64` it is the
+offset 1024, where C has no object `pool[64]` (`&pool[64]` is still
+valid, 6.5.3.2p3 omitting the `*` and `[]`'s evaluation, but an access
+or member selection through it is not, 6.5.6p8, 6.5.2.3p3).
 The decay of `pool` checks its extent, 1024 bytes at the alignment 8 of
 `struct cell`, against the block (`decayExtent_pool`), which takes the
 unit to be `program` (`L.prog u = program`).
@@ -152,9 +155,10 @@ theorem ptrVal_poolAdd (hj : j ≤ 64) (l : List SrcPos) :
     he hb hok.alive hok.isObject (by omega) (by omega) (by rw [hok.size]; omega)
   rw [this]; congr 2; omega
 
-/-- **`pool[e]`'s designator**, for `0 ≤ e ≤ 64`: `16 * e` bytes into the
-block, an access through it still to be checked (a cell only for
-`0 ≤ e < 64`). -/
+/-- **`pool[e]`'s model location**, for `0 ≤ e ≤ 64`: `16 * e` bytes
+into the block, an access through it still to be checked (a cell, and
+an object C designates, only for `0 ≤ e < 64`; at `e = 64` the location
+is one past the pool, which only `&pool[64]` may use, C17 6.5.3.2p3). -/
 theorem loc_cellE (hj : j ≤ 64) (l : List SrcPos) : locVal (mX L u b) M (cellE e l) = some (.blk bp (16 * j)) := by
   rw [cellE, locVal_deref, ptrVal_poolAdd hT hpr hr hp he hj]
 

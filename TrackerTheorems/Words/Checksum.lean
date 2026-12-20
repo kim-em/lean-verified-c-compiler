@@ -59,7 +59,9 @@ end
 
 /-- **The memory of `checksum`'s loop after `j` passes**, from the
 caller's `m`: the two blocks of `s` and `i` pushed onto the entry memory
-(`F`), then kept (`Keeps F M`: every later block dead, the loop body's),
+(`F`), then kept (`Keeps F M`: every block present in `M` allocated
+after `F` is dead: the loop body's `b` and `w` of earlier passes and
+the frames of the nested calls of `bytes_of`),
 the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
 structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
   pushed : Pushed (ckEntry m bd) F 2

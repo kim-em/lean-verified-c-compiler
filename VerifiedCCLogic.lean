@@ -45,16 +45,22 @@ only.
   `*p` (`locVal`); integer reads through `*p` and through a member
   (of integer bytes), pointer reads of an object or `void` pointer member
   only (of a whole stored pointer's fragments; no pointer-valued `*p`,
-  no function pointer member); `&e`; and conversions
-  between object pointer types in a supported subset (`castPtr`:
-  adding qualifiers, for any pointer, null and foreign ones included,
-  or otherwise a block pointer whose offset and block's recorded
-  alignment suit the target; other pointers, null among them, are not
-  covered when the conversion does more than add qualifiers).
-* `exec_assignLStmt`: assignment `lhs = e` of an integer or a pointer
-  through such an lvalue (`AssignLv`).
+  no function pointer member); `&e`; and the frontend's
+  `.conv .pointerToPointer` conversions between object pointer types in
+  a supported subset (`castPtr`: adding qualifiers, for any pointer,
+  null and foreign ones included, or otherwise a pointer into a live
+  block whose offset and block's recorded alignment suit the target;
+  other pointers, null among them, are not covered when the conversion
+  does more than add qualifiers). An identity cast such as
+  `(unsigned *)p` for `unsigned *p` is elaborated as `.conv .cast`, not
+  `.pointerToPointer`, and is not covered (`ptrVal` is `none` for it),
+  nor is a null pointer constant's conversion (`.nullToPointer`).
+* `exec_assignLStmt`: assignment `lhs = e` of an integer or of an
+  object or `void` pointer (a `.ptr` access chunk; not a function
+  pointer, whose chunk is `.fnPtr`) through such an lvalue (`AssignLv`).
 * `exec_initZeroAgg`: `T x = {0};` for a local structure, union or
-  array of them whose first scalar is an integer, which leaves its bytes
+  array of them whose first scalar is a non-bit-field integer other than
+  `_Bool` (`intTy`, an `.int` access chunk), which leaves its bytes
   zero, padding included by the model's prefill (`Step.initAgg`)
   (`InitAgg`).
 * `Rules`: the statement rules `c_exec` applies.

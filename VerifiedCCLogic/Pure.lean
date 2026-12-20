@@ -32,8 +32,10 @@ by.
   of `*p` or of a function pointer member), the
   decay of a named array of fixed length (`decayPtr`), pointer
   arithmetic within its block, one past the end included (`addPtr`),
-  `&e` (`locVal`), and a conversion between object pointer types
-  (`castPtr`).
+  `&e` (`locVal`), and a conversion between object pointer types that
+  the frontend elaborates as `.conv .pointerToPointer` (`castPtr`); an
+  identity cast, such as `(unsigned *)p` for `unsigned *p`, is
+  elaborated as `.conv .cast` and gives `none`.
 * `locVal X m e`: the runtime designator of an lvalue `e`: a variable,
   `*p` or a member (`memberPtr`). `pureVal`, `ptrVal` and `locVal` are
   mutually recursive (an index is an integer expression).
@@ -245,9 +247,14 @@ the same block, the member's offset its unit's table entry gives
 (6.7.2.1p15, p16), when the whole structure or union fits from `q` in a
 live object (`addPtr` by its size, as `Red.member`'s `Mem.PtrAdd` by the
 size checks) and the offset is at most the size. Only block pointers
-(`.blk`) are covered: `none` for an ambiguous or integer-address pointer,
-whose provenance `Red.member` may resolve and commit, which is left to
-other rules. -/
+(`.blk`) are covered: `none` otherwise. An ambiguous pointer (`.amb`)
+is one whose provenance `Red.member` may resolve and commit, which is
+left to other rules. A raw integer address (`.addr a`) has no
+`Red.member` step at all (`Mem.norm` keeps it and `Mem.PtrAdd` has no
+case for it), even if a live structure is at `a`: provenance is
+recovered only by the integer-to-pointer conversion (`Mem.IntToPtr`),
+which gives `.blk` or `.amb` when it finds candidate blocks (the
+model's choice for C17 6.3.2.3p5). -/
 def memberPtr (X : Ctx) (m : Mem) (c : CompositeId) (i : Nat) : Ptr → Option Ptr
   | .blk b off =>
     match memberOf (X.L.comps X.act.unit) c i, compSize (X.L.comps X.act.unit) c with
@@ -266,7 +273,9 @@ must have (`ptrAlign`), so that it is aligned in every placement
 alignment on it, asks alignment 1. Both types must be pointer types
 (`ConvInSlice`). The qualifier case keeps any pointer, block or not
 (a null `.addr 0` or a foreign address included); only the alignment
-case asks for a block pointer. So other defined conversions, those that
+case asks for a block pointer. `ptrVal` applies it to the frontend's
+`.conv .pointerToPointer` nodes only; an identity cast (`.conv .cast`)
+is not one. So other defined conversions, those that
 do more than add qualifiers, give `none`, not their result: of a null
 pointer (`.addr 0`, which 6.3.2.3p4 converts to null) or another
 non-block pointer, and of a pointer aligned for `q` only by its block's

@@ -84,8 +84,9 @@ theorem PoolBlock.storeMem (h : PoolBlock bp m) (b : BlockId) (n : Nat) (v : Int
     PoolBlock bp (VerifiedCC.Logic.storeMem m b n v) := by
   rw [storeMem_eq_setMem]; exact h.setMem _ _ _
 
-/-- **A slot of the pool**: `n` bytes at `off`, read at an alignment
-dividing 16 and `off`. -/
+/-- **A slot of the pool**: a nonempty writable range of `n` bytes at
+`off` within the pool's 1024 (`0 < n`, `off + n ≤ 1024`), read at a
+positive alignment dividing 16 and `off`. -/
 theorem PoolBlock.slot (h : PoolBlock bp m) {off n al : Nat} (hn : 0 < n) (hal : al ∣ 16) (hoff : al ∣ off)
     (hal0 : 0 < al) (hle : off + n ≤ 1024) : SlotAt m bp off n al := by
   obtain ⟨blk, hb, hok⟩ := h

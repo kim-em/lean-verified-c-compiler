@@ -13,7 +13,8 @@ definition of `putchar` already fixed one the calls agree with
 and `hex`'s holds the digits; `N ≤ b` (that the symbols' blocks are
 below `N` is not part of `WInv`: the lemmas that need it take it as the
 separate premise `hlt`); the locals' blocks `b`, `b + 1`, `b + 2`
-(`recs`, `s`, `i`) are cells of 48, 4 and 4 bytes, private. Writes to
+(`recs`, `s`, `i`) are private cells of at least 48, 4 and 4 bytes, with
+recorded alignments multiples of 16, 4 and 4 (`CellAt`). Writes to
 the locals keep it (`WInv.setMem`, `WInv.storeMem`, `WInv.resetOf`), and
 so do calls (`WInv.keeps`, `WInv.bindExt`).
 

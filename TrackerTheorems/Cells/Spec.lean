@@ -30,8 +30,11 @@ are in the full description, not the statements.)
   after a prefix of one.
 
 Each statement is `Common.CSpecOf` or `Common.MachineSpecOf`
-(`TrackerTheorems/Statements.lean`) of `program` and the fact, which
-`scripts/tracker/theorem-proofs.py` checks.
+(`TrackerTheorems/Statements.lean`) of `program` and the fact.
+`scripts/tracker/theorem-proofs.py` checks that shape (the template,
+`program`, a fact `Common.Says P`, the same in both statements) and the
+named proofs and their axioms; which `P` it is, here the literal above,
+is for the reader to compare with the tracker's summary.
 -/
 
 namespace TrackerTheorems.Cells

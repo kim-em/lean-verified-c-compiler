@@ -60,7 +60,9 @@ end
 
 /-- **The memory of `checksum`'s loop after `j` passes**, from the
 caller's `m`: the two blocks of `s` and `i` pushed onto the entry memory
-(`F`), then kept (`Keeps F M`: every later block dead, the loop body's),
+(`F`), then kept (`Keeps F M`: every block present in `M` allocated
+after `F` is dead: the loop body's `b` and `r` of earlier passes and
+the frames of the nested calls of `bytes_of`),
 the memory sound, `s` holding `sumTo j` and `i` holding `j`. -/
 structure CkFrame (m : Mem) (bd : BlockId) (j : Nat) (F M : Mem) : Prop where
   pushed : Pushed (ckEntry m bd) F 2
@@ -129,7 +131,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     ∀ n j, j + n = 6 → ∀ A F M, CkA u m.next A → CkFrame m bd j F M →
       Exec L E log Q (.stmt (ckLoop lc li bT bP lb lw lx lk lv f₁ f₂ a c) K A stk M) := by
   have hT := hL.target
-  obtain ⟨hE, hEn, hEd, hEn8⟩ := ckEntry_facts hT m bd
+  obtain ⟨hE, hEn, hEd, hEn6⟩ := ckEntry_facts hT m bd
   have hfr : ∀ {c' blk}, m.blocks c' = some blk → c' < m.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok.fresh _ h'] at h; cases h
   obtain ⟨⟨blkD, hbD, hokD⟩, hwD⟩ := hD
@@ -144,15 +146,15 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
     have hi : cellVal M (m.next + 3) 4 true 4 = some ((6 : Nat) : Int) := by
       rw [cellVal_eqB (hF.frame hT (c := m.next + 3) (by bomega)), hF.ci]
     have hn : cellVal M (m.next + 1) 4 true 4 = some 6 := by
-      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
+      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn6]
     exact exec_for (pureVal_ltN hT hA hi hn lc) (fun h1 => by simp at h1) (fun _ => hk A F M hA hF)
   | succ n ih =>
     intro j hj A F M hA hF
-    have hj8 : j < 6 := by omega
+    have hj6 : j < 6 := by omega
     have hi : cellVal M (m.next + 3) 4 true 4 = some (j : Int) := by
       rw [cellVal_eqB (hF.frame hT (c := m.next + 3) (by bomega)), hF.ci]
     have hn : cellVal M (m.next + 1) 4 true 4 = some 6 := by
-      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn8]
+      rw [cellVal_eqB (hF.entry hT (c := m.next + 1) (by bomega)), hEn6]
     refine exec_for (pureVal_ltN hT hA hi hn lc) (fun _ => ?_) (fun h0 => by simp at h0; omega)
     -- The body's block: `b` and `r` allocated.
     have hloc : ∀ x ∈ ["b", "r"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
@@ -189,7 +191,7 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
       ⟨blkD, by rw [hold₁ _ (by bomega), hF.old hT hbdl, hbD], hokD⟩
     refine exec_initPtrCall hcs hI hok₁ ckIAct_b (hA'.lv_eq (by simp)) (ckLV_b_ptr hT) hcb₁
       (by rw [hM₁n]; bomega) (by simp [refBlock, hA.unit, hL.resolveBo])
-      (argVals_elemP hT hA hdM₁ hiM₁ hj8 hDM₁ lb) fun M₂ hk₂ hok₂ => ?_
+      (argVals_elemP hT hA hdM₁ hiM₁ hj6 hDM₁ lb) fun M₂ hk₂ hok₂ => ?_
     -- `const struct rec *r = (const struct rec *)b;`
     have hold₂ : ∀ c', c' < M.next + 2 → M₂.blocks c' = M₁.blocks c' := fun c' hc' =>
       hk₂.old c' (by rw [hM₁n]; exact hc')
@@ -214,9 +216,9 @@ theorem ck_loop (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (h
       rw [← hM₄]; exact ptrCellAt_storePtrMem hcw₃.readAt _
     have hbM₄ : M₄.blocks bd = some blkD := by rw [hold₄ _ (by bomega), hF.old hT hbdl, hbD]
     have hkM₄ : cellValAt M₄ bd (8 * j) 4 false 4 = some (key j : Int) := by
-      rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact (hwD j hj8).1
+      rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact (hwD j hj6).1
     have hvM₄ : cellValAt M₄ bd (8 * j + 4) 4 false 4 = some (val j : Int) := by
-      rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact (hwD j hj8).2
+      rw [cellValAt_eqB (hold₄ _ (by bomega)), cellValAt_eqB (hF.old hT hbdl)]; exact (hwD j hj6).2
     have hcsM₄ : CellAt M₄ (m.next + 2) 4 4 :=
       cellAt_eqB ((hold₄ _ (by bomega)).trans (hF.frame hT (by bomega))) (cellAt_of_cellVal hF.cs)
     have hst := pureVal_stepE hT hL.comps hA (c := M.next) hsM₄ (sumTo_lt j) hwM₄ hbM₄ hokD.2.1
@@ -361,10 +363,10 @@ theorem ckSpec (hL : CkLink L u bb) {m : Mem} {bd : BlockId} (hok : MemOK m) (hb
   refine exec_nullSeqEnd (exec_nullEnd (exec_nullSeq ?_))
   have e₀ : M.freeAll [] = M := rfl
   rw [e₀]
-  have hs8 : cellVal M (m.next + 2) 4 false 4 = some ((sumTo 6 : Nat) : Int) := by
+  have hs6 : cellVal M (m.next + 2) 4 false 4 = some ((sumTo 6 : Nat) : Int) := by
     rw [cellVal_eqB (hF.frame hT (c := m.next + 2) (by bomega)), hF.cs]
   have hret : pureVal ⟨L, A⟩ M (rdV "s" tU r₁ r₂) = some ((sumTo 6 : Nat) : Int) :=
-    pureVal_rdInt rfl (hA'.declVol (by simp)) (by simp [refBlock, hA'.s]) (access_tU hT) hs8
+    pureVal_rdInt rfl (hA'.declVol (by simp)) (by simp [refBlock, hA'.s]) (access_tU hT) hs6
   refine exec_ret hret ?_
   -- The frame dies.
   have hsc : ∀ M' : Mem, M'.freeAll (Cont.seq [] (.endBlock (List.range' (m.next + 2) ["s", "i"].length)

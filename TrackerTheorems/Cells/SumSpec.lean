@@ -30,8 +30,10 @@ block `bp`, the caller's memory sound (`MemOK`), `bp` a pool block
 (`PoolBlock`) holding what `main`'s first loop and the two stores after
 it leave (`Chain`: cell `j < 63` links to cell `j + 1`, cell 63
 holds 42), every execution returns `chainSum i` (`Output.lean`),
-silently, in any activation of `sum_chain`, the caller's memory, once the
-frame's blocks die at the return, kept (`Keeps`), and sound.
+silently, the continuation given the activation the call returns in
+(of which it may use `.fn = sumDecl`), and the guarantees on the memory
+after freeing both the local and the parameter scopes: the caller's
+memory kept (`Keeps`), and sound.
 
 The members, by the composite table of the unit (`program`): `struct
 cell` is entry 10, 16 bytes, its `is_link` (an `int`) at offset 0 and its
@@ -167,8 +169,9 @@ documentation): for the link and environment `L`, `E`, from
 (`sEntry`) to the pointer `16 * i` bytes into `pool`'s block `bp`, for
 `i ≤ 63`, `bp` a pool (`PoolBlock`) holding the chains (`Chain`) in
 `m`, a silent segment (`Exec`: `sum_chain` makes no event) to its return
-of `chainSum i`, in any activation of `sum_chain` (`a'.fn = sumDecl`)
-and continuation `k` (the body's blocks, whose scopes `k.scopes` die at
+of `chainSum i`, the continuation receiving the activation this call
+returns in (of which it may use `a'.fn = sumDecl`) and the continuation
+`k` (the body's blocks, whose scopes `k.scopes` die at
 the return), and, once the scopes are freed (`m₂.freeAll k.scopes`, what
 the return's step continues in), `m` kept (`Keeps`) and the memory
 sound, from which the continuation goes on. -/

@@ -28,11 +28,16 @@ the same pointer, silently, in a sound memory that keeps the caller's.
 `CastArg` asks no bounds: callers establish those for any later access
 (C17 6.5.3.2p4, 6.5.6p8).
 
-* `ptrVal_rdLocal`: the rvalue of a pointer local is the pointer its
-  cell holds;
-* `ptrVal_castLocal`: `(T *)p`, for `p` holding `.blk b o`, is `.blk b o`
-  when the block is live and `o` and its alignment are multiples of
-  `T`'s alignment (`castPtr_aligned`).
+* `ptrVal_rdLocal`: the rvalue of an unqualified pointer local is the
+  pointer its cell holds, when the cell's eight bytes are the fragments
+  of one stored pointer (`ptrCellAt`; bytes written otherwise, such as
+  the zero bytes `memset(&p, 0, sizeof p)` leaves, which read as null
+  through `Mem.Decode.ptrInts`, are not covered);
+* `ptrVal_castLocal`: `(T *)p`, elaborated as `.conv .pointerToPointer`
+  (an identity cast, elaborated as `.conv .cast`, is not covered), for
+  `p` such a local whose cell holds the fragments of one stored
+  `.blk b o`, is `.blk b o` when the block is live and `o` and its
+  alignment are multiples of `T`'s alignment (`castPtr_aligned`).
 -/
 
 namespace VerifiedCC.Logic
@@ -40,17 +45,26 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem LeanCFrontend LeanCFrontend.Ast
 
 /-- **The rvalue of a pointer local** `x`, not `volatile`, of a pointer
-type `t` of 8 bytes: the pointer its cell `b` holds. -/
+type `t` of 8 bytes, unqualified (the lvalue and its rvalue have the one
+type `t`, C17 6.3.2.1p2; the pointee may be qualified): the pointer its
+cell `b` holds, when the cell's eight bytes are the fragments of one
+stored pointer (`ptrCellAt`). Other bytes, such as the zero bytes
+`memset(&x, 0, sizeof x)` leaves (C17 7.24.6.1p2), which `C.Step` reads
+as null (`Mem.Decode.ptrInts`), are not covered. -/
 theorem ptrVal_rdLocal {X : Ctx} {m : Mem} {x : String} {t : QualType} {l₁ l₂ : SrcPos} {b : BlockId} {q : Ptr}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hb : refBlock X (.local x) = some b)
     (ha : accessOf X.L.target t = some (.ptr, 8)) (hq : ptrCellAt m b 0 8 = some q) :
     ptrVal X m (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂) = some q := by
   simp [ptrVal, readPtr, ht, hd, hb, ha, hq]
 
-/-- **`(T *)x`**, for a pointer local `x` holding `.blk b o`, a block
-pointer of a live block with `o` and the block's recorded alignment
-multiples of the alignment `ptrAlign` gives for `T` (C17 6.3.2.3p7
-between object pointer types): the same pointer. No bounds are asked. -/
+/-- **`(T *)x`**, elaborated as `.conv .pointerToPointer` (an identity
+cast is elaborated as `.conv .cast` and is not covered), for an
+unqualified pointer local `x` whose cell's eight bytes are the fragments
+of one stored `.blk b o` (`ptrCellAt`, as for `ptrVal_rdLocal`; zero
+bytes are not covered), a block pointer of a live block with `o` and the
+block's recorded alignment multiples of the alignment `ptrAlign` gives
+for `T` (C17 6.3.2.3p7 between object pointer types): the same pointer.
+No bounds are asked. -/
 theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q₀ q : QualType} {l₁ l₂ l₃ : SrcPos}
     {f₁ f₂ : Bool} {b bx : BlockId} {o : Nat} {blk : Block}
     (ht : ptrTy t = true) (hd : declVol X (.local x) = false) (hbx : refBlock X (.local x) = some bx)
@@ -65,14 +79,18 @@ theorem ptrVal_castLocal {X : Ctx} {m : Mem} {x : String} {t ty : QualType} {q�
   simp only [Ast.Expr.ty, htt, hty]
   exact castPtr_aligned hblk hal hoff hba
 
-/-- `return (T *)p;`, the cast function's body. -/
+/-- `return (T *)p;`, the cast function's body, with the conversion a
+`.conv .pointerToPointer` one (not an identity cast, which the frontend
+elaborates as `.conv .cast`) and `p` read at its unqualified pointer
+type `tP`. -/
 abbrev castRetS (pn : String) (tP tR : QualType) (l₁ l₂ l₃ : SrcPos) (f₁ f₂ : Bool) : Stmt :=
   .ret (some (.mk (.conv .pointerToPointer
     (.mk (.conv .lvalue (.mk (.var (.local pn)) tP .lvalue l₁) false false) tP .rvalue l₂) f₁ f₂) tR .rvalue l₃))
 
 /-- **A cast function**: unit `u` defines `sym` as `d` with `body`, of
 type `tR (tP)` with a prototype, not `noreturn`, its one parameter
-`pn` a pointer of type `tP` (to `q₀`), not `volatile`, its body
+`pn` an unqualified pointer of type `tP` (to `q₀`, which may be
+qualified; `PtrParam`), not `volatile`, its body
 `{ return (tR) pn; }` with `tR` a pointer to `q`; its type and parameter
 type compatible with themselves (what a call checks). -/
 structure CastFn (L : Linked) (u : Nat) (sym : String) (d : FunctionDecl) (body : FunctionBody) (pn : String)

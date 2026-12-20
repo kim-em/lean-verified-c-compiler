@@ -363,8 +363,8 @@ offset or whose block's recorded alignment is not a multiple of the new
 pointee's alignment, or whose block is dead. These are the helpers'
 checks, not C's: a block whose recorded alignment is 1 may still be
 placed at an address aligned for the pointee, where 6.3.2.3p7 permits
-the conversion; `castPtr` covers only the conversions that are aligned
-in every placement. Dropping any of these checks makes one of them
+the conversion; outside the qualifier-only case, `castPtr` covers only
+the conversions that are aligned in every placement (6.3.2.3p7). Dropping any of these checks makes one of them
 fail. -/
 
 /-- A block of 12 bytes holds no `struct s` (16 bytes). -/
@@ -398,8 +398,9 @@ example {a : Act} {m : Mem} {b : BlockId} :
 
 /-- Offset 2 is not a multiple of `unsigned`'s alignment (4): `castPtr`
 gives no conversion of `unsigned char *` to `unsigned *` there (its
-offset check; the resulting address is aligned only in some placements
-of the block). -/
+offset check fails; whether the resulting address can be aligned
+depends on the block's permitted placements: never for a recorded
+alignment of 4, in some placements for a weaker one). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk) :
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
@@ -413,8 +414,10 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     (hs : blk.size = 16) (hd : blk.alive = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, hd]
 
-/-- A live block of 16 bytes that is not an object (a function's block,
-say) holds no `struct s`: refused (the object check). -/
+/-- A live block of 16 bytes that is not an object holds no `struct s`:
+refused (the object check). The block is synthetic: a function's block
+has size 1 in the model (`Mem`), and the 16 bytes let the extent check
+pass so that only `isObject` refuses it. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
     (hs : blk.size = 16) (ho : blk.isObject = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, ho]

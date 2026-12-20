@@ -9,7 +9,9 @@ import TrackerTheorems.Statements
 # words: the word checksum, in C and in machine code
 
 The tracker's `words` (`scripts/tracker/classics/words.c`,
-docs/TRACKER.md, *Theorems*) fills a local array of 8 `unsigned` words
+docs/TRACKER.md, *Theorems*), on its frozen unit's target, x86-64 Linux,
+where `unsigned` has 32 bits (the rotations and the claims below are
+for that target), fills a local array of 8 `unsigned` words
 with `0x9e3779b9u * (i + 1)` and checksums it with `checksum`, which
 reads each word through its character view (`const unsigned char *`)
 converted back to a pointer to the word, and starting from 0 replaces
@@ -37,8 +39,11 @@ are in the full description, not the statements.)
   after a prefix of one.
 
 Each statement is `Common.CSpecOf` or `Common.MachineSpecOf`
-(`TrackerTheorems/Statements.lean`) of `program` and the fact, which
-`scripts/tracker/theorem-proofs.py` checks.
+(`TrackerTheorems/Statements.lean`) of `program` and the fact.
+`scripts/tracker/theorem-proofs.py` checks that shape (the template,
+`program`, a fact `Common.Says P`, the same in both statements) and the
+named proofs and their axioms; which `P` it is, here the literal above,
+is for the reader to compare with the tracker's summary.
 -/
 
 namespace TrackerTheorems.Words

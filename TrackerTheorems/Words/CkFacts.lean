@@ -123,8 +123,10 @@ abbrev ckEntry (m : Mem) (bd : BlockId) : Mem := pushArgs m ckBody.params.toList
 /-- `checksum`'s local `x`. -/
 def ckLV (x : String) : LocalVar := ((Act.start 0 ckDecl ckBody).localVar x).get!
 
-/-- **An activation of `checksum`'s block** (in a pass of its loop, the
-loop body's earlier bindings of `b` and `w` stay, shadowed): of unit
+/-- **An activation of `checksum`'s block** (between passes of its loop the
+activation still maps `b` and `w` to the previous pass's blocks, then
+dead; re-entering the loop body rebinds them to fresh blocks, `Act.bind`
+replacing the entries, C17 6.2.4p6): of unit
 `u`, `checksum`'s, its parameters `data` and `n` in the blocks `b` and
 `b + 1`, its locals `s` and `i` in `b + 2` and `b + 3`. -/
 structure CkA (u : Nat) (b : BlockId) (A : Act) : Prop where
@@ -258,7 +260,8 @@ variable {L : Linked} {u : Nat} {b c : BlockId} {A : Act} {M : Mem} (hT : L.targ
 include hT hA
 
 /-- **`(s << 5 | s >> 27) ^ *w`** is `step s v`, for `s`'s cell holding
-`s` and `w`'s the pointer `4 i` bytes into the array's block, whose
+`s` and `w`'s the eight fragments of the pointer `4 i` bytes into the
+array's block (`ptrCellAt`), whose
 word `i` is `v`. -/
 theorem pureVal_stepE {s v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : Int)) (hs32 : s < 2 ^ 32)
     {bd : BlockId} {o : Nat} (hw : ptrCellAt M (c + 1) 0 8 = some (.blk bd o))
@@ -283,8 +286,8 @@ theorem pureVal_stepE {s v : Nat} (hs : cellVal M (b + 2) 4 false 4 = some (s : 
   exact hx
 
 /-- **`&data[i]`**, the argument of `bytes_of`, is the pointer `4 i`
-bytes into the array's block, for `data`'s cell holding the array's
-start and `i`'s holding `i < 8`. -/
+bytes into the array's block, for `data`'s cell holding the fragments
+of a pointer to the array's start (`ptrCellAt`) and `i`'s holding `i < 8`. -/
 theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.blk bd 0))
     (hi : cellVal M (b + 3) 4 true 4 = some (i : Int)) (hi8 : i < 8) (hD : CellAt M bd 32 16) (l : List SrcPos) :
     argVals ⟨L, ckIAct A c⟩ M [elemP l] = some [.ptr (.blk bd (4 * i))] := by
@@ -300,8 +303,8 @@ theorem argVals_elemP {bd : BlockId} {i : Nat} (hd : ptrCellAt M b 0 8 = some (.
   have hpv : pureVal ⟨L, ckIAct A c⟩ M (elemP l) = none := by simp [pureVal]
   simp [argVals, argVal, hpv, hel]
 
-/-- **`(const unsigned *)b`**, for `b` holding the pointer `4 i` bytes
-into the array's block, is the same pointer: it is aligned for
+/-- **`(const unsigned *)b`**, for `b`'s cell holding the fragments of
+the pointer `4 i` bytes into the array's block (`ptrCellAt`), is the same pointer: it is aligned for
 `unsigned` (C17 6.3.2.3p7). -/
 theorem ptrVal_castB {bd : BlockId} {i : Nat} (hb : ptrCellAt M c 0 8 = some (.blk bd (4 * i)))
     (hD : CellAt M bd 32 16) (l : List SrcPos) (f₁ f₂ : Bool) :

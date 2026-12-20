@@ -17,9 +17,12 @@ cell `i` has `63 - i` links and ends in 42: `chainSum i`, the value
 text of `chainSum i` (`Common.decimal`, what `print_long` passes for a
 nonnegative argument) and a newline. The proofs' full description is of
 this output (the C half shows the program attempts to write it: in a
-complete run each call of `putchar` is answered as its contract allows,
-and otherwise a prefix of it is attempted, the environment stopping,
-idling or breaking its contract in a call); the statements state one
+complete run each call of `putchar` is answered as its contract allows, and `Common.Outcome` also
+admits three shorter outcomes: the environment stopping at top level,
+before it calls `main` in or once `main` has returned; the environment
+idling for ever in a call of `putchar`, that call's character the last
+attempted; and the environment breaking its contract with its next
+event, in a call or at top level); the statements state one
 fact about it, its line 0, proved here by computation on the
 specification (`output_line0`).
 -/

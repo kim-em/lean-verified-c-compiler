@@ -13,15 +13,17 @@ import TrackerTheorems.Says
 The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`CkLink`, `HexLink`), computed: its symbols are `hex` (block 0,
 the unit's private read-only table, `Start.lean`), `putchar`,
-`bytes_of`, `checksum` and `main` (blocks 1 to 4), it has no string
-literals, and
+`bytes_of`, `checksum` and `main` (blocks 1 to 4), it has no separate
+string-literal blocks (`hex`'s quoted initialiser is `hex`'s own bytes),
+and
 `main` is its only definition with no parameters, the only one the
 environment can call in with none (`funDefIn_main`). The source link is
 well formed (`linked_wf`), and its startup is defined (`startupOK`:
 `hex`'s initialiser is a string, which holds no address and no
 expression to evaluate). A startup memory is one the proofs start from
 (`memOK_start`, by the generic `Logic.memOK_initMem`), and the
-environment's operations before the call in, which read nothing, leave
+environment's operations before the call in, which make no reads of
+modeled memory (`Libc.NoReads`, with the other `EnvOps` premises), leave
 `main`'s precondition (`MainPre`, `mainPre_start`): any fixed
 definition of `putchar` one the calls agree with (`ExtInv`; at the
 actual startup none is fixed), the blocks of `bytes_of`, `checksum` and `putchar`
@@ -76,8 +78,10 @@ theorem mainDecl_noreturn : ¬ (linked o).NoreturnFn mainDecl := by
   · rw [h₁] at h; cases h
   · rw [h₂] at h; simp [h₁] at h
 
-/-- Every block the unit names is a symbol's: there are no string
-literals. -/
+/-- Every block `Linked.resolve` gives for the unit is a symbol's: there
+are no separate string-literal blocks (`Linked.strs = []`). Locals,
+such as `main`'s `i`, have blocks through their activation, not through
+`Linked.resolve`. -/
 theorem resolve_lt {u : Nat} {s : String} {b : BlockId} (h : (linked o).resolve u s = some b) : b < 5 := by
   unfold Linked.resolve at h
   split at h

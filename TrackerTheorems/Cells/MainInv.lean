@@ -25,7 +25,9 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Logic LeanCFrontend Lea
 /-- **The memory of `main`'s loops**, with `i` (in the block `b`)
 holding `x`: sound, with any definition of `putchar` already fixed one
 the calls agree with; the blocks of `print_long`, `putchar`, `sum_chain` and
-`pool` live; the globals below `N ≤ b`; `i`'s block live and private. -/
+`pool` live; these four blocks below `N ≤ b` (`glob`: the bound for the
+unit's other symbols is `MainLink.globals`'); `i`'s block live and
+private. -/
 structure CInv (L : Linked) (E : EnvSpec) (u bpool bs bp bc N : Nat) (b : BlockId) (x : Int) (M : Mem) : Prop where
   target : L.target = Target.x86_64_linux
   ok : MemOK M

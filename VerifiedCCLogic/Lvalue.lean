@@ -16,7 +16,11 @@ location of `e` moved by the member's offset (`memberPtr`, C17
 6.5.2.3p3, p4, 6.7.2.1p15, p16). Whether the designator can be accessed
 is checked separately, by `memberPtr` for a member, by the read check
 (`ReadOK`) for a load and by the slot check (`SlotAt`: `ReadOK` and a
-writable block, C17 6.5.16p2) for a store. `PE` evaluates them step by
+writable block) for a store. The writable-block check is `Mem.Store`'s
+runtime one: a store into a `const`-defined object through an lvalue of
+unqualified type, `*(unsigned *)&x = 1` for `const unsigned x`, meets
+the modifiable-lvalue constraint on the operand's type (C17 6.5.16p2)
+and is undefined (6.7.3p6). `PE` evaluates them step by
 step (`PE.dloc`, `PE.deref`, `PE.mloc`, `PE.member`) and reads through
 them: an integer read of `*p` (`PE.dload`) or of a member (`PE.mload`),
 and a pointer read of a member only, of an object or `void` pointer
@@ -24,8 +28,10 @@ type (`PE.mpload`; there is no pointer-valued read of `*p`, such as
 `*pp` for `long **pp`, nor of a function pointer member, whose access
 chunk is `.fnPtr`). `&e` is `e`'s location as a pointer value
 (`PE.addrOf`, 6.5.3.2p3), and a conversion between object pointer types
-leaves the value unchanged (`PE.pconv`, 6.3.2.3p2, p7) in the cases
-`castPtr` supports.
+that the frontend elaborates as `.conv .pointerToPointer` leaves the
+value unchanged (`PE.pconv`, 6.3.2.3p2, p7) in the cases `castPtr`
+supports. An identity cast (`(unsigned *)p` for `unsigned *p`, kept by
+6.5.4p5 and 6.3p2) is elaborated as `.conv .cast` and is not covered.
 
 This module gives the equations the program proofs rewrite with:
 
@@ -45,8 +51,10 @@ This module gives the equations the program proofs rewrite with:
   `e.i` when the member is not declared `volatile`; this is not the C
   qualifier of the lvalue (a member reached through a pointer to a
   `volatile` structure is `volatile`, 6.5.2.3p4, which the reads check
-  instead: `intTy`/`ptrTy` of the lvalue's AST type, and `ReadOK`'s
-  block `volatile` ranges).
+  instead: `intTy`/`ptrTy` check the lvalue's AST type for the
+  qualifier, 6.5.2.3p3, p4, and `ReadOK` asks a block with no recorded
+  `volatile` ranges at all, so a read of a non-`volatile` member of a
+  block with a `volatile` member elsewhere is declined too).
 -/
 
 namespace VerifiedCC.Logic
@@ -131,8 +139,10 @@ when its offset and the block's recorded alignment are multiples of the
 alignment `ptrAlign` gives for `q`. These are sufficient conditions, not
 C's: a pointer can be aligned for `q` with a weaker recorded block
 alignment (a placement that was revealed or forced), which this lemma
-does not cover. A conversion that yields a misaligned pointer is
-undefined (C17 6.3.2.3p7), at the conversion itself. -/
+does not cover. Where the conversion does more than add qualifiers, a
+misaligned result is undefined (C17 6.3.2.3p7), at the conversion
+itself; a conversion that only adds qualifiers keeps any pointer,
+misaligned or not (6.3.2.3p2, `castPtr_addsQuals`). -/
 theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Block} (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hoff : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ off)
     (hba : ptrAlign X.L.target (X.L.prog X.act.unit) q ∣ blk.align) :
@@ -140,8 +150,10 @@ theorem castPtr_aligned {q₀ q : QualType} {b : BlockId} {off : Nat} {blk : Blo
   simp only [castPtr]
   split <;> simp [hblk, hal, hoff, hba]
 
-/-- **A conversion between object pointer types**: the pointer `castPtr`
-keeps. -/
+/-- **A conversion between object pointer types** that the frontend
+elaborates as `.conv .pointerToPointer`: the pointer `castPtr` keeps. An
+identity cast, such as `(unsigned *)p` for `unsigned *p`, is elaborated
+as `.conv .cast` instead, for which `ptrVal` is `none`. -/
 theorem ptrVal_pconv {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {p : Ptr}
     (hp : ptrVal X m e = some p) :
     ptrVal X m (.mk (.conv .pointerToPointer e f₁ f₂) ty cat l) = castPtr X m e.ty.ty ty.ty p := by
@@ -153,7 +165,9 @@ the `namedObj` check, which finds the object only through named
 variables: this does not prove the C lvalue type unqualified (for
 `volatile struct S *p`, `p->x` is `volatile` under C17 6.5.2.3p4 even
 though this lemma applies); the reads check that through `intTy`/`ptrTy`
-of the lvalue's AST type and `ReadOK`'s block `volatile` ranges. -/
+of the lvalue's AST type (C17 6.5.2.3p3, p4) and `ReadOK`, which asks a
+block with no recorded `volatile` ranges at all (not only none in the
+range read). -/
 theorem volFree_member {e : Ast.Expr} {c : CompositeId} {i : Nat} {t : QualType} {l : SrcPos}
     (he : volFree X e = true)
     (hm : ∀ mb, memberOf (X.L.comps X.act.unit) c i = some mb → mb.type.quals.volatile = false) :

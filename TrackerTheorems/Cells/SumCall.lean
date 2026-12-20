@@ -21,7 +21,8 @@ of its call of `print_long`.
   6.5.2.2p4, 6.2.4p2); the step does not check its offset, and the
   argument's range comes from `ptrVal_addrE` and `sumCallee`.
 * With `SumSpec`, the call meets the generic callee interface
-  (`sumCallee`), returning `chainSum i`, from every memory with
+  (`sumCallee`), returning `chainSum i`, from every sound memory
+  (`MemOK`, which `CalleeSpec` asks beside the invariant) with
   `sum_chain`'s block live and the pool's block holding the chain
   (`SumInv`); `Keeps` keeps all three, below the caller's `m.next`.
 -/
@@ -96,7 +97,7 @@ generic callee interface says (`CalleeSpec`), given `sum_chain`'s
 specification (`SumSpec`): the call is made from an activation of unit
 `u`, with one argument expression of type `struct cell *` whose value is
 the pointer `16 * i` bytes into the pool's block, `i ≤ 63`, from a
-memory with `SumInv`. -/
+sound memory (`MemOK`) with `SumInv`. -/
 theorem sumCallee (hL : SumLink L u bs) (hS : SumSpec L E u bp) (log : List Event) (ha : a.unit = u)
     (hi : i ≤ 63) {es : Array Ast.Expr} (hty : es.toList.map (·.ty.ty) = [.pointer tCell]) :
     CalleeSpec L E log a (SumInv u bs bp) bs es sumFty [.ptr (.blk bp (16 * i))] (.int (chainSum i)) where

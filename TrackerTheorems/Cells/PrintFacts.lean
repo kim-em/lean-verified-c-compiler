@@ -12,9 +12,10 @@ body's pure expressions with the parameter's cell holding `x`: the
 condition `v >= 10`, and, for `x = n` non-negative, the
 argument `v / 10` of the recursive call and the argument
 `'0' + (int)(v % 10)` of the call of `putchar`, the code of `n`'s last
-decimal digit (signed division truncates the quotient toward zero, and
-`a % b` is what `a == (a / b) * b + a % b` leaves, C17 6.5.5p6; for a
-non-negative `n` both are `Nat`'s).
+decimal digit (for a nonzero divisor and a representable quotient,
+signed division truncates the quotient toward zero, and `a % b` is what
+`a == (a / b) * b + a % b` leaves, C17 6.5.5p5, p6; here the divisor is
+10 and `n` non-negative, so both are `Nat`'s).
 -/
 
 namespace TrackerTheorems.Cells

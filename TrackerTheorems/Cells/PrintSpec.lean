@@ -134,13 +134,15 @@ theorem PlBlocks.keeps {u bp bc : Nat} {m m₂ : Mem} (h : PlBlocks u bp bc m) (
 /-- **`print_long(n)` makes the calls of `putchar` for `decimal n`**
 (module documentation): for the link and environment `L`, `E` with
 `print_long`'s block `bp` and `putchar`'s `bc` in unit `u`, from
-`print_long`'s entry for a call with the `long` argument `n < 2 ^ 63`
+`print_long`'s entry for a call with the `long` argument
+`0 ≤ n < 2 ^ 63` (`n` a `Nat`)
 from the caller's memory `m` (sound, `MemOK`; with any definition of
 `putchar` already fixed one the calls agree with, `ExtInv`; with the blocks
 `PlBlocks`), with the traces of those calls in progress allowed (`P`)
 and every state waiting in a call of `putchar` allowed (`W`), a
-derivation of `Reach` to its return of no value, in any activation of
-`print_long` (`a'.fn = plDecl`), the calls made (`Writes (decimal n)`,
+derivation of `Reach` to its return of no value, the continuation given
+the activation this call returns in (of which it may use only
+`a'.fn = plDecl`), the calls made (`Writes (decimal n)`,
 each having returned as the contract allows) and `m` kept but for the
 definitions (`KeepsE`, which sets the whole external-definition map
 aside: no other external binding is promised kept), the memory sound and

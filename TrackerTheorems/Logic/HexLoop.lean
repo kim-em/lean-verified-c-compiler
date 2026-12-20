@@ -20,8 +20,9 @@ hexadecimal, most significant digit first, from the table
     for (i = 4 * (n - 1); i >= 0; i -= 4)
       putchar(hex[(x >> i) & 15u]);
 
-(`hxLoop`, its first clause a statement before it, as the frontend
-gives it), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
+(`hxLoop`: the `for` node with `ForInit.expr`, its first clause the
+statement before it in its block, as the frontend gives it; a loop
+written `for (; …)` has `ForInit.none` and is not covered), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
 `hexI 0 0`, the condition is false and no `putchar` call is made, C17
 6.8.5.3p1), in any function, its counter `i` an `int` and `x` an
 `unsigned`, both local variables with their cells, on the target
@@ -36,8 +37,9 @@ gives it), for `n ≤ 8` (for `n = 0` the counter starts at `-4`,
 * `hexLoop_spec`: from an invariant `Inv` the caller chooses, with
   `hinv` projecting its `HexFacts` (after `j` passes, the counter
   `hexI n j`, which is `4 * (n - 1 - j)` in `Int` (so `-4` at `j = n`),
-  `x`'s value `v`, the memory sound,
-  `putchar` and `hex` as they were), the loop makes the calls of
+  `x`'s value `v`, the memory sound, `putchar`'s block live with an
+  admissible definition bound if any (`ExtInv`), and `hex` a valid
+  table), the loop makes the calls of
   `putchar` for `hexText (hexShifts n) v` (`Common.Writes`, each
   answered as the contract allows), then the continuation goes on, or
   the environment idles or breaks its contract during a call.
@@ -99,7 +101,12 @@ abbrev hxDigit (x iv : String) (l : List SrcPos) : Expr :=
     (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (hxDecay l[0]! l[1]!) (hxIdx x iv (l.drop 6)) 1 false) hxPCC
       .rvalue l[2]!) true) hxCC .lvalue l[3]!) false false) hxC .rvalue l[4]!) false false) hxI .rvalue l[5]!
 
-/-- **The loop** `for (; i >= 0; i -= 4) putchar(hex[(x >> i) & 15u]);`. -/
+/-- **The loop** `for (i = …; i >= 0; i -= 4) putchar(hex[(x >> i) & 15u]);`
+as the frontend leaves it after it extracts the expression first clause
+`i = …` into the statement before the loop in its block: the `for` node
+with `ForInit.expr` (C17 6.8.5.3p1). A source loop with no first clause,
+`for (; i >= 0; i -= 4)`, is given `ForInit.none` instead and is not
+this node. -/
 abbrev hxLoop (x iv : String) (gnT gT : QualType) (lc ls ld : List SrcPos) (d e f : SrcPos) : Stmt :=
   .for (some (hxCond iv lc)) (some (hxStep iv ls))
     (.expr (call1E (.global "putchar" none) gnT d gT e (hxDigit x iv ld) hxPcFty false hxI .rvalue f)) .expr

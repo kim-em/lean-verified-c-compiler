@@ -20,8 +20,9 @@ sound (`MemOK`), with any fixed definition of `putchar` one the calls
 agree with (`ExtInv`), `N ≤ m₀.next`, and the blocks of `print_long`,
 `putchar`, `sum_chain` and `pool` (`PlBlocks`, `SumBlock`, `PoolBlock`:
 the pool's contents are not assumed, since `main` writes every byte it
-reads), and in its continuation any
-activation of `main`. `MainSpecOK`, the hypothesis `Theorem.lean`
+reads), and with a continuation that accepts the activation the run
+returns in, whenever its `.fn` is `mainDecl` (the entry activation is
+fixed by the run, not chosen by the caller). `MainSpecOK`, the hypothesis `Theorem.lean`
 takes, is that it holds given the specifications of `print_long` and
 `sum_chain` (`PrintSpec`, `SumSpec`).
 -/
@@ -48,9 +49,11 @@ documentation): from its entry in `m₀` (sound, with any definition of
 `putchar`, `sum_chain` and `pool` live, and the next block id past the
 globals'), with the traces of those calls in progress allowed (`P`) and
 every state waiting in a call of `putchar` allowed (`W`), a derivation
-of `Reach` from its entry to its `return 0`, in any activation of
-`main`, the calls made (`Writes output`), each having returned as the
-contract allows, from which the continuation goes on. -/
+of `Reach` from its entry to its `return 0`, the calls made
+(`Writes output`), each having returned as the contract allows, given
+a continuation that goes on from every such return whose activation's
+`.fn` is `mainDecl` (the activation is the one this run reaches; the
+continuation must accept it). -/
 def MainSpec (L : Linked) (E : EnvSpec) (u bpool bs bp bc N : Nat) : Prop :=
   ∀ {P : List Event → Prop} {W Q : State × List Event → Prop}, (∀ c, PutW c → W c) →
     ∀ (log₀ : List Event) (m₀ : Mem), MemOK m₀ → ExtInv L E u pcFty m₀ → PlBlocks u bp bc m₀ →

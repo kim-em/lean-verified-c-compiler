@@ -11,8 +11,10 @@ import VerifiedCCLogic.Lvalue
 
 `lhs = rhs` for an lvalue `lhs` that `locVal` locates (a variable, `*p`,
 an array element `a[i]`, a member `e.i` or `p->i`), of a non-volatile
-integer type other than `_Bool` (`intTy`) or of an object pointer type
-(`ptrTy`), with no `volatile` object declaration found through named
+integer type other than `_Bool` (`intTy`) or of an object or `void`
+pointer type (`ptrTy`, a `.ptr` access chunk; a function pointer, whose
+chunk is `.fnPtr`, is not covered, though C17 6.5.16.1p1 permits its
+assignment), with no `volatile` object declaration found through named
 variables (`volFree`, the `namedObj` check), whose bytes are a
 writable slot (`SlotAt`), and a right operand with a value: an integer
 (`pureVal`) or a pointer (`ptrVal`). It evaluates silently to the value
