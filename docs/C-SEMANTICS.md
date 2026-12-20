@@ -12683,7 +12683,12 @@ marked *(choice)*.
   `Driver.FrozenIntake`) until the frontend records only the effective
   promise (lean-c-frontend #379, which deletes this refusal when pinned;
   temporary until the frontend pin reaches lean-c-frontend d2e1ee74
-  (#379)).
+  (#379)). *Note (2026-12-21 AEDT, PR #978):* the pin now includes
+  d2e1ee7 (since `a467f1b8`), so where GCC ignores the promise the
+  frontend clears it too, with GCC's warning, and the unit is admitted
+  with no promise (`nr_ignored` in tests/run.sh: a redeclaration with
+  `pure`, the built-in `abs`, ...). The deletion of the refusal follows
+  as its own PR.
   Outside those refusals, the intake admits the promise, except on `main` (6.7.4p4) and on a
   function whose symbol is not its C name or is shared with another name
   of its unit (docs/design/SLICES.md, *`_Noreturn` functions*). The driver
