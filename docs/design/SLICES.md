@@ -1504,6 +1504,19 @@ A condition the frontend folds to arithmetic before the slice sees it
 reaches no check: `static F p = ((void *)f != 0) ? f : 0;` is admitted,
 its value correct, while the same initialiser on an automatic `p` is
 refused, `slice.conv` (#862, the frontend's kim-em/lean-c-frontend#367).
+The same folding (the frontend's `foldPtrConds`) gives a static
+initialiser's round trip through an integer, `static G g =
+(G)(unsigned long)impl;`, as one `pointerToPointer` between the two
+function pointer types, which F3b-i admits (6.3.2.3p8). The value the
+semantics gives, the same as `(G)impl`'s, is our implementation-defined
+choice for both steps (6.3.2.3p5, p6), a bit-preserving mapping that
+agrees with GCC's: docs/C-SEMANTICS.md, *Integers*, *Implementation-defined
+behaviour*, rows "integer to pointer" and "pointer to integer" (to a
+function pointer, `Mem.IntToFunPtr`, the function exposed at that
+address, here `impl`). The integer conversions are fn-ptr F5's, and the
+same initialiser on an automatic `g` is refused (`slice.conv`, until
+fn-ptr F5) until the frontend keeps the source's conversion kinds
+(kim-em/lean-c-frontend#451, #849).
 Refused for good or until
 fn-ptr F5: relational comparison (a constraint violation, 6.5.8p2; the
 frontend refuses it, `expr.type`), arithmetic (`slice.expr`), and
