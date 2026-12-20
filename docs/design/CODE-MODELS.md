@@ -1151,33 +1151,41 @@ names another, and that PR may refine, merge or replace them.
   export (C17 6.2.4p6). The ranges between active calls, which hold the
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.Mem.EnvOps.alloc`). `Mem.EnvOps.alloc` always
-  creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify.
-  The R3 premise (docs/TRUST.md, *The environment announces no
-  qualified object*, since PR C2a) states which: while an announcement
-  is live, no byte in its range belongs to an object or subobject whose
-  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
-  6.7.3). For example, a caller's `volatile int x` passed as
-  `(int *)&x` is not announced: the export would get an unqualified
-  writable block, and a read through a non-volatile lvalue, which C17
-  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
-  no type, so the source events cannot tell a qualified announcement
-  from an unqualified one; the premise restricts which real executions
-  the guarantee covers instead of being a source-level `envBad` case.
-  (#645's Q2 made a breach of a caller-side premise the environment's
-  violation, `envBad`; for qualified objects ruling R3(a) keeps the
-  premise instead. The stack-ownership violations are a different case,
-  `envBad`: summary; the exact rules are the held-stack note of
-  `VerifiedCCSpec/C/Env.lean`.)
-  Carrying source-level qualifiers in the announcement is the later
-  alternative, through Kim's review with the D4 text. Once announced,
+  creates a writable source block with no volatile bytes, also when
+  the announced storage is a host object defined `const` or `volatile`
+  (a caller's initialised `volatile int x = 1` passed as `(int *)&x`,
+  announced with `EnvOp.write`s of its bytes, say). The source is then
+  more defined than C17 6.7.3p7 makes it: the original qualifiers alone
+  make no otherwise permitted access undefined, so a store through a
+  non-`const` lvalue to a `const` object, or an access to `x` through a
+  non-volatile lvalue, is defined; the ordinary access and sequencing
+  rules still apply (docs/C-SEMANTICS.md, row c17-60 and restriction 8
+  (a)). That is sound: the erased qualifier adds no volatile-range
+  obligation, and refinement relates the observable behaviour under the
+  environment's contract as for any announced block. An announcement
+  of the image's read-only data is refused (`Open.Ops.alloc`), and an
+  announcement of other physically read-only storage is outside the
+  guarantee by the premise that announcements are of storage the
+  process can write (docs/TRUST.md); changes outside the modelled
+  steps are outside it too (docs/TRUST.md, *Volatile objects*). The R3
+  premise #645's PR C2a added for this case was removed (ledger
+  173 B), as no proof or soundness argument used it. (#645's Q2 made
+  breaches of the caller-side stack-ownership premises the
+  environment's violation, `envBad`; the exact rules are the held-stack
+  note of `VerifiedCCSpec/C/Env.lean`. The writability premise is not
+  one of them: it is a premise on the concrete environment,
+  docs/TRUST.md.)
+  A read-only announcement, so that a unit can dereference read-only
+  foreign storage that needs an announcement to get a block, is
+  restriction 8 (a)'s TODO (#926). Once announced,
   a stack buffer is a shared object. It must keep its contents between
   calls except for listed writes, and it must stay mapped with the
   access the contract grants it (read and write) until the
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
-  permits fault on the machine, and that is the environment's contract
-  violation too. Before PR C1, at the top level, `Open.bound` was
+  permits fault on the machine; that host breaks the ongoing premise
+  that announcements are of storage the process can write
+  (docs/TRUST.md). Before PR C1, at the top level, `Open.bound` was
   the fixed stack top, `Open.Scribble` allowed unlisted changes below
   it, and `Open.EnvMem` ran it again after the listed operations. The
   draft therefore keeps `Scribble` off every live announced range, as
@@ -2063,14 +2071,15 @@ Each PR is reported before it starts.
    `Image.visible`, and no listed write (an update to an announced
    buffer) may touch them either, so a trace that changes them, by a
    listed write or an unlisted one, is outside the guarantee. They are
-   reserved against announcements too, on both sides of the allocation
-   contract. The source's `C.Mem.EnvOps.alloc` and the machine's
-   `Mem.EnvOps.alloc` refuse an announced buffer that meets them, as
-   they refuse one in our image. Otherwise a host could announce the
-   bytes of a read-only `.dynsym` outside RELRO, which
-   `Elf.File.rawSections` omits and `Image.readOnly` does not reserve,
-   and pass them to an export as writable storage. Then the source
-   would have writable storage where the real page is read-only.
+   reserved against announcements too, as a premise on the concrete
+   environment; it is not one of the allocation guards
+   (`C.Mem.EnvOps.alloc` over `C.EnvSpec.area`, and `Open.Ops.alloc`).
+   Where those guards hold, both models admit an announcement of the
+   bytes of a `.dynsym` outside RELRO, which `Elf.File.rawSections`
+   omits and `Image.readOnly` does not reserve; this premise excludes
+   it, and so, for a physically read-only page, does the general
+   premise that announcements are of storage the process can write
+   (docs/TRUST.md).
 
    The compiled image itself is covered the same way, with one
    distinction. Throughout the run, our pieces stay mapped and keep the
