@@ -266,7 +266,7 @@ theorem litHold_nc {v : Val} {e : Ast.Expr} : ∀ {sts : List InitStep} {hs : Li
     rcases hr with rfl | hr
     · exact hh _ List.mem_cons_self
     · exact litHold_nc (fun r hr => hh r (List.mem_cons_of_mem _ hr)) r hr
-  | [], hs, hh | _ :: _, [], hh => by simpa [litHold] using hh
+  | [], hs, hh | _ :: _, [], hh => by simp [litHold]
 
 set_option maxHeartbeats 8000000 in
 theorem red_nc {X : Ctx} {r : RExpr} {m : Mem} {r' : RExpr} {m' : Mem} (h : Red X r m r' m') (hr : rNC r = true) :
@@ -344,7 +344,7 @@ theorem rNC_plugRed {e r r' e' : RExpr} (h : PlugRed e r r' e') (he : rNC e = tr
 set_option maxHeartbeats 8000000 in
 theorem atomicStep_nc {X : Ctx} {r : RExpr} {m : Mem} {acc : AtomicAcc} {r' : RExpr} {m' : Mem}
     (h : AtomicStep X r m acc r' m') (hr : rNC r = true) : rNC r' = true := by
-  cases h <;> simp_all [rNC, nodeNC, rListNC_iff, exprNC]
+  cases h <;> simp_all [rNC, nodeNC, rListNC_iff]
 
 /-- No call in one initialisation step. -/
 def stepNC : InitStep → Bool

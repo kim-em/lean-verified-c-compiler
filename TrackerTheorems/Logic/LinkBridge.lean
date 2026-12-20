@@ -206,3 +206,18 @@ theorem _root_.VerifiedCC.C.CImplementsFrom.link (hx : Extends E L L') (hnc : L.
     exact absurd (h₀.trans (by rw [hx.funDefs_eq hdefs h₀])) hdefs'
 
 end VerifiedCC.Logic.Link
+
+namespace VerifiedCC.Logic.Link
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic.CallIn
+
+/-- `CImplementsFrom.link` for a body that returns in the memory it starts
+in (`BodyRetOK`, as `cImplements_of_exec_ret` asks). -/
+theorem _root_.VerifiedCC.C.CImplementsFrom.link_ret {E : EnvSpec} {L L' : Linked} (hx : Extends E L L')
+    (hnc : L.NoCalls) {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+    (hdefs : L.funDefs sym = [(u, d, body)]) (hvol : hasVolParam body = false) (hf : RetFacts L (Act.start u d body) n)
+    (hB : BodyRetOK L E spec u d body n) :
+    CImplementsFrom L' E (fun m => m.EnvClosed ∧ NB L.units.length m) sym spec :=
+  CImplementsFrom.link hx hnc hdefs hvol hf hB.bodyOK
+
+end VerifiedCC.Logic.Link

@@ -873,16 +873,11 @@ def BodyRetOK (L : Linked) (E : EnvSpec) (spec : CallSpec) (u : Nat) (d : Functi
         k.scopes = bs ∧ PostOf spec (entryOf m log args ops) log (.callIn fa args ops lo top) (abiInt n x) (m₃.freeAll bs))
       (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃)
 
-/-- **The call-in bridge, for bodies that return in the memory they
-start in**: the memory obligations of `RetOK` are discharged by the
-bridge (`bindParams_freeAll`). -/
-theorem cImplements_of_exec_ret {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
-    {n : Nat} (hdefs : L.funDefs sym = [(u, d, body)])
-    (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hvol : hasVolParam body = false)
-    (hf : RetFacts L (Act.start u d body) n) (hB : BodyRetOK L E spec u d body n) :
-    CImplements L E sym spec := by
-  refine cImplements_of_exec hdefs hcov hvol hf
-    fun stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb => ?_
+/-- A body that meets `BodyRetOK` meets `BodyOK`: the memory obligations
+of `RetOK` are discharged by the bridge (`bindParams_freeAll`). -/
+theorem BodyRetOK.bodyOK {spec : CallSpec} {u : Nat} {d : FunctionDecl} {body : FunctionBody} {n : Nat}
+    (hB : BodyRetOK L E spec u d body n) : BodyOK L E spec u d body n := by
+  intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb
   have hw₂ := (VerifiedCC.Proof.CStep.ofAbiList_pres hd hw).1
   obtain ⟨e1, e2, e3⟩ := ofAbiList_fields hd
   have hc₂ := envClosed_of_eq e1 e2 e3 hc
@@ -890,5 +885,14 @@ theorem cImplements_of_exec_ret {spec : CallSpec} {sym : Sym} {u : Nat} {d : Fun
   refine (hB stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs hs hw₀ hw hc hinv hta hops hcon ht hp had hd hb).mono ?_
   rintro _ ⟨x, k, rfl, hsc, hpost⟩
   exact retOK_of_envClosed rfl rfl (by rw [hsc]; exact hw₃) (by rw [hsc]; exact hc₃) (by rw [hsc]; exact hpost)
+
+/-- **The call-in bridge, for bodies that return in the memory they
+start in** (`BodyRetOK.bodyOK`). -/
+theorem cImplements_of_exec_ret {spec : CallSpec} {sym : Sym} {u : Nat} {d : FunctionDecl} {body : FunctionBody}
+    {n : Nat} (hdefs : L.funDefs sym = [(u, d, body)])
+    (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) (hvol : hasVolParam body = false)
+    (hf : RetFacts L (Act.start u d body) n) (hB : BodyRetOK L E spec u d body n) :
+    CImplements L E sym spec :=
+  cImplements_of_exec hdefs hcov hvol hf hB.bodyOK
 
 end VerifiedCC.Logic.CallIn

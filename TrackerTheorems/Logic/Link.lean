@@ -7,9 +7,16 @@ import VerifiedCC.Proof.CallSpec.TopLevel
 import TrackerTheorems.Logic.VaSlots
 
 /-!
-# Link monotonicity for the call-in bridge (#913)
+# Link monotonicity for the call-in bridge (#913): the reads
 
-Work in progress: the read agreement of a link and its extension.
+What the semantics reads of a link at one unit (`AgreeAt`), the
+extension relation (`Extends`, the premises (b-nr) and (c) of #913), the
+slot bound `NB`, and the transports of the expression-level relations
+(`Red`, `RedUB`, `RedStar`, `AtomicStep`, `AtomicUBSome`) and of the
+statement-level ones the step uses, between a link and an extension
+that agree at the activation's unit (`CtxAgree`). `LinkStep.lean`
+transports the step, `LinkExec.lean` executions, and `LinkBridge.lean`
+proves `CImplementsFrom.link`.
 -/
 
 namespace VerifiedCC.Logic.Link
@@ -142,9 +149,9 @@ end Compat
 /-- **`L'` extends `L`** for the call-in bridge (#913, the premises
 agreed there): `L`'s units are a prefix of `L'`'s, with the same target
 and the same profile at every index; `L`'s units resolve their names and
-string literals in `L'` as in `L` (c); and an
-added declaration of an external function `L` defines is `_Noreturn`
-only if one of `L`'s is (b-nr). -/
+string literals in `L'` as in `L` (c); and a function of linkage
+`none` symbol that `L` defines has a `_Noreturn` declaration in `L'`
+only if it has one in `L` (b-nr). -/
 structure Extends (E : EnvSpec) (L L' : Linked) : Prop where
   target : L'.target = L.target
   profile : L'.profile = L.profile
@@ -162,7 +169,7 @@ theorem units_lt (h : Extends E L L') {u : Nat} (hu : u < L.units.length) : L'.u
   obtain ⟨t, ht⟩ := h.pre
   rw [← ht, List.getElem?_append_left hu]
 
-theorem units_ge (h : Extends E L L') {u : Nat} (hu : L.units.length ≤ u) : L.units[u]? = none :=
+theorem units_ge (_h : Extends E L L') {u : Nat} (hu : L.units.length ≤ u) : L.units[u]? = none :=
   List.getElem?_eq_none hu
 
 theorem agreeAt (h : Extends E L L') {u : Nat} (hu : u < L.units.length) : AgreeAt L L' u :=
@@ -399,7 +406,7 @@ theorem redUB_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.un
 
 set_option maxHeartbeats 8000000 in
 theorem atomicStep_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
-    {acc : AtomicAcc} {r' : RExpr} {m' : Mem} (hN : NB B m) (h : AtomicStep ⟨L, a⟩ r m acc r' m') :
+    {acc : AtomicAcc} {r' : RExpr} {m' : Mem} (_hN : NB B m) (h : AtomicStep ⟨L, a⟩ r m acc r' m') :
     AtomicStep ⟨L', a⟩ r m acc r' m' := by
   agree_setup
   have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' :=
@@ -410,7 +417,7 @@ theorem atomicStep_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L'
 
 set_option maxHeartbeats 8000000 in
 theorem atomicUBSome_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
-    (hN : NB B m) (h : AtomicUBSome ⟨L, a⟩ r m) : AtomicUBSome ⟨L', a⟩ r m := by
+    (_hN : NB B m) (h : AtomicUBSome ⟨L, a⟩ r m) : AtomicUBSome ⟨L', a⟩ r m := by
   agree_setup
   have hRed : ∀ {r m r' m'}, NB B m → Red ⟨L', a⟩ r m r' m' → Red ⟨L, a⟩ r m r' m' :=
     fun hn h => red_agree hA.symm hn h
