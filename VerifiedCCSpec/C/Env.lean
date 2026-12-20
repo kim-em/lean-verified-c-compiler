@@ -160,8 +160,11 @@ inductive Event where
   5.1.2.3p6): one indivisible access to the object at address `addr`,
   which reads `old` and writes `new`, as ABI values (`VolAbi`). It is one
   event, not a read and a write, since no other access can come between
-  the two (GCC emits one locked `xchg`; `Step.atomicVol`,
-  `AtomicVolStep.exchange`). The target relation (`Target.Abi.AccsMatch`)
+  the two (`Step.atomicVol`, `AtomicVolStep.exchange`, for the
+  exchanges the C semantics supports in value form). For comparison,
+  GCC emits an inline exchange of a type such as `_Atomic int` as one
+  locked `xchg`, and calls `__atomic_exchange_16` for a 16-byte type and
+  the generic `__atomic_exchange` for a wider one. The target relation (`Target.Abi.AccsMatch`)
   has no case for it yet: the intake refuses every atomic operation. -/
   | volRMW (addr : Nat) (old new : AbiVal)
   -- GNU inline assembly (docs/C-SEMANTICS.md, *Inline assembly*): an

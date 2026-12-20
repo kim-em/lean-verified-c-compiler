@@ -39,7 +39,7 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     (hu : E.P[a.unit]? = some un) (hf : un.funcs[fi]? = some a.fn) (hfi : fidx E a = fi)
     (hb : a.fn.block l = some b) (hdrop : b.body.drop k = i :: is)
     (hpc : s.pc = E.addr (E.pl.body a.unit (fidx E a) l k)) (henv : EnvForeign E.I ctl)
-    {pre post : Code} {i' : _root_.Instr} (hcode : (ectxOf E a.unit fi a.fn).instr i = pre ++ .instr i' :: post)
+    {pre post : Code} {i' : _root_.Instr} (hcode : (ectxOf E a.unit fi a.fn).instrAt l k i = pre ++ .instr i' :: post)
     {Q1 : MachineData → Prop}
     (hw : SeqWp E.I.base (fun _ => False) Q1 (E.addr (E.pl.body a.unit fi l k)) (sized pre) s.data)
     (hlast : ∀ t : MachineState, t.pc = E.addr (E.pl.body a.unit fi l k + pre.length) →
@@ -59,7 +59,7 @@ theorem simAt_body_last {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
     SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := by
   subst hfi
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
-  rw [hdrop, List.flatMap_cons, hcode] at hpl hrun
+  rw [hdrop, bodyFrom_cons, hcode] at hpl hrun
   simp only [List.append_assoc, List.cons_append, sized_append, sized_cons] at hpl hrun
   have hpl1 := hpl.append.1
   have hrun1 := hrun.append.1

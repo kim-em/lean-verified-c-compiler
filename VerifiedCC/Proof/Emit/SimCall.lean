@@ -1818,13 +1818,13 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
   have hco : c.o = E.opts a.unit := by rw [← hcdef]; rfl
   have hcf : c.fns = E.fns a.unit := by rw [← hcdef]; rfl
-  have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
+  have hsplit : sized (c.bodyFrom l k (b.body.drop k) ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
       sized (stackArgs (fctx E a) args ++ argMoves (fctx E a) args ++
         (sseMoves (fctx E a) args ++ [alSet (sseArgs args).length])) ++
         ⟨callRel (callLabel (E.opts a.unit) (E.fns a.unit) f), dirSize (callRel (callLabel (E.opts a.unit) (E.fns a.unit) f))⟩ ::
-        sized (callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++ is.flatMap c.instr ++
+        sized (callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++ c.bodyFrom l (k + 1) is ++
           (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
-    rw [hcode, List.flatMap_cons, instr_call]
+    rw [hcode, bodyFrom_cons, instr_call c l k]
     simp only [callPre, hcfr, hco, hcf, sized_append, List.append_assoc]
     rfl
   rw [hsplit] at hpl hrun
@@ -1870,7 +1870,7 @@ theorem simAt_call_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : Ext
     (callState_of hP.valid hrs hi hhp hdf hMA hbody he hl hx hsl hal) hfit
     (fun hint hfd => callsOut_call hb hk hint (findDirect_none_ne hbody.2.2.2.frameOK.1 hfd))
   -- the return address
-  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.call f args ret)).length =
+  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) l k (.call f args ret)).length =
       (sized (stackArgs (fctx E a) args ++ argMoves (fctx E a) args ++
         (sseMoves (fctx E a) args ++ [alSet (sseArgs args).length]))).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton, List.length_cons,
@@ -2000,12 +2000,12 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
   obtain ⟨post, hpl, hrun⟩ := placed_from hP hu hf hb henv k
   generalize hcdef : ectxOf E a.unit (fidx E a) a.fn = c at hpl hrun
   have hcfr : c.toFCtx = fctx E a := by rw [← hcdef]; rfl
-  have hsplit : sized ((b.body.drop k).flatMap c.instr ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
+  have hsplit : sized (c.bodyFrom l k (b.body.drop k) ++ (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) =
       sized (stackArgs (fctx E a) args ++ argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g ++
         (sseMoves (fctx E a) args ++ [alSet (sseArgs args).length])) ++ ⟨callReg .r10, dirSize (callReg .r10)⟩ ::
-        sized (callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++ is.flatMap c.instr ++
+        sized (callRet c.toFCtx (Mx.Instr.retFlt ret) (Mx.Instr.retReg ret) ++ c.bodyFrom l (k + 1) is ++
           (c.term (2 * (blocksBefore l a.fn.blocks).length) b.term).1 ++ post) := by
-    rw [hcode, List.flatMap_cons, instr_callInd]
+    rw [hcode, bodyFrom_cons, instr_callInd c l k]
     simp only [callPre, hcfr, sized_append, List.append_assoc]
     rfl
   rw [hsplit] at hpl hrun
@@ -2076,7 +2076,7 @@ theorem simAt_callInd_body {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : 
   rintro t hk' hc' htpc ⟨he, hl, hx, hr, hsl, hal⟩
   refine ev_call_indirect hP hC hX hN hGB hk' hc' htpc ?_ hcs hcall hhp
     (callState_of hP.valid hrs hi hhp hdf hMA hbody he hl hx hsl hal) hr hcoI hsrc
-  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) (.callInd g args ret)).length =
+  have hpre : (callPre (ectxOf E a.unit (fidx E a) a.fn) l k (.callInd g args ret)).length =
       (sized (stackArgs (fctx E a) args ++ argMoves (fctx E a) args ++ (fctx E a).ldV .r10 g ++
         (sseMoves (fctx E a) args ++ [alSet (sseArgs args).length]))).length + 1 := by
     rw [hcdef]; simp only [callPre, hcfr, sized_length, List.length_append, List.length_singleton, List.length_cons,
