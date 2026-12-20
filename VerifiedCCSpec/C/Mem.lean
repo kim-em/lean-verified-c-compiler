@@ -753,16 +753,17 @@ the start of an object that immediately follows it in the address
 space, 6.5.9p6), C17 does not say how 7.1.4p1's
 restriction to modifiable storage applies when nothing is accessed; the
 model checks the writability of the block it is just past, so each
-candidate of an ambiguous pointer is judged by its own block. A pointer
-into a `const` object (every bit of the byte it points at `const`,
-`Block.ConstAt`) is no valid destination; one into a block a `const`
-bit-field shares a byte with, or a candidate of an ambiguous pointer,
-is judged by the block's kind alone: more defined than C17 for a
-pointer to a `const` member (docs/C-SEMANTICS.md, `c17-7`), until
-decision 52. -/
+candidate of an ambiguous pointer is judged by its own block. A block
+`const` at every bit (`Block.ConstAt`: a `const` object) is no valid
+destination, whatever the pointer designates in it. One with a bit that
+is not `const` is, even for a pointer to its `const` member: the pointer
+may also designate a writable enclosing object, and the model does not
+know which subobject it designates (more defined than C17 for a pointer
+that designates only the `const` member, docs/C-SEMANTICS.md, `c17-7`,
+until decision 52). -/
 def ZeroDst (m : Mem) (p : Ptr) (b : BlockId) : Prop :=
   ZeroArg m p b ∧ ∃ blk, m.blocks b = some blk ∧ blk.isWritable ∧
-    ∀ off, p = .blk b off → ¬ (off < blk.size ∧ ∀ k < 8, blk.ConstAt off k)
+    ¬ (0 < blk.size ∧ ∀ j < blk.size, ∀ k < 8, blk.ConstAt j k)
 
 /-- What a check that accesses no byte learns about a pointer `p`, valid
 as `ok p b`. A block pointer learns nothing. An ambiguous one valid under

@@ -88,9 +88,13 @@ structure StartBlock (gs : List IR.Cfg.Unit) (FL : FlatLayout) (s : C.Sym) (blk 
   unitOwned : blk.owner = .unit →
     (∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ y.init.isSome ∧ symOfRef u y.name = s) ∨
     (∃ u fn, (u, fn) ∈ funcsOf gs ∧ symOfRef u fn.name = s)
-  /-- A writable object is not a read-only object of the units. -/
-  writable : blk.kind = .object true → ∀ u g y, gs[u]? = some g → y ∈ g.globals →
-    symOfRef u y.name = s → y.readOnly = false
+  /-- A block a store may write (`wSel`: of a writable kind, and not
+  `const` at every bit) is no initialised read-only object of the units,
+  and some object of the units for its symbol is not read-only (so its
+  bytes lie in a writable section). -/
+  writable : wSel blk = true →
+    (∀ u g y, gs[u]? = some g → y ∈ g.globals → y.init.isSome → symOfRef u y.name = s → y.readOnly = false) ∧
+    ∃ u g y, gs[u]? = some g ∧ y ∈ g.globals ∧ symOfRef u y.name = s ∧ y.readOnly = false
   /-- A function block is a function symbol's, and says whether a unit
   defines it. -/
   func : ∀ uo x, blk.kind = .function uo x → blk.owner ≠ .envHeap ∧ isFuncSym gs s = true ∧ FunKindOK gs s uo x
@@ -257,10 +261,6 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     intro b blk a i hb _ ho hw hta hi
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
-    have hk : blk.kind = .object true := by
-      cases hk' : blk.kind with
-      | object w => simp [Block.isWritable, hk'] at hw; rw [hw]
-      | function => simp [Block.isWritable, hk'] at hw
     cases hro : readOnlyB gs FL (a + i) with
     | false => rfl
     | true =>
@@ -269,13 +269,13 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
       obtain ⟨⟨g, u⟩, hgu, hro⟩ := List.any_eq_true.1 hro
       obtain ⟨y, hy, hro⟩ := List.any_eq_true.1 hro
       simp only [Bool.and_eq_true] at hro
-      obtain ⟨⟨hro, -⟩, hrange⟩ := hro
+      obtain ⟨⟨hro, hinit⟩, hrange⟩ := hro
       have hg := mem_zipIdx hgu
       split at hrange
       · rename_i c hc
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hrange
         by_cases e : symOfRef u y.name = s
-        · have := hS.writable hk u g y hg hy e; rw [this] at hro; cases hro
+        · have := (hS.writable hw).1 u g y hg hy hinit e; rw [this] at hro; cases hro
         · have := hwf.disjoint s blk.size _ y.size a c hS.size (global_mem_symsOf hg hy) (Ne.symm e) hta hc
           unfold Meets at this; omega
       · cases hrange
@@ -296,13 +296,8 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     intro b blk a hb _ _ hw hta i hi
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
-    have hk : blk.kind = .object true := by
-      cases hk' : blk.kind with
-      | object w => simp [Block.isWritable, hk'] at hw; rw [hw]
-      | function => simp [Block.isWritable, hk'] at hw
-    obtain ⟨u, g, y, hg, hy, e⟩ := hS.object true hk
+    obtain ⟨u, g, y, hg, hy, e, hro⟩ := (hS.writable hw).2
     have hsz := hwf.oneSize _ _ _ hS.size (e ▸ global_mem_symsOf hg hy)
-    have hro := hS.writable hk u g y hg hy e
     unfold writableB
     refine Bool.or_eq_true_iff.2 (.inl (Bool.or_eq_true_iff.2 (.inr ?_)))
     refine List.any_eq_true.2 ⟨(g, u), List.mk_mem_zipIdx_iff_getElem?.2 hg, ?_⟩

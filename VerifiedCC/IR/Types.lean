@@ -89,14 +89,14 @@ memory bridge it is a fixed range of the function's frame. -/
 abbrev SlotId := Nat
 
 /-- The declaration of a slot: the object's size and alignment in bytes,
-from the frontend's layout, and whether the object may be modified (a
-`const` object's block is read-only, as the C semantics' `localKind`:
-C11 6.7.3p6; its initialisation, `Instr.init`, is no modification). -/
+from the frontend's layout. Its block is `object true`, as in the C
+semantics; which of its bits may be modified is its declared type's
+(`type`, `C.Block.ConstAt`: C17 6.7.3p6; its initialisation,
+`Instr.init`, is no modification). -/
 structure SlotDecl where
   id : SlotId
   size : Nat
   align : Nat
-  writable : Bool := true
   /-- The bytes of the object's volatile-qualified subobjects
   (`C.volRanges`), which its block records (`C.Mem.Block.volatile`). -/
   volatile : List (Nat × Nat)
@@ -135,12 +135,13 @@ has no static size; its alignment is `DynDecl.align`, 16: the alignment
 V10 admits (the System V AMD64 ABI asks at least 16 of a variable length
 array; C's `vlaAlign al` is `max al 16`, so more for a stricter element
 or `_Alignas`, which V10 leaves out of the admitted slice), and its block
-has no volatile bytes (V5). `writable` is
-false for a `const` array (C's `vlaKind`). A function keeps its dynamic
+has no volatile bytes (V5). Its block is `object true` with no
+declared type (`.untyped`, docs/design/VLA.md), so every byte is
+writable: no less defined than the C semantics' block, which is `const`
+only where its instantiated type says. A function keeps its dynamic
 slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
 structure DynDecl where
   id : SlotId
-  writable : Bool := true
   deriving DecidableEq, Repr
 
 /-- The alignment of every dynamic slot's instance: V10's 16 (the ABI's

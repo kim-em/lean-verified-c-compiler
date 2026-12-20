@@ -45,7 +45,7 @@ the rules this file tests, all of them `Cfg`'s own:
   does not), `alloca_zero_twice_ret` (two one-byte blocks,
   dying in allocation order after the static instance), `alloca_fail_size`,
   `dynAlloc_rebinds` (a new instance after the old one's end rebinds the
-  slot), `dynAlloc_readonly` (a `const` array's block);
+  slot), `dynAlloc_untyped` (a `const` array's block, untyped);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
@@ -101,7 +101,7 @@ def charsQ (n : Nat) : LeanCFrontend.Ast.QualType := .mk (.array (.mk (.int .cha
 and the given blocks. -/
 def fn (sig : Sig) (blocks : List (Label × Block)) : Func :=
   { name := ⟨"f", false⟩, sig,
-    slots := [⟨0, 4, 4, true, [], false, intQ⟩, ⟨1, 4, 4, true, [], false, intQ⟩, ⟨2, 2 ^ 64, 1, true, [], false, charsQ (2 ^ 64)⟩],
+    slots := [⟨0, 4, 4, [], false, intQ⟩, ⟨1, 4, 4, [], false, intQ⟩, ⟨2, 2 ^ 64, 1, [], false, charsQ (2 ^ 64)⟩],
     params := [], entry := 0, blocks }
 
 def blkRet (v : Option AExpr) : Block := { params := [], body := [], term := .ret v }
@@ -512,7 +512,7 @@ def sz (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
 
 /-- A function with the slots of `fn`, the writable dynamic slots 3 and
 4, and the read-only dynamic slot 6 (a `const` array). -/
-def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [⟨3, true⟩, ⟨4, true⟩, ⟨6, false⟩] }
+def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [⟨3⟩, ⟨4⟩, ⟨6⟩] }
 
 /-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/
 theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n + 16 ≤ Mem.addrBound) :
@@ -539,7 +539,7 @@ theorem dynAlloc_front (E : EnvSpec) :
     ∃ a', Step R [] E [] (.run [.dynAlloc 3 (sz 4)] (.ret none) (act dynFn Temps.init (live := [7])) [] Mem.empty) none
       (.run [] (.ret none) a' [] (allocDyn Mem.empty 4 (.object true)).1) ∧ a'.live = [0, 7] ∧ a'.slots 3 = some 0 ∧
       ((allocDyn Mem.empty 4 (.object true)).1.blocks 0).map (fun b => (b.size, b.align, b.alive)) = some (4, 16, true) :=
-  ⟨_, .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl, rfl, rfl⟩
+  ⟨_, .dynAlloc (sz := 4) (d := ⟨3⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl, rfl, rfl⟩
 
 /-- A request of no bytes allocates one (`C.vlaBytes`: the block of a
 zero-length array is still an object of its own). -/
@@ -548,18 +548,18 @@ theorem dynAlloc_zero_bytes (E : EnvSpec) :
       (.run [] (.ret none) { act dynFn Temps.init with slots := setSlot (fun _ => none) 3 0, live := [0] } []
         (allocDyn Mem.empty 0 (.object true)).1) ∧
       ((allocDyn Mem.empty 0 (.object true)).1.blocks 0).map (·.size) = some 1 :=
-  ⟨.dynAlloc (sz := 0) (d := ⟨3, true⟩) rfl rfl ⟨_, allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
+  ⟨.dynAlloc (sz := 0) (d := ⟨3⟩) rfl rfl ⟨_, allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
 
 /-- A dynamic allocation whose size is indeterminate is undefined (as C's
 `vlaAllocUB`). -/
 theorem dynAlloc_indet_ub (E : EnvSpec) (m : Mem) :
     Step R [] E [] (.run [.dynAlloc 3 (.temp ⟨0⟩)] (.ret none) (act dynFn Temps.init) [] m) none .wrong :=
-  .dynAllocUB (d := ⟨3, true⟩) rfl fun ⟨_, h, _⟩ => by cases h
+  .dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => by cases h
 
 /-- A block no placement can hold (`2 ^ 64 - 1` bytes) is undefined. -/
 theorem dynAlloc_unplaceable_ub (E : EnvSpec) (m : Mem) :
     Step R [] E [] (.run [.dynAlloc 3 (sz (2 ^ 64 - 1))] (.ret none) (act dynFn Temps.init) [] m) none .wrong := by
-  refine .dynAllocUB (d := ⟨3, true⟩) rfl ?_
+  refine .dynAllocUB (d := ⟨3⟩) rfl ?_
   rintro ⟨n, hn, pl, hpl, -⟩
   cases hn
   have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
@@ -698,7 +698,7 @@ checked first, as C's array has none to allocate). -/
 theorem dynAlloc_fail_size (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
     Step R [] E [] (.run [.dynAlloc 3 szFail] (.ret none) (act dynFn Temps.init) [] m) none .wrong ∧
       ¬ Step R [] E [] (.run [.dynAlloc 5 szFail] (.ret none) (act dynFn Temps.init) [] m) l s' := by
-  refine ⟨.dynAllocUB (d := ⟨3, true⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_⟩
+  refine ⟨.dynAllocUB (d := ⟨3⟩) rfl fun ⟨_, h, _⟩ => ?_, fun h => ?_⟩
   · cases h
   · cases h with
     | dynAlloc _ hd _ => cases hd
@@ -795,7 +795,7 @@ def memOut : Mem :=
     next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A pointer-returning function with the dynamic slot 3. -/
-def ptrDynFn : Func := { ptrFn with dyns := [⟨3, true⟩] }
+def ptrDynFn : Func := { ptrFn with dyns := [⟨3⟩] }
 
 def aOut : Act :=
   act ptrDynFn (Temps.init.set ⟨_, xp⟩ (.ptr (.blk 1 0))) (fun s => if s = 3 then some 1 else if s = 0 then some 2 else none)
@@ -928,9 +928,9 @@ theorem alloca_fits_boundary (E : EnvSpec) :
         .wrong := by
   have e : R.eval ((act dynFn Temps.init).ctx []) (act dynFn Temps.init).temps (sz (Mem.addrBound - 15)) =
       some (.int (Mem.addrBound - 15 : Nat)) := by decide
-  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3, true⟩) (by decide) rfl
+  refine ⟨⟨_, .dynAlloc (sz := (Mem.addrBound - 16 : Nat)) (d := ⟨3⟩) (by decide) rfl
       ⟨_, allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
-    .dynAllocUB (d := ⟨3, true⟩) rfl ?_,
+    .dynAllocUB (d := ⟨3⟩) rfl ?_,
     ⟨_, .alloca (sz := (Mem.addrBound - 16 : Nat)) (by decide) ⟨_, allocDyn_consistent _ _ (by decide)⟩, fun h => by cases h⟩,
     .allocaUB ?_⟩ <;>
   · rintro ⟨n, hn, pl, hpl, -⟩
@@ -999,17 +999,18 @@ theorem dynAlloc_rebinds (E : EnvSpec) :
       Step R [] E [] (.run [.free [3], .dynAlloc 3 (sz 4)] (.ret none) a₁ [] mR1) none (.run [.dynAlloc 3 (sz 4)] (.ret none) a₂ [] mR2) ∧
       Step R [] E [] (.run [.dynAlloc 3 (sz 4)] (.ret none) a₂ [] mR2) none (.run [] (.ret none) a₃ [] mR3) ∧
       a₁.slots 3 = some 0 ∧ a₂.live = [] ∧ a₃.slots 3 = some 1 ∧ a₃.live = [1] ∧ mR3.aliveB 0 = false ∧ mR3.aliveB 1 = true :=
-  ⟨_, _, _, .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
-    .free, .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl
+  ⟨_, _, _, .dynAlloc (sz := 4) (d := ⟨3⟩) rfl rfl ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
+    .free, .dynAlloc (sz := 4) (d := ⟨3⟩) rfl rfl
       ⟨_, consistent_spread (((spread_empty.allocDyn (by decide) _).freeAll [0]).allocDyn (by decide) _)⟩,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A read-only dynamic slot (6, a `const` array) gets a read-only block
-(`DynDecl.writable`, as C's `vlaKind`). -/
-theorem dynAlloc_readonly (E : EnvSpec) :
+/-- A dynamic slot (6, of a `const` array) gets a writable block with no
+declared type (`allocDyn`: the IR's block is no less defined than C's,
+which is read-only by its instantiated type). -/
+theorem dynAlloc_untyped (E : EnvSpec) :
     ∃ a', Step R [] E [] (.run [.dynAlloc 6 (sz 4)] (.ret none) (act dynFn Temps.init) [] Mem.empty) none
-      (.run [] (.ret none) a' [] (allocDyn Mem.empty 4 (.object false)).1) ∧
-      ((allocDyn Mem.empty 4 (.object false)).1.blocks 0).map (·.kind) = some (.object false) :=
-  ⟨_, .dynAlloc (sz := 4) (d := ⟨6, false⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+      (.run [] (.ret none) a' [] (allocDyn Mem.empty 4 (.object true)).1) ∧
+      ((allocDyn Mem.empty 4 (.object true)).1.blocks 0).map (fun b => (b.kind, b.ty)) = some (.object true, .untyped) :=
+  ⟨_, .dynAlloc (sz := 4) (d := ⟨6⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
 
 end VerifiedCC.IR.Cfg.SemTests

@@ -200,12 +200,12 @@ def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
 
 def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
 
-def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1, true⟩] }
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1⟩] }
 
 theorem dyn_shape_refused :
     ShapeExtra.check (unitOf dynFn16) = false ∧
       FuncExtra.check { dynFn16 with dyns := [] } = false ∧
-      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1⟩] } = false ∧
       ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
 
 /-- Each dynamic form alone, in an otherwise static function with no
@@ -235,7 +235,7 @@ declaration alone (`dynFn16` without its `dynAlloc`). -/
 theorem dyn_forms_not_progOk :
     ¬ Bridge.ProgOk [unitOf dynAllocOnly] ∧ ¬ Bridge.ProgOk [unitOf allocaOnly] ∧
       ¬ Bridge.ProgOk [unitOf ptrAddDynOnly] ∧ ¬ Bridge.ProgOk [unitOf ptrDiffDynOnly] ∧
-      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1, true⟩] }] := by
+      ¬ Bridge.ProgOk [unitOf retFirstOnly] ∧ ¬ Bridge.ProgOk [unitOf { fn1 [] ret7 with dyns := [⟨1⟩] }] := by
   refine ⟨not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_, not_progOk ?_⟩ <;>
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isDyn, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1]

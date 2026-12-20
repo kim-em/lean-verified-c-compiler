@@ -371,16 +371,16 @@ System V AMD64 ABI §3.1.2). -/
   | .ok u => u.funcs.map (fun fn => (fn.params.map (·.1), fn.slots.map fun d => (d.id, d.size, d.align)))
   | .error _ => []) = [([0, 1], [(0, 4, 4), (1, 8, 8), (2, 20, 16), (3, 8, 8)])]
 
-/- A `const` object (outside the slice, but lowered): its slot is
-read-only, as the C semantics' `localKind` makes its block, and its
-initialiser is an `init` (`Mem.Initialise`, which a read-only object
-admits), not a `store`; a `const` parameter's slot is read-only too, and
-the other objects' slots writable. -/
+/- A `const` object (outside the slice, but lowered): its slot keeps its
+`const` declared type, which makes its block's bits read-only as the C
+semantics' (`C.Block.ConstAt`), and its initialiser is an `init`
+(`Mem.Initialise`, which a `const` object admits), not a `store`; a
+`const` parameter's slot is `const` too, and the other objects' are not. -/
 #guard (match parse "int f(const int p, int q) { const int c = p; int d = c; const int a[2] = {1}; return d; }" with
   | .ok prog => match Lower.unit Target.x86_64_linux prog with
-    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, d.writable)
+    | .ok u => u.funcs.map fun fn => fn.slots.map fun d => (d.id, C.constObj d.type)
     | .error _ => []
-  | .error _ => []) = [[(0, false), (1, true), (2, false), (3, true), (4, false)]]
+  | .error _ => []) = [[(0, true), (1, false), (2, true), (3, false), (4, true)]]
 #guard bodyTagsAny "int f(void) { const int c = 1; return c; }" "f" =
   ["scope [0]", "init VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true",
    "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "ret value", "end"]
@@ -735,12 +735,12 @@ theorem typed_compound_conv :
 
 /-! ### `const` objects
 
-A `const` object's block is read-only in the C semantics (`localKind`),
-and its initialiser is an initialisation (`Mem.Initialise`), which a
-read-only object admits. The lowering declares its slot read-only
-(`SlotDecl.writable`, so that `AllocSlots` allocates the same kind of
-block) and lowers its initialiser to an `init`, not a `store` (which
-would be undefined on a read-only object). -/
+A `const` object's block is read-only in the C semantics by its declared
+type (`C.Block.ConstAt`), and its initialiser is an initialisation
+(`Mem.Initialise`), which a `const` object admits. The lowering gives its
+slot the object's type (`SlotDecl.type`, so that `AllocSlots` allocates
+the same block) and lowers its initialiser to an `init`, not a `store`
+(which would be undefined on a `const` object). -/
 
 def cintTy : Ast.QualType := .mk (.int .int) { const := true } none
 
@@ -764,8 +764,8 @@ def writes : Lc.Stmt → List Bool
 
 theorem lower_const_local :
     (match Lower.func Target.x86_64_linux default constFn constBody with
-      | .ok fn => (fn.slots.map (·.writable), writes fn.body)
-      | .error _ => ([], [])) = ([false, true], [true]) := by
+      | .ok fn => (fn.slots.map (C.constObj ·.type), writes fn.body)
+      | .error _ => ([], [])) = ([true, false], [true]) := by
   decide
 
 /-! ### A result that is a function pointer

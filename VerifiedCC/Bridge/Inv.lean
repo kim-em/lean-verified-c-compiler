@@ -204,7 +204,7 @@ structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H 
   writable in the flat machine whatever its heap (a slot in the stack, or
   a writable object of the units). -/
   homeW : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.isObject = true →
-    kindWritable blk.kind = true → blk.owner ≠ .envHeap → ta b = some x → ∀ i, i < blk.size →
+    wSel blk = true → blk.owner ≠ .envHeap → ta b = some x → ∀ i, i < blk.size →
     writableB gs FL [] (x + i) = true
   /-- The environment's live allocations lie outside the symbols' extents. -/
   apart : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
