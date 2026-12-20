@@ -4552,7 +4552,7 @@ MUTATIONS += [
          file=C_LAYOUT,
          hunks=[("o + (i + 1) * sz ≤ n → o + (i + 1) * sz ≤ o' + d.size →",
                  "o + (i + 1) * sz ≤ n → True →")],
-         test=(C_TESTS_TYPED, "not_sub_w_ga3")),
+         test=(C_TESTS_TYPED, "sub_w")),
     dict(id="tb-typedsize-complex",
          what="typedSize: a complex type has layoutSize's size, not the target's complex layout",
          file=C_LAYOUT,

@@ -85,8 +85,8 @@ def vLoad (fp : Footprint) : RExpr :=
   .op (.conv .lvalue (SemTestsVolatile.lv SemTestsVolatile.vintTy) false false) SemTestsVolatile.intTy
     [.loc (.blk 0 4) fp]
 
-/-- `SemTestsVolatile`'s 8-byte block holding 7 at offset 4. -/
-def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven
+/-- `SemTestsVolatile`'s 8-byte block, a `volatile int[2]`, holding 7 at offset 4. -/
+def v7 : Mem := SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2
 
 /-! ### The frontend's shapes -/
 

@@ -2014,10 +2014,10 @@ theorem vconf_read_conflicts : vconfC.asmConflict [SemTestsVolRMW.rd] :=
 (`Step.volRMW` asks for no conflict with an earlier operand). -/
 theorem asm_vol_rmw_read_conflict_ub (E : EnvSpec) (log : List Event) (a : Act) (k : Cont) :
     Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
-        (SemTestsVolatile.mem 8 SemTestsVolatile.seven))
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2))
       none (.emit [SemTestsVolRMW.rdEv] .wrong) ∧
     ∀ evs e' stk' m', ¬ Step SemTestsVolatile.L E log (.expr (SemTestsVolRMW.vinc false true) vconfC k a []
-        (SemTestsVolatile.mem 8 SemTestsVolatile.seven)) none (.emit evs (.expr e' vconfC k a stk' m')) := by
+        (SemTestsVolatile.mem 8 SemTestsVolatile.seven SemTestsVolatile.vI2)) none (.emit evs (.expr e' vconfC k a stk' m')) := by
   obtain ⟨m', hv⟩ := SemTestsVolRMW.vol_postinc_events
   refine ⟨Step.asmVolRMWConflictUB (L := SemTestsVolatile.L)
     (r' := .val (.int 7) [SemTestsVolRMW.rd, SemTestsVolRMW.wr])

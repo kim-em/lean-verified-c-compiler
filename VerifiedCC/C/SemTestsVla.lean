@@ -1303,7 +1303,8 @@ theorem vla_std_example_writeback :
      (by decide) rfl (by decide)
      (fun _ _ ha hb => by cases ha; cases hb; exact ⟨fun x y hx hy => Option.some.inj (hx.symm.trans hy), trivial⟩)⟩
 
-/-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[3][n]`, `n = 3`) is
+/-- `&a[0] - &a[2]` with rows of 12 bytes (`int a[4][n]`, `n = 3`, the
+four-row `mRows`) is
 -2: the left operand minus the right, in rows (C17 6.5.6p9;
 `frontend_vm_ptr_diff`). -/
 theorem vm_ptr_diff_negative :
@@ -1339,7 +1340,12 @@ def ptrN4E : Ast.Expr :=
 def ptr26E : Ast.Expr :=
   .mk (.intConst 0) (.mk (.pointer (.mk (.array (.mk (.array intTy (.fixed 6)) {} none) (.fixed 2)) {} none)) {} none)
     .rvalue default
-def mDiff3 : Mem := ((stored 3).alloc 48 16 (LV.declTy 0 (.mk (.array (.mk (.array intTy (.fixed 6)) {} none) (.fixed 2)) {} none)) [] (.object true) .unit false).1
+/-- `int[2][6]` and `int[3][4]`, both 48 bytes. -/
+def a26Ty : QualType := .mk (.array (.mk (.array intTy (.fixed 6)) {} none) (.fixed 2)) {} none
+def a34Ty : QualType := .mk (.array (.mk (.array intTy (.fixed 4)) {} none) (.fixed 3)) {} none
+/-- The bound `n` holding 3 (block 0) and a 48-byte `a` of type `t` (block 1). -/
+def mDiffOf (t : QualType) : Mem := ((stored 3).alloc 48 16 (LV.declTy 0 t) [] (.object true) .unit false).1
+def mDiff3 : Mem := mDiffOf a26Ty
 
 theorem vm_ptr_diff_shape_mismatch_ub :
     ¬ ∃ r m', Red ctxV (.op (.vmPtrDiff ptrN4E ptr26E sizeE) longTy [.val (.ptr (.blk 1 0)) [],
@@ -1350,12 +1356,17 @@ theorem vm_ptr_diff_shape_mismatch_ub :
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- Two more bounds, `m` (block 2) and `k` (block 3), both holding 4,
-after the 48-byte object `a` (block 1), with `n` (block 0) holding 3. -/
+after the 48-byte object `a` (block 1, of type `t`), with `n` (block 0)
+holding 3. -/
 def setBound (m : Mem) (b : BlockId) (v : Int) : Mem :=
   match m.blocks b with
   | some blk => (m.commit (.blk b 0) true).update b (Mem.setBytes blk 0 ((bytesOfInt 8 v).map .int))
   | none => m
-def mD : Mem := setBound (setBound ((mDiff3.alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1.alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1 2 4) 3 4
+def mDOf (t : QualType) : Mem :=
+  setBound (setBound (((mDiffOf t).alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1.alloc 8 8 (LV.declTy 0 ulongTy) [] (.object true) .unit false).1 2 4) 3 4
+/-- With `int a[2][6]`, and with `int a[3][4]` (rows of 16 bytes). -/
+def mD : Mem := mDOf a26Ty
+def mD4 : Mem := mDOf a34Ty
 def actD : Act := (actA.bind "m" 2).bind "k" 3
 def ctxD : Ctx := ⟨LV, actD⟩
 
@@ -1376,21 +1387,21 @@ theorem vm_ptr_diff_same_size_shape_ub :
   | vmPtrDiff _ _ _ _ _ _ hs => exact absurd ((hs _ _ rfl rfl).1 3 2 rfl rfl) (by decide)
 
 /-- `q - p` for `int (*q)[m]` and `int (*p)[k]`, distinct saved bounds
-that both hold 4, 32 bytes apart in `a`: the shapes agree, and the
-difference is 2 rows of 16 bytes. -/
+that both hold 4, 32 bytes apart in `int a[3][4]` (`mD4`): the shapes
+agree, and the difference is 2 rows of 16 bytes. -/
 def ptrME : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "m")) {} none)) {} none) .rvalue default
 def ptrKE : Ast.Expr := .mk (.intConst 0) (.mk (.pointer (.mk (.array intTy (.variable "k")) {} none)) {} none) .rvalue default
 
 theorem vm_ptr_diff_equal_bounds :
     Red ctxD (.op (.vmPtrDiff ptrME ptrKE sizeE) longTy [.val (.ptr (.blk 1 32)) [], .val (.ptr (.blk 1 0)) [],
-      .val (.int 16) []]) mD (.val (.int 2) []) mD :=
+      .val (.int 16) []]) mD4 (.val (.int 2) []) mD4 :=
   .vmPtrDiff (o₁ := 32) (o₂ := 0) (noConflict_empty _ (by simp)) (.blk ⟨_, rfl, rfl, rfl⟩) (by decide)
     (by decide) rfl (by decide)
     (fun _ _ ha hb => by
       cases ha; cases hb
       refine ⟨fun x y hx hy => ?_, trivial⟩
-      have h1 : lenVal ctxD.act mD (.variable "m") = some 4 := rfl
-      have h2 : lenVal ctxD.act mD (.variable "k") = some 4 := rfl
+      have h1 : lenVal ctxD.act mD4 (.variable "m") = some 4 := rfl
+      have h2 : lenVal ctxD.act mD4 (.variable "k") = some 4 := rfl
       rw [h1] at hx; rw [h2] at hy; cases hx; cases hy; rfl)
 
 /-- The lengths are compared at every depth: `int[2][n]` with `n = 3`
@@ -2181,8 +2192,20 @@ theorem alloca_needs_decl (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m m' 
 
 /-! ### A builtin between a VLA pointer update's read and its store -/
 
-/-- The store of `p++`, pending, for `p` (block 1, the destination of
-`SemTestsMemcpy.mcMem`): the bytes of a pointer to block 2 at 4. -/
+/-- `int (*q)[n]` (block 0, holding a pointer to block 2), `int (*p)[n]`
+(block 1, zeros) and the 16-byte `int[4]` they point into (block 2):
+`SemTestsMemcpy.mcMem`'s copy, with pointer objects. -/
+def pqBlk (bytes : Nat → AByte) : Block := { SemTestsMemcpy.obj16 bytes (ty := SemTests.fixTy pTy) with size := 8 }
+def mPQ : Mem :=
+  { blocks := fun b =>
+      if b = 0 then some (pqBlk SemTestsMemcpy.srcBytes)
+      else if b = 1 then some (pqBlk (fun _ => .int 0))
+      else if b = 2 then some (SemTestsMemcpy.obj16 (fun _ => .int 0) (ty := SemTests.fxInts 4))
+      else none,
+    next := 3, clock := 3, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- The store of `p++`, pending, for `p` (block 1 of `mPQ`): the bytes of
+a pointer to block 2 at 4. -/
 def stP : PendStore := ⟨1, 0, (List.range 8).map (.frag (.blk 2 4)), true⟩
 
 /-- **A builtin may run between a VLA pointer update's read and its
@@ -2207,21 +2230,20 @@ theorem vm_rmw_builtin_steps (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     ∃ m₁ m₂ blk,
       Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy
           [.pend stP (.val (.int 0) []), SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8])
-        c k SemTests.actA stk SemTestsMemcpy.mcMem) none
+        c k SemTests.actA stk mPQ) none
         (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
           c k SemTests.actA stk m₁) ∧
       Step SemTests.L2 E log (.expr (.op SemTests.plusNode intTy [.pend stP (.val (.int 0) []), .val (.ptr (.blk 1 0)) []])
           c k SemTests.actA stk m₁) none
         (.expr (.op SemTests.plusNode intTy [.val (.int 0) [], .val (.ptr (.blk 1 0)) []]) c k SemTests.actA stk m₂) ∧
       m₂.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = stP.bytes := by
-  have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) SemTestsMemcpy.mcMem
-      (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8) :=
+  have h₁ : Red SemTests.ctxA (SemTestsMemcpy.mcR (.blk 1 0) (.blk 0 0) 8) mPQ
+      (.val (.ptr (.blk 1 0)) []) (SemTestsMemcpy.copied mPQ 0 0 8) :=
     .memcpy SemTestsMemcpy.noConflict_nil3 (by decide) (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _))
       (.blk rfl rfl rfl (by decide) (SemTestsMemcpy.aligned_one _ _)) rfl rfl rfl (.inl (by decide))
-  have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied SemTestsMemcpy.mcMem 0 0 8)
+  have h₂ : Red SemTests.ctxA (.pend stP (.val (.int 0) [])) (SemTestsMemcpy.copied mPQ 0 0 8)
       (.val (.int 0) []) _ :=
-    .pendFire (blk := Mem.setBytes { SemTestsMemcpy.obj16 (fun _ => .int 0) with alive := true } 0
-      (Mem.getBytes (SemTestsMemcpy.obj16 SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
+    .pendFire (blk := Mem.setBytes (pqBlk (fun _ => .int 0)) 0 (Mem.getBytes (pqBlk SemTestsMemcpy.srcBytes) 0 8)) rfl rfl
   refine ⟨rfl, rfl, rfl, _, _, _,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) ?_ h₁,
     .exprStep (SemTestsCompoundCall.noConflict_le1 _ (by decide)) (PlugRed.of_plug rfl (.kid (i := 0) rfl .here)) h₂,

@@ -2714,7 +2714,7 @@ unsequenced access of a part of the object (`Touch.Same`). -/
 theorem lit_cplx_store_whole :
     ∃ m', Red (SemTestsCompLit.XL cdTy)
       (.op (SemTestsCompLit.litN #[.store #[] SemTestsCompLit.seven]) cdTy [.val .void [], .val (.c64 three64 z64) []])
-      (SemTestsCompLit.litMem)
+      (SemTestsCompLit.litMem cdTy 16)
       (.op (SemTestsCompLit.litN ⟨[]⟩) cdTy [.val .void [⟨true, 0, 0, 16, true, false, false, .whole⟩]]) m' :=
   ⟨_, .litStore (c := .cplx .f64) (al := 8) rfl rfl rfl rfl rfl rfl
     (.mk (.blk rfl rfl rfl (by decide) (SemTestsR1.aligned_of _ 0 _ 0 8 rfl (by decide) (by decide))) rfl rfl)
@@ -2731,12 +2731,12 @@ as `(u.z = 0) + u.bits` is not. -/
 theorem lit_cplx_zero_whole :
     Red (SemTestsCompLit.XL cfTy) (.op (SemTestsCompLit.litN #[.zero #[]]) cfTy
         [.val .void [], SemTestsCompLit.op1 cfTy])
-        (SemTestsCompLit.litMem)
+        (SemTestsCompLit.litMem cfTy 8)
         (.op (SemTestsCompLit.litN ⟨[]⟩) cfTy [.val .void [⟨true, 0, 0, 8, true, false, false, .whole⟩]])
-        ((SemTestsCompLit.litMem).update 0
-          (Mem.setBytes (SemTestsMemcpy.obj16 (fun _ => .undef)) 0 (List.replicate 8 (.int 0)))) ∧
+        ((SemTestsCompLit.litMem cfTy 8).update 0
+          (Mem.setBytes (SemTestsCompLit.litBlk cfTy 8 (fun _ => .undef)) 0 (List.replicate 8 (.int 0)))) ∧
       ¬ Touch.Same ⟨true, 0, 0, 8, true, false, false, .whole⟩ ⟨false, 0, 0, 8, false, false, false, .plain⟩ :=
-  ⟨.litZero (n := 8) (off := 0) (sty := cfTy) (fp := []) (b := 0) (blk := SemTestsMemcpy.obj16 (fun _ => .undef))
+  ⟨.litZero (n := 8) (off := 0) (sty := cfTy) (fp := []) (b := 0) (blk := SemTestsCompLit.litBlk cfTy 8 (fun _ => .undef))
       rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
       ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ SemTestsCompLit.slots_nil,
     by unfold Touch.Same; decide⟩
