@@ -193,7 +193,10 @@ check runs (an earlier one, `driver.folded-rem`, can refuse first). The `_Bool` 
 an identifier spelled as a name of `typedefScan`'s `bool`, whatever it
 denotes there (a member designator `.B`, a tag), as block-scope typedef
 names are not in the elaborated program for a type-based check. Each
-array designator's index (both ends of a GNU range) gets the integer
+array designator's index (both ends of a GNU range) in the aggregate's
+own initialiser lists (those `leafRanges` walks; one inside an
+element's expression, in a compound literal's list, is that
+expression's scan's, which skips a `sizeof` operand) gets the integer
 object's scan too, whatever the designated member's type (C17
 6.7.9p6). The
 scans are conservative source restrictions: they refuse defined
@@ -983,7 +986,9 @@ lexical: it refuses these spellings wherever they are, a cast to
 initialisation then converts to `int`) included; a conversion to `_Bool` that
 names no type (a call's argument to a `_Bool` parameter, C17
 6.5.2.2p7) is left to the integer scan in the elements that get one
-(it refuses the call: `compInitBad`), and in the others (a pointer
+(`compInitBad`: it refuses the call, but in an operand that scan skips,
+a `sizeof` or alignof one in a unit without a scope hazard, `{ sizeof
+call(&obj) }`, unevaluated, 6.5.3.4p2), and in the others (a pointer
 member's, one no typed scalar survives from in an aggregate holding a
 non-integer) to
 c17-156 (and c17-87 for erased pointer arithmetic). -/
@@ -1152,9 +1157,12 @@ def bracketMatch (ts : Array Token) : Std.HashMap Nat Nat :=
 literal's own `(`, refused whatever the member's type. The frontend
 takes two paths: in its GNU dialects `compoundAsList?` expands a
 literal as the list initialising the member, a GNU extension, when the
-type name as written is compatible with the member's type, an array of
-unknown bound matching an array of any bound of a compatible element
-type, compared before the literal's bound is completed (so `.a =
+type name as written is compatible with the member's type, or, for a
+type name of an array of unknown bound and an array member, when their
+element types are compatible with the qualifiers dropped (`a.ty` and
+`b.ty`: `(const int[]){7}` for an `int a[2]` member expands, though C17
+6.7.3p10 and 6.7.6.2p6 make the qualified element types incompatible,
+and GCC rejects it), compared before the literal's bound is completed (so `.a =
 (int[]){7}` for an `int a[2]` member expands, though the literal's
 completed `int[1]` is not compatible, C17 6.5.2.5p6 and 6.7.6.2p6, and
 GCC rejects it); a structure, union, array or scalar member; in
@@ -1251,14 +1259,15 @@ that fails its check, the earliest in source order of:
   an overridden integer member of such an object goes unscanned
   (docs/C-SEMANTICS.md, c17-156);
 * each element that is a compound literal, GNU (expanded as the list
-  initialising the member when the written type name is compatible
-  with it, `compLitPos`) or ISO C17 (at file scope a static
+  initialising the member by `compLitPos`'s compatibility rule) or ISO C17 (at file scope a static
   object whose address the element is, `{ (int *[1]){0} }` for an `int
   **` member, 6.5.2.5p5 and 6.6p9; in a block an automatic one, as an
   overridden element), as the whole element, whatever its storage: its `(` (`compLitPos`, Codex rounds
   3 and 9 on PR #848), whatever the member;
 * the expression inside each array designator's brackets (both ends of
-  a GNU range), with the integer scan whatever the member's type;
+  a GNU range) in the lists `leafRanges` walks (not in a compound
+  literal's list inside an element's expression, which is that
+  expression's), with the integer scan whatever the member's type;
 * the earliest in source order of the integer scalars whose position
   falls in no element: its own (a guard: every scalar the source wrote
   is an element's).

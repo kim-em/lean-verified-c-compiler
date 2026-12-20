@@ -2020,6 +2020,12 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct T { int n; };\nstruct { struct T t; int k; } s = { (struct T){7}, 1 };") (some [(2, 37)])
   run_tac expectEq (boolInitCols "static int missing; struct { int x; } s[3] = { [0 ... 1] = { 0 && &missing }, [0 ... 1] = { 1 } };") (some [(1, 68)])
   -- An array designator's index expression is scanned.
+  -- But only in the aggregate's own lists: one in a compound literal's
+  -- list inside a `sizeof` operand is that operand's, skipped; and a
+  -- call converting its argument to `_Bool` there is skipped too
+  -- (Codex round 15 on PR #848: both unevaluated, C17 6.5.3.4p2).
+  run_tac expectEq (boolInitColsIn { std := .c17, gnu := false } "int a; int f(void) { static struct { int n; } s = { sizeof((int[2]){ [_Generic(&a, int *: 0)] = 1 }) }; return s.n; }") (some [])
+  run_tac expectEq (boolInitCols "int call(_Bool); int obj; struct { int n; } s = { sizeof call(&obj) };") (some [])
   run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0)] = 7 };") (some [(1, 61)])
   run_tac expectEq (boolInitCols "static int missing; struct { int a[2]; } s = { .a[_Generic(&missing, int *: 0) ... 1] = 7 };") (some [(1, 61)])
   -- The earliest failing token in source order, across designated elements and the keyword check.
@@ -2074,6 +2080,27 @@ theorem folded_rems_comp : True := by
 /-- The tokens of `src` (lexed as the driver does). -/
 def lexToks (src : String) : List LeanCFrontend.Syntax.Token :=
   (LeanCFrontend.Syntax.lex ({} : LeanCFrontend.Options).dialect "t.c" src).1.toList
+
+/-- `compInitBad`'s guard for an integer scalar matched to no element
+reports the earliest in source order, not in layout order (Codex rounds
+9 and 15 on PR #848): for `{ .y = 2, .x = 1 }` with `x` laid out first,
+synthetic scalars placed on the designators' names (outside both
+expression ranges) give `y`'s position, (1, 4), not `x`'s, (1, 13). -/
+theorem comp_init_lost_order : True := by
+  run_tac do
+    let toks := (lexToks "{ .y = 2, .x = 1 };").toArray
+    let idx : Std.HashMap LeanCFrontend.SrcPos Nat :=
+      (toks.foldl (init := (({} : Std.HashMap LeanCFrontend.SrcPos Nat), 0)) fun (m, i) t =>
+        (m.insertIfNew t.pos i, i + 1)).1
+    let posAt (i : Nat) : LeanCFrontend.SrcPos := match toks[i]? with | some t => t.pos | none => default
+    let q := LeanCFrontend.Ast.QualType.ofType (.int .int)
+    let sc (v : Int) (i : Nat) : LeanCFrontend.Ast.StaticInit :=
+      .scalar (LeanCFrontend.Ast.Expr.mk (.intConst v) q .rvalue (posAt i))
+    -- Layout order: `x` (the token at index 7), then `y` (index 2).
+    let si : LeanCFrontend.Ast.StaticInit := .struct #[sc 1 7, sc 2 2]
+    let r := (BoolInit.compInitBad {} {} idx false toks 0 11 si).map fun p => (p.line, p.col)
+    if r != some (1, 4) then throwError s!"the unmatched-scalar guard gave {r}, not y's (1, 4)"
+  trivial
 
 /-- A typedef whose `__typeof__` operand is a statement expression (its
 `;` and braces) is still recorded (Codex round 3 on PR #848), and one
