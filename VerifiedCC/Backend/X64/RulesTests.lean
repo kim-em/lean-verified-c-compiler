@@ -78,6 +78,7 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | @vload t _ _ _ _ | @vstore t _ _ _ =>
     rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
       exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn => (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
 theorem sigs_complete_inst (i : Cfg.Inst) : sigOf i ∈ Sigs.all := by
@@ -153,7 +154,7 @@ def dummyF : Mx.Func :=
   { name := { name := "d" }, sig := { params := [], ret := none }, slots := [], params := [], entry := 0, blocks := [] }
 
 /-- The stack is `[0x100, 0x200)`: the bytes there are writable. -/
-def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200 }
+def memFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0x100, top := 0x200, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
   { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,

@@ -85,7 +85,11 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   in them (docs/C-SEMANTICS.md, *Structures and unions*). A 16-byte
   integer flattens to two 8-byte items; it is rejected by its type.
 * **Functions.** Declared or defined with a slice function type, without
-  symbol attributes and not `_Noreturn`. A definition is external or
+  symbol attributes other than a `default` or `hidden` visibility alone
+  (`checkAttrs`);
+  `_Noreturn` (or GNU `noreturn`) only on a function
+  whose C name is its symbol, neither being `main`, and whose symbol no
+  other C name of the unit shares (`checkNoreturn`). A definition is external or
   internal (not an inline definition only, which emits no symbol), not in
   the K&R style, without GNU `aligned(N)` on any of its declarations (the
   slice does not place code at a requested alignment), and its parameters
@@ -1061,6 +1065,15 @@ def ExprNode.forbidden? : ExprNode → Option (String × String)
   | .builtin (.objectSize ..) .. =>
     some ("slice.builtin", "__builtin_object_size and __builtin_dynamic_object_size are outside the slice")
   | .builtin .embedder .. => some ("slice.builtin", "builtins declared by the embedder are outside the slice")
+  -- `__builtin_alloca` and its variants (lean-c-frontend#365, docs/AST.md,
+  -- *Builtins*): storage the frontend's model keeps until the function
+  -- returns (GCC documents the aligned forms' storage as possibly
+  -- released at the end of the enclosing block). The semantics'
+  -- alloca rules are for the embedder builtin of that name (`IsAlloca`),
+  -- not for this node, which is stuck (`bitWidthOk`) until milestone 9
+  -- admits it. The driver's profile refuses them first (`frontendProfile`).
+  | .builtin (.alloca ..) .. =>
+    some ("slice.builtin", "__builtin_alloca and its variants are outside the slice")
   | .vaArg _ => some ("slice.expr", "va_arg is outside the slice")
   | .compoundLit _ _ => some ("slice.expr", "compound literals are outside the slice")
   | .stmtExpr _ _ _ => some ("slice.expr", "statement expressions are outside the slice")
@@ -2816,6 +2829,40 @@ def checkLocal (fn : String) (v : LocalVar) (floats : Bool := false) : Result :=
     | none => ok) ++
   checkObjTy v.loc what v.type floats ++ checkAlign v.loc what v.type v.align floats
 
+/-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
+which the frontend merges into `FunctionDecl.noreturn` over a unit's
+declarations, as it would C23's `[[noreturn]]`): in the slice, since the
+semantics makes a return from such a function undefined
+(`Step.retNoreturnUB`, `Step.extRetNoreturnUB`) and the lowering compiles
+its calls and returns as any function's. This checks every function of
+the unit, its entries (`functions`) and the other C names of their
+symbols (`sharedFunctions`), whether the unit uses it or not, and refuses
+a `noreturn` one that:
+
+* is `main` by its C name (C17 6.7.4p4, a constraint: no function
+  specifier in a declaration of `main` in a hosted environment; the
+  closed start `closedInitA` gives a program with such an entry of
+  `functions` none, by `Linked.noInlineMain`), or has the symbol `main` under another
+  C name (an intake restriction: `int entry(void) __asm__("main")`, which
+  `closedInitA` refuses as an external entry, `main_asm_refused`,
+  and an internal helper so named, which it would allow);
+* has a symbol other than its C name, or one that another C name of the
+  unit shares (`__asm__` labels; `slice.asm-shared`), even with internal
+  linkage: the semantics finds the promise by symbol
+  (`Linked.NoreturnFn`), where GCC keeps it on the declarations of the
+  name, so another name of the symbol would share it. -/
+def checkNoreturn (p : Program) (f : FunctionDecl) : Result :=
+  let what := s!"the function '{f.name}'"
+  if !f.noreturn then ok
+  else if f.name == "main" || f.symbol == "main" then
+    reject "slice.function" f.loc
+      (if f.name == "main" then s!"{what} is _Noreturn; C17 6.7.4p4 forbids a function specifier on main"
+       else s!"{what} is _Noreturn and has the symbol 'main', outside the slice")
+  else if f.name != f.symbol || p.sharedFunctions.any (·.symbol == f.symbol) then
+    reject "slice.asm-shared" f.loc
+      s!"{what} is _Noreturn and its symbol '{f.symbol}' is not its C name or is shared with another C name (__asm__), outside the slice"
+  else ok
+
 def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
   checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
@@ -2825,7 +2872,6 @@ def checkFunction (f : FunctionDecl) (floats : Bool := false) : Result :=
   (if f.type.variadic && (f.body.isSome || f.definition != .none) then
     reject "slice.function" f.loc s!"{what} has a variadic definition; variadic definitions are a later slice"
    else ok) ++
-  (if f.noreturn then reject "slice.function" f.loc s!"{what} is _Noreturn, outside the slice" else ok) ++
   -- `aligned(N)` on any declaration of the function (the frontend keeps the
   -- largest): the slice does not place code at a requested alignment.
   (match f.body, f.align with
@@ -4250,6 +4296,28 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
     | none => acc) ok
 
+/-- **No incomplete entry with members**: in the table the frontend saves
+after elaboration, an entry left incomplete (a structure or union
+declared and never defined, C17 6.7.2.3p7-9; complete at the end of its
+definition's list, p4) has no members (a defined
+one's members are installed with `complete := true`), so an entry that
+is incomplete but lists members is a malformed table, which no C
+program elaborates to, and is refused, every entry of the table whether
+or not the unit uses it. Its members would otherwise reach the
+semantics: when this unit declares an object of its type and leaves it
+unused, another unit uses a compatible complete declaration of it, and
+the environment supplies it (C17 6.2.7p1-2; `C.CompMatch` compares the
+members of complete entries only), its block's volatile bytes
+(`C.volRanges`, `InitBlock.objEnv`, over every declaration) include
+those the malformed members contribute. The first such entry is
+reported, with no source position (a malformed entry has no reliable
+one). -/
+def checkIncomplete (p : Program) : Result :=
+  match p.composites.toList.find? fun d => !d.complete && !d.members.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an incomplete entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists members, which no C program elaborates to (a malformed table entry)" }] }
+  | none => ok
+
 /-- **The structure and union checks** of a unit (`checkComps` in
 `check`): the objects the unit defines, or declares and uses (as
 `check` checks them), and its function definitions. -/
@@ -4327,9 +4395,13 @@ def checkCovered (p : Program) (f : FunctionDecl) : Result :=
           s!"the function '{f.name}' has a parameter or result outside the ABI relation's domain (such as a va_list parameter), outside the slice")
   | none => ok
 
-/-- Every reason the translation unit is outside the slice, in the
-order of the unit's globals and functions. Definitions are checked whole;
-a declaration only when the unit refers to it, and a function with
+/-- Every reason the translation unit is outside the slice: those of
+the unit's globals and functions in their order, after those of its
+file-scope `asm` statements and its `_Noreturn` functions
+(`checkNoreturn`, which sees every function of the unit given, its
+entries and `sharedFunctions`, used or not). The definitions among the
+entries (`functions`) are checked whole (a body only in
+`sharedFunctions` gets only `checkNoreturn`); a declaration only when the unit refers to it, and a function with
 internal linkage that the unit uses must be defined (`checkStaticDecl`).
 With `floats`, the floats slice (`float` and `double` and their
 operations, *The floats slice behind its flag*), which is the language
@@ -4353,7 +4425,10 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- File-scope `asm` statements put assembler text among the unit's
   -- symbols, which the slice does not see.
   let asms : Result := p.fileAsms.foldl (fun acc a =>
-    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
+    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok ++
+    -- `_Noreturn` on `main` and on names sharing a symbol, for every
+    -- function of the unit, used or not (`checkNoreturn`).
+    (p.functions ++ p.sharedFunctions).foldl (fun acc f => acc ++ checkNoreturn p f) ok
   -- String literals (the strings slice): the semantics gives each
   -- literal of the unit an object in the startup memory (`InitMem.strs`),
   -- which the compiler emits as a read-only global of the unit
@@ -4373,7 +4448,8 @@ def checkAt (floats : Bool) (p : Program) : Array Rejection :=
   -- (automatic) or `LeanCFrontend.Elab.toStatic` (static).
   let strs : Array Rejection := checkStrings p
   tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
-    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections)
+    (checkComps p used floats).rejections ++ (strs ++ (checkD72 p used).rejections) ++
+    (checkIncomplete p).rejections
 
 /-- **The intake's decision for the language the compiler accepts**:
 `checkAt` with the floats slice. This is the one place the slice's

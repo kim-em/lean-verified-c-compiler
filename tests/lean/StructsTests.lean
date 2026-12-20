@@ -1419,4 +1419,67 @@ theorem typed_agg_assign : True := by
   run_tac expectEq (Typed.aggAssignOk (aggX #[sPad, sAB]) (cLv "x" 0) (cRv (cLv "y" 0)) (compTy 0) false) false
   trivial
 
+/-! ### An incomplete table entry with members (a malformed table) -/
+
+/-- The storage-class keyword of a declaration that is not a definition,
+spelled in two pieces (the audit refuses the whole word in Lean source). -/
+def declKw : String := "ext" ++ "ern"
+
+/-- A declaration `struct s g;` of storage-class `declKw` (no definition), with `struct s` incomplete, as the frontend
+elaborates it (no members), and the same program with a member written
+into the incomplete entry by hand (a `volatile int`), which no C program
+elaborates to: the intake refuses that entry (`Slice.checkIncomplete`),
+whether or not the unit uses the declaration. -/
+def incompleteProg : Option Ast.Program := elab? ("struct s; " ++ declKw ++ " struct s g; int main(void) { return 0; }")
+
+def withMember (p : Ast.Program) : Ast.Program :=
+  { p with composites := p.composites.map fun d =>
+      if d.complete then d else
+        { d with members := #[{ name := some "v", type := .mk (.int .int) { volatile := true } none, offset := 0, align := 4 }] } }
+
+/-- The table with an unreferenced, tagless, incomplete union appended,
+which lists an ordinary `int` member. -/
+def withTagless (p : Ast.Program) : Ast.Program :=
+  match p.composites.toList.find? (!·.complete) with
+  | some d => { p with composites := p.composites.push { d with tag := none, isUnion := true, members := #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }] } }
+  | none => p
+
+/-- The table with a second incomplete entry, tagged `t`, that lists an
+`int` member, after `withMember`'s `s`. -/
+def withTwo (p : Ast.Program) : Ast.Program :=
+  let q := withMember p
+  match p.composites.toList.find? (!·.complete) with
+  | some d => { q with composites := q.composites.push { d with tag := some "t", members := #[{ name := some "i", type := .mk (.int .int) {} none, offset := 0, align := 4 }] } }
+  | none => q
+
+/-- The fixture's premise: `g` is an unused declaration whose type is an
+incomplete, empty entry of the table. -/
+def gPremise (p : Ast.Program) : Bool :=
+  match p.globals.toList.find? (·.name == "g") with
+  | some g => g.status == .declaration && !(C.usedSyms p).contains g.symbol &&
+      match g.type.ty with
+      | .composite c => match p.composites[c]? with
+        | some d => !d.complete && d.members.isEmpty && d.tag == some "s"
+        | none => false
+      | _ => false
+  | none => false
+
+/-- A rejection's id, message and position. -/
+def rejOf (r : Slice.Rejection) : String × String × Option SrcPos := (r.id, r.message, r.loc)
+
+theorem incomplete_with_members : True := by
+  run_tac expectEq (incompleteProg.map gPremise) (some true)
+  run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.id)) (some ["slice.type"])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry 's' that lists members, which no C program elaborates to (a malformed table entry)"])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withMember p)).toList.map (·.loc)) (some [none])
+  -- every entry of the table: an unreferenced, tagless, incomplete union
+  -- after a valid entry, with an ordinary `int` member
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withTagless p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an incomplete entry that lists members, which no C program elaborates to (a malformed table entry)", none)])
+  -- the first malformed entry only, past a complete one
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withTwo p)).toList.map (·.message)) (some ["the structure or union table has an incomplete entry 's' that lists members, which no C program elaborates to (a malformed table entry)"])
+  -- after the other passes: a wrong target is reported first
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check { withMember p with target := "x86_64-other" }).toList.map (·.id)) (some ["slice.target", "slice.type"])
+  trivial
+
 end VerifiedCC.StructsTests

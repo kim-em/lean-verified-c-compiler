@@ -145,6 +145,10 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | free =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
+  | dynAlloc | alloca =>
+    obtain ⟨hb, hf, hbl, hc⟩ := h
+    exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
+  | dynAllocUB | allocaUB => trivial
   | jump ht =>
     obtain ⟨-, hf, hbl, hc⟩ := h
     obtain ⟨hblk, vs, -, -, rfl⟩ := ht
@@ -156,7 +160,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | branchUB => trivial
   | edgeUB => trivial
   | branchEdgeUB => trivial
-  | @retInternal r a dst body term a' stk m v _ _ =>
+  | @retInternal r first a dst body term a' stk m v _ _ =>
     obtain ⟨-, -, -, hb, hf, hbl, hc⟩ := h
     cases dst <;> exact ⟨hb, hf, hbl, hc⟩
   | retIndetUB => trivial

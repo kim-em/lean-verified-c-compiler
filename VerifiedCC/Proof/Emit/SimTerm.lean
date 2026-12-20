@@ -619,7 +619,7 @@ theorem simAt_trap_body {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : Lis
 /-- A branch whose operand reads `wrong` goes wrong silently (`brWrong`). -/
 theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c : Mx.Cond} {x : Mx.VReg}
     {y : Mx.Opnd} {e₁ e₂ : Mx.Edge} {stk : List Mx.Frame} {m : Mx.FMem}
-    (hw : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y = .wrong) :
+    (hw : Mx.readOp E.FL (Mx.ordReserved E.FL a stk) a m w y = .wrong) :
     SimAt E t (.run a [] (.br w c x y e₁ e₂) stk m) := by
   have hs : E.src.step (.run a [] (.br w c x y e₁ e₂) stk m) none .wrong := Mx.Step.brWrong hw
   have := Star.step hs (Star.refl (L := E.src) .wrong)
@@ -629,7 +629,7 @@ theorem simAt_br_wrong {E : ECtx} {t : Open.OState} {a : Mx.Act} {w : Bits} {c :
 readable (`hok`: the branch sequence, the selected edge's trampoline when
 it has arguments, to the target block); the operand reading `wrong` is
 `brWrong`. The operand never reads `stuck` (`hnst`). -/
-theorem emitSim_br {E : ECtx}
+theorem emitSim_br {E : ECtx} (hP : Placed E)
     (hnst : ∀ s ctl h a w c x y e₁ e₂ stk m,
       Match E (.run s ctl h) (.run a [] (.br w c x y e₁ e₂) stk m) →
       Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y ≠ .stuck)
@@ -643,7 +643,7 @@ theorem emitSim_br {E : ECtx}
   intro s ctl h a w c x y e₁ e₂ stk m hm
   cases hr : Mx.readOp E.FL (Mx.accReserved E.FL a stk) a m w y with
   | ok v => exact hok s ctl h a w c x y e₁ e₂ stk m v hm hr
-  | wrong => exact simAt_br_wrong hr
+  | wrong => exact simAt_br_wrong (by rw [hP.ord]; exact hr)
   | stuck => exact absurd hr (hnst s ctl h a w c x y e₁ e₂ stk m hm)
 
 end VerifiedCC.Proof.Emit

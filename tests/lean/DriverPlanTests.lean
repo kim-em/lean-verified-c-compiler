@@ -412,8 +412,32 @@ private def leancFlags : List String :=
 #guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map (·.optLevel) == some .O3
 #guard (cg ((leancFlags.filter (· != "-fPIC")) ++ ["x.c"])).map
   (fun c => (c.functionSections, c.dataSections, c.stackClashProtection)) == some (true, true, true)
-#guard (refusal ["f.c", "-g"]).map (·.startsWith "lean-cc: '-g' is not supported") == some true
+-- Debug information (D1b3a): levels 1 and 2 are honoured, with the
+-- DWARF version as an independent setting, as GCC 11.5 has them.
+#guard ["-g", "-g1", "-g2", "-ggdb", "-ggdb1", "-ggdb2", "-gdwarf", "-gdwarf-4", "-g3 -g0", "-g3 -g2"].all fun a =>
+  honoured ("f.c" :: a.splitOn " ")
 #guard (refusal ["f.c", "-g3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+#guard (refusal ["f.c", "-ggdb3"]).map (·.startsWith "lean-cc: '-g3' is not supported") == some true
+-- A bare `-g` or `-ggdb` does not lower an earlier `-g3`; it raises `-g1`.
+#guard (refusal ["f.c", "-g3", "-g"]).isSome && (refusal ["f.c", "-g3", "-ggdb"]).isSome
+#guard ([["-g1", "-g"], ["-g1", "-ggdb"], ["-g1", "-gdwarf-4"], ["-g2", "-g1"], ["-gdwarf-4", "-g0"], ["-g0", "-gdwarf-4"],
+    ["-gdwarf-4", "-gdwarf"], ["-gdwarf"], ["-g"]].map fun a => (cg ("f.c" :: a)).map fun c => (c.debugLevel, c.dwarfVersionOf)) ==
+  [some (2, 5), some (2, 5), some (2, 4), some (1, 5), some (0, 4), some (2, 4), some (2, 4), some (2, 5), some (2, 5)]
+-- The modifiers at a debug level above 0: a positive one is refused, by
+-- its last spelling; a negative one is honoured; at level 0 all are.
+#guard ["-gcolumn-info", "-gstrict-dwarf", "-grecord-gcc-switches", "-gstatement-frontiers", "-gvariable-location-views",
+    "-ginline-points", "-gas-locview-support", "-gz", "-gz=zlib"].all fun m =>
+  (refusal ["f.c", "-g", m]).map (·.startsWith s!"lean-cc: '{m}' is not supported") == some true && honoured ["f.c", "-g0", m]
+#guard ["-gno-column-info", "-gno-strict-dwarf", "-gno-record-gcc-switches", "-gno-statement-frontiers",
+    "-gno-variable-location-views", "-gno-inline-points", "-gno-as-locview-support", "-gno-pubnames", "-gno-gnu-pubnames",
+    "-gno-split-dwarf", "-gz=none"].all fun m => honoured ["f.c", "-g", m]
+#guard honoured ["f.c", "-g", "-gcolumn-info", "-gno-column-info"] && honoured ["f.c", "-g", "-gz", "-gz=none"]
+#guard (refusal ["f.c", "-g", "-gno-column-info", "-gcolumn-info"]).isSome
+#guard (refusal ["f.c", "-gsplit-dwarf"]).isNone && (ok ["f.c", "-gsplit-dwarf"]).isNone
+-- `-fdebug-prefix-map=` is refused at a debug level above 0 until D1b3b
+-- maps the names; at level 0 it maps nothing and is honoured.
+#guard (refusal ["f.c", "-g", "-fdebug-prefix-map=/a=/b"]).map (·.startsWith "lean-cc: '-fdebug-prefix-map=/a=/b' is not supported") == some true
+#guard honoured ["f.c", "-g0", "-fdebug-prefix-map=/a=/b"]
 -- The verified backend always emits CFI (asynchronous unwind tables):
 -- either kind of table, and unwinding through its frames, is honoured, and
 -- asking for none is accepted (the tables are emitted all the same).

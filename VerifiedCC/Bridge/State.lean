@@ -122,11 +122,14 @@ structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R
   reserved : Avoids ta m R fun _ => true
   readOnly : Avoids ta m (readOnlyB gs FL) kindWritable
   covered : Covered ta m (OwnedStk gs FL)
+  /-- The layout's volatile bytes inside a live object are that object's
+  volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
+  vol : VolAt ta m FL.volB
 
 /-- The frame invariant for fewer reserved bytes. -/
 theorem FrameInv.mono_reserved {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {R R' : Nat → Bool}
     (h : FrameInv gs FL ta m R) (hR : ∀ x, R' x = true → R x = true) : FrameInv gs FL ta m R' := by
-  refine ⟨fun b blk a i hb hal ho hs hta hi => ?_, h.readOnly, h.covered⟩
+  refine ⟨fun b blk a i hb hal ho hs hta hi => ?_, h.readOnly, h.covered, h.vol⟩
   cases h' : R' (a + i)
   · rfl
   · have := h.reserved b blk a i hb hal ho hs hta hi
@@ -185,7 +188,8 @@ theorem Covered.keeps {O : Nat → Prop} {ta : TA} {m m' : Mem} (hc : Covered ta
 
 theorem FrameInv.keeps {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m m' : Mem} {R : Nat → Bool}
     (h : FrameInv gs FL ta m R) (hk : Keeps m m') : FrameInv gs FL ta m' R :=
-  ⟨h.reserved.keeps hk fun _ _ => rfl, h.readOnly.keeps hk fun _ _ => rfl, h.covered.keeps hk⟩
+  ⟨h.reserved.keeps hk fun _ _ => rfl, h.readOnly.keeps hk fun _ _ => rfl, h.covered.keeps hk,
+    VolAt.keeps h.vol hk fun _ _ => rfl⟩
 
 /-! ### Instructions other than calls -/
 
@@ -205,7 +209,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
+    (hi : isCall i = false) (hv : isVol i = false) (hd : i.isDyn = false) (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
         StateRel gs FL ta fs' s') := by
@@ -220,18 +224,20 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   cases hstep with
   | instr hf =>
     rename_i temps f'
+    rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
         ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ _ hf =>
+    rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hW hWs hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
@@ -244,7 +250,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
 /-- The startup states are related. -/
 theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {f₀ : FMem}
     (h : InitInv (genvOf gs) gs FL ta m₀ f₀) : StateRel gs FL ta (flatInit FL f₀) (.wait [] m₀) := by
-  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl⟩⟩
+  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl, h.vol⟩⟩
   · rw [resolve_eq_genvOf] at hb
     obtain ⟨hs, hta⟩ := h.sym _ b hb
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hs

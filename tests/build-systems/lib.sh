@@ -293,7 +293,7 @@ probe_reached_linker() {
 # expands and this does not). A build's own default flags can carry a
 # level (with CFLAGS unset, Autoconf's has -O2 whenever the compiler defines
 # __GNUC__, as lean-cc does, with -g too when the compiler accepts it,
-# which lean-cc does not), and the linked-image check of the sources
+# which lean-cc does since M11 D1b3a), and the linked-image check of the sources
 # must elaborate each unit at the level it was compiled at.
 compile_level() {
   local dir=$1 src=$2 r a c hit rsp lvl prev seen=""

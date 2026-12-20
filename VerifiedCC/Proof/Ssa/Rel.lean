@@ -55,6 +55,10 @@ theorem get_updEnv_ne {σ : Env} {n : Nat} {i : Inst} {y : ATemp} (h : y ∉ i.d
     · rfl
   | alloc _ => rfl
   | free _ => rfl
+  | dynAlloc => rfl
+  | alloca x e =>
+    simp only [Inst.defs] at h
+    exact get_insert_ne (fun e => h (by subst e; simp))
 
 /-! ### The units -/
 
