@@ -424,4 +424,72 @@ theorem redStar_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.
   | refl => exact .refl
   | step hp hr _ ih => exact .step hp (red_agree hA hN hr) (ih (NB.of_eq hN (Red.va hr)))
 
+/-! ### The statement-level reads -/
+
+section StepReads
+
+variable {L L' : Linked}
+
+theorem allocLocals_agree {a : Act} (hA : AgreeAt L L' a.unit) {m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) :
+    AllocLocals L' a m xs a' m' bs ∧ a'.unit = a.unit := by
+  induction h with
+  | nil => exact ⟨.nil, rfl⟩
+  | cons hx hn hc _ ih =>
+    obtain ⟨ih, hu⟩ := ih hA
+    refine ⟨?_, hu⟩
+    have e1 := hA.target
+    have e2 := hA.comps
+    simp only [← e1, ← e2] at hn hc ih ⊢
+    exact .cons hx hn hc ih
+
+theorem enter_agree {a : Act} (hA : AgreeAt L L' a.unit) {m fs k a' m' k'} (h : Enter L a m fs k a' m' k') :
+    Enter L' a m fs k a' m' k' ∧ a'.unit = a.unit := by
+  induction h with
+  | nil => exact ⟨.nil, rfl⟩
+  | block hal _ ih =>
+    obtain ⟨hal', hu₁⟩ := allocLocals_agree hA hal
+    obtain ⟨ih, hu⟩ := ih (hu₁ ▸ hA)
+    exact ⟨.block hal' ih, hu.trans hu₁⟩
+  | _ _ ih =>
+    obtain ⟨ih, hu⟩ := ih hA
+    exact ⟨by constructor; exact ih, hu⟩
+
+theorem bindParams_agree {a : Act} (hA : AgreeAt L L' a.unit) {m ps vs a' m' bs} (h : BindParams L a m ps vs a' m' bs) :
+    BindParams L' a m ps vs a' m' bs := by
+  induction h with
+  | nil => exact .nil
+  | _ => 
+    rename_i ih
+    have ih := ih hA
+    apply_case_ctor BindParams <;> (try simp only [hA.target, hA.comps]) <;> assumption
+
+theorem toAbiRet_agree (hT : L'.target = L.target) {cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) :
+    ToAbiRet L' cs es m t v m' a := by
+  cases h <;> apply_case_ctor ToAbiRet <;> (try simp only [hT]) <;> assumption
+
+theorem ofAbiRet_agree (hT : L'.target = L.target) {cs es m t a m' v} (h : OfAbiRet L cs es m t a m' v) :
+    OfAbiRet L' cs es m t a m' v := by
+  cases h <;> apply_case_ctor OfAbiRet <;> (try simp only [hT]) <;> assumption
+
+theorem volStep_agree (hT : L'.target = L.target) {r m ev r' m'} (h : VolStep L r m ev r' m') :
+    VolStep L' r m ev r' m' := by
+  cases h <;> apply_case_ctor VolStep <;> (try simp only [hT]) <;> assumption
+
+theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m ev r' m'} (hN : NB B m)
+    (h : AtomicVolStep L a r m ev r' m') : AtomicVolStep L' a r m ev r' m' := by
+  have hT := hA.at_.target
+  cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT]) <;>
+    first | assumption | exact atomicStep_agree hA hN ‹_›
+
+theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by
+  simp only [PathSized, hA.target, hA.comps]
+
+theorem vlaSizeOk_agree {a : Act} (hA : AgreeAt L L' a.unit) {m t s} : VlaSizeOk L' a m t s ↔ VlaSizeOk L a m t s := by
+  simp only [VlaSizeOk, hA.target, hA.units]
+
+theorem vlaSizeKnown_agree {a : Act} (hA : AgreeAt L L' a.unit) {m t} : VlaSizeKnown L' a m t ↔ VlaSizeKnown L a m t := by
+  simp only [VlaSizeKnown, hA.target, hA.units]
+
+end StepReads
+
 end VerifiedCC.Logic.Link
