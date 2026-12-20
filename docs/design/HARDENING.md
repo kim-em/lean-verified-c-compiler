@@ -742,7 +742,7 @@ metadata that assumption does not cover.
 
 | Dependency | Needed by | State |
 |---|---|---|
-| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose restrictions it lifts; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the gate, vacuous for every compiled body, #880's `sharedFunctions` case aside) landed (#879) |
+| milestone 9, VLAs and `alloca`: their C semantics, the IR and the backend's allocation forms (`Mx`'s VLA and `alloca` allocations; S2a works on hand-built `Mx` and does not wait for the lowering, PRs 2, 3 and 7c-2) | S2a (which is part of milestone 9's compiler slice for them: its allocation sequence); S2b, through S2a and milestone 9's VLA admission (7b), whose driver refusal under `-fstack-clash-protection` (7a's gate) it lifts, adding the linked-execution guarantee of §5 S2b; 7b's intake refusals (`slice.vla-volatile` and the rest) and the section-wide premises stay; P3, through 7a's AST predicate; P4 (the protector for functions with dynamic allocations, after P3 and milestone 9's VLA admission, 7b in docs/design/VLA.md, covering every dynamic form the back end has, the `alloca` ones included) | C semantics merged (#157: the VLA and `alloca` rules of docs/C-SEMANTICS.md and their tests); IR, lowering and the compiler slice designed in docs/design/VLA.md (its PR sequence, section 10): the IR and lowering not started; 7a (the setting, its replay and the gate, vacuous for every compiled body, #880's `sharedFunctions` case aside) landed (#879) |
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
@@ -824,7 +824,10 @@ design note before its first PR*.
   The PLAN.md note is Kim's: the coordinator removes it through a PLAN
   PR when S1b2 merges. The flag stays recorded and changes no code
   (every frame is probed).
-- **S2a. Dynamic allocations, the code.** Part of milestone 9's VLA and
+- **S2a. Dynamic allocations, the code.** (S1a's raw lemmas stay true:
+  6a keeps the static raw builders they state, or adds their
+  no-dynamic premise when a raw builder first emits a dynamic sequence;
+  VLA.md section 7.) Part of milestone 9's VLA and
   `alloca` compiler slice (its allocation sequence), after their C
   semantics, the IR and the backend's allocation forms (VLA.md PRs 1,
   4a, 4b and 5; not the lowering, since S2a works on hand-built `Mx`);
