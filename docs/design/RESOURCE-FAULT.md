@@ -307,13 +307,17 @@ Each reveal site was checked for an undefined fallback:
   6.5.2.5p15 for implicit zeros; 6.2.4p6 and 7.24.2.1 for a copied
   pointer fragment). The label of `Step.envPlaceUB` is the whole
   response, with the operations after the failing read too (#313 must
-  do better, section 5). An `asm` block's reads need no such fallback:
-  they come after `AllPlaced`, which since C2a of #267's
-  indeterminate-read fix asks every block, a dead one included, to have
-  an address, so a block's start in a memory with no bounded placement
-  of a dead block that died with no address (an exhaustion state no
-  bounded target execution reaches) takes `Step.asmPlaceUB` or
-  `Step.asmS0PlaceUB`, as for a live block.
+  do better, section 5). An `asm` block's reads of the blocks present
+  at its start need no such fallback: they come after `AllPlaced`,
+  which since C2a of #267's indeterminate-read fix asks every block, a
+  dead one included, to have an address, so a block's start in a memory
+  with no bounded placement of a dead block that died with no address
+  (an exhaustion state no bounded target execution reaches) takes
+  `Step.asmPlaceUB` or `Step.asmS0PlaceUB`, as for a live block. A block
+  allocated during the `asm` block (in a callback) that dies unplaced
+  is not covered by the entry's placement: a response's read of its
+  fragment in an exhausted address space has no step, the
+  response-time resource edge of #974.
 
 **The theorems for A and B**, in the open semantics, for the accepted
 call of `main`:

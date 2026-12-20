@@ -889,7 +889,9 @@ bridge `S_lvcc ⊑ S_std` and of the widened statements as well as the
 external C99 bridge, since `Beh.Improves` cannot match lvcc's `.ub` to
 a defined C99 behaviour.
 
-**The indeterminate-read fix** (the last of these, before PR 3; rulings
+**The indeterminate-read fix** (the last of these; its C1 and C2 come
+before PR 3, and C3 need not, by the coordinator's ruling of 20 December
+in section 9's dated note; rulings
 15, 17, 17′, 19, 22, 23, 27). Its scope:
 
 * the bytes that 6.2.6.1p6 and p7 make unspecified (padding, and a
@@ -1073,7 +1075,8 @@ and each PR chooses its fixtures, reviewed there.
    not live for whole steps.
 5. **The over-approximation fixes** (section 9), one PR each, except
    #29, which was item 6 (done); the
-   indeterminate-read fix comes before PR 3.
+   indeterminate-read fix's C1 and C2 come before PR 3 (C3 need not:
+   section 9's dated note of 20 December).
 
    > Note (2026-12-18, the split of the indeterminate-read fix, #267):
    > it lands in three PRs. **C1**, the character read of an indeterminate (`.undef`) byte

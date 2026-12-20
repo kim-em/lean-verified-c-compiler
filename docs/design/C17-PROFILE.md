@@ -1154,8 +1154,9 @@ each:
   (oracle-readable `.indet` bits), the lift's committed valuation and a
   contract `pre` committing `.fill` bits;
 - scalar CAS operands read through #267's indeterminate-read fix first;
-- the identities of a lost dead fragment's bits and their order with
-  #267's representation read;
+- the identities of the bits of a fragment that stays unresolved (a
+  pointer into a missing block; a dead fragment resolves to its address
+  byte since C2a, rule 3 of section 5.1);
 - `c17-143` (#514): a byte `Red.memcpy` copied from a live pointer's
   fragment (or a later copy of such a byte) into storage outside any pointer object or pointer subobject
   (character data, or an `unsigned`, a `_Bool` or a `float` copied into
@@ -1175,8 +1176,8 @@ each:
   recorded address when they look, and on the aggregate argument's view
   (`byteView`), which gives a dead block's fragment no address
   (`snap_unplaced_any` pins the snapshot gap until then). PR 4 carries C2's fixed byte forward on all of them:
-  rule 3 of section 5.1 keeps it for the load ("unless #267's
-  representation read rule applies first"), and the *Boundaries*
+  rule 3 of section 5.1 keeps it for the load (its dead fragment
+  "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
   resolves the C2 byte under the run's placement before applying that
   provision's "any byte agreeing with the determinate bits", so that
