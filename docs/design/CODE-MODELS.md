@@ -756,7 +756,7 @@ is docs/DRIVER.md's default-output rule). The user's `-pie` or `-no-pie` selects
    lowering is a later slice of its own (section 10, *The PR series*).
 3. **Read-only objects holding addresses go in `.data`** for every code
    model (section 1). A machine store our code emitted into such an
-   object (a write through a cast, undefined under C17 6.7.3p6) is to a
+   object (a write through a cast, undefined under C17 6.7.3p7 (N1570's p6)) is to a
    page that is writable at startup in the checked layout, where the
    same store into GCC's `.data.rel.ro` would fault once the loader has
    protected its `PT_GNU_RELRO` pages (GCC may also remove the store). Emitting our own objects into `.data.rel.ro`, which adds a
@@ -1150,34 +1150,25 @@ names another, and that PR may refine, merge or replace them.
   host's frames and buffers, are the environment's, and the environment
   may announce them (`C.EnvOps.alloc`). `Mem.EnvOps.alloc` always
   creates a writable source block, so in the first slice the
-  environment announces only storage its own C program may modify. A
-  caller's `const` automatic object can sit on a writable stack page,
-  which the page-permission premise does not exclude. If it were
-  announced, an export that casts away `const` and stores through the
-  pointer would make a store that C17 6.7.3p6 leaves undefined, and the
-  model would allow it. So a caller that announces a `const`-defined
-  object is outside the guarantee's premise, and so is one that
-  announces a `volatile`-defined object in the first slice. If a caller passes
-  `(int *)&x` for a `volatile int x`, the export gets an unqualified
-  writable block, and the access that C17 6.7.3p6 leaves undefined (a
-  volatile object through a non-volatile lvalue) would pass unseen,
-  defeating the qualifier checks that docs/design/C17-PROFILE.md plans.
-  The restriction covers the whole announced range, not only the
-  object the announcement names: no `const`- or `volatile`-qualified
-  subobject may lie anywhere in it. It is a premise on the concrete
-  caller, in docs/TRUST.md, not a source-level `envBad` case. (Superseded
-  by #645's Q2: a breach of a caller-side premise is the environment's
-  violation, `envBad`, including a qualified subobject in the range under
-  C17 6.7.3p6; PR C records how. The rest of this paragraph is the
-  earlier reasoning.)
-  `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc` makes the same
-  writable block for an `int` and a `volatile int` with the same
-  address, size and bytes, so the source events cannot tell them
-  apart. A source-level violation there would also excuse a
-  continuation after a valid announcement. The premise instead
-  restricts which real executions the guarantee covers. An unqualified
-  `struct S { volatile int v; }` whose `&s.v` reaches an export as an
-  `int *` is excluded with the rest.
+  environment announces only storage its own C program may modify.
+  The R3 premise (docs/TRUST.md, *The environment announces no
+  qualified object*, since PR C2a) states which: while an announcement
+  is live, no byte in its range belongs to an object or subobject whose
+  effective type (C17 6.5p6) is `const`- or `volatile`-qualified (C17
+  6.7.3). For example, a caller's `volatile int x` passed as
+  `(int *)&x` is not announced: the export would get an unqualified
+  writable block, and a read through a non-volatile lvalue, which C17
+  6.7.3p7 leaves undefined, would pass unseen. `EnvOp.alloc` carries
+  no type, so the source events cannot tell a qualified announcement
+  from an unqualified one; the premise restricts which real executions
+  the guarantee covers instead of being a source-level `envBad` case.
+  (#645's Q2 made a breach of a caller-side premise the environment's
+  violation, `envBad`; for qualified objects ruling R3(a) keeps the
+  premise instead. An allocation over a held range, after operations
+  that are each possible, is a bad operation (`EnvBadOps.allocBad`),
+  and the two stack-ownership breaches below need a response of an
+  admissible shape whose operations have an outcome; each is then
+  `envBad`.)
   Carrying source-level qualifiers in the announcement is the later
   alternative, through Kim's review with the D4 text. Once announced,
   a stack buffer is a shared object. It must keep its contents between
@@ -1186,17 +1177,22 @@ names another, and that PR may refine, merge or replace them.
   announcement ends. A host that removed write permission from the
   page while the announcement lives would make a store that the source
   permits fault on the machine, and that is the environment's contract
-  violation too. Today, at the top level, `Open.bound` is
-  the fixed stack top, `Open.Scribble` allows unlisted changes below
-  it, and `Open.EnvMem` runs it again after the listed operations. The
-  draft therefore keeps `Scribble` off every live announced range.
+  violation too. Before PR C1, at the top level, `Open.bound` was
+  the fixed stack top, `Open.Scribble` allowed unlisted changes below
+  it, and `Open.EnvMem` ran it again after the listed operations. The
+  draft therefore keeps `Scribble` off every live announced range, as
+  PR C1 does (`Open.FreeStack`, below).
   
   This is not a change to the loading premise alone. One stack address
   can be a library frame's on one call and a caller-owned buffer's on a
-  later one. Today `C.EnvSpec.imageArea` is a fixed address predicate,
-  which `Mem.EnvOps.alloc` tests on every transition: reserving the
+  later one. Before PR C2a, `Mem.EnvOps.alloc` tested the fixed address
+  predicate `C.EnvSpec.imageArea` on every transition: reserving the
   address refuses the later buffer, and leaving it unreserved does not
-  protect the earlier frame. So the draft makes the environment's area
+  protect the earlier frame. Since PR C2a the step rules pass the
+  source's `C.EnvSpec.area log` to the operation rules instead: the
+  image's area together with the stack the calls in progress hold. The
+  linked theorem still asks the `imageArea` component to cover the whole
+  stack. So the draft makes the environment's area
   depend on the state. The open LTS tracks the active calls (each
   one's top and lowest frame) and the live announcements, and `alloc`
   and `Scribble` test that state, not a fixed set. This is a trace
@@ -1205,25 +1201,37 @@ names another, and that PR may refine, merge or replace them.
   PLAN.md asks for the environment to be specified at the source
   level, and a C state has neither the caller's `%rsp` nor the lowest
   address our frames reach. So the draft separates two checks. The
-  source contract checks object lifetimes: an announcement must not
-  overlap a live source object. The stack ranges of the active calls
+  source memory transition checks object lifetimes: an announcement
+  must not overlap a live source object, a private one included
+  (`Mem.EnvOps.alloc`). A contract cannot make that check in full: it
+  reads its own inputs only (`Contract.pre` and `Contract.allowed`,
+  VerifiedCCSpec/C/Env.lean: among them the edition, the trace, the
+  arguments and their views, `SharedView` and, for `allowed`, the
+  response), and a private live block is in none of them, so two states whose inputs to the contract agree, one of them
+  with a private live block in the proposed range, get the same answer.
+  The stack ranges of the active calls
   are a layout witness carried with the trace. They are not part of the
   events that source contracts read: `Contract.allowed` and
   `Contract.pre` see the event log with the witness projected out. A
   contract's answer is therefore invariant when only the witness
   changes and its source-visible inputs stay the same. That is all the
   projection hides. A layout change can still move a revealed object:
-  if an export calls `host(&local)`, `local`'s address is in
-  `Mem.envView`, and a contract may tell two such addresses apart, as
-  it may for any compiler-chosen address the source reveals. A call in's witness is its stack top, the caller's
+  if an export calls `host(&local)`, `local`'s block is shared, so its
+  address is in the shared view (`Mem.sharedView`) and in the
+  argument's `PtrView`, and a contract may tell two such addresses apart, as
+  it may for any compiler-chosen address that reaches a contract's
+  inputs (an argument, a shared byte, a shared block's base in the
+  view, `SharedView.blocks`, or the trace). A call in's witness is the low end of
+  the stack it runs on (`stackLo`, PR C1) and its stack top, the caller's
   `%rsp`, chosen by the environment. A call out's witness is that
   call's `min (rsp + 8 + Open.argWindow) top`, the end of its argument window
   (since stack arguments, `Open.envBound`: the environment may change
   at most 128 bytes above the return slot, ending before the stack top, where our suspended frame keeps
   only its outgoing argument area; docs/design/ABI-MATCH.md §4). The
-  free stack for a callback's return slot still ends at its `rsp + 8`, the end of its return slot, as `Open.bound` takes it
+  geometric limit for a callback's return slot still ends at the pending call out's saved `rsp + 8`, the end of that call's return slot, as `Open.bound` takes it
   today (docs/TRUST.md). So the calling frames lie above it, and the
-  outgoing return slot stays free stack: the host callee may pop it and
+  outgoing return slot stays in the geometric window (free stack unless
+  a live recorded allocation covers it): the host callee may pop it and
   reuse it for a callback's return address, an ordinary call and not
   the tail-jump case. The ownership check, that an announcement lies
   outside the witnessed ranges, reads the witness. The source semantics
@@ -1245,16 +1253,47 @@ names another, and that PR may refine, merge or replace them.
   agree in both directions. This is part of the proposed shape for
   Kim, not settled text.
   Since #645's PR B the events carry the witness: a call out's is
-  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `top`.
+  `C.Event.extCall`'s `sp`, a call in's `C.Event.callIn`'s `lo` and
+  `top` (`lo`, the stack's bottom, since PR C1: the caller-side premises
+  need it to tell a stack buffer from a heap one at a lower address).
   `Abi.AbiMatch` fixes them to the machine's (`Abi.outWitness`, the
   argument window's end cut at the top as `Open.envBound` is, and
   `Abi.inWitness`, the callee's `rsp + 8`), the source's steps admit any
   witness, and every rule that consults a contract gives it the erased
   events (`C.Event.erase`, `C.Event.eraseLog`, in `C.ContractOK` and at
-  each `pre`, `allowed` and `trap`). Apart from `Abi.AbiMatch`, no
-  source step or memory-ownership check reads the witness yet: the
-  environment's area that depends on the state, the footprint, the
-  caller-side premises and the simulation over them are PR C.
+  each `pre`, `allowed` and `trap`). Until PR C2a, no source step or
+  memory-ownership check read the witness apart from `Abi.AbiMatch`;
+  PR C2a's reads are below, and the footprint and the simulation over
+  them are PR C2b.
+  Besides the `lo` field above, PR C1's only change on the machine
+  side is to what the environment may do to memory unlisted: `Open.Scribble` changes the stack below `Open.envBound` only
+  outside the live recorded allocations (`Open.FreeStack`), so an
+  announced stack buffer keeps its bytes but for listed writes, as the
+  draft above asks. The footprint still reserves the whole stack, so no
+  announcement can meet it yet; PR C2 permits announcements in the
+  caller-owned ranges, under the state-dependent check (a suspended
+  frame of ours stays the units' and cannot be announced).
+  PR C2a gives the source that check. `C.activeCalls` reads the calls in
+  progress off the trace's witnesses (a call in's `[lo, top)`; while it
+  waits for a call out with witness `sp`, `[sp, top)`, a narrowing on the
+  ABI-matched witnesses, where `lo ≤ sp`), and
+  the environment's area is the image's and the stack they hold
+  (`C.EnvSpec.area`, which every `EnvOps` and `EnvBadOps` of a step now
+  takes). Two more caller-side breaches are `envBad` (`C.EnvViolation`),
+  each judged in the memory after the response's operations, for a
+  response of an admissible shape (`C.CallInShape`, `C.RetShape`) whose
+  operations have an outcome: a call in after which a live
+  announcement meets `[lo, top)` (`C.Mem.EnvMeets`), and a return from
+  a call out after which one meets `[lo, sp)`, the innermost call's
+  `lo` to the call out's witness, when the innermost call
+  `C.activeCalls` records waits on that call out (`C.RetBreach`; a call
+  out of the closed startup call of `main` has no such range); one below `lo` may stay
+  live, and the response's own `.free` ends one before the check. The
+  good rules take their negation.
+  While the footprint reserves the whole stack these change no matched
+  execution: no announcement can lie in the stack, so the area adds
+  nothing to the image's on the stack and neither breach can hold. They
+  take effect with PR C2b, whose library footprint drops the stack.
   The invariant also binds the library's own calls: when a call into
   our units takes its stack range (`Open.Step.callIn`'s return slot) or
   grows it (a prologue's reservation), that range must be disjoint from
@@ -1303,7 +1342,8 @@ names another, and that PR may refine, merge or replace them.
   Which announcements end must not depend on the layout. Two runs with
   the same events can place one buffer in an older caller's frame in
   one layout and in the returning callee's in another, and
-  `Contract.pre` sees block liveness through `Mem.envView`. So lifetime
+  `Contract.pre` sees which shared blocks are live (`Mem.sharedView`,
+  whose blocks are the live shared ones). So lifetime
   ends are source-visible operations. The environment ends its
   announcements explicitly, in the operations that the return event
   carries, as it makes them. The witness only checks the result: at
@@ -1481,11 +1521,14 @@ exception or keeps the old interception rule alive.
   (tested with GCC 11 and GNU ld),
   although C17 6.5.9p6 makes pointers to the same function equal. The
   first slice therefore refuses, in a `-shared` build, taking the
-  address of a function the library exports. Calls are unaffected.
+  address of a function the library exports (with F3a's guard, below). Calls are unaffected.
   A `-fPIC -c` compile cannot know what a later `-shared` link exports.
   So in a PIC compile (`-fpic` or `-fPIC`), and at the `-shared` link,
-  the compiler refuses forming the address of any function with
-  external linkage, in its own unit or another. That covers explicit
+  the compiler is to refuse forming the address of any function with
+  external linkage, in its own unit or another (fn-ptr F3a, #752; until
+  it lands, the slice refuses the function-pointer values and types a
+  checked definition or a referenced declaration needs, whatever the
+  code model, below). That covers explicit
   `&f` and the implicit conversion of a function designator to a
   pointer (C17 6.3.2.1p4: `return f;`, an initialiser `= f`), but not
   a direct call `f()`. Once function pointers enter the intake, tests

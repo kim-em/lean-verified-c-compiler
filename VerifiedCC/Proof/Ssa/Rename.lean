@@ -184,6 +184,8 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
   | fconv x a =>
     cases h with
     | fconv ha hr => exact ⟨_, .fconv (by rw [← eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
+  | vload => cases h
+  | vstore => cases h
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
@@ -231,6 +233,35 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hb) hr, _, rfl, rfl⟩
   | fconv ha hr => exact ⟨_, .fconv (by rw [eval_ren hu]; exact ha) hr, _, rfl, rfl⟩
+
+/-- **A volatile access of the renamed instruction is one of the
+original**, with the same event. -/
+theorem vstep_ren {i : Instr} {m ev ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : VolInstrStep X ρ (renI u d i) m ev ρ' m') :
+    ∃ ρs', VolInstrStep X ρs i m ev ρs' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases i
+  all_goals first | (cases h; done) | skip
+  case vload x p al ch =>
+    cases h with
+    | load hp hl hr hv => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+  case vstore p v al =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | store hp hv hs hr hvv =>
+      exact ⟨_, .store (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
+
+/-- **A volatile access of the original instruction is one of the
+renamed one**, with the same event. -/
+theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : VolInstrStep X ρs i m ev ρs' m') :
+    ∃ ρ', VolInstrStep X ρ (renI u d i) m ev ρ' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases h with
+  | load hp hl hr hv => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl hr hv, _, rfl, rfl⟩
+  | store hp hv hs hr hvv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
 
 end
 

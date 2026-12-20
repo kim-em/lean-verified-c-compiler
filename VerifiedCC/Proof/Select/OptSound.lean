@@ -246,4 +246,53 @@ theorem cmpSwapCode_ssa (w : Bits) (s : Bool) (op : Cmp) (cc : Mx.Cond) :
     ScratchSsa (.cmp w s op (.const w s) .reg) (cmpSwapCode w cc) :=
   constReg_ssa rfl rfl fun _ _ _ _ => ⟨_, rfl, rfl, by simp [Instr.uses, Operands.reg, Operands.opnd, Opnd.vregs]⟩
 
+/-! ### 32-bit values set by a 64-bit copy -/
+
+/-- A prediction, for `set64`'s 32-bit integer operand, that its tile
+gives a register rather than an immediate: it is not a constant, nor a
+narrowing or same-width conversion of one (`convCode` passes its
+operand through). Not exact over every type (`.null`, a pointer, tiles
+to `.imm 0`). The `?r` hole is what puts the operand in a register in
+every case; this only decides when that costs no extra instruction, and
+soundness never depends on it. -/
+def regTiled : {t : Sty} → Expr t → Bool
+  | _, .const _ => false
+  | _, .conv (w := w) (w' := w') a => if w'.n ≤ w.n then regTiled a else true
+  | _, _ => true
+
+/-- The side condition of `set64`: `regTiled` of the matched value (the
+one hole `set64`'s matcher gives; any other match shape is accepted,
+and cannot arise). -/
+def setRegSide (m : Match) : Bool :=
+  match m.holes with
+  | [.expr _ e _] => regTiled e
+  | _ => true
+
+theorem set64_sound (s : Bool) : RuleSound (.set (.int .b32 s) .reg) (some setRegSide) copy64Code := by
+  refine ⟨exprSound_of_instr rfl _ _, ?_⟩
+  intro i m hm hacc hleg k os hs P FL R fa act mem h hh temps mem' hi
+  cases i <;> simp only [Pat.matchI, reduceCtorEq] at hm
+  rename_i t₁ x e
+  split at hm
+  · rename_i ht; subst ht
+    simp only [Pat.matchE, Pat.matchAt, Option.some.injEq] at hm; subst hm
+    obtain ⟨r, rfl, -, hv⟩ := oner_holes (ms := []) hs hh
+    instr_step hi
+    obtain ⟨v, hev, rfl, rfl⟩ := hi
+    refine ⟨act.regs.set (tempReg x) (act.regs r), ?_, ?_⟩
+    · simp only [copy64Code, destOf, instrDst, Dest.r, Operands.reg, Operands.opnd, List.getElem?_cons_zero,
+        List.map, sx, execs, exec, readOp, Res.ok_bind, Res.pure_eq, low_b64, setW_b64]
+    · simp only [DestHolds, instrDst, Regs.set_same, FTemps.get_set_same, hv v hev]
+  · cases hm
+
+theorem copy64Code_ssa (s : Bool) : ScratchSsa (.set (.int .b32 s) .reg) copy64Code := by
+  intro m hb k os hs d hd
+  obtain ⟨_, x, rfl⟩ := destFor_defines rfl hd
+  have hk := binds_shaped hb hs
+  simp only [Pat.holeKinds, forall2_cons_left, forall2_nil_left, KindShaped] at hk
+  obtain ⟨_, _, rfl, ⟨r, rfl, -⟩, rfl⟩ := hk
+  exact scratch_one_dest rfl fun r' hr => by
+    simp [Instr.uses, Opnd.vregs, Operands.reg, Operands.opnd] at hr
+    subst hr; exact mem_vregs_reg (by simp)
+
 end VerifiedCC.Backend.X64.Select

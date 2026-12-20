@@ -19,9 +19,10 @@ frontend's, so that the lowering's simulation relates equal memories:
 * statements run with an explicit continuation (`Cont`): the rest of a
   sequence, the `block`s and `loop`s an `exit` can leave, and the
   `scope`s whose slot instances are freed on every way out;
-* instructions are the shared rules (`IR.InstrStep`) over the
-  activation's slots and temporaries; one with no step is undefined, as
-  a redex of the C semantics with no rule is;
+* instructions are the shared rules (`IR.InstrStep`, and
+  `IR.VolInstrStep` for a volatile access, with its event) over the
+  activation's slots and temporaries; one with no step is undefined
+  (`instrUB`, `volUB`), as a redex of the C semantics with no rule is;
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -212,8 +213,10 @@ def recordEv : List Frame → Event → List Frame
 
 /-- The response is allowed, after the trace `log`, by the top-level
 caller's contract when no call is pending (`C.ContractOK`), which sees
-the shared view `V` (`C.Mem.sharedView`) of the memory the rule gives:
-before the response, or for a `callIn` after its operations. `Lc` does
+the shared view (`C.Mem.sharedView`) of the memory `m` the rule gives
+(before the response, or for a `callIn` after its operations) and the
+trace projected by `m`'s masks and erased (`Event.eraseLog
+(m.histView log)`, #699). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
 its precondition, its permitted responses), which `C.ContractOK` and
 `C.CallStep.external` read at the calling unit's edition, which `Lc`
@@ -223,8 +226,8 @@ contract (a forbidden response, `C.EnvViolation`), which every `Lc`
 behaviour extending C's trace to that point refines (`Beh.Improves`:
 C's trace up to the undefined step, or up to and including the
 offending response, is a prefix of the `Lc` one). -/
-def ContractOK (E : EnvSpec) (log : List Event) (V : C.SharedView) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog log) V ev.erase
+def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
   | _, _ => True
 
 section Semantics
@@ -305,19 +308,21 @@ def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
 result or the callee's parameters is none (`RetShape`, `CallInShape`).
 An `envStep` needs a pending call. -/
 def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Prop
-  | .extRet r ops => RetShape stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+  | .extRet r ops => RetShape stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-        ¬ ContractOK E log m.sharedView stk (.extRet r ops) ∨
-        ∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
-          ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v))
-  | .callIn f args ops w => (CallInShape us m f args ∧ m.EnvBadOps E.imageArea ops) ∨
-      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape us m₁ f args ∧
-        (¬ ContractOK E log m₁.sharedView stk (.callIn f args ops w) ∨ (¬ ∃ u fn, CallInTarget us m₁ f u fn) ∨
-          ∃ u fn, CallInTarget us m₁ f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
-  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ ¬ ContractOK E log m.sharedView stk ev
-  | .envStep ops => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧
+        ¬ ContractOK E log m stk (.extRet r ops) ∨
+        (∃ f args hist rt dst k a stk', stk = .pending f args hist rt dst k a :: stk' ∧
+          ¬ ∃ m₂ v, Cfg.OfAbiRet m₁ rt r m₂ v) ∨
+        RetBreach log m₁))
+  | .callIn f args ops lo w => (CallInShape us m f args ∧ m.EnvBadOps (E.area log) ops) ∨
+      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape us m₁ f args ∧
+        (¬ ContractOK E log m₁ stk (.callIn f args ops lo w) ∨ (¬ ∃ u fn, CallInTarget us m₁ f u fn) ∨
+          (∃ u fn, CallInTarget us m₁ f u fn ∧ ¬ ∃ m₂ vs, Cfg.OfAbiList m₁ fn.abiParams args m₂ vs) ∨
+          m₁.EnvMeets lo w)
+  | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ¬ ContractOK E log m stk ev
+  | .envStep ops => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ((∀ f args hist rt dst k a stk', stk ≠ .pending f args hist rt dst k a :: stk') ∨
-        ¬ ContractOK E log m.sharedView stk (.envStep ops))
+        ¬ ContractOK E log m stk (.envStep ops))
   | _ => False
 
 variable (log : List Event)
@@ -337,12 +342,20 @@ inductive Step : State → Option Event → State → Prop
   | skipStop {a stk m} : Step (.stmt .skip .stop a stk m) none (.ret .void .stop a stk m)
   -- Statements.
   | seq {s₁ s₂ k a stk m} : Step (.stmt (.seq s₁ s₂) k a stk m) none (.stmt s₁ (.seq s₂ k) a stk m)
-  /-- An instruction other than a call (`IR.InstrStep`). -/
+  /-- An instruction other than a call or a volatile access (`IR.InstrStep`). -/
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
-  /-- An instruction other than a call with no step is undefined (see
-  each `InstrStep` rule). -/
-  | instrUB {i k a stk m} : Cfg.isCall i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+  /-- An instruction other than a call or a volatile access with no step
+  is undefined (see each `InstrStep` rule). -/
+  | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
+  the innermost pending external call's history (`recordEv`), which the
+  frame carries for the correspondence with `C.Step.vol`. -/
+  | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
+  /-- A volatile access with no step is undefined (`C.Step.volUB`). -/
+  | volUB {i k a stk m} : Cfg.isVol i = true → (¬ ∃ ev ρ' m', VolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   | call {i k a stk m l s} : CallStep us log a k stk m i l s → Step (.stmt (.instr i) k a stk m) l s
   /-- A call that cannot be made is undefined (`C.Step.callUB`): the
@@ -420,26 +433,26 @@ inductive Step : State → Option Event → State → Prop
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
   | retOut {v k a stk m m₁ r m₃ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.SnapOK s →
-      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r s)) m₃)
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
       (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
-  | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps E.imageArea ops m₁ →
-      Cfg.OfAbiRet m₁ rt r m₂ v →
+  | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →
+      Cfg.OfAbiRet m₁ rt r m₂ v → ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
-  | callIn {stk m f args ops w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁.sharedView stk (.callIn f args ops w) →
-      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs →
-      Step (.wait stk m) (some (.callIn f args ops w))
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops w)) m₃)
-  | callInUB {stk m f args ops w u fn m₁ m₂ vs} : ContractOK E log m₁.sharedView stk (.callIn f args ops w) →
-      CallInTarget us m₁ f u fn → m.EnvOps E.imageArea ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) →
-      Step (.wait stk m) (some (.callIn f args ops w)) .wrong
-  | exit_ {stk m s ops m₁} : ContractOK E log m.sharedView stk (.exit s ops) → m.EnvOps E.imageArea ops m₁ →
+  | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
+      CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
+      BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →
+      Step (.wait stk m) (some (.callIn f args ops lo w))
+        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
+  | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
+      CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
+      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fun _ => none) m₂ fn.params vs σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
+      Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
+  | exit_ {stk m s ops m₁} : ContractOK E log m stk (.exit s ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
-  | abort {stk m ops m₁} : ContractOK E log m.sharedView stk (.abort ops) → m.EnvOps E.imageArea ops m₁ →
+  | abort {stk m ops m₁} : ContractOK E log m stk (.abort ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.abort ops)) .halted
   /-- During an external call, the environment computes without
   interacting, whatever the call's contract says (`C.Step.envIdle`). -/
@@ -448,7 +461,7 @@ inductive Step : State → Option Event → State → Prop
   /-- During an external call, the environment makes operations and keeps
   control; the call stays pending (`C.Step.envStep`, which also checks
   the call's contract, its `allowed` clause at the call's edition). -/
-  | envStep {f args hist rt dst k a stk m ops m₁} : m.EnvOps E.imageArea ops m₁ →
+  | envStep {f args hist rt dst k a stk m ops m₁} : m.EnvOps (E.area log) ops m₁ →
       Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.envStep ops))
         (.wait (.pending f args (hist ++ [.envStep ops]) rt dst k a :: stk) m₁)
   | envBad {stk m ev} : EnvViolation us E log stk m ev → Step (.wait stk m) (some ev) .envWrong

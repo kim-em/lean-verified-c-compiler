@@ -70,7 +70,7 @@ def bytesBlk (bs : List (BitVec 8)) (addr : Nat) (shared : Bool) (owner : Owner 
 
 /-- A two-block memory. -/
 def mem2 (b0 b1 : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1,
+  { blocks := fun b => if b = 0 then some b0 else if b = 1 then some b1 else none, next := 2, clock := 1, retMasks := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mem1_blocks {b0 blk : Block} {b : BlockId} (h : (mem1 b0).blocks b = some blk) : b = 0 ∧ blk = b0 := by
@@ -337,14 +337,14 @@ theorem strlen_len (n : Nat) : StrLenIn memS.sharedView 0x1000 n ↔ n = 2 := by
 
 /-- **The contract allows the return of the length in memory.** -/
 theorem strlen_allowed :
-    ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
+    ContractOK L2 strlenE log memS [strFrame 0x1000] (.extRet (some (a64 2)) []) :=
   ⟨0x1000#64, 2, ⟨0x1000, 3, .object true .unit⟩, rfl, ⟨0, rfl⟩, ⟨by decide, by decide, (strlen_len 2).mpr rfl⟩,
     rfl, rfl⟩
 
 /-- **The contract refuses every other result**, whatever the
 operations. -/
 theorem strlen_wrong_refused (r : Option AbiVal) (ops : List EnvOp) (hr : r ≠ some (a64 2)) :
-    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet r ops) := by
+    ¬ ContractOK L2 strlenE log memS [strFrame 0x1000] (.extRet r ops) := by
   rintro ⟨a, n, B, ha, -, ⟨-, -, hl⟩, hr', -⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
@@ -354,13 +354,13 @@ theorem strlen_wrong_refused (r : Option AbiVal) (ops : List EnvOp) (hr : r ≠ 
 
 /-- In particular a return of 3. -/
 theorem strlen_three_refused :
-    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.extRet (some (a64 3)) []) :=
+    ¬ ContractOK L2 strlenE log memS [strFrame 0x1000] (.extRet (some (a64 3)) []) :=
   strlen_wrong_refused log _ _ (by simp [a64])
 
 /-- **Nor may the environment change the string first**: a write during
 the call is refused. -/
 theorem strlen_write_refused :
-    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x1000] (.envStep [.write 0x1000 0]) := id
+    ¬ ContractOK L2 strlenE log memS [strFrame 0x1000] (.envStep [.write 0x1000 0]) := id
 
 /-- **A wrong, well-shaped return is the environment's violation**: a
 return of 3 (a 64-bit `size_t`) with no operations steps to `envWrong`,
@@ -385,7 +385,7 @@ theorem strlen_wrong_envBad :
 /-- **A string in a private block is not in the view**: with `s` at
 `"xyz"`, no return of `strlen` is allowed, whatever its result. -/
 theorem strlen_private_refused (r : Option AbiVal) (ops : List EnvOp) :
-    ¬ ContractOK L2 strlenE log memS.sharedView [strFrame 0x2000] (.extRet r ops) := by
+    ¬ ContractOK L2 strlenE log memS [strFrame 0x2000] (.extRet r ops) := by
   rintro ⟨a, n, B, ha, -, ⟨-, -, -, hz⟩, -⟩
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
@@ -484,7 +484,7 @@ from the call's memory, has an outcome, the memory itself, where `x`
 stays private and `aggC` fails. -/
 theorem agg_pre_needs_frags (L : Linked) (u₀ : Nat) :
     ¬ ∀ m₂, aggMem.ExposeClosure aggArgs m₂ →
-      (aggE.contract "f").pre (L.profile u₀).std (Event.eraseLog log) (aggArgs.map m₂.argView) m₂.sharedView := by
+      (aggE.contract "f").pre (L.profile u₀).std (Event.eraseLog (m₂.histView log)) (aggArgs.map m₂.argView) m₂.sharedView := by
   intro h
   have hd : aggMem.ExposeClosure aggArgs aggMem := .done fun b blk hr hb => by
     obtain ⟨rfl, rfl⟩ := mem1_blocks hb
@@ -551,7 +551,7 @@ theorem memC₁_eq : memC₁ = memC 0 := by
   · simp [h]
 
 /-- The decrement's operations: writing 0 over the count of 1. -/
-theorem dec_write_ops : (memC 1).EnvOps decE.imageArea [.write 0x3000 0] memC₁ :=
+theorem dec_write_ops {A : Nat → Prop} : (memC 1).EnvOps A [.write 0x3000 0] memC₁ :=
   .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ rfl .nil
 
 /-- **The decrement**: from a count of 1 the environment writes 0, and
@@ -564,13 +564,13 @@ theorem dec_step :
 /-- **At zero, the return must free**: the return that frees the object
 is allowed, judged on the memory just before it, after the decrement. -/
 theorem dec_free_at_zero :
-    ContractOK L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none [.free 0x3000]) := by
+    ContractOK L2 decE log memC₁ [decFrame [.envStep [.write 0x3000 0]]] (.extRet none [.free 0x3000]) := by
   rw [memC₁_eq]
   exact ⟨rfl, ⟨_, rfl⟩, 0x3000#64, rfl, .inl ⟨memC_byte_at 0, rfl⟩⟩
 
 /-- ... and a return that keeps it is refused ... -/
 theorem dec_keep_refused :
-    ¬ ContractOK L2 decE log memC₁.sharedView [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) := by
+    ¬ ContractOK L2 decE log memC₁ [decFrame [.envStep [.write 0x3000 0]]] (.extRet none []) := by
   rw [memC₁_eq]
   rintro ⟨-, -, a, -, ⟨-, h⟩ | ⟨c, hb, hc, -⟩⟩
   · cases h
@@ -593,7 +593,7 @@ theorem dec_keep_at_zero_envBad :
 /-- **Above zero, the return must not free**: with the count at 1 (after
 a decrement from 2), freeing is not allowed. -/
 theorem dec_free_before_zero_refused :
-    ¬ ContractOK L2 decE log (memC 1).sharedView [decFrame [.envStep [.write 0x3000 1]]] (.extRet none [.free 0x3000]) := by
+    ¬ ContractOK L2 decE log (memC 1) [decFrame [.envStep [.write 0x3000 1]]] (.extRet none [.free 0x3000]) := by
   rintro ⟨-, -, a, ha, ⟨hb, -⟩ | ⟨c, -, -, hops⟩⟩
   · exact absurd (memC_byte hb).2 (by decide)
   · cases hops
@@ -641,7 +641,7 @@ def ObjAt (V : SharedView) (a n : Nat) : Prop :=
 /-- The top-level caller calls in only with a pointer to aligned storage
 for an `int` in a live shared object. -/
 def objE : EnvSpec :=
-  { topLevel := fun _ V ev => ∀ fa args ops top, ev = .callIn fa args ops top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
+  { topLevel := fun _ V ev => ∀ fa args ops lo top, ev = .callIn fa args ops lo top → ∃ a, args = [.mk 64 a] ∧ ObjAt V a.toNat 4 }
 
 theorem callIn_g {m : Mem} (h : m.blocks 0 = some gBlk) : CallInTarget LG m 64 0 gDecl gBody :=
   ⟨0, _, "g", h, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -660,15 +660,15 @@ theorem memG_obj {a n : Nat} (h : ObjAt memG.sharedView a n) : 0x3000 ≤ a ∧ 
     omega
 
 /-- **A call in with a pointer to the object is allowed.** -/
-theorem toplevel_obj_ok : ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x3000] [] 0) := by
-  intro fa args ops top h
+theorem toplevel_obj_ok : ContractOK LG objE log memG [] (.callIn 64 [a64 0x3000] [] 0 0) := by
+  intro fa args ops lo top h
   cases h
   exact ⟨0x3000#64, rfl, ⟨0x3000, 4, .object true .envHeap⟩, ⟨1, rfl⟩, ⟨true, .envHeap, rfl⟩, by decide, by decide, by decide⟩
 
 /-- **A call in with a pointer to nothing is refused** ... -/
-theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView [] (.callIn 64 [a64 0x5000] [] 0) := by
+theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG [] (.callIn 64 [a64 0x5000] [] 0 0) := by
   intro h
-  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ rfl
+  obtain ⟨a, ha, hobj⟩ := h _ _ _ _ _ rfl
   simp only [a64, List.cons.injEq, AbiVal.mk.injEq, heq_eq_eq, true_and, and_true] at ha
   subst ha
   have := memG_obj hobj
@@ -678,8 +678,8 @@ theorem toplevel_dangling_refused : ¬ ContractOK LG objE log memG.sharedView []
 is the only one on that event: `g` is not entered, so its body cannot be
 blamed. -/
 theorem toplevel_dangling_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) .envWrong ∧
-      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0)) s' → s' = .envWrong := by
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) .envWrong ∧
+      ∀ s', Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x5000] [] 0 0)) s' → s' = .envWrong := by
   have hc := toplevel_dangling_refused log
   refine ⟨.envBad (.inr ⟨memG, .nil, shape_g rfl _, .inl hc⟩), fun s' h => ?_⟩
   cases h with
@@ -706,14 +706,14 @@ theorem memGf_shBlock {b : BlockId} {B : ShBlock} (h : memGf.shBlock? b = some B
     · exact absurd rfl h1
 
 /-- The operations that free the object. -/
-theorem toplevel_free_ops : memG.EnvOps objE.imageArea [.free 0x3000] memGf := .free rfl rfl rfl rfl .nil
+theorem toplevel_free_ops {A : Nat → Prop} : memG.EnvOps A [.free 0x3000] memGf := .free rfl rfl rfl rfl .nil
 
 /-- After them, no object is in the view, so a call in with the pointer
 that was the object's is refused. -/
 theorem toplevel_freed_refused :
-    ¬ ContractOK LG objE log memGf.sharedView [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0) := by
+    ¬ ContractOK LG objE log memGf [] (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0) := by
   intro h
-  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ rfl
+  obtain ⟨a, -, B, ⟨b, hb⟩, ⟨w, o, hk⟩, -⟩ := h _ _ _ _ _ rfl
   rw [memGf_shBlock hb] at hk
   cases hk
 
@@ -722,7 +722,36 @@ in whose operations free the object first passes a pointer to nothing,
 so it is the environment's violation, though the object was there
 before the operations (`toplevel_obj_ok`). -/
 theorem toplevel_freed_envBad :
-    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0)) .envWrong :=
+    Step LG objE log (.wait [] memG) (some (.callIn 64 [a64 0x3000] [.free 0x3000] 0 0)) .envWrong :=
   .envBad (.inr ⟨memGf, toplevel_free_ops, shape_g rfl _, .inl (toplevel_freed_refused log)⟩)
+
+/-! ### The projected history (#699) and the erased witnesses (#751, #789)
+
+The top-level caller's contract sees the history projected (`Mem.histView`:
+a past return's snapshot restricted to the addresses it shared) and with
+the layout witnesses erased (`Event.eraseLog`), and the response erased
+too. The `Lc` and `Cfg` tests reuse this fixture. -/
+
+/-- A past return's snapshot: 0 at the shared address 96, 5 at the
+private address 32. -/
+def snapPQ : Snapshot := fun a => if a = 96 then some 0 else if a = 32 then some 5 else none
+
+/-- A memory whose one recorded return shared only 96. -/
+def memPQ : Mem := { Mem.empty with retMasks := [fun a => a = 96] }
+
+/-- A call in with the low end 3 and the stack top 9, then its return. -/
+def logPQ : List Event := [.callIn 80 [] [] 3 9, .retOut none snapPQ]
+
+/-- A top-level caller that calls in at 64 only with the witnesses erased,
+the past private byte masked and the past shared byte kept. -/
+def projE : EnvSpec :=
+  { topLevel := fun log _ ev => ev = .callIn 64 [] [] 0 0 ∧ Event.callIn 80 [] [] 0 0 ∈ log ∧
+      (∀ r s, Event.retOut r s ∈ log → s 32 = none) ∧ ∃ r s, Event.retOut r s ∈ log ∧ s 96 = some 0 }
+
+/-- **The contract sees the projected, erased history**: the call in with
+the low end 2 and the stack top 7 is allowed. -/
+theorem toplevel_projected (L : Linked) : ContractOK L projE logPQ memPQ [] (.callIn 64 [] [] 2 7) := by
+  simp [ContractOK, projE, logPQ, memPQ, Mem.histView, histViewOf, Event.eraseLog, Snapshot.restrict]
+  exact ⟨_, _, ⟨rfl, rfl⟩, by simp [Snapshot.restrict, snapPQ]⟩
 
 end VerifiedCC.C.SemTestsEnvMem

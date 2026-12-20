@@ -2467,7 +2467,8 @@ the machine state at the call, which `Abi.AbiMatch` relates to the
 source event's argument list, so this contract gives the named
 parameters' counts, a lower bound of a call's, and leaves the call's
 whole list and its upper bound to the call path): the prototypes `arityProblems` compares the contracts with.
-C3: kept until PR C3 removes the arity-dependent checks. -/
+PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
+arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
     if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
@@ -2485,9 +2486,10 @@ arguments, and the same result class (for a variadic prototype,
 arguments are the ABI relation's, `AbiMatch`). `--foreign=get:1` against the
 units' `int get(void);` is refused, and so is `--foreign=get:0` against
 the contract `protoOf` gives `double get(void);` (`get:0:sse`; the
-intake refuses such a unit until PR S2b2): the contract describes another calling convention
-than the one the units' calls follow. C3: kept until PR C3 removes the
-arity-dependent checks. -/
+shipped intake refuses such a unit until floats S3 switches floats on): the contract describes another calling convention
+than the one the units' calls follow. PR C3 (docs/design/ABI-MATCH.md,
+section 10) removes the link model's arity gates (`LinkError.arity`,
+`noArity`), not this check. -/
 def arityProblems (protos foreign : List ForeignFn) : List Problem :=
   protos.flatMap fun p => (foreign.filter (·.name == p.name)).filterMap fun d =>
     if d = p then none else some (.arity p.name d p)

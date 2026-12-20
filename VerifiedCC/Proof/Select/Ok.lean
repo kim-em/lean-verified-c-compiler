@@ -343,11 +343,13 @@ def scaleOkB : IR.Instr → Bool
   | _ => true
 
 /-- What selection's correctness needs of an instruction: `ptrDiff`'s
-scale is in range, and a call agrees with its signature (`Instr.sigOk`:
+scale is in range, a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
-type). -/
+type), and the instruction is no volatile access (`Cfg.isVol`: until
+volatile part (c)'s selection, its tile is `load`'s or `store`'s, which
+makes no event). -/
 def instExtra : Cfg.Inst → Bool
-  | .op i => scaleOkB i && i.sigOk
+  | .op i => scaleOkB i && i.sigOk && !Cfg.isVol i
   | .alloc _ | .free _ => true
 
 /-- A branch passes only temporaries to its blocks' parameters: both
@@ -367,14 +369,6 @@ structure FuncExtra (f : Cfg.Func) : Prop where
   insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
-  /-- No floating operation, and no floating type in the signature,
-  parameters, block parameters, call signatures, edge arguments or
-  returned values (`funcFltFree`; a floating temporary that only moves
-  between memory and temporaries is allowed). Selection does not take
-  floating values at calls, returns and parameters yet, and the
-  selection simulation does not carry the float rules yet
-  (docs/design/FLOATS.md, section 16, step 6). -/
-  fltFree : funcFltFree f = true
 
 /-- What selection needs beyond `Cfg.Ok`: for `Shape` (distinct block
 parameters, declared slot references, distinct function names), and for
@@ -388,50 +382,15 @@ structure ShapeExtra (g : Cfg.Unit) : Prop where
 
 /-- Decide `FuncExtra`. -/
 def FuncExtra.check (f : Cfg.Func) : Bool :=
-  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f) &&
-    funcFltFree f
+  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f)
 
 theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
   simp only [FuncExtra.check, Bool.and_eq_true, List.all_eq_true]
   constructor
-  · rintro ⟨⟨h1, h2⟩, h4⟩
-    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2, h4⟩
-  · rintro ⟨h1, h2, h3, h4⟩
-    exact ⟨⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩, h4⟩
-
-theorem FuncExtra.inst_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
-    (hlb : lb ∈ f.blocks) {i : Cfg.Inst} (hi : i ∈ lb.2.body) : instFltFree i = true := by
-  have := h.fltFree
-  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
-  exact (this.2 lb hlb).1.2 i hi
-
-theorem FuncExtra.term_fltFree {f : Cfg.Func} (h : FuncExtra f) {lb}
-    (hlb : lb ∈ f.blocks) : termFltFree lb.2.term = true := by
-  have := h.fltFree
-  simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at this
-  exact (this.2 lb hlb).2
-
-theorem FuncExtra.params_fltFree {f : Cfg.Func} (h : FuncExtra f) : f.params.all (!·.2.isFlt) = true := by
-  have := h.fltFree
-  simp only [funcFltFree, Bool.and_eq_true] at this
-  exact this.1.2
-
-theorem FuncExtra.ret_fltFree {f : Cfg.Func} (h : FuncExtra f) {t : Sty} (ht : f.sig.ret = some t) :
-    t.isFlt = false := by
-  have := h.fltFree
-  simp only [funcFltFree, sigFltFree, Bool.and_eq_true, ht, Option.all_some, Bool.not_eq_true'] at this
-  exact this.1.1.2
-
-/-- Arguments of types with no floating type, and no floating operation. -/
-theorem args_fltFree : ∀ {args : List AExpr} {ps : List Sty}, args.map (·.1) = ps → ps.all (!·.isFlt) = true →
-    args.all (exprFltFree ·.2) = true → args.all aexprFltFree = true
-  | [], _, _, _, _ => rfl
-  | a :: args, _ :: ps, ht, hp, he => by
-      simp only [List.map_cons, List.cons.injEq] at ht
-      simp only [List.all_cons, Bool.and_eq_true] at hp he ⊢
-      refine ⟨?_, args_fltFree ht.2 hp.2 he.2⟩
-      simp only [aexprFltFree, Bool.and_eq_true, ht.1, hp.1, he.1, and_self]
-  | _ :: _, [], ht, _, _ => by simp at ht
+  · rintro ⟨h1, h2⟩
+    exact ⟨fun lb hlb => (h1 lb hlb).1, fun lb hlb => (h1 lb hlb).2, h2⟩
+  · rintro ⟨h1, h2, h3⟩
+    exact ⟨fun lb hlb => ⟨h1 lb hlb, h2 lb hlb⟩, h3⟩
 
 /-- Decide `ShapeExtra`. -/
 def ShapeExtra.check (g : Cfg.Unit) : Bool :=

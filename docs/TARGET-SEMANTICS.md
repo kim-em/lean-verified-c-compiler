@@ -1,7 +1,7 @@
 # Target semantics
 
 Status: **draft from the milestone-2 spike; waits for human review.**
-The definitions described here are in `VerifiedCCSpec/Target/X64/Lift.lean`,
+The definitions described here are in `VerifiedCCSpec/Target/Lift.lean`,
 `VerifiedCCSpec/Target/X64/Machine.lean`, (milestone 3, *Linked programs* below)
 `VerifiedCCSpec/Target/X64/Link.lean` and `VerifiedCC/Target/LinkCheck.lean`, and
 (milestone 3, *The open semantics, labelled by machine events* below)
@@ -54,7 +54,7 @@ never runs these operations. The change matters for what the target
 semantics says about any code that does run them, and it will matter for
 lean-cc's own code once the floating-point slice lands.
 
-## Lifting Kraken's effects (`Target/X64/Lift.lean`)
+## Lifting Kraken's effects (`Target/Lift.lean`)
 
 `Executable.step` returns an effect tree. `Target.Out P e o` is the
 relation "tree `e` can end in outcome `o` under permissions `P`":
@@ -381,7 +381,8 @@ Steps:
   operand addressing the stack slot it names (`StackAddr`): the address
   Kraken accesses for it, at the instruction's address size, is
   `rsp + disp` at the 64-bit address size (the address of the operand
-  without its index, untruncated). For `btc [m], r` Kraken accesses the
+  without its index, untruncated). For a bit test with a register bit
+  index (`bt`, `bts`, `btr` or `btc [m], r`) Kraken accesses the
   word holding bit `r` counted from `m`: it adds to the operand's address
   the word offset `Operation.wordOffset` (`r`, signed, divided by the
   operand width in bits rounded down, times its width in bytes), modulo
@@ -394,7 +395,15 @@ Steps:
   the registers Kraken uses (`Operation.accessRegs`: `pop` addresses its
   destination after incrementing `rsp`, every other operation before it
   changes a register). The condition is on the address, not the syntax:
-  neither the index, nor the word offset, nor the truncation may move it.
+  it is an equality of the final address with the index-free, untruncated
+  64-bit baseline `rsp + disp`, so the index, the word offset and the
+  truncation may cancel (with `rcx = 1` and `rdx = -1`,
+  `btc qword [rsp + rcx*8 - 8], rdx` adds `8` for the index and `-8` for
+  the word offset, and accesses `rsp - 8`). `StackAddr` uses the base
+  register in both calculations and places no restriction on which
+  register it is (`[rbx + 8]` satisfies it at the 64-bit address size,
+  with no index and a zero word offset); the base `rsp` comes from
+  `OnStack`.
   At the 64-bit address size, for an operand without an index and an
   operation without a word-offset register (`Operation.offsetReg`), it
   always holds, and `StackInstrAt` is `StackInstr` (`StackInstr.at`). So
@@ -412,15 +421,19 @@ Steps:
   access, whatever its address, since no stack access of the unit
   witnesses it. This holds whatever the operation:
   `mov`, `movzx`, `movsx`, `add`, `sub`, `and`, `cmp`, `test`, `xchg`,
-  `inc`, the shifts, `btc`, `push [m]`, `pop [m]`, `call [m]` and
+  `inc`, the shifts, the bit tests, `push [m]`, `pop [m]`, `call [m]` and
   `jmp [m]` (the target is loaded from the stack), the AVX moves, and so
   on.
   `Operation.memOperands` lists each of Kraken's operations' memory
   operands, read off Kraken's `Operation.interp`; an operation that also
-  accesses memory away from its operands is never a stack access this way:
-  `movs` and `stos` (through `rsi` and `rdi`). `btc [m], r` accesses its
-  operand displaced by the word offset; Kraken has no other bit-test
-  operation (`bt`, `bts`, `btr`). `lea` and `prefetch` access no memory. A memory
+  accesses memory away from its operands, other than the recognised
+  implicit stack accesses of `push`, `pop`, `call` and `ret` (a bit
+  test's register-index displacement is part of its explicit operand's
+  access), is never a stack access this way:
+  `movs` and `stos` (through `rsi` and `rdi`), and `leave` (which reads
+  at `rbp`). The bit tests `bt`, `bts`, `btr` and `btc` with a register
+  bit index access their operand displaced by the word offset. `lea` and
+  `prefetch` access no memory. A memory
   operand is on the stack when its base is `rsp` (any index and
   displacement; `StackAddr` then checks the address); or the fault is that of the instruction's
   implicit stack access (`ImplicitStackFault`), at any address size and
@@ -433,9 +446,12 @@ Steps:
   - `ret`: a refused read of the span starting at `rsp` (Kraken loads the
     eight-byte return address from all of `rsp` whatever the address size);
 
-  these are all of Kraken's instructions with an implicit stack access
-  (Kraken models no `enter` or `leave`; `movs` and `stos` address through
-  `rsi`/`rdi`, not the stack);
+  these are the implicit stack accesses `ImplicitStackFault` recognises
+  (Kraken models no `enter`; it models `leave`, whose implicit load is
+  at `rbp`,
+  not `rsp`, and which `Operation.memOperands` excludes, so its fault is
+  never a stack access; `movs` and `stos` address through `rsi`/`rdi`,
+  not the stack);
 
   where `rsp` is its value before the instruction. The fault's kind (read
   or write) and the start of its span identify the access, so for `call [rax]` a
@@ -726,8 +742,10 @@ and `(hi ≤ guardLo ∨ top ≤ lo)` is `X64.Loaded.readOnly`'s, part of the
 loader premise); no label is defined twice
 (local labels and static symbols of different units have distinct names);
 instructions only in `.text`; `.bss` only labels and zero fill; foreign
-pieces opaque (`notOpaque`); externals take at most six integer
-arguments; no directive uses a relocation modifier (`modifier`: a
+pieces opaque (`notOpaque`); every external has at most six fixed
+INTEGER-class parameters (its arity, `SymDef.arity`). The bound is on the
+fixed parameters, not on the arguments of a call: a variadic call can pass
+more (`sink(0, 1, …, 8)` to `void sink(int, ...)` passes nine); no directive uses a relocation modifier (`modifier`: a
 `sym@MOD` such as `call helper@PLT` or a `counter@tpoff` word; PR 10's
 third review). Kraken's `usedLabels` omits modified symbols, so
 `Loaded.labels` does not catch them, and since `Linked.exe` resolves no
@@ -931,10 +949,25 @@ a relocation modifier, and data words), `extNames`, and the
 bytes the units' objects may occupy (`visible`: our units' pieces,
 `ourRanges`, and the extent `[addr, addr + size)` of every object symbol
 of the symbol table that the interface declares, `objRanges L
-F.declares`: the foreign objects our units declare, `F.objs` and
-`F.objAligns`). A foreign object no unit declares is not visible, so its
-bytes are the environment's private memory, which it changes unlisted
-(PR 21's sixth review; test `Target/ForeignPrivateTests.lean`).
+F.declares`: the foreign objects our units declare and some unit uses,
+`F.objs` and `F.objAligns`). A foreign object that no unit declares and
+uses (the fixture's `count`, which no unit declares; or one only
+declared) contributes no visible extent under its own name; its bytes
+are the environment's private memory, which it changes unlisted, where
+`Open.Private` holds of them: in the canonical lower half `[0, 2^47)`,
+and outside the code hull (a
+foreign `.rodata` piece between two `.text` pieces is inside it), the
+guard, the stack, our pieces, every other visible extent and every live
+recorded allocation (PR 21's sixth review; test
+`Target/ForeignPrivateTests.lean`).
+Its symbol's extent is still in the footprint (`Open.footprint`) when
+the linked symbol table keeps it with a nonzero size, and it is reserved
+against the environment's allocations by the statements' premise that
+`E.imageArea` covers the footprint (the target's `Open.Ops.alloc` has no
+footprint check, though its mapping and read-only checks still apply;
+the source makes such a response `envBad` when it has an admissible shape
+and its operations before the allocation are permitted, as
+`Open.footprint`'s docstring states).
 
 **Labels** (`Abi.X64Event`). An instruction of ours that makes no data
 access is silent. One that makes data accesses is labelled `.mem xchg
@@ -947,7 +980,8 @@ wrote), and `xchg` set for an `xchg` with a memory operand
 (`Open.xchgAt`). The fault rules carry the accesses made before the
 fault the same way. The boundary steps' labels carry the machine data
 (`MachineData`: every register, the direction flag and the data
-memory): `callOut pc d top`, `extRet d ops`, `callIn pc d top ops` and
+memory): `callOut pc d top`, `extRet d ops`, `callIn pc d lo top ops` (`lo`
+the bottom of the stack, `Image.stackLo`) and
 `retOut d`; the environment's own steps carry its operations as before
 (`envStep ops`, `exit status ops`, `abort ops`); and the closed model's
 return from `main` is `mainExit status` (*The closed program*).
@@ -981,12 +1015,16 @@ one C event (`AbiMatch`):
   value's width (the other bits are not part of it, as the psABI leaves
   them unspecified, §3.2.3), and for `retOut` the snapshot `mem` the
   data memory at the return (`X64.byte d.dmem`; #36's snapshot part);
-- `callIn pc d top ops` is `callIn pc vs ops w`, with the layout witness
-  `w` the call's stack top `rsp + 8` (`Abi.inWitness`), and the arguments where
+- `callIn pc d lo top ops` is `callIn pc vs ops lo w`, with the layout
+  witness the bottom of the stack `lo` and `w` the call's stack top
+  `rsp + 8` (`Abi.inWitness`), and the arguments where
   the psABI puts them, as for `callOut`: in the INTEGER and SSE argument
   registers, and an argument that does not fit in its class's registers
-  in a stack slot above the return address, which must lie in the free
-  stack below `top` (`ArgsInAt`; an argument in a stack slot the
+  in a stack slot above the return address, whose value bytes are
+  readable when they are mapped and lie in the geometric stack window
+  below `top` (`ArgsInAt`, which does not consult the live recorded
+  allocations; an argument that is not readable is `AbiVal.unread`, not
+  a refused event; an argument in a stack slot the
   environment could not pass is `AbiVal.unread`; registers are always
   readable), or `callInUncovered pc ops`;
 - `envStep`, `exit` and `abort` carry the same operations and status;
@@ -1093,10 +1131,11 @@ theorems compare the traces (`Sem.RefinesBy`).
   `rsp` the call's plus 8, `rbx, rbp, r12–r15` preserved, the direction
   flag clear, every other register, every `%xmm` one included, any
   value), with the memory of `EnvMem` below up to `envBound` (the free
-  stack and the call's argument window), and the event `extRet d'
+  stack and the call's argument window, outside the live recorded
+  allocations, `FreeStack`), and the event `extRet d'
   ops`, the machine data at the return.
 - **callIn, by address.** At any address `pc` of our code: memory as
-  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`)); an `rsp` of the environment's choice
+  `EnvMem` up to `envBound ctl` (the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations, `FreeStack`); an `rsp` of the environment's choice
   with `rsp + 8 ≡ 0 (mod 16)`, `stackLo ≤ rsp` and `rsp + 8 ≤ bound
   ctl` (the end of the pending call's return slot, or `top`: the
   callback's return slot is never in the window); the return slot holding an address `ra` **in foreign code that
@@ -1107,7 +1146,7 @@ theorems compare the traces (`Sem.RefinesBy`).
   the code range, the guard, the stack and the units' objects, where
   the shared libraries are; lane D); the direction flag clear; every
   other register any value. These are the environment's contract on how
-  it calls us. Emit `callIn pc data' (bound ctl) ops`, run from `pc`,
+  it calls us. Emit `callIn pc data' stackLo (bound ctl) ops`, run from `pc`,
   and record `env sv ra`. Which addresses are functions the environment
   may call, and with which arguments, is the C semantics'
   (`C.CallInTarget`, `C.CallInShape`): a call in where no function may
@@ -1127,12 +1166,13 @@ theorems compare the traces (`Sem.RefinesBy`).
   made.
 - **exit, abort.** While it has control, the environment may end the
   process, after its operations `ops` (as `EnvMem` up to `envBound ctl`,
-  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`): the output of flushing the streams, the reads of the
+  the free stack and, while a call out is pending, its argument window (`argWindow`: the 128 bytes above its return slot, cut at `top`), outside the live recorded allocations: the output of flushing the streams, the reads of the
   buffers it flushes): `wait` steps by `exit status ops` or `abort ops`
   to `halted`.
 - **envStep.** While an external call is pending, the environment may
   make operations `ops` (as `EnvMem` up to the call's `envBound`, the
-  free stack and its argument window, as for `extRet`) and keep control: the event is
+  free stack and its argument window outside the live recorded
+  allocations, as for `extRet`) and keep control: the event is
   `envStep ops`, the state stays `wait` with the same pending frame, its
   memory `EnvMem`'s final one (after the operations and the unlisted
   changes after them) (as `C.Step.envStep`: a library
@@ -1152,7 +1192,10 @@ listed operations in order, then unlisted changes again:
 
 - *unlisted* (`Scribble`): a byte of `[stackLo, envBound)`, the free
   stack and the pending call out's argument window (`Open.envBound`;
-  psABI §3.2.3: the callee owns its stack arguments), may hold anything and keeps its mapping; a *private* byte (`Private`:
+  psABI §3.2.3: the callee owns its stack arguments), outside every live
+  allocation of the environment (`Open.FreeStack`: a stack buffer the
+  environment announced keeps its contents but for listed writes, as any
+  allocation does; #645's PR C1), may hold anything and keeps its mapping; a *private* byte (`Private`:
   below `2 ^ 47`, the canonical lower half (`X64.Canonical`), which is
   also the C semantics' bound (`C.Mem.addrBound`, issue #309; the same
   number: test `addrBound_canonical`), outside the code, the guard and the stack, outside
@@ -1163,13 +1206,17 @@ listed operations in order, then unlisted changes again:
   of the source occupies.
 - *listed* (`Ops`, the C semantics' `EnvOp`s): `read a v` sees the mapped
   byte `v` at `a`; `write a v` hits a mapped byte; `alloc a n` names `n`
-  mapped bytes at `a` (the environment mapped them, while they were
-  private), none of them the image's read-only data (lane E6: what the C
+  mapped bytes at `a`, none of them the image's read-only data (lane E6: what the C
   library allocates is storage the program may write, C17 7.22.3p1, so
   `malloc` never returns `.rodata`; test `OpenTests.alloc_not_readOnly`),
   and records `[a, a + n)`; `free a` ends the first recorded
-  allocation at `a`, whose bytes become private again (so a later
-  unlisted change may unmap them); `output fd v` and `input fd v` (the
+  allocation at `a` if there is one, removing that record (with none it
+  changes nothing here; the source counts such a `free` as the
+  environment's violation, `C.EnvBadOps.freeBad`); the later unlisted changes
+  classify each of its bytes by the resulting heap, the image and the
+  current bound: `Private` (which may change and be unmapped),
+  `FreeStack` (which may change but stays mapped or unmapped as it was),
+  or neither and so kept (a stack byte above the bound, for one); `output fd v` and `input fd v` (the
   observable I/O, C11 5.1.2.3p6) touch no memory: they put the bytes the
   process writes and reads into the trace, where the source's contracts
   constrain them. Writes to read-only data are not
@@ -1231,6 +1278,13 @@ get is not a function defined outside our units", tests/link-image.sh
 `get-obj.s`, statically and in a shared object). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
+(d) every entry of `F.objAligns` (a declaration of a linked object
+symbol that has no size, `objSize` none, such as an array of unknown
+length or an incomplete structure, with its alignment `al`;
+`Open.objAlignsOf`) has an address that is a multiple of `al`, which is
+positive: such a declaration with a resolved label can still fail here,
+at a misaligned address (OpenTests `decls_incomplete_aligned`,
+`decls_incomplete_misaligned`, `decls_incomplete_unplaced`).
 (e) every label our pieces mention (`ourMentionsOf`: instruction
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
@@ -1238,10 +1292,22 @@ keeps, and none of a section `--gc-sections` discarded.
 Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
-foreign function with one. Rejecting an image that fails it is sound:
-such a foreign definition is incompatible with the declarations, which
-is undefined (C17 6.2.7p2; 6.7.5p7 for alignment specifiers that differ
-between units). `declsFit` is decidable too. OpenTests `decls_fit`,
+foreign function with one. Rejecting an image that fails it is sound,
+since the theorems assume it, but it can refuse a defined program:
+an image failing it need not show incompatible declarations (C17
+6.2.7p2, 6.7.5p8): the checks are on symbol kinds, sizes and addresses,
+not C types, so, for example, an address less aligned than a
+declaration's alignment does not show which alignment specifiers the
+definition was written with. The section rules, an object in a foreign piece
+that is not `.text` (clause (a)) and a function's label in a foreign
+`.text` piece (clause (c)), are the model's restriction: C17 prescribes no ELF section, so a correctly
+declared and aligned foreign `const int` of `F.objs` that a custom linker script
+places in readable `.text` is refused although the program is defined
+(as docs/TRUST.md says of the loader premise). The section rule for an
+object is clause (a)'s, so it covers the objects of `F.objs`; one only
+in `F.objAligns` has its alignment checked, clause (d), not its piece
+(OpenTests `decls_incomplete_in_text`).
+`declsFit` is decidable too. OpenTests `decls_fit`,
 `decls_misaligned`, `decls_too_large`, `decls_in_text`,
 `decls_func_symbol`, `decls_overlap`, `decls_extern_not_text`,
 `decls_ext_not_text`.
@@ -1252,10 +1318,21 @@ alone: the stack with the 16 bytes below it (`[stackLo - 16, top)`), the
 `.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
-objects no unit declares too, which the environment may change but not
-allocate over). The main
-statements take an environment whose image area (`C.EnvSpec.imageArea`)
-covers it: the environment keeps its allocations out of our image.
+objects no unit declares too; the half-open extents, so a symbol of
+modelled size 0 reserves no byte). The footprint bounds allocations: the
+main statements take an environment whose image area
+(`C.EnvSpec.imageArea`) covers it, so the environment keeps its
+allocations out of our image. Which bytes the environment may change
+without listing the change is a separate rule (`Open.Scribble`): its
+private bytes (`Open.Private`, a predicate of each byte: outside the
+`.text` hull, the guard and the stack, the visible ranges and its live
+allocations, and below `2 ^ 47`), and the free stack and a pending
+call's argument window, whose bytes stay mapped or unmapped as they
+were.
+An undeclared foreign object's byte is private only where that
+predicate holds of it: not inside the `.text` hull (a `.rodata` piece
+the hull covers), nor where a unit's name for the same storage makes it
+visible.
 
 **The closed program** (`closedLTS`, the target side of `C.closedLTS`):
 `start s₀` steps silently to the state after the open semantics'
@@ -1420,10 +1497,14 @@ accs` event is matched to a block of the source's events, in order:
 So, on the matched part of a trace, every access a unit's instruction
 makes to the bytes of the volatile ranges performs a source volatile
 access, in order, and none is missing; an unmatched one ends the matched
-part. The ranges are addresses: until #29 pins each symbol's block to its
-link address, the source may place an unshared static volatile object at
-another's linked address, so the guarantee is per address, not per
-object (docs/TRUST.md, *Volatile accesses*). For an automatic volatile
+part. The ranges are addresses; since #29 the initial states pin each
+static object whose label the link places to that address, revealed
+or not (`Main.pins`), so the source cannot place an unshared static volatile
+object at another's linked address, and the guarantee is per object
+over the bytes of its range inside its pinned block (for an object of
+no C size the range is the symbol's extent, which need not be the
+block's size, and the bytes past the block are matched by address
+only; docs/TRUST.md, *Volatile accesses*). For an automatic volatile
 object, and a volatile access to an object outside the ranges, every
 source access is matched in order, and the target may make others.
 (While the environment has control, its reads and writes of those
@@ -1471,23 +1552,31 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   volatile, `*(volatile int *)&x` for a plain global `int x` say (C17
   6.3.2.3p2 allows adding the qualifier; under this project's profile
   the access is volatile): `x` has no range, so its accesses are matched
-  in order, and an extra one is not excluded. The ranges are addresses
-  until #29 (*Matching*). A volatile member of a structure or union is
+  in order, and an extra one is not excluded. The ranges are addresses,
+  which the pins of #29 tie to the objects on the bytes where a selected
+  range and its object's pinned block overlap (*Matching*): a source
+  access there must match, and a target access outside every selected
+  range is not excluded. A volatile member of a structure or union is
   outside the model, and so is a volatile access the target makes as
   several accesses (GCC splits a `volatile __int128` into two 8-byte
   moves): `AccsMatch.vol` takes one access of the value's width.
-- The target steps scalar SSE, but emission passes no argument or
-  result of class SSE (`Emit.callArgsOk`, `unitChecks`) until floats
-  S2b2b passes them in `%xmm0`-`%xmm7` (docs/design/FLOATS.md).
+- The target steps scalar SSE, and emission passes an argument or
+  result of class SSE in `%xmm0`-`%xmm7` (`%xmm0` for a result; floats
+  S2b2b, docs/design/FLOATS.md), at most eight SSE arguments, none on
+  the stack (`Emit.callArgsOk`, `unitChecks`).
 - The compiler's functions and the declarations a unit uses have at
-  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755),
-  and a call passes up to 22 arguments (`Slice.maxCallArgs`), the seventh
+  most 22 INTEGER parameters (`Bounds`, since stack parameters, #755)
+  and eight SSE ones, in registers (since floats S2b2b), and a call
+  passes up to 22 INTEGER arguments (`Slice.maxCallArgs`), the seventh
   and later in the caller's outgoing argument area at the bottom of its
   frame (`Frame.outArea`, 128 bytes, which a function allocates when it
   may call out or makes any call passing more than six arguments,
   `Frame.callsOut`), where a function of the units reads them at its
-  entry; a foreign callee's fixed parameters stay at most six (the link's
-  arity gate, `LinkError.arity`, until abi-match PR C3). Only during a
+  entry, and up to eight SSE ones, in registers; a foreign callee's fixed parameters stay at most six
+  INTEGER ones (the link's arity gate, `LinkError.arity`, which counts
+  INTEGER parameters, until abi-match PR C3) and eight SSE ones (the
+  image check's `sseProblems`); the C pipeline admits no floating
+  signature until floats S3 switches floats on. Only during a
   pending call out may the environment change that area
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
@@ -1536,8 +1625,14 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares is in the footprint, so a foreign function cannot announce
-  it when it returns its address (*Restrictions*, 8 (d)).
+  declares and uses is in the footprint where the linked model keeps
+  its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
+  symbol of modelled size 0, a writable assembly `count` with no
+  `.size`, say, reserves no byte), so a foreign function returning its
+  address cannot announce a span that meets that extent; outside the
+  image area, an announcement is still subject to the allocation's
+  other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
+  8 (d)).
 - **The stack is fixed** (PR 21's eighth review): the guard
   `[guardLo, stackLo)` is unmapped for ever, and a stack access into it
   is exhaustion (`Open.Step.guard`, final). Linux's main stack grows

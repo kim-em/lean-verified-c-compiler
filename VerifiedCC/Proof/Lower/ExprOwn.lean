@@ -317,8 +317,7 @@ theorem slice_notFnPtr {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice?
   obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
   match t, hf with
   | .pointer ⟨.function _, qs', w'⟩, _ =>
-    simp only [Slice.CType.slice?, Slice.QualType.slice?] at ht
-    split at ht <;> simp [Slice.CType.slice?] at ht
+    simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
 
 /-- An access of a slice type, as the lowering's chunk and alignment. -/
 theorem slice_access {T : Target} {q : QualType} {τ : Slice.Ty} {t : Sty} {al : Nat} (hT : T = Target.x86_64_linux)
@@ -482,7 +481,7 @@ theorem qIsPtr_obj {ty : QualType} (h : Typed.qIsPtr ty = true) :
     · refine ⟨q, rfl, fun f hf => ?_⟩
       obtain ⟨qt, qq, qw⟩ := q
       simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.slice?] at ht
+      simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
   · cases h
 
 /-- **An integer to pointer conversion** (admitted since #440 PR 3b): the

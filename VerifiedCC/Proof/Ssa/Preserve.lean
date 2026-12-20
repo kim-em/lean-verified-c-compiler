@@ -29,14 +29,6 @@ theorem exprSlots_renE (r : ATemp → Nat) : ∀ {t : Sty} (e : Expr t), exprSlo
   | _, .un _ a | _, .lnot a | _, .conv a | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => by
       simp only [renE, exprSlots, exprSlots_renE r a]
 
-theorem exprFltFree_renE (r : ATemp → Nat) : ∀ {t : Sty} (e : Expr t), exprFltFree (renE r e) = exprFltFree e
-  | _, .temp _ | _, .const _ | _, .sym _ | _, .slot _ | _, .null | _, .fconst _ => rfl
-  | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => by
-      simp only [renE, exprFltFree, exprFltFree_renE r a, exprFltFree_renE r b]
-  | _, .fcmp _ a b => rfl
-  | _, .un _ a | _, .lnot a | _, .conv a => by simp only [renE, exprFltFree, exprFltFree_renE r a]
-  | _, .fneg a | _, .ftruth a | _, .itof a | _, .ftoi a => rfl
-
 theorem argsSlots_renA (r : ATemp → Nat) : ∀ args : List AExpr, argsSlots (args.map (renA r)) = argsSlots args
   | [] => rfl
   | ⟨_, e⟩ :: es => by simp only [List.map_cons, renA, argsSlots, exprSlots_renE, argsSlots_renA r es]
@@ -69,20 +61,9 @@ theorem sigOk_renI (u d : ATemp → Nat) (i : IR.Instr) : (renI u d i).sigOk = i
       cases dst <;> rfl
   | _ => rfl
 
-theorem instrFltFree_renI (u d : ATemp → Nat) (i : IR.Instr) : instrFltFree (renI u d i) = instrFltFree i := by
-  cases i with
-  | call dst fc sig args =>
-      cases fc <;> simp [renI, renCallee, instrFltFree, calleeFltFree, exprFltFree_renE, renA, Function.comp_def]
-  | _ => simp only [renI, instrFltFree, exprFltFree_renE]
-
 theorem isTempArg_renA (r : ATemp → Nat) (a : AExpr) : isTempArg (renA r a) = isTempArg a := by
   obtain ⟨_, e⟩ := a
   cases e <;> rfl
-
-theorem aexprFltFree_renA (r : ATemp → Nat) (a : AExpr) : aexprFltFree (renA r a) = aexprFltFree a := by
-  simp [aexprFltFree, renA, exprFltFree_renE]
-
-/-! ### Rewritten instructions and terminators -/
 
 theorem mem_rwBody {N : Nat} {i' : Inst} : ∀ {σ : Env} {n : Nat} {is : List Inst}, i' ∈ rwBody N σ n is →
     ∃ i ∈ is, ∃ σ n, i' = rwInst N σ n i
@@ -101,13 +82,10 @@ theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (
   cases i <;> simp [rwInst, instSlots, instrSlots_renI]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
-  cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
+  cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI, isVol_renI]
 
 theorem callTypedB_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : callTypedB (rwInst N σ n i) = callTypedB i := by
   cases i <;> simp [rwInst, callTypedB, sigOk_renI]
-
-theorem instFltFree_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instFltFree (rwInst N σ n i) = instFltFree i := by
-  cases i <;> simp [rwInst, instFltFree, instrFltFree_renI]
 
 theorem flatMap_rwBody {N : Nat} {β : Type} (g : Inst → List β) (hg : ∀ σ n i, g (rwInst N σ n i) = g i) :
     ∀ {σ : Env} {n : Nat} (is : List Inst), (rwBody N σ n is).flatMap g = is.flatMap g
@@ -148,26 +126,6 @@ theorem retTypedB_rwTerm (fn : Func) (N : Nat) (phi : IR.Label → List ATemp) (
   cases t with
   | ret v => rcases v with _ | _ <;> rfl
   | _ => rfl
-
-theorem edgeFltFree_rwEdge (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (e : Edge)
-    (hphi : ∀ x ∈ phi e.target, x.1.isFlt = false) : edgeFltFree (rwEdge N phi σ e) = edgeFltFree e := by
-  simp only [edgeFltFree, rwEdge, List.all_append, List.all_map, Function.comp_def, aexprFltFree_renA]
-  have : ((phi e.target).all fun x => aexprFltFree ⟨x.1, .temp ⟨ver N x (σ.get x)⟩⟩) = true := by
-    simp only [List.all_eq_true, aexprFltFree, exprFltFree, Bool.and_true, Bool.not_eq_true']
-    exact hphi
-  rw [this, Bool.and_true]
-
-theorem termFltFree_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : Term)
-    (hphi : ∀ l, ∀ x ∈ phi l, x.1.isFlt = false) : termFltFree (rwTerm N phi σ t) = termFltFree t := by
-  cases t with
-  | jump e => simp only [rwTerm, termFltFree, edgeFltFree_rwEdge _ _ _ _ (hphi _)]
-  | branch c a b =>
-      simp only [rwTerm, termFltFree, edgeFltFree_rwEdge _ _ _ _ (hphi _), exprFltFree_renE]
-  | ret v =>
-      rcases v with _ | a
-      · rfl
-      · simp only [rwTerm, termFltFree, Option.map_some, Option.all_some, aexprFltFree_renA]
-  | trap => rfl
 
 /-! ### `Ssa.pre` -/
 
@@ -316,19 +274,15 @@ theorem rwBlock_params_nodup {f : Func} (h : ok f = true) {l : IR.Label} {b : Bl
 theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) := by
   have key : ∀ f ∈ g.funcs, ok f = true → ∀ lb ∈ (pre f).blocks,
       (∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) ∧
-      (lb.2.body.all instExtra && termExtra lb.2.term) = true ∧
-      (lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term) = true := by
+      (lb.2.body.all instExtra && termExtra lb.2.term) = true := by
     intro f hf _
     apply pre_blocks_cases
     · intro lb hlb
-      have hx := (h.funcs f hf).fltFree
-      simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at hx
-      refine ⟨h.slotRefs f hf lb hlb, ?_, ?_⟩
-      · simp only [Bool.and_eq_true, List.all_eq_true]
-        exact ⟨(h.funcs f hf).insts lb hlb, (h.funcs f hf).terms lb hlb⟩
-      · simp only [Bool.and_eq_true, List.all_eq_true]; exact hx.2 lb hlb
+      refine ⟨h.slotRefs f hf lb hlb, ?_⟩
+      simp only [Bool.and_eq_true, List.all_eq_true]
+      exact ⟨(h.funcs f hf).insts lb hlb, (h.funcs f hf).terms lb hlb⟩
     · intro l
-      simp [entryBlock, blockSlots, termSlots, argsSlots, termExtra, termFltFree, edgeFltFree]
+      simp [entryBlock, blockSlots, termSlots, argsSlots, termExtra]
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro f hf lb hlb
     simp only [ssa, List.mem_map] at hf
@@ -357,45 +311,23 @@ theorem ssa_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (ssa g) :=
     | false => rw [func_not_ok hk]; exact h.funcs f hf
     | true =>
       have hfx := h.funcs f hf
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_⟩
       · intro lb hlb i hi
         obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
         rw [e] at hi
         obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
         rw [instExtra_rwInst]
-        have := (key f hf hk _ hb).2.1
+        have := (key f hf hk _ hb).2
         simp only [Bool.and_eq_true, List.all_eq_true] at this
         exact this.1 i hi'
       · intro lb hlb
         obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
         rw [e]
         simp only [rwBlock, termExtra_rwTerm]
-        have := (key f hf hk _ hb).2.1
+        have := (key f hf hk _ hb).2
         simp only [Bool.and_eq_true] at this
         exact this.2
       · exact hfx.params
-      · have hx := hfx.fltFree
-        simp only [funcFltFree, Bool.and_eq_true, List.all_eq_true] at hx ⊢
-        refine ⟨hx.1, ?_⟩
-        intro lb hlb
-        obtain ⟨b, hb, e⟩ := mem_func_blocks hk hlb
-        rw [e]
-        have hk' := (key f hf hk _ hb).2.2
-        simp only [Bool.and_eq_true, List.all_eq_true] at hk'
-        obtain ⟨⟨hpar, hbody⟩, hterm⟩ := hk'
-        refine ⟨⟨?_, ?_⟩, ?_⟩
-        · intro x hx
-          simp only [rwBlock, List.mem_map] at hx
-          obtain ⟨y, hy, rfl⟩ := hx
-          simp only [verT]
-          rcases List.mem_append.mp hy with hy | hy
-          · exact hpar y hy
-          · simp [phi_noflt hk _ y hy]
-        · intro i hi
-          obtain ⟨i, hi', σ, n, rfl⟩ := mem_rwBody hi
-          rw [instFltFree_rwInst]; exact hbody i hi'
-        · simp only [rwBlock]
-          rw [termFltFree_rwTerm _ _ _ _ (phi_noflt hk)]; exact hterm
 
 /-- **Construction keeps `progExtra`.** -/
 theorem ssa_progExtra {g : Cfg.Unit} (h : progExtra g = true) : progExtra (ssa g) = true := by

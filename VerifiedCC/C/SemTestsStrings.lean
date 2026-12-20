@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCCSpec.C.Step
 import LeanCFrontend.Frontend
 import Lean.Elab.Tactic
+import VerifiedCC.C.InitOrderFacts
 
 /-!
 # Regression tests of the C semantics: string literals
@@ -253,7 +254,7 @@ def bS : Block :=
   { size := 3, align := 1, contents := fun i => (unitBytes 1 [104, 105, 0]).getD i .undef, alive := true,
     addr := none, exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
-def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mS : Mem := { blocks := fun b => if b = 0 then some bP else if b = 1 then some bS else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mS_cases (b : BlockId) (blk : Block) (h : mS.blocks b = some blk) :
     (b = 0 ∧ blk = bP) ∨ (b = 1 ∧ blk = bS) := by
@@ -284,7 +285,7 @@ theorem str_startup_witness : InitMem LS mS := by
   have hd : LS.objDefs ⟨some 0, "p"⟩ = [(0, gP .internal)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mS]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mS]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
@@ -369,7 +370,7 @@ def bPX : Block := { bP with shared := true, exposed := true, addr := some 16 }
 /-- The literal, shared, exposed and revealed at 32. -/
 def bSX : Block := { bS with shared := true, exposed := true, addr := some 32 }
 
-def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mX : Mem := { blocks := fun b => if b = 0 then some bPX else if b = 1 then some bSX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mX_cases (b : BlockId) (blk : Block) (h : mX.blocks b = some blk) :
     (b = 0 ∧ blk = bPX) ∨ (b = 1 ∧ blk = bSX) := by
@@ -400,7 +401,7 @@ theorem str_exported_witness : InitMem LX mX := by
   have hd : LX.objDefs ⟨none, "p"⟩ = [(0, gP .external)] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => ?_, fun b h₁ h₂ => ?_, fun b h => ?_,
     fun b blk hb ho _ => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl,
-    fun _ => rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun _ => rfl, rfl, ⟨fun b => if b = 0 then 16 else 32, ?_, ?_, by simp [mX]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
     revert hb; simp only [mX]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
@@ -473,7 +474,7 @@ def bX : Block :=
   { size := 2, align := 1, contents := fun i => (unitBytes 1 [120, 0]).getD i .undef, alive := true, addr := none,
     exposed := false, born := 0, died := none, volatile := [], shared := false, kind := .object false, owner := .unit }
 
-def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mD : Mem := { blocks := fun b => if b < 2 then some bX else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **`"x" == "x"` is 0** (the semantics' choice within C11 6.4.5p7, which
 leaves it unspecified whether such arrays are distinct): the two
@@ -659,7 +660,7 @@ def blkL : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
     died := none, volatile := [] }
 
-def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mL : Mem := { blocks := fun b => if b = 0 then some blkL else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The state before the string step `st` of the object of type `ty`. -/
 def initSt (ty : QualType) (st : InitStep) (k : Cont) (a : Act) : State :=
@@ -753,7 +754,7 @@ def blkC : Block :=
   { size := 8, align := 4, contents := fun i => if i = 0 then .int 1 else if i < 4 then .int 0 else .undef,
     alive := true, addr := none, exposed := false, born := 0, died := none, volatile := [] }
 
-def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 0 then some blkC else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `x.s = "ab"` in `struct S x = { 1, "ab" };`: the units at the member's
 offset 4, the member `a` (bytes 0 to 3) unchanged. -/
@@ -765,8 +766,9 @@ theorem init_string_member (E : EnvSpec) (log : List Event) (k : Cont) (a : Act)
     (by decide), ?_⟩
   decide
 
-/-- `struct S x = { 0, "ab" }` with the zero step of `a` still pending:
-the string step writes `s` and leaves the other step to be taken. -/
+/-- A string step of `s` first, then the zero step of `a` (hand-built
+steps: an implicit zero after the string, C17 6.7.9p10, p21): the string
+step writes `s` and leaves the other step to be taken. -/
 theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0) :
     ∃ m', Step LC E log
       (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .zero #[.member 0 0]] k) a [] mC) none
@@ -774,19 +776,33 @@ theorem init_string_keeps_siblings (E : EnvSpec) (log : List Event) (k : Cont) (
   ⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
     (by decide)⟩
 
-/-- **A string step is taken before a later store's evaluation** (C17
-6.7.9p19, #175): with the string step of `s` first and a store of `a`
-after it, as for `{ "A", "B", (x.b[0] = 'Y', x.a[0] = 'X', 0) }`, every
-step from that state is the string step's, so the store's initialiser,
-which could write the array, is evaluated only once the array is
-initialised, and its writes are not overwritten by the string step. -/
-theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (e : Ast.Expr)
-    (l : Option Event) (s : State)
-    (h : Step LC E log
-      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s) :
-    ∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m' := by
+/-- **A string step is written before a later store** (C17 6.7.9p19,
+#175): with the string step of `s` first and a store of `a` after it, as
+for `struct S x = {.s = "ab", .a = f()};`, every step from that
+state is the string step's, which exists, or the evaluation of the
+store's value before it (6.7.9p23 and its footnote: the evaluation order
+need not be that of the initialisation; `Step.initEarly`), whose store
+then waits for the string step (`Step.initSlotsStep`). (A value that
+names the object, as `f(&x)`, the frontend would instead evaluate into a
+temporary before every store, `hoistSelfReads`.) -/
+theorem init_string_before_store (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (e : Ast.Expr) :
+    (∃ m', Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) none
+      (.stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m')) ∧
+    ∀ l s, Step LC E log
+      (.stmt .null (.initRest 0 sTy [.string #[.member 0 1] #[97, 98, 0] 3, .store #[.member 0 0] e] k) a [] mC) l s →
+    (∃ m', s = .stmt .null (.initRest 0 sTy [.store #[.member 0 0] e] k) a [] m') ∨
+      s = .expr (.src e) (.initHold 0 sTy [.step (.string #[.member 0 1] #[97, 98, 0] 3)] #[.member 0 0] e []) k a [] mC := by
+  refine ⟨⟨_, .initString (by rw [ha]; rfl) rfl rfl rfl (by rw [ha]; decide) rfl (by decide) rfl rfl
+    (by decide)⟩, fun l s h => ?_⟩
   cases h with
-  | initString => exact ⟨_, rfl⟩
+  | initString => exact .inl ⟨_, rfl⟩
+  | initEarly heq =>
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+    · cases h
+    · cases h
+      exact .inr rfl
 
 /-- `volatile struct S x = { 1, "ab" };`: the member `s` has volatile type
 (C11 6.5.2.3p3) though its declared type has no qualifier, so the
@@ -802,8 +818,9 @@ theorem init_string_volatile_member_stuck (E : EnvSpec) (log : List Event) (k : 
 /-- `struct V { volatile char s[3]; volatile int n; } x = { "ab", 1 };`
 (composite 0 of `LV`): the string step of `s` has no rule (its array is
 volatile), and the store to `n` comes after it in the list, so it cannot
-be made first (C11 6.7.9p19, 5.1.2.3p6; every step is the first
-remaining one): the initialisation is stuck. -/
+be made first (C11 6.7.9p19, 5.1.2.3p6): the only step is the evaluation
+of `n`'s value (`Step.initEarly`, 6.7.9p23), whose store then waits for the
+string step, which has none (`vol_string_held_stuck`). -/
 def cV : Composite :=
   { tag := some "V", isUnion := false, size := 8, align := 4, complete := true, hasFlexibleArray := false,
     packed := false,
@@ -815,9 +832,27 @@ def LV : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def oneV : Ast.Expr := .mk (.intConst 1) (.mk (.int .int) {} none) .rvalue default
 
 theorem vol_string_step_pending (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
-    (l : Option Event) (s : State) :
-    ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none)
-      [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s := by
+    (l : Option Event) (s : State)
+    (h : Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none)
+      [.string #[.member 0 0] #[97, 98, 0] 3, .store #[.member 0 1] oneV] k) a [] mC) l s) :
+    s = .expr (.src oneV) (.initHold 0 (.mk (.composite 0) {} none) [.step (.string #[.member 0 0] #[97, 98, 0] 3)]
+      #[.member 0 1] oneV []) k a [] mC := by
+  have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
+      (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
+  cases h with
+  | initString hsub _ _ hv => rw [hs] at hsub; cases hsub; exact absurd hv (by decide)
+  | initEarly heq =>
+    rcases InitOrderFacts.split_two heq with ⟨-, h, -⟩ | ⟨rfl, h, rfl⟩
+    · cases h
+    · cases h
+      rfl
+
+/-- Once `n`'s value is held, the first slot, the string step, is taken
+as the only step of `initRest` (`Step.initSlotsStep`), which has none. -/
+theorem vol_string_held_stuck (E : EnvSpec) (log : List Event) (k : Cont) (a : Act) (ha : a.unit = 0)
+    (l : Option Event) (s : State) (v : Val) (fp : Footprint) :
+    ¬ Step LV E log (.stmt .null (.initRest 0 (.mk (.composite 0) {} none) [.string #[.member 0 0] #[97, 98, 0] 3]
+      (.initSlots 0 (.mk (.composite 0) {} none) [.held #[.member 0 1] oneV v fp] k)) a [] mC) l s := by
   have hs : subobject LV.target (LV.comps a.unit) (.mk (.composite 0) {} none)
       (#[.member 0 0] : Array SubobjectStep).toList = some (0, arrTy 3 vcTy) := by rw [ha]; rfl
   intro h

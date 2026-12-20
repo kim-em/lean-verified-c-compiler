@@ -95,7 +95,24 @@ message fails rather than skips.)
 
 The authority on whether a program is in the first slice is the slice
 check itself: `lean-cc -fsyntax-only FILE.c`, which runs lean-c-frontend
-and `VerifiedCCSpec/Frontend/Slice.lean` and nothing else. The slice checker
+and the driver's checks of the source domain and nothing else: the
+frontend's own checker (`WellTyped`), the driver's source checks (its
+refusals: the prechecks of the elaborated unit in `Driver/Frontend.lean`,
+the constant-overflow, folded-remainder, static-initialiser
+(`Driver/BoolInit.lean`) and attribute checks among others, the whole
+sequence being `Driver/Frontend.lean`'s `frontendSliceFull`; the harness
+recognises only some of their messages, listed below), and
+`Compile.sourceCheck`, the predicates compilation itself decides: the
+first slice (`VerifiedCCSpec/Frontend/Slice.lean`), its bounds
+(`Bounds.check`, so a well-formed C17 definition can still be outside it,
+for example one with more parameters than the bound), its symbol names
+(`Names.check`) and the facts `Typed` and `Scoped` (Driver/Frontend.lean).
+`-fsyntax-only` and compilation share this source-intake decision
+(`sourceCheck_ok_iff` characterises the Lean intake predicate), but not
+every check compilation makes: a check of the output that follows
+intake (the `hiddenLibrarySymbol` refusal of a library symbol under
+`-fvisibility=hidden`, tests/visibility) can still refuse a source that
+`-fsyntax-only` accepts. The slice checker
 is `--slice-check`, else `$SLICE_CHECK`, else `.lake/build/bin/lean-cc`.
 `harness.probe_slice` requires it to accept an in-slice probe and to
 reject an out-of-slice one (a `long` function) with a `[slice.*]`
@@ -119,13 +136,23 @@ the frontend's warnings and notes, if any, then exactly one
 refusal), then the summary `lean-cc: 1 of 1 C inputs rejected` (the
 harness gives the checker one C input). The line
 must be one of the driver's subset refusals, compared in full with its
-text in `Driver/Frontend.lean` (`harness.subset_reason`). These are
-refusals of units that lean-c-frontend accepted (`frontendSlice`), and
-the driver does not print them as diagnostics:
+text in `Driver/Frontend.lean` (`harness.subset_reason`). The driver
+does not print them as diagnostics. One comes before elaboration, and
+may follow a preprocessing error (an `#error` after the include, say),
+which then decides as the diagnostic rule below says:
+- a C99 unit that reads the system `<threads.h>` (C11's thread support
+  library, which C99 does not have; decision 70(b)), located at the
+  input's path.
+
+The others are refusals of units that lean-c-frontend accepted
+(`frontendSlice`):
 - an overflowing constant, or an overflow check that could not be
   completed, located at the input's path;
-- a folded `%`, or a pointer that may be converted to `_Bool` in a
-  static initialiser, located at `FILE:L` or `FILE:L:C`.
+- a folded `%`, or a static initialiser's token that
+  `Driver.BoolInit` refuses (one that may form a pointer or convert one
+  to `_Bool`, an identifier it does not admit, or any identifier or
+  `__builtin_offsetof` in a unit with a scope hazard), located
+  at `FILE:L` or `FILE:L:C`.
 
 The diagnostic rule comes first, unchanged from before: any
 `file:line:col: error:` line with exit 1 is a rejection, whoever printed
@@ -461,7 +488,11 @@ them, `sizeof`, integer suffixes).
    count. A clean run
    must also have a permitted observation. The builds are, in order of
    preference:
-   - gcc ASan+UBSan, or clang ASan+UBSan if gcc's runtime is missing;
+   - gcc ASan+UBSan, or else clang ASan+UBSan: the first of the two
+     enabled (`DIFFTEST_SANITIZERS`, below) whose build passes both
+     probes (below), so clang's is used when gcc's does
+     not build, does not run the clean probe cleanly, or does not report
+     the deliberate error, not only when gcc's runtime is missing;
    - clang MSan, which catches uninitialised reads.
 
    `harness.detect_sanitizers` only keeps a sanitizer whose deliberately
@@ -568,13 +599,41 @@ through the same steps as a generated program, with these differences:
   failure of the compiler under test, a crash or a timeout on either
   path, or a miss of the suite's oracle still fails.
   Without such a compiler the guard is off, with a notice;
-- a file whose object does not define `main` (checked with `nm`, not from
-  the linker's messages) is `compile-only`: it passes if the compiler
+- a file whose reference object does not define `main` (checked with
+  `nm`, not from the linker's messages) is `compile-only`: it passes if the compiler
   under test's output is an x86-64 ELF relocatable object that defines
   the same external symbols as the reference's, with the same kinds
   (function, data object, ...) and bindings, and the same sizes for data
   objects (from `readelf -s`; section placement and function sizes may
-  differ), else `cut-compile-fail`.
+  differ), else `cut-compile-fail`. If nm or readelf cannot read the
+  reference's object (readelf's checks, the same for both objects: a
+  nonzero status, an error or a warning readelf
+  reports while exiting 0, a section named `.symtab` that is not a
+  symbol table, a symbol table other than one `.symtab`, in the section
+  headers or readelf's listings (a `.dynsym`: the pinned toolchain's
+  relocatable objects have none, and the harness expects that layout), a
+  table whose entry 0 is not the null symbol or whose `sh_info` does not
+  divide its locals from the rest, a table that is not a whole number of entries or has
+  none, or a symbol it prints as `<corrupt>`, a defined external symbol
+  without a name, or a symbol in a bad section, which readelf passes
+  over silently; an object with no symbol
+  table at all, as GNU as writes for a unit that only declares, defines
+  nothing), the file is
+  `invalid`, the reference's failure and never a pass, unless the
+  compiler under test failed rather than refused the file (a crash, one
+  reported with exit 1 among them, a failed host tool, a Lean panic even
+  in a compile that exited 0, a timeout or a launch failure), which is
+  `cut-compile-fail` regardless. The log and the failing case's
+  `meta.json` give the reason redacted, up to its first `: `, and
+  `summary.json` the class; the reference tool's diagnostic, in either
+  case, is in the raw result (`--raw-out`, its `ref_symbols`), with the line that shows the compiler under test's crash, if one does (`cut_crash`: it may come after the record's excerpt of the compiler's output, which is read whole, in the C locale, and in the tools' default text format of diagnostics: a `--cc` with `-fdiagnostics-format=json`, say, is not read so).
+  The compiler under test's object gets an ELF header check and the same
+  readelf checks (nm only probes the reference's for `main`); an output
+  that fails the header check is `cut-compile-fail` even when the
+  reference's symbols cannot be read. The
+  reference's object comes from the pinned host gcc and binutils, so a
+  reference object damaged on purpose is outside the harness's threat
+  model; the compiler under test's objects are not trusted so.
   A file that defines `main` but does not link is `invalid`;
 - with an interpreter connected, an inconclusive verdict leaves the
   permitted observations unknown, so a compiled program that runs
@@ -597,8 +656,25 @@ through the same steps as a generated program, with these differences:
 
 The summary records, per corpus, how many candidates there were and how
 many are in the slice, and lists every selected file with its path,
-sha256 and origin (c-testsuite's `.otags`: the upstream project,
-revision and file each case came from, as `tests/MANIFEST` requires).
+sha256, origin (c-testsuite's `.otags`: the upstream project,
+revision and file each case came from), class and exit statuses (`statuses`), as `tests/MANIFEST` requires.
+`statuses` holds the step statuses kept in the case's redacted result. Under `ref` is the run of the
+reference's program; under `cut` the run of the compiler under test's
+object linked by gcc; and under `cut_delivered` the run of the program the
+compiler under test linked itself. Under `cut_compile` is the compiler under
+test's compile (`-c`), when it exits nonzero or no file exists at its
+output path; under `cut_link` gcc's link of that object, when it fails; and
+under `cut_deliver` the status of the compiler under test's invocation that
+builds the program from the source itself (its compile, its link and, for
+lean-cc, its linked-image check when it gets that far), when it exits
+nonzero or no file exists at its output path (only when it exits 0 and
+a file exists there is that file run; one that cannot be started is
+recorded under `cut_delivered` as `"launch-error"`). A status is present only when the case's
+result keeps it: a compile-only file, which is not run, has none, and a case classed before a step, or as `reference-rejects`
+(whose result drops the compile's), has none for it. A status is the
+process's exit status, `-N` for its
+death by signal N, `"timeout"`, or `"launch-error"` when it could not be
+started.
 Nothing exported quotes a corpus file: the summary, a failing case's
 `meta.json` and the log record the file by path and checksum, its class,
 the reason without the diagnostics or output it quoted, and the exit
@@ -606,9 +682,11 @@ statuses. Compiler diagnostics quote source lines and observations are
 the program's output, so the raw results of failing and inconclusive
 files are written only with `--raw-out DIR`, a local directory that CI
 never sets or uploads. So nothing third-party is redistributed. At the
-milestone-3 slice the real check selects 4 of c-testsuite's 218 cases
-(220 less the excluded `00001.c` and `00141.c`; most use old-style `main()`
-definitions or library headers, which are outside the slice), and the 8
+milestone-3 slice the real check selected 4 of c-testsuite's then 218
+candidate cases (220 less the excluded `00001.c` and `00141.c`; most use
+old-style `main()` definitions or library headers, which are outside the
+slice; `00200.c` has been excluded since, so there are now 217
+candidates, `tests/MANIFEST`), and the 8
 files of the frontend corpus's record (of its 34 files outside `fail/`): 7
 compile-only, and `layout/enums_wide.c`, which gcc 11 rejects
 (`reference-rejects`).
@@ -635,9 +713,10 @@ FILE.c` for a corpus file). It must exit 0 and print one JSON object:
 
 `exit` is a normal process exit status: a death by signal is never a
 permitted observation. `stdout` is the output as text: UTF-8, with each
-byte that is not part of valid UTF-8 written as the lone surrogate
-U+DC80 + byte (Python's `surrogateescape`; in JSON, `"\udcff"` for byte
-0xff). The map is injective, so the harness compares exact bytes. A
+byte that is not part of valid UTF-8 (one of 0x80 to 0xff) written as
+the lone surrogate U+DC00 + byte, U+DC80 to U+DCFF (Python's
+`surrogateescape`; in JSON, `"\udc80"` for byte 0x80 and `"\udcff"` for
+byte 0xff). The map is injective, so the harness compares exact bytes. A
 compiled program outside the verdict is `disagree` (or
 `interp-disagree` if it equals gcc's observation); a reference outside it
 is `interp-disagree`. A reply from a command that exits non-zero, that is
@@ -664,8 +743,10 @@ hold:
 - it shows the case's failure class;
 - it is still in the first slice, under the case's slice check (the real
   one whenever the run had it), checked independently of the compiler
-  under test: so the reduction of a `cut-compile-fail` cannot drift to a
-  program the compiler rightly rejects for being outside the slice (a
+  under test: so, under the real check, the reduction of a
+  `cut-compile-fail` cannot drift to a program the compiler rightly
+  rejects for being outside the slice (under the lexical one it can, see
+  below; a
   `+voidptr` case is reduced only under the real check: the lexical one
   cannot tell an identity pointer cast from a permitted pointer
   conversion, as it does not know the operand's type (for the
@@ -677,8 +758,47 @@ hold:
 - every sanitizer build runs without a report and with a permitted
   observation.
 
-So a reduction cannot drift into a program with undefined behaviour, or
-out of the slice.
+(The last two hold only of files that are run: a failure found on the
+`compile-only` path, and a crash of the compiler under test found while the reference's
+symbols cannot be read, are decided before the reference runs or a
+sanitizer build is made, so their reductions have no run-time evidence.)
+
+So a reduction under the real slice check cannot drift out of the
+slice. Under the lexical fallback (no real checker in the run), it can:
+`check_slice.py` approximates the slice by its tokens, and does not know
+the intake's bounds, so a candidate with more parameters than
+`Bounds.check` allows (`[bounds.params]`) passes it, and its
+`cut-compile-fail` may be that rightful refusal. A case keeps the check
+its run had (`reduce` does not take `--slice`): to reduce a generated
+case under the real check, rerun `run` with its seeds and `--slice on`,
+and reduce the case that gives. A corpus case's directory has no
+`prog.c` (corpus files are not copied, *Corpora*), so `reduce` cannot
+start from it as written: rerun `corpus` with its `--dir`, `--frontend`
+or `--c-testsuite` and options and `--slice on`, then, for a
+file that does not depend on where it is (no quoted `#include` that is
+found from the file's own directory, which gcc searches first, C17
+6.10.2p3 leaving the search to the implementation, whether beside it,
+below it or by `../`; and no dependence on its name, `__FILE__`, C17
+6.10.8.1), copy the file its `meta.json` names to `CASE/prog.c` locally,
+confirm that `difftest.py check --meta CASE/meta.json CASE/prog.c` finds
+it interesting, and reduce that. A file that does depend on its place
+cannot be reduced so: the slice check, and every candidate the reducers
+write elsewhere, would lose its includes, so inline them into the copy
+by hand first; a file whose failure depends on its presumed name
+(`__FILE__`) keeps it with a `#line 1 "NAME"` directive at the top of
+the copy (C17 6.10.4p3, 6.10.8.1); and one that depends on its physical
+path (GCC's and the frontend's `__BASE_FILE__`, which `#line` does not
+change) cannot be reduced so: remove that dependence from the reproducer
+first.
+Otherwise
+check the reduced file with `lean-cc -fsyntax-only` before taking it as
+a defect. The other checks, where they run, are
+evidence against undefined behaviour, not a proof of its absence: a
+candidate can still have UB that neither the `-Werror` set nor the
+sanitizers catch, two unsequenced modifications of one scalar for
+example (`i++ + i++`, C17 6.5p2), which GCC warns about only outside that
+set and no sanitizer build detects. Before a reduced program is taken as
+evidence of a compiler defect, check it for such UB by hand.
 The reducer is:
 - **cvise** or **C-Reduce**, if one is on `PATH` (`--reducer auto`).
   These are optional host tools. They are not fetched, and CI does not
@@ -896,6 +1016,12 @@ pointer arguments, in registers and on the stack) and function pointers
 ## Self-tests
 
 Until `lean-cc` compiles C, the harnesses have to be shown able to fail.
+Each quick mode ends with a completion trailer, `difftest: N results`
+(`abi: N results`), N the number of its PASS, FAIL and SKIP lines;
+`tests/run.sh` fails a harness whose last line is not that trailer, so
+one that stopped early, or returned 0 having run nothing, is not a pass
+(#649; its other sub-harnesses, the mutation-check, tracker, link-image
+and bench tests, end the same way).
 The quick modes (`tests/difftest/quick.sh` and `tests/abi/quick.sh`, run
 by `tests/run.sh`) check:
 - the unit tests of `harness_test.py`, each a regression for a way the
@@ -982,7 +1108,10 @@ by `tests/run.sh`) check:
   configuration is recognised and skips it);
 - the corpus mode, on a local corpus (in-slice programs, one checked
   against an expected output, a compile-only file, an out-of-slice file
-  skipped; a fault detected; a wrong expected output `invalid`; a program
+  skipped; each selected file's exit statuses in the summary, a failing
+  one's equal to its case's; the PASS line of a corpus counting the
+  classes, never claiming agreement for a compile-only file; a fault
+  detected; a wrong expected output `invalid`; a program
   that does not link `invalid`; a program reading an uninitialised local
   `uninit-dependent`), with a slice checker that passes its probes and
   then crashes (every case `slice-check-error`, the run fails; likewise
@@ -1174,7 +1303,7 @@ tree is always set up, built and tested too:
 
 | Tool | Default that fails | Why | Workaround | Until |
 |---|---|---|---|---|
-| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information (milestone 11) | `-Ddebug=false` | milestone 11 |
+| Meson | the default `debug` build type passes `-g` (`b_staticpic`'s `-fPIC` is accepted, milestone 6's PIC compile side) | the verified backend emits no debug information, and the driver refuses `-g` | `-Ddebug=false` | `-g`'s line tables, which milestone 14 takes from milestone 11's debug-information work (PLAN.md, milestone 14, *unwind information*) |
 
 Autoconf 2.69 is skipped (its test program `int main ()` has no
 prototype); CMake identifies lean-cc as an unknown compiler
@@ -1190,13 +1319,16 @@ with gcc as the control, then with lean-cc, whose build must either succeed
 or fail cleanly: every lean-cc error a slice rejection with its reasons, a
 rejection by lean-c-frontend with its diagnostics, or the refusal of a
 named option with its reason. The log summarises the reasons, so it says
-what each project waits for. At milestone 4:
+what each project waits for. As checked at main `c66ab0614` (2026-12-20:
+Expat's configure run with `CC=lean-cc`, and each zlib and inih source
+compiled once with `lean-cc -c`, zlib's with the flags of the tracker's
+`zlib` row, `scripts/tracker/programs.toml`):
 
 | Project | Where lean-cc stops | Waiting for |
 |---|---|---|
-| expat | configure: "Expat requires a C99 compiler"; Autoconf's C99 test program has a variable-length array (`[unsupported.vla]`, lean-c-frontend's milestone 10; the frontend does not define `__STDC_NO_VLA__`, which would make Autoconf skip it) | VLAs, or `__STDC_NO_VLA__`; then structs, `const`, `for`, strings |
-| zlib | the build: all 15 sources (30 objects) outside the slice | `const`, `do`/`for`, structs, initialisers, string literals |
-| inih | the build: `ini.c` outside the slice (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | structs, `for`, `const`, strings, attributes |
+| expat | configure (Autoconf 2.71): "Expat requires a C99 compiler". Autoconf 2.71's C99 test program declares a variable-length array unconditionally (it does not consult `__STDC_NO_VLA__`, which lean-c-frontend's profile defines), so it stops at `[profile.vla]` | VLAs (milestone 9); behind them, the same test program has other blockers, among them (not a complete list): automatic `va_list` objects (in the System V AMD64 ABI an array of a structure, here declared without an initialiser, which the intake refuses, though `va_start` and `va_copy` then initialise them) with `va_copy` and `va_arg` (of a `double` too), variadic definitions, function-pointer parameters and an indirect call, `float` and `double` operations and initialisers, `_Bool` compound assignments and a flexible `double` array member |
+| zlib | standalone compile probes (each library source compiled once, not the CMake build): 3 of the 15 compile (`adler32.c`, `gzclose.c`, `gzlib.c`); the other 12 are outside the slice | among others (not a complete list): structures and unions (members, assignment, uninitialised locals), function pointers (`zalloc`, `zfree`), identity pointer casts, definitions with eight parameters and calls with eight arguments, enumerated values, `gzvprintf`'s `va_list` parameter and `gzprintf`'s variadic definition; and, in single files, multidimensional arrays and a type-punned access (`crc32.c`, `[slice.pun]`), backward `goto`s (`inffast.c`, `[slice.goto-back]`), a call in an expression whose other accesses the call's body could order (`inflate.c`, `[slice.call-order]`, decision 72): a conservative guard, which fires here on `strm->adler = state->check = adler32(0L, Z_NULL, 0)`, defined in C17 (`adler32` touches neither target); docs/C-SEMANTICS.md's `pick` and `peek` are examples of the cases the semantics defines less than C17 does (C17 6.5p2, 6.5.2.2p10); and an unsequenced union access (`trees.c`, `[slice.union-unseq]`), also a guard hit: that guard refuses both cases C17 already leaves undefined (`u.i++ + u.i`, 6.5p2) and defined ones on separate members |
+| inih | a standalone compile probe (`ini.c` compiled once with `lean-cc -c`, not the Meson build): `ini.c` outside the slice, with 24 diagnostics: function-pointer parameters, indirect calls and casts (23) and an uninitialised automatic structure (1) (its `-fvisibility=hidden`, from `gnu_symbol_visibility`, is honoured since #245) | function pointers (fn-ptr F3a and F3b), the identity cast of a function pointer to its own type (`(ini_reader)ini_reader_string`, `ini.c:302`; #808, which F3b leaves refused) and aggregates PR A. Separately, `ini_parse_file` calls `fgets` through `(ini_reader)fgets`, a type incompatible with `fgets`'s (its third parameter is `void *`, where `fgets` takes `FILE *`; C17 6.7.6.3p15, 7.21.7.2p1): the cast is allowed (6.3.2.3p8), but the call through it is undefined (6.5.2.2p9): passing inih's file-based tests does not establish defined behaviour there (PLAN.md, milestone 14) |
 
 The lean-cc builds run with a `PATH` whose first directory holds only
 copies of `tests/build-systems/lean-cc-wrap.sh`, as `cc`, `gcc`, `c99` and

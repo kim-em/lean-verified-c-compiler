@@ -800,5 +800,78 @@ theorem ofAbiRet_pres {L : Linked} {cs es} {m m' : Mem} {t : CType} {r : Option 
   | void => exact Pres.refl m
   | val h => exact ofAbi_pres h
 
+/-- **Operations permitted over one area, judged over another** (#645 PR
+C2): they are permitted there too, or they break the contract there (at
+the first allocation that meets the other area). -/
+theorem envOps_widen {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (h : m.EnvOps A ops m') :
+    m.EnvOps A' ops m' ∨ m.EnvBadOps A' ops := by
+  induction h with
+  | nil => exact .inl .nil
+  | read hr _ ih => exact ih.elim (fun h => .inl (.read hr h)) (fun h => .inr (.read hr h))
+  | write hs hw _ ih => exact ih.elim (fun h => .inl (.write hs hw h)) (fun h => .inr (.write hs hw h))
+  | @alloc _ _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA : ∀ i, i < n → ¬ A' (a + i)
+    · exact ih.elim (fun h => .inl (.alloc hn hA hb hv hk h)) (fun h => .inr (.alloc hn hA hb hv hk h))
+    · refine .inr (.allocBad (.inr (.inl ?_)))
+      exact Classical.byContradiction fun hne => hA fun i hi hA' => hne ⟨i, hi, hA'⟩
+  | free hb ha ho hadr _ ih => exact ih.elim (fun h => .inl (.free hb ha ho hadr h)) (fun h => .inr (.free hb ha ho hadr h))
+  | output _ ih => exact ih.elim (fun h => .inl (.output h)) (fun h => .inr (.output h))
+  | input _ ih => exact ih.elim (fun h => .inl (.input h)) (fun h => .inr (.input h))
+
+/-- Operations permitted over an area are permitted over a smaller one. -/
+theorem envOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A' ops m') : m.EnvOps A ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr ih
+  | write hs hw _ ih => exact .write hs hw ih
+  | alloc hn hA' hb hv hk _ ih => exact .alloc hn (fun i hi h => hA' i hi (hA _ h)) hb hv hk ih
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+
+/-- Operations with no allocation that are permitted over one area are
+permitted, with the same outcome, over any other. -/
+theorem envOps_noAlloc {A A' : Nat → Prop} {m m' : Mem} {ops : List EnvOp}
+    (h : m.EnvOps A ops m') (hn : ∀ a n, EnvOp.alloc a n ∉ ops) : m.EnvOps A' ops m' := by
+  induction h with
+  | nil => exact .nil
+  | read hr _ ih => exact .read hr (ih fun a n h => hn a n (by simp [h]))
+  | write hs hw _ ih => exact .write hs hw (ih fun a n h => hn a n (by simp [h]))
+  | alloc _ _ _ _ _ _ _ => exact absurd List.mem_cons_self (hn _ _)
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr (ih fun a n h => hn a n (by simp [h]))
+  | output _ ih => exact .output (ih fun a n h => hn a n (by simp [h]))
+  | input _ ih => exact .input (ih fun a n h => hn a n (by simp [h]))
+
+
+/-- Operations that break the contract over an area break it over a
+larger one. -/
+theorem envBadOps_mono {A A' : Nat → Prop} (hA : ∀ x, A x → A' x) {m : Mem} {ops : List EnvOp}
+    (h : m.EnvBadOps A ops) : m.EnvBadOps A' ops := by
+  induction h with
+  | readBad h => exact .readBad h
+  | read hr _ ih => exact .read hr ih
+  | writeBad h => exact .writeBad h
+  | write hs hw _ ih => exact .write hs hw ih
+  | allocBad h =>
+    rcases h with h | ⟨i, hi, h⟩ | h
+    · exact .allocBad (.inl h)
+    · exact .allocBad (.inr (.inl ⟨i, hi, hA _ h⟩))
+    · exact .allocBad (.inr (.inr h))
+  | @alloc _ a n _ _ hn _ hb hv hk _ ih =>
+    by_cases hA' : ∀ i, i < n → ¬ A' (a + i)
+    · exact .alloc hn hA' hb hv hk ih
+    · refine .allocBad (.inr (.inl ?_))
+      exact Classical.byContradiction fun hne => hA' fun i hi h' => hne ⟨i, hi, h'⟩
+  | freeBad h => exact .freeBad h
+  | free hb ha ho hadr _ ih => exact .free hb ha ho hadr ih
+  | output _ ih => exact .output ih
+  | input _ ih => exact .input ih
+  | threadStart => exact .threadStart
+  | threadExit => exact .threadExit
+
+/-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MInv`: it
+changes only `retMasks`. -/
+theorem _root_.VerifiedCC.C.MInv.recordRet {m : Mem} (h : MInv m) : MInv m.recordRet := ⟨h.1, h.2, h.3⟩
 
 end VerifiedCC.Proof.CStep

@@ -86,11 +86,14 @@ Usage: python3 -I scripts/mutation_check.py [-j N] [--full] [--keep] [--list] [-
 (see scripts/mutation-check.sh). The mutations are documented in
 docs/design/MUTATIONS.md.
 """
+import atexit
+import contextlib
 import fcntl
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -278,7 +281,7 @@ MUTATIONS = [
 ]
 
 # --- Seventh review, target side (kept in a block of its own) ---
-LIFT = "VerifiedCCSpec/Target/X64/Lift.lean"
+LIFT = "VerifiedCCSpec/Target/Lift.lean"
 MUTATIONS += [
     dict(id="x64-callmem-stack",
          what="StackOp: no memory forms of call/jmp (call [rsp - 8] into the guard stuck; review 7)",
@@ -1123,9 +1126,9 @@ MUTATIONS += [
     dict(id="c-contract-extret",
          what="Step.extRet: the pending call's contract does not restrict its return",
          file=C_STEP,
-         hunks=[("      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps E.imageArea ops m₁ →\n"
+         hunks=[("      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet",
-                 "      True → m.EnvOps E.imageArea ops m₁ →\n"
+                 "      True → m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet")],
          test=(C_TESTS, "contract_rejects_ret")),
     dict(id="c-callin-shared",
@@ -1327,6 +1330,102 @@ MUTATIONS += [
          hunks=[('volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)',
                  'volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (rest ++ [.store path e]) k)')],
          test=(C_TESTS_R1, "init_list_order")),
+    # The order of an initialiser list's values (C17 6.7.9p23, issue #688).
+    dict(id="io-early-next",
+         what="Step.initEarly: only a value in the first two remaining steps may be evaluated early, not one further on (6.7.9p23)",
+         file=C_STEP,
+         hunks=[("s₁ :: rest = pre ++ .store path e :: post →\n",
+                 "s₁ :: rest = pre ++ .store path e :: post → pre.length ≤ 1 →\n")],
+         test=(C_TESTS_R1, "init_third_first")),
+    dict(id="io-early-head",
+         what="Step.initEarly: the first step's value is not held before a later pending value is evaluated "
+              "(6.7.9p23)",
+         file=C_STEP,
+         hunks=[("s₁ :: rest = pre ++ .store path e :: post →\n",
+                 "s₁ :: rest = pre ++ .store path e :: post → pre ≠ [] →\n")],
+         test=(C_TESTS_R1, "init_first_held")),
+    dict(id="io-store-ok-vol",
+         what="VerifiedCC.C.InitStoreOK: a store into a subobject inside a volatile object is not evaluated "
+              "early, though only a structure or union's write there has no rule (6.7.9p23)",
+         file="VerifiedCCSpec/C/InitOrder.lean",
+         hunks=[("  (∃ off sty, subobject T cs ty path.toList = some (off, sty)) ∨",
+                 "  (∃ off sty, subobject T cs (if volAbove cs ty path.toList then default else ty) path.toList =\n"
+                 "    some (off, sty)) ∨")],
+         test=("VerifiedCC/C/SemTestsStructAbi.lean", "init_vol_outer_member_early")),
+    dict(id="io-early-rule",
+         what="Step.initEarly: a value whose store has no destination (`a[9]` of `int a[4]`) is evaluated early",
+         file=C_STEP,
+         hunks=[("      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →\n",
+                 "      ¬ RangeTemp (s₀ :: s₁ :: rest) →\n")],
+         test=(C_TESTS_R1, "init_early_needs_rule")),
+    dict(id="io-early-range",
+         what="Step.initEarly: a value is evaluated early while the first step, which assigns a range temporary, is pending",
+         file=C_STEP,
+         hunks=[("      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₀ :: s₁ :: rest) →\n",
+                 "      InitStoreOK L.target (L.comps a.unit) ty path → ¬ RangeTemp (s₁ :: rest) →\n")],
+         test=("VerifiedCC/C/SemTestsSmallGaps.lean", "range_temp_no_early")),
+    dict(id="io-slots-early-next",
+         what="Step.initSlotsEarly: once a value is held, only a value in the first two slots may be evaluated early",
+         file=C_STEP,
+         hunks=[("      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK",
+                 "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre.length ≤ 1 → InitStoreOK")],
+         test=(C_TESTS_R1, "init_slots_early")),
+    dict(id="io-slots-early-head",
+         what="Step.initSlotsEarly: the first slot's value is not held before a later pending value is evaluated",
+         file=C_STEP,
+         hunks=[("      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → InitStoreOK",
+                 "      sl₀ :: sl₁ :: rest = pre ++ .step (.store path e) :: post → pre ≠ [] → InitStoreOK")],
+         test=(C_TESTS_R1, "init_slots_head_held")),
+    dict(id="io-early-conv",
+         what="Step.initEarly: a value with the implicit conversion as if by assignment is evaluated behind an "
+              "earlier pending write, where its conversion could fail before that write (6.7.9p11, 6.7.9p23)",
+         file=C_STEP,
+         hunks=[("      (convAtWrite e = true → pre = []) →\n      Step (.stmt .null (.initRest",
+                 "      (convAtWrite e = true → pre = pre) →\n      Step (.stmt .null (.initRest")],
+         test=(C_TESTS_R1, "init_conv_waits")),
+    dict(id="io-slots-early-conv",
+         what="Step.initSlotsEarly: a value with the implicit conversion as if by assignment is evaluated behind "
+              "an earlier held value's pending write",
+         file=C_STEP,
+         hunks=[("(InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = []) →",
+                 "(InitSlot.pendingSteps (sl₀ :: sl₁ :: rest)) → (convAtWrite e = true → pre = pre) →")],
+         test=(C_TESTS_R1, "init_slots_conv_waits")),
+    dict(id="io-slots-split-drop",
+         what="Step.initSlotsSplit: the slots after the split zero step are dropped",
+         file=C_STEP,
+         hunks=[("          ((List.range n).map (fun j => .step (.zero (path.push (.element j)))) ++ rest) k) a stk m)",
+                 "          ((List.range n).map (fun j => .step (.zero (path.push (.element j))))) k) a stk m)")],
+         test=("VerifiedCC/C/SemTestsMultidim.lean", "init_slots_split")),
+    dict(id="io-hold-drop",
+         what="Step.initHoldV: the value evaluated early is dropped, not held in its slot",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initSlots b ty (pre ++ .held path e v fp :: post) k) a stk m)",
+                 "(.stmt .null (.initSlots b ty (pre ++ post) k) a stk m)")],
+         test=(C_TESTS_R1, "init_hold_keeps")),
+    dict(id="io-slots-step-drop",
+         what="Step.initSlotsStep: the slots after the first are dropped",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initRest b ty [s] (.initSlots b ty rest k)) a stk m)",
+                 "(.stmt .null (.initRest b ty [s] k) a stk m)")],
+         test=(C_TESTS_R1, "init_held_waits")),
+    dict(id="io-held-void",
+         what="Step.initSlotsHeld: the held value is not the one stored",
+         file=C_STEP,
+         hunks=[("(.expr (.val v fp) (.init b off sty) (.initSlots b ty rest k) a stk m)",
+                 "(.expr (.val .void fp) (.init b off sty) (.initSlots b ty rest k) a stk m)")],
+         test=(C_TESTS_R1, "init_held_store")),
+    dict(id="io-heldbf-float",
+         what="Step.initSlotsHeldBF: a held bit-field value is written as a floating one",
+         file=C_STEP,
+         hunks=[("(.expr (.val v fp) (.initBF b off bf (bfFromFloat e))",
+                 "(.expr (.val v fp) (.initBF b off bf true)")],
+         test=("VerifiedCC/C/SemTestsBitfields.lean", "bf_held_store")),
+    dict(id="io-slots-nil",
+         what="Step.initSlotsNil: the end of the slots is undefined",
+         file=C_STEP,
+         hunks=[("(.stmt .null (.initSlots b ty [] k) a stk m) none (.stmt .null k a stk m)",
+                 "(.stmt .null (.initSlots b ty [] k) a stk m) none .wrong")],
+         test=(C_TESTS_R1, "init_slots_done")),
     dict(id="io-string-order",
          what='Step.initString: the last pending step is taken, not the first (6.7.9p19, #175)',
          file=C_STEP,
@@ -1391,8 +1490,10 @@ MUTATIONS += [
          what="Step.callInUB: a callback whose parameters cannot be placed is undefined before its event",
          file=C_STEP,
          hunks=[("      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
-                 "      Step (.wait stk m) (some (.callIn f args ops top)) .wrong",
+                 "      ¬ m₁.EnvMeets lo top →\n"
+                 "      Step (.wait stk m) (some (.callIn f args ops lo top)) .wrong",
                  "      (¬ ∃ a' m₃ bs, BindParams L (Act.start u d body) m₂ body.params.toList vs a' m₃ bs) →\n"
+                 "      ¬ m₁.EnvMeets lo top →\n"
                  "      Step (.wait stk m) none .wrong")],
          test=(C_TESTS_R2, "callIn_ub_has_event")),
     dict(id="c-r2-static-typed",
@@ -1454,8 +1555,8 @@ MUTATIONS += [
          what="EnvViolation: a return the contract forbids is a violation even if a read in it disagrees "
               "with memory",
          file=C_STEP,
-         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧",
-                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨ ∃ m₁, True ∧")],
+         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧",
+                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨ ∃ m₁, True ∧")],
          test=(C_TESTS_R2, "impossible_read_not_envbad")),
     dict(id="c-r2-idle-contract",
          what="Step.envIdle: the environment may compute silently only where the contract allows divergence, "
@@ -1498,9 +1599,11 @@ MUTATIONS += [
               "handlers atexit registered",
          file=C_STEP,
          hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) V ev.erase",
+                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase",
                  "  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed (L.profile a.unit).std [] args (Event.eraseLog hist) V ev.erase")],
+                 "    (E.contract f).allowed (L.profile a.unit).std [] args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase")],
          test=(C_TESTS_R3, "exit_sees_atexit")),
     dict(id="c-r3-open-log",
          what="openLTS: a step does not extend the trace the contracts see",
@@ -1530,13 +1633,13 @@ MUTATIONS += [
          what="Step.envStep: the environment cannot make operations while a call stays pending, so the "
               "output of a function that then diverges is lost",
          file=C_STEP,
-         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.envStep ops) →",
+         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.envStep ops) →",
                  "  | envStep {f args hist rt e c k a stk m ops m₁} : False →")],
          test=(C_TESTS_R3, "output_then_diverge")),
     dict(id="c-r3-env-step-bad",
          what="EnvViolation: an envStep the contract forbids is no violation",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK L E log m.sharedView stk (.envStep ops))", "        False)")],
+         hunks=[("        ¬ ContractOK L E log m stk (.envStep ops))", "        False)")],
          test=(C_TESTS_R3, "envStep_contract_checked")),
     dict(id="c-r3-ext-knr",
          what="ExtTypeOK: a call without a prototype to an old-style definition of the environment has "
@@ -1636,8 +1739,8 @@ MUTATIONS += [
     dict(id="open-scribble-none",
          what="Scribble: the environment may not change its private bytes unlisted",
          file=OPEN,
-         hunks=[("    (¬ (I.base.stackLo ≤ a ∧ a < bound) → ¬ Private I heap a → byte m' a = byte m a)",
-                 "    (¬ (I.base.stackLo ≤ a ∧ a < bound) → byte m' a = byte m a)")],
+         hunks=[("    (¬ FreeStack I heap bound a → ¬ Private I heap a → byte m' a = byte m a)",
+                 "    (¬ FreeStack I heap bound a → True → byte m' a = byte m a)")],
          test=(OPEN_TESTS, "scribble_changes_private")),
     dict(id="open-exit-toplevel",
          what="Step.exit: the environment may end the process only when no external call is pending",
@@ -1654,9 +1757,9 @@ MUTATIONS += [
     dict(id="open-boot-name",
          what="CStep.boot: the startup call's event is at address 0, not at main's address",
          file=OPEN,
-         hunks=[("Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d top [])) (.run s [.env sv ra] h)",
-                 "Step I (init s₀) (some (.callIn 0 d top [])) (.run s [.env sv ra] h)")],
-         test=(OPEN_TESTS, "boot_calls_main")),
+         hunks=[("Step I (init s₀) (some (.callIn s.pc.toBitVec.toNat d lo top [])) (.run s [.env sv ra] h)",
+                 "Step I (init s₀) (some (.callIn 0 d lo top [])) (.run s [.env sv ra] h)")],
+         test=(OPEN_TESTS, "boot_of_open")),
     dict(id="open-mainret",
          what="CStep.mainRet: the exit status is taken from rdi, not from main's result in eax",
          file=OPEN,
@@ -1719,8 +1822,8 @@ MUTATIONS += [
     dict(id="open-boot-addr",
          what="CStep.boot: the startup code may call in anywhere, not at the label main",
          file=OPEN,
-         hunks=[("  | boot {s₀ s sv ra h d top} : I.base.addr \"main\" = some s.pc →",
-                 "  | boot {s₀ s sv ra h d top} : True →")],
+         hunks=[("  | boot {s₀ s sv ra h d lo top} : I.base.addr \"main\" = some s.pc →",
+                 "  | boot {s₀ s sv ra h d lo top} : True →")],
          test=(OPEN_TESTS, "boot_calls_main")),
 ]
 
@@ -1762,23 +1865,23 @@ MUTATIONS += [
     dict(id="c-r4-pre-log",
          what="CallStep.external: the precondition does not see the trace, so a second exit is defined",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView →",
+         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →",
                  "      (E.contract sym).pre (L.profile a.unit).std [] (vs.map m₂.argView) m₂.sharedView →")],
          test=(C_TESTS_R4, "second_call_pre_ub")),
     dict(id="c-r4-mainret-pre",
          what="CStep.mainRet: returning from main calls exit without checking its precondition",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n"
-                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+         hunks=[("(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep",
-                 "(.wait [] m) →\n"
+                 "(.wait [] m.recordRet) →\n"
                  "      True →\n"
                  "      CStep")],
          test=(C_TESTS_R4, "main_ret_pre_checked")),
     dict(id="c-r4-mainret-ub",
          what="CStep.mainRetUB: a failed precondition of the implicit exit is not undefined",
          file=C_CLOSED,
-         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep',
+         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep',
                  "      False → CStep")],
          test=(C_TESTS_R4, "main_ret_pre_ub")),
     dict(id="c-r4-conflict-red",
@@ -2002,28 +2105,20 @@ MUTATIONS += [
     dict(id="s1-self-read",
          what="Slice.selfReadAt?: a value reading a subobject no earlier step stored is in the slice",
          file=SLICE,
-         hunks=[("    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x stored [] v) then\n",
+         hunks=[("    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x [] v) then\n",
                  "    else if true then\n")],
          test=(INTAKE_TESTS, "self_read_rejected")),
     dict(id="s1-self-read-any",
-         what="Slice.Expr.selfUsesStored: a read of any constant path of the object counts as stored",
+         what="Slice.Expr.selfUsesStored: a read of the object counts as a permitted use",
          file=SLICE,
-         hunks=[("      | some p => reads.contains p\n", "      | some _ => true\n")],
+         hunks=[("    | .conv .lvalue .. => false\n", "    | .conv .lvalue .. => true\n")],
          test=(INTAKE_TESTS, "self_read_rejected")),
     dict(id="s1-self-read-whole",
          what="Slice.checkInitOrder: a whole-object store is checked for self-reads too",
          file=SLICE,
          hunks=[("  match (if C.wholeInit steps then none else selfReadAt? x false [] steps.toList) with\n",
                  "  match selfReadAt? x false [] steps.toList with\n")],
-         test=(INTAKE_TESTS, "self_read_stored_accepted")),
-    # Codex round 3 of PR #749: an address of the object stored by an
-    # earlier step can carry a later read past the stored-path check.
-    dict(id="s1-self-read-leak",
-         what="Slice.selfReadAt?: after an address of the object is stored or the object written, a read of a stored subobject is still accepted",
-         file=SLICE,
-         hunks=[("    else if !Expr.mentionsLocal x v || (!dirty && Expr.selfUsesStored x stored [] v) then\n",
-                 "    else if !Expr.mentionsLocal x v || Expr.selfUsesStored x stored [] v then\n")],
-         test=(INTAKE_TESTS, "self_read_rejected")),
+         test=(INTAKE_TESTS, "self_write_stored_accepted")),
     dict(id="s1-self-write-dirty",
          what="Slice.selfReadAt?: a value writing the object leaves what earlier stores wrote known",
          file=SLICE,
@@ -2231,9 +2326,32 @@ MUTATIONS += [
     dict(id="open-callin-addr",
          what="Step.callIn: the event carries address 0, not the address of our code called",
          file=OPEN,
-         hunks=[("      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' (bound I ctl) ops))",
-                 "      Step I (.wait s ctl h) (some (.callIn 0 d' (bound I ctl) ops))")],
+         hunks=[("      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' I.base.stackLo (bound I ctl) ops))",
+                 "      Step I (.wait s ctl h) (some (.callIn 0 d' I.base.stackLo (bound I ctl) ops))")],
          test=(OPEN_TESTS, "callIn_ours")),
+    dict(id="open-callin-lo",
+         what="Step.callIn: the event carries 0, not the image's bottom of the stack, as its lo (#645 PR C1)",
+         file=OPEN,
+         hunks=[("      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' I.base.stackLo (bound I ctl) ops))",
+                 "      Step I (.wait s ctl h) (some (.callIn pc.toBitVec.toNat d' 0 (bound I ctl) ops))")],
+         test=(OPEN_TESTS, "callIn_lo")),
+    dict(id="open-envmem-heap-before",
+         what="EnvMem: the first Scribble sees the heap after the operations, not before them (#645 PR C1)",
+         file=OPEN,
+         hunks=[("  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'",
+                 "  ∃ m₁ m₂, Scribble I h' bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'")],
+         test=(OPEN_TESTS, "envMem_read_before_free")),
+    dict(id="open-envmem-heap-after",
+         what="EnvMem: the final Scribble sees the heap before the operations, not after them (#645 PR C1)",
+         file=OPEN,
+         hunks=[("  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h' bound m₂ m'",
+                 "  ∃ m₁ m₂, Scribble I h bound m m₁ ∧ Ops I m₁ h ops m₂ h' ∧ Scribble I h bound m₂ m'")],
+         test=(OPEN_TESTS, "envMem_alloc_write_keeps")),
+    dict(id="open-freestack-heap",
+         what="FreeStack: a live allocation in the stack is free stack, which the environment may change unlisted (#645 PR C1)",
+         file=OPEN,
+         hunks=[("  I.base.stackLo ≤ a ∧ a < bound ∧ ¬ InRanges heap a", "  I.base.stackLo ≤ a ∧ a < bound ∧ ¬ InRanges [] a")],
+         test=(OPEN_TESTS, "scribble_keeps_heap")),
     dict(id="open-ra-ext",
          what="ForeignRet: the environment's return address may be a foreign function's address, so a call to that function there is taken for the return (InnerRet disables callOut) or is stuck",
          file=OPEN,
@@ -2315,8 +2433,8 @@ MUTATIONS += [
     dict(id="c-c4-area-step",
          what="EnvViolation: the environment's operations are checked without the image's area",
          file=C_STEP,
-         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps E.imageArea ops ∨",
-                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps EnvSpec.any.imageArea ops ∨")],
+         hunks=[("  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (E.area log) ops ∨",
+                 "  | .extRet r ops => RetShape L stk r ∧ (m.EnvBadOps (EnvSpec.any.area log) ops ∨")],
          test=(C_TESTS_R4, "env_alloc_area_violation")),
 ]
 
@@ -2327,15 +2445,15 @@ MUTATIONS += [
          what="CallStep.external: the precondition sees the memory before the call shares its arguments' blocks, "
               "so a local buffer passed to strlen is not in its view",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView →",
-                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m.argView) m.sharedView →")],
+         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →",
+                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m.argView) m.sharedView →")],
          test=(C_TESTS_ENVMEM, "pre_sees_shared_buffer")),
     dict(id="c-237-callin-postop",
          what="EnvViolation: a call in's contract sees the memory before the event's operations, "
               "so a call in that frees the object it then passes is not refused",
          file=C_STEP,
-         hunks=[("        (¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨",
-                 "        (¬ ContractOK L E log m.sharedView stk (.callIn f args ops top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨")],
+         hunks=[("        (¬ ContractOK L E log m₁ stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨",
+                 "        (¬ ContractOK L E log m stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨")],
          test=(C_TESTS_ENVMEM, "toplevel_freed_envBad")),
     dict(id="c-237-view-private",
          what="Mem.shBlock?: the view has every live block with an address, private ones too",
@@ -2975,7 +3093,8 @@ MUTATIONS += [
     dict(id="va-call-bound",
          what="Slice.checkVaArgs: a variadic call may pass 23 arguments",
          file=SLICE,
-         hunks=[("    (if args.size ≤ maxCallArgs then ok else", "    (if args.size ≤ maxCallArgs + 1 then ok else")],
+         hunks=[("    (if intCount (callType fty args).params ≤ maxCallArgs then ok else",
+                 "    (if intCount (callType fty args).params ≤ maxCallArgs + 1 then ok else")],
          test=(INTAKE_TESTS, "variadic_call_checked")),
     dict(id="va-call-trailing",
          what="Slice.checkVaArgs: the trailing arguments' types are not checked",
@@ -2997,10 +3116,11 @@ MUTATIONS += [
     dict(id="va-callarity-bound",
          what="Typed.callArity: a variadic call may pass 23 arguments",
          file=TYPED,
-         hunks=[("(!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs))",
-                 "(!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs + 1))")],
+         hunks=[("(!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&",
+                 "(!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs + 1) &&")],
          test=(LOWER_TESTS, "typed_callArity")),
 ]
+
 
 
 # Integration round 3: the loader assumption's stack alignment
@@ -3543,7 +3663,7 @@ MUTATIONS += [
          what="ContractOK: a top-level response is allowed whatever the top-level caller's contract "
               "(EnvSpec.topLevel) says, so f(0) of an exported 1 / x enters the body",
          file=C_STEP,
-         hunks=[("  | [], ev => E.topLevel (Event.eraseLog log) V ev.erase",
+         hunks=[("  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase",
                  "  | [], _ => True")],
          test=("VerifiedCC/C/SemTestsR5.lean", "toplevel_zero_envBad")),
     dict(id="extret-decode-before-ops",
@@ -3551,8 +3671,10 @@ MUTATIONS += [
               "pointer to the storage a foreign function announces has no provenance",
          file=C_STEP,
          hunks=[("      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
+                 "      ¬ RetBreach log m₁ →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))",
                  "      OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →\n"
+                 "      ¬ RetBreach log m₁ →\n"
                  "      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))")],
          test=("VerifiedCC/Target/ForeignStaticTests.lean", "announce_step")),
     dict(id="img-zero-piece",
@@ -3867,7 +3989,7 @@ MUTATIONS += [
                  "    InRanges (image L st _F).visible x\n")],
          test=("VerifiedCC/Target/ForeignPrivateTests.lean", "count_footprint")),
     dict(id="r6-exit-frame-rsp",
-         what="exitCtl: the synthetic exit frame records the post-main rsp (the free stack, where a call in's return slot may lie, grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes)",
+         what="exitCtl: the synthetic exit frame records the post-main rsp (the geometric window where a call in's return slot may lie grows by 8 bytes into the caller's stack, and the writable upper endpoint of the free stack and argument window, `envBound`, advances by up to 8 bytes)",
          file=OPEN,
          hunks=[("def exitCtl (s : MachineState) : Ctl := .ext { Saved.of s.data.regs with rsp := s.data.regs.rsp - 8 } 0 .noReturn",
                  "def exitCtl (s : MachineState) : Ctl := .ext (Saved.of s.data.regs) 0 .noReturn")],
@@ -4400,8 +4522,8 @@ MUTATIONS += [
     dict(id="m4s-r1-union-init",
          what="Slice.checkCompInit: a local structure or union needs no initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name || isRangeTemp v then ok else",
-                 "  | some _ => if true then ok else")],
+         hunks=[("  | some c => if inits.contains v.name || isRangeTemp v then ok else",
+                 "  | some c => if true then ok else")],
          test=(STRUCTS_TESTS, "comp_init")),
     dict(id="m4s-r1-compobj-arr1",
          what="Slice.checkCompObj: an array of one 16-byte structure may not be aligned to 16",
@@ -4757,10 +4879,28 @@ MUTATIONS += [
                  "  let roots := fs.flatMap funRoots")],
          test=(STRUCTS_TESTS, "enum_reach_unit")),
     dict(id="m4s-r3-comp-init-struct",
-         what="Slice.checkCompInit: a local of the first table entry (a structure, not a union) needs no initialiser",
+         what="Slice.checkCompInit: a local of the first table entry (a structure holding no union) needs an initialiser",
          file=SLICE,
-         hunks=[("  | some _ => if inits.contains v.name || isRangeTemp v then ok else",
-                 "  | some c => if c == 0 || inits.contains v.name || isRangeTemp v then ok else")],
+         hunks=[("  | some c => if inits.contains v.name || isRangeTemp v then ok else",
+                 "  | some c => if inits.contains v.name || isRangeTemp v then ok else if c == 0 then reject \"slice.init\" v.loc \"\" else")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-unchecked",
+         what="Slice.checkCompInit: a union, or a structure holding one, needs no initialiser unless register-like (the regLikeIn check survives)",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if false then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-union-shallow",
+         what="Slice.checkCompInit: only the object's own entry is asked to be no union, not the entries it holds",
+         file=SLICE,
+         hunks=[("      if !deepAll cs (fun d => !d.isUnion) c then",
+                 "      if (cs[c]?.map (·.isUnion)).getD true then")],
+         test=(STRUCTS_TESTS, "comp_init")),
+    dict(id="agg-a-reglike-unchecked",
+         what="Slice.checkCompInit: a register-like structure (C17 6.3.2.1p2, c17-146) needs no initialiser",
+         file=SLICE,
+         hunks=[("      else if C.regLikeIn fb v then",
+                 "      else if false then")],
          test=(STRUCTS_TESTS, "comp_init")),
 ]
 
@@ -5105,8 +5245,8 @@ MUTATIONS += [
          what="Step.callInVol: a callback into a function with volatile parameters enters its body, "
               "without writing them",
          file=C_STEP,
-         hunks=[("        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃)",
-                 "        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops top)) m₃)")],
+         hunks=[("        (.stmt (volEntry body) (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)",
+                 "        (.stmt body.body (.endBlock bs .stop) a' (recordEv stk (.callIn f args ops lo top)) m₃)")],
          test=(VOL_TESTS, "callIn_vol_param_entry")),
     dict(id="m4v-param-all",
          what="volEntry: every parameter is written, not only the volatile ones",
@@ -6351,16 +6491,274 @@ def run_env(cmd):
     return None
 
 
+class Stopped(SystemExit):
+    """A stop signal (STOP_SIGNALS) ends the run: raised in the main thread
+    by the handler, and in a worker that would start a call or a child once
+    the run is stopping. A SystemExit, so the process exits with 128 plus
+    the signal's number, as a shell reports a process the signal ended,
+    and no `except Exception` takes it for a check's outcome."""
+
+    def __init__(self, signum):
+        super().__init__(128 + signum)
+        self.signum = signum
+
+
+# A stop signal (#779: `timeout`'s SIGTERM, a closed terminal's SIGHUP,
+# Ctrl-C) is a normal exit, so the scratch directories are removed: the
+# handler sends SIGTERM to the process group of every child `run` started
+# (each in a session of its own, so `lake` and the `lean` it starts go
+# together) and raises Stopped in the main thread; no call of pool_map and
+# no child starts after it. What is left of a group STOP_GRACE seconds
+# after the stop is killed (SIGKILL), by the block that started it or, for
+# a child that outlives its SIGTERM, by the reaper thread
+# install_stop_handlers starts. SIGKILL cannot be handled.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+STOP_GRACE = 10
+_CHILDREN = set()  # the running children of `child`
+_CHILDREN_LOCK = threading.RLock()  # re-entrant: the handler runs in the main thread, which may hold it
+_STOPPING = threading.Event()
+# The stop signal and its time, once one came (set before _STOPPING, so a
+# second signal returns before Event.set's lock); stop_deferred's depth.
+_STOP = {"signum": None, "at": None, "defer": 0}
+
+
+def _stop_deadline():
+    """When a group the stop sent SIGTERM is killed: STOP_GRACE seconds after it."""
+    return _STOP["at"] + STOP_GRACE
+
+
+def _end_children(sig):
+    """Send SIG to the process group of each running child of `child`."""
+    with _CHILDREN_LOCK:
+        procs = list(_CHILDREN)
+    for p in procs:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, sig)
+
+
+def _reaper():
+    """The reaper thread: once the run is stopping, kill the groups still
+    running at the deadline, and from then on, every half second, any
+    group still tracked (one registered late). Started before any child,
+    so a stop needs no new thread."""
+    _STOPPING.wait()
+    time.sleep(max(0.0, _stop_deadline() - time.monotonic()))
+    while True:
+        _end_children(signal.SIGKILL)
+        time.sleep(0.5)
+
+
+def _on_stop(signum, frame):
+    """The handler of STOP_SIGNALS: the first one stops the run (the
+    children's process groups are sent SIGTERM, Stopped is raised, or,
+    inside stop_deferred, when it ends); a later one is ignored."""
+    if _STOP["signum"] is not None:
+        return
+    _STOP["signum"], _STOP["at"] = signum, time.monotonic()
+    _STOPPING.set()  # before the children are listed: one started since signals itself (`child`)
+    _end_children(signal.SIGTERM)
+    if not _STOP["defer"]:
+        raise Stopped(signum)
+
+
+def install_stop_handlers():
+    """Make each of STOP_SIGNALS stop the run (_on_stop), but one the
+    process was started to ignore (`nohup`'s SIGHUP), and start the reaper
+    thread. From the main thread, once."""
+    threading.Thread(target=_reaper, name="stop-reaper", daemon=True).start()
+    for sig in STOP_SIGNALS:
+        if signal.getsignal(sig) is not signal.SIG_IGN:
+            signal.signal(sig, _on_stop)
+
+
+@contextlib.contextmanager
+def stop_deferred():
+    """A stop signal that comes inside the block (a scratch directory's
+    removal, the wait for the workers) is raised when the block ends, so
+    the block finishes; the stop takes the place of an exception the
+    block raises. In the main thread only, the one the handler
+    interrupts; elsewhere the block just runs."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    _STOP["defer"] += 1
+    try:
+        yield
+    finally:
+        _STOP["defer"] -= 1
+        if _STOPPING.is_set() and not _STOP["defer"]:
+            raise Stopped(_STOP["signum"])
+
+
+def _group_alive(pgid):
+    """Some process of the group PGID still exists."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextlib.contextmanager
+def child(start):
+    """The child process START() starts (a Popen with
+    start_new_session=True), tracked while the block runs, so a stop
+    signal ends its process group. Stopped if the run is stopping, the
+    child not started. On leaving the block: once the run is stopping,
+    the group has until the stop's deadline to exit (its output still
+    read, so a child writing as it cleans up is not blocked), then what
+    is left of it is killed, the child waited for, and, once it is
+    reaped, the rest of its group for at most STOP_GRACE more;
+    otherwise a child still running (the block left by an exception) is
+    killed. The child is waited for."""
+    if _STOPPING.is_set():
+        raise Stopped(_STOP["signum"])
+    p = start()
+    with _CHILDREN_LOCK:
+        _CHILDREN.add(p)
+    if _STOPPING.is_set():  # the handler listed the children before this one was added
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGTERM if time.monotonic() < _stop_deadline() else signal.SIGKILL)
+    try:
+        yield p
+    finally:
+        if _STOPPING.is_set():  # a later signal is ignored: nothing interrupts the wait
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError, ValueError):
+                left = max(0.0, _stop_deadline() - time.monotonic())
+                if p.stdout is not None and not p.stdout.closed:
+                    p.communicate(timeout=left)  # drained to its end, or to the deadline
+                else:
+                    p.wait(timeout=left)
+            while _group_alive(p.pid) and time.monotonic() < _stop_deadline():
+                time.sleep(0.05)
+        with _CHILDREN_LOCK:
+            _CHILDREN.discard(p)
+        if p.poll() is None or _STOPPING.is_set():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        if _STOPPING.is_set():
+            end = time.monotonic() + STOP_GRACE
+            while _group_alive(p.pid) and time.monotonic() < end:
+                time.sleep(0.05)
+
+
 def run(cmd, cwd, tmpdir=None):
     """CMD's exit status and output (stdout and stderr), run in CWD
-    (run_env), with TMPDIR set to TMPDIR if given. The output is read as
-    UTF-8, an undecodable byte replaced (U+FFFD)."""
+    (run_env), with TMPDIR set to TMPDIR if given, in a session of its own
+    (`child`). The output is read as UTF-8, an undecodable byte replaced
+    (U+FFFD)."""
     env = run_env(cmd)
     if tmpdir:
         env = dict(env or os.environ, TMPDIR=tmpdir)
-    p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
-                       encoding="utf-8", errors="replace")  # a diagnostic log: an undecodable byte is no failure
-    return p.returncode, p.stdout
+    with child(lambda: subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                        env=env, encoding="utf-8", errors="replace",  # a log: no failure
+                                        start_new_session=True)) as p:
+        out, _ = p.communicate()
+    return p.returncode, out
+
+
+def pool_map(fn, items, workers):
+    """FN of each of ITEMS, at most WORKERS at once, in ITEMS's order. No
+    call starts once the run is stopping (Stopped instead). An exception,
+    raised by FN or in this thread (Stopped), cancels the calls not
+    started and waits for the running ones (a stop has ended their
+    children; a stop during the wait is raised after it) before it
+    propagates."""
+    def call(x):
+        if _STOPPING.is_set():
+            raise Stopped(_STOP["signum"])
+        return fn(x)
+    ex = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futs = []
+        with stop_deferred():  # a worker starting is joined below (it may be running before submit returns)
+            for x in items:
+                if _STOPPING.is_set():
+                    break
+                futs.append(ex.submit(call, x))
+        return [f.result() for f in futs]
+    finally:
+        with stop_deferred():
+            ex.shutdown(wait=True, cancel_futures=True)
+
+
+_SCRATCH = []  # the scratch directories scratch_dir made and remove_scratch has not removed
+
+
+def scratch_dir(prefix, keep=False):
+    """A new scratch directory (tempfile.mkdtemp), removed by remove_scratch
+    or, if a stop skips that (a signal at the entry to its `finally`), at
+    exit; unless KEEP (`--keep`)."""
+    d = tempfile.mkdtemp(prefix=prefix)
+    if not keep:
+        _SCRATCH.append(d)
+    return d
+
+
+def remove_scratch(d):
+    """Remove the scratch directory D, a stop signal during the removal
+    raised after it (stop_deferred)."""
+    with stop_deferred():
+        shutil.rmtree(d, ignore_errors=True)
+        with contextlib.suppress(ValueError):
+            _SCRATCH.remove(d)
+
+
+def _finish_output():
+    """Flush stdout and stderr. Once the run is stopping, a pipe is
+    written without blocking (a reader that has stopped reading cannot
+    hold the stop up), and output that cannot be written (the reader
+    gone, or not reading) is dropped, the stream sent to /dev/null, so
+    the interpreter's own last flush can neither block nor fail (exit
+    status 120)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if _STOPPING.is_set():
+                fd = stream.fileno()
+                if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                    os.set_blocking(fd, False)
+            stream.flush()
+        except (OSError, ValueError, AttributeError):
+            if _STOPPING.is_set():
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    null = os.open(os.devnull, os.O_WRONLY)
+                    os.dup2(null, stream.fileno())
+                    os.close(null)
+                with contextlib.suppress(OSError, ValueError, AttributeError):
+                    stream.flush()  # the rest of the buffer, to /dev/null
+
+
+@atexit.register
+def _flush_on_stop():
+    """A run a stop ends by an exception (not through exit_status) keeps
+    its status: registered first, so it runs after the other exit hooks."""
+    if _STOPPING.is_set():
+        _finish_output()
+
+
+def exit_status(fn, *args):
+    """The exit status of a run of FN(*ARGS): its return value or its
+    SystemExit's code; 128 plus the signal's number if a stop signal came
+    by the time its output is flushed (_finish_output). From here on a
+    stop signal is recorded (its children ended) but not raised, so the
+    status decided here holds through the exit."""
+    try:
+        status = fn(*args)
+    except SystemExit as e:  # Stopped too
+        status = e.code
+    _STOP["defer"] += 1  # never ended: the exit path is not interrupted
+    _finish_output()
+    return 128 + _STOP["signum"] if _STOPPING.is_set() else status
+
+
+@atexit.register
+def _remove_left_scratch():
+    for d in list(_SCRATCH):
+        with contextlib.suppress(Stopped):
+            remove_scratch(d)
 
 
 class CopyError(Exception):
@@ -6947,7 +7345,7 @@ def env_report(base, modules, mode="test"):
     its own, removed afterwards (`lean` leaves a file there). Any failure,
     to start it included, is an EnvError."""
     try:
-        tmp = tempfile.mkdtemp(prefix="vcc-mutation-env-")
+        tmp = scratch_dir("vcc-mutation-env-")  # removed at exit if a stop skips the removal below
     except OSError as e:
         raise EnvError(f"no scratch directory for {ENV_SCRIPT}: {e}")
     try:
@@ -6967,7 +7365,7 @@ def env_report(base, modules, mode="test"):
         except (OSError, ValueError, RecursionError, SpanError) as e:
             raise EnvError(f"{ENV_SCRIPT} wrote no report that can be read: {e}")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_scratch(tmp)  # not interrupted (the harness runs it in the main thread)
     mods = data.get("modules") if isinstance(data, dict) else None
     if not isinstance(mods, dict) or set(data) != {"modules"}:
         raise EnvError(f"{ENV_SCRIPT}'s report is not an object with one member, `modules`")
@@ -7015,9 +7413,8 @@ def env_reports(base, tests):
     declare alike, the import order decides which declaration is kept
     and which module it is attributed to)."""
     tests = sorted(set(tests))
-    with ThreadPoolExecutor(max_workers=max(1, min(len(tests), 4))) as ex:
-        futs = [ex.submit(env_report, base, [t]) for t in tests]
-    return {t: f.result() for t, f in zip(tests, futs)}  # an EnvError is raised here
+    reps = pool_map(lambda t: env_report(base, [t]), tests, max(1, min(len(tests), 4)))  # or an EnvError
+    return dict(zip(tests, reps))
 
 
 def source_module(file):
@@ -7181,13 +7578,13 @@ def env_recheck(scratch, m, reps):
 # syntax covers what could change its parse; issue #507).
 EVAL_WORDS = ("run_cmd", "run_elab", "run_meta", "#eval")
 EVAL_EXEMPT = {
-    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 673, "#eval show CoreM _root_.Unit from do"):
+    ("VerifiedCC/Backend/X64/Mx/SelectTests.lean", 789, "#eval show CoreM _root_.Unit from do"):
         "reads the compiled code of selBlock and selFunc and throws if it is wrong; adds nothing",
     ("VerifiedCC/Compile/PipelineTests.lean", 99, "#eval checkPipeline"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/IR/Lc/LowerTests.lean", 720, "#eval checkSlice"):
+    ("VerifiedCC/IR/Lc/LowerTests.lean", 722, "#eval checkSlice"):
         "an IO check of the intake corpus that throws on a failure; adds no declaration",
-    ("VerifiedCC/C/SemTestsRestriction1.lean", 333, "run_meta do"):
+    ("VerifiedCC/C/SemTestsRestriction1.lean", 336, "run_meta do"):
         "checks the classification table against the constructors of Step, CStep, RedUB and AtomicUBSome and "
         "throws on a mismatch; adds nothing",
     ("VerifiedCC/Proof/Progress/ScopeTests.lean", 51, "#eval checkAccept"):
@@ -8331,7 +8728,7 @@ def main(argv):
         print("mutation-check: no mutation selected")
         return 0
     t0 = time.time()
-    work = tempfile.mkdtemp(prefix="vcc-mutation-")
+    work = scratch_dir("vcc-mutation-", keep=keep)
     status = 0
     try:
         base = os.path.join(work, "base")
@@ -8370,8 +8767,7 @@ def main(argv):
                 print(f"mutation-check: setup error: {b}", file=sys.stderr)
             return 2
         print(f"BASELINE ok ({time.time() - t0:.0f}s)")
-        with ThreadPoolExecutor(max_workers=jobs) as ex:
-            results = list(ex.map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts))
+        results = pool_map(lambda m: check(base, work, m, keep, full, ranges[m["test"]], reps), muts, jobs)
         print()
         print(f"{'mutation':20} {'result':10} {'time':>5}  detail")
         for m, st, info, dt in results:
@@ -8383,7 +8779,7 @@ def main(argv):
               f"({time.time() - t0:.0f}s total; logs in {work if keep else 'removed scratch dir'})")
     finally:
         if not keep:
-            shutil.rmtree(work, ignore_errors=True)
+            remove_scratch(work)
     return status
 
 
@@ -8933,8 +9329,8 @@ MUTATIONS += [
     dict(id="cl-pick-volatile",
          what='Red.litPick: a store into a volatile subobject is picked',
          file=C_EXPR,
-         hunks=[('lv.type path.toList = some (off, sty) → hasVolatile sty = false →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
-                 'lv.type path.toList = some (off, sty) →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
+         hunks=[('lv.type path.toList = some (off, sty) → hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
+                 'lv.type path.toList = some (off, sty) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
          test=(C_TESTS_CL, "lit_volatile_stuck")),
     dict(id="cl-pick-order",
          what='Red.litPick: only the first pending store may be evaluated, not any (6.7.9p23)',
@@ -9004,9 +9400,23 @@ MUTATIONS += [
     dict(id="cl-bf-pick-order",
          what="Red.litPickBF: only the first pending store may be a bit-field's, not any (6.7.9p23)",
          file=C_EXPR,
-         hunks=[('lv.type path.toList = some (off, bf) →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
-                 'lv.type path.toList = some (off, bf) → i = 0 →\n      LitSlots x ty hs →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
+         hunks=[('lv.type path.toList = some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n',
+                 'lv.type path.toList = some (off, bf) → i = 0 →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →\n      Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m\n')],
          test=(C_TESTS_CLBF, "lit_bf_any_order")),
+    dict(id="cl-pick-conv",
+         what="Red.litPick: a value with the implicit conversion as if by assignment is picked behind an "
+              "earlier pending write, where its conversion could fail before that write",
+         file=C_EXPR,
+         hunks=[("hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →",
+                 "hasVolatile sty = false →\n      LitSlots x ty hs → (convAtWrite e = true → i = i) →")],
+         test=(C_TESTS_CL, "lit_conv_waits")),
+    dict(id="cl-bf-pick-conv",
+         what="Red.litPickBF: a bit-field value with the implicit conversion as if by assignment is picked "
+              "behind an earlier pending write",
+         file=C_EXPR,
+         hunks=[("= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = 0) →",
+                 "= some (off, bf) →\n      LitSlots x ty hs → (convAtWrite e = true → i = i) →")],
+         test=(C_TESTS_CLBF, "lit_bf_conv_waits")),
     dict(id="cl-bf-store-write",
          what="Red.litStoreBF: the bit-field initialisation's write is not in the footprint",
          file=C_EXPR,
@@ -9237,13 +9647,13 @@ MUTATIONS += [
     dict(id="asm-ub-pre",
          what="Step.asmUB: a failed precondition is not undefined",
          file=C_STEP,
-         hunks=[("        (E.asm info).pre (Event.eraseLog log) vals m₂.envView) →",
+         hunks=[("        (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView) →",
                  "        True) →")],
          test=(ASM_TESTS, "asm_pre_ub")),
     dict(id="asm-s0-ub",
          what="Step.asmS0UB: a block without operands whose precondition fails is not undefined",
          file=C_STEP,
-         hunks=[("      m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre (Event.eraseLog log) [] m₂.envView) →",
+         hunks=[("      m₀.AllPlaced → (¬ ∃ m₂, AsmShare (asmMemory info) [] m₀ m₂ ∧ (E.asm info).pre (Event.eraseLog (m₂.histView log)) [] m₂.envView) →",
                  "      m₀.AllPlaced → False →")],
          test=(ASM_TESTS, "asm_s0_pre_ub")),
     dict(id="asm-ret-nostore",
@@ -9284,22 +9694,22 @@ MUTATIONS += [
     dict(id="asm-respok-callin",
          what="asmRespOK: a block without \"memory\" may make a callback",
          file=C_ASM,
-         hunks=[("  | .callIn _ _ ops _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true",
-                 "  | .callIn _ _ ops _ => (mem = true ∨ True) ∧ ∀ o ∈ ops, o.isIO = true")],
+         hunks=[("  | .callIn _ _ ops _ _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true",
+                 "  | .callIn _ _ ops _ _ => (mem = true ∨ True) ∧ ∀ o ∈ ops, o.isIO = true")],
          test=(ASM_TESTS, "asm_nomem_callIn_bad")),
     dict(id="asm-respok-ops",
          what="asmRespOK: a callback during a block may carry memory operations",
          file=C_ASM,
-         hunks=[("  | .callIn _ _ ops _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true",
-                 "  | .callIn _ _ ops _ => mem = true ∧ (ops = ops ∨ ∀ o ∈ ops, o.isIO = true)")],
+         hunks=[("  | .callIn _ _ ops _ _ => mem = true ∧ ∀ o ∈ ops, o.isIO = true",
+                 "  | .callIn _ _ ops _ _ => mem = true ∧ (ops = ops ∨ ∀ o ∈ ops, o.isIO = true)")],
          test=(ASM_TESTS, "asm_callIn_mem_ops_bad")),
     dict(id="asm-contract-respok",
          what="ContractOK: the responses during a block are not checked against its permissions",
          file=C_STEP,
          hunks=[("  | .asm info ins hist _ _ _ _ :: _, ev =>\n"
-                 "    (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) ev.erase ∧ asmRespOK (asmMemory info) ev",
+                 "    (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) ev.erase ∧ asmRespOK (asmMemory info) ev",
                  "  | .asm info ins hist _ _ _ _ :: _, ev =>\n"
-                 "    (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) ev.erase")],
+                 "    (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) ev.erase")],
          test=(ASM_TESTS, "asm_nomem_callIn_bad")),
     dict(id="asm-basic-memory",
          what="asmMemory: a basic asm may not access shared memory",
@@ -9407,16 +9817,16 @@ MUTATIONS += [
     dict(id="asm-outmem-dead",
          what="Step.asmEnter: a write-only memory output keeps its previous value",
          file=C_STEP,
-         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog log) vals m₂.envView →",
-                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre (Event.eraseLog log) vals m₂.envView →")],
+         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView →",
+                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView →")],
          test=(ASM_TESTS, "asm_mem_out_dead")),
     dict(id="asm-kill-after-share",
          what="Step.asmEnter: dead output values are killed after sharing, so what they reach is shared",
          file=C_STEP,
-         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog log) vals m₂.envView →\n"
+         hunks=[("      AsmShare (asmMemory info) roots (asmKill regs m₁) m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals m₂.envView →\n"
                  "      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))\n"
                  "        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) m₂)",
-                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre (Event.eraseLog log) vals (asmKill regs m₂).envView →\n"
+                 "      AsmShare (asmMemory info) roots m₁ m₂ → (E.asm info).pre (Event.eraseLog (m₂.histView log)) vals (asmKill regs m₂).envView →\n"
                  "      Step (.expr r (.asmOp info outs ins res i) k a stk m) (some (.asm info args))\n"
                  "        (.wait (.asm info args [] regs ds k a :: recordEv stk (.asm info args)) (asmKill regs m₂))")],
          test=(ASM_TESTS, "asm_dead_out_not_shared")),
@@ -9467,13 +9877,13 @@ MUTATIONS += [
     dict(id="asm-trap",
          what="Step.asmTrap: a block may not trap",
          file=C_STEP,
-         hunks=[("  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap (Event.eraseLog log) ins (Event.eraseLog hist) →",
-                 "  | asmTrap {info ins hist rs ds k a stk m} : False → (E.asm info).trap (Event.eraseLog log) ins (Event.eraseLog hist) →")],
+         hunks=[("  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) →",
+                 "  | asmTrap {info ins hist rs ds k a stk m} : False → (E.asm info).trap (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) →")],
          test=(ASM_TESTS, "asm_trap")),
     dict(id="asm-trap-contract",
          what="Step.asmTrap: a block may trap whatever its contract",
          file=C_STEP,
-         hunks=[("  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap (Event.eraseLog log) ins (Event.eraseLog hist) →",
+         hunks=[("  | asmTrap {info ins hist rs ds k a stk m} : (E.asm info).trap (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) →",
                  "  | asmTrap {info ins hist rs ds k a stk m} : True →")],
          test=(ASM_TESTS, "asm_trap_forbidden")),
     dict(id="asm-free",
@@ -9553,7 +9963,7 @@ MUTATIONS += [
     dict(id="asm-violation-noblock",
          what="AsmViolation: with no block pending, an asmRet with an impossible read is a violation",
          file=C_STEP,
-         hunks=[("    | _ => m.EnvBadOps E.imageArea ops ∨ ∃ m₁, m.EnvOps E.imageArea ops m₁\n  | .asmStep ops",
+         hunks=[("    | _ => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁\n  | .asmStep ops",
                  "    | _ => True\n  | .asmStep ops")],
          test=(ASM_TESTS, "asm_noblock_impossible_read")),
     dict(id="asm-record",
@@ -9566,7 +9976,7 @@ MUTATIONS += [
          what="ContractOK: the responses during a block are not checked against its contract",
          file=C_STEP,
          hunks=[("  | .asm info ins hist _ _ _ _ :: _, ev =>\n"
-                 "    (E.asm info).allowed (Event.eraseLog log) ins (Event.eraseLog hist) ev.erase ∧ asmRespOK (asmMemory info) ev",
+                 "    (E.asm info).allowed (Event.eraseLog (m.histView log)) ins (Event.eraseLog hist) ev.erase ∧ asmRespOK (asmMemory info) ev",
                  "  | .asm info _ _ _ _ _ _ :: _, ev =>\n"
                  "    asmRespOK (asmMemory info) ev")],
          test=(ASM_TESTS, "asm_contract_exit")),
@@ -11095,8 +11505,8 @@ MUTATIONS += [
     dict(id="sg-noreturn-ext-abi",
          what="Step.extRetNoreturnUB: a malformed return (no ABI result) is undefined, not the environment's violation",
          file=C_STEP,
-         hunks=[("(.extRet r ops) → m.EnvOps E.imageArea ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →",
-                 "(.extRet r ops) → m.EnvOps E.imageArea ops m₁ → (OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v ∨ True) →")],
+         hunks=[("(.extRet r ops) → m.EnvOps (E.area log) ops m₁ → OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →",
+                 "(.extRet r ops) → m.EnvOps (E.area log) ops m₁ → (OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v ∨ True) →")],
          test=(C_TESTS_SG, "noreturn_ext_bad_ret")),
     dict(id="sg-nullptr-zero-vol",
          what="Step.initZeroVol: a volatile nullptr_t subobject's zero is a volatile write",
@@ -12582,8 +12992,8 @@ MUTATIONS += [
     dict(id="atom-envviol-nonatomic",
          what="EnvViolation.callIn: a callback's argument is read as the atomic parameter type (blamed on the environment)",
          file=C_STEP,
-         hunks=[("              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)\n  | .callInUncovered",
-                 "              (body.params.toList.map (·.incoming.ty)) args m₂ vs)\n  | .callInUncovered")],
+         hunks=[("              (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs) ∨\n          m₁.EnvMeets lo top)\n  | .callInUncovered",
+                 "              (body.params.toList.map (·.incoming.ty)) args m₂ vs) ∨\n          m₁.EnvMeets lo top)\n  | .callInUncovered")],
          test=(C_TESTS_ATOM, "callIn_atomic_param")),
     dict(id="atom-ubsome-back",
          what="AtomicUBSome.farithBack: undefined when the result does convert back",
@@ -13118,9 +13528,9 @@ MUTATIONS += [
     dict(id="m4sv-extcall-unit",
          what="CallStep.external: the arguments are passed with unit 0's table",
          file=C_STEP,
-         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView →\n"
+         hunks=[("      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →\n"
                  "      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args",
-                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog log) (vs.map m₂.argView) m₂.sharedView →\n"
+                 "      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →\n"
                  "      ToAbiList L.target (L.comps 0) (L.enums 0) m ((args")],
          test=(C_TESTS_SABI, "extCall_agg_step")),
     dict(id="m4sv-retout-unit",
@@ -13256,7 +13666,8 @@ MUTATIONS += [
     dict(id="m4sv-initstore-volabove",
          what="Step.initStore: a structure store under a volatile outer object has a rule",
          file=C_STEP,
-         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n", "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n")],
+         hunks=[("volAbove (L.comps a.unit) ty path.toList = false) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)",
+                 "volAbove (L.comps a.unit) ty path.toList = false ∨ True) →\n      Step (.stmt .null (.initRest b ty (.store path e :: rest) k)")],
          test=(C_TESTS_SABI, "init_vol_outer_member_stuck")),
     dict(id="m4sv-extret-step-unit",
          what="Step.extRet: an external result is read with unit 0's table",
@@ -14016,7 +14427,7 @@ MUTATIONS += [
                  '  | .align _ .explicit => some (Link.blank 0)\n')],
          test=(OBJ_MODELS_TESTS, 'align_pad')),
     dict(id='m53-itemdir-other',
-         what='itemDir: an item with no model directive (a comment, `.loc`) is an empty one',
+         what='itemDir: an item with no model directive (a comment) is an empty one',
          file=OBJ,
          hunks=[('  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => none\n',
                  '  | .align k .explicit => some (Link.blank ((2 ^ k - pos % 2 ^ k) % 2 ^ k))\n  | _ => some (Link.blank 0)\n')],
@@ -14031,6 +14442,21 @@ MUTATIONS += [
          file=OBJ,
          hunks=[('  | pos, .cfi _ :: its => itemsModel pos its\n', '  | pos, .cfi _ :: its => itemsModel (pos + 1) its\n')],
          test=(OBJ_MODELS_TESTS, 'cfi_no_bytes')),
+    dict(id='d1a-items-loc-refused',
+         what='itemsModel: a `.loc` line entry is an item with no model directive, so a program with line entries has no model',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '')],
+         test=(OBJ_MODELS_TESTS, 'loc_skipped')),
+    dict(id='d1a-items-loc-bytes',
+         what='itemsModel: a `.loc` line entry moves the offset by a byte',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => itemsModel (pos + 1) its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_no_bytes')),
+    dict(id='d1a-items-loc-dir',
+         what='itemsModel: a `.loc` line entry is an empty model directive of its own',
+         file=OBJ,
+         hunks=[('  | pos, .loc _ _ _ :: its => itemsModel pos its\n', '  | pos, .loc _ _ _ :: its => (Link.blank 0 :: ·) <$> itemsModel pos its\n')],
+         test=(OBJ_MODELS_TESTS, 'loc_shared_offset')),
     dict(id='m53-alignof',
          what='alignOf: alignment items are ignored, so every section has alignment 1',
          file=OBJ,
@@ -14389,20 +14815,21 @@ MUTATIONS += [
          file=SLICE,
          hunks=[("""  | .mk (.conv .pointerToPointer x _ _) .. => nullStart x\n""", """""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-off",
-         what="Slice.checkBackCast: a conversion to a stricter alignment is accepted, so (int *)(unsigned char *)p is in",
+    dict(id="vp-align-restored",
+         what="Slice.checkBackCast: the scalar size refusal restored (before #755 PR 2), so (int *)(unsigned char *)p is refused",
          file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if false then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-void",
-         what="Slice.checkBackCast: a conversion from void * to a stricter alignment is refused, so (int *)(void *)q is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if t.size < d.size then""")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="vp-align-equal",
-         what="Slice.checkBackCast: a conversion to an equal alignment is refused, so (int *)p for an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("""      if t != .void && t.size < d.size then""", """      if t != .void && t.size <= d.size then""")],
+         hunks=[("""until subobject provenance"
+    else ok
+  | _, _ => ok""", """until subobject provenance"
+    else ok
+  | .pointerToPointer, _ =>
+    match QualType.slice? e.ty, QualType.slice? dst with
+    | some (.ptr t), some (.ptr d) =>
+      if t != .void && t.size < d.size then
+        reject "slice.conv" loc "a conversion to a pointee the intake's size check takes as larger"
+      else ok
+    | _, _ => ok
+  | _, _ => ok""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
     dict(id="vp-direct-lvalue",
          what="Slice.directBase: a pointer read from an object is not a recognised base, so *(int *)p is refused",
@@ -15439,8 +15866,8 @@ MUTATIONS += [
     dict(id="ea-noreturn-enums",
          what="Step.extRetNoreturnUB: a return from a _Noreturn external function is read with unit 0's enum table",
          file=C_STEP,
-         hunks=[("OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →\n",
-                 "OfAbiRet L (L.comps a.unit) (L.enums 0) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) →\n")],
+         hunks=[("OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →\n",
+                 "OfAbiRet L (L.comps a.unit) (L.enums 0) m₁ rt.ty.nonAtomic r m₂ v →\n      (∃ d ∈ L.funDecls ⟨none, f⟩, d.2.noreturn = true) → ¬ RetBreach log m₁ →\n")],
          test=(C_TESTS_EA, "extRet_noreturn_enum")),
     dict(id="ea-callub-enumparam",
          what="Step.callUB: a call into a definition with an enumerated parameter is undefined, not outside the domain",
@@ -17294,8 +17721,8 @@ MUTATIONS += [
     dict(id="m50-callin-ops",
          what="AbiMatch: a call in's operations need not be the machine's",
          file=ABI,
-         hunks=[("  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d",
-                 "  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ True ∧ ArgsInAt vs d top ∧ w = inWitness d")],
+         hunks=[("  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d",
+                 "  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ True ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d")],
          test=(ABI_TESTS, "not_abiMatch_callIn_ops")),
     dict(id="m50-extret-ops",
          what="AbiMatch: an environment return's operations need not be the machine's",
@@ -17397,11 +17824,17 @@ MUTATIONS += [
          file=ABI_DOM,
          hunks=[('  match t.nonAtomic with', '  match t with')],
          test=(ABI_TESTS, "sigCovered_atomic")),
+    dict(id="m50-callin-lo",
+         what="AbiMatch: a call in's stack-bottom witness need not be the machine's (#645 PR C1)",
+         file=ABI,
+         hunks=[("  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d",
+                 "  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ True ∧ w = inWitness d")],
+         test=(ABI_TESTS, "not_abiMatch_callIn_lo")),
     dict(id="m50-callin-top",
          what="AbiMatch: a call in's stack window ends above the event's top",
          file=ABI,
-         hunks=[("  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ w = inWitness d",
-                 "  | .callIn fa vs ops w, .callIn pc d top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d (top + 8) ∧ w = inWitness d")],
+         hunks=[("  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d top ∧ lo = lo' ∧ w = inWitness d",
+                 "  | .callIn fa vs ops lo w, .callIn pc d lo' top ops' => fa = pc ∧ ops = ops' ∧ ArgsInAt vs d (top + 8) ∧ lo = lo' ∧ w = inWitness d")],
          test=(ABI_TESTS, "not_abiMatch_callIn_stack_top")),
     dict(id="m50-membytes-zero",
          what='memBytes: an unmapped byte reads as zero',
@@ -17545,17 +17978,17 @@ MUTATIONS += [
     dict(id="c2a-uncovered-addr",
          what="AbiMatch: an uncovered call in may be at any address",
          file=ABI,
-         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => True ∧ ops = ops'")],
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => True ∧ ops = ops'")],
          test=(ABI_TESTS, "not_abiMatch_callInUncovered_addr")),
     dict(id="c2a-uncovered-ops",
          what="AbiMatch: an uncovered call in may have other operations",
          file=ABI,
-         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ True")],
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ True")],
          test=(ABI_TESTS, "not_abiMatch_callInUncovered_ops")),
     dict(id="c2a-uncovered-none",
          what="AbiMatch: an uncovered call in matches no machine call in",
          file=ABI,
-         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ ops' => False")],
+         hunks=[("  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => fa = pc ∧ ops = ops'", "  | .callInUncovered fa ops, .callIn pc _ _ _ ops' => False")],
          test=(ABI_TESTS, "abiMatch_callInUncovered")),
     dict(id="c2a-xchg-tag",
          what="AccsMatch: any instruction's read and write may be one volatile write",
@@ -18207,8 +18640,8 @@ MUTATIONS += [
     dict(id="c1-envviol-callin-shape",
          what="EnvViolation.callIn: an ill-shaped call in is the environment's violation",
          file=C_STEP,
-         hunks=[("      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧",
-                 "      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ True ∧")],
+         hunks=[("      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧",
+                 "      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ True ∧")],
          test=(C_TESTS_FLT, "callIn_dbl_readable")),
     dict(id="c1-uncov-covered",
          what="EnvViolation.callInUncovered: a covered definition's call in may be callInUncovered",
@@ -18235,25 +18668,25 @@ MUTATIONS += [
     dict(id="c1-step-callin-covered",
          what="Step.callIn: a call in may enter a definition that is not covered",
          file=C_STEP,
-         hunks=[("  | callIn {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+         hunks=[("  | callIn {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callIn {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+                 "  | callIn {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-step-callinvol-covered",
          what="Step.callInVol: a call in may enter a definition that is not covered",
          file=C_STEP,
-         hunks=[("  | callInVol {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+         hunks=[("  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callInVol {stk m f args ops top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+                 "  | callInVol {stk m f args ops lo top u d body m₁ m₂ vs a' m₃ bs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-step-callinub-covered",
          what="Step.callInUB: a call in to a definition that is not covered may be undefined",
          file=C_STEP,
-         hunks=[("  | callInUB {stk m f args ops top u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+         hunks=[("  | callInUB {stk m f args ops lo top u d body m₁ m₂ vs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →",
-                 "  | callInUB {stk m f args ops top u d body m₁ m₂ vs} : ContractOK L E log m₁.sharedView stk (.callIn f args ops top) →\n"
+                 "  | callInUB {stk m f args ops lo top u d body m₁ m₂ vs} : ContractOK L E log m₁ stk (.callIn f args ops lo top) →\n"
                  "      CallInTarget L m₁ f u d body → True →")],
          test=(C_TESTS_SHAPE, "callIn_uncovered_no_step")),
     dict(id="c1-shape-unread",
@@ -18323,13 +18756,14 @@ MUTATIONS += [
     dict(id="c1-uncov-badops",
          what="EnvViolation.callInUncovered: operations the environment may not make are no violation",
          file=C_STEP,
-         hunks=[("      m.EnvBadOps E.imageArea ops) ∨\n    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
-                 "      False) ∨\n    ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body")],
+         hunks=[("      m.EnvBadOps (E.area log) ops) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
+                 "      False) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body")],
          test=(C_TESTS_SHAPE, "callInUncovered_bad_ops")),
     dict(id="c1-envviol-extret-conv",
          what="EnvViolation.extRet: a well-shaped result that is no value of the type is no violation",
          file=C_STEP,
-         hunks=[("          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v))", "          False))")],
+         hunks=[("          ¬ ∃ m₂ v, OfAbiRet L (L.comps a.unit) (L.enums a.unit) m₁ rt.ty.nonAtomic r m₂ v) ∨\n        RetBreach log m₁))",
+                 "          False) ∨\n        RetBreach log m₁))")],
          test=(C_TESTS_SHAPE, "extRet_bool_invalid")),
 ]
 
@@ -18447,7 +18881,7 @@ MUTATIONS += [
     dict(id="rf-envplace-ub",
          what="Step.envPlaceUB: an environment response that needs an address the units have no room for is never undefined",
          file=C_STEP,
-         hunks=[("      m.EnvPlaceFail E.imageArea ops → (¬ ∃ m₁, m.EnvOps E.imageArea ops m₁) →\n", "      False →\n")],
+         hunks=[("      m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →\n", "      False →\n")],
          test=(C_TESTS_DEEP, "env_read_place_ub")),
     dict(id="rf-fits-align",
          what="Block.Fits: the fresh-block bound drops the alignment term (size ≤ bound, not align + size ≤ bound); the positive-alignment and revealed-address checks stay",
@@ -18807,95 +19241,99 @@ MUTATIONS += [
          what="ContractOK: a response is judged at C17 whatever the edition of the pending call's unit",
          file=C_STEP,
          hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) V ev.erase",
+                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase",
                  "  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed .c17 (Event.eraseLog log) args (Event.eraseLog hist) V ev.erase")],
+                 "    (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase")],
          test=(C_TESTS_ED, "response_c99_caller_checked")),
     dict(id="ed-contractok-c99",
          what="ContractOK: a response is judged at C99 whatever the edition of the pending call's unit",
          file=C_STEP,
          hunks=[("  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) V ev.erase",
+                 "    (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase",
                  "  | .pending f args hist _ _ _ _ a :: _, ev =>\n"
-                 "    (E.contract f).allowed .c99 (Event.eraseLog log) args (Event.eraseLog hist) V ev.erase")],
+                 "    (E.contract f).allowed .c99 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist)\n"
+                 "      m.sharedView ev.erase")],
          test=(C_TESTS_ED, "response_c17_caller_free")),
     dict(id="ed-mainret-ub-c17",
          what="CStep.mainRetUB: the implicit exit is judged at C17 whatever main's unit's edition",
          file=C_CLOSED,
-         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep',
-                 '      ¬ (E.contract "exit").pre .c17 (Event.eraseLog log) [m.argView v] m.sharedView → CStep')],
+         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep',
+                 '      ¬ (E.contract "exit").pre .c17 (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep')],
          test=(C_TESTS_ED, "main_return_c99_ub")),
     dict(id="ed-mainret-c99",
          what="CStep.mainRet: the implicit exit is judged at C99 whatever main's unit's edition",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n"
-                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+         hunks=[("(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep",
-                 "(.wait [] m) →\n"
-                 '      (E.contract "exit").pre .c99 (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+                 "(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre .c99 (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep")],
          test=(C_TESTS_ED, "main_return_c17_calls_exit")),
     dict(id="ed-mainret-ub-unit0",
          what="CStep.mainRetUB: the implicit exit is judged at unit 0's edition, not main's unit's",
          file=C_CLOSED,
-         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep',
-                 '      ¬ (E.contract "exit").pre (L.profile 0).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep')],
+         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep',
+                 '      ¬ (E.contract "exit").pre (L.profile 0).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep')],
          test=(C_TESTS_ED, "main_return_unit1_c99_ub")),
     dict(id="ed-envstep-c17",
          what="Step.envStep: the environment's operations are judged at C17 whatever the call's edition",
          file=C_STEP,
-         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.envStep ops) →",
-                 "  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed .c17 (Event.eraseLog log) args (Event.eraseLog hist) m.sharedView (.envStep ops) →")],
+         hunks=[("  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.envStep ops) →",
+                 "  | envStep {f args hist rt e c k a stk m ops m₁} : (E.contract f).allowed .c17 (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.envStep ops) →")],
          test=(C_TESTS_ED, "envStep_c99_caller_envBad")),
     dict(id="ed-mainret-unit0",
          what="CStep.mainRet: the implicit exit is judged at unit 0's edition, not main's unit's",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n"
-                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+         hunks=[("(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep",
-                 "(.wait [] m) →\n"
-                 '      (E.contract "exit").pre (L.profile 0).std (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+                 "(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre (L.profile 0).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep")],
          test=(C_TESTS_ED, "main_return_unit1_c17_calls_exit")),
     dict(id="ed-envviol-extret-c17",
          what="EnvViolation: a return is judged a violation at C17 whatever the call's edition",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK L E log m.sharedView stk (.extRet r ops) ∨",
-                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log m.sharedView stk (.extRet r ops) ∨")],
+         hunks=[("        ¬ ContractOK L E log m stk (.extRet r ops) ∨",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log m stk (.extRet r ops) ∨")],
          test=(C_TESTS_ED, "response_c99_caller_envBad_step")),
     dict(id="ed-envviol-envstep-c17",
          what="EnvViolation: the environment's operations are judged a violation at C17 whatever the call's edition",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK L E log m.sharedView stk (.envStep ops))",
-                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log m.sharedView stk (.envStep ops))")],
+         hunks=[("        ¬ ContractOK L E log m stk (.envStep ops))",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.base } E log m stk (.envStep ops))")],
          test=(C_TESTS_ED, "envStep_c99_caller_envBad_step")),
     dict(id="ed-mainret-c17",
          what="CStep.mainRet: the implicit exit is judged at C17 whatever main's unit's edition",
          file=C_CLOSED,
-         hunks=[("(.wait [] m) →\n"
-                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+         hunks=[("(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep",
-                 "(.wait [] m) →\n"
-                 '      (E.contract "exit").pre .c17 (Event.eraseLog log) [m.argView v] m.sharedView →\n'
+                 "(.wait [] m.recordRet) →\n"
+                 '      (E.contract "exit").pre .c17 (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView →\n'
                  "      CStep")],
          test=(C_TESTS_ED, "main_return_c99_no_exit")),
     dict(id="ed-mainret-ub-c99",
          what="CStep.mainRetUB: the implicit exit is judged at C99 whatever main's unit's edition",
          file=C_CLOSED,
-         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog log) [m.argView v] m.sharedView → CStep',
-                 '      ¬ (E.contract "exit").pre .c99 (Event.eraseLog log) [m.argView v] m.sharedView → CStep')],
+         hunks=[('      ¬ (E.contract "exit").pre (L.profile a.unit).std (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep',
+                 '      ¬ (E.contract "exit").pre .c99 (Event.eraseLog (m.histView log)) [m.argView v] m.sharedView → CStep')],
          test=(C_TESTS_ED, "main_return_c17_no_ub")),
     dict(id="ed-envviol-extret-c99",
          what="EnvViolation: a return is judged a violation at C99 whatever the call's edition",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK L E log m.sharedView stk (.extRet r ops) ∨",
-                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log m.sharedView stk (.extRet r ops) ∨")],
+         hunks=[("        ¬ ContractOK L E log m stk (.extRet r ops) ∨",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log m stk (.extRet r ops) ∨")],
          test=(C_TESTS_ED, "response_c17_caller_no_violation")),
     dict(id="ed-envviol-envstep-c99",
          what="EnvViolation: the environment's operations are judged a violation at C99 whatever the call's edition",
          file=C_STEP,
-         hunks=[("        ¬ ContractOK L E log m.sharedView stk (.envStep ops))",
-                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log m.sharedView stk (.envStep ops))")],
+         hunks=[("        ¬ ContractOK L E log m stk (.envStep ops))",
+                 "        ¬ ContractOK { L with profile := fun _ => Profile.ofStd .c99 } E log m stk (.envStep ops))")],
          test=(C_TESTS_ED, "envStep_c17_caller_no_violation")),
     dict(id="ed-base-c99",
          what="Profile.base: the default profile is C99's",
@@ -19282,11 +19720,10 @@ MUTATIONS += [
 # --- Conversions to pointers to structures, unions and enumerated types
 # (issue #418, PR #441): `C.ptrAlign` asks the unit's composite and
 # enumeration tables and the pointee's own alignment, and
-# `Slice.checkCompCast` refuses a conversion, from a pointer to an object
-# type other than (possibly qualified) `void`, whose source pointee type is
-# less aligned (as `Slice.srcAlign` estimates it, falling back to 1 where
-# `objAlign` has no layout) than the destination's structure or union type
-# (or array element's; a comparison of type alignments, not of the value's).
+# `Slice.checkCompCast` refused (until #755 PR 3) a conversion, from a
+# pointer to an object type other than (possibly qualified) `void`, whose
+# source pointee type it estimated less aligned than the destination's
+# structure or union type; `ca-slice-compcast-restored` restores it.
 C_TESTS_CA = "VerifiedCC/C/SemTestsConvAlign.lean"
 MUTATIONS += [
     dict(id="ca-rowalign-comp",
@@ -19314,23 +19751,23 @@ MUTATIONS += [
          hunks=[("  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k",
                  "  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog 0) m k")],
          test=(C_TESTS_CA, "red_struct_conv_no_step")),
-    dict(id="ca-slice-src-size",
-         what="Slice.srcAlign: the source pointee's size, not its alignment, so (struct hi *)p for a struct lo { char c[4]; } *p is admitted",
+    dict(id="ca-slice-compcast-restored",
+         what="Slice.compExpr: the composite alignment refusal (Slice.checkCompCast, before #755 PR 3) restored, so (struct s *)c for a char * c is refused",
          file=SLICE,
-         hunks=[("  max q.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs q.ty).getD 1)",
-                 "  max q.quals.align ((VerifiedCC.C.objSize Target.x86_64_linux cs q.ty).getD 1)")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-dst-size",
-         what="Slice.checkCompCast: the destination's size, not its alignment, so (struct s *)p for a struct s { int a, b; } and an unsigned *p is refused",
-         file=SLICE,
-         hunks=[("        let da := (VerifiedCC.C.compAlign cs c).getD 1",
-                 "        let da := (VerifiedCC.C.objSize Target.x86_64_linux cs (.composite c)).getD 1")],
-         test=(VOIDPTR_TESTS, "voidptr_outside")),
-    dict(id="ca-slice-compcast",
-         what="Slice.checkCompCast: the composite alignment comparison dropped, so (struct s *)c for a char * c is admitted",
-         file=SLICE,
-         hunks=[("        if s.ty != .void && !(s.ty matches .function _) && sa < da then",
-                 "        if s.ty != .void && !(s.ty matches .function _) && false then")],
+         hunks=[("""  | .mk node _ _ loc => compNode cs loc node
+""", """  | .mk node ty _ loc => compNode cs loc node ++
+    match node, ty.ty with
+    | .conv .pointerToPointer e _ _, .pointer d =>
+      match e.ty.ty, CType.heldComp? d.ty with
+      | .pointer s, some c =>
+        if s.ty != .void && !(s.ty matches .function _) &&
+            max s.quals.align ((VerifiedCC.C.objAlign Target.x86_64_linux cs s.ty).getD 1)
+              < (VerifiedCC.C.compAlign cs c).getD 1 then
+          reject "slice.conv" loc "a stricter alignment (see Slice.checkCompCast)"
+        else ok
+      | _, _ => ok
+    | _, _ => ok
+""")],
          test=(VOIDPTR_TESTS, "voidptr_outside")),
 ]
 
@@ -20766,37 +21203,37 @@ MUTATIONS += [
          what="Step.callIn: the target is judged before the operations, so a callback the reads make callable does not start",
          file=C_STEP,
          hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n"
-                 "      m.EnvOps E.imageArea ops m₁ →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n"
                  "      hasVolParam body = false →",
                  "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n"
-                 "      m.EnvOps E.imageArea ops m₁ →\n"
+                 "      m.EnvOps (E.area log) ops m₁ →\n"
                  "      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n"
                  "      hasVolParam body = false →")],
          test=(C_TESTS_CV, "callIn_after_reads")),
     dict(id="cv-envviol-target-before",
          what="EnvViolation (callIn): the no-target check uses the memory before the operations, so a callback the reads make callable is a violation",
          file=C_STEP,
-         hunks=[("(¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨",
-                 "(¬ ContractOK L E log m₁.sharedView stk (.callIn f args ops top) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨")],
+         hunks=[("(¬ ContractOK L E log m₁ stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m₁ f u d body) ∨",
+                 "(¬ ContractOK L E log m₁ stk (.callIn f args ops lo top) ∨ (¬ ∃ u d body, CallInTarget L m f u d body) ∨")],
          test=(C_TESTS_CV, "callIn_after_reads_ok")),
     dict(id="cv-envviol-shape-before",
          what="EnvViolation (callIn): in the EnvOps arm, uses the CallInShape before the operations, admitting an ill-shaped call in as a violation",
          file=C_STEP,
-         hunks=[("      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m₁ f args ∧",
-                 "      ∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ CallInShape L m f args ∧")],
+         hunks=[("      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m₁ f args ∧",
+                 "      ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ CallInShape L m f args ∧")],
          test=(C_TESTS_CV, "callIn_after_reads_arity")),
     dict(id="cv-callinvol-before",
          what="Step.callInVol: the target is judged before the operations, so a callback with volatile parameters the reads make callable does not start",
          file=C_STEP,
-         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →",
-                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →")],
+         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →",
+                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      hasVolParam body = true →")],
          test=(C_TESTS_CV, "callInVol_after_ops")),
     dict(id="cv-callinub-before",
          what="Step.callInUB: the target is judged before the operations, so a callback the reads make callable whose parameters cannot be placed is not undefined",
          file=C_STEP,
-         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,",
-                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps E.imageArea ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,")],
+         hunks=[("      CallInTarget L m₁ f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,",
+                 "      CallInTarget L m f u d body → DefCovered L.target (L.comps u) (L.enums u) d.type body = true →\n      m.EnvOps (E.area log) ops m₁ →\n      OfAbiList L.target (L.comps u) (L.enums u) m₁ (body.params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs →\n      (¬ ∃ a' m₃ bs,")],
          test=(C_TESTS_CV, "callInUB_after_ops")),
     dict(id="cv-uncov-target-before",
          what="EnvViolation (callInUncovered): in the EnvOps arm, the target is judged before the operations, so an uncovered callee the reads make callable is no violation",
@@ -20827,14 +21264,14 @@ MUTATIONS += [
     dict(id="cs-safe-drop",
          what="CallInTotal.safe: a call may reach undefined behaviour",
          file=C_CALLSPEC,
-         hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
-                 "    (∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t') → (openLTS L E).ub c → True\n")],
+         hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
+                 "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → True\n")],
          test=(C_TESTS_CS, "hN_unsafe")),
     dict(id="cs-safe-envplace-drop",
-         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_seven admits it (h_runs' call with no operations still is safe)",
+         what="CallInTotal.safe: the environment's placement fallback is not excused, so a call whose entry takes the fallback (operations that cannot be placed, Step.envPlaceUB) is not safe, though h_total's safe case admits it (h_runs' call with no operations still is safe)",
          file=C_CALLSPEC,
-         hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
-                 "    (∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t') → (openLTS L E).ub c → False\n")],
+         hunks=[("    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l\n",
+                 "    (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → False\n")],
          test=(C_TESTS_CS, "h_total")),
     dict(id="cs-safe-envplace-wide",
          what="EnvPlaceStep: any step, not only an environment response at a waiting state, so every undefined behaviour is excused",
@@ -20857,8 +21294,8 @@ MUTATIONS += [
     dict(id="cs-envplace-fail-drop",
          what="EnvPlaceStep: the operations need not fail for want of a placement, so a response with no outcome for any reason (a read no shared object holds) is excused",
          file=C_CALLSPEC,
-         hunks=[("    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n",
-                 "    ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n")],
+         hunks=[("    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n",
+                 "    ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n")],
          test=(C_TESTS_CS, "envPlace_needs_fail")),
     dict(id="cs-envplace-ops-drop",
          what="EnvPlaceStep: the failing operations need not be the response's own",
@@ -20869,8 +21306,8 @@ MUTATIONS += [
     dict(id="cs-envplace-outcome-drop",
          what="EnvPlaceStep: operations with an outcome are excused where another way of taking them fails",
          file=C_CALLSPEC,
-         hunks=[("    m.EnvPlaceFail E.imageArea ops ∧ ¬ ∃ m₁, m.EnvOps E.imageArea ops m₁\n",
-                 "    m.EnvPlaceFail E.imageArea ops\n")],
+         hunks=[("    m.EnvPlaceFail (E.area c₀.2) ops ∧ ¬ ∃ m₁, m.EnvOps (E.area c₀.2) ops m₁\n",
+                 "    m.EnvPlaceFail (E.area c₀.2) ops\n")],
          test=(C_TESTS_CS, "envPlace_needs_no_outcome")),
     dict(id="cs-nostuck-drop",
          what="CallInTotal.noStuck: a call may get stuck",
@@ -20880,28 +21317,32 @@ MUTATIONS += [
     dict(id="cs-ret-post",
          what="CallInTotal.ret: a return need not meet post",
          file=C_CALLSPEC,
-         hunks=[("c.1 = .wait stk' m' → spec.post ⟨log, args, ops, m.sharedView⟩ r m'.sharedView (t ++ [.retOut r sn])",
-                 "c.1 = .wait stk' m' → True")],
+         hunks=[("c.1 = .wait stk' m' →\n    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ r m'.sharedView\n      (invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))",
+                 "c.1 = .wait stk' m' →\n    True")],
          test=(C_TESTS_CS, "h_not_eight")),
     dict(id="cs-halt-drop",
          what="CallInTotal.halt: a process end need not meet ends",
          file=C_CALLSPEC,
-         hunks=[("c.1 = .halted →\n    spec.ends ⟨log, args, ops, m.sharedView⟩ t", "c.1 = .halted →\n    True")],
+         hunks=[('c.1 = .halted →\n    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))',
+                 'c.1 = .halted →\n    True')],
          test=(C_TESTS_CS, "x_halt_rejected")),
     dict(id="cs-halt-exit-only",
          what="CallInTotal.halt: only a process end by exit need meet ends, not an abort",
          file=C_CALLSPEC,
-         hunks=[("InCall t → c.1 = .halted →\n    spec.ends", "InCall t → c.1 = .halted → (∃ s o, t.getLast? = some (.exit s o)) →\n    spec.ends")],
+         hunks=[('InCall (t ++ l.toList) → c.1 = .halted →\n    spec.ends',
+                 'InCall (t ++ l.toList) → c.1 = .halted → (∃ s o, (t ++ l.toList).getLast? = some (.exit s o)) →\n    spec.ends')],
          test=(C_TESTS_CS, "x_abort_rejected")),
     dict(id="cs-trap-empty-only",
          what="CallInTotal.trap: only a trap with no earlier event of the invocation need meet trap",
          file=C_CALLSPEC,
-         hunks=[("InCall t → c.1 = .trapped →", "InCall t → t = [] → c.1 = .trapped →")],
+         hunks=[('InCall (t ++ l.toList) → c.1 = .trapped →',
+                 'InCall (t ++ l.toList) → t ++ l.toList = [] → c.1 = .trapped →')],
          test=(C_TESTS_CS, "x_trap_rejected")),
     dict(id="cs-trap-drop",
          what="CallInTotal.trap: a trap need not meet trap",
          file=C_CALLSPEC,
-         hunks=[("c.1 = .trapped →\n    spec.trap ⟨log, args, ops, m.sharedView⟩ t", "c.1 = .trapped →\n    True")],
+         hunks=[('c.1 = .trapped →\n    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))',
+                 'c.1 = .trapped →\n    True')],
          test=(C_TESTS_CS, "t_trap_rejected")),
     dict(id="cs-total-drop",
          what="CallInTotal.total: a call may diverge",
@@ -20982,24 +21423,25 @@ MUTATIONS += [
     dict(id="cs-cimpl-pre-drop",
          what="CImplementsFrom: the precondition is not assumed",
          file=C_CALLSPEC,
-         hunks=[("spec.pre ⟨log, args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →", "True → CallAdmits L E m fa args ops →")],
+         hunks=[('spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →',
+                 'True → CallAdmits L E m fa args ops →')],
          test=(C_TESTS_CS, "h_pre_false")),
     dict(id="cs-cimpl-inv-before",
          what="CImplementsFrom: the invariant is assumed of the memory before the call's operations, not after them",
          file=C_CALLSPEC,
-         hunks=[("CallerStack stk → MInv m → (∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "CallerStack stk → MInv m → Inv m →")],
+         hunks=[("CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →", "CallerStack stk → MInv m → Inv m →")],
          test=(C_TESTS_CS, "h_flag_not_eight")),
     dict(id="cs-cimpl-keepsinv-drop",
          what="CImplementsFrom: the call need not re-establish the invariant",
          file=C_CALLSPEC,
-         hunks=[("    CallInTotal L E spec stk m log fa args ops top ∧ KeepsInv L E Inv stk m log fa args ops top\n",
-                 "    CallInTotal L E spec stk m log fa args ops top ∧ True\n")],
+         hunks=[("    CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top\n",
+                 "    CallInTotal L E spec stk m log fa args ops lo top ∧ True\n")],
          test=(C_TESTS_CS, "h_cimpl_breaks_priv")),
     dict(id="cs-cimpl-callerstack-drop",
          what="CImplementsFrom: a waiting stack with an internal frame on top is not excluded",
          file=C_CALLSPEC,
-         hunks=[("∀ stk m log fa args ops top, CallerStack stk → MInv m →",
-                 "∀ stk m log fa args ops top, True → MInv m →")],
+         hunks=[("∀ stk m log fa args ops lo top, CallerStack stk → MInv m →",
+                 "∀ stk m log fa args ops lo top, True → MInv m →")],
          test=(C_TESTS_CS, "h_seven")),
     dict(id="cs-admits-decode-before",
          what="CallAdmits: the arguments are decoded, and the parameters bound, from the memory before the call's operations",
@@ -21081,13 +21523,13 @@ MUTATIONS += [
     dict(id="cs-cimpl-inv-some",
          what="CImplementsFrom: one outcome of the call's operations satisfying the invariant suffices, so a call is admitted whose other outcome breaks it",
          file=C_CALLSPEC,
-         hunks=[("(∀ m₁, m.EnvOps E.imageArea ops m₁ → Inv m₁) →", "(∃ m₁, m.EnvOps E.imageArea ops m₁ ∧ Inv m₁) →")],
+         hunks=[("(∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →", "(∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ Inv m₁) →")],
          test=(C_TESTS_CS, "o_inv_used")),
     dict(id="cs-cimpl-minv-drop",
          what="CImplementsFrom: the entry memory need not be well formed (MInv), so a return may have no snapshot (two live shared objects at one address with different bytes) and be stuck",
          file=C_CALLSPEC,
-         hunks=[("∀ stk m log fa args ops top, CallerStack stk → MInv m →",
-                 "∀ stk m log fa args ops top, CallerStack stk → True →")],
+         hunks=[("∀ stk m log fa args ops lo top, CallerStack stk → MInv m →",
+                 "∀ stk m log fa args ops lo top, CallerStack stk → True →")],
          test=(C_TESTS_CS, "h_seven")),
     dict(id="cs-minv-bounded",
          what="MInv: blocks need not be below next, so a memory whose next allocation would overwrite a live block is well formed",
@@ -21122,7 +21564,8 @@ MUTATIONS += [
     dict(id="cs-cimpl-admits-drop",
          what="CImplementsFrom: the admission condition is not assumed",
          file=C_CALLSPEC,
-         hunks=[("spec.pre ⟨log, args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →", "spec.pre ⟨log, args, ops, m.sharedView⟩ → True →")],
+         hunks=[('spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →',
+                 'spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → True →')],
          test=(C_TESTS_CS, "p_admits_used")),
     dict(id="cs-yields-asm",
          what="Yields: an asm event with asmMemory = false is classified as yielding",
@@ -21158,78 +21601,179 @@ MUTATIONS += [
 # reaches them.
 C_TESTS_CB = "VerifiedCC/C/SemTestsCallSpecCb.lean"
 C_TESTS_OBS = "VerifiedCC/C/SemTestsCallSpecObs.lean"
+# --- #645 PR C2a: the stack the units' calls hold ---
+C_TESTS_STACKOWN = "VerifiedCC/C/SemTestsStackOwn.lean"
+C_TESTS_STACKOWN_CALL = "VerifiedCC/C/SemTestsStackOwnCall.lean"
+MUTATIONS += [
+    dict(id="c-active-callin",
+         what="ActiveCall.next: a call in pushes no call in progress, so the trace's calls are forgotten",
+         file=C_ENV,
+         hunks=[("  | .callIn _ _ _ lo top => ⟨lo, top, none⟩ :: cs\n", "  | .callIn _ _ _ lo top => cs\n")],
+         test=(C_TESTS_STACKOWN, "active_out")),
+    dict(id="c-active-extcall",
+         what="ActiveCall.next: a call out records no witness, so the waiting call holds its whole range",
+         file=C_ENV,
+         hunks=[("    | c :: cs => { c with out := some sp } :: cs\n", "    | c :: cs => c :: cs\n")],
+         test=(C_TESTS_STACKOWN, "active_out")),
+    dict(id="c-active-retout",
+         what="ActiveCall.next: a return to the environment pops no call, so a returned call stays in progress",
+         file=C_ENV,
+         hunks=[("  | .retOut _ _ => cs.tail\n", "  | .retOut _ _ => cs\n")],
+         test=(C_TESTS_STACKOWN, "active_returned")),
+    dict(id="c-active-extret",
+         what="ActiveCall.next: a call out's return (extRet) keeps its witness, so the resumed call holds only the stack above it",
+         file=C_ENV,
+         hunks=[("    | c :: cs => { c with out := none } :: cs\n", "    | c :: cs => c :: cs\n")],
+         test=(C_TESTS_STACKOWN, "active_after_ret")),
+    dict(id="c-holds-running",
+         what="ActiveCall.Holds: a running call holds nothing, so the stack below a resumed call's frames may be announced",
+         file=C_ENV,
+         hunks=[("  | none => c.lo ≤ x ∧ x < c.top\n", "  | none => False\n")],
+         test=(C_TESTS_STACKOWN, "area_running")),
+    dict(id="c-holds-waiting",
+         what="ActiveCall.Holds: a waiting call holds its range from its bottom, so the host stack below the witness is held",
+         file=C_ENV,
+         hunks=[("  | some sp => sp ≤ x ∧ x < c.top\n", "  | some _ => c.lo ≤ x ∧ x < c.top\n")],
+         test=(C_TESTS_STACKOWN, "area_above")),
+    dict(id="c-area-image-only",
+         what="EnvSpec.area: only the image's area, so an announcement over a waiting call's frames is allowed",
+         file=C_ENV,
+         hunks=[("  E.imageArea x ∨ ∃ c ∈ activeCalls log, c.Holds x\n", "  E.imageArea x ∨ False\n")],
+         test=(C_TESTS_STACKOWN, "area_frames")),
+    dict(id="c-envmeets-dead",
+         what="Mem.EnvMeets: a dead announcement still meets the range",
+         file=C_ENV,
+         hunks=[("  ∃ b blk a, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧\n",
+                 "  ∃ b blk a, m.blocks b = some blk ∧ True ∧ blk.owner = .envHeap ∧ blk.addr = some a ∧\n")],
+         test=(C_TESTS_STACKOWN, "callIn_dead_ok")),
+    dict(id="c-envmeets-top",
+         what="Mem.EnvMeets: the range's end is inclusive, so the caller's own buffer at top meets it",
+         file=C_ENV,
+         hunks=[("    a < hi ∧ lo < a + blk.size\n", "    a ≤ hi ∧ lo < a + blk.size\n")],
+         test=(C_TESTS_STACKOWN, "callIn_above_ok")),
+    dict(id="c-envmeets-empty",
+         what="Mem.EnvMeets: an empty range can be met (a buffer straddling lo = hi)",
+         file=C_ENV,
+         hunks=[("    lo < hi ∧ 0 < blk.size ∧\n", "    True ∧ 0 < blk.size ∧\n")],
+         test=(C_TESTS_STACKOWN, "empty_range_ok")),
+    dict(id="c-envmeets-lo",
+         what="Mem.EnvMeets: a buffer ending at the range's low end meets it",
+         file=C_ENV,
+         hunks=[("    a < hi ∧ lo < a + blk.size\n", "    a < hi ∧ lo ≤ a + blk.size\n")],
+         test=(C_TESTS_STACKOWN, "callIn_below_lo_ok")),
+    dict(id="c-retbreach-top",
+         what="RetBreach: the return judges the call's whole range, not the stack below the call out's witness",
+         file=C_ENV,
+         hunks=[("  | ⟨lo, _, some sp⟩ :: _ => m.EnvMeets lo sp\n", "  | ⟨lo, top, some _⟩ :: _ => m.EnvMeets lo top\n")],
+         test=(C_TESTS_STACKOWN, "ret_breach_above_witness")),
+    dict(id="c-viol-ret-breach",
+         what="EnvViolation (extRet): a return leaving an announcement below the witness is no violation",
+         file=C_STEP,
+         hunks=[("        RetBreach log m₁))\n", "        False))\n")],
+         test=(C_TESTS_STACKOWN, "ret_breach_envBad")),
+    dict(id="c-envstep-image",
+         what="Step.envStep: the operations are judged over the image's area only, so an allocation over a held frame steps",
+         file=C_STEP,
+         hunks=[("      m.EnvOps (E.area log) ops m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))\n",
+                 "      m.EnvOps E.imageArea ops m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.envStep ops))\n")],
+         test=(C_TESTS_STACKOWN, "alloc_frames_no_step")),
+    dict(id="c-extret-guard",
+         what="Step.extRet: a return leaving an announcement below the witness still resumes the caller",
+         file=C_STEP,
+         hunks=[("      ¬ RetBreach log m₁ →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)\n",
+                 "      True →\n      Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops)) (.expr e' c k a stk m₂)\n")],
+         test=(C_TESTS_STACKOWN, "ret_leak_only_envWrong")),
+    dict(id="c-viol-callin-meets",
+         what="EnvViolation (callIn): a call in with a live announcement in its range is no violation",
+         file=C_STEP,
+         hunks=[("          m₁.EnvMeets lo top)\n", "          False)\n")],
+         test=(C_TESTS_STACKOWN_CALL, "callIn_callable_envWrong")),
+]
+
 MUTATIONS += [
     dict(id="cs-ret-nested",
          what="CallInTotal.ret: a nested callback's return, or one after the invocation ended, is taken for the invocation's",
          file=C_CALLSPEC,
-         hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' → spec.post", "    True → c.1 = .wait stk' m' → spec.post")],
+         hunks=[("    invDepth 0 t = some 0 → c.1 = .wait stk' m' →\n    spec.post",
+                 "    True → c.1 = .wait stk' m' →\n    spec.post")],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-safe-entry",
          what="CallInTotal.safe: a step to undefined behaviour with an empty invocation trace (the entry callIn and silent steps after it) is not checked",
          file=C_CALLSPEC,
-         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t')",
-                 "(∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ t' ≠ [] ∧ InCall t')")],
+         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t')",
+                 "(∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ t' ≠ [] ∧ InCall t')")],
          test=(C_TESTS_CB, "k_entry_unsafe")),
     dict(id="cs-safe-nested",
          what="CallInTotal.safe: a step to undefined behaviour inside a nested callback is not checked",
          file=C_CALLSPEC,
-         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ InCall t')",
-                 "(∃ t', t ++ l.toList = .callIn fa args ops top :: t' ∧ invDepth 0 t' = some 0)")],
+         hunks=[("(∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t')",
+                 "(∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ invDepth 0 t' = some 0)")],
          test=(C_TESTS_CB, "pqN_unsafe")),
     dict(id="cs-ret-mem-entry",
          what="CallInTotal.ret: post receives the entry memory, not the memory after the return",
          file=C_CALLSPEC,
-         hunks=[("r m'.sharedView (t ++ [.retOut r sn])", "r m.sharedView (t ++ [.retOut r sn])")],
+         hunks=[("r m'.sharedView\n      (invView m'.retMasks",
+                 "r m.sharedView\n      (invView m'.retMasks")],
          test=(C_TESTS_OBS, "flag_observed")),
     dict(id="cs-ret-trace-drop",
          what="CallInTotal.ret: post's trace drops the matching retOut",
          file=C_CALLSPEC,
-         hunks=[("r m'.sharedView (t ++ [.retOut r sn])", "r m'.sharedView t")],
+         hunks=[("(invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))",
+                 "(invView m'.retMasks log (.callIn fa args ops lo top) t)")],
          test=(C_TESTS_OBS, "flag_observed")),
     dict(id="cs-ret-entry-log",
          what="CallInTotal.ret: post's entry has an empty trace before the call",
          file=C_CALLSPEC,
-         hunks=[("spec.post ⟨log, args, ops, m.sharedView⟩", "spec.post ⟨[], args, ops, m.sharedView⟩")],
+         hunks=[('spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 'spec.post ⟨[], args, ops, m.sharedView⟩')],
          test=(C_TESTS_OBS, "flag_observed")),
     dict(id="cs-ret-entry-ops",
          what="CallInTotal.ret: post's entry drops the callIn's operations",
          file=C_CALLSPEC,
-         hunks=[("spec.post ⟨log, args, ops, m.sharedView⟩", "spec.post ⟨log, args, [], m.sharedView⟩")],
+         hunks=[('spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 'spec.post ⟨Event.eraseLog (m.histView log), args, [], m.sharedView⟩')],
          test=(C_TESTS_OBS, "flag_observed")),
     dict(id="cs-ret-entry-mem",
          what="CallInTotal.ret: post's entry memory is the memory after the return",
          file=C_CALLSPEC,
-         hunks=[("spec.post ⟨log, args, ops, m.sharedView⟩", "spec.post ⟨log, args, ops, m'.sharedView⟩")],
+         hunks=[('spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 "spec.post ⟨Event.eraseLog (m.histView log), args, ops, m'.sharedView⟩")],
          test=(C_TESTS_OBS, "flag_observed")),
     dict(id="cs-halt-trace-drop",
          what="CallInTotal.halt: ends receives no trace",
          file=C_CALLSPEC,
-         hunks=[("    spec.ends ⟨log, args, ops, m.sharedView⟩ t", "    spec.ends ⟨log, args, ops, m.sharedView⟩ []")],
+         hunks=[('    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))',
+                 '    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ []')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-halt-entry-log",
          what="CallInTotal.halt: ends receives an empty trace before the call",
          file=C_CALLSPEC,
-         hunks=[("    spec.ends ⟨log, args, ops, m.sharedView⟩ t", "    spec.ends ⟨[], args, ops, m.sharedView⟩ t")],
+         hunks=[('    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 '    spec.ends ⟨[], args, ops, m.sharedView⟩')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-halt-entry-ops",
          what="CallInTotal.halt: ends receives no operations of the call in",
          file=C_CALLSPEC,
-         hunks=[("    spec.ends ⟨log, args, ops, m.sharedView⟩ t", "    spec.ends ⟨log, args, [], m.sharedView⟩ t")],
+         hunks=[('    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 '    spec.ends ⟨Event.eraseLog (m.histView log), args, [], m.sharedView⟩')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-trap-trace-drop",
          what="CallInTotal.trap: trap receives no trace",
          file=C_CALLSPEC,
-         hunks=[("    spec.trap ⟨log, args, ops, m.sharedView⟩ t", "    spec.trap ⟨log, args, ops, m.sharedView⟩ []")],
+         hunks=[('    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))',
+                 '    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ []')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-trap-entry-log",
          what="CallInTotal.trap: trap receives an empty trace before the call",
          file=C_CALLSPEC,
-         hunks=[("    spec.trap ⟨log, args, ops, m.sharedView⟩ t", "    spec.trap ⟨[], args, ops, m.sharedView⟩ t")],
+         hunks=[('    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 '    spec.trap ⟨[], args, ops, m.sharedView⟩')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-trap-entry-ops",
          what="CallInTotal.trap: trap receives no operations of the call in",
          file=C_CALLSPEC,
-         hunks=[("    spec.trap ⟨log, args, ops, m.sharedView⟩ t", "    spec.trap ⟨log, args, [], m.sharedView⟩ t")],
+         hunks=[('    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩',
+                 '    spec.trap ⟨Event.eraseLog (m.histView log), args, [], m.sharedView⟩')],
          test=(C_TESTS_CB, "pq_nested")),
     dict(id="cs-envplace-toplevel",
          what="EnvPlaceStep: only a placement failure from the top-level waiting state is excused, not one during an external call",
@@ -21239,8 +21783,8 @@ MUTATIONS += [
     dict(id="cs-keepsinv-yield-incall",
          what="KeepsInv.yield: yields after the invocation has closed are asked about too",
          file=C_CALLSPEC,
-         hunks=[("(.callIn fa args ops top :: t ++ [ev]) c → InCall t →\n",
-                 "(.callIn fa args ops top :: t ++ [ev]) c →\n")],
+         hunks=[("(.callIn fa args ops lo top :: t ++ [ev]) c → InCall t →\n",
+                 "(.callIn fa args ops lo top :: t ++ [ev]) c →\n")],
          test=(C_TESTS_CB, "pq_keeps")),
     dict(id="cs-total-turn-none",
          what="CallInTotal.total: the progress premise counts no state as the environment's turn",
@@ -21269,5 +21813,166 @@ MUTATIONS += [
          test=(C_TESTS_CB, "g_cb_progress")),
 ]
 
+
+# Arrays of arrays and pointers to arrays in the intake (aggregates PR C,
+# #709; docs/design/SLICES.md, *Arrays of arrays and pointers to arrays*).
+MULTIDIM_TESTS = "tests/lean/MultidimTests.lean"
+MUTATIONS += [
+    dict(id="mdc-elem-zero",
+         what="Slice.QualType.elem?: an array of length 0 is a pointer's target, so int (*)[0] is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if sliceQuals q then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-elem-quals",
+         what="Slice.QualType.elem?: an array level's qualifiers are not checked, so a pointer to a volatile-qualified array type is a slice type",
+         file=SLICE,
+         hunks=[("    if sliceQuals q && n > 0 then (QualType.elem? e).map (.arr · n) else none\n",
+                 "    if n > 0 then (QualType.elem? e).map (.arr · n) else none\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+    dict(id="mdc-object-count",
+         what="Slice.QualType.object?: an array of arrays counts its outer elements only (int [2][3] is 2 ints, not 6)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.object? e).map (fun (t, _) => (t, n))")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-object-depth",
+         what="Slice.QualType.object?: only one-dimensional arrays are objects of the slice (an array of arrays is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("(QualType.object? e).map (fun (t, m) => (t, n * m))", "(QualType.slice? e).map (·, n)")],
+         test=(MULTIDIM_TESTS, "object_multidim")),
+    dict(id="mdc-decay-any",
+         what="Slice.checkConv: an array decays to a pointer to any slice type (int [2][3] to int *)",
+         file=SLICE,
+         hunks=[("if QualType.elem? e == some e' then ok else", "if true then ok else")],
+         test=(MULTIDIM_TESTS, "decay_row")),
+    dict(id="mdc-ptr-target",
+         what="Slice.CType.slice?: a pointer's target is a slice type only, not an array (int (*)[3] is refused, as before PR C)",
+         file=SLICE,
+         hunks=[("  | .pointer q => (QualType.elem? q).map .ptr\n", "  | .pointer q => (QualType.slice? q).map .ptr\n")],
+         test=(MULTIDIM_TESTS, "ptr_to_array_types")),
+]
+
+# --- Milestone 11, S1b2: the stack frontier (docs/TRUST.md, *The finite stack*) ---
+STACKFRONTIER = "VerifiedCCSpec/Target/X64/StackFrontier.lean"
+STACKFRONTIER_TESTS = "VerifiedCC/Proof/Emit/StackFrontierTests.lean"
+MUTATIONS += [
+    dict(id="sf-floor-guard",
+         what="StackFrontier: a step may leave %rsp anywhere from guardLo up (its first case at guardLo, not stackLo)",
+         file=STACKFRONTIER,
+         hunks=[("    I.base.stackLo ≤ s'.data.regs.rsp.toNat ∨\n", "    I.base.guardLo ≤ s'.data.regs.rsp.toNat ∨\n")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="sf-no-fault",
+         what="StackFrontier: a step into the guard need not be followed by the fault",
+         file=STACKFRONTIER,
+         hunks=[("      OurCode I s'.pc ∧ (∃ l', Step I (.run s' ctl' h') l' .fault) ∧\n"
+                 "      ∀ l' t, Step I (.run s' ctl' h') l' t → t = .fault)",
+                 "      OurCode I s'.pc)")],
+         test=(STACKFRONTIER_TESTS, "guard_then_quiet")),
+    dict(id="codeat-extent",
+         what="CodeAt: the code must end at or below 2 ^ 12, which the test image (code from 0x1000) does not meet",
+         file=STACKFRONTIER,
+         hunks=[("(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 47", "(I.base.exe.program.map (·.size)).sum ≤ 2 ^ 12")],
+         test=(STACKFRONTIER_TESTS, "codeAt")),
+]
+
+# --- #699, per-return snapshot masks: the contracts and the function
+# specifications see the projected history (docs/C-SEMANTICS.md, *The
+# projected history*); #789, the specifications see it erased.
+MUTATIONS += [
+    dict(id="p699-retout-record",
+         what="Step.retOut: the return records no mask, so the masks fall out of step with the trace's returns",
+         file=C_STEP,
+         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)",
+                 "(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃)")],
+         test=(SNAP_TESTS, "return_addr_step")),
+    dict(id="p699-retout-hist-raw",
+         what="Step.retOut: the pending call's history receives the full snapshot, private bytes included",
+         file=C_STEP,
+         hunks=[("(.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)",
+                 "(.wait (recordEv stk (.retOut r s)) m₃.recordRet)")],
+         test=(SNAP_TESTS, "callback_return_after_free")),
+    dict(id="p699-toplevel-raw-history",
+         what="ContractOK: the top-level caller's contract sees the raw history, a past return's private bytes included",
+         file=C_STEP,
+         hunks=[("  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase",
+                 "  | [], ev => E.topLevel (Event.eraseLog log) m.sharedView ev.erase")],
+         test=(SNAP_TESTS, "private_past_byte_unseen")),
+    dict(id="p699-asm-pre-raw-history",
+         what="Step.asmS0UB: a block's precondition sees the raw history, a past return's private bytes included",
+         file=C_STEP,
+         hunks=[("(E.asm info).pre (Event.eraseLog (m₂.histView log)) [] m₂.envView) →\n      Step (.stmt (.asm info outs ins) k a stk m) none .wrong",
+                 "(E.asm info).pre (Event.eraseLog log) [] m₂.envView) →\n      Step (.stmt (.asm info outs ins) k a stk m) none .wrong")],
+         test=(ASM_TESTS, "asm_pre_past_private_unseen")),
+    dict(id="p699-initmem-masks",
+         what="InitMem: a startup memory may already hold snapshot masks",
+         file=C_PROG,
+         hunks=[("  retMasks : m.retMasks = []", "  retMasks : True")],
+         test=(SNAP_TESTS, "initMem_no_mask")),
+    dict(id="p699-mainret-keeps-mask",
+         what="CStep.mainRet: the implicit exit keeps the mask of the retOut it replaces",
+         file=C_CLOSED,
+         hunks=[("  | mainRet {v k a m₀ log r sn sp} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m.recordRet) →",
+                 "  | mainRet {v k a m₀ log r sn sp} {m : Mem} : Step L E log (.ret v k a [] m₀) (some (.retOut (some r) sn)) (.wait [] m) →")],
+         test=(C_TESTS_R1, "main_return_calls_exit")),
+    dict(id="p789-invview-witness",
+         what="invView: a function specification sees the invocation's trace with its layout witnesses",
+         file=C_CALLSPEC,
+         hunks=[("  Event.eraseLog ((histViewOf ms (log ++ ev :: t)).drop (log.length + 1))",
+                 "  (histViewOf ms (log ++ ev :: t)).drop (log.length + 1)")],
+         test=(C_TESTS_CB, "invView_erased")),
+]
+
+# --- Floats S2b2b (#692): parameters and arguments counted per register class (F16) ---
+MUTATIONS += [
+    dict(id="f16-sse-ty",
+         what="Slice.sseTy: no type is of class SSE, so a double counts against the 22 INTEGER parameters",
+         file=SLICE,
+         hunks=[("def sseTy (q : QualType) : Bool := (QualType.flt? q).isSome", "def sseTy (q : QualType) : Bool := false")],
+         test=(INTAKE_TESTS, "bounds_params_per_class")),
+    dict(id="f16-bounds-total",
+         what="Bounds.tooMany: all parameters count against the 22 INTEGER ones",
+         file=BOUNDS,
+         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if f.params.length ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
+         test=(INTAKE_TESTS, "bounds_params_per_class")),
+    dict(id="f16-bounds-int",
+         what="Bounds.tooMany: a 23rd INTEGER parameter passes",
+         file=BOUNDS,
+         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if Slice.intCount f.params ≤ maxParams + 1 ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
+         test=(INTAKE_TESTS, "bounds_params_per_class")),
+    dict(id="f16-bounds-sse",
+         what="Bounds.tooMany: a ninth SSE parameter passes",
+         file=BOUNDS,
+         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs + 1 then #[] else")],
+         test=(INTAKE_TESTS, "bounds_params_per_class")),
+    dict(id="f16-va-total",
+         what="Slice.checkVaArgs: a variadic call's SSE arguments count against the 22 INTEGER ones",
+         file=SLICE,
+         hunks=[("    (if intCount (callType fty args).params ≤ maxCallArgs then ok else",
+                 "    (if (callType fty args).params.length ≤ maxCallArgs then ok else")],
+         test=(INTAKE_TESTS, "variadic_per_class")),
+    dict(id="f16-va-sse",
+         what="Slice.checkVaArgs: a variadic call may pass a ninth SSE argument",
+         file=SLICE,
+         hunks=[("    (if sseCount (callType fty args).params ≤ maxSseArgs then ok else",
+                 "    (if sseCount (callType fty args).params ≤ maxSseArgs + 1 then ok else")],
+         test=(INTAKE_TESTS, "variadic_per_class")),
+    dict(id="f16-callarity-total",
+         what="Typed.callArity: a variadic call's SSE arguments count against the 22 INTEGER ones",
+         file=TYPED,
+         hunks=[("(!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&",
+                 "(!fty.variadic || decide ((callType fty args).params.length ≤ Slice.maxCallArgs) &&")],
+         test=(LOWER_TESTS, "typed_callArity_per_class")),
+    dict(id="f16-callarity-sse",
+         what="Typed.callArity: a variadic call may pass a ninth SSE argument",
+         file=TYPED,
+         hunks=[("      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs))",
+                 "      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs + 1))")],
+         test=(LOWER_TESTS, "typed_callArity_per_class")),
+]
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    install_stop_handlers()
+    sys.exit(exit_status(main, sys.argv[1:]))

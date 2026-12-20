@@ -140,9 +140,10 @@ theorem callsOut_call {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g :
   refine List.any_eq_true.2 ⟨(l, b), block_mem (bl := f.blocks) hb, List.any_eq_true.2 ⟨_, List.mem_of_getElem? hk, ?_⟩⟩
   simp [hint, hne]
 
-/-- A direct call with more than six arguments, of any function, gives
-the function its outgoing area (`callsOut`), where it passes the rest;
-the function need not call out. -/
+/-- A direct call with more than six arguments (counting all classes),
+of any function, gives the function its outgoing area (`callsOut`),
+where it passes its INTEGER arguments past the sixth, if any; the
+function need not call out. -/
 theorem callsOut_many {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {k : Nat} {g : SymRef} {args : List Mx.Arg}
     {ret : Option (Bits × Bool × Option Mx.VReg)} (hb : f.block l = some b) (hk : b.body[k]? = some (.call g args ret))
     (h6 : 6 < args.length) : callsOut f = true := by

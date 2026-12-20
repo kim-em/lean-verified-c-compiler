@@ -63,7 +63,7 @@ DEMOS = {
         ("rpn", "fn-ptr"), ("gcdkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("endian", "d72-unions"),
-        ("digits", "d72-sequencing"), ("words", "bounds"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
+        ("digits", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
         ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -71,16 +71,22 @@ DEMOS = {
 }
 # Former demos lean-cc now compiles, collected with the demos so that a
 # regression that refuses one again is seen (times: stack arguments;
-# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755).
-LEAN_OK = ["times", "ptrdiff", "rgb"]
+# ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
+# words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
+# pointer back to a structure pointer, #755 PR 3).
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
 NOT_STRICT = {"kadane", "hooks", "barrier", "threaded", "fact128", "defaults", "wrap", "packet"}
 
 
+nresults = 0  # the results printed, for the completion trailer tests/run.sh checks (#649)
+
+
 def check(name, ok):
-    global fails
+    global fails, nresults
+    nresults += 1
     print(("PASS " if ok else "FAIL ") + "tracker: " + name)
     if not ok:
         fails += 1
@@ -263,12 +269,24 @@ ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblo
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: a variadic call passing more than 22 arguments is bounds, a variadic definition "
-      "varargs-defs",
-      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments; the slice passes "
-                   "at most 22", rules) == "bounds"
+check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
+      "finished, #755), bounds.volatile volatile, a variadic definition varargs-defs",
+      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
+                   "at most 22", rules) == "unclassified"
+      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
+                       "passes at most 8, all in registers", rules) == "unclassified"
+      and gen.classify("bounds.params", "x", rules) == "unclassified"
+      and gen.classify("bounds.align", "x", rules) == "unclassified"
+      and gen.classify("bounds.volatile", "x", rules) == "volatile"
       and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
                        "later slice", rules) == "varargs-defs")
+# A located bounds.size diagnostic is an implementation-limit failure for
+# the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
+# rule (unclassified) says; bounds.params, a refusal, is not one.
+check("collect: a located bounds.size is a failure line, bounds.params a refusal",
+      collect.BUG.search("a.c:3:5: error: the object 'x' is too large [bounds.size]")
+      and collect.BUG.coded("a.c:3:5: error: the object 'x' is too large [bounds.size]")
+      and not collect.BUG.search("a.c:3:5: error: the function 'f' has 40 parameters [bounds.params]"))
 check("classify: other slice.function falls to its catch-all",
       gen.classify("slice.function", "function 'f' has no prototype", rules) == "functions")
 # const and restrict are in the intake (#222): a refused type that quotes
@@ -280,7 +298,7 @@ check("classify: a qualified type is refused for what is not const",
       and gen.classify("slice.type", "'x' in 'f' has type 'const double', outside", rules) == "floats")
 # The #221 interim refusals are provenance work (decision 52); GNU
 # arithmetic on 'void *' is a GNU extension.
-check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size and alignment refusals",
+check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
       gen.classify("slice.conv", "a conversion to 'pointer to a structure or union type' of a pointer that is "
                    "neither of that type nor a pointer read from an object or returned by a call (an address, "
                    "pointer arithmetic, C17 6.7.2.1p15, p16) is outside the slice until subobject provenance",
@@ -293,16 +311,7 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.expr", "arithmetic on a 'void *' (a GNU extension) is outside the slice", rules)
       == "gnu-ext"
       and gen.classify("slice.expr", "a pointer subtraction whose element size is 2^63 bytes or more is outside "
-                       "the slice", rules) == "bounds"
-      and gen.classify("slice.conv", "a conversion from 'pointer to unsigned char' to 'pointer to int', from a "
-                       "pointer other than 'void *', to a pointee the intake's size check takes as larger, is "
-                       "outside the slice (see Slice.checkBackCast; convert through 'void *')", rules)
-      == "bounds"
-      and gen.classify("slice.conv", "a conversion from 'pointer to char' to 'pointer to a structure or union "
-                       "type', from a pointer other than 'void *', to a structure or union of a stricter "
-                       "alignment (1 below 4; to struct S), is outside the slice (see Slice.checkCompCast; for an address known "
-                       "to be suitably aligned, converting through 'void *' clears this alignment refusal)",
-                       rules) == "bounds"
+                       "the slice", rules) == "unclassified"
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "void-ptr")
@@ -342,14 +351,12 @@ check("classify: long double, __int128 and enumerated types, their objects and c
       and gen.classify("slice.conv", "a cast from 'int' to 'char' is outside the slice (only the integer types "
                        "other than __int128)", rules) == "aggregates")
 # Codex #642 round 1: nested and qualified unsupported types; a
-# conversion's own named reason (alignment, size, provenance) before its
+# conversion's own named reason (alignment, provenance) before its
 # operand types; an explicitly aligned array; a volatile string
 # initialiser; the frontend's unsupported.long-double; an identifier
 # containing 'variadic' is not the reason (the messages are lean-cc's,
 # checked by hand at the pinned compiler).
-CONVM_ = ("a conversion from 'pointer to {}' to 'pointer to a structure or union type', from a pointer other than "
-          "'void *', to a structure or union of a stricter alignment (4 below 8) is outside the slice")
-check("classify: unsupported types nested or qualified, reasoned conversions, aligned arrays, volatile string "
+check("classify: unsupported types nested or qualified, aligned arrays, volatile string "
       "initialisers, unsupported.long-double, an identifier named like a reason",
       [gen.classify("slice.type", ty_.format(t_), rules) for t_ in
        ("const __int128", "pointer to __int128", "array of __int128", "const long double", "pointer to long double",
@@ -359,8 +366,6 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
                        "'pointer to char' is outside the slice", rules) == "unsupported"
       and gen.classify("slice.conv", "a conversion between different pointer types from 'pointer to long double' "
                        "to 'pointer to char' is outside the slice", rules) == "unsupported"
-      and gen.classify("slice.conv", CONVM_.format("float _Complex"), rules) == "bounds"
-      and gen.classify("slice.conv", CONVM_.format("an enumerated type"), rules) == "bounds"
       and gen.classify("slice.conv", "an array-to-pointer decay of 'aligned(32) array of int' is outside the slice",
                        rules) == "attributes"
       and gen.classify("slice.init", "a string initialiser of a destination of type 'array of volatile char' is "
@@ -369,8 +374,8 @@ check("classify: unsupported types nested or qualified, reasoned conversions, al
                        rules) == "unsupported"
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
-      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments; the slice passes "
-                       "at most 22", rules) == "bounds")
+      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments of class INTEGER; the slice passes "
+                       "at most 22", rules) == "unclassified")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
@@ -392,8 +397,8 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
-      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments; the slice passes at "
-              "most 22") == ["bounds"]
+      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments of class INTEGER; the slice passes at "
+              "most 22") == ["unclassified"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
 # Codex #642 round 3, the messages lean-cc gives (checked by hand at the
@@ -410,7 +415,10 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.type", ty_.format("aligned(16) pointer to a function type")) == ["attributes", "fn-ptr"]
       and ca_("slice.type", ty_.format("pointer to long double")) == ["unsupported"]
       # Codex #653 round 1: a row of a two-dimensional array passed to
-      # memcpy (Blowfish), and a flexible array member's decay (heatshrink).
+      # memcpy (Blowfish; the historical diagnostic, before #778 admitted
+      # fixed-length rows: the printed type names no length, so the same
+      # text now comes from a refused row type, of unknown length, say),
+      # and a flexible array member's decay (heatshrink).
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to array of unsigned int' "
               "to 'pointer to void' is outside the slice (only between pointer types of the slice, 'void *' "
               "included)") == ["aggregates"]
@@ -422,24 +430,19 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
-      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments; the slice "
-              "passes at most 22") == ["bounds"]
+      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
+              "passes at most 22") == ["unclassified"]
       and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
               "are a later slice") == ["varargs-defs"]
       and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
               "relation's domain, outside the slice") == ["varargs-defs"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
-# refusal naming its own cause (alignment, size, provenance, a volatile
-# string destination) takes no other unblocker.
+# refusal naming its own cause (provenance, a volatile string
+# destination) takes no other unblocker.
 check("classify_all: names with '$' are not types; a refusal naming its cause stands alone",
       ca_("slice.type", ty_.format("array of array of int").replace("'x'", "'cache$__int128'"))
       == ["aggregates"]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'v$float'")) == ["aggregates"]
-      and ca_("slice.conv", CONVM_.format("float")) == ["bounds"]
-      and ca_("slice.conv", CONVM_.format("volatile __int128")) == ["bounds"]
-      and ca_("slice.conv", "a conversion from 'pointer to float' to 'pointer to a structure or union type', from a "
-              "pointer other than 'void *', to a pointee the intake's size check takes as larger is outside the "
-              "slice") == ["bounds"]
       and ca_("slice.init", "a string initialiser of a destination of type 'aligned(16) array of volatile char' is "
               "outside the slice (a volatile array, or one inside a volatile object)") == ["volatile"]
       and raises(lambda: gen.load_unblockers(alone_bad_))
@@ -479,15 +482,16 @@ check("reasons: a variadic definition's slice.function and slice.abi refusals ar
       == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
       and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
-# Codex #690 round 4: a call passing 23 arguments with a trailing
+# Codex #690 round 4: a call passing 23 INTEGER arguments and a trailing
 # double has both refusals at the call, at the same position (the Lean test
 # variadic_call_both_refusals), so neither is the program's only blocker.
-check("reasons: a 23-argument call with a trailing double is bounds and floats",
-      vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments; the slice passes at most 22",
+check("reasons: a 23-INTEGER-argument call with a trailing double is unclassified and floats",
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 23 arguments of class INTEGER; the slice "
+            "passes at most 22",
             "a.c", 4, 10),
            ("slice.type", "a variadic argument of 'g' has type 'double', outside the slice (only the integer types "
             "other than __int128, and pointers to slice types, const or not, not volatile)", "a.c", 4, 10))
-      == ["bounds", "floats"])
+      == ["floats", "unclassified"])
 check("classify: a floating trailing argument of a variadic call is floats, a structure one aggregates",
       gen.classify("slice.type", "a variadic argument of 'printf' has type 'a structure or union type', outside "
                    "the slice (only the integer types other than __int128, and pointers to slice types, const or "
@@ -641,15 +645,6 @@ def lean_code_(src_):
             out_.append(src_[i_]); i_ += 1
     return "".join(out_)
 slice_code_ = lean_code_(slice_src_)
-# The message template Slice.checkCompCast emits (its `reject` in its own
-# definition, interpolations filled in) classifies as the alignment rule's.
-cc_body = slice_code_.split("\ndef checkCompCast ", 1)[-1].split("\ndef ", 1)[0]
-cc_msg = re.search(r'reject "(slice\.[a-z-]+)" loc\s+s!"((?:[^"\\]|\\.)*)"', cc_body)
-check("classify: Slice.checkCompCast's emitted template is the alignment rule's (bounds)",
-      cc_msg is not None and cc_msg.group(1) == "slice.conv"
-      and gen.classify(cc_msg.group(1), re.sub(r"\{[^}]*\}", "x", cc_msg.group(2)), rules) == "bounds"
-      and any(r["match"] is not None and r["match"].pattern == "to a structure or union of a stricter alignment"
-              and r["code"] == "slice.conv" and r["match"].search(cc_msg.group(2)) for r in rules))
 LIT_ = r'"(?:[^"\\]|\\.)*"'
 LITS_ = LIT_ + r'(?:\s*\+\+\s*' + LIT_ + r')*'
 # A message expression: string literals joined by ++, optionally in
@@ -692,7 +687,8 @@ for code_, msg_, want_ in d72_msgs:
           got_ == want_)
 
 # Every intake diagnostic code of this repository has a rule without a
-# match (its catch-all), so no reason of ours is left unclassified.
+# match (its catch-all), so each reason of ours is mapped explicitly (the
+# intake's limits, bounds.* among them, to unclassified since #755 PR 3).
 codes = set()
 for d_ in ("VerifiedCCSpec", "VerifiedCC", "Driver"):
     for path in glob.glob(os.path.join(ROOT, d_, "**", "*.lean"), recursive=True):
@@ -787,13 +783,20 @@ try:
                                   capture_output=True).returncode == 0
         def runs(src, d):
             """The standard output of SRC built by gcc with D, or None."""
-            bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir="/var/tmp")
+            # Under $TMPDIR when it is set, so that a caller's cleanup of
+            # it reaches a tree a hard kill leaves (#649); else /var/tmp.
+            bd = tempfile.mkdtemp(prefix="vcc-tracker-classic-", dir=os.environ.get("TMPDIR") or "/var/tmp")
             try:
                 exe = os.path.join(bd, "a.out")
                 if subprocess.run(["gcc", "-std=gnu17", "-O1", d, os.path.join(ROOT, src), "-o", exe],
                                   capture_output=True).returncode != 0:
                     return None
-                r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                try:
+                    r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+                except OSError as e:
+                    # A TMPDIR mounted noexec, say: a failure that names the cause.
+                    check(f"classics: {src} built with {d} runs from its scratch directory ({e}; TMPDIR must allow execution)", False)
+                    return None
                 return r.stdout if r.returncode == 0 else None
             finally:
                 shutil.rmtree(bd, ignore_errors=True)
@@ -1370,8 +1373,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1380,7 +1383,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff and rgb classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words and records classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1515,7 +1518,7 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             link_ = row_.get("link", False) is True
@@ -2154,25 +2157,87 @@ try:
           and all(gen.HOST_NOTE in text[k] for k in ("index.html", "p/fib.html"))
           and "<h2>Host runtime</h2>" not in text["p/evil.html"])
     fibrow_ = re.search(r'(?s)<a href="p/fib.html">.*?</tr>', text["index.html"])
-    check("generate: the Theorem column: fib's statements and the proofs named, on the index and its page,"
-          " the page saying what the theorem is about; no theorem cell content for a program with no row",
-          fibrow_ is not None and all(f"<code>{n}</code>" in fibrow_.group(0) for n in ("CSpec", "MachineSpec"))
-          and "proofs named: c_spec, machine_spec" in fibrow_.group(0)
-          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in fibrow_.group(0)
+    cmrow_ = re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"])
+    fib_sum_ = gen.load_theorems()["fib"]["summary"]
+    check("generate: the Theorem column: fib's summary, not the Lean text, on the index; on its page the summary,"
+          " the C statement's text, both statements and the proofs named, and what the theorem is about;"
+          " no theorem for a program with no row",
+          fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
+          and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
+          and fib_sum_ in html.unescape(text["p/fib.html"])
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
-          and re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]) is not None
-          and "<code>CSpec</code>" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
-          and "proofs named" not in re.search(r'(?s)<a href="p/coremark.html">.*?</tr>', text["index.html"]).group(0)
+          and cmrow_ is not None and 'class="thm"' not in cmrow_.group(0)
           and "About the unit recorded in <code>TrackerTheorems/Fib/Program.lean</code>" in text["p/fib.html"]
           and "<th>Theorem</th>" not in text["p/coremark.html"])
-    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4)], rev="abc1234")
+    thm_ = dict(file="F.lean", ast="P.lean", proofs=[], statements=[("S", 3, 4), ("M", 6, 7)], rev="abc1234",
+                summary="Line 3 is <x>", fact="def S : Prop := True")
     cell_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r")
     cell2_ = gen.theorem_cell(thm_, {"commit": "def5678"}, "https://github.com/o/r")
-    check("theorem_cell: a row with no proof named says so; a link only at the revision the lines were read at",
-          "no proof named yet" in cell_ and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"' in cell_
-          and "href" not in cell2_ and gen.theorem_cell(None, {}, "") == "<td></td>"
-          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_)
+    cellp_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r")
+    pagep_ = gen.theorem_cell(dict(thm_, proofs=["s", "m"]), {"commit": "abc1234"}, "https://github.com/o/r",
+                              page=True)
+    page0_ = gen.theorem_cell(thm_, {"commit": "abc1234"}, "https://github.com/o/r", page=True)
+    check("theorem_cell: the summary (escaped) is the link to the C statement's lines, only at the revision the"
+          " lines were read at; no Lean text on the index; a row with no proof named says so; a dash for none",
+          cell_.startswith('<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                           " &lt;x&gt;</a>")
+          and "no proof named yet" in cell_ and "L6-L7" not in cell_ and "<code" not in cell_
+          and cellp_ == '<td class="thm"><a class="summary" href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4">Line 3 is'
+                        " &lt;x&gt;</a></td>"
+          and "href" not in cell2_ and "Line 3 is &lt;x&gt;" in cell2_ and gen.theorem_cell(None, {}, "") == "<td>—</td>"
+          and "not at the published revision" in cell2_ and "not at the published revision" not in cell_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L6-L7"><code>M</code>' in pagep_
+          and 'href="https://github.com/o/r/blob/abc1234/F.lean#L3-L4"><code>S</code>' in pagep_
+          and '<code class="fact">def S : Prop := True</code>' in pagep_ and "proofs named: s, m" in pagep_
+          and "no proof named yet" in page0_ and "<code>S</code>" in page0_ and "<code>M</code>" in page0_)
+    # theorems.toml's summary is required, one line, and bounded: a row
+    # without one, or with a multi-line, padded or too long one, is refused
+    # by the shared loader (theoremrows.py) and so by generate.py.
+    import theoremrows
+    # The fixtures are the committed rows, parsed, changed and written
+    # back as tests/run.sh's theorems area writes them (json.dumps of each
+    # value, not escaping non-ASCII), so a reformatted table changes nothing.
+    trows0_ = tomlsubset.load(gen.THEOREMS)["theorem"]
+    def ttoml_(rows_):
+        return "\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in r_.items()) for r_ in rows_)
+    def trows_(rows_):
+        d_ = tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work)
+        p_ = os.path.join(d_, "theorems.toml")
+        with open(p_, "w", encoding="utf-8") as f:
+            f.write(ttoml_(rows_))
+        try:
+            theoremrows.load(p_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+            tr_ = None
+        except ValueError as e:
+            tr_ = str(e)
+        try:
+            gen.load_theorems(p_)
+            tg_ = None
+        except gen.DataError as e:
+            tg_ = str(e)
+        return tr_, tg_
+    def with_sum_(v_):
+        return [dict(trows0_[0], summary=v_)] + trows0_[1:]
+    no_sum_ = trows_([{k: v for k, v in trows0_[0].items() if k != "summary"}] + trows0_[1:])
+    bad_sums_ = [trows_(with_sum_(v_)) for v_ in ("line one\nline two", " padded", "padded ", "a\tb", "", "x" * 121, 3)]
+    good_sums_ = [trows_(with_sum_(v_)) for v_ in ("x" * 120, "\U0001d45b moves", "Line 38 is 39088169")]
+    with open(os.path.join(ROOT, "tests", "run.sh"), encoding="utf-8") as f:
+        runsh_ = f.read()
+    check("theorems.toml: a row with no summary, or a summary of two lines, padded at either end, with a tab, empty,"
+          " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
+          " supplementary-plane character, written as tests/run.sh writes them, are accepted",
+          trows_(trows0_) == (None, None)
+          and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
+          and no_sum_[1] is not None
+          and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
+          and all(r_ == (None, None) for r_ in good_sums_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+    sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
+    check("theorems.toml: fib's and hanoi's summaries are Kim's (ledger 167)",
+          sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves")
     body_src_ = ("x\n/-- an example:\n```\ndef S : Prop := False\n```\n-/\ndef S : Prop /- := -/ :=\n/- a column-0 comment -/\n"
                  "  -- c\n  A  \"x  y\"\n\ndef T : Prop := True\n")
     sp_ = gen.statement_span(body_src_, "S", "x")
@@ -2242,6 +2307,32 @@ try:
           re.search(r'<tr><td>lean-cc</td><td class="num">differs</td><td class="num"><a href="#host-measured">300 ms</a></td>',
                     text["p/fib.html"]) is not None)
     idx = text["index.html"]
+    # The index's two programs tables (Kim, 2026-12-19): Compiles, with
+    # the Theorem and the ratio columns and no Blocked by; Refused (with
+    # the programs not collected or failed otherwise), with Blocked by and
+    # no Theorem or ratio column.
+    ctab_ = re.search(r'(?s)<h2 id="compiles">Compiles</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    rtab_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx)
+    def heads_(t_):
+        return [re.sub(r"<[^>]*>", "", h_) for h_ in re.findall(r"(?s)<th[^>]*>(.*?)</th>",
+                                                               re.search(r"(?s)<thead>(.*?)</thead>", t_).group(1))]
+    def rows_(t_):
+        return re.findall(r'href="p/([a-z0-9-]+)\.html"', t_)
+    check("generate: the index's Compiles table: the compiling programs, with Theorem, compile-time and runtime"
+          " columns and no Blocked by",
+          ctab_ is not None and rows_(ctab_.group(1)) == ["fib"]
+          and heads_(ctab_.group(1))[:4] == ["Program", "Kind", "lean-cc", "Theorem"]
+          and "compile time vs" in heads_(ctab_.group(1)) and "host runtime vs" in heads_(ctab_.group(1))
+          and "Blocked by" not in heads_(ctab_.group(1)) and 'class="tags"' not in ctab_.group(1))
+    check("generate: the index's Refused table: the refused programs, then those not collected or failed"
+          " otherwise, with Blocked by and no Theorem, compile-time or runtime column",
+          rtab_ is not None and rows_(rtab_.group(1)) == ["evil", "coremark"]
+          and heads_(rtab_.group(1)) == ["Program", "Kind", "lean-cc", "Blocked by", ""]
+          and 'class="num"' not in rtab_.group(1) and 'class="thm"' not in rtab_.group(1)
+          and '<th colspan=5>Refused, ordered by observed blockers</th>' in rtab_.group(1)
+          and '<th colspan=5>Not collected, or failed otherwise</th>' in rtab_.group(1)
+          and 'class="tags"><a class="tag" href="#u-' in rtab_.group(1)
+          and idx.find('<h2 id="compiles">') < idx.find('<h2 id="refused">'))
     check("generate: compiling programs first, then refused, then not collected",
           0 <= idx.find('href="p/fib.html"') < idx.find('href="p/evil.html"') < idx.find('href="p/coremark.html"'))
     check("generate: the headline counts refusals only, not missing results",
@@ -2263,7 +2354,7 @@ try:
           prog("b-ok", "classic", "ok", []),
           prog("c-soon", "software", "refused", [("slice.string", "x")]),
           prog("d-ok", "benchmark", "ok", []),
-          prog("e-soon2", "benchmark", "refused", [("slice.string", "x"), ("slice.call", "a call of f passes 7 arguments")]),
+          prog("e-soon2", "benchmark", "refused", [("slice.string", "x"), ("slice.pun", "x")]),
           prog("f-soon", "benchmark", "refused", [("slice.string", "x")])]
     pp = {p["name"]: gen.reasons(p, rules) for p in ps}
     order = [[p["name"] for p in g] for _, g in gen.program_groups(ps, pp, ubs)]
@@ -2280,6 +2371,9 @@ try:
     with open(fpath, "w") as f:
         json.dump(fake, f)
     results["programs"][2].pop("missing")
+    # Compiled now, so in the Compiles table, the only one with runtime
+    # columns (the Refused table has none).
+    results["programs"][2]["results"] = {"lean-cc": {"-O1": dict(status="ok", compile_seconds=0.2, units={})}}
     with open(rpath, "w") as f:
         json.dump(results, f)
     out2 = os.path.join(work, "site2")
@@ -2296,19 +2390,48 @@ try:
           '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
           and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
           and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+    rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
+    check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
+          rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
+          and "runtime" not in rtab2_.group(1) and "compile time" not in rtab2_.group(1))
+    cmrow2_ = re.search(r'(?s)<tr><td class="name"><a href="p/coremark.html">.*?</tr>', idx2)
+    cmcells2_ = re.findall(r"(?s)<td[^>]*>(.*?)</td>", cmrow2_.group(0)) if cmrow2_ else []
+    check("generate: a compiling program with no theorem shows a dash in the Theorem column (the fourth)",
+          len(cmcells2_) > 4 and "CoreMark" in cmcells2_[0] and cmcells2_[2] == "compiles" and cmcells2_[3] == "—")
+    # A collection of compiling programs only, or of refused ones only:
+    # each table keeps its headings, with a row saying it has none.
+    def only_idx_(names_, tag_):
+        r_ = dict(results, programs=[p_ for p_ in results["programs"] if p_["name"] in names_])
+        rp_ = os.path.join(work, f"only-{tag_}.json")
+        with open(rp_, "w") as f:
+            json.dump(r_, f)
+        od_ = os.path.join(work, f"site-only-{tag_}")
+        gen.main(["--results", rp_, "--out", od_, "--bench"] + benchfiles)
+        return open(os.path.join(od_, "index.html"), encoding="utf-8").read()
+    only_fib_, only_evil_ = only_idx_({"fib"}, "fib"), only_idx_({"evil"}, "evil")
+    def tab_(idx_, id_):
+        m_ = re.search(rf'(?s)<h2 id="{id_}">[^<]*</h2>.*?<table[^>]*>(.*?)</table>', idx_)
+        return m_.group(1) if m_ else ""
+    check("generate: an empty Compiles or Refused table keeps its headings, with a row saying it has no programs",
+          "<th>Blocked by</th>" in tab_(only_fib_, "refused") and "<td colspan=5>None.</td>" in tab_(only_fib_, "refused")
+          and "Theorem</th>" in tab_(only_evil_, "compiles") and "None yet.</td>" in tab_(only_evil_, "compiles")
+          and not table_problems(only_fib_) and not table_problems(only_evil_)
+          and 'href="p/fib.html"' in tab_(only_fib_, "compiles") and 'href="p/evil.html"' in tab_(only_evil_, "refused"))
     # Settled ruling 12: with benchmark results the index keeps the summary
     # columns only (lean-cc -O1 against gcc -O1 and clang -O1), so the
     # programs table fits the 1165 px of the content column (measured in
-    # headless Chromium: four text columns and four numeric ones leave 227
-    # px at 1280 px); every level is on the program pages. The fifth text
-    # column is the Theorem column (#698).
-    thead2 = re.search(r"(?s)<h2>Programs</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
+    # headless Chromium when it had four numeric columns: they left 227
+    # px at 1280 px; this check counts columns, it measures no width);
+    # every level is on the program pages. The fourth text
+    # column is the Theorem column (#698); Blocked by is the Refused
+    # table's.
+    thead2 = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead>(.*?)</thead>", idx2).group(1)
     heads2 = re.findall(r"<th[ >]", thead2)
     nums2 = re.findall(r'<th class="num">', thead2)
     check("generate: with benchmark results, the index's programs table has at most 6 numeric columns "
           "(ruling 12)" + ("" if len(nums2) <= 6 else f": {len(nums2)}"),
           len(nums2) == 6 and "-O0" not in thead2 and "-Os" not in thead2 and "size vs" not in idx2
-          and len(heads2) == 5 + 3 + 6 + 1)
+          and len(heads2) == 4 + 3 + 6 + 1)
     pg2 = open(os.path.join(out2, "p", "coremark.html"), encoding="utf-8").read()
     per2 = re.search(r"(?s)<th>lean-cc -O1 against</th>.*?</table>", pg2)
     rows2 = {m.group(1): [re.sub(r"<[^>]*>", "", c_) for c_ in re.findall(r'<td class="num">(.*?)</td>', m.group(2))]
@@ -2428,7 +2551,7 @@ try:
                 bad_.append(f"{o_}/{r_}@{ref_}")
         return bad_
     # The programs table's runtime cells, by column (host runtime vs, runtime vs).
-    rt_thead_ = re.search(r"(?s)<h2>Programs</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
+    rt_thead_ = re.search(r"(?s)<h2 id=.compiles.>Compiles</h2>.*?<thead><tr>(.*?)</tr>", rt_idx_).group(1)
     rt_cols_, j_ = {}, 0
     for attrs_, inner_ in re.findall(r"<th([^>]*)>(.*?)</th>", rt_thead_):
         span_ = int((re.search(r"colspan=(\d+)", attrs_) or re.match("()", "")).group(1) or 1)
@@ -5350,7 +5473,7 @@ check("tracker.yml: triggered only by CI's completion on main and by hand, on no
       and "schedule" not in re.sub(r"(?m)#.*$", "", wf)
       and re.search(r"workflows: \[CI\]", on_block) and re.search(r"branches: \[main\]", on_block)
       and re.search(r"types: \[completed\]", on_block))
-job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)",
+job_text = {m.group(1): m.group(2) for m in re.finditer(r"(?ms)^  ([a-z][a-z0-9-]*):\n(.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)",
                                                         wf.split("\njobs:\n", 1)[1])}
 cond = re.sub(r"\s+", " ", re.search(r"(?ms)^    if: >-\n(.*?)\n    runs-on:", job_text.get("current", ""))
               .group(1)).strip()
@@ -5366,7 +5489,7 @@ check("tracker.yml: one `newer` check, the same in the current, build, ready and
 # Each check reads the revision collected (the CI run's, or a manual run's
 # own), as checkout builds and the deploy job's URL records.
 REV_ = "${{ github.event.workflow_run.head_sha || github.sha }}"
-check("tracker.yml: checkout, every `newer` check and the deploy job's URL use the collected revision",
+check("tracker.yml: both checkouts, every `newer` check and the deploy job's URL use the collected revision",
       all(f"          SHA: {REV_}\n" in newer_steps[k][0] and len(re.findall(r"(?m)^ +SHA:", newer_steps[k][0])) == 1
           and "          GH_TOKEN: ${{ github.token }}\n" in newer_steps[k][0]
           and "          REPO: ${{ github.repository }}\n" in newer_steps[k][0]
@@ -5374,9 +5497,10 @@ check("tracker.yml: checkout, every `newer` check and the deploy job's URL use t
           # No condition of its own: it runs whenever its job does.
           and not re.search(r"(?m)^ +if:", newer_steps[k][0])
           for k in ("current", "build", "ready", "deploy") if newer_steps.get(k))
-      and re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
-                    rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get("build", ""))
-      and wf.count("ref: ") == 1
+      and all(re.search(r"(?m)^      - uses: actions/checkout@[0-9a-f]{40} # \S+\n        with:\n"
+                        rf"(?:          [a-z-]+: .*\n)*?          ref: {re.escape(REV_)}\n", job_text.get(k, ""))
+              for k in ("build", "stale-prs"))
+      and wf.count("ref: ") == 2
       and "github.event.workflow_run.head_sha || github.sha) || '' }}" in job_text.get("deploy", ""))
 check("tracker.yml: only an eligible run that the `newer` check passes builds",
       cond == ("github.repository == 'kim-em/lean-verified-c-compiler' && ((github.event_name == "
@@ -5402,7 +5526,7 @@ check("tracker.yml: a `ready` job checks again after the upload, outside the dep
       # A re-run of the deploy job alone reuses an earlier attempt's
       # verdict: deploy runs only in the attempt in which ready ran.
       and "      attempt: ${{ github.run_attempt }}\n" in ready_
-      and list(job_text) == ["current", "build", "ready", "deploy"])
+      and list(job_text) == ["current", "build", "stale-prs", "ready", "deploy"])
 
 
 def job_perms(text):
@@ -5807,13 +5931,15 @@ check("tracker.yml: workflow permissions are contents: read only",
                if ln.strip() and not ln.strip().startswith("#")] == ["contents: read"])
 
 perms_ = {k: job_perms(v) for k, v in job_text.items()}
-check("tracker.yml: only the deploy job has permissions of its own (contents and deployments read, pages and "
-      "id-token write); the others have the workflow's contents: read, all their newer check needs",
+check("tracker.yml: only the deploy job (contents and deployments read, pages and id-token write) and the "
+      "stale-prs job (contents and pull-requests read) have permissions of their own; the others have the "
+      "workflow's contents: read, all their newer check needs",
       all(k in job_text and not re.search(r"""(?m)^ +["']?permissions["']?[ \t]*:""", job_text[k])
           for k in ("current", "build", "ready"))
       and perms_.get("deploy") == [("contents", "read"), ("deployments", "read"), ("pages", "write"),
                                    ("id-token", "write")]
-      and wf.count("deployments: read") == 1 and "actions: read" not in wf)
+      and perms_.get("stale-prs") == [("contents", "read"), ("pull-requests", "read")]
+      and wf.count("deployments: read") == 1 and wf.count("pull-requests:") == 1 and "actions: read" not in wf)
 with open(os.path.join(ROOT, ".github", "actionlint.yaml"), encoding="utf-8") as f:
     alcfg = f.read()
 check("actionlint.yaml: no ignore for tracker.yml (it uses no key actionlint does not know)",
@@ -5950,6 +6076,37 @@ check("programs.toml: each package row has the sources, flags, inputs and run se
       and all(prow_[n_]["gen"] == ["scripts/tracker/packages/lean/emit.sh", s_]
               and prow_[n_]["gen_srcs"] == [s_ + ".c"] and prow_[n_]["run"] is True
               for n_, s_ in LEAN_ROWS.items()))
+# nauty's sparse graph isomorphism (docs/TRACKER.md, Packages): the
+# release's dreadnaut, all its units with the release's (no) defines, run
+# on the committed script, which is its generator's output.
+dre_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty", "dreadnaut-sparse.dre")
+dre_gen_ = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(dre_), "dreadnaut-sparse.py")],
+                          capture_output=True)
+with open(dre_, "rb") as f:
+    dre_text_ = f.read()
+# The script's commands, its graphs (each in parentheses) and comments
+# taken out: in each mode the torus is saved and the relabelled and the
+# twisted torus compared with it, each x's statistics sent to /dev/null.
+dre_cmds_ = [l_ for l_ in re.sub(r"\([^)]*\)", "", dre_text_.decode()).split("\n") if l_ and not l_.startswith("!")]
+def DRE_MODE_(m_):
+    return [f'"{m_}, the torus:\\n"', "> /dev/null x ->", "o z @",
+            f'"{m_}, the torus, relabelled:\\n"', "> /dev/null x ->", "o z #",
+            f'"{m_}, the twisted torus:\\n"', "> /dev/null x ->", "o z #"]
+check("programs.toml: nauty-dreadnaut is the release's dreadnaut (the eleven units its link command names, no defines), linked and run on"
+      " the committed script, which its generator writes, testing sparse isomorphism in sparse mode (As) and with"
+      " Traces (At)",
+      prow_["nauty-dreadnaut"]["record"] == "nauty" and prow_["nauty-dreadnaut"]["root"] == prow_["nauty-geng"]["root"]
+      and prow_["nauty-dreadnaut"]["srcs"] == ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c",
+                                               "schreier.c", "naurng.c", "nautinv.c", "gtools.c",
+                                               "naututil.c", "traces.c"]
+      and prow_["nauty-dreadnaut"]["defs"] == [] and prow_["nauty-dreadnaut"]["link"] is True
+      and prow_["nauty-dreadnaut"]["run"] is True and "args" not in prow_["nauty-dreadnaut"]
+      and prow_["nauty-dreadnaut"]["stdin"] == "scripts/tracker/packages/nauty/dreadnaut-sparse.dre"
+      and dre_gen_.returncode == 0 and dre_gen_.stdout == dre_text_
+      and re.search(rb"(?m)^As ", dre_text_) and re.search(rb"(?m)^At ", dre_text_)
+      and dre_cmds_ == ["As c -a -m V=0 M=200"] + DRE_MODE_("sparse nauty") + ["At c -a -m V=0 M=200"]
+      + DRE_MODE_("Traces") + ["q"]
+      and "| `nauty-dreadnaut` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -5968,7 +6125,8 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "quake", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS)
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+                              *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
 check("programs.toml: every repository input a package row names exists"
@@ -6223,4 +6381,190 @@ check("tracker.yml: only the generated site and results.json are published (no p
       re.findall(r"\bcp\b[^\n]*", gen_step_) == ['cp "$RUNNER_TEMP/tracker/results.json" "$RUNNER_TEMP/site/results.json"']
       and re.search(r"(?m)^          path: \$\{\{ runner\.temp \}\}/site$", wf))
 
+# scripts/tracker/stale_prs.py: every listed PR's state read once; each
+# entry whose PR is not open (merged, closed, or unreadable) flagged, in
+# the file's order.
+import stale_prs  # noqa: E402
+sp_ubs_ = {"a": {"prs": [1, 2]}, "b": {"prs": [2, 3, 4, 5, 6]}, "c": {}}
+sp_calls_ = []
+sp_states_ = {1: "OPEN", 2: "MERGED", 3: None, 4: "CLOSED", 5: "", 6: "UNKNOWN"}
+sp_got_ = list(stale_prs.stale(sp_ubs_, lambda n: sp_calls_.append(n) or sp_states_[n]))
+check("stale_prs: merged, closed and unreadable PRs in `prs` are flagged, per entry, each PR read once; "
+      "any other state is unread",
+      sp_got_ == [("a", 2, "MERGED"), ("b", 2, "MERGED"), ("b", 3, None), ("b", 4, "CLOSED"), ("b", 5, None),
+                  ("b", 6, None)]
+      and sorted(sp_calls_) == [1, 2, 3, 4, 5, 6]
+      and list(stale_prs.stale(sp_ubs_, lambda n: "OPEN")) == [])
+# gh_state itself, with subprocess.run stubbed: the gh command it runs,
+# and how it reads gh's status and answer.
+sp_runs_ = []
+
+
+def sp_fake_run_(rc, out):
+    def run_(argv, **kw):
+        sp_runs_.append(argv)
+        return types.SimpleNamespace(returncode=rc, stdout=out, stderr="")
+    return run_
+
+
+def sp_gh_(rc, out):
+    real_ = stale_prs.subprocess.run
+    stale_prs.subprocess.run = sp_fake_run_(rc, out)
+    try:
+        return stale_prs.gh_state("own/repo", 42)
+    finally:
+        stale_prs.subprocess.run = real_
+
+
+sp_gh_res_ = [sp_gh_(0, b'{"state": "MERGED"}'), sp_gh_(0, b'{"state": "OPEN"}'), sp_gh_(1, b'{"state": "OPEN"}'),
+              sp_gh_(0, b"not json"), sp_gh_(0, b'{"state": "DRAFT"}'), sp_gh_(0, b'["OPEN"]'),
+              sp_gh_(0, b'{"state": "OPEN"}\xff')]
+check("stale_prs.gh_state: `gh pr view N -R REPO --json state`; a failed gh, a malformed answer or an unknown state "
+      "is None",
+      sp_runs_ and all(r_ == ["gh", "pr", "view", "42", "-R", "own/repo", "--json", "state"] for r_ in sp_runs_)
+      and sp_gh_res_ == ["MERGED", "OPEN", None, None, None, None, None])
+# A fixed unblockers file, listing PRs 5, 6 and 7 (6 twice), for the CLI's
+# tests: not the shipped file, whose PRs change as they merge.
+SP_TOML_ = ('[[unblocker]]\nid = "unclassified"\norder = 0\n\n'
+            '[[unblocker]]\nid = "x"\norder = 1\nprs = [5, 6]\n\n'
+            '[[unblocker]]\nid = "y"\norder = 2\nprs = [6, 7]\n')
+sp_fix_dir_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+sp_fix_ = os.path.join(sp_fix_dir_, "ub.toml")
+with open(sp_fix_, "w", encoding="utf-8") as f:
+    f.write(SP_TOML_)
+# The CLI's own route to gh, with --repo: subprocess.run stubbed below
+# gh_state, so the repository the CLI is given is the one gh is asked.
+sp_runs_.clear()
+sp_real_run_ = stale_prs.subprocess.run
+stale_prs.subprocess.run = sp_fake_run_(0, b'{"state": "OPEN"}')
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        sp_cli_rc_ = stale_prs.main(["--repo", "other/fork", "--unblockers", sp_fix_])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+# gh missing or timing out: that PR is unread, and the later ones are
+# still checked.
+sp_raise_seq_ = []
+
+
+def sp_raising_run_(argv, **kw):
+    sp_raise_seq_.append(argv[3])
+    if len(sp_raise_seq_) == 1:
+        raise FileNotFoundError("gh")
+    if len(sp_raise_seq_) == 2:
+        raise subprocess.TimeoutExpired(argv, 120)
+    return types.SimpleNamespace(returncode=0, stdout=b'{"state": "OPEN"}', stderr=b"")
+
+
+stale_prs.subprocess.run = sp_raising_run_
+try:
+    sp_raise_out_ = io.StringIO()
+    with contextlib.redirect_stdout(sp_raise_out_):
+        sp_raise_rc_ = stale_prs.main(["--unblockers", sp_fix_])
+finally:
+    stale_prs.subprocess.run = sp_real_run_
+check("stale_prs: gh missing or timing out leaves that PR unread, and the CLI goes on to the others",
+      # (PR 5 unread, and PR 6, listed twice; PR 7 read.)
+      sp_raise_rc_ == 1 and sp_raise_out_.getvalue().count("could not be read (gh pr view failed)") == 3
+      and "PR #7" not in sp_raise_out_.getvalue()
+      and sorted(sp_raise_seq_) == ["5", "6", "7"])
+check("stale_prs: the CLI asks gh about --repo's PRs",
+      sp_cli_rc_ == 0 and sorted(r_[3] for r_ in sp_runs_) == ["5", "6", "7"] and all(r_[:3] == ["gh", "pr", "view"] and r_[4:6] == ["-R", "other/fork"]
+                                         for r_ in sp_runs_))
+
+
+def sp_main_(toml, states):
+    """stale_prs.main on the unblockers file TOML (a string), PR states
+    from STATES: (exit status, stdout lines, PRs queried)."""
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        path_ = os.path.join(d_, "ub.toml")
+        with open(path_, "w", encoding="utf-8") as f:
+            f.write(toml)
+        asked_, buf_ = [], io.StringIO()
+        with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(io.StringIO()):
+            rc_ = stale_prs.main(["--unblockers", path_], lambda n: asked_.append(n) or states.get(n))
+        return rc_, [ln.replace(os.path.relpath(path_), "UB") for ln in buf_.getvalue().splitlines()], asked_
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+
+
+sp_rc_, sp_out_, sp_asked_ = sp_main_(SP_TOML_, {5: "OPEN", 6: "MERGED"})
+check("stale_prs: the CLI reads the file it is given, queries each PR once, warns per entry naming that file, "
+      "and exits 1",
+      sp_rc_ == 1 and sorted(sp_asked_) == [5, 6, 7]
+      and sp_out_ == ["::warning::UB: unblocker x lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #6, which is merged; `prs` lists open PRs only",
+                      "::warning::UB: unblocker y lists PR #7, which could not be read (gh pr view failed); "
+                      "`prs` lists open PRs only",
+                      "stale_prs: of 4 `prs` entries, 2 name a PR that is not open and 1 one whose state "
+                      "could not be read"])
+check("stale_prs: every PR open exits 0, with no warning",
+      sp_main_(SP_TOML_, {5: "OPEN", 6: "OPEN", 7: "OPEN"})[:2]
+      == (0, ["stale_prs: of 4 `prs` entries, 0 name a PR that is not open and 0 one whose state could not be read"]))
+SP_BAD_ = {}
+for k_ in ("prs", "issues", "frontend_issues"):
+    for what_, v_ in (("a number", "7"), ("a string", '""'), ("a boolean in it", "[5, true]"), ("zero in it", "[0]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_.replace("prs = [5, 6]", f"{k_} = {v_}")
+SP_RULE_ = '\n[[rule]]\ncode = "x.y"\nunblocker = "x"\n'
+for k_ in ("match", "quoted", "type"):
+    for what_, v_ in (("unbalanced", '"("'), ("an overflowing repetition", '"a{999999999999}"'), ("false", "false"),
+                      ("0", "0"), ("[]", "[]")):
+        SP_BAD_[f"{k_} {what_}"] = SP_TOML_ + SP_RULE_ + f"{k_} = {v_}\n"
+SP_BAD_["plan a number"] = SP_TOML_.replace('id = "x"\n', 'id = "x"\nplan = 1\n')
+SP_BAD_["unblocker a list"] = SP_TOML_ + SP_RULE_.replace('unblocker = "x"', "unblocker = []")
+sp_bad_ = {k_: sp_main_(v_, {})[0] for k_, v_ in SP_BAD_.items()}
+check("stale_prs: a malformed `prs`, `issues` or `frontend_issues` field, rule pattern, plan or rule unblocker "
+      "is a data error (exit 2)",
+      sp_bad_ == {k_: 2 for k_ in SP_BAD_})
+# An empty `quoted` or `type` pattern is a pattern: it still requires a
+# quoted part or a type, unlike an absent one.
+sp_ok_ = {k_: sp_main_(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n', {5: "OPEN", 6: "OPEN", 7: "OPEN"})[0]
+          for k_ in ("match", "quoted", "type")}
+sp_rules_ = {}
+for k_ in ("quoted", "type"):
+    d_ = tempfile.mkdtemp(prefix="vcc-stale-prs-")
+    try:
+        with open(os.path.join(d_, "ub.toml"), "w", encoding="utf-8") as f:
+            f.write(SP_TOML_ + SP_RULE_ + f'{k_} = ""\n')
+        sp_rules_[k_] = gen.load_unblockers(os.path.join(d_, "ub.toml"))[1][0]
+    finally:
+        shutil.rmtree(d_, ignore_errors=True)
+check("generate: an empty quoted or type pattern is compiled, and requires a quoted part or a type",
+      sp_ok_ == {"match": 0, "quoted": 0, "type": 0}
+      and all(sp_rules_[k_][k_] is not None and not gen.fits(sp_rules_[k_], "x.y", "no quotes here")
+              for k_ in ("quoted", "type")))
+sp_ubs_real_, _ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+sp_real_ = []
+check("stale_prs: the CLI's default file is unblockers.toml, every `prs` entry of it queried",
+      stale_prs.main([], lambda n: sp_real_.append(n) or "OPEN") == 0
+      and sorted(sp_real_) == sorted({n_ for u_ in sp_ubs_real_.values() for n_ in u_.get("prs", [])}))
+# The workflow step itself, run with the script replaced by a stub that
+# exits 0, 1 or 2: the step never fails, and warns when the script does.
+sp_job_ = job_text.get("stale-prs", "")
+sp_step_ = re.search(r"(?ms)^      - name: Check that the unblockers' PRs are open\n(.*?)(?=^      - |\Z)", sp_job_)
+sp_run_ = re.search(r"(?m)^        run: (.*)$", sp_step_.group(1)).group(1) if sp_step_ else ""
+sp_stubbed_ = sp_run_.replace("python3 -I scripts/tracker/stale_prs.py", "sp_stub", 1)
+# (Run only once the replacement is seen to have removed the real
+# script, which would otherwise ask the live gh.)
+sp_stub_ok_ = sp_stubbed_.startswith("sp_stub || ") and "python3" not in sp_stubbed_
+sp_res_ = {}
+for rc_ in ("0", "1", "2") if sp_stub_ok_ else ():
+    r_ = subprocess.run(["bash", "-e", "-c", f"sp_stub() {{ return {rc_}; }}\n" + sp_stubbed_],
+                        capture_output=True, text=True, timeout=60)
+    sp_res_[rc_] = (r_.returncode, r_.stdout.strip())
+check("tracker.yml: the stale-prs job runs the check with the workflow's token, and its step never fails "
+      "(a nonzero exit is a warning)",
+      sp_step_ is not None and sp_stub_ok_
+      and "        env:\n          GH_TOKEN: ${{ github.token }}\n" in sp_step_.group(1)
+      and sp_res_ == {"0": (0, ""), "1": (0, "::warning::scripts/tracker/stale_prs.py exited 1"),
+                      "2": (0, "::warning::scripts/tracker/stale_prs.py exited 2")})
+check("tracker.yml: no job needs stale-prs, which cannot fail the run",
+      # (needs: as a flow value or as a block list.)
+      not re.search(r"(?m)^    needs:(.*stale-prs|[ \t]*\n(      - .*\n)*      - [\"']?stale-prs)", wf)
+      and "    continue-on-error: true\n" in sp_job_
+      and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
+
+shutil.rmtree(sp_fix_dir_, ignore_errors=True)
+print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

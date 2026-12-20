@@ -431,7 +431,12 @@ unit's replay may find other headers, and is refused as stale if the
 assembly's hash then differs; a compile whose options name the frontend's private
 cache is outside what the replay reproduces) and the
 time zone database (`TZDIR`, which the built-in preprocessor's local time
-reads when `SOURCE_DATE_EPOCH` gives no nonnegative integer it can parse; `TZ`'s relative names are looked
+reads for `__DATE__` and `__TIME__` when `SOURCE_DATE_EPOCH` gives no
+nonnegative integer it can parse, and for `__TIMESTAMP__`, the
+modification time, in local time, of the file it is expanded in (a
+header included), whatever the epoch, or, when the file's metadata or
+the local zone cannot be read, the placeholder `"??? ??? ?? ??:??:??
+????"`, which a change of modification time then leaves as it is; `TZ`'s relative names are looked
 up in it and the system's zoneinfo directories, not in the working
 directory). -/
 def callerDirVars : List String := ["XDG_CACHE_HOME", "HOME", "TZDIR"]
@@ -560,8 +565,13 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
 /-- The prototypes of the foreign functions the C units `srcs` call
-(`ImageCheck.protosOf`), for the arity check (`ImageCheck.arityProblems`).
-C3: kept until PR C3 removes the arity-dependent checks. -/
+(`ImageCheck.protosOf`), for the prototype comparison
+(`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
+(`LinkError.arity`, `noArity`), not this comparison or its inputs: after
+C3, in a check given the C units' prototypes (`--c-unit`; a mixed
+`--check-image` with a registry `--unit` passes none), `--foreign=get:1`
+against the units' `int get(void);`, which a unit calls (a prototype no
+unit uses contributes nothing), is still refused. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
@@ -598,8 +608,10 @@ included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
 floating signatures until PR S2b2 (#692), so for the units the driver
 compiles today every contract derived here is INTEGER-only (an AST given
-directly may give others). C3: kept until PR C3 removes the
-arity-dependent checks. -/
+directly may give others). The contracts stay after PR C3, which
+removes the link model's arity gates (`LinkError.arity`, `noArity`) but
+not the prototype comparison that reads them (`ImageCheck.arityProblems`)
+or the contract rule. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
 

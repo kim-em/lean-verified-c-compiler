@@ -39,13 +39,13 @@ theorem Writes.text {s : List Char} {evs : List Event} (h : Writes s evs) (hb : 
     rw [he]; rfl
 
 theorem Run.text {out : String} {tr : List Event} (h : Run out tr) (hb : Bytes out.toList) : text tr = out.toList := by
-  obtain ⟨_, _, _, _, _, _, hw, rfl⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, hw, rfl⟩ := h
   simp [text_cons, text_append, evText, hw.text hb]
   rfl
 
 theorem Returned.text {out : String} {tr : List Event} (h : Returned out tr) (hb : Bytes out.toList) :
     text tr = out.toList := by
-  obtain ⟨_, _, _, _, _, hw, rfl⟩ := h
+  obtain ⟨_, _, _, _, _, _, hw, rfl⟩ := h
   simp [text_cons, text_append, evText, hw.text hb]
   rfl
 

@@ -1038,10 +1038,15 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: {at_}the frontend's checker rejects the elaborated program ({e.msg}); this is a bug in lean-c-frontend"
   if ds.any (·.id == "const.overflow") then
     return .error (subsetRefusal .overflow path "a constant expression overflows (C11 6.6p4); the frontend folded it, so it is " "")
-  -- The elaborator drops the warnings of system headers, and user code
-  -- can pass for one (a system macro expanded into it, `#line`, a line
-  -- marker in the source), so the overflow check is made again with no
-  -- system headers, and an overflow anywhere is refused (`Driver.Overflow`).
+  -- The elaborator drops the warnings of system headers (the pinned one
+  -- keeps `const.overflow`'s, which the check above refuses), and user
+  -- code can pass for one (a system macro expanded into it, `#line`, a
+  -- line marker in the source), so the overflow check is made again with
+  -- no system headers, which does not rely on that exemption, and an
+  -- overflow the elaborator finds anywhere is refused (`Driver.Overflow`).
+  -- Neither check sees a `#if` or `#elif` condition: the preprocessor
+  -- evaluates it and reports its overflow as its own warning,
+  -- `cpp.if-overflow`, which this function does not look for.
   -- Without the system headers' leniency the second pass may stop at an
   -- error before an overflow: then the check fails closed.
   match Overflow.overflowIn fo' (displayName path) (text?.getD "") ds with
@@ -1057,7 +1062,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- A pointer converted to `_Bool` in a static initialiser is folded
   -- without checking its arithmetic (`Driver.BoolInit`).
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
-    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static storage could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8) or the overflow of its index, so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators, another integer object's no identifier and no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof) outside the operand of sizeof or an alignof, a structure or union's none of those keywords and no typedef name of _Bool)")
+    return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's none of those keywords and no typedef name of _Bool)")
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.

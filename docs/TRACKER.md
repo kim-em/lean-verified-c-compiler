@@ -12,21 +12,33 @@ such as `[profile.*]`), and nothing falls back to another compiler.
 
 No other verified C compiler is run, read or shown (decision 47).
 
+The index lists the programs in two tables (Kim, 2026-12-19). *Compiles*
+holds those lean-cc `-O1` compiles, with their sample theorems (*Theorems*),
+their compile-time ratios and their runtime ratios (*Runtime and code
+size*); it has no *Blocked by* column. *Refused* holds the rest, those
+refused, ordered by their observed blockers, then those not collected or
+failed otherwise (a failed link, an error), with the observed refusal
+blockers of each (*Unblockers*; a program that failed otherwise has none
+there, and its page says what failed); it has no *Theorem*, compile-time or runtime column, so a
+program not collected shows no benchmark ratio on the index, only on its
+own page.
+
 ## Files
 
 | File | Does |
 |---|---|
 | `scripts/tracker/programs.toml` | the programs: every `bench/run.py` workload (sources, include directories, defines and libraries are taken from `bench/run.py`'s `WORKLOADS`, so the two cannot disagree; the two Lua workloads are one interpreter build; the classics `fib` and `hanoi` are workloads too), the pinned software of milestone 5 (zlib, expat, inih; library sources only, each compiled with `-c`, configured as their own build systems configure them on x86-64 Linux with glibc 2.34: zlib with `-DHAVE_UNISTD_H -D_LARGEFILE64_SOURCE=1`, expat with `scripts/tracker/config/expat/expat_config.h` instead of the release tarball's), the package rows, Lean-emitted C included (*Packages*), and some small classics |
-| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps and the sqlite3 shell's SQL input (Apache-2.0) |
+| `scripts/tracker/packages/` | what the package rows need of ours (see *Packages*): stand-in headers, drivers, generation steps, the sqlite3 shell's SQL input and dreadnaut's script, with the script that writes it (Apache-2.0) |
 | `scripts/tracker/classics/*.c` | the classics: hello world and a few small programs of our own (Apache-2.0), among them the only-blocker demos (see *Unblockers*); `NAME.expected` is a demo's expected output, and `wc.input` the word count's standard input |
 | `scripts/tracker/tomlsubset.py` | reads the subset of TOML the tables use (Python 3.9 and later; `tomllib` needs 3.11) |
 | `scripts/tracker/procgroup.py` | runs a command bounded, in a process group of its own, and kills the whole group and reaps it (the leader, then attempts the rest for up to 60 s) when it is done, times out or is interrupted (Linux): `collect.py`'s generation steps and `tests/tracker_test.py`'s compiler and demo checks |
-| `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule that fits wins. Update the `prs` and `issues` when PRs open or merge |
+| `scripts/tracker/unblockers.toml` | what unblocks each refusal reason: a table of *unblockers* (a title, a rough order, a PLAN.md section and milestone, open PRs and issues) and *rules* that map a diagnostic (its code, optionally a regex on its message) to one. The first rule without `also` that fits wins; unless it is marked `alone`, each `also` rule that fits adds its unblocker too, when it is not one already credited, so a diagnostic naming two restricted features with different unblockers needs both (the file's header gives the fields). Update the `prs` and `issues` when PRs open or merge |
+| `scripts/tracker/stale_prs.py` | flags each `prs` entry of `unblockers.toml` that is no longer an open PR (merged, closed, or unreadable through `gh pr view`); the tracker workflow runs it in a job of its own (`stale-prs`), which no publishing job needs, as a warning annotation that never stops the page from publishing |
 | `scripts/tracker/collect.py` | compiles every program with `lean-cc`, gcc and clang at `-O0`, `-O1`, `-O2`, `-O3` and `-Os` and writes a results file (schema `lvcc-tracker-results/3`; it records, for each of lean-cc's units, whether one of its reasons has a code, and, since version 3, in each row that reached its build, its build and run, `build`, and at the top level `run_reps`, `programs_file`, `inputs_checked`, `inputs`, `verified`, `workloads` and `repo_inputs` (*What the runtimes measure*); the generator reads no other version) |
 | `scripts/tracker/generate.py` | writes the static pages from that results file, the benchmark results files and the unblocker table |
 | `scripts/tracker/static/` | the stylesheets (see *Look*) |
 | `.github/workflows/tracker.yml` | collects, generates and deploys |
-| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements and proofs |
+| `scripts/tracker/theorems.toml` | the sample theorems (see *Theorems*): for each program with one, its Lean namespace, program module, statement file, statements, the fact in words (`summary`) and proofs |
 | `scripts/tracker/theorem-ast.py` | writes each sample theorem's program module (`TrackerTheorems/*/Program.lean`) from lean-cc's AST record, or with `--check` compares it (see *Theorems*) |
 | `scripts/tracker/theorem-proofs.py` | checks that each proof `theorems.toml` names proves its statement, with the standard axioms only (see *Theorems*) |
 | `scripts/tracker/theoremrows.py` | the rows of `theorems.toml`, validated once for its three readers (`theorem-ast.py`, `theorem-proofs.py`, `generate.py`) |
@@ -484,6 +496,7 @@ tracker compiles some packages:
 | Row | Record | What |
 |---|---|---|
 | `nauty-geng` | `[nauty]` | nauty's graph generator, run as `geng -cq 9`; every unit is compiled with `-DMAXN=WORDSIZE -DWORDSIZE=32`, which the release's `makefile.basic` (and `makefile.in`, its configure template) gives all but `gtools.c` and `schreier.c` (built with `-DWORDSIZE=32` alone) and `naurng.c` (built with neither) (a deliberate difference: one set of flags per row) |
+| `nauty-dreadnaut` | `[nauty]` | nauty's sparse graph isomorphism: the release's `dreadnaut`, its units those the link command of `makefile.basic` and `makefile.in` names (`dreadnaut.c` with `traces.c`, `naututil.c`, `nautinv.c`, `gtools.c` and the nauty objects `nauty.c`, `nautil.c`, `nausparse.c`, `naugraph.c`, `schreier.c` and `naurng.c`), each built with no defines, as there. It reads `scripts/tracker/packages/nauty/dreadnaut-sparse.dre`, written by `dreadnaut-sparse.py` beside it, which tests isomorphism of 6-regular graphs on 512 vertices (the 8 × 8 × 8 torus, the same torus relabelled, and a twisted torus, which is not isomorphic to it) twice: in dreadnaut's sparse mode (`As`: nauty on the sparse representation, `nausparse.c`) and with Traces (`At`, `traces.c`). Each canonical labelling is computed 200 times (`M=200`, so that the run is long enough to time), and its statistics, which include the CPU time, go to `/dev/null`; what is printed (the orbits, the canonical graph's hash and the comparisons) is fixed by the graphs, though dreadnaut seeds its random numbers (which Traces uses) from the clock |
 | `quake` | `[quake]` | WinQuake with its null drivers, compiled with `-fcommon` and linked, not run (there is no game data, so it would stop at startup). Its headers make tentative definitions (C17 6.9.2) of variables in several units, more than the one external definition C17 6.9p5 allows, so it links only with `-fcommon`, which merges them as common symbols (the extension of C17 J.5.11): gcc and clang get it, and lean-cc's refusal of it (by design, `docs/DRIVER.md`) is the row's blocker, the `common` unblocker. The driver's refusal of an option (`lean-cc: '-fcommon' is not supported: ...`) as a unit's last line counts as a refusal, with the code `driver.option`, when it names one of the unit's arguments as written; a row of `programs.toml` therefore gives each option in the spelling lean-cc quotes (joined, `-DN`, `--sysroot=V`, `-Wp,X`), and the collector refuses an alias or an option with a separate operand, which the driver rewrites before quoting (`collect.py`, `REWRITTEN_OPTIONS`). The row also goes beyond C17's portable hosted programs apart from `-fcommon`: `WinQuake/sys_null.c` defines `void main (int argc, char **argv)`, which is not one of the forms of C17 5.1.2.2.1p1, only possibly "some other implementation-defined manner", which gcc and clang do not document it as; they accept it in the GNU C17 mode the row is built in (as an extension, which a strict, pedantic build diagnoses), and the row is linked, not run. Its startup would also go beyond C17 before it looked for game data: `COM_Init` (`WinQuake/common.c`) tests the byte order by reading a declared `byte swaptest[2]` through a `short` lvalue (`*(short *)swaptest`), which C17 6.5p7 leaves undefined, and the conversion assumes the array is suitably aligned for `short` (6.3.2.3p7); the row does not run, so this is not exercised |
 | `glibc-libm` | `[glibc-libm]` | glibc's double-precision floor, ceil, trunc, round, rint, fabs and copysign, with stand-ins for two of glibc's internal headers and a driver that prints every result's bits. The row is for an x86-64 glibc host: its `double` is IEEE 754 binary64 (C17 Annex F, which C17 does not require) with the size and byte order of `uint64_t` (both are 8 bytes: the driver's `bits` copies `sizeof (uint64_t)` bytes out of a `double` and its `from_bits` `sizeof (double)` bytes out of a `uint64_t`, and the stand-in `math_private.h` copies 8 each way; with a larger `double`, `from_bits` would read past the `uint64_t` and the other copies would see part of the `double`, and on another layout the bit patterns would not encode the values the driver names), and its `<math.h>` is glibc's, which declares the `__floor`, `__rint` and like entry points the driver calls. `rint` is checked in the default floating-point environment only (round to nearest; nothing changes the rounding mode), and the inputs include signed zeros, subnormals, the infinities and a quiet NaN, for `copysign` too |
 | `sqlite3-shell` | `[sqlite]` | the sqlite3 shell (`shell.c` with `sqlite3.c`, `-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION`), run as `sqlite3 -noinit :memory:` (no startup file) reading `scripts/tracker/packages/sqlite3-shell.sql` |
@@ -707,7 +720,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 arguments is `slice.call`, under `bounds` (the slice's bound, `Slice.maxCallArgs`: six in registers and 16 on the stack, an implementation limit as the parameter bounds are; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `varargs-defs` when the definition is variadic and to `abi-domain` otherwise (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). A variadic definition also gets `slice.function`'s "has a variadic definition", which goes to `varargs-defs` too (#335: a call of a variadic function is in the slice, and gets no such message). A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a floating scalar as INTEGER, one of a type outside the slice, such as a structure, included), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` is refused by its type alone, apart from the counts, so 22 INTEGER arguments and a trailing `double` get `slice.type` and no `slice.call`; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a `float`, `double` or structure trailing argument is `slice.type`, under `floats` or `aggregates` by its type (a `long double` one under `unsupported`, as everywhere). The messages are this revision's: a results file collected before it (whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -715,8 +728,8 @@ an enumerated type`) counts under each of their unblockers: a rule marked
 program's only blocker. These rules (field `type`) read only the types
 the intake's messages quote (`slice.type`, `slice.conv`, `slice.expr`,
 `slice.init`: "has type 'T'", "from 'T' to 'U'"), not the names or pragma
-text they also quote. A refusal that names its own cause (an alignment, a
-size, provenance, a volatile string destination; field `alone`) counts
+text they also quote. A refusal that names its own cause (subobject
+provenance, a volatile string destination; field `alone`) counts
 under its first match only. `long double _Complex` is
 `unsupported` alone, like `long double`; `complex` is `float _Complex`
 and `double _Complex`.
@@ -733,8 +746,10 @@ order the others land in (whether it then compiles is to be seen, as
 above; `common` is a deliberate refusal, so its demo stays refused). Each is an
 ordinary program that does one thing with the one construct its
 unblocker covers, and avoids the others' constructs: a `printf` call
-is `bounds` only past its limits, so the demos print with, for
-example, `putchar`, `puts`, `fputs`, or `printf` with a literal format. A demo that needs a compiler
+is refused past the intake's limits or for an argument type outside the
+slice (`printf("%f", 1.25)`), so the demos print with, for example,
+`putchar`, `puts`, `fputs`, or `printf` with a literal format and
+arguments of the slice's types. A demo that needs a compiler
 option for its construct (`-fvisibility=protected` for `pic`,
 `-fno-omit-frame-pointer` for `codegen-settings`, `-g` for
 `hardening-debug`, `-fcommon` for `common`, `-std=c17` for
@@ -756,10 +771,22 @@ unblocker that no program, demo or not, is left blocked by alone is
 retired, its rules routed to the unblocker that owns the refusals:
 `varargs-calls`, when calls passed stack arguments (`times.c`, its
 demo, compiles), its one refusal left, a call of more than 22
-arguments, going to `bounds`. A demo that compiles is replaced if its
+arguments, going to `bounds`; and `bounds`, when the intake took
+`records.c`'s conversion (#755 PR 3). A demo that compiles is replaced if its
 unblocker still blocks programs: `rgb.c`, `bounds`' demo until
 definitions took stack parameters, by `words.c`, a byte pointer
-converted back to a word pointer.
+converted back to a word pointer, and `words.c`, once the intake took
+that conversion (#755 PR 2), by `records.c`, a byte pointer converted
+back to a pointer to a structure of a stricter alignment
+(`Slice.checkCompCast`, removed by #755 PR 3).
+The intake's remaining limits, which no collected program reaches
+(`bounds.*` but `bounds.volatile`, which goes to `volatile`; `slice.call`,
+a variadic call of more than 22 arguments the slice counts as INTEGER,
+every one but a floating scalar, or eight SSE ones; a pointer
+subtraction of an element of 2^63 bytes or more), are mapped to
+`unclassified` by their rules in `unblockers.toml` (a `bounds.size`
+diagnostic is an implementation-limit failure for the collector,
+`BUG_CODE` in `collect.py`, not a refusal).
 
 A demo is *on target* when lean-cc `-O1` (the level the index's verdicts
 are for) compiles it, whatever its diagnostics, or refuses it for its
@@ -799,12 +826,18 @@ for it, and carried to its machine code by the compiler's safe-program
 corollary. The fact is short to state and hard to get without the whole
 package: the C semantics of every statement the program runs, and the
 compiler's correctness (Kim's preference, relayed by the coordinator,
-2026-12-19). The page's Theorem column (and a row of the program's own
-page) shows the C statement's text, links each statement to its lines at
-the revision published (or, when the table was read at another revision
-than the published one, says so), and names the proofs `theorems.toml`
-lists for it, or says "no proof named yet"; a program with no row shows
-nothing. A row's theorem is shown only for a result built from what its
+2026-12-19). The index's Theorem column (in its *Compiles* table) shows
+the fact in words, the row's `summary` in `theorems.toml`, linked to the C
+statement's lines at the revision published (when the table, the statements
+file and the program module were all read at the published revision;
+otherwise unlinked, and it says so), and says
+"no proof named yet" when `theorems.toml` names no proofs; a program with
+no row shows a dash. The summary is required: 1 to 120 printable
+characters (so one line), with no leading or trailing whitespace; Kim approves each (ledger 167): for fib, "Line 38 is
+39088169" (counting from 0, as `Common.Piece` does), and for hanoi, "27
+discs take 134217727 moves". The Theorem row of the program's own page
+also shows the C statement's text, links each statement, and names the
+proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
 program module records: the program's workloads, its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).

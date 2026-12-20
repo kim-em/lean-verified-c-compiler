@@ -278,8 +278,8 @@ def loadBytes (R : Nat → Bool) (m : FMem) (a n : Nat) : Option (List (BitVec 8
   if touches R a n then none else readBytes m a n
 
 /-- Write bytes for a program store: none of them reserved (`R`) or
-not writable (`W`: `FStep.instr` passes the bytes not `writableB`), all
-mapped. -/
+not writable (`W`: `FStep.instr`, and for a volatile store `FStep.vol`
+and `FStep.volWrong`, pass the bytes not `writableB`), all mapped. -/
 def storeBytes (R W : Nat → Bool) (m : FMem) (a : Nat) (bs : List (BitVec 8)) : Option FMem :=
   if touches R a bs.length || touches W a bs.length then none else writeBytes m a bs
 
@@ -305,7 +305,8 @@ def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Opti
   let m' ← copyPieces R W d s 8 0 (n / 8) m
   copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'
 
-/-- One instruction other than a call, with reserved bytes `R` and
+/-- One instruction other than a call or a volatile access (those are
+`FAct.vinstr`'s), with reserved bytes `R` and
 bytes `W` a store may not write: the new temporaries and memory, or `none` if it is
 undefined. -/
 def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (FTemps × FMem)
@@ -371,6 +372,26 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | @Instr.fconv f f' x p => do
       let v ← a.eval FL p
       pure (a.temps.set x (fconvBits f f' v), m)
+  | .vload .. | .vstore .. => none
+
+/-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
+`W` a store may not write: its event, the new temporaries and memory, or
+`none` if it is undefined. The access is `load`'s or `store`'s; the
+event has the accessed address and the bits read or written, at the
+type's width (as `IR.VolVal` gives them on the block side, and
+`C.VolAbi` on the source's: a pointer's are its address). -/
+def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (C.Event × FTemps × FMem)
+  | @Instr.vload t x p _ _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let v : BitVec t.width := ofBytes t.width bs
+      pure (.vol false addr.toNat (.mk t.width v), a.temps.set x v, m)
+  | @Instr.vstore t p v _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
+  | _ => none
 
 /-! ### States and steps -/
 
@@ -482,7 +503,7 @@ result or the callee's parameters is none (`RetFits`, `FCallInShape`). -/
 def EnvWrong (stk : List FFrame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → Prop
   | .extRet r ops => ∃ a dst ret f rest term stk', stk = .pending a dst ret f rest term :: stk' ∧ RetFits ret r ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ ofAbiRet ret r = none))
-  | .callIn fa args ops _ => NotInternal stk ∧ FCallInShape gs FL fa args ∧
+  | .callIn fa args ops _ _ => NotInternal stk ∧ FCallInShape gs FL fa args ∧
       (EnvRespBad gs FL stk sp m h ops ∨ (∃ m', EnvResp gs FL stk sp m h ops m' ∧ findByAddr gs FL fa = none) ∨
         ∃ u fn m', findByAddr gs FL fa = some (u, fn) ∧ EnvResp gs FL stk sp m h ops m' ∧
           ofAbiList (fn.params.map (·.2)) args = none)
@@ -501,8 +522,16 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- An undefined instruction (an undefined integer operation, an access
   to reserved or unmapped bytes, a store to a byte not known to be
   writable, `writableB`). -/
-  | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) →
+  | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
       a.instr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      FStep (.run a (.op i :: body) term stk m) none .wrong
+  /-- A volatile access (`FAct.vinstr`), with its event. -/
+  | vol {a i body term stk m ev temps m'} : isVol i = true →
+      a.vinstr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = some (ev, temps, m') →
+      FStep (.run a (.op i :: body) term stk m) (some ev) (.run { a with temps } body term stk m')
+  /-- An undefined volatile access (as `instrWrong`). -/
+  | volWrong {a i body term stk m} : isVol i = true →
+      a.vinstr FL (runReserved a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
   | call {a dst f sig args body term stk m l s} : FCallStep gs FL a dst f sig args body term stk m l s →
       FStep (.run a (.op (.call dst f sig args) :: body) term stk m) l s
@@ -568,19 +597,19 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- The environment calls a function of the units, with a stack pointer
   `sp'` of its choice; returning gives control back with the free-stack
   bound `sp`. -/
-  | callIn {stk m sp h sp' f args ops w u fn m₁ vs fl m' blk} : NotInternal stk →
+  | callIn {stk m sp h sp' f args ops lo w u fn m₁ vs fl m' blk} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → FL.stackLo + fl.size ≤ sp' →
       bindParams (slotAddrAt fl sp') m₁ fn.params vs = some m' → fn.blocks.lookup fn.entry = some blk →
-      FStep (.wait stk m sp h) (some (.callIn f args ops w))
+      FStep (.wait stk m sp h) (some (.callIn f args ops lo w))
         (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapAfter h ops⟩ blk.body blk.term stk m')
   /-- The environment calls in with too little stack for the callee's frame. -/
-  | callInFault {stk m sp h sp' f args ops w u fn m₁ vs fl} : NotInternal stk →
+  | callInFault {stk m sp h sp' f args ops lo w u fn m₁ vs fl} : NotInternal stk →
       findByAddr gs FL f = some (u, fn) → EnvResp gs FL stk sp m h ops m₁ →
       ofAbiList (fn.params.map (·.2)) args = some vs → EnvSP FL stk sp sp' →
       FL.frame (symOfRef u fn.name) = some fl → sp' < FL.stackLo + fl.size →
-      FStep (.wait stk m sp h) (some (.callIn f args ops w)) .fault
+      FStep (.wait stk m sp h) (some (.callIn f args ops lo w)) .fault
   /-- The environment terminates the process, after its operations. -/
   | exit {stk m sp h s ops m'} : EnvResp gs FL stk sp m h ops m' →
       FStep (.wait stk m sp h) (some (.exit s ops)) .halted

@@ -50,10 +50,11 @@ function with no error branch:
    function's header unchanged.
 
 **Floating temporaries are not renamed** (`Env.get` reads version 0 for
-them, and no join gets a parameter for one): selection does not yet
-accept a floating block parameter or edge argument (`FuncExtra.fltFree`),
-so renaming them would turn a unit the pipeline accepts into one it
-refuses. Correctness (`Ssa.correct`) holds for any renaming, so this only
+them, and no join gets a parameter for one). Selection refused a
+floating block parameter or edge argument when construction was written;
+it takes them since #692's S3a, and renaming floating temporaries is
+left to a later change (docs/design/FLOATS.md, section 16, the S3a
+note). Correctness (`Ssa.correct`) holds for any renaming, so this only
 leaves those temporaries out of SSA form: the output is in SSA form
 when they already are (`Proof.Ssa.construct_ssa`, premise `FloatSsa`).
 
@@ -120,6 +121,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
+  | .vload x p al ch => .vload (renT d x) (renE u p) al ch
+  | .vstore p v al => .vstore (renE u p) (renE u v) al
 
 /-! ### Versions and environments -/
 

@@ -82,7 +82,7 @@ def isFltTy : CType → Bool
 /-- The temporary exclusion of floating types without an ABI format
 (`abiFmt`): `long double`, excluded by the slice's policy (PLAN.md) on
 every target (on the default one it is of class X87, psABI §3.2.3, and
-the frontend refuses its values). It concerns floating types only:
+the intake refuses its values, `Slice`). It concerns floating types only:
 `false` for any other type, which says nothing of whether that type has
 an ABI value (`ToAbi`, `OfAbi` decide that). The calls and returns
 that pass one to or from the environment are outside the domain

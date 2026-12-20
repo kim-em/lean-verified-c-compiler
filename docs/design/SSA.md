@@ -17,8 +17,9 @@ What milestone 7 leaves open, and where each item now lives:
   (`SsaTests.floatArm`), leaves construction outside `Cfg.Ssa` (a
   floating temporary with no definition is allowed);
   `Ssa.construct_ssa` is stated under
-  `FloatSsa` for that reason, until floats are renamed once selection
-  takes them (3.4). That was separate from emptying the refused list:
+  `FloatSsa` for that reason. Selection takes floating block parameters
+  since #692's S3a; `FloatSsa` stays until a later change renames
+  floats (3.4). That was separate from emptying the refused list:
   the empty list did not make construction rename floats;
 * local colouring of registers live over a single instruction, against
   the interference growth of per-function scratch registers: issue
@@ -571,16 +572,16 @@ what the code does.
   gets a parameter for each temporary live at its start that is not one
   of its own parameters.
 * **Floating temporaries are not renamed** (`Env.get` reads version 0
-  for them, and no join gets a parameter for one): selection refuses a
-  floating block parameter or edge argument (`FuncExtra.fltFree`), so
-  renaming them would make the pipeline refuse units it accepts. A
-  floating temporary keeps its definitions and uses as they are, so the
+  for them, and no join gets a parameter for one). Selection refused a
+  floating block parameter or edge argument when construction was
+  written; it takes them since #692's S3a, and renaming floating
+  temporaries is a later change. A floating temporary keeps its definitions and uses as they are, so the
   output is `Cfg.Ssa` only if each floating temporary already has at
   most one definition and it dominates the temporary's uses (a float
   assigned twice, or loaded in one arm and read after the join, stays
   so): `Ssa.construct_ssa` (PR 7c, 3.5) is stated for units whose
-  floating temporaries satisfy that (`FloatSsa`), until floats are
-  renamed once selection takes them.
+  floating temporaries satisfy that (`FloatSsa`), until a later change
+  renames floats (selection takes them since #692's S3a).
 * **Trivial parameters** are removed on the certificate, not on the
   code: `substAt` replaces the parameter's version by its one other
   incoming version `v` in every environment (`tryRemove`), and
@@ -638,10 +639,9 @@ ones (`Compile.Linearise.noParams`, the `Nodup` SSA construction takes).
   `Proof/Iface/*` and `Proof/Emit/Total*.lean` were stated for it; since
   milestone 8's PR 1b-ii-a the first three, and the refinement chain's
   interface lemmas in `Proof/Iface/*`, are stated for the units after
-  the passes (`middles`, docs/design/OPT.md, section 2.1), while the
-  interface lemmas totality uses (`select_linearise`,
-  `unit_select_linearise`) stay over `middle`, as totality does
-  (section 2.4 there, issue #770).
+  the passes (`middles`, docs/design/OPT.md, section 2.1), as are
+  totality's (`select_middleAt`, `unit_select_middleAt`; section 2.4
+  there).
 * **Preservation** (`Proof/Ssa/Preserve.lean`): `ssa_ok` (`Cfg.Ok`),
   `ssa_shapeExtra`, `ssa_progExtra`; totality's selection-side facts
   are kept through `BlockGood` (`Proof/Emit/TotalSource.lean`), which
@@ -1651,21 +1651,16 @@ section 9), and S2b2a made the calls and returns fixed signatures at
 every scalar result type, whose rules record the SSE class of a
 floating argument and result (`Mx.Arg.flt`, the call's result class)
 and whose return's class is the function's result type's; so every
-signature is lowered. The pipeline still refuses, before selection, a
-unit with a floating operation, or a floating type in a call's
-signature, an edge's arguments or a returned value
-(`FuncExtra.fltFree`, part of `ShapeExtra`; `checkLinearised`), and
-`Select.correct` assumes it, until #692's S3. The floating operations'
-table signatures (`OpSig.isFltOp`) and those recorded types are exactly
-what that check refuses: `fltFree_expr`, `fltFree_instr` and
-`fltFree_term` in the tests state `exprFltFree`, `instrFltFree` and
-`termFltFree` as "no node has a floating operation's signature" and no
-floating type in a call's signature, an edge's argument types or a
-returned value; `funcFltFree` adds the function's signature (its
-parameter and result types), its parameters' types and its blocks'
-parameter types. A floating temporary, `set`, `load`, `store`
-or `init` is a table signature: `fltFree` admits it, and its baseline
-tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
+signature is lowered. Since #692's S3a the pipeline's check before
+selection (`ShapeExtra`, `checkLinearised`) has no floating condition,
+and `Select.correct` covers floating code. The lowering at the flag off
+still has no floating operation and no floating type in a call's
+signature (`exprFltFree`, `instrFltFree`, `sigFltFree`, until S3b):
+`fltFree_expr` and `fltFree_instr` in the tests state the first two as
+"no node has a floating operation's signature" (`OpSig.isFltOp`) and no
+floating type in a call's signature. A floating temporary, `set`,
+`load`, `store` or `init` is a table signature: `exprFltFree` and
+`instrFltFree` admit it, and its baseline tile moves the value's bits at its width (`Mx.width`: 32 or 64). Coverage is over the table and
 the fixed signatures, which are all of them. The tests
 (`Backend/X64/RulesTests.lean`) prove `sigs_complete` by cases on the
 node and then on every type it records (`table_complete`, and
@@ -1792,7 +1787,7 @@ settled details:
   boundary (`twoF`), through an indirect call and a jump (`callJumpF`),
   past a value return (`retF`), through both edges of a branch
   (`branchF`), into and past a copy's chunks (`copyF`), and restarted
-  for each function of a unit (`select allU`). A test also checks,
+  for each function of a unit (`selectWith [] allU` and `select allU`). A test also checks,
   on the compiled code, that `selBlock` calls the accumulator version
   of `selBody` and `selFunc` that of `selBlocks` (a `@[csimp]` lemma
   applies only to code compiled after it).
@@ -1852,8 +1847,22 @@ optional rules, in list order:
   integer type) for a literal constant `c`: `b op' c` with `op'` the
   mirrored comparison (`cmpMirror`: `<` and `>` exchanged, so are `<=`
   and `>=`; `==` and `!=` kept), `c` as the immediate. Pointer comparisons
-  (`ptrCmp`) and floating operations (refused before selection) match
-  neither swap rule.
+  (`ptrCmp`) and floating operations match neither swap rule.
+* `set64` (milestone 8, OPT.md B1), `x := e` at a 32-bit integer type
+  (either signedness) whose value's tile gives a register (a temporary,
+  a conversion of one to the same or a narrower width, or a computed
+  value; the side condition `setRegSide`, by `regTiled`, leaves a
+  constant, and a same-width or narrowing conversion of one, to the
+  baseline's one `Mx` `mov` of the immediate): one 64-bit `mov` of that
+  register (`copy64Code`; the baseline: a 32-bit `mov`, which emission
+  writes as a zero-extension, `movl %eax, %eax`, between the moves from
+  and to the homes). When colouring gives `x` and the source one
+  register, the 64-bit copy is a self-move that destruction drops
+  (`Destruct.dropSelf`). Proved at 32 bits: the copy leaves the source's
+  upper half in `x`'s register, and `RegsOn` relates only a register's
+  low bits to its temporary, so nothing selection's proof relies on
+  reads `x` as zero-extended. `char` and `short` keep the baseline
+  (OPT.md section 3.3, *B1*).
 
 The swap rules tile the operands in the same order as the baseline
 (left, then right), but with the holes `?c ?r` in place of the
@@ -1871,8 +1880,8 @@ from its home, not from an x86 immediate encoding. On the corpus
 larger; `compileUnit` time is 3.9 % higher, not separable from the
 host's noise. With `Rules.opt` (every level but `-O0`, where
 `X64.rulesFor` gives no optional rule, since milestone 8's PR 1a), the
-tiler tries all 90 rules (`ptrAddImm`, `ptrAddLea`, and
-`binSwap` and `cmpSwap` at each integer type) at every node the tiler
+tiler tries all 92 rules (`ptrAddImm`, `ptrAddLea`, `binSwap` and
+`cmpSwap` at each integer type, and `set64` at each 32-bit one) at every node the tiler
 visits: each straight-line instruction (`Select.ipick`), and each
 expression it tiles (`Select.pick`), the operands of calls and
 terminators included, except a temporary (a leaf), a constant a
@@ -1940,9 +1949,9 @@ milestone 8's PR 1b-i the pipeline runs the passes of each unit's level
 between SSA construction and selection (`compileWith`). Since PR 1b-ii-a
 the proof composition follows it: selection, the bridge and emission are
 stated over the units after the passes (`middles`), and `Opt.run_refines`
-links them to `gs'` (docs/design/OPT.md, section 2.1). Totality still reads
-`middle` and is proved only for a schedule where `middleAt_eq` holds
-(docs/design/OPT.md, section 2.4, issue #770).
+links them to `gs'` (docs/design/OPT.md, section 2.1). Since PR 1b-ii-c
+totality reads the units after the passes too (docs/design/OPT.md,
+section 2.4).
 
 ### 8.1 The chain
 
@@ -2036,8 +2045,10 @@ Each pass enters the pipeline in the PR that proves it, replacing the
 previous behaviour (in milestone 7 there was no option: an option would
 need both branches proved, and the unproved branch would be the one in
 use). Since milestone 8's PR 1a the optimisation level is such an
-option, for selection's optional rules only, and both branches are
-proved (`Select.correct_units` over each unit's `rulesFor`). The main
+option, for selection's optional rules (`Select.correct_units` over
+each unit's `rulesFor`), and since PR 1c for the middle end's passes
+too (`Opt.run_refines`, `Opt.middleAt_x64`; docs/design/OPT.md): both
+branches of each are proved. The main
 theorems stay proved at every merge.
 
 ## 9. The baseline

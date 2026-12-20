@@ -124,7 +124,7 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) : Mem :=
       else if b = 5 then some { blk0 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .int 0 else .undef }
       else none,
-    next := 6, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 6, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al4 {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : blk.align = 4) :
     Mem.Aligned m (.blk b 0) 4 :=
@@ -248,11 +248,11 @@ pending call's result type `_Atomic int`), which its contract allows,
 is undefined after its event (C11 6.7.4p8), as for `int`
 (`SemTestsSmallGaps.noreturn_ext_ret_ub`): the ABI value is decoded as
 the non-atomic type (`rt.ty.nonAtomic`). -/
-theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) :
+theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step SemTestsSmallGaps.LStop EnvSpec.any log
       (.wait [.pending "stop" [] [] aIntTy (.hole []) .discard .stop actA] m) (some (.extRet (some (.mk 32 0)) []))
       .wrong :=
-  .extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel)
+  .extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
 
 /-- An implicit zero of a `volatile _Atomic double` element
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
@@ -852,7 +852,7 @@ def pMem : Mem :=
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else if b = 4 then some (blk0 4 4 (.object true) .unit (some 0x110) true)
       else none,
-    next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `atomic_compare_exchange_strong(&x, &e, a)` in `pMem`: `x` and `e`
 have the same address and different provenance, so they compare the same
@@ -909,7 +909,7 @@ def iMem : Mem :=
       else if b = 1 then some (ptrCellTo 3 0)
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else none,
-    next := 4, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map .int) m
   | [] => .nil
@@ -1062,7 +1062,7 @@ def bMem : Mem :=
       if b = 0 then some (blk0 1 1 (.object true) .unit none false (.int 0))
       else if b = 1 then some (blk0 1 1 (.object true) .unit none false (.int 2))
       else none,
-    next := 2, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al1 {m : Mem} {b : BlockId} : Mem.Aligned m (.blk b 0) 1 := by
   simp [Mem.Aligned, Nat.mod_one]
@@ -2185,7 +2185,7 @@ def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) g
 
 def gFn : Block := blk0 1 1 (.function (some 0) "g") .unit none false
 
-def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mG_small : Small mG := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -2303,7 +2303,7 @@ violation (`EnvViolation`); a 64-bit argument does not have the shape
 not even a violation. -/
 def gShared : Block := blk0 1 1 (.function (some 0) "g") .unit (some 64) true
 
-def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `SemTestsR1.Small`, but a block may be revealed at the placement
 `small_consistent` uses (`16 * (b + 1)`). -/
@@ -2328,11 +2328,11 @@ theorem smallAt_consistent (m : Mem) (h : SmallAt m) : Mem.Consistent m (fun b =
     exact key b b' _ _ hne h₂ h₂'
 
 theorem callIn_atomic_param (log : List Event) :
-    (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0))
+    (∃ a' m' bs, Step LG {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0 0))
       (.stmt gBody.body (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5) ∧
-    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] [] 0) ∧
-    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] [] 0) ∧
-    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] [] 0) := by
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 32 1] [] 0 0) ∧
+    EnvViolation LG {} log [] mGs (.callIn 64 [.unread false 32] [] 0 0) ∧
+    ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] [] 0 0) := by
   have ht : CallInTarget LG mGs 64 0 { fd "g" .external .external (some gBody) with type := gTy } gBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have h₁ : SmallAt (mGs.alloc 4 4 []).1 := by
@@ -2356,8 +2356,8 @@ theorem callIn_atomic_param (log : List Event) :
     · cases hb
   refine ⟨⟨_, _, _, .callIn trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
-    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩, ?_, ?_, ?_⟩
-  · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩⟩)
+    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩, ?_, ?_, ?_⟩
+  · rintro (⟨-, hbad⟩ | ⟨m₁, hops, -, hnc | hnt | ⟨u', d', body', ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩, hnr⟩ | hm⟩)
     · cases hbad
     · exact hnc trivial
     · cases hops; exact hnt ⟨_, _, _, ht⟩
@@ -2367,7 +2367,8 @@ theorem callIn_atomic_param (log : List Event) :
       · cases hb; cases hk; cases hd
         exact hnr ⟨_, _, .cons (.int (k := .int) (n := 4) (v := 1) (by decide) rfl rfl) .nil⟩
       · cases hb
-  · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr ⟨0, _, _, ht, ?_⟩)⟩
+    · exact Mem.not_envMeets_zero _ _ hm
+  · refine .inr ⟨_, .nil, .inr ⟨0, _, _, ht, by decide, rfl⟩, .inr (.inr (.inl ⟨0, _, _, ht, ?_⟩))⟩
     rintro ⟨_, _, h⟩
     cases h with
     | cons h _ => cases h
@@ -2399,7 +2400,7 @@ argument: `Step.callInVol` reads it as the unqualified base type
 (`CType.nonAtomic`), binds `x` to it, and goes on to the entry write of
 the volatile parameter (`volEntry`), before the body. -/
 theorem callInVol_atomic_param (log : List Event) :
-    ∃ a' m' bs, Step LGv {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0))
+    ∃ a' m' bs, Step LGv {} log (.wait [] mGs) (some (.callIn 64 [.mk 32 1] [] 0 0))
       (.stmt (volEntry gvBody) (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5 := by
   have ht : CallInTarget LGv mGs 64 0 { fd "g" .external .external (some gvBody) with type := gvTy } gvBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -2418,7 +2419,30 @@ theorem callInVol_atomic_param (log : List Event) :
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
     (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil) rfl
-    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil), rfl⟩
+    (.cons (v := .int 1) rfl rfl ⟨_, smallAt_consistent _ h₁⟩ hs₁ .nil) (Mem.not_envMeets_zero _ _), rfl⟩
+
+/-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
+def gsBuf : Block :=
+  { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
+    born := 0, died := none, shared := true, owner := .envHeap, volatile := [] }
+
+def mGsBuf : Mem := { mGs with blocks := fun b => if b = 4 then some gsBuf else mGs.blocks b }
+
+theorem mGsBuf_meets : mGsBuf.EnvMeets 0x7000 0x8000 :=
+  ⟨4, _, _, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide⟩
+
+/-- **The same callback, its stack `[0x7000, 0x8000)` meeting the
+buffer, does not reach the volatile parameter's entry write** (#645 PR
+C2a: `Step.callInVol` takes the overlap's negation). -/
+theorem callInVol_overlap_no_entry (log : List Event) (k : Cont) (a' : Act) (stk : List Frame) (m' : Mem) :
+    ¬ Step LGv {} log (.wait [] mGsBuf) (some (.callIn 64 [.mk 32 1] [] 0x7000 0x8000))
+      (.stmt (volEntry gvBody) k a' stk m') := by
+  intro h
+  generalize hs : State.stmt (volEntry gvBody) k a' stk m' = s at h
+  cases h
+  all_goals first
+    | (cases hs; done)
+    | (rename_i hops hbr _; cases hops; exact hbr mGsBuf_meets)
 
 /-- A function without a prototype is compatible with one whose
 parameter types are unchanged by the default argument promotions
@@ -2444,10 +2468,10 @@ theorem ext_atomic_param : ExtTypeOK LG 0 0 hTy [.int .int] [.int 1] hTy false :
 `_Atomic int g(void)` whose call is pending (the frame keeps the
 declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
-theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) :
+theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
       (.expr (.val (.int 7) []) c k a [] m) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here
+  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- ... and so is a result returned to the environment: a function
 `_Atomic int k(void)` returns 7 as a 32-bit `int` (`Step.retOut`,
@@ -2456,7 +2480,7 @@ def actK : Act :=
   Act.start 0 { fd "k" .external .external (some gMainBody) with type := .mk aIntTy [] false true } gMainBody
 
 theorem retOut_atomic (log : List Event) :
-    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty) :=
+    Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
   .retOut (fun _ _ _ _ _ h => by cases h) (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb

@@ -114,25 +114,25 @@ abbrev MidR (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m mL : C.Mem) := MidRAt X
 
 theorem compStage_head {G ρ n₂ a al wl sl wc sc} {er : Expr (.int wc sc)} {x cs ρ'}
     (h : CompStage G ρ n₂ a al er x (wl := wl) (sl := sl) cs ρ') :
-    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false := by
-  cases h <;> exact ⟨_, _, rfl, rfl⟩
+    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
+  cases h <;> exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem ptrStage_head {G ρ n a al sz x m₁ δ cs ρ' m'} (h : PtrStage G ρ n a al sz x m₁ δ cs ρ' m') :
-    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false := by
-  cases h <;> exact ⟨_, _, rfl, rfl⟩
+    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
+  cases h <;> exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem fcompStage_head {ρ n₂ a al tl f fo cy cz yv x cs ρ'} {er : Expr (.flt f)}
     (hcy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) cy) (hcz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) cz)
     (h : FCompStage ρ n₂ a al tl fo er cy cz yv x cs ρ') :
-    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false := by
-  cases h <;> cases hcy <;> cases hcz <;> exact ⟨_, _, rfl, rfl⟩
+    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
+  cases h <;> cases hcy <;> cases hcz <;> exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem fincStage_head {ρ n₁ a al f inc x cs ρ'} (h : FIncStage ρ n₁ a al f inc x cs ρ') :
-    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false := by
-  cases h <;> exact ⟨_, _, rfl, rfl⟩
+    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
+  cases h <;> exact ⟨_, _, rfl, rfl, rfl⟩
 
 theorem MidHAt.head {fl G ρ₀ m h n₀ ρ mL cs r₀ n₀'} (h : MidHAt G ρ₀ m fl h n₀ ρ mL cs r₀ n₀') :
-    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false := by
+    ∃ i rest, cs = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
   cases h with
   | compound _ _ _ _ _ _ _ _ _ _ _ hs => exact compStage_head hs
   | incDec _ _ _ _ _ _ _ hs => exact compStage_head hs
@@ -142,9 +142,9 @@ theorem MidHAt.head {fl G ρ₀ m h n₀ ρ mL cs r₀ n₀'} (h : MidHAt G ρ�
   | fincDec _ _ _ _ _ _ _ _ hs => exact fincStage_head hs
 
 theorem MidRAt.head {fl X G ρ m mL e n code r n'} (h : MidRAt X G ρ m mL fl e n code r n') :
-    ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false := by
+    ∃ i rest, code = .instr i :: rest ∧ Cfg.isCall i = false ∧ Cfg.isVol i = false := by
   obtain ⟨_, _, _, _, _, _, _, tail, _, _, rfl, hm, _⟩ := h
-  obtain ⟨i, rest, rfl, hi⟩ := hm.head
-  exact ⟨i, rest ++ tail, rfl, hi⟩
+  obtain ⟨i, rest, rfl, hi, hv⟩ := hm.head
+  exact ⟨i, rest ++ tail, rfl, hi, hv⟩
 
 end VerifiedCC.Proof.Lower

@@ -36,9 +36,12 @@ then have:
 * the final states equal.
 
 Memory never differs, so every observation of it agrees. A pending
-call's return is a step only if its operations are permitted
-(`Mem.EnvOps`) and its result converts in the resulting memory
-(`OfAbiRet`); `StkRel.extRet` matches it. In `Cfg`, a
+call's ordinary return (`Cfg.Step.extRet`) is a step only if its
+operations are permitted (`Mem.EnvOps`), its result converts in the
+resulting memory (`OfAbiRet`) and, when the innermost call recorded by
+`activeCalls` waits on that call out, no live announcement meets
+`[lo, sp)` after the operations (`RetBreach`); `StkRel.extRet` matches
+it. In `Cfg`, a
 contract sees memory only through the top-level caller's contract on an
 empty stack, at the shared view (`Cfg.ContractOK`, `Mem.sharedView`):
 of the memory after the event's operations for a call in (`.callIn`, on
@@ -126,7 +129,7 @@ theorem StkRel.recordEv {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' st
     | internal h => exact .cons (.internal h) ih
     | pending h => exact .cons (.pending h) hs
 
-theorem StkRel.contractOK {K : Corr} {E : C.EnvSpec} {log : List C.Event} {V : C.SharedView}
+theorem StkRel.contractOK {K : Corr} {E : C.EnvSpec} {log : List C.Event} {V : C.Mem}
     {stk' stk : List Frame} (h : StkRel K stk' stk) (ev : C.Event) :
     ContractOK E log V stk' ev ↔ ContractOK E log V stk ev := by
   cases h with
@@ -169,13 +172,13 @@ running states (the suspended relation, at the converted value). -/
 theorem StkRel.extRet {K : Corr} {R : InstrSem} {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event}
     {f args hist rt dst body term a stk m r ops m₁ m₂ v} {stk' : List Frame}
     (h : StkRel K stk' (.pending f args hist rt dst body term a :: stk))
-    (hops : m.EnvOps E.imageArea ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) :
+    (hops : m.EnvOps (E.area log) ops m₁) (habi : OfAbiRet m₁ rt r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
     ∃ s', Step R gs E log (.wait stk' m) (some (.extRet r ops)) s' ∧
       SRel K s' (.run body term (a.setDst dst v) stk m₂) := by
   cases h with
   | cons hf hs =>
     cases hf with
-    | pending hp => exact ⟨_, .extRet hops habi, .run (hp v) hs⟩
+    | pending hp => exact ⟨_, .extRet hops habi hbr, .run (hp v) hs⟩
 
 /-- A related stack is empty exactly when the other is. -/
 theorem StkRel.nil_iff {K : Corr} {stk' stk : List Frame} (h : StkRel K stk' stk) : stk' = [] ↔ stk = [] := by

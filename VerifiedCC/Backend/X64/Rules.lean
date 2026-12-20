@@ -226,19 +226,19 @@ structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
 
-/-! ### No floating point (the floats slice)
+/-! ### No floating point at the flag off (the floats slice)
 
 Selection lowers the floating operations (the table's floating rules,
-`Rules/Baseline.lean`), correctly, and emission takes their `Mx`
-instructions; the selection simulation does not carry the floating rules
-yet, and emission does not take the ABI of floating values at calls and
-returns (docs/design/FLOATS.md, section 16, step 6). Until then, the pipeline
-keeps floating point out of the functions it selects (`funcFltFree`): no
-floating type in their signatures, parameters, block parameters, call
-signatures, edge arguments or returned values, and no floating operation
-in their code. (A temporary of a floating type that only moves between
-memory and temporaries selects at its width; the types that cross a call
-or a return are the ones the ABI passes in other registers.) -/
+`Rules/Baseline.lean`), and its simulation carries them, with floating
+values in signatures, parameters, block parameters, call arguments and
+results and returned values (`Proof/Select`; docs/design/FLOATS.md,
+section 16, S3a). The intake does not admit floating point yet (#692,
+S3b): the lowering at the flag off has no floating operation and no
+floating type in a call's signature (`exprFltFree`, `instrFltFree`, the
+lowering's invariants `Proof.Lower.SlotsLt` and `IOk`), and no floating
+type in a signature it computes (`sigFltFree`, through
+`Proof.Lower.sigOf?_fltFree`, which emission's totality uses,
+`Proof/Emit/TotalUnit.lean`). -/
 
 /-- No floating operation. -/
 def exprFltFree : {t : Sty} → Expr t → Bool
@@ -247,8 +247,6 @@ def exprFltFree : {t : Sty} → Expr t → Bool
   | _, .bin _ a b | _, .shift _ a b | _, .cmp _ a b => exprFltFree a && exprFltFree b
   | _, .un _ a | _, .lnot a | _, .conv a => exprFltFree a
   | _, .fconst _ | _, .fneg _ | _, .fcmp .. | _, .ftruth _ | _, .itof _ | _, .ftoi _ => false
-
-def aexprFltFree (e : AExpr) : Bool := !e.1.isFlt && exprFltFree e.2
 
 def calleeFltFree : Callee → Bool
   | .direct _ => true
@@ -268,25 +266,8 @@ def instrFltFree : IR.Instr → Bool
   | .intToPtr _ e => exprFltFree e
   | .call _ f sig args => calleeFltFree f && sigFltFree sig && args.all (exprFltFree ·.2)
   | .farith .. | .fconv .. => false
-
-def instFltFree : Cfg.Inst → Bool
-  | .op i => instrFltFree i
-  | .alloc _ | .free _ => true
-
-def edgeFltFree (e : Cfg.Edge) : Bool := e.args.all aexprFltFree
-
-def termFltFree : Cfg.Term → Bool
-  | .jump e => edgeFltFree e
-  | .branch c t f => exprFltFree c && edgeFltFree t && edgeFltFree f
-  | .ret v => v.all aexprFltFree
-  | .trap => true
-
-/-- A function with no floating operation, and no floating type in its
-signature, parameters, block parameters, call signatures, edge arguments
-or returned values (a floating load or store is allowed). -/
-def funcFltFree (f : Cfg.Func) : Bool :=
-  sigFltFree f.sig && f.params.all (!·.2.isFlt) &&
-    f.blocks.all fun lb => lb.2.params.all (!·.1.isFlt) && lb.2.body.all instFltFree && termFltFree lb.2.term
+  | .vload _ p _ _ => exprFltFree p
+  | .vstore p v _ => exprFltFree p && exprFltFree v
 
 end Select
 
@@ -348,12 +329,18 @@ inductive Pat where
   | copy (d s : Pat)
   | farith (f : C.FFmt) (op : FBin) (a b : Pat)
   | fconv (f f' : C.FFmt) (a : Pat)
+  /-- A volatile load of type `t` (`IR.Instr.vload`), binding its
+  alignment. -/
+  | vload (t : Sty) (p : Pat)
+  /-- A volatile store of type `t` (`IR.Instr.vstore`), binding its
+  alignment. -/
+  | vstore (t : Sty) (p v : Pat)
   deriving DecidableEq, Repr
 
 /-- An instruction pattern. -/
 def Pat.isInstr : Pat → Bool
   | .set .. | .load .. | .store .. | .init .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt ..
-  | .intToPtr .. | .ptrTruth .. | .copy .. | .farith .. | .fconv .. => true
+  | .intToPtr .. | .ptrTruth .. | .copy .. | .farith .. | .fconv .. | .vload .. | .vstore .. => true
   | _ => false
 
 /-- A hole that matches any expression of type `t` (`?a` only a pointer). -/
@@ -370,6 +357,8 @@ def Pat.size : Pat → Nat
   | .fconv _ _ a => a.size + 1
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.size + 1
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b => a.size + b.size + 1
+  | .vload _ a => a.size + 1
+  | .vstore _ a b => a.size + b.size + 1
   | _ => 1
 
 /-- What a hole bound. -/
@@ -513,6 +502,9 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
       if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
   | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none
+  | .vload t' pp, @IR.Instr.vload t _ p al _ => if t = t' then withMeta [.nat al] (pp.matchE p) else none
+  | .vstore t' pp pv, @IR.Instr.vstore t p v al =>
+      if t = t' then withMeta [.nat al] (both (pp.matchE p) (pv.matchE v)) else none
   | _, _ => none
 
 /-- A top-level match: a pattern that is itself an `?e`, `?r` or `?a` hole
@@ -612,7 +604,8 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrTruth x _ => some ⟨.cint, x⟩
   | .farith (f := f) x .. => some ⟨.flt f, x⟩
   | .fconv (f' := f') x _ => some ⟨.flt f', x⟩
-  | .store .. | .init .. | .copy .. | .call .. => none
+  | .vload (t := t) x _ _ _ => some ⟨t, x⟩
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -623,7 +616,7 @@ def destOf (i : IR.Instr) : Dest :=
 /-- A pattern of an instruction that defines a temporary. -/
 def Pat.defines : Pat → Bool
   | .set .. | .load .. | .ptrAdd .. | .ptrCmp .. | .ptrDiff .. | .ptrToInt .. | .intToPtr .. | .ptrTruth ..
-  | .farith .. | .fconv .. => true
+  | .farith .. | .fconv .. | .vload .. => true
   | _ => false
 
 /-- The destinations the tiler gives a rule of pattern `p`: a temporary's
@@ -713,6 +706,8 @@ def Pat.holeKinds : Pat → List Pat
   | .set _ a | .load _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.holeKinds
   | .store _ a b | .init _ a b | .ptrAdd a b | .ptrCmp _ a b | .ptrDiff a b | .copy a b =>
       a.holeKinds ++ b.holeKinds
+  | .vload _ a => a.holeKinds
+  | .vstore _ a b => a.holeKinds ++ b.holeKinds
   | .sym | .slot | .null | .fconst _ => []
 
 /-- The kinds of metadata a pattern binds, outermost first. -/
@@ -724,6 +719,8 @@ def Pat.metaKinds : Pat → List MetaK
   | .set _ a | .ptrToInt _ _ a | .intToPtr _ _ a | .ptrTruth a => a.metaKinds
   | .load _ a => .nat :: a.metaKinds
   | .store _ a b | .init _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
+  | .vload _ a => .nat :: a.metaKinds
+  | .vstore _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrAdd a b => .nat :: .whole :: (a.metaKinds ++ b.metaKinds)
   | .ptrDiff a b | .copy a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrCmp _ a b => a.metaKinds ++ b.metaKinds
@@ -892,6 +889,8 @@ inductive TSig where
   | ftoi (f : C.FFmt) (w : Bits) (s : Bool)
   | farith (f : C.FFmt) (op : FBin)
   | fconv (f f' : C.FFmt)
+  | vload (t : Sty)
+  | vstore (t : Sty)
   deriving DecidableEq, Repr
 
 /-- The signatures of the fixed rules: calls by callee kind and the result
@@ -947,6 +946,8 @@ def Pat.covers : Pat → TSig → Bool
   | .ftoi f w s a, .ftoi f' w' s' => f == f' && w == w' && s == s' && a.anyAt (.flt f)
   | .farith f op a b, .farith f' op' => f == f' && op == op' && a.anyAt (.flt f) && b.anyAt (.flt f)
   | .fconv f f₁ a, .fconv f' f₁' => f == f' && f₁ == f₁' && a.anyAt (.flt f)
+  | .vload t p, .vload t' => t == t' && p.anyAt .ptr
+  | .vstore t p v, .vstore t' => t == t' && p.anyAt .ptr && v.anyAt t
   | _, _ => false
 
 /-- The signature of an IR node. -/
@@ -992,6 +993,8 @@ instance : HasSig IR.Instr where
     | .call _ (.indirect _) sig _ => .fixed (.callInd sig.ret)
     | .farith (f := f) _ op _ _ => .table (.farith f op)
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
+    | .vload (t := t) .. => .table (.vload t)
+    | .vstore (t := t) .. => .table (.vstore t)
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1012,7 +1015,7 @@ def Sty.ints : List Sty := [.int .b8 false, .int .b8 true, .int .b16 false, .int
   .int .b32 false, .int .b32 true, .int .b64 false, .int .b64 true, .ptr]
 
 /-- Every scalar type. A floating temporary moves between memory and
-temporaries at its width as an integer would (`funcFltFree` allows it), so
+temporaries at its width as an integer would, so
 `temp`, `set`, `load`, `store` and `init` have table signatures at the
 floating types too. -/
 def Sty.all : List Sty := Sty.ints ++ [.flt .f32, .flt .f64]
@@ -1048,7 +1051,8 @@ def Sigs.table : List TSig :=
     FFmt.all.map .ftruth ++ ints.flatMap (fun p => FFmt.all.map (.itof p.1 p.2)) ++
     FFmt.all.flatMap (fun f => ints.map fun p => .ftoi f p.1 p.2) ++
     FFmt.all.flatMap (fun f => FBin.all.map (.farith f)) ++
-    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f))
+    FFmt.all.flatMap (fun f => FFmt.all.map (.fconv f)) ++
+    Sty.all.map .vload ++ Sty.all.map .vstore
 
 /-- The fixed rules' signatures, at every scalar result type. -/
 def Sigs.fixed : List FSig :=

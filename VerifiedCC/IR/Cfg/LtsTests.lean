@@ -28,6 +28,6 @@ def x0 : Temp .cint := ⟨0⟩
 theorem lts_set_step (E : EnvSpec) (m : Mem) :
     ∃ a', (lts [] E).step (.run [.op (.set x0 (.const (s := true) (w := .b32) 1))] (.ret none) act0 [] m, [])
       none (.run [] (.ret none) a' [] m, []) ∧ a'.temps ⟨_, x0⟩ = .int 1 :=
-  ⟨_, ⟨.op rfl (InstrStep.set rfl), rfl⟩, by simp [Temps.set]; rfl⟩
+  ⟨_, ⟨.op rfl rfl (InstrStep.set rfl), rfl⟩, by simp [Temps.set]; rfl⟩
 
 end VerifiedCC.IR.Cfg.LtsTests
