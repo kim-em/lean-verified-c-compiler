@@ -258,14 +258,21 @@ of `Value.lean`, `Float.lean`, `Complex.lean` and `Mem.lean` (`objSize`,
 3*) into a new module `VerifiedCCSpec/C/Layout.lean` (imports
 `LeanCFrontend.Ast.Program` only), unrenamed and with their behaviour
 unchanged; `Mem.lean` imports it. PR 3b adds to it `ObjType`,
-`DeclTy`, the enum-aware layout, `Sub`, `Leaf` and the type-level
+`DeclTy`, the enum-aware layout (`typedSize`), `Sub`, `Leaf` and the type-level
 attributes below; the block-level forms (`Block.ConstAt` and the
 others) depend on `Block` and go with it in `Mem.lean`. The typed attributes size
 an enumerated member through a new enum-aware layout that reads
 `ObjType.enums` (the compatible integer type, 6.7.2.2p4); `layoutSize`
-keeps giving no size for `.enum`. `Subobject.lean` keeps its computable `subobject` and
+keeps giving no size for `.enum`. `typedSize` sizes a complex type by
+the target's complex layout, as `objSize` and `sizeof` do (`layoutSize`'s
+twice the real type's size is the padding rules' view; the two agree on
+x86-64 but not on every `Target`), so that every size `objSize` gives,
+`typedSize` gives too. `Subobject.lean` keeps its computable `subobject` and
 `bfSubobject` for the initialisation steps; an untrusted lemma ties them
-to the relation `Sub` below.
+to the relation `Sub` below (`sub_of_subobject_root`,
+`sub_of_bfSubobject_root`, `VerifiedCC/Proof/CStep/Sub.lean`): the
+subobject `subobject` finds is the `Sub` subobject at the same path,
+offset and type.
 
 
 ### 4.2 The declared type
@@ -326,9 +333,10 @@ structure Block where
   occurrence, chunks of one subobject copied separately reunite, and an
   object assembled from halves of two copies has two, taking the
   run-by-run check. Representation only: every allocation sets `fun _ =>
-  none`, and no rule reads or sets it until the PR that enforces 6.5p7
+  none` (the field's default; `InitMem.noEff` states it of the initial
+  memory), and no rule reads or sets it until the PR that enforces 6.5p7
   (coordinator ruling on Q3). -/
-  eff : Nat → Option (ObjType × Nat × Nat)
+  eff : Nat → Option (ObjType × Nat × Nat) := fun _ => none
 ```
 
 `Mem.alloc` takes all of them, with no defaults: its signature after
@@ -440,9 +448,13 @@ and is undefined, 6.7.3p6), and volatility of an access on the bits it
 reads or writes:
 
 ```lean
-def ConstAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.const
-def VolatileAt (O : ObjType) (n j k : Nat) : Prop := ∀ p o t q, Leaf O n j k p o t q → q.volatile
-def AtomicAt (O : ObjType) (n j : Nat) : Prop := ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
+def HasLeaf (O : ObjType) (n j k : Nat) : Prop := ∃ p o t q, Leaf O n j k p o t q
+def ConstAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.const = true
+def VolatileAt (O : ObjType) (n j k : Nat) : Prop :=
+  HasLeaf O n j k ∧ ∀ p o t q, Leaf O n j k p o t q → q.volatile = true
+def AtomicAt (O : ObjType) (n j : Nat) : Prop :=
+  (∃ k, HasLeaf O n j k) ∧ ∀ k p o t q, Leaf O n j k p o t q → ∃ b s a, t.ty = .atomic b s a
 /-- A memory location (3.14) of the object, as its designation (the
 path of members and indices) and the bits it covers in each byte: a
 scalar leaf, an atomic object as a whole (aggregates included, a model
@@ -452,8 +464,13 @@ nonzero-width bit-field member on its own. Two union bit-fields over
 the same bytes are two locations; how accesses to overlapping
 alternatives conflict (5.1.2.4p4) is the concurrency milestone's
 (#149). -/
-inductive MemLoc (O : ObjType) (n : Nat) : List Nat → Nat → Nat → (Nat → BitVec 8) → Prop
+inductive MemLoc (O : ObjType) (n : Nat) : List SubobjectStep → Nat → Nat → Prop
 ```
+
+(`MemLoc O n path j k`: bit `k` of byte `j` lies in the location
+designated by `path`.) Each attribute also asks for a leaf: a bit with
+none (a type with no layout) would otherwise be `const`, volatile and
+atomic vacuously.
 
 and the block-level forms, with the untyped case:
 
@@ -1119,7 +1136,7 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
 | 3a | `Layout.lean`: the layout definitions moved unchanged (section 4.1) | approval | none: no definition changes, only its module; the mutants and docs that name the old files are repointed |
-| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
+| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` with the PR 3b signature of section 4.2 (`ty`, `kind`, `owner` and `regLike` with no defaults), every allocation site setting `ty` as section 4.5 says, with the kinds as on main; IR slots carry their declared type (`SlotDecl.type`) and each function its unit's tables (`Func.tables : ObjTables`), so `AllocSlots` and `BindParams` allocate with the `ty` the C rules give (the lowering's `SlotsOK` and `ParamOK` gain the type's equality); the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
 | 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes through an lvalue or a library call and in the permission checks, initialisation excepted (section 4.4, 6.7.9p11: `const int x = 1;` is written by its initialiser); the `va_start`, `va_end`, `va_copy` and `va_arg` rules check only the bytes each writes (`va_arg` writes the four bytes of `gp_offset` or `fp_offset`, or the pointer `overflow_arg_area`, and fails on those bytes alone); `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule; the contract view of a block (`Block.shKind`, `SharedView.blocks`) projected so that a block `const` by its declared type is still read-only to a contract once its kind is `object true` | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
 | 3d | volatility per bit: `Block.VolatileAt` replaces #162's `Block.volatile` ranges in `VolTouch`, `BFTouch`, the asm write-back, the `va_list` accesses and the allocation premises; separately, the aggregate rule replacing `RedUB.volAgg`, judged by the designated object's qualifiers and, with the designation lost, over the typed `Sub` candidates (section 4.4), not by `VolatileAt`; the field goes, and with it the IR's `SlotDecl.volatile` (the slot's type says it) and `TlsInstance.image`'s equality of ranges, replaced by the instance's `ty` equal to its template's (which 3b adds); the latent over-strict cases listed by rule and fixture | PR 3b | medium: the range users and the allocation premises (`InitBlock`, `StrBlock`, `EnvStatic`) |
 | 3e | inherited qualifiers in initialisation (section 4.4: `pathQuals`, the volatile prefill mask and the fresh flag, re-entry, `initZeroSplit` over structures and unions, `Step.initAggV`), the intake's masked-initialiser refusal | PR 3d | medium: `C.initPre`, `Lower.initPreL` and `SimStmtMain` |
