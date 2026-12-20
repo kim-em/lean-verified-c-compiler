@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.SEMatch
+import VerifiedCC.Proof.Lower.SEDecomp
 
 /-!
 # Full-expression steps: conditions
@@ -53,6 +54,50 @@ theorem InvAt.cu {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
   · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
     · exact (not_MR_sePre hp hv hm).elim
     · exact sePost_cu hp hm rfl
+
+/-- A full expression in mid-evaluation whose matched lowered code starts
+with a call is neither in the prelude (`not_MR_sePre`) nor in the
+postlude (whose code is at most the setting of its value) of a
+statement expression at statement position: it has the invariants of
+an ordinary full expression. -/
+theorem InvAt.gr_exprT {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
+    (hinv : InvAt fl ps (.expr e c k a stk m))
+    (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
+    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl e c k a := by
+  have hpost : ¬ SEPost e := by
+    intro hp
+    generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
+    cases hp <;> cases hm
+    all_goals try simp_all
+    all_goals (rename_i hk; cases hk <;> simp_all)
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ht | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact ⟨hg, ht⟩
+    · exact (not_MR_sePre hp hv hm).elim
+  · exact (not_MR_sePre hp hv hm).elim
+  · exact (hpost hp).elim
+
+/-- The decomposition of the lowered code matched by a full expression in
+mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
+expression at statement position, by `sePost_decomp` (its prelude
+matches no lowered code, `not_MR_sePre`). -/
+theorem InvAt.decomp {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
+    (hinv : InvAt fl ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
+    DecompAt (srcL ps) a X G (actY P a) ρ m fl e n code (MRPAt X G fl n r n') := by
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  · rw [hP] at hP'; cases hP'
+    rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact MRAt.decomp hA hm hc hg ht
+    · exact (not_MR_sePre hp hv hm).elim
+  · exact (not_MR_sePre hp hv hm).elim
+  · exact sePost_decomp hA hp hm hc
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl

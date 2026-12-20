@@ -306,7 +306,7 @@ theorem TInvAt.rstep {ps : List Program} {fl : Bool} {L : C.Linked} {e e' : C.RE
   rcases h with ⟨P, hP, hr, hc, hk⟩ | ⟨rfl, P, hP, hk, ⟨E, body, hp, hv, ht⟩ | hp⟩
   · exact ⟨.inl ⟨P, hP, RStepA.tr hs hr, hc.notSrc (RStepA.notSrc hs hr), hk⟩, hf⟩
   · obtain ⟨_, _, hpl, hr⟩ := hs
-    obtain ⟨rfl, hp'⟩ := sePre_red hp hv (plugRed_plug (fun h => sePre_pos hp h) hpl) hr
+    obtain ⟨rfl, hp', -⟩ := sePre_red hp hv (plugRed_plug (fun h => sePre_pos hp h) hpl) hr
     exact ⟨.inr ⟨rfl, P, hP, hk, .inl ⟨E, body, hp', hv, ht⟩⟩, hf⟩
   · obtain ⟨_, _, hpl, hr⟩ := hs
     obtain ⟨rfl, fp, rfl⟩ := sePost_red hp (plugRed_plug (fun h => sePost_pos hp h) hpl) hr

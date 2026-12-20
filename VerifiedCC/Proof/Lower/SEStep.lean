@@ -130,11 +130,22 @@ theorem SEPos.no_volRMW {T P r m evs r' m'} (h : SEPos r) (hv : VolRMW T P r m e
 theorem SEPos.no_volRMWRedex {T r} (h : SEPos r) (hv : VolRMWRedex T r) : False := by
   cases h <;> simp [VolRMWRedex] at hv
 
+/-- How far a state before the statements is from them: each redex step
+lowers it (`sePre_red`). -/
+def seRank : RExpr → Nat
+  | .src _ => 6
+  | .op _ _ [.src _] => 5
+  | .op _ _ [.op _ _ [.src _]] => 4
+  | .op _ _ [.op _ _ [.val _ _]] => 3
+  | .op _ _ [.val _ _] => 2
+  | .seqd _ _ _ (.src _) => 1
+  | _ => 0
+
 /-- A redex step before the statements: memory unchanged, still before
-them. -/
+them, nearer to them. -/
 theorem sePre_red {X : C.Ctx} {E : Ast.Expr} {body : Array Stmt} {e r r' e' : RExpr} {m m' : Mem}
     (hp : SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body) (hpl : Plug e r r' e')
-    (hr : Red X r m r' m') : m' = m ∧ SEPre E e' := by
+    (hr : Red X r m r' m') : m' = m ∧ SEPre E e' ∧ seRank e' < seRank e := by
   rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, ty, cat, loc, rfl⟩ |
     ⟨t, v, zty, zc, zl, cst, fe, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
   all_goals
@@ -147,16 +158,16 @@ theorem sePre_red {X : C.Ctx} {E : Ast.Expr} {body : Array Stmt} {e r r' e' : RE
   all_goals try (rename_i hk; have := List.mem_of_getElem? hk; simp at this; done)
   case inr.inr.comma2.inr.inl.conv hc =>
     cases hc <;> simp_all
-    exact .comma3
+    exact ⟨.comma3, by simp [seRank]⟩
   case inr.inl.src.unfold hk =>
-    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .conv⟩
+    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .conv, by simp [seRank]⟩
   case inr.inr.src.unfold hk =>
-    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma0⟩
+    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma0, by simp [seRank]⟩
   case inr.inr.comma0.inr.unfold hk =>
-    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma1⟩
-  case inr.inr.comma1.inr.inr.sizeofType => exact ⟨rfl, .comma2⟩
+    simp only [kidsOf, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma1, by simp [seRank]⟩
+  case inr.inr.comma1.inr.inr.sizeofType => exact ⟨rfl, .comma2, by simp [seRank]⟩
   case inr.inr.comma3.inl.commaL hk =>
-    simp only [RExpr.done, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma4⟩
+    simp only [RExpr.done, Option.some.injEq] at hk; subst hk; exact ⟨rfl, .comma4, by simp [seRank]⟩
 
 /-- A redex step after the statements: memory unchanged, the `.void`
 value. -/
@@ -212,14 +223,14 @@ statements. -/
 theorem sePre_step {L : Linked} {Env : EnvSpec} {log : List Event} {E : Ast.Expr} {body : Array Stmt}
     {e : RExpr} {k a stk m l s'} (hp : SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body)
     (h : Step L Env log (.expr e .discard k a stk m) l s') :
-    s' = .wrong ∨ l = none ∧ ((∃ e₂, SEPre E e₂ ∧ s' = .expr e₂ .discard k a stk m) ∨
+    s' = .wrong ∧ l = none ∨ l = none ∧ ((∃ e₂, SEPre E e₂ ∧ seRank e₂ < seRank e ∧ s' = .expr e₂ .discard k a stk m) ∨
       ∃ e', SEHole e' ∧ s' = .stmt .null (.seq body.toList (.stmtExpr [] none body.toList e' .discard k)) a stk m) := by
   have hpos : ∀ {r r' e'}, Plug e r r' e' → SEPos r := fun h => sePre_pos hp h
   cases h with
   | alloca _ _ _ hpl => exact absurd rfl (plugRet_pos hpos hpl).not_builtinOp
   | exprStep _ hpl hr =>
-    obtain ⟨rfl, h₂⟩ := sePre_red hp hv (plugRed_plug hpos hpl) hr
-    exact .inr ⟨rfl, .inl ⟨_, h₂, rfl⟩⟩
+    obtain ⟨rfl, h₂, h₃⟩ := sePre_red hp hv (plugRed_plug hpos hpl) hr
+    exact .inr ⟨rfl, .inl ⟨_, h₂, h₃, rfl⟩⟩
   | call _ hc _ =>
     obtain ⟨_, _, _, _, _, _, _, _, hpl⟩ := callStep_plug hc
     exact absurd rfl (hpos hpl).not_call
@@ -236,7 +247,7 @@ theorem sePre_step {L : Linked} {Env : EnvSpec} {log : List Event} {E : Ast.Expr
   | volRMW _ hpl hv' => exact ((hpos hpl.plug).no_volRMW hv').elim
   | volRMWReadConflictUB _ hpl hv' => exact ((hpos hpl.plug).no_volRMW hv').elim
   | volRMWUB _ hpl hv' => exact ((hpos hpl).no_volRMWRedex hv').elim
-  | _ => exact .inl rfl
+  | _ => exact .inl ⟨rfl, rfl⟩
 
 /-- **The steps after the statements**: to undefined behaviour, or
 silently, with the same memory, to the `.void` value. -/
