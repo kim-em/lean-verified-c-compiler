@@ -53,6 +53,7 @@ import TrackerTheorems.Logic.Shape
 import TrackerTheorems.Logic.Stack
 import TrackerTheorems.Logic.Statics
 import TrackerTheorems.Logic.Top
+import TrackerTheorems.Logic.WrIn
 import TrackerTheorems.Top.Outcome
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Program
@@ -213,3 +214,10 @@ import TrackerTheorems.Roman.Print
 import TrackerTheorems.Roman.Start
 import TrackerTheorems.Roman.RomanBody
 import TrackerTheorems.Roman.MainBody
+import TrackerTheorems.Roman.RomanFacts
+import TrackerTheorems.Roman.Frame
+import TrackerTheorems.Roman.Put
+import TrackerTheorems.Roman.Pass
+import TrackerTheorems.Roman.Step
+import TrackerTheorems.Roman.Rm
+import TrackerTheorems.Roman.RmCall

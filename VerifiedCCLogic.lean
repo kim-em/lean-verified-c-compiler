@@ -23,6 +23,7 @@ import VerifiedCCLogic.FunSpec
 import VerifiedCCLogic.IncCmp
 import VerifiedCCLogic.PEAvoid
 import VerifiedCCLogic.IncAsg
+import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 
 /-!
@@ -95,6 +96,9 @@ only.
 * `exec_asgInc`, `exec_asgIncStmt`: `*(O + I) = R` (`out[len++] = c`),
   `O` and `R` pure and reading nothing of `I`'s variable, each store
   made at once or deferred (`IncAsg`).
+* `AllSub`, `loadsAvoid_of`: those premises of `IncAsg` proved node by
+  node, for variables, constants, arithmetic, comparisons, decays,
+  pointer additions and loads through pointers (`SubVals`).
 * `exec_assignC`, `exec_assignCStmt`: `x = c` for `c` a condition with
   `&&`, `||` or `!` (`condVal`), stored in a memory the start observes
   (`AssignC`).
