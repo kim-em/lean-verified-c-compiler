@@ -123,7 +123,7 @@ theorem params_length (h : func T P f body fl = .ok fn) : fn.params.length = bod
 theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, fn.slots[i]? = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧ d.id = i ∧
       d.align = C.localAlign T P.composites v ∧
-      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T P.composites d.size v.type ∧
+      d.volatile = C.volRanges T P.composites d.size v.type ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
   obtain ⟨-, -, hs, -, -⟩ := func_inv h
   obtain ⟨d, hd⟩ := some_of_length (slots_length h).symm hv
@@ -131,7 +131,7 @@ theorem func_slot (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv
   dsimp only at this
   obtain ⟨size, hsz, he⟩ := bind_ok this
   cases he
-  exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨_, hd, liftOpt_ok hsz, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- The lowered parameter `i`. -/
 theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp : body.params.toList[i]? = some p) :
@@ -148,14 +148,14 @@ theorem func_param (h : func T P f body fl = .ok fn) {i : Nat} {p : Param} (hp :
 theorem func_slotDecl (h : func T P f body fl = .ok fn) {i : Nat} {v : LocalVar} (hv : (funcVars body)[i]? = some v) :
     ∃ d, slotDecl fn.slots i = some d ∧ C.objSize T P.composites v.type.ty = some d.size ∧
       d.align = C.localAlign T P.composites v ∧
-      d.writable = !C.constObj v.type ∧ d.volatile = C.volRanges T P.composites d.size v.type ∧
+      d.volatile = C.volRanges T P.composites d.size v.type ∧
       d.regLike = C.regLikeIn body v ∧ d.type = v.type := by
-  obtain ⟨d, hd, hsz, -, hal, hw, hvol, hrl, hty⟩ := func_slot h hv
+  obtain ⟨d, hd, hsz, -, hal, hvol, hrl, hty⟩ := func_slot h hv
   have hids : ∀ j e, fn.slots[j]? = some e → e.id = 0 + j := fun j e he => by
     obtain ⟨v', hv'⟩ := some_of_length (slots_length h) he
-    obtain ⟨e', he', -, hid, -, -, -, -, -⟩ := func_slot h hv'
+    obtain ⟨e', he', -, hid, -, -, -, -⟩ := func_slot h hv'
     rw [he] at he'; cases he'; rw [hid, Nat.zero_add]
-  refine ⟨d, ?_, hsz, hal, hw, hvol, hrl, hty⟩
+  refine ⟨d, ?_, hsz, hal, hvol, hrl, hty⟩
   unfold slotDecl
   have := find_id hids i
   simp only [Nat.zero_add] at this
@@ -323,8 +323,8 @@ theorem func_slotsOK {d : FunctionDecl} {body : FunctionBody} {fl : Bool}
   · have hlv' : (funcVars body).find? (·.name == x) = some lv := by
       unfold C.Act.localVar at hlv; rw [ha] at hlv; exact hlv
     have hv := find_findIdx hx hlv'
-    obtain ⟨dd, hdd, hsz, hdal, hw, hvol, hrl, hty⟩ := func_slotDecl hf hv
-    exact ⟨dd, hdd, hsz, hdal, by rw [hw]; rfl, hvol.symm, by rw [hrl, ha], hty⟩
+    obtain ⟨dd, hdd, hsz, hdal, hvol, hrl, hty⟩ := func_slotDecl hf hv
+    exact ⟨dd, hdd, hsz, hdal, hvol.symm, by rw [hrl, ha], hty⟩
 
 /-- A floating type of the floats slice: its lowered type at `true`, its
 access at its alignment (`Slice.fltAlign`), that `sizeOf` succeeds on
@@ -397,7 +397,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
   · refine pw_of_index hlen.symm fun i p st hp hst => ?_
     obtain ⟨t, hst', hsty⟩ := func_param hf hp
     rw [hst'] at hst; cases hst
-    obtain ⟨dd, hdd, hsz, hdal, hw, hvol, hrl, hty⟩ := func_slotDecl hf (funcVars_param hp)
+    obtain ⟨dd, hdd, hsz, hdal, hvol, hrl, hty⟩ := func_slotDecl hf (funcVars_param hp)
     have hname := findIdx_name hs.names (funcVars_param hp)
     rcases hs.params p (List.mem_of_getElem? hp) with ⟨τ, hτ, hinc, hal⟩ | ⟨rfl, k, hk, hinc, hal⟩
     · rw [styOf?_sliceFl hτ] at hsty; cases hsty
@@ -414,7 +414,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
       · have hnb : τ ≠ .int .bool := by
           rintro rfl; have := hs.nobool p (List.mem_of_getElem? hp); simp [Typed.qIsBool, hτ] at this
         rw [access_slice hτ hnb, hdal, hal]
-      · exact ⟨by rw [hw]; rfl, hvol.symm, hty⟩
+      · exact ⟨hvol.symm, hty⟩
     · obtain ⟨t', hst'', hacc, hsom, hvt⟩ := flt_facts hk
       obtain ⟨-, -, -, -, hit⟩ := flt_facts hinc
       rw [hsty] at hst''; cases hst''
@@ -424,7 +424,7 @@ theorem defOK {fl : Bool} {d : FunctionDecl} {body : FunctionBody} (hs : DefSlic
         rw [CStep.objSize_of_sizeOf hn] at hsz; rw [hn, hsz]
       refine ⟨hname, by rw [hit, hvt], ⟨dd, hdd, hsz', hdal, ?_, ?_⟩, fun fk₁ fk₂ h₁ h₂ => ?_⟩
       · rw [hacc, hdal, hal]
-      · exact ⟨by rw [hw]; rfl, hvol.symm, hty⟩
+      · exact ⟨hvol.symm, hty⟩
       · rw [hit] at h₁; rw [hvt] at h₂; cases h₁; cases h₂; rfl
   · exact func_slotsOK hf
   · exact fun p hp => hs.objs p.var (List.mem_append_left _ (List.mem_map_of_mem hp))

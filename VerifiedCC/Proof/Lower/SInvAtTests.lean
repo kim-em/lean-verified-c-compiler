@@ -232,9 +232,9 @@ def gUnit : Program := { (default : Program) with functions := #[gFn] }
 /-- `g` lowers at the flag, its parameter to slot 0 of the floating IR
 type of a `double`, an object of 8 bytes. -/
 theorem gFn_lowers : ∃ fn, Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true = .ok fn ∧
-    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }] := by
+    fn.params = [(0, .flt .f64)] ∧ fn.slots = [{ id := 0, size := 8, align := 8, volatile := [], type := dblTy }] := by
   have hok : (match Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
-      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, writable := true, volatile := [], type := dblTy }]
+      | .ok fn => fn.params == [(0, .flt .f64)] && fn.slots == [{ id := 0, size := 8, align := 8, volatile := [], type := dblTy }]
       | .error _ => false) = true := by decide +kernel
   cases h : Compile.Lower.func Target.x86_64_linux gUnit gFn gBody true with
   | ok fn =>
