@@ -432,8 +432,8 @@ read, as in C17 without conflict), of a
 structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), with no padding byte, and whose members at any depth
-are only of integer, pointer, array (of a nonzero length) or such
-structure types, none a bit-field or `volatile` (so no union, floating,
+are only of integer, pointer, `float` and `double` (since #949), array (of a nonzero length) or such
+structure types, none a bit-field or `volatile` (so no union, `long double`,
 enumerated, atomic or complex member, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
 its size plus one, the depth a well-formed table nests to; a table that
@@ -453,7 +453,7 @@ still apply. Each refusal (`tests/intake/reject/struct-assign.c`,
   the byte copy, keeping the marker, would not be a store the semantics
   has), a union (a slice restriction: whole-union assignment is
   defined, 6.5.16.1p2), a
-  bit-field member, a floating, enumerated, atomic or complex member, a
+  bit-field member, a `long double`, enumerated, atomic or complex member, a
   `volatile` member or operand (the copy would access volatile objects,
   events), a flexible array member or an array of no element, or more
   than 4096 bytes (`slice.type`);
@@ -869,7 +869,7 @@ so is `(long *)` of an `int *`, below). So `struct node *n = malloc(sizeof *n);`
   buf[8]`, recorded alignment 1, unless a placement or a comparison has
   fixed its alignment) has no step, where C17 defines the placements
   that align it: less defined than C17, docs/C-SEMANTICS.md `c17-129`
-  (blocking, issue #433), a class already admitted through a checked
+  (blocking, issue #925), a class already admitted through a checked
   conversion from an equal-alignment source. Through `void *`
   (`(int *)(void *)cp`, unchecked, `c17-4`) the loss comes only at a
   later operation that needs the alignment (an `int` load), not at a
@@ -1362,7 +1362,8 @@ and aggregate trailing arguments, and variadic definitions
 ## Arrays of arrays and pointers to arrays (aggregates PR C, #709)
 
 The intake accepts objects whose type is an array of arrays of an
-integer or pointer type of the slice, to any depth (`int m[2][3]`,
+integer or pointer type of the slice (and since #869 of an unqualified
+`float` or `double`, docs/design/FLOATS.md section 17), to any depth (`int m[2][3]`,
 `unsigned char s[4][4]`, `int *t[2][2]`), and pointers to such arrays
 (`int (*p)[3]`, `state_t *` for tiny-AES-c's `typedef uint8_t
 state_t[4][4]`), with what C17 does with them: the decay of an array of
@@ -1375,7 +1376,8 @@ while `int (*p)[3] = v; return (*p)[0];` is in). The semantics is unchanged: it 
 arrays of arrays already (docs/C-SEMANTICS.md, *Arrays of arrays*).
 
 * `Slice.Ty.arr t n`, an array of `n` elements of `t`, is a pointer's
-  target only, never a value's type. `Slice.QualType.elem?` gives it: a
+  target only, never a value's type (as `Slice.Ty.flt` is, since #869,
+  for an unqualified `float` or `double` element or target). `Slice.QualType.elem?` gives it: a
   slice type, or an array, with the slice's qualifiers, of a positive,
   fixed number of such elements; `CType.slice?` of a pointer is the
   pointer to `elem?` of its target (beside structures, unions and

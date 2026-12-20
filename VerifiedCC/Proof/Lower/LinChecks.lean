@@ -136,11 +136,11 @@ def InstEvery : Cfg.Inst → Prop
   | .alloc _ | .free _ => True
 
 /-- A terminator: a jump without arguments, a branch on a `PC` condition
-with argument-free edges, or a `PR` return. -/
+with argument-free edges, or a `PR` return with an empty `first`. -/
 def TermEvery : Cfg.Term → Prop
   | .jump e => e.args = []
   | .branch c t f => PC c ∧ t.args = [] ∧ f.args = []
-  | .ret v => PR v
+  | .ret v first => PR v ∧ first = []
   | .trap => True
 
 def TailEvery (t : Tail) : Prop := (∀ i ∈ t.1, InstEvery PI i) ∧ TermEvery PC PR t.2
@@ -177,14 +177,14 @@ theorem tailEvery_branch {w : Bits} {s : Bool} {c : Expr (.int w s)} {l₁ l₂ 
     TailEvery PI PC PR ([], .branch c ⟨l₁, []⟩ ⟨l₂, []⟩) := by
   exact And.intro (fun _ hx => nomatch hx) (And.intro h (And.intro rfl rfl))
 
-theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v) := by
-  exact And.intro (fun _ hx => nomatch hx) h
+theorem tailEvery_ret {v : Option AExpr} (h : PR v) : TailEvery PI PC PR ([], .ret v []) := by
+  exact And.intro (fun _ hx => nomatch hx) ⟨h, rfl⟩
 
 theorem tailEvery_goto (l : IR.Label) : TailEvery PI PC PR ([], goto l) := ⟨by simp, rfl⟩
 
 theorem tailEvery_exit (hn : PR none) : ∀ (env : List Ctl) (n : Nat) (acc : List SlotId),
     TailEvery PI PC PR (exitTail env n acc)
-  | [], _, _ => ⟨by simp [exitTail], hn⟩
+  | [], _, _ => ⟨by simp [exitTail], hn, rfl⟩
   | .scope _ :: env, n, _ => by simp only [exitTail]; exact tailEvery_exit hn env n _
   | .target _ :: _, 0, acc => by
     refine ⟨fun i hi => ?_, rfl⟩
@@ -280,7 +280,7 @@ theorem go_every (hn : PR none) : ∀ (s : Lc.Stmt) (env : List Ctl) (k : Tail) 
 body is `Every`. -/
 theorem every_blocks (hn : PR none) {f : Lc.Func} (h : f.body.Every PI PC PR) :
     ∀ lb ∈ (lineariseFunc f).blocks, BlockEvery PI PC PR lb.2 := by
-  have := go_every hn f.body [] ([], .ret none) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn⟩ (fun _ h => nomatch h)
+  have := go_every hn f.body [] ([], .ret none []) ⟨firstLabel f.body, []⟩ h ⟨by simp, hn, rfl⟩ (fun _ h => nomatch h)
   exact stEvery_emit (stEvery_fresh this.2) this.1
 
 end
@@ -1019,6 +1019,7 @@ theorem ty_size_dvd (t : Ty) : 16 % t.size = 0 := by
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
   | arr => simp [Ty.size]
+  | flt k => cases k <;> decide
 
 /-- The objects of a definition of an `InSlice` unit are of positive size
 and of an alignment dividing 16. -/
@@ -1042,6 +1043,7 @@ theorem width_sty {q : QualType} {τ : Ty} (hτ : Slice.QualType.slice? q = some
   | comp => exact (slice_ne_comp hτ).elim
   | void => exact (slice_ne_voidTy hτ).elim
   | arr => exact (slice_ne_arr hτ).elim
+  | flt => exact (slice_ne_flt hτ).elim
 
 /-- The parameters of a lowered `Typed` function have declared slots as
 large as their types. -/
@@ -1121,7 +1123,7 @@ theorem blockSlots_of {N : Nat} {ret : Option Sty} {b : Cfg.Block} (h : BlockEve
       rw [hb] at ht hs; simp only [TermEvery] at ht
       cases v with
       | none => simp [termSlots] at hs
-      | some e => exact (ht.1 e rfl) s (by simpa [termSlots] using hs)
+      | some e => exact (ht.1.1 e rfl) s (by simpa [termSlots] using hs)
     | trap => rw [hb] at hs; simp [termSlots] at hs
 
 /-- A lowered unit is `Lc.Ok`. -/
@@ -1167,7 +1169,10 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
       | branch c t f =>
         rw [hterm] at this; simp only [TermEvery] at this
         simp [termExtra, this.2.1, this.2.2]
-      | jump _ | ret _ | trap => rfl
+      | ret _ _ =>
+        rw [hterm] at this; simp only [TermEvery] at this
+        simp [termExtra, this.2]
+      | jump _ | trap => rfl
   · simp only [progExtra, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
     intro g hg
     obtain ⟨fn, hfn, rfl⟩ := hmem g hg
@@ -1188,7 +1193,7 @@ theorem lin_checks_of_lower {p : Ast.Program} {q : Lc.Unit} (h1 : Slice.InSlice 
         rw [hterm] at this; simp only [TermEvery] at this
         cases v with
         | none => rfl
-        | some e => exact decide_eq_true (this.2 e rfl)
+        | some e => exact decide_eq_true (this.1.2 e rfl)
       | jump _ => rfl
       | branch _ _ _ => rfl
       | trap => rfl

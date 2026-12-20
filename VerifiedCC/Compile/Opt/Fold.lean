@@ -79,7 +79,7 @@ def mapEdge (e : Edge) : Edge := { e with args := mapArgs k e.args }
 def mapTerm : Term → Term
   | .jump e => .jump (mapEdge k e)
   | .branch c t f => .branch (k _ c) (mapEdge k t) (mapEdge k f)
-  | .ret v => .ret (v.map fun a => ⟨a.1, k a.1 a.2⟩)
+  | .ret v first => .ret (v.map fun a => ⟨a.1, k a.1 a.2⟩) first
   | .trap => .trap
 
 def mapBlock (b : Block) : Block := { b with body := b.body.map (mapInst k), term := mapTerm k b.term }
@@ -188,8 +188,8 @@ def instSize : Inst → Nat
 def termSize : Term → Nat
   | .jump e => argsSize e.args
   | .branch c t f => exprSize c + argsSize t.args + argsSize f.args
-  | .ret (some v) => exprSize v.2
-  | .ret none | .trap => 0
+  | .ret (some v) _ => exprSize v.2
+  | .ret none _ | .trap => 0
 
 /-- The number of expression nodes of a function's blocks. -/
 def funcSize (f : Func) : Nat := (f.blocks.map fun lb => (lb.2.body.map instSize).sum + termSize lb.2.term).sum

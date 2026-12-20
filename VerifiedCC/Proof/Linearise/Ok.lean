@@ -491,9 +491,9 @@ theorem body_spec (S : List SlotId) (s : Lc.Stmt) (hs : ScopesIn S s) (hg : Goto
     (hnd : s.labels.Nodup) (hlt : ∀ l ∈ s.labels, l < s.labels.length)
     (hall : ∀ l < s.labels.length, l ∈ s.labels) :
     Inv S [] (body s).2 ∧
-      ((body s).1, Cfg.Block.mk [] (go s [] ([], .ret none) ⟨firstLabel s, []⟩).1.1
-        (go s [] ([], .ret none) ⟨firstLabel s, []⟩).1.2) ∈ (body s).2.blocks := by
-  obtain ⟨hi, hk, -⟩ := go_spec s (P := []) (env := []) (k := ([], .ret none))
+      ((body s).1, Cfg.Block.mk [] (go s [] ([], .ret none []) ⟨firstLabel s, []⟩).1.1
+        (go s [] ([], .ret none []) ⟨firstLabel s, []⟩).1.2) ∈ (body s).2.blocks := by
+  obtain ⟨hi, hk, -⟩ := go_spec s (P := []) (env := []) (k := ([], .ret none []))
     (by simpa using inv_start S s hnd hlt hall) ⟨by simp [Cfg.Term.edges], by simp⟩ ⟨by simp, by simp⟩ hs hg
     (Nat.le_refl _)
   refine ⟨inv_emit (inv_fresh hi) (hk.mono (Nat.le_succ _)), ?_⟩

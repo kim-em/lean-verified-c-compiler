@@ -111,7 +111,7 @@ of every scope left (innermost first, `acc` those already left), then
 the jump. Freeing them together makes the `exit` one step of memory
 change, as `Lc`'s `exit` is. -/
 def exitTail : List Ctl → Nat → List SlotId → Tail
-  | [], _, _ => ([], .ret none)
+  | [], _, _ => ([], .ret none [])
   | .scope ss :: env, n, acc => exitTail env n (acc ++ ss)
   | .target l :: _, 0, acc => (freeOf acc, goto l)
   | .target _ :: env, n + 1, acc => exitTail env n acc
@@ -193,7 +193,7 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
   | .scope ss body, env, k, s =>
     let tb := go body (.scope ss :: env) (.free ss :: k.1, k.2) s
     ((.alloc ss :: tb.1.1, tb.1.2), tb.2)
-  | .ret v, _, _, s => (([], .ret v), s)
+  | .ret v, _, _, s => (([], .ret v []), s)
   | .trap, _, _, s => (([], .trap), s)
   | .label l b, env, k, s =>
     let r := go b env k s
@@ -219,7 +219,7 @@ def firstLabel (b : Lc.Stmt) : Label := b.labels.length
 
 /-- The function body's blocks and entry label. -/
 def body (b : Lc.Stmt) : Label × St :=
-  let t := go b [] ([], .ret none) ⟨firstLabel b, []⟩
+  let t := go b [] ([], .ret none []) ⟨firstLabel b, []⟩
   (t.2.next, emit t.2.next t.1 (fresh t.2).2)
 
 /-! ### Positions (M11 D1b1)
@@ -322,7 +322,7 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
   | .scope ss body, ps, env, k, s =>
     let tb := goP body ps.tail (.scope ss :: env) (k.cons (.free ss) ps.head?) s
     (tb.1.cons (.alloc ss) ps.head?, tb.2)
-  | .ret v, ps, _, _, s => (([], (.ret v, ps.head?)), s)
+  | .ret v, ps, _, _, s => (([], (.ret v [], ps.head?)), s)
   | .trap, ps, _, _, s => (([], (.trap, ps.head?)), s)
   | .label l b, ps, env, k, s =>
     let r := goP b ps.tail env k s
@@ -352,7 +352,7 @@ theorem matP_erase (t : TailP) (s : StP) :
   match t with
   | ([], (.jump ⟨l, []⟩, _)) => exact ⟨rfl, rfl⟩
   | ([], (.jump ⟨l, a :: as⟩, _)) => exact ⟨rfl, rfl⟩
-  | ([], (.branch .., _)) | ([], (.ret _, _)) | ([], (.trap, _)) => exact ⟨rfl, rfl⟩
+  | ([], (.branch .., _)) | ([], (.ret _ _, _)) | ([], (.trap, _)) => exact ⟨rfl, rfl⟩
   | (_ :: _, _) => exact ⟨rfl, rfl⟩
 
 @[simp] theorem matP_fst (t : TailP) (s : StP) : (matP t s).1 = (mat t.erase s.st).1 := (matP_erase t s).1
@@ -420,7 +420,7 @@ theorem goP_erase : ∀ (b : Lc.Stmt) (ps : List LinePos) (env : List Ctl) (k : 
 /-- The function body's blocks with their positions (`body`, with
 `goP`): the positions of the blocks `body` builds, by label. -/
 def bodyPos (b : Lc.Stmt) (ps : List LinePos) : PosTable :=
-  let t := goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
+  let t := goP b ps [] ([], (.ret none [], none)) ⟨⟨firstLabel b, []⟩, []⟩
   (emitP t.2.st.next t.1 (freshP t.2).2).pos
 
 /-- The table has the blocks' shape: an entry per block, in order, with
@@ -468,10 +468,10 @@ theorem bodyPos_shape (b : Lc.Stmt) (ps : List LinePos) :
     (bodyPos b ps).map (fun lb => (lb.1, lb.2.body.length)) =
       (body b).2.blocks.map (fun lb => (lb.1, lb.2.body.length)) := by
   have hs : StP.Shaped ⟨⟨firstLabel b, []⟩, []⟩ := rfl
-  have h := emitP_shaped (freshP_shaped (goP_shaped b ps [] ([], (.ret none, none)) hs))
-    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).2.st.next
-    (goP b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩).1
-  obtain ⟨h1, h2⟩ := goP_erase b ps [] ([], (.ret none, none)) ⟨⟨firstLabel b, []⟩, []⟩
+  have h := emitP_shaped (freshP_shaped (goP_shaped b ps [] ([], (.ret none [], none)) hs))
+    (goP b ps [] ([], (.ret none [], none)) ⟨⟨firstLabel b, []⟩, []⟩).2.st.next
+    (goP b ps [] ([], (.ret none [], none)) ⟨⟨firstLabel b, []⟩, []⟩).1
+  obtain ⟨h1, h2⟩ := goP_erase b ps [] ([], (.ret none [], none)) ⟨⟨firstLabel b, []⟩, []⟩
   simp only [StP.Shaped, emitP_st, freshP_st, h1, h2] at h
   simp only [bodyPos, body, h2]
   exact h

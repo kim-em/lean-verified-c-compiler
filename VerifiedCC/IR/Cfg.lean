@@ -69,8 +69,15 @@ inductive Term where
   every instance still allocated dies (its open scopes, innermost first,
   then its parameters), as a C return does: so a pointer to a local
   can be returned to the environment, exposing it, exactly as in C.
-  Linearisation therefore emits no `free` before a `ret`. -/
-  | ret (v : Option AExpr)
+  Linearisation therefore emits no `free` before a `ret`.
+
+  `first`: the dynamic slots whose instances die first, in order, before
+  the rest of the activation's instances (milestone 9, docs/design/VLA.md
+  section 4.2). Every producer gives `first = []` until the dynamic
+  forms reach it; the semantics (`Step` and the flat `FStep`) steps only
+  a `ret` with `first = []`, and selection's `ShapeExtra` admits only
+  such a `ret`. -/
+  | ret (v : Option AExpr) (first : List SlotId := [])
   /-- Trap (`Lc.Stmt.trap`): the program ends abnormally. -/
   | trap
   deriving Repr
