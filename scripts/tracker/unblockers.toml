@@ -540,51 +540,53 @@ unblocker = "fn-ptr"
 
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
-# type names one needs its unblocker too. Only the four codes whose
-# messages quote types (QualType.show in Slice.lean) take these rules, and
+# type names one needs its unblocker too. Only the codes whose
+# messages quote types (QualType.show in Slice.lean; slice.member's
+# through the signature reasons of a member holding a pointer to a
+# function, Slice.compFnWhy) take these rules, and
 # they read only the types those messages quote (`type`), not the names
 # (a local 'x́__int128' or 'cache$__int128') or pragma text they also
 # quote. long double _Complex is unsupported,
 # not complex (PLAN.md, Language scope); the floating and complex
 # patterns leave it, and double _Complex, to their own rules.
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
 unblocker = "floats"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\bvolatile\\b"
 unblocker = "volatile"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\baligned\\("
 unblocker = "attributes"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
@@ -613,7 +615,7 @@ also = true
 # printed type names no length, so a zero-length or incomplete array of a
 # restricted element is credited to that element alone: #666.)
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
 unblocker = "aggregates"
 also = true

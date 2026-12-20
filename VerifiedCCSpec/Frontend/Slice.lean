@@ -632,10 +632,14 @@ def CType.arrShapeOut : CType → Bool
   | .array (.mk t _ _) n => (match n with | .fixed k => k == 0 | _ => true) || CType.arrShapeOut t
   | _ => false
 
-/-- An array reached through pointers (not into a function type), for
-`fnSigWhy`'s messages. -/
+/-- An array reached through pointers (not into a function type), each
+pointer on the way to it of the slice's qualifiers (`sliceQuals`: not
+`volatile`, no alignment), for `fnSigWhy`'s messages: then the element
+type is what is refused, not a qualifier of a pointer before it
+(`int (*volatile *)[2]`). -/
 def CType.arrHeld : CType → Bool
-  | .pointer (.mk t _ _) => CType.arrHeld t
+  | .pointer (.mk (.array ..) _ _) => true
+  | .pointer (.mk t q _) => sliceQuals q && CType.arrHeld t
   | .array .. => true
   | _ => false
 
@@ -670,7 +674,7 @@ def fnSigWhy : Nat → FunType → String
           | _, _ =>
             if CType.arrShapeOut q.ty then
               some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)"
-            else if CType.arrHeld q.ty then
+            else if sliceQuals q.quals && CType.arrHeld q.ty then
               some s!"its {what} has type '{QualType.show q}', an array, or a pointer to one, whose element type is outside the slice"
             else some s!"its {what} has type '{QualType.show q}', and the function's signature holds a type outside the slice"
     let ws := (why "result" false ret).toList ++ ps.zipIdx.filterMap (fun (p, i) => why s!"parameter {i + 1}" true p)

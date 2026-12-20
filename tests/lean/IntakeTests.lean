@@ -3058,6 +3058,11 @@ theorem fnptr_slice_types :
 #guard ((fnSigWhy 4 (fnTy [.mk (.int .int) { const := true } none])).splitOn "though its function type").length == 1
 #guard ((fnSigWhy 4 (.mk (.mk .void { const := true } none) [] false true)).splitOn "a qualified 'void'").length > 1
 #guard ((fnSigWhy 4 (.mk (.mk .void {} none) [] false true)).splitOn "though its function type").length > 1
+-- A `volatile` pointer before a fixed-length array of `int` is not
+-- blamed on the element (`CType.arrHeld`: `int (*volatile *)[2]`), and a
+-- `volatile` element is.
+#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.pointer (.mk (.array intQ (.fixed 2)) {} none)) { volatile := true } none)) {} none])).splitOn "whose element type").length == 1
+#guard ((fnSigWhy 4 (fnTy [.mk (.pointer (.mk (.array (.mk (.int .int) { volatile := true } none) (.fixed 2)) {} none)) {} none])).splitOn "whose element type").length > 1
 
 /-- A conversion between two pointers to functions of the slice is
 admitted (C17 6.3.2.3p8, fn-ptr F3b-i, `ptrToPtrConv`); one between a

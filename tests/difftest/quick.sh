@@ -332,8 +332,9 @@ if [ "$real_slice" -eq 1 ]; then
   # called indirectly, in large seed 0 (of the real slice check's batch
   # above) and in medium seed 5 (of the differential run's, the cut-fnptr
   # comparison below, whose default seeds 0:60 include it and which must
-  # agree on every seed; under gcc --coverage, seed 5 executes two
-  # dt_apply calls and its local indirect call).
+  # agree on every seed): under gcc --coverage, seed 5 must execute a
+  # dt_apply call and its local indirect call, so that moving them into
+  # an untaken branch fails here, not only the spelling.
   py "$here/gen_slice.py" --seed 0 --size large --features +fnptr,+loops,+switch > "$out/fnptr-l0.c"
   py "$here/gen_slice.py" --seed 5 --size medium --features +fnptr,+loops,+switch > "$out/fnptr-m5.c"
   pin_ok=1
@@ -341,9 +342,15 @@ if [ "$real_slice" -eq 1 ]; then
     [ "$(grep -c 'dt_apply(' "$f")" -ge 2 ] && grep -qE 'int \(\*fp[0-9]+\)\(int, int\) = ' "$f" \
       && grep -qE '= fp[0-9]+\(' "$f" || pin_ok=0
   done
+  cov="$out/fnptr-m5-cov"; mkdir -p "$cov"
+  if [ "$pin_ok" -eq 1 ] && ( cd "$cov" && cp ../fnptr-m5.c m5.c && gcc --coverage -O0 -w -c m5.c -o m5.o \
+       && gcc -O0 -w -c "$here/rt.c" -o rt.o && gcc --coverage m5.o rt.o -o m5 && { ./m5 > /dev/null; true; } \
+       && gcov -t m5.c 2>/dev/null > m5.gcov ) \
+     && grep -qE '^ *[1-9][0-9]*\*?: +[0-9]+:.*dt_apply\(' "$cov/m5.gcov" \
+     && grep -qE '^ *[1-9][0-9]*\*?: +[0-9]+:.*= fp[0-9]+\(' "$cov/m5.gcov"; then :; else pin_ok=0; fi
   if [ "$pin_ok" -eq 1 ] \
      && dt slice --seeds 5:6 --features +fnptr,+loops,+switch > "$out/real-slice-fnptr-m5.log" 2>&1
-  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local, and pass the real slice check"
+  then pass "the pinned function-pointer seeds (large 0, medium 5; +fnptr,+loops,+switch) call dt_apply and a function-pointer local (medium 5 executes both, by gcov), and pass the real slice check"
   else fail "the pinned function-pointer seeds: $(tail -1 "$out/real-slice-fnptr-m5.log" 2>/dev/null)"; fi
 else skip "real slice check of generated programs (lean-cc has no frontend yet: lexical check only)"; fi
 

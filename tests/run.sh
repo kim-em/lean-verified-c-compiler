@@ -4498,6 +4498,24 @@ for t in "variadic-double:7:slice.type:a variadic argument of 'printf' has type 
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
+# Fixtures with two refusals of one ID, each its own witness (#908's
+# '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
+# variadic function type, Slice.checkFunType and the parameter object's
+# check): each is asserted at its own line, so that dropping either one
+# fails. From the loop's run.
+dc="'&*' of a function call's result"
+for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
+         "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
+         "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
+         "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
+         "fnptr-sig-variadic:9:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-variadic:9:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).

@@ -1078,7 +1078,8 @@ by `tests/run.sh`) check:
 - the generators are seed-reproducible, and their output passes the
   lexical check and, whenever `lean-cc` has the frontend, the real slice
   check (360 differential programs, 200 ABI pairs); the opt-in function
-  pointers are rejected by both;
+  pointers (`+fnptr`) pass both too, the lexical check with its
+  function-pointer allowance, since fn-ptr F3b-i;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the

@@ -4,9 +4,11 @@
    back a function of the unit with one. */
 #include <stdarg.h>
 typedef int (*callback)(int);
-/* A store after each callback's call keeps gcc from making it a
-   sibling call (a tail jump, outside the ordinary call-in boundary,
-   docs/design/CODE-MODELS.md): the callback returns here. */
+/* In a helper that would otherwise return its callback's result
+   directly, a store after the call keeps gcc from making it a sibling
+   call (a tail jump, outside the ordinary call-in boundary,
+   docs/design/CODE-MODELS.md): the callback returns here. (fsumv's
+   accumulation and loop already keep work after its calls.) */
 volatile int fenv_seen;
 int fapply(int (*f)(int), int x) { int r = f(x); fenv_seen = r; return r; }
 int fvia(int (*g)(int (*)(int), int), int (*f)(int), int x) { int r = g(f, x); fenv_seen = r; return r; }
