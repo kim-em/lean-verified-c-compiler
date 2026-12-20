@@ -36,6 +36,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
+| `atomic` | `Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` (`AtomicStep`; docs/design/ATOMICS.md) |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
@@ -129,6 +130,21 @@ theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : No
 /-- Memories with the same blocks have the same volatile range lists. -/
 theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
   fun b blk hb => hv b blk (h ▸ hb)
+
+/-- The new value an atomic read-modify-write installs (`Instr.armw`),
+from the old value `v` and the operand `y`, at IR type `t`: the operand
+for `xchg`, and for the integer operations the result at the object's
+width, wrapping (the locked instructions of docs/design/CONCURRENCY.md
+7.1). The C operation's own undefined cases (a signed overflow of `+=`,
+6.5p5) are the source's: the lowering's proof meets them there. -/
+def ARmwOp.apply : ARmwOp → Sty → Val → Val → Option Val
+  | .xchg, _, _, y => some y
+  | .add, .int w s, .int a, .int b => some (.int (convTo w s (a + b)))
+  | .sub, .int w s, .int a, .int b => some (.int (convTo w s (a - b)))
+  | .and, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a &&& BitVec.ofInt w.n b).toNat))
+  | .or, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a ||| BitVec.ofInt w.n b).toNat))
+  | .xor, .int w s, .int a, .int b => some (.int (convTo w s (BitVec.ofInt w.n a ^^^ BitVec.ofInt w.n b).toNat))
+  | _, _, _, _ => none
 
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
@@ -283,6 +299,32 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       m.SameObj (m.norm pv) (m.norm qv) m' bk o₁ o₂ → 0 < sz → ((o₁ : Int) - o₂) % sz = 0 →
       FitsSigned 64 (((o₁ : Int) - o₂) / sz) →
       InstrStep X ρ (.ptrDiffDyn x p q stride) m (ρ.set ⟨_, x⟩ (.int (((o₁ : Int) - o₂) / sz))) m'
+  -- Milestone 9 (docs/design/ATOMICS.md): the atomic operations, one
+  -- thread. Their orders change nothing (`C.Mem.ALoad`, `C.Mem.AStore`,
+  -- `C.Mem.ARmw`); an order the operation does not allow is the source's
+  -- undefined behaviour, which the lowering never emits.
+  /-- An atomic load (`C.AtomicStep.load`, `Mem.ALoad`): `Mem.Load` at
+  the object's chunk and alignment; a character object is read as its
+  chunk, with no pick (`Mem.ALoad` is `Mem.Load`, not `Mem.LoadV`). -/
+  | aload {t : Sty} {x : Temp t} {p : Expr .ptr} {al o m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      m.Load (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.aload x p al o) m (ρ.set ⟨_, x⟩ v) m'
+  /-- An atomic store (`C.AtomicStep.store`, `Mem.AStore`): `Mem.Store`,
+  undefined for a read-only object (6.7.3p6). -/
+  | astore {t : Sty} {p : Expr .ptr} {e : Expr t} {al o m q v b off m'} : p.eval X ρ = some (.ptr q) →
+      e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.astore p e al o) m ρ m'
+  /-- An atomic read-modify-write (`C.AtomicStep.exchange`,
+  `C.AtomicStep.rmw`, `Mem.ARmw`): the read of the old value `v` and the
+  write of `op.apply t v y` in one step, nothing between them; `x` gets
+  the old value. -/
+  | armw {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {e : Expr t} {al o m q y b off m₁ v z m₂} :
+      p.eval X ρ = some (.ptr q) → e.eval X ρ = some y → m.Load (Cfg.chunkOf t) al q b off m₁ v →
+      op.apply t v y = some z → m₁.Store (Cfg.chunkOf t) al q z b off m₂ →
+      NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.armw op x p e al o) m (ρ.set ⟨_, x⟩ v) m₂
+  /-- A fence (`C.AtomicStep.fence`): nothing, with one thread. -/
+  | afence {o m} : InstrStep X ρ (.afence o) m ρ m
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose

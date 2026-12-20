@@ -560,7 +560,8 @@ def instrDst : IR.Instr → Option ATemp
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. => none
+  | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -862,9 +863,11 @@ inductive FSig where
   | vload (t : Sty)
   | vstore (t : Sty)
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
-  `Cfg.Inst.dynAlloc`, `alloca`): selection refuses them, through
-  `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5; their
-  fixed rule emits no code and is never reached from a checked unit. -/
+  `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
+  through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
+  (the dynamic forms) and PR A3 (the atomic operations); their fixed
+  rule emits no code and is never reached from a checked unit. -/
   | dyn
   deriving DecidableEq, Repr
 
@@ -953,7 +956,7 @@ instance : HasSig IR.Instr where
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf

@@ -51,6 +51,9 @@ def instrSlots : IR.Instr → List SlotId
   | .vstore p v _ => exprSlots p ++ exprSlots v
   | .ptrAddDyn _ p k _ st => exprSlots p ++ exprSlots k ++ exprSlots st
   | .ptrDiffDyn _ p q st => exprSlots p ++ exprSlots q ++ exprSlots st
+  | .aload _ p _ _ => exprSlots p
+  | .astore p v _ _ | .armw _ _ p v _ _ => exprSlots p ++ exprSlots v
+  | .afence _ => []
 
 /-- The symbols an expression names. -/
 def exprSyms : {t : Sty} → Expr t → List SymRef
@@ -74,6 +77,9 @@ def instrSymsIR : IR.Instr → List SymRef
   | .vstore p v _ => exprSyms p ++ exprSyms v
   | .ptrAddDyn _ p k _ st => exprSyms p ++ exprSyms k ++ exprSyms st
   | .ptrDiffDyn _ p q st => exprSyms p ++ exprSyms q ++ exprSyms st
+  | .aload _ p _ _ => exprSyms p
+  | .astore p v _ _ | .armw _ _ p v _ _ => exprSyms p ++ exprSyms v
+  | .afence _ => []
   | .call .. => []
 
 /-! ### Code naming slots and symbols of given sets -/

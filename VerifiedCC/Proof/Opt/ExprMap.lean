@@ -124,6 +124,10 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrAddDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrDiffDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.aload <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.astore <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.armw <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | exact InstrStep.afence
 
 theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
