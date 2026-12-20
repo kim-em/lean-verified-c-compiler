@@ -1107,9 +1107,13 @@ def litSlots (x : String) (ty : QualType) (steps : List InitStep) : List RExpr :
 expression `e` is evaluated: held for every store whose value expression
 is `e` (equal as terms; the frontend's `BEq` on expressions is opaque to
 the logic, so it is not used). The frontend gives each element of a GNU
-range designator whose value has no side effects a store of the same
-expression, at the same source position (`[0 ... 1] = i`), which GCC
-evaluates once; two expressions written separately differ in their
+range designator whose value has no side effects and reads no object,
+for each expression leaf of the value, a store of the same expression, at the same source position (`[0 ... 1] =
+7`; a leaf of a range of more than one element that reads an object or
+has side effects it holds in a `__range.N` temporary, assigned at its
+first surviving store, since its decision 56), whose value GCC's range
+shares (it may compute an address again at each store, with the same
+result); two expressions written separately differ in their
 positions (`Expr.loc`), so only a range's share a value. -/
 noncomputable def litHold (v : Val) (e : Ast.Expr) : List InitStep → List RExpr → List RExpr
   | .store _ e' :: sts, h :: hs =>
@@ -1389,7 +1393,7 @@ format has no rule). -/
   admitted, which the intake does not do (it refuses `fabs` at every type,
   `slice.expr`). A change that admits `fabsl` revisits this premise. -/
   | fltBuiltin {b args nm fe ty a fp m op r} : fltBuiltinOp b = some op →
-      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op a r →
+      (b = .sqrt → sqrtDomainError a = false) → X86Float.C.Double.UnPermitted op (.ofBits a) (.ofBits r) →
       ty.ty = .float .double →
       Red X (.op (.builtin b args nm fe) ty [.val (.f64 a) fp]) m (.val (.f64 r) fp.settleCall) m
   /-- `!e` (C11 6.5.3.3p5). -/
