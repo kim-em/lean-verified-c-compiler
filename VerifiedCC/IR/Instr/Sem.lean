@@ -94,19 +94,22 @@ access by the lvalue that designates the object. The C semantics'
 `RedUB.volObj` (`VolTouch`) does so when it can name and locate the
 object and the access fits its layout, and otherwise falls back to
 byte overlap (`VolHit`). So `u.i = 1` of a union with a volatile member
-is defined in the C semantics (#959), as is the initialisation of a
-volatile object (6.7.9p11), while a store through a saved `int *p =
+is defined in the C semantics (#959), as is the initialisation
+`volatile int v = 1` (6.7.9p11; `Step.initVol`, whose value has an ABI
+form, `VolAbi`: a volatile `_Complex` or a whole volatile aggregate
+initialiser has no step there), while a store through a saved `int *p =
 &u.i` goes wrong there by the fallback (`union_ptr_residual_ub`), though
 C17 defines it. It adds no undefined behaviour to an accepted program
 because no memory the lowering's simulation meets has a nonempty
-volatile range list (`NoVolMem`: the startup memory, `novol_init_of`,
-and each step, `InvAt.novol`; volatile part (c), c-1c-ii). Admitting
+volatile range list (`NoVolMem`: the startup memory of units that lower
+and link, `Linked.WF`, from a valid `InitMem`, `novol_init_of`; and each
+step, `InvAt.novol`; volatile part (c), c-1c-ii). Admitting
 volatile objects (c-3) must tell the two source branches apart, not
 read source undefinedness off byte overlap. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
 
-/-- A block with no volatile bytes has none an access hits. -/
+/-- A block whose volatile range list is empty has no byte an access hits. -/
 theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
     (h : ∀ blk, m.blocks b = some blk → blk.volatile = []) : NoVolHit m b off n := by
   intro blk hb ⟨_, r, hr, _⟩
@@ -117,15 +120,16 @@ theorem NoVolHit.of_nil {m : Mem} {b : BlockId} {off n : Nat}
 (`Block.volatile = []`), which is stronger than having no volatile byte
 (a list holding only empty ranges hits nothing). The lowering's proof
 keeps it of the C memories its simulation meets (`InvAt.novol`), from
-an accepted unit's startup memory (`novol_init_of`); the bridge only
+the startup memory (a valid `InitMem`) of units that lower and link,
+`Linked.WF` (`novol_init_of`); the bridge only
 carries Cfg's `NoVolHit` premises through the steps it rebuilds. -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → blk.volatile = []
 
-/-- In a memory with no volatile byte, no access hits one. -/
+/-- In a memory whose blocks' volatile range lists are empty, no access hits a volatile byte. -/
 theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : NoVolHit m b off n :=
   .of_nil (h b)
 
-/-- Memories with the same blocks have the same volatile bytes. -/
+/-- Memories with the same blocks have the same volatile range lists. -/
 theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
   fun b blk hb => hv b blk (h ▸ hb)
 

@@ -1709,7 +1709,9 @@ assumes of the other code in the process:
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
   The slice refuses `volatile` on the objects and accesses it checks (an
-  unused declaration or table entry is not checked), so no compiled
+  unused declaration, and an unused table entry's members, are not
+  checked for it; the incomplete-entry check covers the whole table),
+  so no compiled
   unit's linked modelled storage has a volatile byte yet.
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded

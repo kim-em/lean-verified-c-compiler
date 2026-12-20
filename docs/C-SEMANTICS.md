@@ -7267,8 +7267,13 @@ structure or union is used (an object of it, `Slice.checkCompObj`; a
 member access, `Slice.checkMember`; pointer arithmetic on a pointer to
 it). Foreign storage is the only other way to hold one: an object of
 the environment with a linked symbol has the volatile bytes its
-declarations in our units give (`InitBlock.objEnv`), and those name it
-with a type the intake has checked; untracked foreign storage (a
+declarations in our units give (`InitBlock.objEnv`), used or not. The
+intake checks the used ones; an unused one (say `struct S; extern
+struct S g;`, left unused) is compatible with a checked one
+(`Linked.WF`, 6.2.7p1-2), and since it may be incomplete, whose members
+`C.CompMatch` does not compare, the intake refuses an incomplete table
+entry that lists members (`Slice.checkIncomplete`), so it contributes
+no volatile byte either; untracked foreign storage (a
 foreign unit's private static, `EnvStatic`, and a block announced by
 `EnvOp.alloc`) has none (tests `tests/intake/reject/union-volatile-member.c`,
 `union-volatile-member-ptr.c`, `union-volatile-char-arith.c`, `nested-union-volatile.c`,
@@ -7279,12 +7284,17 @@ statement too, `asm-volatile-union-output.c`). A slice
 that admits volatile members must remove them first. *Less defined than C17 (6.7.3p6, 6.7.2.1p15, p16, p18, 6.5p7): kept out by* `slice.type` and `slice.member` (`Slice.memberOk`; tests/intake/reject/union-volatile-member.c, union-volatile-member-ptr.c, union-volatile-char-arith.c, nested-union-volatile.c, struct-volatile-enum-member.c, union-volatile-enum-member.c, flexarray-volatile-enum.c, union-flex-volatile-copy.c, memcpy-union-whole.c, union-enum-compat-cast.c, union-char-cast-member.c, struct-volatile-bitfield-ptr.c) and `slice.asm` (tests/intake/reject/asm-volatile-union-output.c). The
 slice keeps enumerated types out of structures and unions
 (`Slice.memberOk`). A volatile bit-field has the bytes its bits are in,
-from the frontend's layout of its storage unit, so a character access to
-one of them is undefined, also where the byte holds another bit-field's
-bits (`volRanges_bitfield`); an unnamed bit-field is padding, not a
+from the frontend's layout of its storage unit (`volRanges_bitfield`):
+the ranges identify the bytes for the overlap check, so a character
+access to one of them that the model judges by its bytes is undefined,
+also where the byte holds another bit-field's bits, while a named
+access whose designation the model recovers (`u.c` of a union with
+such a bit-field) is judged by that designation (`VolTouch`, 6.5.2.3p3,
+6.7.3p7); an unnamed bit-field is padding, not a
 member (6.7.2.1p12), and has no volatile bytes, whatever its type
 (`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`) of the
-structures and unions it checks (an unused table entry is not checked), so no compiled
+structures and unions it checks (an unused table entry's members are not checked for
+volatile, though `Slice.checkIncomplete` scans the whole table), so no compiled
 program's modelled storage reaches these cases. The ranges are set at each allocation from the declared
 type, with no default: `AllocLocals` and `BindParams` (`volRanges` of
 the object's or parameter's type); the startup blocks

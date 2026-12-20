@@ -39,7 +39,7 @@ theorem _root_.VerifiedCC.IR.NoVolMem.memEq {mC mL : Mem} (hm : MemEq mC mL) (h 
 theorem _root_.VerifiedCC.IR.NoVolMem.memEq' {mC mL : Mem} (hm : MemEq mC mL) (h : NoVolMem mL) : NoVolMem mC :=
   .of_blocks hm.blocks h
 
-/-- An access to a block with no volatile byte hits none. -/
+/-- An access to a block whose volatile range list is empty hits no volatile byte. -/
 theorem _root_.VerifiedCC.IR.NoVolHit.of_block {m : Mem} {b : BlockId} {blk : Block} {off n : Nat}
     (hb : m.blocks b = some blk) (h : blk.volatile = []) : NoVolHit m b off n :=
   .of_nil fun blk' h' => by rw [hb] at h'; cases h'; exact h

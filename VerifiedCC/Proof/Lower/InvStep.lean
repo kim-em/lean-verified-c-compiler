@@ -322,10 +322,10 @@ theorem ObjsNoVol.params {ps : List Program} [Profiles ps] (h : ObjsNoVol ps) {u
     ∀ p ∈ body.params.toList, ∀ n, C.volRanges Target.x86_64_linux ((srcL ps).comps u) n p.var.type = [] :=
   fun p hp n => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n
 
-/-- **Every step of the C semantics keeps every block free of volatile
-bytes**, given the objects of the units' definitions none
-(`ObjsNoVol`): the other operations keep each block's volatile bytes, or
-allocate blocks with none (`noVolMem_red`, `noVolMem_envOps`, …). -/
+/-- **Every step of the C semantics keeps every block's volatile range
+list empty** (`NoVolMem`), given empty ones for the objects of the units'
+definitions (`ObjsNoVol`): the other operations keep each block's
+volatile range list, or allocate blocks with an empty one (`noVolMem_red`, `noVolMem_envOps`, …). -/
 theorem noVolMem_step (hV : ObjsNoVol ps)
     (hnv : ∀ {u sym d body}, (srcL ps).funDefIn u sym = some (d, body) → d.type.variadic = false)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl ps s) :

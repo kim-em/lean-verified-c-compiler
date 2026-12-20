@@ -1251,7 +1251,7 @@ theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef 
 
 /-! ### An ordinary access is undefined on a volatile byte (`NoVolHit`)
 
-A 16-byte block of four `int` words whose second word (bytes 4 to 8)
+A 16-byte block of four `int` words whose second word (bytes `[4, 8)`)
 is marked volatile, the layout of `struct { int a; volatile int b;
 int c, d; }` on the target (an `int[4]` cannot have it: its elements
 share one qualification, C17 6.7.6.2p1, 6.7.3p10, N1570's p9). By the

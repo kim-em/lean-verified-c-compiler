@@ -10,9 +10,12 @@ import VerifiedCC.IR.Instr.Sem
 # No volatile bytes in the objects of units that lower
 
 The intake refuses volatile qualifiers on the objects and accesses it
-checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration or
-an unused table entry is not checked, while a member access or pointer
-arithmetic checks the pointee's layout, `checkMember`), so the objects the units allocate have no volatile ranges
+checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration, and
+an unused table entry's members, are not checked for volatile, while
+the incomplete-entry check, `Slice.checkIncomplete`, covers the whole
+table; a member access checks the pointee's layout, `checkMember`, and
+arithmetic on a pointer to a structure or union its pointee,
+`checkPtrComp`), so the objects the units allocate have no volatile ranges
 (`C.volRanges`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
@@ -29,9 +32,11 @@ arithmetic checks the pointee's layout, `checkMember`), so the objects the units
   `correctAt` derives it from the intake (`Slice.checkIncomplete`,
   `check_incompleteAt`).
 
-The route: `volRanges` of a type with no volatile part whose structures
-and unions are in a set `G` closed under `heldComps`, whose entries'
-members have no volatile part, is `[]` (`volRanges_nil`, through
+The route: `volRanges` of a type `t` with `hasVolatile t = false` (its
+own and its array elements' qualifiers) whose structures and unions are
+in a set `G` closed under `heldComps`, whose entries' members `m` have
+`hasVolatile m.type = false`, is `[]` (the recursion into a member's
+structures is the closure, not `hasVolatile`) (`volRanges_nil`, through
 `volRangesWith_nil`, `compRanges_nil` and the memo's `compMemo_nil`).
 For the slice's own entries `G` is `GoodC` (from `Slice.compOk`,
 `deepAll_reach`); across units, the entries related by the link's
@@ -82,7 +87,9 @@ theorem volRangesWith_nil (T : Target) (cs : Array Composite) (tab : Nat → Lis
 /-- Merging no ranges gives none. -/
 theorem mergeRanges_nil (n : Nat) : mergeRanges (n + 1) [] [] = [] := by simp [mergeRanges]
 
-/-- An entry whose members have no volatile part has no volatile ranges
+/-- An entry whose members `m` have `hasVolatile m.type = false` (their
+own and array elements' qualifiers; a member's own structures are the
+memo's, `tab`) has no volatile ranges
 when `tab` is pointwise `[]` (every arm of `compRanges`, and both folds). -/
 theorem compRanges_nil (T : Target) (cs : Array Composite) {tab : Nat → List (Nat × Nat)}
     (htab : ∀ c, tab c = []) {d : Composite} (hm : ∀ m ∈ d.members.toList, hasVolatile m.type = false) :
@@ -230,9 +237,10 @@ theorem compMemo_nil {α : Type} {cs : Array Composite} {deps : Composite → Li
         rw [htab, hf]
         exact ⟨rfl, insert_nil hm' _⟩
 
-/-- **No volatile ranges** for an object of type `t` with no volatile
-part whose structures and unions are in a set `G` closed under
-`heldComps` whose entries' members have no volatile part
+/-- **No volatile ranges** for an object of type `t` with
+`hasVolatile t = false` whose structures and unions are in a set `G`
+closed under `heldComps` whose entries' members `m` have
+`hasVolatile m.type = false` (the closure handles the recursion)
 (`volRangesWith_nil`, `compRanges_nil`, `compMemo_nil`). -/
 theorem volRanges_nil {T : Target} {cs : Array Composite} (G : Nat → Prop)
     (hG : ∀ c d, G c → cs[c]? = some d →
@@ -282,8 +290,9 @@ theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Sli
   simp only [Frontend.Slice.memberOk, Bool.and_eq_true, Bool.not_eq_true'] at this
   rw [hasVolatile_eq]; exact this.1.1.1.1.2
 
-/-- `GoodC` is closed under `heldComps`, and its entries' members have no
-volatile part. -/
+/-- `GoodC` is closed under `heldComps`, and its entries' immediate
+member types have `hasVolatile = false` (the closure covers the
+members' own structures and unions). -/
 theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : GoodC cs c) (hd : cs[c]? = some d) :
     (∀ c' ∈ heldComps d, GoodC cs c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   obtain ⟨d', hd', hok⟩ := hc c (.refl c)

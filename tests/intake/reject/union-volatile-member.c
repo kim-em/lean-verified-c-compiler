@@ -3,9 +3,11 @@
    semantics judges an access by the bytes when it no longer has the
    lvalue's designation, as for the saved `p` here (it keeps it for
    `*(&u.i)`, C17 6.5.3.2p4), and would find them volatile, though C17
-   defines the store; the slice
-   keeps every volatile member out (Slice.memberOk), so no accepted
-   program reaches it.
-   expect: slice.type */
+   defines the store; the slice refuses the volatile members of the
+   structures and unions it checks (Slice.memberOk), here at the member
+   access that takes the address (`slice.member`; `&u.i` is also
+   refused as a union member's address, `slice.union-addr`, with or
+   without the `volatile`), so no accepted program reaches it.
+   expect: slice.member */
 union uv { volatile int v; int i; };
 int f(void) { union uv u = {0}; int *p = &u.i; *p = 1; return 0; }
