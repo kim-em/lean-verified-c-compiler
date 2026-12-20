@@ -776,7 +776,9 @@ that checks nothing. A unit of declarations alone never appears
 discarded, so a link whose recorded units are declarations alone gets
 the note above; and an image with no
 symbol table at all (fully stripped) is refused by the ELF reader
-(`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
+(`Elf.Error.noSymtab`) when the image comparison runs (a link that kept
+none of its recorded units, or whose kept units are declarations alone,
+gets the note instead, stripped or not). Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its

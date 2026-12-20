@@ -1683,13 +1683,17 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 A GNU range designator (`[lo ... hi] = x`) gets a `__range.N` temporary
 (`checkLocal`) only in a function, when it places more than one element
 (`lo < hi`) and the frontend's conservative classifier deems `x` to have
-side effects (it deems every call to have them, even one with none).
-Otherwise the frontend gives each element of the range a
-store of the same elaborated `x`, at the same position, so in the
-initialiser of an automatic object's declaration `x` is evaluated once
-per element (the steps below; a compound literal's pending stores of
-one term share one evaluation instead, `Red.litHold`, and a static
-object's initialiser has only constant expressions, C17 6.7.9p4). GCC's
+side effects (it deems every ordinary call, a `.call` node, to have
+them, even one with none; a builtin such as `__builtin_bswap32(x)` it
+may judge by its arguments). Otherwise the frontend replicates `x`: an
+expression becomes a store of the same elaborated `x` at each element
+of the range, at the same position (a string literal initialising a
+character array becomes a string step, `InitStep.string`, at each
+instead), so in the initialiser of an automatic object's declaration a
+replicated expression store is evaluated once per element (the steps
+below; a compound literal's pending stores of one term share one
+evaluation instead, `Red.litHold`, and a static object's initialiser
+has only constant expressions and string literals, C17 6.7.9p4). GCC's
 documentation promises only that its side effects happen once; GCC can
 recompute a side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics

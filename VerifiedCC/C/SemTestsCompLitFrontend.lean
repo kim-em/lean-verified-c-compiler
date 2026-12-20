@@ -408,8 +408,11 @@ theorem frontend_stmt_expr_jump_into : True := by
 /-- A GNU range designator whose value the frontend deems free of side
 effects, `(int[3]){[0 ... 1] = i, [2] = ++i}`, is replicated: a store
 per element of the range, each with the same value expression (here
-`i`; checked here with the frontend's `==` on expressions, and that
-`++i`'s differs). The semantics' hold step (`Red.litHold`) holds the
+`i`). Checked here: that the literal has exactly three steps, all
+stores, that the first two stores' expressions are equal by the
+frontend's `==` on expressions and the third's differs from the
+second's; the stores' paths and the expressions' forms (`i`, `++i`)
+are not inspected. The semantics' hold step (`Red.litHold`) holds the
 value evaluated for one of these stores for every pending store with
 the same expression term (`litHold`, `SemTestsCompLit.lit_range_once`), so
 it is evaluated once, as GCC 11.5 at `-O0` does, and a sibling's `++i`

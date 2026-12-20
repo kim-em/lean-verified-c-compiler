@@ -303,13 +303,16 @@ literals share the storage that C17 6.4.5p7 allows them to share: every
 literal is a block of its own, and a consistent placement puts two
 blocks whose lifetimes overlap at disjoint addresses
 (docs/C-SEMANTICS.md, *Model choice: distinct storage*). So the pinned
-memory (`pin`, whose `pins` put each literal's block at its label's
-address) has a consistent placement only if the link gives the literals'
-labels disjoint storage: the compiler must merge no literals (no
-`SHF_MERGE` string sections, no tail merging), and `Compile.compileObj`
-merges none (`Main.pin_consistent`, under the statements' premises).
-Letting literals share storage would change the memory model, not this
-definition.
+memory (`pin`, whose `pins` put each literal's block whose label the
+link places at that label's address, and say nothing of a literal whose
+label it does not place) has a consistent placement only if the link
+gives any two literals whose labels it places disjoint storage: the
+compiler must merge no literals (no `SHF_MERGE` string sections, no tail
+merging). For `Compile.compileObj`, under the statements' premises, the
+pinned memory has a consistent placement (`Main.pin_consistent`): emission
+gives each literal its own label and the layout gives the labels
+disjoint extents. Letting literals share storage would change the
+memory model, not this definition.
 
 So a pointer that a foreign component stores at startup in an object our
 units declare and use (a relocated `int *p = &x;`, `p` a symbol whose

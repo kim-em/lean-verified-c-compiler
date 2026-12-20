@@ -859,9 +859,15 @@ design note before its first PR*.
   semantics, IR and lowering; not TRUSTED. Its allocation sequence probes every page,
   and the slice proves the dynamic outcome itself (size and alignment
   arithmetic, exact-page boundaries, a request within the allocation
-  size domain (`16 + vlaBytes n ≤ addrBound`; outside it a hand-built
-  request such as `UINT64_MAX` can round to a zero distance and need
-  not fault) whose reservation does not fit the machine stack reaching the
+  size domain, where the source block fits (`Block.Fits`: `vlaAlign al +
+  vlaBytes n ≤ addrBound` for a VLA, whose alignment `al` may be
+  stronger than 16, and `allocaAlign + vlaBytes n ≤ addrBound`, that is
+  `16 + vlaBytes n`, for `alloca`; outside it a hand-built request such
+  as `UINT64_MAX`, if its size were rounded up to 16 modulo `2 ^ 64`
+  first, adding 15 and masking, would become a zero distance and need
+  not fault, while the companion's sequence given it unrounded borrows
+  on `%rsp - size` and takes its `ud2` path, `dynHead`), whose
+  reservation does not fit the machine stack reaching the
   witnessed guard fault, and restoration on the scope exits
   it supports, under both lifetime rules: a VLA's storage ends when
   execution leaves its declaration's scope, C17 6.2.4p7, while `alloca`

@@ -417,10 +417,13 @@ Steps:
   when the bit lies in the word at `rsp - 8` (`0 ≤ rcx < 64`: it accesses
   the bytes `btc qword [rsp - 8], 0` does), and not when the word offset
   moves the address (`rcx = 64` accesses `rsp`). At a narrower address
-  size both conditions apply, the word offset being added modulo the
-  address size before the zero extension: `bt dword [esp - 8], ecx` is a
-  stack access exactly when `rsp - 8` lies below `2^32` and
-  `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
+  size the rule is the same equality of final addresses, the word
+  offset being added modulo the address size before the zero extension
+  (`StackAddr`, `opAddrOff`: a word offset of `2^32` bytes, from
+  `bt qword [esp - 8], rcx` with `rcx = 2^35`, vanishes there, and an
+  index can cancel a word offset); for `bt dword [esp - 8], ecx` it
+  comes to two conditions: it is a stack access exactly when `rsp - 8`
+  lies below `2^32` and `0 ≤ ecx < 32`. The base must be `rsp`: an explicit access through another
   register (`[rbx]` with `rbx` pointing into the guard) is never a stack
   access, whatever its address, since no stack access of the unit
   witnesses it (an instruction's implicit stack access is classified on
@@ -720,7 +723,7 @@ since a foreign definition may win: PR 18's third review); no
 object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
 `.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
-a non-`const` object (C17 6.7.3p7; a declaration and its definition have
+a non-`const` object (C17 6.7.3p7 (N1570's p6); a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
 extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
@@ -1391,10 +1394,14 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 A volatile event of the C semantics has one of two forms:
 `C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
-or, for a volatile atomic exchange, its one event
-`C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`,
-docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is the
-profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8):
+or, for a volatile atomic exchange the frontend keeps as an operation,
+its one event `C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`:
+an `.atomicExchange` without `buffer`, as for a lock-free object with a
+memory order known at translation time; one lowered to a `libatomic`
+call, `__atomic_exchange`, is a call instead; docs/C-SEMANTICS.md,
+*Atomics*). Which accesses make events is the
+profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
+(N1570's p7)):
 the initialisation of a volatile structure or union object, for one,
 makes none yet. *Matching* below has no case for
 `volRMW`, so no machine event matches it; the intake refuses every
@@ -1531,7 +1538,7 @@ source access is matched in order, and the target may make others.
 bytes, `Open.Ops.read` and `Open.Ops.write`, are its own operations,
 `EnvOp`s, not volatile events.) At the source, an access through a
 non-volatile lvalue that touches an object defined `volatile` is
-undefined (C17 6.7.3p7, `C.RedUB.volObj`, `C.VolTouch`), so an
+undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`, `C.VolTouch`), so an
 unmatched target access there, which ends the matched part, is allowed
 for the storage both models track: the objects of our units with static
 storage whose type has a volatile part (here) and whose blocks record
@@ -1645,8 +1652,13 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   neither (a host reading the units' state for ever after the last
   return) is outside the guarantee (PR 21's seventh review;
   docs/C-SEMANTICS.md, *Restrictions*, 10). A foreign global no unit
-  declares and uses (a use is a reference of a unit's definitions,
-  `C.usedSyms`, so a global only declared counts as undeclared) is in
+  declares and uses (a use is a reference `C.usedSyms` finds: in the
+  body of one of a unit's function definitions, or as an address in the
+  flattened initialiser of one of its object definitions, so `&x` in
+  `extern int x; _Bool b = &x;`, which only the typed initialiser keeps,
+  its flattened form being the byte 1, is none; docs/C-SEMANTICS.md,
+  *Linkage attributes and inline definitions*; a global only declared
+  counts as undeclared) is in
   the footprint where the linked model keeps
   its symbol with a nonempty modelled extent (`Open.objRanges`: a kept
   symbol of modelled size 0, a writable assembly `count` with no
@@ -1655,9 +1667,10 @@ docs/design/MUTATIONS.md (*Milestone 4, volatile, part (b)*).
   a target step (`Open.Ops.alloc` has no footprint check); in the
   source, under the statements' premise that `E.imageArea` covers the
   footprint, the allocation is a bad operation
-  (`C.Mem.EnvBadOps.allocBad`) when the return has an admissible shape
-  and its operations before the allocation are permitted, so the
-  guarantee ends at that return (`Open.footprint`); outside the
+  (`C.Mem.EnvBadOps.allocBad`) when the operations before it are
+  permitted, and the return is then a violation (`C.EnvViolation`, which
+  also asks the return's shape, `RetShape`), so the guarantee ends at
+  that return (`Open.footprint`); outside the
   image area, an announcement is still subject to the allocation's
   other guards (`Mem.EnvOps.alloc`, `Open.Ops.alloc`; *Restrictions*,
   8 (d)).

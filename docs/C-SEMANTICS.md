@@ -2353,9 +2353,13 @@ union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
 (`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
 collects the candidate pairs of those (`Driver.CLinkCheck.memberPairs`)
-and compares them member by member (`C.memberMatch`, `Linked.CompatTy`)
-as C17 6.2.7p1 does, but for the members' alignment specifiers, which
-`memberMatch` ignores (*Type compatibility*), so the comparison is not
+and compares them (`Linked.CompatTy`): member by member, by names,
+offsets, bit-field layouts and types (`C.memberMatch`), and with the
+same size and alignment (`C.CompMatch`). That is C17 6.2.7p1 with this
+model's layout requirement added (`struct S { char tag; char data[]; }`
+and the same with `char data[1]` are compatible in C17, of sizes 1 and 2,
+and not compatible here) and the members' alignment specifiers left out, which
+`memberMatch` ignores (*Type compatibility*); so the comparison is not
 what the restriction keeps out. The
 reasons differ by type. An enumerated value is carried through its
 compatible integer type, but no rule loads an enumerated object
@@ -9263,11 +9267,13 @@ return without the announcement) the returned address is rebuilt from
 the candidate blocks live and exposed at the return (`C.OfAbi.ptr`,
 `Mem.IntToPtr`). With none, as in `unannounced_no_provenance`, whose
 memory has no block, the pointer has empty provenance and its
-dereference is undefined (C17 6.5.3.2p4). The guarantee ends at the
-first use the pointer cannot support, such as that dereference, not at
-the return: in `int *p = get(); tick(); return *p;` the call of `tick`
+dereference is undefined in the model, although `x` is live and the
+pointer valid in C (6.2.4p2, 6.5.3.2p4): a restriction of the guarantee
+(restriction 8 (d)), not undefined behaviour of the program. The
+guarantee ends at the first use the model's pointer cannot support,
+such as that dereference, not at the return: in `int *p = get(); tick(); return *p;` the call of `tick`
 and its events come first, and a caller that discards `get()`'s result
-need never reach undefined behaviour. An exposed
+need never leave the guarantee. An exposed
 neighbour that ends at the address gives it one-past provenance, which
 supports no access, or, with an exposed object that begins there, an
 ambiguity; one that begins there can be dereferenced where the access
@@ -9806,8 +9812,10 @@ template rather than through an operand. Two cases:
   the address it gives back does not get `s`'s provenance in the
   semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
   which finds only exposed objects (an earlier conversion of `&s` to an
-  integer exposes `s`, C17 6.3.2.3p6, `Mem.PtrToInt`, and then the
-  output is rebuilt to `s`), so `p` does not designate `s` (at most it is one past an exposed neighbour that ends
+  integer, C17 6.3.2.3p6, exposes `s` in the model's provenance rules,
+  `Mem.PtrToInt`; the output is then rebuilt to `s` where `s` is the
+  only candidate, and to an ambiguity, `.amb`, whose later uses settle
+  on one of the two blocks, where an exposed object ends at `s`), so `p` does not designate `s` (at most it is one past an exposed neighbour that ends
   there, restriction 8 (d)), and dereferencing it to reach `s` is
   undefined in the semantics, although it is `s` in
   the compiled program. Such a program is not covered past that use
@@ -10197,11 +10205,13 @@ records 8, `_Alignas(0)` alone none), but both compare only the
 effective alignment;
 docs/TRUST.md, issue #91); the units
 were elaborated for the
-same target; an old-style definition (a K&R one, or `int f() { ... }`
-with no compatible prototype visible, which the frontend gives no
-prototype and `knr = false`; after a visible `int f(void);` the
-frontend gives the definition the composite type, prototyped, C17
-6.2.7p3) agrees with
+same target; an old-style definition (a K&R one, `knr = true`, or
+`int f() { ... }` when no declaration of it in its unit has a
+prototype, which the frontend gives no prototype and `knr = false`;
+when its unit also declares `int f(void);`, before or after the
+definition, the frontend keeps the composite type, prototyped, as the
+function's, C17 6.2.7p3, so `int f() { ... }` is then no old-style
+definition here, while a K&R one stays one) agrees with
 every declaration of it that has a prototype: no ellipsis, as many
 parameters, each compatible with the promoted type of the definition's
 parameter (6.7.6.3p15, 6.2.7p2; `Linked.WF.knrProto`,
@@ -11629,8 +11639,8 @@ verbatim (`Program.fileAsms`), but which the semantics does not look at
 The compiler's intake still refuses every common symbol and inline-only
 definition, and every symbol attribute (`SymbolAttrs`: a section, an
 alias, `weak`, `used`, a visibility) on a definition or on a declaration
-that a definition refers to: `Slice.checkAttrs` admits only the empty
-record and a lone `visibility` of `default` or `hidden` (`Slice.check`).
+that a definition refers to, but a lone `visibility` of `default` or
+`hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).
 An `aligned` attribute is no symbol attribute; it is recorded in the
 alignment, which the layout checks judge (`Slice.checkAlign`). It does not
 look at the attributes of other declarations. Those that are inert in
@@ -12280,11 +12290,16 @@ undefined). Model choices are marked *(choice)*.
 * **GNU range designators with side effects** (`[lo ... hi] = x`), in
   the initialiser of an automatic object (a static object's initialiser
   that the frontend elaborates is folded and flattened into its startup
-  bytes, `GlobalInit.flat`, with no temporary and no stores; but in a
-  function the frontend introduces the temporary before it folds, so
-  it refuses a block-scope static one whose shared value has a call
-  that is never evaluated, `static int a[2] = { [0 ... 1] = 0 && g() };`,
-  with `init.not-constant`, which GCC 11.5 accepts, C17 6.5.13p4): the
+  bytes, `GlobalInit.flat`, with no stores, and the final initialiser
+  reads no temporary; but in a function the frontend introduces the
+  temporary before it folds, so it refuses a block-scope static one
+  whose shared value has a call that is never evaluated, `static int
+  a[2] = { [0 ... 1] = 0 && g() };`, with `init.not-constant`, which
+  GCC 11.5 accepts, C17 6.5.13p4; and where later designators override
+  every element that reads it (6.7.9p19), `{ [0 ... 1] = 0 && g(), [0]
+  = 1, [1] = 2 }`, the initialiser folds to `{1, 2}` but the temporary
+  stays a local of the function, which the intake refuses,
+  `slice.range`, `Slice.checkLocal`): the
   frontend evaluates `x` once, into a temporary `__range.N`
   (`isRangeTempVar`) that the first store of the range assigns and the
   later ones read (lean-c-frontend `docs/AST.md`, *Initialisers*). The
@@ -14004,12 +14019,17 @@ element of an aggregate) stays in the typed part (since
 kim-em/lean-c-frontend#68): `int a[2]; _Bool f = a + 100;` has the
 flattened byte 1 and the typed `(_Bool)(a + 100)`, whose 6.5.6p8
 violation `InitExprsOK` sees, and so does `struct S { _Bool b; };
-struct S s = { a + 100 };`. A conversion to `_Bool` that is an
-evaluated operand of arithmetic or of a conditional, or that is in the
-initialiser of a scalar of another integer type, the frontend folds to
-its 0 or 1 in both representations (an arm of a conditional that is not
-selected is not evaluated, C17 6.5.15p4: `_Bool f = 1 ? 0 : (_Bool)(a +
-100);` folds the selected 0 alone), without checking the pointer arithmetic (6.5.6p8) or
+struct S s = { a + 100 };`. A conversion to `_Bool` that is not the
+top-level conversion of a scalar leaf but an operand the constant folder
+evaluates (`StaticInit.evalArith`: of an arithmetic operator, a
+comparison, a conversion, `!`, `&&`, `||` or a conditional), or that is
+in the initialiser of a scalar of another integer type, the frontend
+folds to its 0 or 1 in both representations: `_Bool f = 1 &&
+(_Bool)(a + 100);` and `_Bool f = !!(_Bool)(a + 100);` flatten to 1. An
+operand the folder does not evaluate is not folded either (C17
+6.5.13p4, 6.5.14p4, 6.5.15p4: `_Bool f = 1 ? 0 : (_Bool)(a + 100);`
+folds the selected 0 alone, and `0 && (_Bool)(a + 100)` gives 0 without
+the right operand), without checking the pointer arithmetic (6.5.6p8) or
 its index's overflow, so `int x = (_Bool)(a + 100);` and `_Bool f = 0 ?
 1 : (_Bool)(a + 100);` would hide undefined behaviour (the elaborated
 program has the folded value, not the 6.5.6p8 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
@@ -14083,10 +14103,14 @@ enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
-of every conversion to `_Bool` it still folds (an evaluated operand of
-arithmetic or of a conditional, in any static initialiser, and any one
-in the initialiser of a scalar of another integer type, an object or an
-aggregate's member or element), as it does for the whole initialiser
+of every evaluated conversion of a pointer to `_Bool` that its folding
+erases (an operand the constant folder evaluates, `!`, `&&`, `||` and
+the selected arm of a conditional included, in any static initialiser,
+and any one in the initialiser of a scalar of another integer type, an
+object or an aggregate's member or element; a test should check a
+selected logical operand, `1 && (_Bool)(a + 100)`, and a
+short-circuited one, `0 && (_Bool)(a + 100)`, which stays unevaluated),
+as it does for the whole initialiser
 of a `_Bool` scalar, aggregate leaves included, and for a pointer
 converted to an integer, then
 a repin, after which the token check is needed only for what the typed

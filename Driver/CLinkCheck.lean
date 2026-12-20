@@ -1147,8 +1147,10 @@ is variadic), while an old-style definition with an identifier list has
 parameters and fails. The empty list gives the definition no prototype,
 though, and the driver's intake refuses a function whose type has none
 (`Slice.checkFunType`): a unit with `int main() { ... }` passes intake
-only with a compatible `int main(void);` declaration before or after the
-definition, which the frontend's composite type makes prototyped. The definition must be one of the units checked here (compiled
+only with a compatible zero-parameter prototype of `main` in the same
+unit, before or after the definition (`int main(void);`, say, or
+`Main main;` after `typedef int Main(void);`): the frontend gives the
+definition the composite type, which is prototyped. The definition must be one of the units checked here (compiled
 in this invocation, or replayed as a checked unit: from an object's unit
 record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would

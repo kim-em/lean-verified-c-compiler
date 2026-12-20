@@ -506,11 +506,13 @@ end ForDecl
 C17 6.2.7p1 makes two structure or union types of two units compatible
 only if, where one member is declared with an alignment specifier, the
 corresponding member is declared with an equivalent one. The frontend
-records the largest explicit alignment of each kind a member's
-declaration gives (`Ast.Member.alignas`, `Ast.Member.gnuAligned`) apart
-from its effective alignment
-(`Ast.Member.align`), but the intake reads only the effective one, which
-it requires to be the member type's own (`Slice.memberOk`), and the link
+records the largest alignment a member's declaration requests with
+`_Alignas` (`Ast.Member.alignas`; none for `_Alignas(0)` alone, which
+has no effect, C17 6.7.5p6) and with `aligned` (`Ast.Member.gnuAligned`)
+apart from its effective alignment (`Ast.Member.align`), but the intake
+reads only the effective one, which, for a member that is no bit-field
+and whose type's alignment it computes (`Slice.memberAlign`), it
+requires to be the member type's own (`Slice.memberOk`), and the link
 check reads none of them (`C.CompMatch`, through `C.memberMatch`), so
 `_Alignas(4) int x` and `int x` look alike to the intake and to the link
 check. The driver therefore refuses any alignment

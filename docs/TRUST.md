@@ -1720,14 +1720,17 @@ assumes of the other code in the process:
   size of an array's element, or 1 for an element of no scalar size or
   an object that is no array (`Open.VolExtent.elems`,
   `Open.volsOf`, `Open.objAlignsOf`), and at an address lies inside
-  one foreign non-`.text` piece, disjoint from the other
-  declared objects, those of no size included; a volatile object with a
-  C size is disjoint from those of no size; an object declared only
-  without a size (in `Open.Iface.objAligns`, not in `objs`) that has an address
-  and whose symbol's size is zero or not a multiple of a `k` its rows
-  record fails it beside any other volatile object with an address,
-  while one some declaration gives a size is compared at that size
-  with no multiple check; it
+  one foreign non-`.text` piece; every volatile object at an address,
+  of a C size or not, is disjoint from the placed extents of the other
+  labels of three lists (`apart` in `Open.volsFit`): `Open.Iface.objs`, at their declared
+  sizes, the other volatile objects of no C size, and the objects
+  declared only without a size (in `objAligns`, not in `objs`), at
+  their symbols' sizes; such an object whose symbol's size is zero or
+  not a multiple of a `k` its rows record fails it beside any other
+  volatile object with an address, while one some declaration gives a
+  size is compared at that size with no multiple check, and two
+  volatile objects with a C size that none of the lists names (two of our
+  units' own) are not compared with each other; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -1818,7 +1821,8 @@ assumes of the other code in the process:
   block's size is the one the declarations give: with only
   `extern int a[];` in the units it is any positive whole number of
   `int`s (`objEnv`), so for a foreign `int a[4]` it may be one `int`,
-  and then the block does not cover the startup bytes of `p = a + 2`.
+  and then the address that `p = a + 2` holds at startup lies beyond
+  that block's one-past bound (C17 6.5.6p8).
   The placement of unrevealed blocks (internal statics) is the image's
   (PR 21's fourth review, issue #29): the source cannot choose an outcome
   of `&a + 1 == &b`, or an address, that the image cannot have, and

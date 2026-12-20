@@ -57,19 +57,27 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`); a call in elsewhere (no `C.CallInTarget`) is the
-  environment's violation there (`C.EnvViolation`) when the operations
-  it bundles are permitted (`C.Mem.EnvOps`) or themselves a violation
-  (`C.Mem.EnvBadOps`, which the operations decide in order: a violation,
-  such as a write to a byte of no writable shared block,
-  `EnvBadOps.writeBad`, decides the verdict before any later operation
-  is reached); one whose operations reach, before any violation, a read
-  that `C.Mem.ReadOK` does not admit (it disagrees with memory, or fails
-  at the byte's exposure or closure) is neither, and has no source step.
-  For a call in to a valid target, operations that fail at a read's
-  exposure or closure (`C.Mem.EnvPlaceFail`, which stops at that read,
-  whatever later reads disagree with memory) and have no result take
-  `C.Step.envPlaceUB` under its other premises. A callback from inside an external call (`qsort` calling our
+  `C.CallInShape`), judged in the memory after the operations the call
+  in bundles when they are permitted (`C.Mem.EnvOps`; `C.Step.callIn`,
+  so a call whose own read exposes its callee enters it,
+  `C.SemTestsCallInVis.callIn_after_reads`). A call in elsewhere (no `C.CallInTarget` in that
+  memory) is the environment's violation there (`C.EnvViolation`), as
+  is, whatever its target, a call in of the right shape
+  (`C.CallInShape` in the memory before its operations) whose operations are
+  themselves a violation (`C.Mem.EnvBadOps`). Along one derivation the
+  operations decide in order: a violation, such as a write to a byte of
+  no writable shared block, `EnvBadOps.writeBad`, decides the verdict
+  before any later operation is reached, and a read that `C.Mem.ReadOK`
+  does not admit (it disagrees with memory, or fails at the byte's
+  exposure or closure) ends the derivation. A response with no
+  derivation of either (each way of placing what its reads expose
+  reaches such a read before any violation) is no violation; its only
+  possible source step is `C.Step.envPlaceUB`, which judges the target
+  and arguments in the memory before the operations (`C.EnvRespOK`)
+  and applies when the operations fail at a read's exposure or closure
+  (`C.Mem.EnvPlaceFail`, which stops at that read, whatever later reads
+  disagree with memory) and have no result, under its other premises;
+  otherwise it has no source step. A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
@@ -170,13 +178,14 @@ open VerifiedCC.C (EnvOp)
 
 /-- The extent of an object with a volatile part (`Iface.vols`): `size n`,
 the `n` bytes its type gives it (`C.objSize`), or `elems k`, for an
-object of no C size (an array of unknown length that no declaration
-completes), the symbol table's size, which the loader assumption asks to
-be a positive multiple of the recorded `k` (`volsFit`, as
-`C.InitBlock.objEnv` asks of the environment's block): the element's
-scalar size (`C.scalarSize`), or `1` for an element of no scalar size
-(`volsOf`; also for an object of no C size that is no array), for which
-the multiple asks nothing. -/
+object of no C size (`C.objSize` is `none` and no declaration gives the
+object a size, `volsOf`: for example an array of unknown length that no
+declaration completes), the symbol table's size, which the loader
+assumption asks to be a positive multiple of the recorded `k`
+(`volsFit`, as `C.InitBlock.objEnv` asks of the environment's block).
+Only an array of unknown length whose element has a scalar size
+(`C.scalarSize`) records that size as `k`; every other object of no C
+size records the default `1`, for which the multiple asks nothing. -/
 inductive VolExtent where
   | size (n : Nat)
   | elems (k : Nat)
@@ -235,8 +244,8 @@ structure Iface where
   duration because the slice refuses `_Thread_local`), with their
   extent (`VolExtent`: the size their type gives them,
   or, for an object of no C size, the symbol table's size, a whole number
-  of the recorded `k`, the element's scalar size or `1` when it has
-  none, `volsFit`). Their bytes are the volatile ranges of the
+  of the recorded `k`, which is the element's scalar size for an array
+  of unknown length whose element has one and `1` otherwise, `volsFit`). Their bytes are the volatile ranges of the
   boundary relation's context (`volRangesOf`, `Abi.Ctx.volRanges`), not
   an input of the steps. -/
   vols : List (Label × VolExtent)
@@ -726,8 +735,10 @@ structure Boundary (I : Image) : Prop where
 object our units declare and no unit defines (`F.objs`) is at least as
 large as each of its declarations (`objsFit`). The check asks for no
 such symbol: a label with none, or with only a symbol marked as a
-function, passes it; that the symbol exists, at the declared address and
-kind, is `declsFit`'s (a). The C semantics gives such an object a block
+function, passes it; that the label resolves to an address, aligned to
+the declarations' alignment, with the declared extent inside a foreign
+piece that is not `.text`, and has an object symbol, is `declsFit`'s
+(a). The C semantics gives such an object a block
 of the declared size (`C.InitBlock.objEnv`), whose bytes the environment
 does not change unlisted; a foreign definition smaller than the
 declaration would leave bytes the units may access but the environment
@@ -826,10 +837,11 @@ def declsFit (L : Link.Linked) (F : Iface) : Bool :=
   (ourMentionsOf L).all fun l => (addrNat L l).isSome
 
 /-- **Every volatile object of no C size has the extent of a foreign
-object** (`volsFit`): an array of unknown length that no declaration
-completes (`VolExtent.elems k`, with `k` the element's scalar size, or
-`1` for an element of no scalar size, as `volsOf` records it) takes its
-extent from the symbol table (`volRangesOf`), and the C semantics gives it a
+object** (`volsFit`): an object of no C size (`VolExtent.elems k`:
+`C.objSize` is `none` and no declaration gives it a size, for example an
+array of unknown length that no declaration completes; `k` is the
+element's scalar size for such an array whose element has one, and `1`
+otherwise, as `volsOf` records it) takes its extent from the symbol table (`volRangesOf`), and the C semantics gives it a
 size the environment chooses, positive and a multiple of `k`
 (`C.InitBlock.objEnv`; C17 6.2.6.1p2, 6.2.5p20, 6.7.6.2p1). Rather than
 trust the symbol table, the loader assumption asks of each such object
@@ -851,8 +863,9 @@ trust the symbol table, the loader assumption asks of each such object
   label that has an address (`addrNat`). Compared with such an object
   of `F.objAligns` that `F.objs` does not list, the check fails when
   that object's symbol's size is zero, or not a multiple of the `k` its
-  entry records (the element's scalar size, or `1` when it has none, as
-  `objAlignsOf` records it): the
+  entry records (the element's scalar size for an array of unknown
+  length whose element has one, `1` otherwise, as `objAlignsOf` records
+  it): the
   symbol table does not give its extent, which `C.InitBlock.objEnv`
   makes a positive whole number of elements (Codex's sixth and seventh
   reviews). Unlike the first item, which every `VolExtent.elems` entry

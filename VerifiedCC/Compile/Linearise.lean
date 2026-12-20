@@ -56,8 +56,8 @@ An `exit` with fewer enclosing constructs than it names becomes
 (`Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)`), not for every input:
 `Lc.Ok` rules out such an `exit` and a `goto` to a label the body does
 not have (`Stmt.gotosOk`), whose jump would go to a block that does not
-exist or to one the linearisation generates (in a body with no labelled
-statement, `goto 0` jumps to the entry block, label `0`).
+exist or to one the linearisation generates (the body `.goto 0 []`
+alone jumps to its own entry block, label `0`).
 
 Owner: lane B.
 -/

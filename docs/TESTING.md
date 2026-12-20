@@ -35,9 +35,12 @@ program generator is fetched (see *Third-party generators*); the
 third-party test inputs are the c-testsuite corpus and the listed test
 files of the pinned lean-c-frontend (see *Corpora*), and the pinned real
 projects the build-systems tests build, expat, zlib and inih (*Build
-systems*). The workflows also fetch pinned third-party tools: CI fetches
-actionlint (*Nightly*), and the nightly job clones and builds Cerberus
-(`docs/design/CERBERUS-WITNESS.md`). Python is always run as `python3 -I`.
+systems*); `tests/run.sh`'s Lake area also uses a separately pinned
+Lean release, `tests/MANIFEST`'s `[lean-toolchain-v4-37-0]`
+(docs/DRIVER.md, *Lean's Lake*). The workflows also fetch pinned
+third-party tools: CI fetches actionlint (*Nightly*), and the nightly
+job clones and builds Cerberus (`docs/design/CERBERUS-WITNESS.md`).
+Python is always run as `python3 -I`.
 
 ## The compiler under test
 
@@ -474,16 +477,20 @@ them, `sizeof`, integer suffixes).
    another status than a refusal's (exit 1), else `invalid`.
    It links the reference with gcc and `rt.o` (`rt.c` compiled once by
    gcc, the runtime object of these links and of step 5's) and runs it.
+   A reference that does not link, or whose run times out or dies by a
+   signal, is `invalid`, and one that cannot be started is
+   `launch-fail`, at once: the seed ends there, before step 5, even when
+   step 2 has recorded a failure.
 5. If step 2 compiled, it links the compiler under test's object with
    gcc and `rt.o` and runs that executable; then, unless `--no-deliver`
    is given, it has the compiler under test deliver the program itself
    (`CC prog.c rt.o -o prog`, *The compiler under test*) and runs the
    delivered executable. A failed link or delivery is recorded, and
-   classified at step 9. Every run has a 10 s timeout. A program that
-   cannot be started at all (a launch failure, for instance an
-   executable on a `noexec` file system) is `launch-fail`, the reference
-   as soon as it is run: it is never turned into an exit status and
-   compared.
+   classified at step 9. Each run of steps 4 and 5 has the timeout
+   `--timeout`, 10 s by default (the sanitizer builds' runs of step 8,
+   four times it). A program that cannot be started at all (a launch
+   failure, for instance an executable on a `noexec` file system) is
+   `launch-fail`: it is never turned into an exit status and compared.
 6. If an interpreter is given, it gets the interpreter's verdict, and
    validates it (see *Interpreter hook*).
 7. It decides which observations (exit status and standard output) are
@@ -492,7 +499,7 @@ them, `sizeof`, integer suffixes).
    unique observation by construction, so without an interpreter, or
    with an inconclusive verdict, exact equality with gcc is required).
 8. It builds the program with every sanitizer that works on the host,
-   and runs each build. A build whose run shows any sanitizer report is
+   and runs each build (with four times the `--timeout`). A build whose run shows any sanitizer report is
    `invalid`, whatever it printed and however it exited: the runtimes
    are run with `exitcode=223` (a status no generated program has), and
    stderr is searched for their diagnostics (`runtime error:`,
@@ -518,9 +525,10 @@ them, `sizeof`, integer suffixes).
    a failure.
 9. It classifies. A failure recorded at step 2 or 5 is now
    `cut-compile-fail`, else `cut-link-fail`, else `cut-deliver-fail`,
-   unless an earlier step has already given the class (a `launch-fail`,
-   an interpreter's `invalid` or `interp-error`, or a sanitizer build's
-   `invalid`). Otherwise, a compiled or delivered program with an
+   unless an earlier step has already given the class (step 4's
+   `invalid` or `launch-fail` for the reference, a compiled program's
+   `launch-fail`, an interpreter's `invalid` or `interp-error`, or a
+   sanitizer build's `invalid`). Otherwise, a compiled or delivered program with an
    observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes
    both. A reference outside a conclusive verdict is `interp-disagree`.

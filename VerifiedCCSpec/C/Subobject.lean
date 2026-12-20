@@ -94,8 +94,8 @@ def holdsComp : CType → Bool
 
 /-- The object type `t` has a volatile-qualified part at any depth, with
 the unit's composite table `cs`: it is volatile, or an array of elements
-with one (an array type's qualifiers are its elements', C17 6.7.3p10
-(N1570's p9)), or a structure or union with a member with one (this
+with one (a qualifier specified for an array type qualifies its element
+type, C17 6.7.3p10 (N1570's p9), hence this case), or a structure or union with a member with one (this
 recursion is the model's classification; `hasVolatile` does not look
 into members). A relation, as a structure's
 members are found through the table. A compound literal with such a

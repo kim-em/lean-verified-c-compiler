@@ -50,7 +50,9 @@ arguments of the call being made (a call's INTEGER arguments past the
 sixth, of a call of the units' own functions too). While a call out is
 pending the target lets the environment change, unlisted, the call's
 argument window above its return slot (`Target.Open.argWindow`, up to
-`Target.Open.envBound`), which is that area, so the compiled code keeps
+`Target.Open.envBound`), which is that area, outside the live recorded
+allocations (`Target.Open.FreeStack`; the statements' premises leave
+none there, as they refuse every announcement of a stack byte), so the compiled code keeps
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
 and the emission proof covers the window beyond the flat semantics'

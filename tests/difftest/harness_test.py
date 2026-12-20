@@ -5,7 +5,10 @@
 harnesses could pass without testing anything. Run by quick.sh; prints
 one PASS/FAIL line per test (or a SKIP line for a test the host cannot
 run: no compiler with -ftrivial-auto-var-init, no sanitizer build) and
-exits non-zero if any fails.
+exits non-zero if any fails. Two checks the host cannot run print PASS
+instead, with "(skipped: ...)" in the line: the declarations-only
+object check without a built lean-cc, and the French-diagnostics
+control when gcc gives no French diagnostics.
 
 Usage: python3 -I harness_test.py
 """
