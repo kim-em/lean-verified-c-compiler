@@ -361,19 +361,19 @@ theorem mx_flt_callInd_checks :
       unitChecks (callIndUnit [] (some (.b16, true, none))) [] = false := by decide
 
 -- `emit` itself: SSE arguments and results are emitted.
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callIndUnit (List.replicate 9 ⟨.b64, false, ⟨0⟩, true⟩) none) spillAll).toOption.isNone
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit L L [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit D L [⟨.b64, false, ⟨0⟩, true⟩] (some (.b64, false, none))) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
   (callUnit L D [⟨.b64, false, ⟨0⟩, false⟩] (some (.b64, true, none))) spillAll).toOption.isSome
 
 /-- A function's classes are its signature's, in order (`double h(float,
@@ -386,10 +386,10 @@ theorem mx_flt_classes :
 /-- A unit defining `mxId p r`. -/
 def defUnit (p r : Sty) : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [mxId p r] }
 
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isSome
-#guard (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L L) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D L) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit L D) spillAll).toOption.isSome
+#guard (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } (defUnit D D) spillAll).toOption.isSome
 
 /-- `mxId L L` with the instruction `i` in a second block, reached from
 the entry block: integer signatures throughout. -/
@@ -418,7 +418,7 @@ theorem fltInstrs_nodup : fltInstrs.Nodup := by decide
 
 /-- The emitted directives of a unit (`spillAll`), and its SSE instructions. -/
 def emittedDirs (u : Mx.Unit) : List Directive :=
-  (emitUnit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
+  (emitUnit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).sections.flatMap
     fun s => s.dirs.map (·.directive)
 
 /-- A legacy SSE instruction of the floating cores (F15). -/
@@ -438,7 +438,7 @@ def isAvxDir : Directive → Bool
 
 /-- `emit` accepts the unit (`spillAll`). -/
 def emitOk (u : Mx.Unit) : Bool :=
-  (emit { debugLines := false, unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).toOption.isSome
+  (emit { debugLines := false, debugPrefixMap := [], unitTag := "t", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u spillAll).toOption.isSome
 
 theorem mx_flt_instr_accepted :
     unitChecks (instrUnit (.mov .b64 ⟨0⟩ (.reg ⟨0⟩))) [] = true ∧
