@@ -107,8 +107,11 @@ def isInt (e : Expr) : Bool := tyOf e == some (.int .int)
 
 /-- `e` has a slice pointer type to an object (to a slice type, or to a
 structure or union) or to `void`, not to a function (C17 6.3.2.3p1 keeps
-the two apart): pointer arithmetic, relational
-comparisons and conversions are of object pointers only (fn-ptr F3a). -/
+the two apart): pointer arithmetic, relational comparisons, and the
+pointer-to-pointer and pointer/integer conversions are of object pointers
+only (fn-ptr F3a). A null pointer constant converted to a function
+pointer, and a function pointer converted to `_Bool`, have their own
+rules (C17 6.3.2.3p3, 6.3.1.2p1). -/
 def isPtr (e : Expr) : Bool :=
   match tyOf e with
   | some (.ptr (.fn _ _)) => false

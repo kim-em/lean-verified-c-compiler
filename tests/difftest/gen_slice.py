@@ -12,8 +12,10 @@ and calls back from it into named functions of the unit. They never use
 `for`, `do`, `break`, `continue`, `switch`, `goto`, any type other than
 `int`, `int *`, `int [N]` and `void` (as a return type), function
 pointers, casts, pointer subtraction, string, character or floating
-literals, or varargs. (The opt-in feature `fnptr` adds function pointers,
-which are outside the slice, for later slices; `loops` adds `do`,
+literals, or varargs. (The opt-in feature `fnptr` adds function pointers:
+the lexical check refuses them all, and the real slice check refuses a
+function-pointer parameter, `dt_apply`'s, until fn-ptr F3b, and admits
+function-pointer locals called indirectly since F3a; `loops` adds `do`,
 `for`, `break` and `continue`, `switch` adds `switch` statements,
 `goto` adds labels and `goto`, `bits` GCC's byte swaps and bit
 counts, `memcpy` `__builtin_memcpy` of a literal size, `const` `const`

@@ -1048,8 +1048,9 @@ else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/er
 # the link makes it canonical, so the library's own GOT can give it
 # another (fn-ptr F3a's sixth review, fa-grab below). A -fno-pie compile
 # refuses the address of a function the unit only declares; a -fPIE unit
-# linked -no-pie is refused at the link, for a function no unit of the
-# link defines.
+# linked -no-pie is refused at a checked link (not one outside the
+# check's scope, -static or -z lazy, which runs no check), for a function
+# no unit of the link defines.
 printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
 printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
@@ -1786,6 +1787,17 @@ if "$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fak
 elif grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
   pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
 else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
+# ... and so for --check-image of one gcc linked from a lean-cc -fPIE
+# object (`CheckImage.dynamicNonPie`'s DF_1_PIE exclusion, on the
+# standalone path; fn-ptr F3a's sixteenth review).
+rm -f "$out/fakepie/m2.o" "$out/fakepie/tts3"
+if "$cc" -fPIE -c "$out/fakepie/m2.c" -o "$out/fakepie/m2.o" 2>"$out/fakepie/err3" \
+   && gcc -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.o" -o "$out/fakepie/tts3" 2>>"$out/fakepie/err3" \
+   && LC_ALL=C readelf -h "$out/fakepie/tts3" | grep -q "Type: *EXEC" \
+   && ! "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
+   && grep -q "DF_1_PIE in an ET_EXEC file" "$out/fakepie/err3" && ! grep -q "fn-addr" "$out/fakepie/err3"; then
+  pass "code model: --check-image of a fixed-address PIE taking an imported function's address gives the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: --check-image of a fixed-address PIE with putchar's address: $(head -3 "$out/fakepie/err3")"; fi
 #     A link -fvcc-require-image-check refuses is refused with nothing
 #     written, and -fsyntax-only, which links nothing, is no refused link
 #     (#187's seventeenth and eighteenth reviews).

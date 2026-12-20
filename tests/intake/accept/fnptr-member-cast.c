@@ -1,28 +1,40 @@
 /* In the slice since fn-ptr F3a (original work, Apache-2.0): a
-   function-pointer member reached through a pointer to its structure or
-   union converted to a pointer to the member's type (C17 6.7.2.1p15,
-   p16), with no member access. The load is an ordinary function-pointer
-   object load. Member access (`s->cb`), member assignment and objects of
-   these types stay refused until fn-ptr F3b. The structure and union
-   pointers here come from a pointer to an `F` object, converted and back
-   (6.3.2.3p7), and the object is only ever accessed as an `F`. */
+   function-pointer member of a structure or union reached through an
+   object pointer, with no member access: the pointer to the aggregate
+   converted to a pointer to its first member (C17 6.7.2.1p15, p16), or a
+   character pointer to it advanced by a later member's offset and
+   converted (6.3.2.3p7, 7.19p3). Loads and stores through it are
+   ordinary function-pointer object accesses. The objects are the
+   foreign component's (accept-env/fnptr-member-cast.c), which reads the
+   stored members back as members, and the tag beside one. A member access (`s->cb`), aggregate
+   assignment and definitions of these types stay refused until fn-ptr
+   F3b. */
 typedef int (*F)(int);
-struct S { F cb; };
-union U { F cb; long n; };
+struct S;
+union U;
+struct T;
+struct S *get_s(void);
+union U *get_u(void);
+struct T *get_t(void);
+int set_s(void);
+int set_t(void);
+long tag_t(void);
 
 static int inc(int x) { return x + 1; }
-
-static int run(struct S *s) {
-  F *p = (F *)s;
-  return (*p)(41);
-}
-
-static int runu(union U *u) { return (*(F *)u)(1); }
+static int dbl(int x) { return 2 * x; }
 
 int main(void) {
-  F f = inc;
-  F *fp = &f;
-  if (run((struct S *)fp) != 42) return 1;
-  if (runu((union U *)fp) != 2) return 2;
+  F *ps = (F *)get_s();
+  if (*ps) return 1;
+  *ps = inc;
+  if ((*ps)(41) != 42 || !set_s()) return 2;
+  F *pu = (F *)get_u();
+  *pu = dbl;
+  if ((*pu)(21) != 42) return 3;
+  unsigned char *bytes = (unsigned char *)get_t();
+  F *pt = (F *)(bytes + 8); /* struct T { long tag; F cb; }: cb's offset */
+  if (*pt || set_t()) return 4;
+  *pt = dbl;
+  if ((*pt)(5) != 10 || !set_t() || tag_t() != 7) return 5;
   return 0;
 }

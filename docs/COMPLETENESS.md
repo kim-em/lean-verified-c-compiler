@@ -330,8 +330,8 @@ entry, has none. Both are refused. So under `-fno-pie` (or a
 non-PIE host default), a unit that forms the address of a function with
 external linkage it only declares is refused, in a body or an address
 word: `int inc(int); int (*f)(int) = inc;`. A unit compiled `-fPIE` and
-linked `-no-pie` is refused at the link, by the delivery link's check
-and by `--check-image` of a dynamically linked `ET_EXEC`, for the
+linked `-no-pie` is refused at a checked link, by the delivery link's
+check, and by `--check-image` of a dynamically linked `ET_EXEC` (a checked link: one outside the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs no check and so no guard, gets the driver's note that it is unchecked, and is refused under `-fvcc-require-image-check`), for the
 address of a function no kept lean-cc C unit of the link defines with
 external linkage (a definition in an object another compiler made does
 not count: the check reads the lean-cc units' sources). The address of a

@@ -45,8 +45,11 @@ The model has no GOT to take the library's own address through (section
 2 of docs/design/CODE-MODELS.md), so the driver refuses the address of a
 function with external linkage that the unit only declares, in a non-PIE
 compile (`noPieRefusal`): body references and address words alike. A
-unit compiled as a PIE and linked with `-no-pie` is refused at the link,
-by the delivery link's check and `--check-image`, for an address of a
+unit compiled as a PIE and linked with `-no-pie` is refused at a checked
+link, by the delivery link's check and `--check-image` (a link outside
+the check's scope, `-static` or `-z lazy`, `Build.uncheckedReason`, runs
+no check and so not this guard; it gets the unchecked note, and
+`-fvcc-require-image-check` refuses it), for an address of a
 function no kept lean-cc unit of the link defines with external linkage
 (`linkNoPieRefusal`; another compiler's object does not count: the check
 reads the lean-cc units' sources). `--check-image` of a shared object refuses what a

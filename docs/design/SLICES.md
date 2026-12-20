@@ -1395,20 +1395,25 @@ parameters (`Bounds.maxParams`, stack arguments since #776). Admitted:
 * `==` and `!=` between function pointers (6.5.9p6), a null pointer
   constant converted to a function pointer (6.3.2.3p3), a function
   pointer as a condition (`toBool`) and as an operand of `?:`;
-* a function-pointer member reached through a pointer to the structure
-  or union converted to a pointer to the member's type (C17 6.7.2.1p15,
-  p16: `F *p = (F *)s; (*p)(41)`, for `struct S { F cb; }` or a union
-  holding an `F`): no `.member` node, so the load is an ordinary F3a
-  object load at `C.Chunk.fnPtr`, which the proofs cover
-  (tests/intake/accept/fnptr-member-cast.c).
+* a function-pointer member reached through an object pointer, with no
+  `.member` node: a pointer to the structure or union converted to a
+  pointer to the member's type (C17 6.7.2.1p15, p16: `F *p = (F *)s;
+  (*p)(41)`, for `struct S { F cb; }` or a union holding an `F`), or a
+  character pointer to it advanced by the member's offset and converted
+  (6.3.2.3p7, 7.19p3: `(F *)((unsigned char *)s + offsetof(struct S,
+  cb))`). Loads and stores through it alike are ordinary F3a object
+  accesses at `C.Chunk.fnPtr`, which the proofs cover
+  (tests/intake/accept/fnptr-member-cast.c, with the objects defined by
+  its foreign component).
 
 Refused until fn-ptr F3b (`slice.type`, `slice.member`, `slice.conv`,
 `slice.expr`, each message naming F3b): a function-pointer parameter or
 result (`Slice.checkSigTy`, `CType.fnPtrHeld`; qsort's comparator), a
 variadic argument holding one (`Slice.checkVaArgs`), a structure or
-union member holding one (`Slice.memberOk`: a defined object of such a
-type, `.member` access to the member and assignment of the structure;
-the first-member cast above is F3a's), a pointer conversion
+union member holding one (`Slice.memberOk`: a definition of an object
+of such a type, a `.member` expression naming the member, and assignment
+of the aggregate; access through an object pointer, above, is F3a's), a
+pointer conversion
 between distinct function pointer types (`Slice.ptrToPtrConv`, C17
 6.3.2.3p8; an identity cast, `(F)f`, is refused as every identity
 pointer cast is, #808's, and F3b leaves it so), and `&f` (a
@@ -1420,7 +1425,10 @@ null pointer value alone (6.3.2.3p4, 6.5.4, as of `F p = 0; (void *)p`),
 and of any other value it is no C17 conversion (6.3.2.3p1, p8) but a
 common extension J.5.7 lists; an implicit one (`void *v = fp;`, `return
 p;` from a function returning `void *`) violates 6.5.16.1p1 whatever the
-value, a null one included; and with it a `__builtin_memcpy` operand converted
+value, a null one included, and gets this message only when it reaches
+the slice check: under `-std=c17` the frontend rejects it first
+(`[conv.incompatible-pointer]`, C17 6.7.9p11, 6.5.16.1p1), and under
+`-std=gnu17` it reaches the check; and with it a `__builtin_memcpy` operand converted
 from a function pointer (`Slice.checkMemcpyPtr`, whose message suggests
 `&fp`: a copy of a function pointer object's bytes passes its address,
 an object pointer, which F3a admits). Also refused until F3b: the
@@ -1466,7 +1474,10 @@ dynamically linked non-PIE executable's check (the delivery link's and
 `--check-image`'s) refuses, in its kept C units, the address of a
 function no kept lean-cc unit of the link defines with external linkage
 (`FnAddr.linkNoPieRefusal`; another compiler's object does not count), which catches `-fPIE` units linked
-`-no-pie`.
+`-no-pie` at a checked link. A link outside the check's scope (`-static`,
+`-z lazy`: `Build.uncheckedReason`) runs no check and so not this guard.
+It gets the driver's unchecked note, and `-fvcc-require-image-check`
+refuses it.
 
 `Typed`'s `isPtr` and `qIsPtr` are object and `void` pointers only (C17 6.3.2.3p1); `isFnPtrE` and
 `qIsFnPtr` are the function-pointer predicates. The semantics is

@@ -48,7 +48,8 @@ inductive RefusalCode where
   /-- The address of a function the unit only declares, with external
   linkage, in a non-PIE compile, or, in a dynamically linked non-PIE
   executable, of a function no kept lean-cc C unit of the link defines,
-  at its link or `--check-image` (`Driver.FnAddr`;
+  at its checked link (not one outside the check's scope,
+  `Build.uncheckedReason`) or `--check-image` (`Driver.FnAddr`;
   docs/design/CODE-MODELS.md §2). -/
   | fnAddrNoPie
   deriving DecidableEq, Repr

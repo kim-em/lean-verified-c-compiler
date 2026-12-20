@@ -69,9 +69,11 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   structure or union parameters or results, no enums, floating values
   or scalar objects (without the flag), no function pointers but those of
   `Ty.fn` (fn-ptr F3a: prototyped, non-variadic, with integer and pointer
-  signatures, not as parameters, results or members until F3b, though a
-  member reached by a first-member cast, C17 6.7.2.1p15, is an F3a
-  object load), no
+  signatures, not as parameters or results, nor in `.member`
+  expressions, aggregate assignments or definitions of aggregates holding
+  them, until F3b; a member reached through an object pointer, as by a
+  first-member cast, C17 6.7.2.1p15, or a byte offset, is an F3a object
+  load or store), no
   complex or atomic types, no variable length
   arrays or variably modified types, no bit-field width types, and no
   `volatile` or alignment (an aligned typedef, `Quals.align`); no
