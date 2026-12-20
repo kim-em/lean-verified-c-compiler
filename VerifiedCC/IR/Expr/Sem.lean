@@ -39,15 +39,16 @@ open LeanCFrontend LeanCFrontend.Ast
 
 /-! ### Scalar types and the C semantics -/
 
-/-- The size of a value of type `t`, in bytes. -/
-def Sty.size : Sty → Nat
+/-- The size of a value of type `t`, in bytes. (`Sty.size` is `size_t`,
+`IR/Types.lean`.) -/
+def Sty.bytes : Sty → Nat
   | .int w _ => w.bytes
   | .ptr => 8
   | .flt f => f.bytes
 
 /-- The natural alignment of type `t` (its size, as on every planned
 target). -/
-def Sty.align (t : Sty) : Nat := t.size
+def Sty.align (t : Sty) : Nat := t.bytes
 
 /-- `v` is a value of the integer type `.int w s`. -/
 def Sty.IntFits (w : Bits) (s : Bool) (v : Int) : Prop :=
