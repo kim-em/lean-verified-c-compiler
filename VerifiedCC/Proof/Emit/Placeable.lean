@@ -12,7 +12,8 @@ import VerifiedCC.Proof.Emit.ArgSrcs
 model has a positive size, that is, that the asm library's encoder
 (`X86Asm.Encode.encode`, near form) encodes it (`instrSize` is `0` on
 failure; a successful encoding has an opcode). This file proves it of
-every unit and every assignment (`emitUnit_placeable`), with no premise:
+every unit and every assignment with no premise (`emitUnit_placeable'`;
+`emitUnit_placeable` is its form with the pipeline's unused premises):
 
 * the instructions with a number or a label in them, symbolically: `mov`
   of a 64-bit immediate (`movImm`), the `rsp`-relative accesses with a
@@ -456,6 +457,8 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
   cases i with
   | mov w d s => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
   | store w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
+  | vload w d a => exact ((enc_ldOp _ _ _ ha _).append (enc_zext _ _)).append (enc_stV _ _ _)
+  | vstore w a s => exact ((enc_ldOp _ _ _ ha _).append (enc_addr _ _)).append (enc_storeAt _)
   | movx e w d s =>
     refine ((enc_ldOp _ _ _ ha _).append ?_).append (enc_stV _ _ _)
     cases e

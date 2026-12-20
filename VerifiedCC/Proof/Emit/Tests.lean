@@ -98,6 +98,30 @@ def ops : Mx.Func where
   entry := 0
   blocks := [(0, { params := [], body := opsBody, term := .ret (some (.b64, v 2)) })]
 
+/-- Volatile accesses (milestone 4, volatile part (c)), at the byte
+level (`Mx.vexec`; each `vol` is one access of exactly its width, its
+bytes little-endian):
+```
+a := vol read16(p + 2)        -- zero-extended to 64 bits
+vol write8(p, low8(a))
+q := vol read64(p)
+vol write16(p + 5, read16(p + 4))   -- a memory source, read first; overlapping
+c := vol read32(&vcount)      -- zero-extended to 64 bits
+return q + c + a              -- 64-bit wrapping additions
+```
+-/
+def volx : Mx.Func where
+  name := { name := "volx" }
+  sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
+  slots := []
+  params := [(.b64, v 0)]
+  entry := 0
+  blocks := [(0, { params := [], body := [.vload .b16 (v 1) { base := .reg (v 0), disp := 2 },
+    .vstore .b8 { base := .reg (v 0) } (.reg (v 1)), .vload .b64 (v 2) { base := .reg (v 0) },
+    .vstore .b16 { base := .reg (v 0), disp := 5 } (.mem { base := .reg (v 0), disp := 4 }),
+    .vload .b32 (v 3) { base := .sym { name := "vcount", internal := true } },
+    .alu .add .b64 (v 4) (v 2) (.reg (v 3)), .alu .add .b64 (v 5) (v 4) (.reg (v 1))], term := .ret (some (.b64, v 5)) })]
+
 def unit1 : Mx.Unit where
   target := "x86_64-linux"
   globals := [
@@ -105,13 +129,17 @@ def unit1 : Mx.Unit where
       init := some #[.int 4 7] },
     { name := { name := "table" }, size := 24, align := 8, readOnly := true,
       init := some #[.addr "counter" 0, .addr "sumto" 0, .int 8 0x1122334455667788] },
-    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] }]
+    { name := { name := "zeros" }, size := 64, align := 16, readOnly := false, init := some #[.zeros 64] },
+    -- `volx`'s volatile 32-bit datum, bit 31 set (so a narrower read or
+    -- a sign extension shows in the result).
+    { name := { name := "vcount", internal := true }, size := 4, align := 4, readOnly := false,
+      init := some #[.int 4 0x89ABCDEF] }]
   -- Of the calls' widths (`callDeclared`).
   decls := [{ name := { name := "ext_check" }, sig := { params := List.replicate 6 (.int .b64 true), ret := none }, variadic := false },
             { name := { name := "ext_small" },
               sig := { params := [.int .b8 true, .int .b16 false, .int .b16 true, .int .b8 false], ret := none },
               variadic := false }]
-  funcs := [add3, twice, sumto, ops]
+  funcs := [add3, twice, sumto, ops, volx]
 
 def opts1 : Opts := { unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
 
@@ -147,6 +175,51 @@ def emitted1 := emitUnit opts1 unit1 spillAll
 #guard (((emitUnit { unitTag := "unit-1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } unit1 spillAll).asm.print).splitOn "\n").contains
   "\tcall \"unit-1.twice\""
 #guard encTag "a_b" ≠ encTag "a.b"
+
+/-- A volatile load's code is a `mov` from memory's, and a volatile
+store's a `store`'s: the volatile access, of its width, is the load's
+read of `a` and the store's final write of `a` (`SCtx.instr`; the
+emission proof's `simAt_vload`, `simAt_vstore`). -/
+theorem vload_code (c : SCtx) (w : IR.Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instr (.vload w d a) = c.instr (.mov w d (.mem a)) := rfl
+theorem vstore_code (c : SCtx) (w : IR.Bits) (a : Mx.Addr) (o : Mx.Opnd) :
+    c.instr (.vstore w a o) = c.instr (.store w a o) := rfl
+
+/-- A volatile access's external symbols are references of the code
+(`instrExtRefs`, so an undefined one the unit declares hidden is
+emitted hidden, `undefVis`): a load's
+address, a store's address and memory source; not an internal one. -/
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "e" } }) = ["e"] := by decide
+example : instrExtRefs (.vstore .b32 { base := .sym { name := "e" } } (.mem { base := .sym { name := "f" } })) =
+    ["e", "f"] := by decide
+example : instrExtRefs (.vload .b32 (v 0) { base := .sym { name := "vcount", internal := true } }) = [] := by decide
+
+def volv : Mx.Func where
+  name := { name := "volv" }
+  sig := { params := [], ret := none }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [.vload .b32 (v 0) { base := .sym { name := "e" } },
+    .vstore .b32 { base := .sym { name := "f" } } (.mem { base := .sym { name := "g" } })], term := .ret none })]
+
+/-- Hidden undefined objects `e`, `f`, `g` referred to only by volatile
+accesses (a load's address; a store's address and memory source), and
+`h`, hidden and referred to by nothing. -/
+def volVisUnit : Mx.Unit where
+  target := "x86_64-linux"
+  globals := ["e", "f", "g", "h"].map fun n =>
+    { name := { name := n }, size := 4, align := 4, readOnly := false, init := none }
+  decls := []
+  funcs := [volv]
+  visAttrs := [("e", true), ("f", true), ("g", true), ("h", true)]
+
+def volVisOf (n : String) : Option VerifiedAsm.Visibility :=
+  ((emitUnit opts1 volVisUnit spillAll).asm.symbols.find? (·.name == n)).map (·.visibility)
+
+-- The three are emitted hidden; the unreferenced one stays default.
+#guard volVisOf "e" == some .hidden && volVisOf "f" == some .hidden && volVisOf "g" == some .hidden
+#guard volVisOf "h" == some .default
 
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/

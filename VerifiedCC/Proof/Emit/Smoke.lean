@@ -43,6 +43,18 @@ shared homes), and the allocated, destructed unit passes `Mx.Unit.check`. -/
 def regCount (f : Mx.Func) : Nat := (f.vregs.map (·.id)).eraseDups.length
 
 #guard (prepare unit1).check
+-- Allocation and destruction keep `volx`'s volatile accesses, in order,
+-- of their widths (emission's code for one equals a `mov`'s or a
+-- `store`'s, so the run alone would not show their loss).
+def volShape : Mx.Instr → Option (Bool × IR.Bits)
+  | .vload w _ _ => some (false, w)
+  | .vstore w _ _ => some (true, w)
+  | _ => none
+def volShapes (u : Mx.Unit) : List (Bool × IR.Bits) :=
+  (u.funcs.find? (·.name == volx.name)).toList.flatMap fun f =>
+    f.blocks.flatMap fun lb => lb.2.body.filterMap volShape
+#guard volShapes (prepare unit1) == [(false, .b16), (true, .b8), (false, .b64), (true, .b16), (false, .b32)]
+#guard volShapes (prepare unit1) == volShapes unit1
 -- The public emitter (its assembly checker and `unitChecks`) accepts it.
 #guard (emit opts1 (prepare unit1) place).toOption.isSome
 #guard ((prepare unit1).funcs.map regCount).sum < (unit1.funcs.map regCount).sum

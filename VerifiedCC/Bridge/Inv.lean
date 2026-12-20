@@ -145,6 +145,9 @@ structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H 
   /-- The environment's live allocations lie outside the symbols' extents. -/
   apart : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
     ∀ i, i < blk.size → ¬ InSym gs FL (x + i)
+  /-- The environment's live allocations have revealed addresses (it
+  announces each one at its address, `C.Mem.EnvOps.alloc`). -/
+  revealed : ∀ b blk, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → blk.addr.isSome = true
 
 /-! ### Function blocks -/
 
