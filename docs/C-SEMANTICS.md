@@ -12867,15 +12867,17 @@ justified*):
    which an allocation can announce where the allocation's guards allow
    (`Mem.EnvOps.alloc`, `Open.Ops.alloc`); the announced block is then
    writable in the source, where C17 forbids the program to modify it.
-   The same holds of a host object defined `const` in writable storage
+   The same holds of a host object or subobject defined with a
+   `const`-qualified type in writable storage
    that the allocation's guards let the environment announce (once
    #645's PR C2b takes the stack out of the library footprint, a
    caller's automatic `const int a[4] = {1, 2, 3, 4}`, passed as
    `(int *)a` and announced with `EnvOp.write`s of its bytes): its
    announced block is writable. A read of the initial bytes through a
    `const int *` is defined, as in C17; a store through the pointer
-   with the `const` cast away (`((int *)p)[0] = 5`), which 6.7.3p6
-   makes undefined, is defined here. A block an announcement creates has no
+   with the `const` cast away (`((int *)p)[0] = 5`, modifying the
+   element `a[0]`), which 6.7.3p6 makes undefined, is defined here; the
+   ordinary access and sequencing rules still apply. A block an announcement creates has no
    volatile bytes, also when it stands for a host object defined
    `volatile` (`c17-60`, *Volatile accesses*); a foreign object a unit
    declares and uses by name keeps its declaration's volatile bytes

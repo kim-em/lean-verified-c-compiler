@@ -3388,7 +3388,7 @@ recorded here.
     and tags, execute for the PLT entries and that code) through its
     last use; those ranges join what `Open.Private` and
     `Open.Scribble` preserve, and are reserved against announcements
-    (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
+    (`C.Mem.EnvOps.alloc`); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
     run;
   - the import destinations: each modelled import's slot resolves to

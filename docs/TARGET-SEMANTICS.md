@@ -1213,7 +1213,7 @@ listed operations in order, then unlisted changes again:
   and records `[a, a + n)`; `free a` ends the first recorded
   allocation at `a` if there is one, removing that record (with none it
   changes nothing here; the source counts such a `free` as the
-  environment's violation, `C.EnvBadOps.freeBad`); the later unlisted changes
+  environment's violation, `C.Mem.EnvBadOps.freeBad`); the later unlisted changes
   classify each of its bytes by the resulting heap, the image and the
   current bound: `Private` (which may change and be unmapped),
   `FreeStack` (which may change but stays mapped or unmapped as it was),

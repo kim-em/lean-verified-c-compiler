@@ -269,9 +269,11 @@ event carries no type and the constructor supplies none. The block may
 stand for allocated storage or for a declared object of the host's (an
 `int` array, say), `const` or `volatile` ones included. The block is
 writable and has no volatile bytes either way, so for a `const` or
-`volatile` object the source is more defined than C17 6.7.3p7: a store
-through an unqualified lvalue to the `const` object, or an access
-through a non-volatile lvalue to the `volatile` one, is defined
+`volatile` object the source is more defined than C17 6.7.3p7: the
+original qualifiers alone make no otherwise permitted access
+undefined, such as a store through a non-`const` lvalue to the `const`
+object or an access through a non-volatile lvalue to the `volatile`
+one; the ordinary access and sequencing rules still apply
 (docs/C-SEMANTICS.md, row c17-60, and restriction 8 (a)). -/
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
