@@ -2493,7 +2493,7 @@ cast to `_Bool` in it, written, through a typedef name or by `typeof`
 (`Driver.BoolInit.compInitBad`), as it does in integer objects'
 initialisers (*Restrictions of the supported domain*).
 
-## Arrays of arrays (`Value.lean`, `objSize`)
+## Arrays of arrays (`Layout.lean`, `objSize`)
 
 An array's element type may itself be an array type, to any depth (C17
 6.7.6.2p3; 6.5.2.1p4's example `int x[3][5]` is "an array of three

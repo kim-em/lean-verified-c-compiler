@@ -2,8 +2,9 @@
 
 Status: **design note** for decision 51:a (2026-12-17). It adds no Lean
 code; PR 1 (#228) and PR 2 (#232), the convention and the profile record,
-have landed, and the representation changes below (PRs 3 to 5b) have no
-code yet. It fixes the representation of a C17 profile, of typed blocks
+have landed; PR 3a moves the layout definitions into `Layout.lean`, and
+the other representation changes below (PRs 3b to 5b) have no code yet.
+It fixes the representation of a C17 profile, of typed blocks
 and of abstract bytes, the order of the migration, the obligation each PR proves,
 and how the work is split into PRs; implementation detail is left to
 each PR (*Deferred to PR N*, section 9). Shared definitions
@@ -1066,10 +1067,28 @@ final head. PR 1 (#228) and PR 2 (#232) have landed.
 
 | PR | Content | Waits for | Proof impact |
 |---|---|---|---|
-| 3 | `Layout.lean`; `ObjType`, `Block.ty`, `Block.eff`, `BlockKind`; `Leaf` and the attributes; writability and volatility per bit (replacing #162's ranges); inherited qualifiers in initialisation; IR slots and parameters carry `ty` | approval | medium: the users of `isWritable`, `BlockKind`, `objKind`, `localKind` in the bridge and the lowering proofs, mostly a Boolean replaced by the per-byte predicate; the store simulation matches `WritableAt` of equal blocks |
+| 3a | `Layout.lean`: the layout definitions moved unchanged (section 4.1) | approval | none: no definition changes, only its module; the mutants and docs that name the old files are repointed |
+| 3b | `ObjType`, `DeclTy`, `Block.ty`, `Block.eff` (the field only); `Sub`, `Leaf`, the attributes (`ConstAt`, `VolatileAt`, `AtomicAt`, `MemLoc`) and their `Block` forms; the enum-aware layout; `Mem.alloc` taking `ty`, `kind` and `owner` with no defaults, every allocation site setting `ty` as section 4.5 says; IR slots and parameters carry `ty`; the untrusted lemma tying `subobject` and `bfSubobject` to `Sub`. No rule reads `ty` yet | PR 3a | medium, mechanical: every `Mem.alloc` call and `Block` literal; the C/IR memory equality needs equal `ty` at matching allocations, hence the IR's `ty` here |
+| 3c | writability per bit (section 4.4): `Block.WritableAt` replaces `isWritable` in every rule that modifies bytes and in the permission checks; `objKind`, `localKind` and `vlaKind` go; `SlotDecl.writable` goes (the slot's `ty` says it); `StartBlock.writable` restated per byte; the zero-length copy's constness rule | PR 3b | medium: the users of `isWritable` in the bridge and the lowering proofs; the store simulation matches `WritableAt` of equal blocks |
+| 3d | volatility per bit: `Block.VolatileAt` replaces #162's `Block.volatile` ranges in `VolTouch`, `BFTouch`, the asm write-back and the allocation premises, and the aggregate rule replacing `RedUB.volAgg`; the field goes; the latent over-strict cases listed by rule and fixture | PR 3b | medium: the range users and the allocation premises (`InitBlock`, `StrBlock`, `EnvStatic`) |
+| 3e | inherited qualifiers in initialisation (section 4.4: `pathQuals`, the volatile prefill mask and the fresh flag, re-entry, `initZeroSplit` over structures and unions, `Step.initAggV`), the intake's masked-initialiser refusal | PR 3d | medium: `C.initPre`, `Lower.initPreL` and `SimStmtMain` |
 | 4 | `C/Bytes.lean`: `UndefId`, the new `AByte`, `Mem.undefNext`; `encode`/`Decode`/`intByte`/`intAByte`; fresh identities; per-bit determinacy; `ReprSame` | PR 3; the choice record `C.Choice` (#267's PR 3), threaded through the semantics by #267's PR 4, through which PR 4 draws its valuations | medium: the uses of `.undef`; `Bridge.ByteRel` one new case; C and IR create identities at the matching semantic operations, also where a C step expands to several IR steps (a zeroing loop's concrete stores need none). The spike is untouched |
 | 5 | atomic aggregates in the semantics (section 7); the intake still refuses them (the CAS-over-padding corollary is #149's, updated in docs/design/CONCURRENCY.md only once both have landed) | PR 4 | medium: the new rules, `AggsLaidOut` with `nonAtomic` and its progress lemma |
 | 5b | admitting the supported atomic aggregates: lowering, the silent target transition, libatomic's correctness in docs/TRUST.md | PR 5; the lean-c-frontend change keeping typed atomic nodes; the items under *Deferred to PR 5b* | medium: the lowering and its simulation, the target transition |
+
+**PR 3 split (2026-12-20).** PR 3 is done as five PRs, 3a to 3e, so
+that the representation (3b) lands before the rules that read it.
+Decision 52 (subobject provenance, #599) needs 3b only: its
+designation maps to an extent and a type through `Sub` and widens
+back to the whole object through `Block.ty` (section 8). 3c and 3d
+each replace one attribute, so they do not wait for each other. The
+rest of this note says "PR 3" for all five. Against main at
+1f04b3fd5, the plan is otherwise current: `Block` has gained
+`regLike` (#532, #691), which 3b keeps and passes to `Mem.alloc` with
+no default like the others; strings PR-A is still not open, so string
+literals stay `object false` (section 4.5); the `va_list` areas are
+still in `Mem` (section 9, *Other in-flight work*); and the choice
+record PR 4 waits for (#610) is not started.
 
 PRs 3 and 4 are the shared-definition restructurings, ported against
 main (where #165, #212, #217 and #229 have landed: #229's `PendStore`
@@ -1121,7 +1140,12 @@ each:
   direct `VolHit blk.volatile`) migrated to the per-bit attributes with
   the same lost-designation fallback as the expression rules;
 - the exact list of definitions moved into `Layout.lean`, and the
-  statement-deps golden updates their new module causes;
+  statement-deps golden updates their new module causes (settled by PR
+  3a: `FFmt` and `FFmt.bytes` from `Mem.lean`, `fltFmt` from
+  `Float.lean`, `cplxFmt` from `Complex.lean`, and from `Value.lean`
+  `atomicScalarOk`, `scalarSize`, `scalarAlign`, `sizeOf`, `alignOf`,
+  `compSize`, `compAlign`, `memberOf`, `objSize`, `objAlign`,
+  `layoutSize`, `memberCovers`, `fmtBytes`, `PadAt` and `LaidOut`);
 - the per-file proof migration and the semantic-test edits (`Mem.alloc`
   arity, block literals);
 - the candidates of the zero-length `memcpy` check, and the cases where
