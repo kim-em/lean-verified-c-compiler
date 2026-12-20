@@ -203,8 +203,10 @@ SECTION_ROW = re.compile(r"^\s*\[\s*\d+\]\s(.*?)\s*(\S+)\s+[0-9a-f]{16}\s+[0-9a-
                          r"(?:\s*[A-Za-z]+)?\s+\d+\s+(\d+)\s+\d+\s*$")
 
 
-# The words readelf prints for a symbol's type, binding and visibility,
-# each one column (binutils 2.41 and 2.42).
+# The words for a symbol's type, binding and visibility, each one column
+# of readelf's listing (binutils 2.41 and 2.42), that this harness
+# accepts (readelf also prints RELC and SRELC, which gcc's C objects do
+# not have).
 SYM_TYPES = ("NOTYPE", "OBJECT", "FUNC", "SECTION", "FILE", "COMMON", "TLS", "IFUNC")
 SYM_BINDS = ("LOCAL", "GLOBAL", "WEAK", "UNIQUE")
 SYM_VIS = ("DEFAULT", "INTERNAL", "HIDDEN", "PROTECTED")
@@ -236,8 +238,9 @@ def global_defs(obj):
     of the object nor UND, ABS, COM or LARGE_COM (by the index readelf
     prints, not its words for a bad one, which differ between releases:
     `bad section index[1024]` in 2.41, `BAD[0x400]` in 2.42; 2.42 also
-    prints there the name of a section it can only show escaped, `<..>`,
-    which is then a failure too: the pinned gcc names none so), or one
+    prints there the name of a section whose shown name starts with `<`,
+    an escaped first byte say, which is then a failure too: the pinned
+    gcc names none so), or one
     whose type, binding or visibility readelf prints otherwise than as
     one of SYM_TYPES, SYM_BINDS and SYM_VIS.
     (The reference's object, the pinned gcc's, is trusted not to be

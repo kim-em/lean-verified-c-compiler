@@ -853,7 +853,7 @@ def run(d):
         def run_(argv, **kw):
             st_, out_, err_ = real_run(argv, **kw)
             if old:
-                out_ = re.sub(rb"BAD\[0x([0-9a-f]+)\]", lambda m: b"bad section index[%4d]" % int(m.group(1), 16), out_)
+                out_ = re.sub(rb"BAD\[0x([0-9a-f]+)\]", lambda m: b"bad section index[%3d]" % int(m.group(1), 16), out_)
             else:
                 out_ = re.sub(rb"bad section index\[\s*(\d+)\]", lambda m: b"BAD[0x%x]" % int(m.group(1)), out_)
             seen.append(out_)
