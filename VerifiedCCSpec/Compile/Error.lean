@@ -100,8 +100,9 @@ structure Opts where
   code (C17 6.10.4; docs/design/HARDENING.md, *D: debug information*).
   The driver sets it when the effective debug level is above 0 (`-g`,
   `-g1`, `-g2`, `-ggdb`; `Driver.Codegen.debugLevel`), and emission
-  reads it to write the rows (`Backend.X64.lineTbl`, `Backend.X64.textItems`). Metadata, like the CFI:
-  no execution rule reads the rows and the object model passes over them
+  reads it to write the rows (`Backend.X64.lineTbl`,
+  `Backend.X64.textItems`). Metadata, like the CFI: no execution rule
+  reads the rows and the object model passes over them
   (`Backend.X64.itemsModel`), so the source semantics does not depend on
   it (`Main.srcOf` does not read it), and the statements, which take one
   `Opts` per unit, cover both values. -/
