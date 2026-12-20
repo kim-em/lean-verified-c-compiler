@@ -1855,7 +1855,8 @@ text with a pinning test (section 3.4). The lines for the merge digest:
   C2a of #267 the scalar reads of these bytes are defined, so the
   planned 7b and 7c pinning tests are to be positive: for `c17-143`
   the read gives the copied byte, for `c17-144` the original pointer
-  object's byte, the matching byte of the dead block's address; the boundary observations remain until
+  object's byte, the matching byte of the pointer's address, the dead
+block's address plus the offset; the boundary observations remain until
   C2b, and the reloaded pointer's provenance under #514);
 * *Restrictions* 7 (foreign startup pointers, TRUST boundary), on the
   same conditions (confirmed by the coordinator): a VLA pointer addition,

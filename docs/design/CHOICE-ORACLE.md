@@ -994,8 +994,10 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 > σ_gcc's "unchanged" outcome lies within `C17.padding.member` and
 > `C17.padding.memberEnclosing` by definition: the sound half follows
 > from the definitions. What stays less defined than C17 is not the
-> choice but the reads. A non-volatile non-character load of bytes
-> that include such a `.undef` byte steps, but gives an indeterminate
+> choice but the scalar reads. A non-volatile non-character scalar
+> lvalue conversion of bytes that include such a `.undef` byte (a
+> member read through another type, or a union member that overlaps
+> the padding) steps, but gives an indeterminate
 > result (for a multi-byte integer `Mem.Decode.indet`'s `mixed`; for a
 > pointer `Decode.ptrIndet` or `Decode.fnIndet`; for a one-byte `_Bool`,
 > `.undef`), which can be copied (an assignment stores it, `encode`)
@@ -1009,7 +1011,10 @@ allows. PR 3's sound-half proof for σ_gcc needs it.
 > such as a `_Bool` byte other than 0 or 1, is undefined in C17 too,
 > 6.2.6.1p5): those uses of the result, and the volatile load, are the
 > known less-defined case tracked by #574 and fixed by C3 (section
-> 10's note).
+> 10's note). A whole structure or union load is not among them: it
+> gives `Val.agg` with the original bytes, `.undef` padding included,
+> and a later aggregate store or ABI conversion handles the padding
+> through `PadStore` (6.2.6.1p6).
 
 The direction principle makes each of these a bug to fix, not a choice
 to keep.

@@ -7200,7 +7200,7 @@ they follow the move and were not rerun.
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ix-pick-reglike` | C/Mem | LoadChar.pick: a register-like object's never-written byte is picked too | C/SemTestsIndet `regLike_read_only` | not measured |
-| `ix-pick-written` | C/Mem | LoadChar.pick: any byte read as indeterminate is picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
+| `ix-pick-written` | C/Mem | LoadChar.pick: any byte of a block whose regLike is false read as indeterminate is picked, a fragment of a pointer into a missing block included | C/SemTestsIndet `frag_read_only` | not measured |
 | `ix-pick-writeback` | C/Mem | LoadChar.pick: the picked byte is not written back, so a later read may differ | C/SemTestsIndet `pick_read` | not measured |
 | `ix-reglike-any` | C/Mem | LoadChar.regLike: any object's never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
 | `ix-undef-any` | C/Mem | LoadChar.undef: a never-written character byte may read as undef | C/SemTestsIndet `read_is_pick` | not measured |
@@ -8016,8 +8016,9 @@ on the PR.
 
 ## A dead pointer's fragment reads as its address byte (C2a of #267's indeterminate-read fix)
 
-`Mem.intByte` reads a fragment through `Mem.fragAddr`, the recorded
-address of the pointer's block, alive or dead, and a read that exposes a
+`Mem.intByte` reads a fragment through `Mem.fragAddr`, the pointer's
+address (the recorded address of its block, alive or dead, plus its
+offset), and a read that exposes a
 byte's fragments reveals an address for a dead block that died with none
 (`Mem.RevealDead.fresh`), one some placement of the memory gives it
 (`Mem.DeadAddr`). The mutations drop the dead case of `fragAddr`, let

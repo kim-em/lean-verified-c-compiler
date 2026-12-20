@@ -20099,7 +20099,7 @@ MUTATIONS += [
                  "      blk.regLike = blk.regLike → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update")],
          test=(C_TESTS_IX, "regLike_read_only")),
     dict(id="ix-pick-written",
-         what="LoadChar.pick: any byte read as indeterminate is picked, a fragment of a pointer into a missing block included",
+         what="LoadChar.pick: any byte of a block whose regLike is false read as indeterminate is picked, a fragment of a pointer into a missing block included",
          file=C_MEM,
          hunks=[("      blk.regLike = false → blk.contents off = .undef →\n      LoadChar m s al p b off (m'.update",
                  "      blk.regLike = false → blk.contents off = blk.contents off →\n      LoadChar m s al p b off (m'.update")],

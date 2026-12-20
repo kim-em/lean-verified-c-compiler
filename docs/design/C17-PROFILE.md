@@ -1171,14 +1171,15 @@ each:
   `bool_dead_invalid`) and on the boundary reads that expose a byte's
   fragments first (`Mem.ReadOK`, which `bnd_read_only` pins,
   `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`,
-  `AbiBytes`), its second (C2b) on `Mem.SnapOK` and the shared
+  `ToAbi.agg`, which runs `ExposeFrags` before `AbiBytes`), its second (C2b) on `Mem.SnapOK` and the shared
   view (`SharedView.byte`) for a dead pointee that still has no
   recorded address when they look, and on the aggregate argument's view
   (`byteView`), which gives a dead block's fragment no address
   (`snap_unplaced_any` pins the snapshot gap until then; for
-  `byteView`, C2b must give the view the resolved byte and keep the dead
-  block out of its pointer provenance, a projection requirement of its
-  own). PR 4 carries C2's fixed byte forward on all of them:
+  `byteView`, C2b must give the view the resolved byte for the bytes
+  the argument must preserve, not for padding that `PadStore` may
+  replace (C17 6.2.6.1p6), and keep the dead block out of its pointer
+  provenance, a projection requirement of its own). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load (its dead fragment
   "under the block's recorded or first revealed address"), and the *Boundaries*
   provision of section 5.2 keeps it at the boundary, provided PR 4
@@ -1290,7 +1291,7 @@ pointer subobject (character data, or an `unsigned`, a `_Bool` or a
 `float` copied into directly), whose value a return's snapshot and the
 shared view still lose when the dead pointee has no recorded address
 when they look, and an aggregate argument's view loses for any dead
-pointee), blocked on C2b of #267's indeterminate-read fix, whose result
+pointee in a byte the argument must preserve, not in its padding), blocked on C2b of #267's indeterminate-read fix, whose result
 PR 4 keeps; within the same entry, the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
 represent a determinate pointer can lose or change that pointer's provenance,

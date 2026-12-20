@@ -14,8 +14,8 @@ ends (docs/C-SEMANTICS.md, *Pointers through bytes*, `c17-143`,
 abstract bytes (`Red.memcpy`), so one byte of a pointer object holding a
 pointer's fragments, copied into an `unsigned char`, is that pointer's
 fragment, not an integer byte. A read of the fragment as an integer byte
-gives the byte of the pointee's address, while the pointee lives and
-after (`Mem.intByte`, `Mem.fragAddr`; C2 of #267's indeterminate-read
+gives the byte of the pointer's address (its block's address plus its
+offset), while the pointee lives and after (`Mem.intByte`, `Mem.fragAddr`; C2 of #267's indeterminate-read
 fix, docs/design/CHOICE-ORACLE.md, section 9). A dead pointee with no
 address yet is given one by the read (`Mem.RevealDead`), at an address
 some placement of the memory gives it (`Mem.DeadAddr`), which it then
