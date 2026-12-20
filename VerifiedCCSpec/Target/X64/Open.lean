@@ -57,32 +57,25 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`), judged in the memory after the operations the call
-  in bundles when they are permitted (`C.Mem.EnvOps`; `C.Step.callIn`).
-  So a call whose own read shares its callee can make it a target there,
-  and the call enters it when the other checks after the operations
-  hold (`C.SemTestsCallInVis.callIn_after_reads`; with an argument the
-  callee does not take, no step takes it,
-  `C.SemTestsCallInVis.callIn_after_reads_arity`). A call in of the
-  right shape (`C.CallInShape` in that memory) elsewhere (no
-  `C.CallInTarget` there) is the environment's violation (`C.EnvViolation`), as
-  is, whatever its target, a call in of the right shape
-  (`C.CallInShape` in the memory before its operations) whose operations are
-  themselves a violation (`C.Mem.EnvBadOps`). Along one derivation the
-  operations decide in order: a violation, such as a write to a byte of
-  no writable shared block, `EnvBadOps.writeBad`, or a read of an
-  address no shared block holds, `EnvBadOps.readBad`, decides the
-  verdict before any later operation is reached, and a read of a shared
-  byte that `C.Mem.ReadOK` does not admit (it disagrees with memory, or
-  fails at the byte's exposure or closure) ends the derivation. A
-  response with no derivation of either (each way of placing what its
-  reads expose reaches such a read before any violation) is no violation; its only
-  possible source step is `C.Step.envPlaceUB`, which judges the target
-  and arguments in the memory before the operations (`C.EnvRespOK`)
-  and applies when the operations fail at a read's exposure or closure
-  (`C.Mem.EnvPlaceFail`, which stops at that read, whatever later reads
-  disagree with memory) and have no result, under its other premises;
-  otherwise it has no source step. A callback from inside an external call (`qsort` calling our
+  `C.CallInShape`). A call in enters its target (`C.Step.callIn`,
+  `callInVol`) when its operations are permitted (`C.Mem.EnvOps`) and
+  the rule's other premises (contract, target, arguments, stack) hold in
+  the memory after them, so a call whose own read
+  shares its callee can make it a target
+  (`C.SemTestsCallInVis.callIn_after_reads`). It is the environment's
+  violation when some outcome of its operations (one way of placing
+  what their reads expose; outcomes can differ in which function an
+  address holds) gives a case of `C.EnvViolation`: operations that are
+  themselves a violation (`C.Mem.EnvBadOps`, decided in order: the first
+  violation decides, and a read of a shared byte that `C.Mem.ReadOK`
+  rejects ends that outcome), with the call's shape holding before
+  them; or permitted operations after which the shape holds and the
+  contract, target, arguments or stack fail. A response that neither
+  enters nor is a violation steps only by `C.Step.envPlaceUB` (a read
+  fails at exposure or closure, `C.Mem.EnvPlaceFail`, with the target
+  and arguments judged before the operations, `C.EnvRespOK`), or not at
+  all: in `C.SemTestsCallInVis.callIn_after_reads_arity`, a call with an
+  argument its callee does not take has no step. A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
@@ -213,8 +206,9 @@ structure Iface where
   declaration's type has no size in its unit, `C.objSize` is `none`: for
   example an array of unknown length that no declaration with a size
   completes, or a structure or union type incomplete in each declaring
-  unit) is not here: it is in `objAligns` alone, whose extent neither
-  check establishes. -/
+  unit) is not here: of the two lists of object declarations it is in
+  `objAligns` only (a volatile one is also in `vols`, as
+  `VolExtent.elems`), whose extent neither check establishes. -/
   objs : List (Label × Nat × Nat)
   /-- The declarations of those objects whose type has no size in the
   declaring unit (`C.objSize` with that unit's composites is `none`: for

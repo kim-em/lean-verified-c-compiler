@@ -3988,8 +3988,9 @@ Steps:
   image records the instructions that lower inline atomic operations,
   the inline flag operations among them, in a table. Such an
   instruction may touch a volatile range with no volatile event. The
-  trace matcher erases that access only at a PC and span the table
-  records, and only of an access kind the instruction makes (6.2), not as an ordinary access and not as a volatile event,
+  trace matcher erases that access only at a PC the table records, of
+  the operand width the table records and of an access kind the
+  instruction makes, at the address the TSO step reports (6.2), not as an ordinary access and not as a volatile event,
   and that the instruction is the source step's atomic access at that
   address (the inline flag lowering's too, an atomic store or exchange
   of the flag's byte) is a simulation obligation of the per-thread
@@ -4868,8 +4869,9 @@ statements are stated the same way, over thread-tagged events:
   goes into `X`, the machine's `mem` event carries the PC, and `skip`
   may erase an access to a volatile range only at a PC in that table,
   and only the access the table names for that instruction (its memory
-  operand, at the address the instruction computes and the width the
-  table records, of a kind the checked instruction makes), never an
+  operand, at the address the TSO step reports, which the simulation
+  relates to the source access, and the width the table records, of a
+  kind the checked instruction makes), never an
   access to another object. **The matcher does
   not see the source atomic access**, which makes no event; that the
   erased span is the one the source step used is a **simulation

@@ -531,10 +531,16 @@ them, `sizeof`, integer suffixes).
    `launch-fail`, an interpreter's `invalid` or `interp-error`, or step
    8's verdicts on a sanitizer build: `invalid` when it does not build,
    reports an error or has an observation that is not permitted, and
-   `launch-fail` when it cannot be started). Otherwise, a compiled or delivered program with an
+   `launch-fail` when it cannot be started). Otherwise, both programs
+   are first checked for an abnormal run (a timeout or a death by a
+   signal; for corpora also a miss of the suite's own oracle): one on
+   either path is a `disagree` before any observation is compared.
+   Then a compiled or delivered program with an
    observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes
    both. A reference outside a conclusive verdict is `interp-disagree`.
+   Otherwise the seed is `interp-inconclusive` if an interpreter was
+   given and its verdict is inconclusive, else `agree`.
 
 At the end, `run` prints the counters, writes `summary.json`, and exits 0
 only if there was no failure:

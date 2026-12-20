@@ -1401,7 +1401,9 @@ or, for a volatile atomic exchange of the form without `buffer`
 a memory order known at translation time), its one event
 `C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`;
 docs/C-SEMANTICS.md, *Atomics*). A buffer-form exchange (GCC's generic
-`__atomic_exchange` on a lock-free object) has no rule and is stuck, a
+`__atomic_exchange` on a lock-free object, with buffers of its type
+that are not volatile and a constant memory order; otherwise the
+frontend lowers it to the `libatomic` call) has no rule and is stuck, a
 coverage restriction (docs/C-SEMANTICS.md, *The profile and its
 costs*), and one lowered to a `libatomic` call (`__atomic_exchange`)
 is a call instead. Which accesses make events is the

@@ -508,8 +508,8 @@ only if, where one member is declared with an alignment specifier, the
 corresponding member is declared with an equivalent one. The frontend
 records the largest alignment a member's declaration requests with
 `_Alignas` (`Ast.Member.alignas`; none for `_Alignas(0)` alone, which
-has no effect, C17 6.7.5p6) and with `aligned` (`Ast.Member.gnuAligned`)
-apart from its effective alignment (`Ast.Member.align`), but the intake
+has no effect, C17 6.7.5p7 (N1570's p6)) and with `aligned`
+(`Ast.Member.gnuAligned`) apart from its effective alignment (`Ast.Member.align`), but the intake
 reads only the effective one, which, for a member that is no bit-field
 and whose type's alignment it computes (`Slice.memberAlign`), it
 requires to be the member type's own (`Slice.memberOk`), and the link

@@ -10313,9 +10313,11 @@ them, where C17 6.2.7p1 asks a member declared with an alignment
 specifier to correspond to one declared with an equivalent one. The
 driver's source path refuses them on
 members, scanning the retained syntax tree after elaboration and the
-intake's decision (*Structures and unions*). So in the units
+intake's decision, in system headers too, but for GCC's exact
+definition of `max_align_t`, whose members' `aligned` attributes it
+admits (`Driver.alignedMemberAt`, *Structures and unions*). So in the units
 of the source path `Member.align` holds the effective alignment the target
-layout gives, never a written specifier (a frozen AST's can hold a
+layout gives, never a written specifier but `max_align_t`'s (a frozen AST's can hold a
 specifier's effective alignment, `_Alignas(8) int x`'s 8, which the
 slice's natural-alignment checks still judge wherever they apply): the
 type's own (`struct S { int x; }` records 4), what `packed` or
@@ -12767,12 +12769,16 @@ justified*):
    environment, not the units): an allocation (`EnvOp.alloc`) meeting
    the environment's area (`EnvSpec.area log`: the image's, and since
    #645's PR C2a the stack the calls in progress hold) is a contract
-   violation (`EnvBadOps.allocBad`) in a response of an admissible shape
-   (`RetShape`, `CallInShape`) and after a permitted prefix of its
-   operations: a response of the wrong shape, or one whose earlier
-   operation is impossible (a read reporting a shared byte's wrong
-   value), is no step, and the allocation is never reached (*The
-   decision-72 refusals*). The main statements and the bridge ask the image's
+   violation (`EnvBadOps.allocBad`) after a permitted prefix of its
+   operations, in a response of an admissible shape: a return's result
+   fits `RetShape`; a call in's arguments fit `CallInShape` judged in
+   the memory before the response (the `EnvBadOps` arm of
+   `EnvViolation`, so a callee its earlier reads would make callable is
+   not one there, and any argument list fits); a `callInUncovered`'s
+   target is uncovered in that memory. A response of the wrong shape, or
+   one whose earlier operation is impossible (a read reporting a shared
+   byte's wrong value), is no step, and the allocation is never reached
+   (*The decision-72 refusals*). The main statements and the bridge ask the image's
    fixed area, `E.imageArea`, to cover the whole stack (`Open.footprint`
    includes `[stackLo - 16, top)`; `Bridge.Correct`, `ImageAreaOK`; the
    trace's held ranges do not count toward it), so a foreign function's
@@ -14037,29 +14043,31 @@ evaluates, asking that no reachable reduction of them be undefined
 (`StaticExprUB`, `RedWrong`), not that they reduce to a value. A conversion of a pointer to `_Bool` that is the whole
 initialiser of a `_Bool` scalar (an object, or a `_Bool` member or
 element of an aggregate) stays in the typed part (since
-kim-em/lean-c-frontend#68): `int a[2]; _Bool f = a + 100;` has the
-flattened byte 1 and the typed `(_Bool)(a + 100)`, whose 6.5.6p8
-violation `InitExprsOK` sees, and so does `struct S { _Bool b; };
-struct S s = { a + 100 };`. That needs a block for `a`: the symbols a
+kim-em/lean-c-frontend#68), with its pointer operand's pointer
+additions, pointer conversions, decays and `&` (`foldPtrConds`): `int
+a[2]; _Bool f = a + 100;` has the flattened byte 1 and the typed
+`(_Bool)(a + 100)`, whose 6.5.6p8 violation `InitExprsOK` sees, and so
+does `struct S { _Bool b; }; struct S s = { a + 100 };`. That needs a block for `a`: the symbols a
 unit declares and uses are those its function bodies and its
 initialisers' flattened addresses name (`C.usedSyms`), not its typed
 initialisers, so for `extern int a[2]; _Bool f = a + 100;`, with `a`
 defined only by foreign code and named by nothing else, `a` has no
 block, the typed expression stops at `a` (`Red.globalVar` resolves no
 block) before the addition, and `InitExprsOK` holds (TODO: the typed
-initialisers' references among the used symbols). A conversion to `_Bool` that is not the
-top-level conversion of a scalar leaf but an operand the constant folder
-evaluates (`StaticInit.evalArith`: of an arithmetic operator, a
-comparison, a conversion, `!`, `&&`, `||` or a conditional), or that is
-in the initialiser of a scalar of another integer type, the frontend
-folds to its 0 or 1 in both representations: `_Bool f = 1 &&
-(_Bool)(a + 100);` and `_Bool f = !!(_Bool)(a + 100);` flatten to 1. An
-operand the folder does not evaluate is not folded either (C17
-6.5.13p4, 6.5.14p4, 6.5.15p4: `_Bool f = 1 ? 0 : (_Bool)(a + 100);`
-folds the selected 0 alone, and `0 && (_Bool)(a + 100)` gives 0 without
-the right operand), without checking the pointer arithmetic (6.5.6p8) or
-its index's overflow, so `int x = (_Bool)(a + 100);` and `_Bool f = 0 ?
-1 : (_Bool)(a + 100);` would hide undefined behaviour (the elaborated
+initialisers' references among the used symbols). Every other
+evaluated operand the frontend replaces by its value in both
+representations, without checking the pointer arithmetic in it
+(6.5.6p8) or its index's overflow: each operand the constant folder
+evaluates (`StaticInit.evalArith`: of an arithmetic, comparison or
+logical operator, a conversion or a conditional), the whole initialiser
+of a scalar of another integer type, and, in a kept pointer operand,
+each index, each integer converted to a pointer and each conditional's
+condition, the conditional becoming its selected arm (`foldPtrConds`).
+So `int x = (_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);`, `_Bool
+f = (a + 100) ? a : a + 1;` and `_Bool f = (_Bool)(a + 100) ? a + 1 :
+a;` would hide undefined behaviour; an operand that is not evaluated
+has none to hide (C17 6.5.13p4, 6.5.14p4, 6.5.15p4: `1 ? 0 : (_Bool)(a
++ 100)`, `0 && (_Bool)(a + 100)`) (the elaborated
 program has the folded value, not the 6.5.6p8 violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
@@ -14132,16 +14140,12 @@ and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
 objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
 of every evaluated conversion of a pointer to `_Bool` that its folding
-erases (an operand the constant folder evaluates, `!`, `&&`, `||` and
-the selected arm of a conditional included, in any static initialiser,
-and any one in the initialiser of a scalar of another integer type, an
-object or an aggregate's member or element; a test should check a
-selected logical operand, `1 && (_Bool)(a + 100)`, and a
-short-circuited one, `0 && (_Bool)(a + 100)`, which stays unevaluated),
-as it does for the whole initialiser
-of a `_Bool` scalar, aggregate leaves included, and for a pointer
-converted to an integer, then
-a repin; the token check can then be narrowed only for what the typed
+erases (by the rule above, in any static initialiser), as it does for
+the top-level conversion of a `_Bool` scalar and for a pointer
+converted to an integer, then a repin, with tests of an evaluated
+logical operand, `1 && (_Bool)(a + 100)`, a short-circuited one, `0 &&
+(_Bool)(a + 100)`, and a pointer conditional's condition, `(_Bool)(a +
+100) ? a + 1 : a`; the token check can then be narrowed only for what the typed
 part keeps and `InitExprsOK` reaches, which also needs the symbols the
 kept operands name to have blocks, above); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the

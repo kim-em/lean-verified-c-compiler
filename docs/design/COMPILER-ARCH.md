@@ -647,8 +647,9 @@ the target of its simulation).
   The environment's responses are not the same: `Mx.EnvResp` protects
   none of the units' memory from allocation (its `EnvOps` has no owned
   bytes), while `Cfg.EnvResp` refuses an allocation over `Cfg.Owned`
-  (the stack and the 16 bytes below it, the units' defined objects and
-  functions), so an allocation of a mapped byte of the stack is an `Mx`
+  (the stack and the 16 bytes below it, the extents of the units'
+  defined objects and their functions' entry addresses), so an
+  allocation of a mapped byte of the stack is an `Mx`
   response and bad flat operations (`Cfg.EnvRespBad`), whether or not the
   byte is reserved: `Mx`'s reserved bytes (`stkReserved`) bind its
   reads and writes, and its allocation rule asks only for mapped bytes
@@ -902,8 +903,9 @@ argument values at the widths of the C event's values (`Abi.AbiMatch`:
 `ArgsAt`, `ArgsInAt`), and whether a call in reaches an admissible
 entry is the C semantics' (`C.CallInTarget`, `C.EnvViolation`). The
 link model's arity gates remain until ABI-MATCH's PR C3 removes them:
-`Link.link` refuses a referenced foreign function with no arity
-(`LinkError.noArity`), `Linked.wfErrors` bounds a foreign arity, and
+`Link.link` refuses a foreign function with no arity that wins
+resolution of a name our units mention (`LinkError.noArity`; a name
+only a foreign component mentions is not checked), `Linked.wfErrors` bounds a foreign arity, and
 Theorem 1's `ForeignFor.arity` and `hasArity` mirror them; and `Accepted` is a
 parameter of `TotalStatement`, proved at two instances:
 `TotalIntakeStatement` (`Intake p ∧ Bounds p ∧ Names p`,
@@ -1041,8 +1043,9 @@ image (`EnvSpec.imageArea`), and an allocation inside it is the
 environment's violation. The composition discharges `ImageAreaOK` from
 it (`Main.imageAreaOK_of_footprint`: directly only for the footprint's
 stack part, the stack and the 16 bytes below it, the layout's stack
-being the loader's; the units' objects and functions and the symbols'
-extents outside that part by `SymsInFootprint`, which
+being the loader's; the units' defined objects' extents, their
+functions' entry addresses and the symbols' extents (a function's of
+one byte, `Bridge.unitSymSizes`) outside that part by `SymsInFootprint`, which
 `Proof.Emit.symsInFootprint_of` proves from the link's placement
 and the interface against the units, `IfaceMx`, integration round 3).
 

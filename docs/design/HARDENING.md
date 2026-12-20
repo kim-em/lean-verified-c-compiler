@@ -870,7 +870,12 @@ design note before its first PR*.
   and `O`) that need not fault, while the companion's sequence given it unrounded borrows
   on `%rsp - size` and takes its `ud2` path, `dynHead`), whose
   reservation does not fit the machine stack reaching the
-  witnessed guard fault, and restoration on the scope exits
+  witnessed guard fault (an obligation of the planned sequence
+  inside the domain too: a request larger than `%rsp` itself, 0x20000
+  bytes at `%rsp = 0x10000` say, has a fitting source block but borrows
+  in the companion's `dynHead` and traps at `ud2` before any probe, a
+  trap and not the guard fault, so S2a must exclude or handle that
+  case, and its boundary tests include it), and restoration on the scope exits
   it supports, under both lifetime rules: a VLA's storage ends when
   execution leaves its declaration's scope, C17 6.2.4p7, while `alloca`
   storage lives until the function returns, including storage

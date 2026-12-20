@@ -36,9 +36,10 @@ compiled), and every frame is probed whatever the setting of
 *The rule*). Since milestone 9's 7a the driver records the setting in
 both unit notes (`UnitRecord.Record.stackClash`, `FrozenNote.stackClash`)
 and the AST record, and under it refuses a unit with a dynamic
-allocation by a driver gate every compile and replay path re-runs
-(`Driver.CUnit.dynAllocGate`; not a refusal of the compiler's, so this
-statement is unchanged). The dynamic allocations (variable-length
+allocation by a driver check every compile and replay path re-runs
+(`Driver.CUnit.dynAllocRefusal`, which the ordinary compile calls
+directly, and its `Except` wrapper `Driver.CUnit.dynAllocGate`; not a
+refusal of the compiler's, so this statement is unchanged). The dynamic allocations (variable-length
 arrays, `alloca`) are milestone 11's S2.
 The statement is about one state: whether the states of an execution
 satisfy its premises (`%rsp` in the stack, the guard still unmapped) is

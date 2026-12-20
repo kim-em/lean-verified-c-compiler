@@ -1720,17 +1720,13 @@ assumes of the other code in the process:
   size of an array's element, or 1 for an element of no scalar size or
   an object that is no array (`Open.VolExtent.elems`,
   `Open.volsOf`, `Open.objAlignsOf`), and at an address lies inside
-  one foreign non-`.text` piece; every volatile object at an address,
-  of a C size or not, is disjoint from the placed extents of the other
-  labels of three lists (`apart` in `Open.volsFit`): `Open.Iface.objs`, at their declared
-  sizes, the other volatile objects of no C size, and the objects
-  declared only without a size (in `objAligns`, not in `objs`), at
-  their symbols' sizes; such an object whose symbol's size is zero or
-  not a multiple of a `k` its rows record fails it beside any other
-  volatile object with an address, while one some declaration gives a
-  size is compared at that size with no multiple check, and two
-  volatile objects with a C size that none of the lists names (two of our
-  units' own) are not compared with each other; it
+  one foreign non-`.text` piece; and the extent `[a, a + n)` of every
+  volatile object at an address lies wholly before or after
+  (`a + n ≤ a'` or `a' + n' ≤ a`) that of each other declared object
+  at an address that `Open.volsFit` lists, where an object declared
+  only without a size must also have a symbol size that is a positive
+  multiple of each `k` its rows record; `Open.volsFit` gives the exact
+  lists; it
   holds when the units have no volatile object, as every unit the
   compiler accepts until volatile part (c), and the linked-image check
   does not check it). Rejecting an image that fails these checks is
@@ -3613,8 +3609,8 @@ the executable-segment rule.
 every link of an executable that includes C units compiled by lean-cc,
 compiled in the same invocation or recompiled from the unit records in
 its inputs (a frozen unit's replayed from its AST record,
-`-fvcc-frozen-record=`, and the link refused when a frozen note the
-image carries has no matching record): freestanding (`-nostdlib`) or with the host C library, a PIE
+`-fvcc-frozen-record=`, and a checked final link refused when a
+frozen note the image carries has no matching record): freestanding (`-nostdlib`) or with the host C library, a PIE
 or not (the host gcc's default, or `-pie`/`-no-pie`), eager binding; and
 every `-shared` link, which is refused instead of linked unchecked
 (docs/DRIVER.md, *Shared objects*). A partial link (`-r`)

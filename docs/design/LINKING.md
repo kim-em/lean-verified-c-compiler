@@ -772,10 +772,15 @@ which every unit appears discarded (each has code or data, and none of
 its anchors or symbols is in the image's tables, as after `ld -x`
 strips the local symbols of units with internal linkage only), is
 refused (`ImageCheck.Problem.allDiscarded`), not let through as one
-that checks nothing. A unit of declarations alone never appears
-discarded, so a link whose recorded units are declarations alone gets
-the note above; and an image with no
-symbol table at all (fully stripped) is refused by the ELF reader
+that checks nothing. A link in which some units appear discarded and
+no unit has a local anchor in the image to witness that its local
+symbols were not stripped (a declarations-only unit has none) is
+refused too (`ImageCheck.Problem.discardUnwitnessed`). The note above
+for kept units of declarations alone comes only after these discard
+checks pass: a unit of declarations alone never appears discarded, so
+a link whose recorded units are all declarations alone gets it. An
+image with no `SHT_SYMTAB` section (`.symtab`; stripped, whether or not
+it keeps `.dynsym`) is refused by the ELF reader
 (`Elf.Error.noSymtab`) when the image comparison runs (a link that kept
 none of its recorded units, or whose kept units are declarations alone,
 gets the note instead, stripped or not). Objects compiled by `lean-cc -c` (or `-r`) carry unit

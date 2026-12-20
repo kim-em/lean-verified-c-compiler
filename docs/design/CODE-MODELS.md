@@ -1200,7 +1200,10 @@ names another, and that PR may refine, merge or replace them.
   `C.EnvSpec.area log` to the operation rules instead, the image's area
   together with the stack the calls in progress hold (`C.activeCalls`,
   below). The linked theorem still asks the `imageArea` component to
-  cover the whole stack, so that area adds nothing yet. Planned, and
+  cover the whole stack, so on ABI-matched traces (whose witnesses lie
+  in the modelled stack) that area adds nothing yet; a source run's own
+  witnesses are free (below), and one with a `top` above the modelled
+  stack holds bytes outside `imageArea`. Planned, and
   proposed for Kim with the D4 text: the open LTS's `alloc` and
   `Scribble` also test the active calls' ranges (each one's top and
   lowest frame), a trace invariant over the transitions, and the

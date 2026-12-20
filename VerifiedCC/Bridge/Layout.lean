@@ -51,8 +51,10 @@ sixth, of a call of the units' own functions too). While a call out is
 pending the target lets the environment change, unlisted, the call's
 argument window above its return slot (`Target.Open.argWindow`, up to
 `Target.Open.envBound`), which is that area, outside the live recorded
-allocations (`Target.Open.FreeStack`; the statements' premises leave
-none there, as they refuse every announcement of a stack byte), so the compiled code keeps
+allocations (`Target.Open.FreeStack`; the target may record one there,
+and then the matching source announcement is the environment's
+violation under the statements' premise that `E.imageArea` covers
+`Open.footprint`, the stack included, `C.Mem.EnvBadOps.allocBad`), so the compiled code keeps
 nothing there across a call out; `FrameLayout.WF.out` keeps the window
 free of slots for a function that may call out (`Cfg.Func.callsOut`),
 and the emission proof covers the window beyond the flat semantics'
