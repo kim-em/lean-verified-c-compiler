@@ -648,7 +648,13 @@ function, and the unit-wide
 obligations on symbols and calls stay as stated.
 
 **Imports are kept.** The reverse inclusion matters too, for foreign
-symbols. The linked-image check requires each foreign function that
+symbols. The contract's guarantee (`Pass.Correct.imports`) is over the
+union `Opt.Foreign g`: each pair the input's blocks refer to or the
+unit's import witnesses record survives in one of the two (an output
+that keeps a recorded witness meets it for that pair even if it drops
+the pair's block references). Keeping a block reference is the witness
+plan's stronger check, below: it requires each designated reference
+whether or not the field also records the pair. The linked-image check requires each foreign function that
 `CUnit.foreignOf` selects, and GNU `ld` makes no PLT entry for a
 symbol no object of the link uses, so a pass that deleted the link's last
 call to a shared-library function (SCCP removing `if (0) putchar(65)`) could

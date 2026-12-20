@@ -140,10 +140,15 @@ theorem dangling_dynOk : DynOk dangling := by
 -- one, and alone above a live dynamic slot.
 #guard accepts (one [1] [.alloc [0], .dynAlloc 1 n8, .free [1, 0]])
 #guard accepts (one [1] [.alloc [0], .dynAlloc 1 n8, .free [0], .free [1]])
+-- A static slot between dynamic ones: `free [2, 0, 1]` at the stack
+-- `[2, 1]` pops both, so the `alloca` after it finds the empty stack.
+#guard accepts (one [1, 2] [.alloc [0], .dynAlloc 1 n8, .dynAlloc 2 n8, .free [2, 0, 1], .alloca ⟨7⟩ n8])
 
 -- An `alloca` under a live slot, and at the empty stack.
 #guard rejects (one [1] [.dynAlloc 1 n8, .alloca ⟨7⟩ n8, .free [1]])
 #guard accepts (one [1] [.alloca ⟨7⟩ n8, .dynAlloc 1 n8, .free [1]])
+-- The empty stack reached by freeing the slot: the rule is per point.
+#guard accepts (one [1] [.dynAlloc 1 n8, .free [1], .alloca ⟨7⟩ n8])
 
 -- Two sites of one slot.
 #guard rejects (one [1] [.dynAlloc 1 n8, .free [1], .dynAlloc 1 n8, .free [1]])
@@ -165,11 +170,15 @@ theorem dangling_dynOk : DynOk dangling := by
 -- An integer saved from the live slot's address, after its free,
 -- carried into the next trip's size: accepted (only the direct use of
 -- `Expr.slot s` is checked, and here it runs while `s` is live).
-#guard accepts (fn [1] [(0, ⟨[], [], jmp 1⟩),
-  (1, ⟨[], [.dynAlloc 1 (.temp (tsz 3)), .op (.ptrToInt (tsz 3) (.slot 1)), .free [1]], jmp 1⟩)])
+-- (The entry sets the first size; each trip's size is the saved address
+-- reduced to `(a & 15) + 1`, so every allocation is small.)
+#guard accepts (fn [1] [(0, ⟨[], [.op (.set (tsz 3) n8)], jmp 1⟩),
+  (1, ⟨[], [.dynAlloc 1 (.temp (tsz 3)), .op (.ptrToInt (tsz 3) (.slot 1)), .free [1],
+    .op (.set (tsz 3) (.bin .add (.bin .and (.temp (tsz 3)) (.const 15)) (.const 1)))], jmp 1⟩)])
 -- From another live slot's address: accepted.
-#guard accepts (one [1, 2] [.dynAlloc 2 n8, .op (.load (tsz 3) (.slot 2) 8 .plain), .dynAlloc 1 (.temp (tsz 3)),
-  .free [1], .free [2]])
+-- (The size is stored into slot 2 first, so the load reads an integer.)
+#guard accepts (one [1, 2] [.dynAlloc 2 n8, .op (.store (.slot 2) n8 8), .op (.load (tsz 3) (.slot 2) 8 .plain),
+  .dynAlloc 1 (.temp (tsz 3)), .free [1], .free [2]])
 
 -- The entry block `free [s]; dynAlloc s; jump entry`: the `free` finds
 -- the empty stack (and the back edge another stack than the entry's).
@@ -182,6 +191,10 @@ theorem dangling_dynOk : DynOk dangling := by
 -- that frees on each trip.
 #guard rejects (fn [1] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.dynAlloc 1 n8], jmp 1⟩)])
 #guard accepts (fn [1] [(0, ⟨[], [], jmp 1⟩), (1, ⟨[], [.dynAlloc 1 n8, .free [1]], jmp 1⟩)])
+-- A join whose edges bring stacks of one depth but different slots
+-- (`[1]` and `[2]`, each slot at its one site): stack equality, not depth.
+#guard rejects (fn [1, 2] [(0, ⟨[], [], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
+  (1, ⟨[], [.dynAlloc 1 n8], jmp 3⟩), (2, ⟨[], [.dynAlloc 2 n8], jmp 3⟩), (3, ⟨[], [], ret⟩)])
 -- A join whose edges bring different stacks.
 #guard rejects (fn [1] [(0, ⟨[], [.dynAlloc 1 n8], .branch (.const 1 : Expr .cint) ⟨1, []⟩ ⟨2, []⟩⟩),
   (1, ⟨[], [.free [1]], jmp 2⟩), (2, ⟨[], [], ret⟩)])
@@ -421,6 +434,11 @@ def addrKept : Func := { fn [] [(0, ⟨[], [addrOf side], ret⟩)] with name := 
 
 #guard (prune (unitOf [callsDead false, addrKept])).imports == [(side, .call)]
 #guard (prune (unitOf [addrKept, addrDead side])).imports == []
+-- The converse: a kept call in another function does not stand for a
+-- removed address.
+def callKept : Func := { fn [] [(0, ⟨[], [callSide], ret⟩)] with name := { name := "k" } }
+
+#guard (prune (unitOf [callKept, addrDead side])).imports == [(side, .addr)]
 -- An object the unit defines, its address taken only in a removed block:
 -- no witness; declared but not defined: a witness.
 def obj : SymRef := { name := "obj" }

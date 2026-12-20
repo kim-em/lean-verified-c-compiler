@@ -937,9 +937,12 @@ existing limitation, recorded on #781, is not changed here; tested as
 such). The prune records each (symbol, kind)
 pair that only removed blocks referenced, that no kept block of the unit
 references, and whose symbol the unit does not define (a removed direct call to a
-function the unit defines records nothing, nor does a removed address
-of an object the unit defines, `&obj` in a dead block: the link
-resolves either within the unit, with no PLT entry to keep), in
+function in the unit's definition set records nothing, nor does a
+removed address of an object it defines, `&obj` in a dead block: such a
+pair is not in the per-unit `Opt.Foreign g`, which excludes the
+symbols `g` defines, whichever definition the link finally binds; a
+weak definition in the unit can lose to another object's strong one,
+LINKING.md, but the per-unit contract does not track that), in
 the unit's import witnesses, which the middle end's `imports` rule counts and emission
 emits as a local stub with a reference of that kind, unreachable along
 compiled control flow (an environment call-in at its address is a
@@ -970,7 +973,12 @@ functions, which can keep unreachable blocks (`extern void side(void);
 void f(void) { return; dead: side(); }`), and the reachability
 requirement below is the dynamic functions' only. The decision theorem
 covers both cases; the static dead-label example is pinned through
-`checkLinearised` and emission (accepted, output unchanged).
+`checkLinearised` and emission (accepted; both prunes the identity, by
+printed form, with no witness; and `compileUnit`'s object has the same
+printed assembly and definitions, `asm.print` and `defs`, as the
+object emitted from the middle end's output without the prunes, still
+making the dead block's call; frame metadata and pass counts are not
+compared).
 
 `Cfg.Ok` is extended with the declaration facts: the identifiers of
 `slots` and `dyns` are distinct; every `dynAlloc s` has `s ∈ dyns`;

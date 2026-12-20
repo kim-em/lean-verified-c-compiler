@@ -12,7 +12,11 @@ import VerifiedCC.Proof.Lc.Seek
 `Linearise.ok_of_pre`: the linearisation of every `Lc` unit whose
 functions satisfy `Linearise.FuncPre` (slot declarations distinct, every
 slot a scope or a parameter names declared, parameter slots distinct
-and typed as the signature says) is `Cfg.Ok`. These are facts about
+and typed as the signature says, and no dynamic slot, `FuncPre.dyns :
+f.dyns = []`, milestone 9's interim, which `Lc.Ok` gives through
+`Lc.Func.dyns_of_check`, `Proof/Lower/Pre.lean`; without it, duplicate
+dynamic declarations would reach the CFG and fail `FuncOk.dynIds`) is
+`Cfg.Ok`. These are facts about
 the `Lc` input only, and each is a conjunct of what `Lc.Ok` (lane A) is
 to state, so `Linearise.ok : Lc.Ok q → Cfg.Ok (linearise q)` follows
 from `Lc.Ok q → Linearise.Pre q` once `Lc.Ok` exists. Nothing else is
