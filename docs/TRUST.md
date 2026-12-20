@@ -320,11 +320,36 @@ the statements mention, so it is not in `VerifiedCCSpec`. It imports
 nothing from the compiler either. Trusted with it are the driver's
 adapters that choose its input (PR #96's fourth review):
 `CUnit.unitOfObj`, which makes the check's compiled unit of an object
-(its sections, symbols and writable objects), and `CheckImage.postLink`
+(its sections, symbols, writable objects, hidden symbols and its table of
+volatile accesses, which the check carries unchecked), and `CheckImage.postLink`
 and its callers in `Driver/Main.lean`, which choose the units, the
 foreign functions and the file the check reads. An adapter that passed
 the check other units than those linked, or another file than the one
 published, would weaken the check without failing it.
+
+The linked-image check carries each unit's table of volatile accesses
+(`CompiledUnit.vols`, set by `CUnit.unitOfObj` from `Obj.vols`, and put
+into the placed component by `ImageCheck.place`) but does not verify it:
+nothing compares the table with the image's bytes. The table's
+correctness rests instead on the compiler's proofs
+(`Proof/Emit/LinkFacts.lean`): `emit_vols_eq` (an emitted object's table
+is `Emit.unitVols`, every volatile access of every block in code order),
+and `emit_vols` (every entry present is a label of its `.text` section
+immediately followed by the access's instruction, a read or a write of
+the entry's width as the entry says). A wrong table from a producer
+other than the compiler (a hand-made `CompiledUnit`, or an adapter that
+passed another table) would not be caught by the check, and can give the
+link model wrong metadata about which instructions make volatile
+accesses: the link keeps only entries at an instruction of the unit that
+are no symbol of it (`Link.Component.ownVols`), so an entry at an absent
+label is dropped, but a wrong entry at one of its instructions, or a
+missing one, reaches `Linked.vols`. No theorem's event relation
+reads that metadata today: a step's machine accesses are recorded by
+`Open.memLabel`, `Abi.AccsMatch` matches them against the source's block
+of events, and the volatile ranges (`Open.volRangesOf`, of the source's
+objects at the linked image's addresses) decide only whether an access
+that matches no event may be skipped; none of these consults the
+table.
 
 **Known weakness of the statements** (PR #96's second review; a
 follow-up issue). It predates the specification library (a second,
@@ -747,19 +772,27 @@ and increments, and calls passing them, at most 22 arguments of class
 INTEGER and 8 of class SSE, counted apart (`Bounds.tooMany`,
 `Slice.checkVaArgs`). Outside it even so: `long double` values and
 standalone objects (a member that only occupies storage, used through
-`sizeof`, stays in), arrays of
-floating types as objects and floating element accesses, pointers to
-floating types, qualified floating types, the run-time floating
+`sizeof`, stays in), qualified floating types (a `const double`
+object, element or pointee), the run-time floating
 builtin nodes (`__builtin_fabs`, `__builtin_sqrt`; the library's `fabs`
 and `sqrt` from `<math.h>` are ordinary external calls), floating
 trailing arguments of a variadic call, and, of a unit the frontend
 elaborates, a file-scope `#pragma STDC FENV_ACCESS` (`slice.fenv`) and
-any pragma in a function body (`slice.pragma`). Inside it: a structure's
-or a union's floating array member as storage, defined and initialised
-(`struct S { double a[2]; } s = {{1.0, 2.0}};`, whose `s.a[0]` would
-need a pointer to a floating type; an automatic initialisation whose
-path meets an array of arrays is refused, `slice.init`, as for any
-element type, `Slice.rowsOnPath`), and, when the frontend elaborates it,
+any pragma in a function body (`slice.pragma`). Inside it: since #869,
+arrays of unqualified `float` and `double`, to any depth, and pointers
+to them (`Slice.Ty.flt`, only a pointer's target or an array's element:
+`QualType.object?`, `QualType.elem?`), with their element accesses, and
+a structure's or a union's floating array member, defined, initialised
+and subscripted (`struct S { double a[2]; } s = {{1.0, 2.0}};`, then
+`s.a[0]`; an automatic initialisation whose path meets an array of
+arrays is refused, `slice.init`, as for any element type,
+`Slice.rowsOnPath`). These types are flag-independent, so the integer
+slice (`checkAt false`) admits them too, as storage and addresses
+only: every floating value needs the flag (`Typed.nodeF`), and so does
+every floating element's designator, even under `&` (`Slice.checkExpr`
+checks it with `checkObjTy`): `&a[1]` and `&*p` are refused there, `a + 1`
+and `p` admitted. And, when
+the frontend elaborates it,
 a file-scope `#pragma STDC FENV_ROUND` with `FE_TONEAREST` or
 `FE_DYNAMIC`, both leaving the default rounding. The frontend itself
 rejects the other directions, and `FE_TONEAREST` while `FENV_ACCESS ON`
@@ -2022,8 +2055,9 @@ assumes of the other code in the process:
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
   table of volatile accesses (`Link.VolAcc`, `Object.vols`), which the
-  link still carries and the linked-image check does not check (every
-  compiled object's is empty, `compileObj_vols`). The trust is that the
+  link still carries and the linked-image check carries unchecked (until
+  volatile part (c)'s c-2 every object compiled from C has an empty one:
+  the lowering emits no volatile access). The trust is that the
   hardware makes exactly the data accesses Kraken's semantics asks for,
   each once and as one access (an event does not say whether the bus
   splits a misaligned access). Automatic volatile objects have no range
@@ -2593,8 +2627,8 @@ places each of our sections at a multiple of its alignment
 produced image by `LinkCheck.alignErrors` (`basesAligned_of_alignErrors`; for the check's placements, `PieTransfer.model_alignErrors`). The whole premise follows
 from a passing check (`Main.Handoff.linkedFrom_of_check`): for the
 objects `compileObj` gives, the components the check places are theirs
-(`place_component`, with the empty volatile-access table every compiled
-object has, `compileObj_vols`), so the model is a `LinkedFrom compileObj`
+(`place_component`; the check carries each object's table of volatile
+accesses into its component unchanged), so the model is a `LinkedFrom compileObj`
 link at the placed bases, and, for an `ET_DYN` image (a PIE or a supported shared object), at every bias `BiasOk` admits
 one at the bases moved by it (also in `linkedFrom_of_check`; `linkedFrom_rebase` is the general form, from fit and alignment hypotheses); that the bases are
 where the image places the sections is what the code, data and symbol
