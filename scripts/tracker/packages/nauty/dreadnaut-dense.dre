@@ -1,0 +1,79 @@
+! SPDX-License-Identifier: Apache-2.0
+! Copyright (c) 2026 Lean FRO, LLC.
+! scripts/tracker/packages/nauty/dreadnaut-dense.dre: the standard input
+! of the tracker's nauty-dreadnaut-dense row, written by dreadnaut-dense.py
+! (which says what it does); do not edit.
+An c -a -m M=400
+"dense nauty, the Paley graph on GF(121):\n"
+(~?@x~~~~~~~~~sqSriXiexS~dR~IfzInxd^}XV~RJ~}QYX[cSr[dSrMQiZrcIfy[hS~HrdR}
+RbInyRbI~xHxd^}QYX^~bpceeQNMQIXc][dSrC][dSvaNMOi^wbRdIf~CQ[xS~{PHpdV|waR
+bI~xwaRrI~w{XHhd~}os]KcsqUEbrcae\WQNMQiXyoC][dSvYpC][`S~LXaLMSi^bUwaRfIf
+wY~CQ[XT~`i{PHpd^~BPwaRrI~zBPwqRRJ~}`ZBPwqRRJgQos][cSr\BUCbrcie\sLWANMQi
+ZjgYpC][`S~JgYrCY[hS~DsLZaHM[i^`\BVwaRbIn{JgYnCQ[XV~On`g{PHxd^}`ZBPwqRRJ
+~}`\AuEbpceeVOm`JBPxqPRLsJgYoc][dSrm`\BU?brcieyyDsLWaNMOi^dsJgYrCY[hS~Ds
+JgYvCQ[xS~AyDsL^aHMKi~om`\BTwaRbI~yDsJwYNCQ]XV~gVOl`g{XHhd~}ou`\AuEbpcee
+Qo}`\AUEbrcae\WVOm`jAPxqTRNUDsJgYoC][dSvYom`\BUGbrcIfxjAyDsLXaLMSi^bUDsJ
+gYvCQ[xS~BUDsJgY~CQ[XT~`jAyDsLVaHMKj~wYOm`^BPwaRrI~zBYDsJWYNEQYX^~bpWZOm
+`ZBPwqRRHFao}`\AUEbrcaeXFiom`\BUCbrcieWb|WVOm`j?PxqTR]GzUDsJgYpC][`S~pEY
+om`\BUWbRdIf~CPjAyDsLZaHM[i^}GBUDsJgY~CQ[XT~]HBUDsJgYnCQ[XV~ND`hAyD{LFaH
+NKj~bpWZOm`ZBPwqRRJ~}QW{UEsJgUos]KcsqxGbpW^Om`JBPxqPRLqPFiom`\BUCbrcieXq
+PFyom`\BU?brcie{xGblWVOm`jCPxqDR|MUGrUDsJgYrCY[hS~HrpCYom`\BUwaRfIf{fNC@
+jAyDsL^aHMKi~hM]HBUDsJgYnCQ[XV~HM]JBQDsJwYNCQ]XV~ceND`lAyDkLFbHLKn~sqqRF
+aou`\AuEbpceeQe]QG{UFsJgQos][cSriWxGbtWVOm`jAPxqTRLSpqPFyom`\BU?brciexSx
+qPFYom`\BUGbrcIf{iSxWbLWVOm`jKPhqdR~I`M]GbUDsJgYvCQ[xS~XTHrp?Yom`\BVwaRb
+InxdSfNC`jAyDsLVaHMKj~rIHM]JBQDsJwYNCQ]XV~RJHK]JBYDsJWYNEQYX^~)
+> /dev/null x ->
+o z @
+"dense nauty, the Paley graph, relabelled:\n"
+(~?@x~EI[D@i]jr@PPIhra}P@XTCriZQWHxCCUTR?ri}nH_kUPPKETRCRMJtbqGIkUTPG_XtN
+DjQWNTbqGJgpXTKqGE\VjTjqWM|UJGg{qKETR[qGe[VM|UNG_bfTaqiK[qGE\R|tathKFrnT
+bqGNbfPaqi^prG_Xt^m\Yl]R@~bnTaqIJ}MXEBIhfs[qGe[VJ}\yk]P@F}M\UJIg_~beP?ri
+Xjn\WlYR@c~xvipxCD?~bfPaqiX?~beP?ri|CmxtitxKDWN{\ykUPPH?~beP_qi[eByMXCRM
+JjXJ}\yk]P@hGN{[ykUTPscB}MXCBMhlYL\zjDjQWLhXN}\yk]P@Uc_^prgpXTMlH?~beP?r
+i{lYH\rjTjqWIUd_~pvipXDEdhGF{[qKETRUlH_}bePCrayQtkd~M|UNG_cdhGN{[ykUTPet
+hGF{[qGE\REQtgtvmkUlH__clJH~rnTbqGKEdhGF{[yKUTRQJUc_^prG_Xt^?clYH\rjTjqW
+N?clJ@~bnTaqINqYUc_^prGoXTLtathKFs[qGe[V~?clZH^rnTbqGN}AQscF}M\UJIg~seth
+GF{[qGE\RJwKdjPjn\WlYR@F{AQskf~M|UNG_p~_slH?~bfPaqi]\sathGF{[qGE\Vw~_QUl
+CmxtitxKDp~?clJ@~bnTaqILr~cslH?~beP_qiYzvUJUco^PrGaXp^MNwCdjXJ}\yk]P@xp~
+_clH@~bfTaqiJvNyRYscB}MXCBMhrMJwKdjPjn\WlYR@RMNwCdhXN}\yk]P@jvF}BQscB}M\
+EJIhitrmcUlH?~beP?ri{RMNwCdjPJm\Yl]R@p[w~_QUd_~pvipXDDi|r~cslH?~beP_qi\g
+tvmkUlH_}bePCrawPKw~_QUlcnxvipxCELVMN{CdhGN{[ykUTPpi|r}culH?~beP?ri[aHfD
+{EQtgtvmkUlH_wKRMNwCdhXN}\yk]P@YLVmN{EdhGF{[yKUTRNUjVMyPYscB}MXCBMjr?aXp
+~?clYH\rjTjqWIYKVMNwCdhWN{\ykUPPHwt]x~qYUc_^prGoXTMQtgtvmkUlH_}bePCra|r?
+aXp~?clZH^rnTbqGIhgt[w~oQUc_~pripXTCa]LVm^sethGF{[qGE\RPrGaXp^@clYL\zjDj
+QWHTKEHfF{AQskf~M|UNG_aaYLVmN{EdhGF{[yKUTR_q]lUm\sathGF{[qGE\V)
+> /dev/null x ->
+o z #
+"dense nauty, the Peisert graph on GF(121):\n"
+(~?@x~~~~~~~~~nANBf`hwxNNC|{H~{H~}C~~`N~{H~xVF`AmNBAnNB`UfbwTHx~A`N^[IC~}
+wSH~yw[H~|[MC~|VF`N~TcTpwPUPVF`qkAnNBQlAlNFHV`SffqTwSHz}QfA`N~XJ[IC~}qQw
+[H~yqYw[H~|XD[]C~|[akamNAJcTcTpwWmXU@Vf`p[QlAlNFP[QnAhNNGnHV`OfnqJqSwSH~
+}PUQvA`N~xDXH[MC~|qIqYw[H~|qIqIw{H~yWtqIqIw{IeH[akamNBsoJeT_TxwZRGmHU`Uf
+beeP[QnAhNNEeP]QnA`N^bRGnHR`Of~wsqIqUwSH~zEmPUQVB`N~KYxDXL[MC~}WtqIqIw{H
+~zESpjcTcTpwTbIWdqIqIw{LWue@[qkAnNBJEsqJaTgThw{kRRGmHV`SffxWEeP]QnA`N^XX
+EeP]QfA`N~KlbRGjHZ`Of~bJWtqIqQw[H~{XREmPURVB`N~pdKYxDXD[]C~{RjESpjcTcTpw
+SRjESpJcTcTpwYHtbYWDrIoI{{MaXWueP[QlAlNFsRJCsqJaTwTHx~PKkBRGnHV`OfnmaXXE
+eP]QfA`N~MaXZEePUQvA`N~fOKlbVGjHJ`of~hsbIWtqIqYw[H~xMkXREmPUPVF`N~HiHtbI
+WtqIqIw{IRSRjESpJcTcTpwYRSRjEsoJeT_Txw\HiHdbYXDpIsIs{\Q]aXWeeP[QnAhNNiRs
+RJ?sqJqTwSHz}hFPKkbRGnHR`Of~lQMaXZEePUQvA`N~LRM_XZEmPUQVB`N~egfQKhbVGjHj
+`of~hiHtbIWtqIqIw{H~wyaYa\WqeL[akamNABjHiHtbIWdqIqIw{MFQRSRjEsoJeT_TxwYF
+YRSRJEsqJaTgThw|BdHyHdaYXDpI{Ic{|O|Q]aXWEeP]QnA`N^iFiPsRJGsqJqSwSH~}gUhF
+PKlbRGjHZ`Of~|OLRM_XZEmPUQVB`N~\PLPMcXREmPURVB`N~MgegfUKhbVGjGjbof~cNFSR
+SRjESpjcTcTpwS`oyqYa\WqeH[akamNBqFBhHiHtbYWDrIoI{{NcIFYRSRJEsqJaTgThw~cI
+FIRsRJCsqJaTwTHxzqDBtHyHd_YXDxI{IC|{{dO|QMaXXEeP]QfA`N~FdiDiPsRJWsqIqUwS
+H~w]]gEhfOKlbVGjHJ`of~o{\PLPMcXREmPURVB`N~O{\PLPMkXREmPUPVF`N~)
+> /dev/null x ->
+o z #
+"dense nauty, the 4 x 4 rook's graph:\n"
+(O~`HW}GPHDaNaGPCcPWaN)
+> /dev/null x ->
+o z @
+"dense nauty, the 4 x 4 rook's graph, relabelled:\n"
+(O@bBAewRDKQhqw\KDR?qh)
+> /dev/null x ->
+o z #
+"dense nauty, the Shrikhande graph:\n"
+(OlfJHsHBGK_\oHWKeBK_\)
+> /dev/null x ->
+o z #
+q
