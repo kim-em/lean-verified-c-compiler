@@ -1251,17 +1251,22 @@ theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef 
 
 /-! ### An ordinary access is undefined on a volatile byte (`NoVolHit`)
 
-A synthetic IR layout (no C type has it: an array's elements share one
-qualification, C17 6.7.6.2p1, 6.7.3p9): a 16-byte block of four `int`
-words whose second word (bytes 4 to 8) is marked volatile, as an
-ordinary field beside a volatile one would be. By the IR rule
-(`NoVolHit`), an ordinary load, store or initialisation of the second
-word has no step, nor has an 8-byte load from offset 0 that only
-reaches into it; the 4-byte load of the first word steps. So a widened
-or speculated access that reaches a volatile byte goes wrong. -/
+A 16-byte block of four `int` words whose second word (bytes 4 to 8)
+is marked volatile, the layout of `struct { int a; volatile int b;
+int c, d; }` on the target (an `int[4]` cannot have it: its elements
+share one qualification, C17 6.7.6.2p1, 6.7.3p10, N1570's p9). By the
+IR rule (`NoVolHit`), an ordinary load, store or initialisation of the
+second word has no step, nor has an 8-byte load from offset 0 that
+reaches into it or one from offset 2 that covers it with ordinary
+first and last bytes; the 4-byte loads of the first and third words
+step. With only byte 5 marked, the store and the initialisation at
+offset 4, whose first and last bytes are ordinary, still have none. So
+a widened or speculated access that reaches a volatile byte goes
+wrong. -/
 
-/-- `arr` holding `int 7` in its first word, with bytes `[4, 8)` volatile. -/
-def arrV : Block := { Mem.setBytes arr 0 ((bytesOfInt 4 7).map .int) with volatile := [(4, 8)] }
+/-- `arr` holding `int 7` in its first and third words, with bytes
+`[4, 8)` volatile. -/
+def arrV : Block := { Mem.setBytes (Mem.setBytes arr 0 ((bytesOfInt 4 7).map .int)) 8 ((bytesOfInt 4 7).map .int) with volatile := [(4, 8)] }
 
 def memV : Mem := { memArr with blocks := fun b => if b = 0 then some arrV else none }
 
@@ -1347,5 +1352,80 @@ theorem lc_volatile_word_otherwise_ok :
     memV.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV.update 0 (Mem.setBytes arrV 4 ((bytesOfInt 4 7).map .int))) := by
   have hb : memV.blocks 0 = some arrV := by simp [memV]
   exact ⟨.mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl rfl, .mk (.blk hb rfl rfl (by decide) (memV_aligned 4 rfl)) hb rfl⟩
+
+/-- The 8-byte ordinary load from offset 2 (alignment 1), whose first
+and last bytes are ordinary and whose middle covers the volatile word,
+has no step. -/
+theorem lc_load_interior_volatile_stuck :
+    ¬ ∃ ρ' m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2))) (.load (t := .int .b64 true) ⟨2⟩ (.temp ⟨1⟩) 1 .plain) memV ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | load he hl hnv =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 2))) = some (.ptr (.blk 0 2)) := by decide
+    rw [hq] at he; cases he
+    cases hl with
+    | mk hr _ _ =>
+      cases hr
+      exact hnv arrV (by simp [memV]) ⟨by decide, (4, 8), by simp [arrV], by decide, by decide, by decide⟩
+
+/-- The ordinary load of the third word, just past the volatile one,
+steps, reading `7`. -/
+theorem lc_load_after_volatile :
+    ∃ v, InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.load (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .plain) memV (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8)) |>.set ⟨.cint, ⟨2⟩⟩ v) memV ∧ v = .int 7 := by
+  have hb : memV.blocks 0 = some arrV := by simp [memV]
+  refine ⟨_, .load (q := .blk 0 8) (by decide) (Mem.Load.mk (.blk hb rfl rfl (by decide) (memV_aligned 8 rfl)) hb (.int (ints := [7, 0, 0, 0]) ?_ ?_)) ?_, ?_⟩
+  · exact .other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+      (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))
+  · rfl
+  · intro blk h ⟨_, r, hr, h1, h2, _⟩
+    rw [hb] at h; cases h
+    simp [arrV] at hr; subst hr; exact absurd h2 (by decide)
+  · decide
+
+/-- `arr` with only byte 5 volatile. -/
+def arrV5 : Block := { arr with volatile := [(5, 6)] }
+
+def memV5 : Mem := { memArr with blocks := fun b => if b = 0 then some arrV5 else none }
+
+/-- The ordinary store to offset 4, whose first and last bytes are
+ordinary, has no step: byte 5 is volatile. -/
+theorem lc_store_partial_volatile_stuck :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memV5 ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | store he _ hst hnv =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at he; cases he
+    cases hst with
+    | mk hr _ _ _ =>
+      cases hr
+      exact hnv arrV5 (by simp [memV5]) ⟨by decide, (5, 6), by simp [arrV5], by decide, by decide, by decide⟩
+
+/-- The ordinary initialisation at offset 4 has no step either. -/
+theorem lc_init_partial_volatile_stuck :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.init (.temp (t := .ptr) ⟨1⟩) (ci 7) 4) memV5 ρ' m' := by
+  rintro ⟨_, _, h⟩
+  cases h with
+  | init he _ hi _ hnv =>
+    have hq : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    rw [hq] at he; cases he
+    cases hi with
+    | mk hr _ _ =>
+      cases hr
+      exact hnv arrV5 (by simp [memV5]) ⟨by decide, (5, 6), by simp [arrV5], by decide, by decide, by decide⟩
+
+/-- Those two would otherwise step: their `Mem.Store` and
+`Mem.Initialise` premises hold. -/
+theorem lc_partial_word_otherwise_ok :
+    memV5.Store (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) ∧
+    memV5.Initialise (Cfg.chunkOf .cint) 4 (.blk 0 4) (.int 7) 0 4 (memV5.update 0 (Mem.setBytes arrV5 4 ((bytesOfInt 4 7).map .int))) := by
+  have hb : memV5.blocks 0 = some arrV5 := by simp [memV5]
+  have hal : Mem.Aligned memV5 (.blk 0 4) 4 := by
+    intro pl ⟨hc, _⟩
+    have := (hc.1 0 arrV5 hb).1
+    simp only [arrV5, arr] at this
+    simp only [Mem.locOf]
+    omega
+  exact ⟨.mk (.blk hb rfl rfl (by decide) hal) hb rfl rfl, .mk (.blk hb rfl rfl (by decide) hal) hb rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

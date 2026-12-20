@@ -395,7 +395,8 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
   unfold C.RetBreach; split <;> exact Iff.rfl
 
 /-- The invariants after a C step, given the positive sizes of its
-memory's live objects and that it has no volatile byte. -/
+memory's live objects and that every block's volatile range list is
+empty (`NoVolMem`). -/
 theorem InvAt.step (hU : Progress.UnitsAt fl (srcL ps)) {s s' : C.State} {l} (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) (hnv : ∀ m, memOf s' = some m → NoVolMem m) :
     InvAt fl ps s' :=

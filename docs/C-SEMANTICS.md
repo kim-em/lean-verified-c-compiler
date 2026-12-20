@@ -7283,8 +7283,9 @@ from the frontend's layout of its storage unit, so a character access to
 one of them is undefined, also where the byte holds another bit-field's
 bits (`volRanges_bitfield`); an unnamed bit-field is padding, not a
 member (6.7.2.1p12), and has no volatile bytes, whatever its type
-(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`), so no
-compiled program reaches these cases. The ranges are set at each allocation from the declared
+(`volRanges_unnamed_bitfield`). The intake refuses volatile members (`Slice.memberOk`) of the
+structures and unions it checks (an unused table entry is not checked), so no compiled
+program's modelled storage reaches these cases. The ranges are set at each allocation from the declared
 type, with no default: `AllocLocals` and `BindParams` (`volRanges` of
 the object's or parameter's type); the startup blocks
 (`InitBlock.objUnit`, of the definition's type; `objEnv`, those of
@@ -7367,8 +7368,9 @@ that adds them). The target's events for
 these accesses are the instruction's data accesses, matched to them in
 order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
 accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
-read-modify-write instruction may make both events). The intake does not accept volatile yet,
-and the compiler lists no access: the intake and the lowering come with
+read-modify-write instruction may make both events). The intake does not yet accept volatile on
+the objects and accesses it checks (an unused `extern volatile` declaration or an unused tag
+definition with a volatile member may still appear), and the compiler lists no access: the intake and the lowering come with
 part (c).
 
 ## Multi-event steps (`Step.lean`, `State.emit`)

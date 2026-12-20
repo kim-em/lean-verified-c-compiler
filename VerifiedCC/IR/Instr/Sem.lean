@@ -38,9 +38,11 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of the C
 semantics in its coverage (`RedInSlice`) with no `Red` step is
-(`Step.exprUB`; a redex outside the coverage, such as a volatile
-bit-field read, is stuck instead); a volatile access with
-no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`, as `C.Step.volUB`). The instruction's undefined
+(`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
+a volatile bit-field read is a redex the semantics does not cover); a
+volatile access with no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`,
+as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
+`RevealPick`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
 an ordinary access to a volatile byte is undefined, `NoVolHit`):
 that the source is undefined wherever the instruction is, or the
@@ -82,21 +84,25 @@ def LoadAt : LoadKind → Mem → Chunk → Nat → Ptr → BlockId → Nat → 
   | .fnPtr => fun m c => Mem.Load m (fnChunk c)
 
 /-- No byte of the `n` bytes at offset `off` of block `b` of `m` is one
-of the block's volatile bytes (`Block.volatile`, `C.VolHit`). An
-ordinary program instruction (`load`, `store`, `init`, `copy`) is
-undefined on a volatile byte; of the program's instructions, only a
-volatile access (`VolInstrStep`) may touch one (the environment's
-operations, `EnvOps.write`, are not instructions). This is an IR
-restriction, stricter than C: C17 6.7.3p7 (N1570's p6), and the C
-semantics' `RedUB.volObj`, judge an access by the lvalue that
-designates the object (`VolTouch`), not by byte overlap, so `u.i` of a
-union with a volatile member is defined in C (#959), as is the
-initialisation of a volatile object (6.7.9p11). It adds no undefined
-behaviour to an accepted program because no memory the lowering's
-simulation meets has a volatile byte (`NoVolMem`: the startup memory,
-`novol_init_of`, and each step, `InvAt.novol`; volatile part (c),
-c-1c-ii). Admitting volatile objects (c-3) must not read source
-undefinedness off byte overlap. -/
+of the block's volatile bytes (`Block.volatile`, `C.VolHit`). The four
+ordinary memory instructions (`load`, `store`, `init`, `copy`) are
+undefined on a volatile byte; the volatile accesses (`VolInstrStep`)
+are not (nor are calls' parameter bindings and the environment's
+operations, `EnvOps.write`, which these rules do not cover). This is an
+IR restriction, stricter than C: C17 6.7.3p7 (N1570's p6) judges an
+access by the lvalue that designates the object. The C semantics'
+`RedUB.volObj` (`VolTouch`) does so when it can name and locate the
+object and the access fits its layout, and otherwise falls back to
+byte overlap (`VolHit`). So `u.i = 1` of a union with a volatile member
+is defined in the C semantics (#959), as is the initialisation of a
+volatile object (6.7.9p11), while a store through a saved `int *p =
+&u.i` goes wrong there by the fallback (`union_ptr_residual_ub`), though
+C17 defines it. It adds no undefined behaviour to an accepted program
+because no memory the lowering's simulation meets has a nonempty
+volatile range list (`NoVolMem`: the startup memory, `novol_init_of`,
+and each step, `InvAt.novol`; volatile part (c), c-1c-ii). Admitting
+volatile objects (c-3) must tell the two source branches apart, not
+read source undefinedness off byte overlap. -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ C.VolHit blk.volatile off n
 

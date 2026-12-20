@@ -122,7 +122,7 @@ def bsimAt (fl : Bool) {ps us} [Profiles ps] (hS : SettingAt fl ps us) (E : C.En
 
 /-- **The lowering at the flag `fl` refines its C sources**, from the
 setting at `fl` and a startup memory whose objects have positive sizes
-(`ObjPos`) and that has no volatile byte (`NoVolMem`): `Lower.correct`'s
+(`ObjPos`) and whose blocks' volatile range lists are empty (`NoVolMem`): `Lower.correct`'s
 conclusion at `fl`. `correctAt` discharges all three premises: the setting from the lowering at `fl` and the linked
 source's `WF` (`settingAt`; the units' lowerings alone do not give it,
 since two of them may define one external symbol, C17 6.9p5), and the

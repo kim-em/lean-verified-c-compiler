@@ -1,7 +1,9 @@
 /* Outside the slice: a union with a volatile member, whose other member
-   is stored through a pointer (original work, Apache-2.0). The C
-   semantics judges an access through a pointer by the bytes, which it
-   would find volatile here, though C17 defines the store; the slice
+   is stored through a saved pointer (original work, Apache-2.0). The C
+   semantics judges an access by the bytes when it no longer has the
+   lvalue's designation, as for the saved `p` here (it keeps it for
+   `*(&u.i)`, C17 6.5.3.2p4), and would find them volatile, though C17
+   defines the store; the slice
    keeps every volatile member out (Slice.memberOk), so no accepted
    program reaches it.
    expect: slice.type */

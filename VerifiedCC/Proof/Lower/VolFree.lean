@@ -10,12 +10,14 @@ import VerifiedCC.IR.Instr.Sem
 # No volatile bytes in the objects of units that lower
 
 The intake refuses volatile qualifiers on the objects and accesses it
-checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration or a
-structure no object has is not checked), so the objects the units allocate have no volatile ranges
+checks (`Slice.sliceQuals`, `Slice.memberOk`; an unused declaration or
+an unused table entry is not checked, while a member access or pointer
+arithmetic checks the pointee's layout, `checkMember`), so the objects the units allocate have no volatile ranges
 (`C.volRanges`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
 * `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
+  for units that lower and link (`Linked.WF`), from a valid `InitMem`,
   given that an incomplete entry of a unit's composite table has no
   members (`hinc`). An object no unit defines takes the volatile ranges
   of every declaration of it, used or not (`InitBlock.objEnv`), and the
@@ -268,7 +270,10 @@ theorem heldComp_of_topComps : ∀ {t : QualType} {c : Nat}, c ∈ topComps t �
   | ⟨.function _, _, _⟩, _, h | ⟨.nullptr, _, _⟩, _, h | ⟨.atomic .., _, _⟩, _, h => by
     simp [topComps] at h
 
-/-- A member of the slice (`memberOk`) has no volatile part. -/
+/-- Each immediate member type of a structure or union of the slice
+(`memberOk`) has `hasVolatile = false`: its own and its array elements'
+qualifiers. A member's structures and unions are checked in turn by
+`GoodC`, not here. -/
 theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Slice.compShallowOk cs d = true) :
     ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   intro m hm
@@ -357,9 +362,9 @@ own and array elements' `volatile` agree with `b`'s, and its structures
 and unions are related by `R`. It says nothing of their members (an
 unqualified structure with a volatile member has `hasVolatile = false`
 at its outer type): `transfer_closed` supplies the members, and
-`volRanges_compat` the empty ranges. In detail, `a` has no volatile
-part if `b` has none, and its structures and unions are related by `R`
-to those of `b`. -/
+`volRanges_compat` the empty ranges. Precisely: `hasVolatile a = false`
+if `hasVolatile b = false`, and `a`'s top structures and unions are
+related by `R` to `b`'s. -/
 theorem compat_transfer {R : Nat → Nat → Bool} {E : EnumCmp} : ∀ {a b : QualType},
     a.quals.volatile = b.quals.volatile → tyCompatIn R E a.ty b.ty = true → hasVolatile b = false →
       hasVolatile a = false ∧ ∀ c ∈ topComps a, ∃ c' ∈ topComps b, R c c' = true
@@ -680,8 +685,10 @@ theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : L
   exact volRanges_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv) n
 
 open VolFree in
-/-- **The startup memory has no volatile byte**, for units that lower,
-given that every incomplete entry of the units' composite tables has no
+/-- **The startup memory's blocks have empty volatile range lists**
+(`NoVolMem`), for units that lower and link (`Linked.WF`, which gives
+the compatibility of an object's declarations across units, C17
+6.2.7p2), from a valid startup memory (`InitMem`), given that every incomplete entry of the units' composite tables has no
 members (`hinc`, taken explicitly; `correctAt` derives it from the
 intake, `check_incompleteAt`). A function's block, a
 string literal's and the environment's own storage have none
