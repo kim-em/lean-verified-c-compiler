@@ -1770,6 +1770,28 @@ theorem bool_init_comp : True := by
   run_tac expectEq (boolInitCols "struct S { int n; };\nstruct S (f)(void) { _Static_assert(sizeof(_Bool), \"\"); struct S v = {0}; return v; }\ntypedef int T;\nstruct { int T; } s = { .T = 7 };") (some [])
   run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof (int){(_Bool)0} } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
   run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof (int){(_Bool)0} } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 96)])
+  -- Codex round 6 on PR #848: a compound literal's object is not
+  -- searched for a `=` (an assignment to the literal's member is no
+  -- declarator's); an empty one passes; a nested typedef has its own
+  -- names and its keywords count for what encloses it, either order;
+  -- the pinned frontend's `offsetof` boundaries (c17-156: it folds, in a
+  -- skipped `sizeof` operand, a terminal one-past subscript, a one-past
+  -- one followed by another subscript or a member, one past that, and a
+  -- negative one with a nonnegative total offset).
+  run_tac expectEq (boolInitCols "int g; struct S { int x; };\nstruct { int *p; } s = { 0 ? (struct S){ .x=1 }.x = 7, &g : &g };") (some [(2, 30)])
+  run_tac expectEq (boolInitCols "int g; struct { int *p; } s = { 0 ? (int){1}=7, &g : &g };") (some [(1, 37)])
+  run_tac expectEq (boolInitCols "struct S { int x; }; struct { struct S *p; } s = { &(struct S){} };") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { typedef __typeof__(({ typedef int I; (_Bool)0; })) B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { __typeof__(({ typedef int I; (_Bool)0; })) typedef B; static struct { int I; } s = { .I = 7 }; return s.I; }") (some [])
+  run_tac expectEq (boolInitCols "int f(void) { enum E { K = sizeof(({ typedef _Bool B; 0; })) } typedef T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "int f(void) { typedef enum E { K = sizeof(({ typedef _Bool B; 0; })) } T; static struct { int T; } s = { .T = 7 }; return s.T; }") (some [(1, 107)])
+  run_tac expectEq (boolInitCols "struct S { int x; };\nstruct S s = (struct S){1};") (some [(2, 14)])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int a[2][2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[2][0])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int x; }; struct B { struct A a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct B, a[2].x)]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[3])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int h; int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") (some [])
+  run_tac expectEq (boolInitCols "struct A { int a[2]; }; unsigned long n = sizeof(char[1 + __builtin_offsetof(struct A, a[-1])]);") none
   -- In an object holding a pointer, an overridden element's member is
   -- not known, and is not scanned: a pointer's default overridden, a
   -- defined idiom, passes (Claude stand-in for Codex round 2 on PR #848),

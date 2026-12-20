@@ -300,10 +300,11 @@ BOOL_INIT_MSG = (
     "such a unit's names out of source order and give a defined expression another value; a "
     "structure or union's none of those keywords and no identifier spelled as a name a typedef "
     "declaration with one of them (or such a name) declares, a member designator or tag of "
-    "that spelling too, no compound literal as a whole element, and each array designator's "
-    "index (both ends of a GNU range) and each integer member's (but one a later designator "
-    "overrides, in a structure or union holding a non-integer; a _Bool member's as a _Bool's) "
-    "as another integer object's) [driver.bool-init]")
+    "that spelling too, no compound literal as the whole initialiser or a whole list element, "
+    "and each array designator's index (both ends of a GNU range) and each integer member's "
+    "(but one a later designator overrides, in a structure or union holding a non-integer; a "
+    "_Bool member's expression tokens as a _Bool's) as another integer object's) "
+    "[driver.bool-init]")
 POSITION = re.compile(r".*:\d+(:\d+)?")
 # The frontend's warnings and notes, which it prints before the driver's
 # verdict on the unit.
