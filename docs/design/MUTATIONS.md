@@ -4489,6 +4489,7 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-alloc-bind` | C/Step | Step.vlaAllocV: the new block is not given to the array | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
 | `vla-alloc-kind` | C/Step | Step.vlaAllocV: a VLA of const elements is writable | VerifiedCC/C/SemTestsVla `vla_alloc_const_readonly` | not measured |
 | `vla-align` | C/Vla | vlaAlign: a VLA is aligned to its element only, not to 16 (psABI 3.1.2) | VerifiedCC/C/SemTestsVla `vla_alloc_block` | not measured |
+| `vla-dynalloc-vla` | C/Vla | hasDynAlloc: a VLA's allocation is not a dynamic allocation (the stack-clash gate, `CUnit.dynAllocGate`, lets it through) | VerifiedCC/C/SemTestsVla `dyn_vla_nested` | not measured |
 | `vla-alloc-ub` | C/Step | Step.vlaAllocUB: a VLA that no placement holds is not undefined | VerifiedCC/C/SemTestsVla `vla_alloc_unplaceable_ub` | not measured |
 | `vla-alloc-ub-placeable` | C/Step | Step.vlaAllocUB: a VLA that a placement holds may also be undefined | VerifiedCC/C/SemTestsVla `vla_alloc_keeps_cont` | not measured |
 | `vla-free` | C/Step | Step.vlaFreeS: the end of a VLA's block does not free it | VerifiedCC/C/SemTestsVla `vla_free_ends` | not measured |
