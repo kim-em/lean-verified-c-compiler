@@ -3687,7 +3687,7 @@ mutual
 /-- The variable an lvalue is part of, with whether it is automatic,
 when its syntax shows one: the variable (`x`), a member of an lvalue that
 is part of it (`x.m`, `x.s.a`), or a dereference of a pointer into it
-(`Expr.ptrBase?`: `x.b[i]`, `*(&x.c + 1)`, `(&x)->m`, `buf[n]` for an
+(`Expr.ptrBase?`: `x.b[i]`, `*(&x.b[0] + 1)`, `(&x)->m`, `buf[n]` for an
 array `buf`). Such an access is to the variable's block or undefined:
 the variable designates its block (`Red.localVar`, `Red.globalVar`), and a member
 step (`Red.member`), `&`, an array's decay and pointer arithmetic (`Mem.PtrAdd`, only
@@ -3701,7 +3701,7 @@ def Expr.baseName? : Expr → Option (Bool × String)
   | _ => none
   termination_by structural x => x
 
-/-- The variable a pointer points into, when its syntax shows one
+/-- The variable from whose block a pointer is derived, when its syntax shows one
 (`Expr.baseName?`): the address of an lvalue that is part of it, by `&`
 or by an array's decay (`&x`, `&x.m`, `buf`), or such a pointer moved by
 pointer arithmetic (`buf + i`, `&x.b[0] + 1`). A conversion other than
@@ -3725,8 +3725,9 @@ def sizeMayAlias : Option Nat → Option Nat → Bool
   | _, _ => true
 
 /-- An access, by the variable it is part of (`Expr.baseName?`, if its
-syntax shows one, with whether it is an automatic object whose address
-the function never takes, which no pointer reaches) and its size
+syntax shows one, with whether it is an automatic object whose address,
+or any part's, the function never takes, by `&` or an array's decay, which
+no pointer reaches) and its size
 (`accessSize`). -/
 abbrev Access := Option (Bool × String) × Option Nat
 

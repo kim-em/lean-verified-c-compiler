@@ -15,6 +15,8 @@ int main(void) {
   buf[len++] = next();
   buf[len++] = next();
   s.b[len++] = next();
+  if (len != 3)
+    return 3;
   (&s)->a = (len = 7) + next();
   if (len != 7 || buf[0] != 'b' || buf[1] != 'c' || s.b[2] != 'd' || s.a != 7 + 'e')
     return 1;

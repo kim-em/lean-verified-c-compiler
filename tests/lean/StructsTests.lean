@@ -935,6 +935,15 @@ hand-made expressions over the table `cs` (entry 11 the union
   void f(void) { (k ? b1 : b2)[len++] = next(); }" == some ["slice.call-order"]
 #guard ids? "static int a[4]; int next(void);
   void f(void) { a[a[0]++] = next(); }" == some ["slice.call-order"]
+#guard ids? "int a[4], len; int next(void);
+  int f(void) { return (len = 1) + (((const int *)a)[0] + next()); }" == some ["slice.call-order"]
+-- A decay takes the array's address too, and an array parameter is a
+-- pointer (C17 6.3.2.1p3, 6.7.6.3p7).
+#guard ids? "int flag; int set(void);
+  int f(void) { int a[1] = {0}; int *p = a; return (a[0] = 1, set()) + (flag && *p); }" ==
+  some ["slice.call-order"]
+#guard ids? "int flag, len; int set(void);
+  int f(int a[1]) { return (a[0] = 1, set()) + (flag && len); }" == some ["slice.call-order"]
 
 def gU : Expr := .mk (.var (.global "g")) (compTy 11) .lvalue pos0
 def gM : Expr := .mk (.member gU 11 0) intTy .lvalue pos0
@@ -1188,7 +1197,7 @@ def decayOf (e : Expr) : Expr := .mk (.conv .arrayDecay e false false) ptrQ .rva
 /-- `q[i]`, for a pointer `q` to `int`. -/
 def elemOf (q i : Expr) : Expr := .mk (.deref (addP i q) false) intTy .lvalue pos0
 
-/-- `a0[0] + ... + a(n-1)[0] + 1`, with arrays `a0`, ...: `n` distinct
+/-- `a0[1] + ... + a(n-1)[1] + 1`, with arrays `a0`, ...: `n` distinct
 accesses, each by its array. -/
 def manyArr (n : Nat) : Expr :=
   (manyVars.take n).foldl (fun e v => addI e (rv (elemOf (decayOf
