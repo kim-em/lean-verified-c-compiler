@@ -2416,10 +2416,21 @@ enumerated members, and members holding a complex or atomic type
 (`Slice.linkFree`), are refused more widely, over every structure or
 union reachable from the type of any global or function the unit
 defines, or declares and uses, through members, pointer members included
-(`Slice.checkLinkReach`, `reachAll`): the link check compares those
-(`Driver.CLinkCheck.memberPairs`), and the semantics has no values of
-these types (no enumerated objects, *Small constructs*; a restriction:
-`Linked.CompatTy` compares the types as C17 6.2.7p1 does). An unused declaration is compared only
+(`Slice.checkLinkReach`, `reachAll`), a restriction: the link check
+decides `Linked.CompatTy` on those (`Driver.CLinkCheck.compatTyB`,
+sound by `compatTyB_sound`, possibly incomplete; its walk over member
+types is `candidate` and `memberPairs`), and that relation
+(`C.CompMatch`, through the model's recursive type relation,
+`C.memberMatch`) is C17 6.2.7p1 with the model's departures listed in
+*Type compatibility*, so the comparison is not what the restriction
+keeps out. The
+reasons differ by type. An enumerated value is carried through its
+compatible integer type, but no rule loads through a non-bit-field
+lvalue of enumerated type (a character lvalue can read its
+representation, C17 6.5p7; *Small constructs*; `Slice.memberOk`). Complex values have their rules
+(*Complex types*) and atomic objects their atomic operations
+(*Atomics*), but the intake admits neither type: their compiler
+support is pending. An unused declaration is compared only
 if another unit contributes its symbol; the driver's link check then
 refuses it if its type reaches an enumerated, complex or atomic member
 (`Driver.CLinkCheck.enumOK`), so that an unused header declaration
@@ -5452,7 +5463,10 @@ typedef that sets no bound (*Excluded* below).
   storage allocated by `alloca` after a VLA's declaration also survives
   leaving that VLA's scope. As a call, the builtin is a sequence point
   (6.5.2.2p10): the result carries the operand's accesses, settled
-  (`alloca_settles`).
+  (`alloca_allocates`, for an operand footprint of at most one access;
+  `alloca_settles_comma`, where the allocation's return marks a
+  comma's earlier write `byCall`, `PlugRet.seqd`; `alloca_settles`
+  computes that footprint, `Footprint.settleCall`).
 * **`alloca(0)`** gives a block of its own of one byte (`vlaBytes`,
   `alloca_zero_unique`). **Model choice:** the pointer is unique, not null,
   with its own provenance and an address no other live object of positive
@@ -5463,8 +5477,11 @@ typedef that sets no bound (*Excluded* below).
   address also its one-past address, and `Mem.IntToPtr` may resolve the
   two ambiguously, as for any two adjacent objects. Blocks of no bytes
   would also let several `alloca(0)` results share one address, which
-  makes more than the two candidates `Mem.IntToPtr` resolves. GCC returns equal pointers for two
-  `alloca(0)` calls in a row; lean-cc reserves the byte. The byte is
+  makes more than the two candidates `Mem.IntToPtr` resolves. GCC can return equal pointers for two
+  `alloca(0)` calls in a row (GCC 11.5 and 14.2, x86-64, at `-O0` and
+  `-O2`: after `char *p = alloca(0); char *q = alloca(0);`, `p == q` is
+  1);
+  lean-cc reserves the byte. The byte is
   indeterminate, and an access to it is defined, more than GCC
   promises.
 * **Too large**: see `Step.allocaUB` (*Restrictions*, 1;
@@ -8597,7 +8614,10 @@ execution at the chosen load addresses and stack bounds, and given with
 the environment's contracts. The main theorems assume an
 environment that keeps its allocations out of our image: `E.imageArea`
 covers the loaded image's footprint (`Open.footprint`, a premise of
-`RefinesStatement`, `NoStuckStatement` and `SafeStatement`). The environment chooses its
+`RefinesStatement`, `NoStuckStatement` and `SafeStatement`), which for
+an executable includes the whole stack, `[stackLo - 16, top)`, not only
+the part the calls in progress hold, and for a shared object only the
+16 bytes below it (*Restrictions*, 6). The environment chooses its
 allocations knowing where the program is (C11 7.22.3p1: an allocation is
 disjoint from every other object; Linux: absent `MAP_FIXED`, which may
 replace an existing mapping, `mmap` never returns a range already
@@ -9298,8 +9318,13 @@ erased.
 review). A foreign function that hands the units the address of storage
 of its own that the units do not declare (GCC's `int *get(void) {
 static int x = 7; return &x; }`) exposes an object the source has no
-block for: the startup memory has only the symbols' blocks
-(`Main.ImageMem`), and the private static is, in the case this
+block for: the startup memory of the main statements has only the
+static objects' blocks (`Main.ImageMem`, `C.Linked.statics`: the source
+link model's symbols, not the ELF symbol table's, and the string
+literals), not the blocks of the environment's own storage that
+`C.InitMem` alone allows (`EnvStatic`): with such a block for `x`, a
+return of `&x` could reconstruct a pointer to that block with no
+announcement. The private static is, in the case this
 paragraph describes, no symbol of the link model, so it contributes no
 extent to `objRanges` under its own name. That does not put it outside
 the footprint (between two `.text` pieces it lies in the `.text` hull,
@@ -9342,8 +9367,16 @@ behaviour of the units, so the safe-program corollary can apply.
 `Target/ForeignStaticTests.lean`: `announce_source`, `announce_step`,
 `unannounced_no_provenance`, `announce_allowed`, `unannounced_envBad`,
 `announce_target`. Under `Contract.any` (or any contract allowing the
-return without the announcement) the pointer has empty provenance, its
-dereference is undefined, and the guarantee ends after that return. What
+return without the announcement), a return that takes `Step.extRet`
+gives a pointer rebuilt from the blocks live and exposed after its
+operations (`C.OfAbi.ptr`, `Mem.IntToPtr`): `x`'s, if an earlier
+response (an `envStep` of the pending call, say) announced it, and
+otherwise not. With no candidate (`unannounced_no_provenance`, from an
+empty memory), an access through it is undefined in the model although
+valid in C (6.2.4p2, 6.5.3.2p4): restriction 8 (d) ends the guarantee
+at that access, not at the return. This is the model's loss of
+provenance, apart from the example contract's requirement that the
+first return carry the announcement. What
 an announcement cannot describe is restriction 8.
 
 **The checking functions** (`__memcpy_chk` and the others) have the
@@ -9874,10 +9907,13 @@ template rather than through an operand. Two cases:
   the environment's contract violation, which no contract can permit.
   A block that only produces its address (`leaq s(%rip), %0` with an
   `"=r"(p)` output, which gives `s`'s address with GCC 11.5 at `-O0`, observed) accesses
-  nothing, but the address it gives back has no provenance in the
-  semantics: `OfAbi` reads a pointer output through `Mem.IntToPtr`,
-  which finds only exposed objects, so `p` designates no object, and
-  dereferencing it is undefined in the semantics, although it is `s` in
+  nothing, but `OfAbi` decodes a pointer output through `Mem.IntToPtr`,
+  which considers only exposed blocks: unless `s` is exposed when the
+  output is decoded (by an earlier `(uintptr_t)&s`, `Mem.PtrToInt`, C17
+  6.3.2.3p6, or at startup through a pointer the environment can reach,
+  `ExportReach`), `p` is decoded from the other exposed candidates, not
+  as `s`, and a load or store through it
+  to reach `s` is undefined in the semantics, although it is `s` in
   the compiled program. Such a program is not covered past that use
   (restriction 15).
 
@@ -10258,10 +10294,13 @@ extern struct s g;` included (6.7.2.3p8), as long as it is compatible
 with the others and its alignment divides the definition's (C17
 6.7.5p8 also asks that `_Alignas` specifiers be equivalent, which
 neither this nor the driver's link check sees: the elaborated units
-keep only the effective alignment; docs/TRUST.md, issue #91); the units
+record, for each declaration, the strongest effective nonzero request
+of each kind (`DeclLoc.alignas`, `DeclLoc.gnuAligned`), but both compare only the effective alignment;
+docs/TRUST.md, issue #91); the units
 were elaborated for the
-same target; an old-style definition (a K&R one, or `int f() { ... }`,
-which the frontend gives no prototype and `knr = false`) agrees with
+same target; an old-style definition (a K&R one, or `int f() { ...
+}` whose unit has no prototyped declaration of it, before or after it:
+`Linked.WF.knrProto`, C17 6.2.7p3, p4) agrees with
 every declaration of it that has a prototype: no ellipsis, as many
 parameters, each compatible with the promoted type of the definition's
 parameter (6.7.6.3p15, 6.2.7p2; `Linked.WF.knrProto`,
@@ -10349,13 +10388,15 @@ are compatible, `compat_packed_layout`); a structure's members correspond in ord
 union's in any order (6.2.7p1; `MembersCorrespond`: some reordering of
 one matches the other member by member; `compat_union_any_order`).
 A member's recorded alignment (`Member.align`) is not compared
-(`compat_member_align`). The frontend does not keep alignment specifiers
-(`_Alignas(4) int x` and `int x` both have 4, the AST keeping only the
-effective alignment), and the driver's source path refuses them on
-members, scanning the retained syntax tree after elaboration and the
-intake's decision (*Structures and unions*). So in the units
-of the source path the field holds the effective alignment the target
-layout gives, never a written specifier (a frozen AST's can hold a
+(`compat_member_align`). Nor are a member's explicit alignments:
+`memberMatch` ignores both `Member.alignas` and `Member.gnuAligned`,
+though C17 6.2.7p1 asks for equivalent `_Alignas` specifiers (GNU's
+`aligned` is an extension); the driver's source path
+refuses them on members but for GCC's `max_align_t`
+(`Driver.alignedMemberAt`, *Structures and unions*). `Member.align`
+always holds the effective alignment the target layout gives, and in the
+units of the source path, the scan's `max_align_t` apart, no member has
+a written specifier (a frozen AST's can hold a
 specifier's effective alignment, `_Alignas(8) int x`'s 8, which the
 slice's natural-alignment checks still judge wherever they apply): the
 type's own (`struct S { int x; }` records 4), what `packed` or
@@ -10494,10 +10535,14 @@ DriverTests `link_compat_c17` checks this project's refusal, not the
 host compilers. Third, two complete enumerated types without a fixed
 underlying type must also have the same compatible integer type, which
 differ for the same constants only with GCC's `packed` attribute or
-`-fshort-enums`. The semantics has no values of enumerated or atomic
-types in structures and unions (*Restrictions*). A complex member has
+`-fshort-enums`. No rule loads through a non-bit-field lvalue of
+enumerated type (a character lvalue reads a member's representation,
+6.5p7), though an enumerated value is carried through its compatible
+integer type
+(*Restrictions*). A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
-of it; *Complex types*), but complex types stay outside the intake,
+of it; *Complex types*), and an atomic one its atomic operations
+(*Atomics*), but complex and atomic types stay outside the intake,
 ahead of compiler support. So the intake still refuses a structure or
 union reaching an enumerated, complex or atomic member from any symbol
 a unit defines or uses
@@ -11681,8 +11726,13 @@ verbatim (`Program.fileAsms`), but which the semantics does not look at
 `__start_`/`__stop_` symbols of the units' sections (refused above).
 
 The compiler's intake still refuses every common symbol and inline-only
-definition, and every attribute on a definition or on a declaration that
-a definition refers to (`Slice.check`, `Slice.checkAttrs`). It does not
+definition, and every symbol attribute (`SymbolAttrs`: a section, an
+alias, `weak`, `used`, a visibility) on a definition or on a declaration
+that a definition refers to, but a lone `visibility` of `default` or
+`hidden`, which it admits (`Slice.check`, `Slice.checkAttrs`).
+An `aligned` attribute is no symbol attribute: the alignment checks
+judge it (`Slice.checkAlign`, `Slice.checkCompObj`, and for a
+function's code alignment `Slice.checkFunction`). It does not
 look at the attributes of other declarations. Those that are inert in
 the link (`Linked.inertObj`, `Linked.inertFun`: no typed initialiser
 refers to them and their symbol is no symbol of the link) have no
@@ -12155,8 +12205,11 @@ numbers here are C17's (unchanged from C11).
   strings the `argv` pointers point to, each string's block is revealed
   at its address on the stack, and the block of `argv` at `%rsp + 8`,
   its `8 (argc + 1)` bytes those pointers and the null pointer. The
-  target's `CStep.boot` (`Open.mainEntry`) still calls `int main(void)`
-  only.
+  target's boot (`Open.CStep.boot`) enters the label `main` by a silent
+  call in and checks no C signature: a non-variadic external `main`
+  definition with no parameters and an `int` result is the
+  freestanding driver's check (`mainProblem`) and a premise of the
+  proposed whole-program corollary, not of the target semantics.
 
 ## Small constructs (`SmallGaps.lean`, `Value.lean`, `Expr.lean`, `Step.lean`)
 
@@ -12357,8 +12410,13 @@ undefined). Model choices are marked *(choice)*.
   the function (with external linkage) so (`Linked.NoreturnFn`, 6.2.2p2:
   the same function; `noreturn_cross_unit`), and also when the
   environment defines the function: a return from it that its contract
-  allows is undefined after its event (`Step.extRetNoreturnUB`,
-  `noreturn_ext_ret_ub`). C11 makes it so for a function declared `_Noreturn` (and C23 for
+  allows and that `Step.extRet` would take is undefined after its event
+  (`Step.extRetNoreturnUB`, `noreturn_ext_ret_ub`); which bad returns
+  are the environment's fault is `EnvViolation`'s to say, which are
+  undefined by a placement failure `Step.envPlaceUB`'s
+  (`env_ret_place_ub`), and a wrong-shaped one (`RetShape`) has no
+  step.
+  C11 makes it so for a function declared `_Noreturn` (and C23 for
   one with `[[noreturn]]`); GCC's attribute promises the same ("cannot
   return"), so the semantics treats the three alike *(choice)*. The
   return is undefined even though the semantics could continue: C
@@ -12445,7 +12503,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | `order.store` | 6.5.16p3, 6.5.2.4p2, 6.5.3.1p2, 5.1.2.3p3 | 6.5.16p3 and 6.5.2.4p2 (the store "between the previous and the next sequence point"), 6.5.3.1p2 (`++E` is `E+=1`), 5.1.2.3p2; 6.5p2 (the prior value read only to determine the value stored) | the same freedom, but for a read of the stored object that determines where it is stored (`int a[1] = {0}; a[a[0]] = 1;`): undefined in C99 (6.5p2), defined in C11, whose store is sequenced after the value computations of both operands (6.5.16p3); the semantics defines it, keeping C11's; a store beside a sibling call, and a postfix `++`/`--` as a single evaluation with respect to a call (C11 6.5.2.4p2, which C99 lacks), by the reading above |
 | `order.compoundRead` | 6.5.16.2p3, 6.5.2.2p10 | 6.5.16.2p3 (`E1` evaluated once), 6.5.2.2p10 | C11's, by the reading above |
 | `order.volRMW` | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p6 | 6.5p2, 6.5.16.2p3, 6.5.2.4p2, 5.1.2.3p5 (volatile objects stable at sequence points) | the same, but for a call in the right operand (`v += f()`) and for a call beside the update (`v++ + f()`, `(v += 1) + f()`: C11 6.5.2.4p2 and 6.5.16.2p3 make the update a single evaluation with respect to the call, which C99 lacks; N1256 5.1.2.3p15's example defers postfix work beside a call; see `order.store`), by the reading above |
-| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | the same words in both editions (the value of the left operand after the assignment); C11's footnote makes explicit that an implementation may read the object back to find that value, a second access for a volatile one (`volatile int v; ... return (v = 1);`), and what is an access of a volatile object is implementation-defined in both (6.7.3p6). The semantics' choice, the same in both editions, is the stored value with no reread |
+| `assignReread` | the footnote to 6.5.16p3 | 6.5.16p3 ("the value of the left operand after the assignment"), with no footnote | the same words in both editions (the value of the left operand after the assignment); C11's footnote makes explicit that an implementation may read the object back to find that value, a second access for a volatile one (`volatile int v; ... return (v = 1);`), and what is an access of a volatile object is implementation-defined in both (C11 6.7.3p7, C99 6.7.3p6). The semantics' choice, the same in both editions, is the stored value with no reread |
 | `order.bitField` | 6.5p2, 6.5.16p3, 6.5.16.2p3 | 6.5p2, 6.5.16p3, 6.5.16.2p3 (the left operand evaluated once, with no rule relative to a call) | the same, but for a call in the right operand (`s.b += f()`) and for a call beside the update (`(s.b += 1) + f()`: C11 6.5.16.2p3's single evaluation with respect to an indeterminately sequenced call, which C99 lacks), by the reading above |
 | `order.init` | 6.7.9p23, p19 and its footnote, p10, p21 | 6.7.8p23, p19 and its footnote 132, p10, p21 | C11's indeterminate sequencing, more defined than C99 (the reading above) |
 | `order.litInit` | 6.7.9p23 and the footnote to p19, through 6.5.2.5p6; 6.8p4 | 6.7.8p23 and footnote 132, through 6.5.2.5p7; 6.8p4 ("an initializer" a full expression, but not "an expression that is part of another expression") | as `order.init` for the order of the initialisers. For the last initialiser's pending side effect relative to the use of the literal's value (`int r = (int){ i++ } + 1;`), the reading taken of N1256 6.8p4 is that a compound literal's initialiser, part of the enclosing expression, is no full expression, as C11 and C17 6.8p4 say explicitly; so the effect may come before or after the use, in both editions, and the semantics stores it first (docs/design/CHOICE-ORACLE.md, `order.litInit`) |
@@ -12572,7 +12630,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Small constructs](#c17-84) | 6.7.3.1p4 | restrict-based alias analysis, the profile field `restrict` (*The profile and its costs*) |
 | [Restrictions of the supported domain](#c17-85) | 5.1.2.2.1p2 | nothing (the strings are the host's, not the compiled code's: the model fixes `argv[1] == argv[2]` as false, and the guarantee covers only the hosts that give each string its own array) |
 | [Restrictions of the supported domain](#c17-86) | 6.6p4, 6.5p5 | , for a unit already elaborated (the driver's source path refuses the source), treating its execution as unreachable or replacing the folded value on the basis of the overflow |
-| [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic) |
+| [Restrictions of the supported domain](#c17-87) | 6.5.6p8 | discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic) |
 | [Known imprecisions (TODO)](#c17-88) | 6.5.2.5p7 | merging block-scope `const` compound literals with equal values or overlapping representations |
 | [Known imprecisions (TODO)](#c17-89) | 6.7.4p4 | rejecting the program, or discarding its execution from startup, on the strength of the erased function specifier on `main`, and likewise, with no erasure, for a `main` that is an external inline definition (`extern inline int main(void) { return 0; }`: `closedInit`'s `Linked.WF` premise excludes only inline-only definitions, and `MainDef` does not check the specifier it keeps) |
 | [Known imprecisions (TODO)](#c17-90) | 6.7.4p8 | discarding the returning path of the inline copy on the strength of the erased `_Noreturn` specifier |
@@ -14030,6 +14088,33 @@ profile refusal):
   is admitted (the builtin's node, which it would refuse, is gone), and
   `a[__builtin_expect(i, (hint = 1, 0L))] = a[0]` loses the store to
   `hint` in the same way.
+  Milestone 9 adds three routes into this entry (coordinator ruling, 20
+  Dec; docs/design/VLA.md section 3.4), each with a pinning test in the
+  PR that admits it. The stages below are the ordinary source path's.
+  A frozen AST from a producer run without the driver's profile leaves
+  no trace of a dropped hint, so the frozen path reaches the bound
+  setter's route already, and the `alloca` route from 7b, when the VLA
+  it sits beside is admitted; 7b pins both frozen outcomes. The fix must cover the erased boundary and the
+  dropped hint, VLA routes included.
+  - *A VLA element through the erased boundary* (7b): `int a[n]; a[0] =
+    1; a[0] = __builtin_expect(a[0]++, 1L); return a[0];` is undefined
+    here (the elaborated expression, after stripping its value
+    conversions to and from `long`, is `a[0] = a[0]++`, 6.5p2), where GCC 11.5
+    returns 1 (6.5.2.2p10, 6.5.16p3).
+  - *A VLA bound setter in a dropped hint* (7b; frozen, already): in `int n = 1;
+    (void)__builtin_expect(x, ((void)sizeof(int[n++]), 1L)); return
+    n;` GCC evaluates the hint and its bound (6.5.3.4p2, 6.7.6.2p5) and
+    returns 2; here the hint and its setter are dropped, and the result
+    is 1.
+  - *An `alloca` in a dropped hint while a VLA is live* (7c; frozen,
+    7b): in
+    `(void)__builtin_expect(x, (use(__builtin_alloca(8)), 0L));` inside
+    a VLA's scope, GCC runs both calls; the frontend leaves no node, so
+    neither the model nor the compiled code allocates or calls `use`.
+    The model and the compiled code agree, so this is a refusal gap of
+    the mixed-lifetime rule (`slice.vla-alloca`, which works on the
+    AST), not a run-time divergence between them; the divergence from
+    GCC is this entry's dropped hint.
 And restrictions that make programs stuck or unlinkable rather than
 undefined: a `main` other than `int main(void)` and `int main(int argc,
 char *argv[])` (`ArgvParams`; implementation-defined,
@@ -14082,12 +14167,29 @@ that is no remainder node of an elaborated function body
 `int a[10 % 3];` (TODO: the check in lean-c-frontend's
 `ConstEval.foldIntArith`, then a repin, lifts the folded case); a static
 initialiser of an integer object outside an allowlist of tokens
-(`Driver/BoolInit.lean`, PR #53): the frontend folds a pointer's
-conversion to `_Bool` there without checking its arithmetic (6.5.6p8) or
-its index's overflow and keeps only the 0 or 1, so `int a[2]; _Bool f =
-a + 100;` and `int x = (_Bool)(a + 100);` would hide undefined
-behaviour (the elaborated program has the folded value, not the 6.5.6p8
-violation. <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the erased pointer arithmetic, or replacing the observable folded value on that basis (the folding has lost the arithmetic). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do); a `_Bool`'s initialiser may have only integer and character
+(`Driver/BoolInit.lean`, PR #53). The elaborated unit has two
+representations of a static initialiser, the flattened data items
+(`GlobalInit.flat`) and the typed initialiser (`GlobalInit.typed`), in
+which `C.InitExprsOK` looks for reachable undefined behaviour. The
+frontend keeps pointer arithmetic in the typed part where a scalar's
+value is a pointer as `StaticInit.foldPtrConds` leaves it: a pointer
+initialiser (`int *p = (a + 3) - 2;` keeps both additions, whose
+6.5.6p8 verdict on the retained form is `static_init_ops_ub`),
+and, since kim-em/lean-c-frontend#68, a top-level conversion of a
+pointer to `_Bool` or a pointer-width one to an integer. The
+subexpressions it folds to values (`StaticInit.evalArith`, and those
+`foldPtrConds` and `addrSum` replace) lose their arithmetic, unchecked
+(6.5.6p8), in both representations. So `int a[2]; _Bool f = a + 100;` keeps
+`(_Bool)(a + 100)`, whose violation `InitExprsOK` sees, while `int x =
+(_Bool)(a + 100);`, `_Bool f = !!(_Bool)(a + 100);` and `_Bool f =
+(_Bool)(a + 100) ? a + 1 : a;` would hide it (the elaborated program
+has the folded value, not the 6.5.6p8 violation). A kept operand is
+checked only where its symbols have blocks: `C.usedSyms` counts the
+flattened addresses, not the typed initialisers, so with `extern int
+a[2];` defined only by foreign code and named nowhere else the typed
+form keeps `a + 100`, but its evaluation stops at `a`
+(`Red.globalVar`) and `InitExprsOK` holds (TODO: count the typed
+initialisers' references). <a id="c17-87"></a>*More defined than C17 (6.5.6p8): forbids* discarding the execution of an elaborated unit on the basis of the pointer arithmetic the folding erases, or replacing the observable folded value on that basis (the folded forms have lost the arithmetic). Nor does the pinned frontend report the overflow of an index in a kept conversion: `_Bool f = a + (2147483647 + 1);` keeps the wrapped index with no `const.overflow` (6.6p4, 6.5p5). The driver rejects the unit after elaboration and before compilation, from the source tokens and the elaborated program together (`Driver/Frontend.lean`, `BoolInit.boolInitPtrsIn`), which an AST-only intake cannot do, for the objects holding integers or structures or unions that `BoolInit.boolInitPtrs` scans; a pointer or floating object's initialiser is not scanned, so `int *p = (_Bool)(a + 100) ? a + 1 : a;` and `double d = (double)(_Bool)(a + 100);` pass `-fsyntax-only` with the arithmetic erased and the undefined behaviour not diagnosed: there lean-cc is more defined than C17, as c17-87 records and decision 72 allows, until the frontend change below or a wider scan (#923); a `_Bool`'s initialiser may have only integer and character
 constants, operators, parentheses, commas and one outer pair of braces,
 another integer object's no `_Bool` (or C23 `bool`), no `typeof`,
 `typeof_unqual` or GNU `__typeof__`/`__typeof` (C23 `(typeof(true))p`
@@ -14157,8 +14259,10 @@ enumerator, and an integer object's `__builtin_bswap32(1u)`, `(long)(int
 *)0` and `(unsigned char)(void *)1`;
 and a structure or union's none of these `_Bool` and `typeof`
 keywords (any spelling above) and no typedef name declared with one (`compInitBad`: its initialiser may name
-objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand, as it
-does for a pointer converted to an integer, then a repin); a GNU `case`
+objects, `&g`, and form pointers whose arithmetic the frontend folds unchecked, issue #807; TODO: the frontend keeps the converted operand
+of every evaluated conversion of a pointer to `_Bool` that its folding
+erases (above), then a repin; the token check can then be narrowed only
+for what the typed part keeps and `InitExprsOK` reaches, above); a GNU `case`
 range (`case lo ... hi`): `lean-cc`'s source path refuses every `case` label of the
 preprocessed unit, system headers included, with a `...` outside
 parentheses, brackets and braces before the `:` that ends it (a `:`
@@ -14420,7 +14524,9 @@ refusal.
   definition, and the units link where GNU ld rejects the duplicate.
   The merged entry looks like `int x __attribute__((weak)) = 1;`, so no
   rule over the AST can refuse it alone. The compiler's intake refuses
-  every attribute on a definition. TODO: with the frontend keeping the
+  every symbol attribute (`SymbolAttrs`) on a definition but a lone
+  default or hidden visibility (`Slice.checkAttrs`), so it refuses
+  the merged definition's `weak`. TODO: with the frontend keeping the
   declaration apart (kim-em/lean-c-frontend#153), refuse it. Not less
   defined: the model links units GNU ld rejects (more permissive, with
   no GNU image to compare). The intake refuses them all the same, by

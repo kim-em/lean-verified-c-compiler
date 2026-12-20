@@ -18,7 +18,8 @@ operation: a listed write there is the environment's contract violation
 byte private to the environment (`Open.Private`: of the foreign
 objects, `Open.image` makes visible only the extents of those the
 interface selects, `Iface.declares`: objects some unit declares and some
-unit uses; our units' own pieces are visible as well), so the
+unit uses, a use being one the frontend's elaborated program keeps,
+`C.usedSyms`; our units' own pieces are visible as well), so the
 real execution is a target behaviour with no operation in its trace
 (`next_writes_count`), and the source's return with no operation is not
 a violation (`unlisted_not_envBad`). Before, every object symbol was
@@ -30,9 +31,14 @@ visible, so the target environment could not change `count` unlisted.
   use of `count` would give, while a declaration with no use in any unit
   gives none, `C.usedSyms`), its first byte is not private;
   `count_footprint`: they are still in the
-  loaded image's footprint, which the environment never allocates over;
-* `next_writes_count`: the return of `next` with no listed operation,
-  with `count` incremented, is a step of the open target semantics;
+  loaded image's footprint (`Open.footprint`; geometry only: that the
+  environment does not allocate over them comes from the statements'
+  premise that `E.imageArea` covers the footprint, under which the source
+  makes such an allocation a bad operation, `C.Mem.EnvBadOps.allocBad`);
+* `next_writes_count`: a one-byte permission witness: the return of
+  `next` with no listed operation, with `count`'s first byte changed (to
+  its value plus one, with no carry into the next byte; `nextRet`), is a
+  step of the open target semantics;
 * `listed_envBad`, `unlisted_not_envBad`: the source side.
 -/
 
@@ -90,8 +96,11 @@ private. -/
 theorem count_declared_visible : ¬ Open.Private (Open.image cL LinkTests.st cFdecl) [] 0x403000 := by
   unfold Open.Private Open.InRanges; decide +kernel
 
-/-- `count` is still in the loaded image's footprint: the environment may
-change it, but never allocates over it. -/
+/-- `count` is still in the loaded image's footprint (`Open.footprint`).
+Geometry only: that the environment does not allocate over it is not
+proved here, but comes from the statements' premise that `E.imageArea`
+covers the footprint, under which the source makes such an allocation a
+bad operation (`C.Mem.EnvBadOps.allocBad`). -/
 theorem count_footprint : ∀ k, k < 4 → Open.footprint cL LinkTests.st cF (0x403000 + k) := by
   unfold Open.footprint Open.InRanges; decide +kernel
 
@@ -102,16 +111,19 @@ theorem count_footprint_lib :
   unfold Open.footprint Open.InRanges; decide +kernel
 
 /-- The machine data at the return of `next`: `count`'s first byte
-`v + 1`, `rsp` above the return slot. -/
+`v + 1` (only that byte changes: no carry into the next one, so this is
+not a model of `++count` on all four bytes), `rsp` above the return
+slot. -/
 def nextRet (s : MachineState) (v : BitVec 8) : MachineData :=
   { s.data with
     dmem := s.data.dmem.insert (BitVec.ofNat 64 0x403000) (UInt8.ofBitVec (v + 1))
     regs := { s.data.regs with rsp := s.data.regs.rsp + 8 }
     df := false }
 
-/-- **The return of `next`, after incrementing its own `count` (its first
-byte `v` here), with no listed operation, is a step of the open target
-semantics.** -/
+/-- **The return of `next`, after changing the first byte of its own
+`count` from `v` to `v + 1` (`nextRet`; a one-byte permission witness,
+not a model of the full increment), with no listed operation, is a step
+of the open target semantics.** -/
 theorem next_writes_count (s : MachineState) (ra : BitVec 64) (dest : Open.Dest) (ctl : List Open.Ctl) (v : BitVec 8)
     (hv : byte s.data.dmem 0x403000 = some v) :
     Open.Step cI (.wait s (.ext (Saved.of s.data.regs) ra dest :: ctl) [])

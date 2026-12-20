@@ -68,8 +68,8 @@ function.
   the swapped `add` and the mirrored `setcc`; at `-O0` its code is the
   baseline's (`selectWith []`) and has no indexed `lea`, and `rulesFor`
   is empty (`rfl`) there and `Rules.opt` at every other level (proved);
-* the `#guard (select allU).check`: a function using every instruction but `init`, `copy`
-  and the floating ones, and every integer and pointer expression former, selects to a unit `Mx.Unit.check` accepts;
+* the `#guard (select allU).check`: a function using every instruction but `init`, `copy`, the volatile and the floating
+  ones, every integer and pointer expression former and every terminator but `trap` (`sel_trap`) selects to a unit `Mx.Unit.check` accepts;
 * `call_args_signedness`: call arguments carry their widths and
   signedness (for emission's extension of 8- and 16-bit arguments);
 * `regs_disjoint`: temporaries of different types get different
@@ -819,7 +819,7 @@ theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 n
 
 def x8 : Temp (.int .b8 false) := ⟨7⟩
 
-/-- Every expression former, every instruction, every terminator. -/
+/-- Every integer and pointer former, every instruction but `init`, `copy`, `vload`, `vstore` and the floating ones (`allF` adds `jump`, `ret`). -/
 def allB : Cfg.Block :=
   { params := [⟨.cint, ti 9⟩],
     body := [.alloc [1],

@@ -3500,10 +3500,14 @@ sixth review of PR #142).
 ## Linkage attributes and inline-only definitions: symbol resolution (semantics first)
 
 `Linked.Resolves` and what it requires (`Linked.ResolveOK`), in
-`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. The compiler's
-slice still refuses every inline-only definition, and every attribute on
-a definition or on a declaration that a definition refers to (it does
-not look at other declarations).
+`C/LinkAttrs.lean`, checked by `C/SemTestsLinkAttrs.lean`. When these
+mutations were added (semantics first), the compiler's slice refused
+every inline-only definition, and every attribute on a definition or on
+a declaration that a definition refers to (it does not look at other
+declarations). It still refuses those it checks (`Slice.checkAt`
+checks `Program.functions`; an inline definition in `sharedFunctions`
+is not checked, `FrozenTests.sharedVlaSrc`), and of the attributes it
+now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

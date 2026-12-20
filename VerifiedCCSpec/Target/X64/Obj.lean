@@ -13,10 +13,10 @@ import X86Asm.Encode.Lower
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The artifact*).
 PLAN.md (*Totality*) names the artifact: the asm library's checked
 program for each translation unit. `Object` is that program, with the proof
-that the asm library's checker accepts it (so the assembler does not
-reject it), together with the model of the same code that the linked
-target semantics uses: its sections as Kraken directives with the sizes
-of the asm library's encoding, and its symbol definitions. The model,
+that the asm library's checker accepts it, together with the model of the
+same code that the linked target semantics uses: its sections as Kraken
+directives with the sizes of the asm library's encoding, and its symbol
+definitions. The model,
 placed at the addresses the linker chose, is our link component
 (`Object.component`); the linked-image check (lane F) compares it with the
 linked bytes.
@@ -29,7 +29,12 @@ library's encoder
 gives it, and each symbol definition of the model is one of the
 program's symbols. What remains trusted is that the asm library's printer
 and the assembler encode each Kraken directive in that size
-(docs/TRUST.md, *Known weaknesses of the statements*).
+(docs/TRUST.md, *Known weakness of the statements*). The checker's
+acceptance does not mean that GNU `as` accepts the program: a `call` to
+`label + k` whose resolved 32-bit displacement overflows (`f:` followed
+by `call f+2147483653`) passes the checker and GNU `as` 2.41 refuses
+it. That is not in the statements either (docs/TRUST.md, same
+paragraph): the driver then fails with no object.
 
 This is the object interface of the specification: what the statements
 (`VerifiedCCSpec/Correctness.lean`) say about a compiler's output. The

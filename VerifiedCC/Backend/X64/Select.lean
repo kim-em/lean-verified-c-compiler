@@ -19,10 +19,12 @@ volatile accesses), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
-at each node it tries the optional rules `opt`, largest pattern first
-(the first of the largest, in list order), takes one whose pattern
-matches at the top (`Pat.matchTop`) and whose side condition accepts the
-match, and otherwise the baseline rule of the node's signature. It then
+at each expression root it visits (not a temporary, which `pick` gives
+its baseline rule, nor a subterm a hole takes directly, `tileHoleR`) it
+takes the optional rule of `opt` with the largest pattern among those
+that match at the top and whose side condition accepts the match
+(`candidates`, `munch`: the first of the largest), and otherwise the
+baseline rule of the node's signature. It then
 tiles the holes left to right from the scratch index (`tileHoles`: an
 `?e` hole by the tiler, an `?r` hole by the tiler and `toReg`, an `?a`
 hole as a memory operand: a symbol or slot address as its base
