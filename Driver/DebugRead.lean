@@ -425,24 +425,23 @@ say), whose compilation units or line programs it would miss. -/
 def read (b : ByteArray) : Except String Debug := do
   let secs ← sections b
   let isDebug (s : Section) := debugFamilies.any (bytesStartWith s.raw)
-  -- GNU `as` 2.41 also writes the zlib-gnu envelope (`ZLIB` and the
-  -- 8-byte size) into link-once and LTO debug sections it does not
-  -- rename. Only those families are tested for it: they are refused
-  -- below in any case, so the test changes only which refusal is given,
-  -- and an ordinary `.debug_str` beginning with the name `ZLIB.c` is
-  -- not taken for compressed.
-  let envelope (s : Section) :=
-    (bytesStartWith s.raw ".gnu.linkonce.w" || bytesStartWith s.raw ".gnu.debuglto_") &&
-      s.data.size ≥ 12 && bytesStartWith s.data "ZLIB"
-  let compressed := secs.any fun s => (isDebug s && s.flags &&& shfCompressed != 0) || envelope s ||
+  let compressed := secs.any fun s => (isDebug s && s.flags &&& shfCompressed != 0) ||
     bytesStartWith s.raw ".zdebug_"
   let present := secs.any fun s => [".debug_info", ".debug_line", ".zdebug_info", ".zdebug_line"].contains s.name
   if compressed then return { present, compressed, units := [] }
   for s in secs do
     let other := bytesStartWith s.raw ".gnu.linkonce.w" || bytesStartWith s.raw ".gnu.debuglto_" ||
       ((bytesStartWith s.raw ".debug_info" || bytesStartWith s.raw ".debug_line") && !readNames.contains s.name)
+    -- GNU `as` 2.41 writes the zlib-gnu envelope (`ZLIB`, the 8-byte
+    -- size, a zlib stream) into link-once and LTO debug sections it does
+    -- not rename. Such a section is refused here in any case; bytes that
+    -- look like the envelope (plain text can) only add that it may be
+    -- compressed, so that decompressing it is not taken for the remedy.
+    let envelope := s.data.size ≥ 14 && bytesStartWith s.data "ZLIB" &&
+      s.data[12]! &&& 0x0f == 8 && (s.data[12]!.toNat * 256 + s.data[13]!.toNat) % 31 == 0
+    let maybe := if envelope then "; it may be compressed in the zlib-gnu envelope, and is refused decompressed too" else ""
     if other then
-      throw s!"a debug section {repr (String.fromUTF8? s.raw |>.getD "(not UTF-8)")} that this reader does not read (it enumerates compilation units in .debug_info alone, following their statement lists into .debug_line)"
+      throw s!"a debug section {repr (String.fromUTF8? s.raw |>.getD "(not UTF-8)")} that this reader does not read (it enumerates compilation units in .debug_info alone, following their statement lists into .debug_line){maybe}"
   for n in readNames do
     if (secs.filter (·.name == n)).size > 1 then
       throw s!"two sections named {n}, which this reader does not tell apart"

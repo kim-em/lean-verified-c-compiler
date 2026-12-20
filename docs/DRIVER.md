@@ -1492,8 +1492,11 @@ it does not read in their place: a GNU link-once section
 (`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which `ld -r`
 keeps apart and a final link merges into `.debug_info`), a GCC LTO copy
 (`.gnu.debuglto_*`), or another section whose name begins `.debug_info`
-or `.debug_line` (`.dwo` ones). Section names are classified by their
-bytes, compression first.
+or `.debug_line` (`.dwo` ones). Such a section whose bytes look like
+the zlib-gnu envelope (`ZLIB`, a size, a zlib header), as GNU `as`
+writes into link-once and LTO sections it does not rename, is refused
+the same way, noting that it may be compressed. Section names are
+classified by their bytes, compression first.
 
 How units are matched: a compilation unit belongs to a C unit when it
 has the C unit's pair (unit name, compilation directory). The unit name
@@ -1547,9 +1550,7 @@ per occurrence):
   under `-Wl,--strip-debug` notes that the image has neither section and
   that its units were checked in the link's inputs, where the version
   verdict already ran.
-- A compressed debug section (`SHF_COMPRESSED`, a `.zdebug_` name, or
-  the zlib-gnu `ZLIB` envelope in a GNU link-once or LTO debug section,
-  which GNU `as` does not rename)
+- A compressed debug section (`SHF_COMPRESSED`, or a `.zdebug_` name)
   gets its own refusal, "its debug sections are compressed", whenever a
   file with source units is checked. Such sections are not decompressed
   (docs/COMPLETENESS.md, #990). A checked link under

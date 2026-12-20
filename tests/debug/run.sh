@@ -762,6 +762,26 @@ rbref "an ld -r object of one -g unit and gcc's" rb.err "rG1.o: it has a compila
   "$cc" -fvcc-require-image-check rG1.o m4.o -o rb-app
 rbref "an ld -r object of one -g unit and a GNU link-once debug contribution (.gnu.linkonce.wi.*)" rb.err \
   "a debug section \".gnu.linkonce.wi.g64\" that this reader does not read" "$cc" -fvcc-require-image-check rW.o m4.o -o rb-app
+# GNU as writes the zlib-gnu envelope (`ZLIB`, the 8-byte size, a zlib
+# stream: here as's for 200 bytes of A) into a link-once section it does
+# not rename, which ld -r and the final link decompress: an object
+# carrying it is refused as unsupported, noting it may be compressed.
+# Plain text that begins "ZLIB" there (GNU ld itself takes it for an
+# envelope, so it is added to an image after the link) is refused
+# without that note.
+printf 'ZLIB\0\0\0\0\0\0\0\310\170\234\163\164\34\36\0\0\361\151\62\311' > lz.bin
+printf 'ZLIB-build-directory' > lt.bin
+rm -f rb-zt rb-zi
+if objcopy --add-section .gnu.linkonce.wi.z=lz.bin c4.o rZ.o 2> rb.err \
+   && "$cc" -fvcc-require-image-check c4.o m4.o -o rb-zi > /dev/null 2>> rb.err \
+   && objcopy --add-section .gnu.linkonce.wi.t=lt.bin rb-zi rb-zt 2>> rb.err; then
+  rbref "an object with a link-once section in the zlib-gnu envelope" rb.err \
+    "a debug section \".gnu.linkonce.wi.z\" that this reader does not read (it enumerates compilation units in .debug_info alone, following their statement lists into .debug_line); it may be compressed in the zlib-gnu envelope" \
+    "$cc" -fvcc-require-image-check rZ.o m4.o -o rb-app
+  rbref "--check-image of an image with a link-once section of plain text beginning ZLIB" rb.err \
+    "a debug section \".gnu.linkonce.wi.t\" that this reader does not read" "$cc" --check-image=rb-zt
+  if grep -qF "may be compressed" rb.err; then fail "readback: plain text beginning ZLIB is called possibly compressed"; fi
+else fail "readback: zlib-gnu link-once setup: $(head -2 rb.err)"; fi
 # --check-image of an image linked otherwise: the --gdwarf-3 unit's.
 rm -f rb-v3; gcc c4v3.o m4.o -o rb-v3 2> rb.err
 rbref "--check-image of an image of the --gdwarf-3 object" rb.err "$v4msg rb-v3 has a compilation unit named \"calls.c\" in \"$(pwd -P)\" of version 3, with a line table of version 3" "$cc" --check-image=rb-v3
