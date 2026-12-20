@@ -17,7 +17,8 @@ operation is `lean-x86-float`'s C view of it"; docs/C-SEMANTICS.md,
 the intermediate languages both use:
 
 * the two formats (`FFmt`), and the format of a floating type on the
-  target (`fltFmt`, from the frontend's `Target.floatFormat`);
+  target (`fltFmt`, from the frontend's `Target.floatFormat`), both
+  defined in `VerifiedCCSpec/C/Layout.lean`;
 * the operations that may produce a NaN, as **relations**: `+ - * /`
   (`FltArith`) and the conversions between the formats (`FltConv`). Each
   relates the operands to every result the C view permits

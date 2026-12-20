@@ -14,9 +14,10 @@ import LeanCFrontend.Check.WellTyped
 # Types, integer arithmetic, conversions and ABI values
 
 The pieces of the C semantics that depend on types: the scalar types of
-the first slice (the integer types and pointers), their sizes, alignments
-and memory chunks (from the frontend's `Target` record, never recomputed
-here: lean-c-frontend `docs/INTERFACE.md`), the integer operators with
+the first slice (the integer types and pointers) and their memory chunks
+(their sizes and alignments are `VerifiedCCSpec/C/Layout.lean`'s, from the
+frontend's `Target` record, never recomputed: lean-c-frontend
+`docs/INTERFACE.md`), the integer operators with
 their undefined cases, the conversions of C11 6.3, and the translation of
 values to and from the ABI-level values that cross the boundary with the
 environment (`docs/C-SEMANTICS.md`, *Values*, *Integers*, *Conversions*,
