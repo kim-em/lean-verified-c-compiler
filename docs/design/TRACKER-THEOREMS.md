@@ -464,10 +464,14 @@ rule 1). Two consequences the proofs keep:
   `.asmStep` or `.asmRet` with no pending block) steps to `.envWrong`
   when `AsmViolation` holds, as for `.asmStep []`, which
   `TrackerTheorems/Logic/Putchar.lean` already handles. Its operations
-  are first judged as the environment's, so one whose read disagrees
-  with memory (`.read a 66` where `a` holds 65) has no step, and an
-  `.asmRet` with an `.unread` output is impossible; the fixtures pair
-  the empty-operation case with these two. No `AbiMatch` constructor
+  are first judged as the environment's, in order: a read that
+  disagrees with memory (`.read a 66` where `a` holds 65) before any bad
+  operation leaves no step, while a bad operation before it
+  (`[.write bad 1, .read a 66]`, `bad` outside shared storage) is
+  `EnvBadOps.writeBad` and steps to `.envWrong`; an `.asmRet` with an
+  `.unread` output is impossible. The fixtures pair the empty-operation
+  case with these, and section 4.1's two-order fixture uses this
+  unsolicited response. No `AbiMatch` constructor
   matches such a response, so it never
   witnesses the corollary's `envBad` arm or `SameBy`; a machine run that
   faults earlier, after a shared prefix, can still be matched through
@@ -813,8 +817,10 @@ The program's own modules (statements, models, proofs) are original work,
 and are committed. Kim kept this rule for third-party sources we do not
 modify (section 13, Q4). A freely licensed third-party source that a row
 wants or needs to modify is vendored instead: committed to the repository
-with its licence's notice, so its AST is committed like rgb's. No row
-planned here modifies one.
+with its licence's notice, so its AST is committed like rgb's, provided
+the unit includes no fetched, unmodified third-party header; a unit that
+does keeps replay, since its AST reproduces that header too (C17
+5.1.1.1p1, 6.10.2). No row planned here modifies one.
 
 A vendored source's licence is checked against the committed copy and
 its generated artifact; for the records named here:
@@ -938,8 +944,9 @@ The rules every contract follows:
    `m.sharedView.byte` under `MInv m`: two witnesses at one address have
    the same block, contents and base (`sharedAt_unique`), and `intByte`
    gives one value, so `s` is unique. The implication `StrAt → BytesAt`
-   needs no such premise. `StrAt` requires
-   the same. The tests
+   needs no such premise. `StrAt` itself requires only that the bytes
+   of `s` are nonzero and that the next byte is the first terminator,
+   not single-valuedness. The tests
    include an object with two terminators and data between them. Each contract states the
    provenance check in `pre` and its response in terms of `BytesAt` at the
    argument's address, and a lemma shows that on a call `pre` admits,
@@ -1005,8 +1012,9 @@ Fizzbuzz calls `fputs(…, stdout)`, which reads the object `stdout`
 (glibc's `extern FILE *stdout`). The unit then uses library state, which
 `putchar`'s text puts outside the contract. And glibc's `putchar` reads
 `stdout` too, which, once the object is modelled memory, a response
-could list. `Libc.putchar.allowed` admits only output operations, so a
-response with a read would breach it.
+could list. `Libc.putchar.allowed` admits only output operations, so it
+refuses every response containing a read; whether that response is a
+breach or has no source step is rule 1's verdict (section 4.1).
 
 So a world with both `putchar` and `fputs` gets a variant contract,
 `Libc.putcharS so`,
@@ -1519,8 +1527,10 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
 ```
 
 - For a terminating run with no output error, the fact is about exactly
-  what was written; a diverging one, or a startup whose trace is empty,
-  gives only a prefix.
+  what was written; a diverging one gives only a prefix of a text with
+  the fact. The empty startup trace's arm is unconditional and supplies
+  no such text: a satisfying text, where a row needs one, comes from the
+  successful execution `Realizable` provides.
 - With an error, what was written up to the first error is a prefix of a
   text with the fact.
 - A breach's own response is not counted (`written p`, with `p` before the
@@ -1663,7 +1673,7 @@ be a breach. (The real run's application instantiates
 **Resolution (section 13, Q3).** This is not a real gap. The statements
 quantify over the loader's stack `st`, and `X64.Loaded` already allows
 `st.top` to be the stack pointer at process entry (`stackAlign`'s
-documentation, `VerifiedCCSpec/X64/Machine.lean`; docs/TARGET-SEMANTICS.md).
+documentation, `VerifiedCCSpec/Target/X64/Machine.lean`; docs/TARGET-SEMANTICS.md).
 A real run of an executable instantiates `st.top` as `%rsp` at `_start`,
 the address of `argc`, and `stackLo` as the lowest page of the stack
 mapping. The psABI puts the `argv` array at `%rsp + 8`, with envp, auxv
@@ -1839,7 +1849,8 @@ next event breaches.
 **From the source's memory to the snapshot.** In the source, a return's
 snapshot satisfies `Mem.SnapOK`, three cases: a byte of a live shared
 object with an integer value is `some` of that value; a byte of a live
-shared object with no integer value (indeterminate) is `some v` for an
+shared object with no integer value (indeterminate, or a fragment of a
+pointer whose address is not revealed) is `some v` for an
 unconstrained `v`, never `none`; an address outside live shared storage
 is unconstrained. So with a missing digest store, `SnapOK` admits both
 `some 0x90` (the expected byte) and `some 0x91`, and excludes `none`;
@@ -2179,7 +2190,9 @@ The row's `math` and `fact` fields name the module and the theorem.
 `theorem-proofs.py` checks the following:
 
 - **The math module's import closure** has no module of `VerifiedCCSpec`,
-  `VerifiedCC`, `Main`, `VerifiedCCLogic` or `TrackerTheorems/Logic`.
+  `VerifiedCC`, `Main`, `VerifiedCCLogic`, `TrackerTheorems/Logic` or
+  the frontend's C interpreter, `LeanCFrontend.Interp`. A fixture whose
+  `Model.lean` imports `LeanCFrontend.Interp.Run` directly is refused.
 - **The fact is declared in the math module.** The elaborated `fact`
   constant's declaring module is the row's `math` module, as the checker
   already checks the declaring module of `program`. A fixture moves the
@@ -2231,11 +2244,15 @@ describe it, and that PR records the source it uses.
   is stronger: `CallsOK` requires its source bytes to be integer bytes,
   so its read obligation is discharged through that branch alone, and a
   revealed fragment whose closure would succeed still fails it; the tests adapt `VerifiedCC/C/SemTestsDeep.lean`'s
-  `readClosure` failure. A compliant return still steps to `.wrong` when a
-  linked declaration of F is `_Noreturn` (`Step.extRetNoreturnUB`, C17
-  6.7.4p8), which a compatible type does not rule out, so each lemma
-  takes the absence of such a declaration as a per-symbol premise, as
-  `Logic/Putchar.lean`'s `hnr` does, discharged for each linked row.
+  `readClosure` failure. A compliant return whose `RetBreach` is false
+  still steps to `.wrong` when a linked declaration of F is `_Noreturn`
+  (`Step.extRetNoreturnUB`, C17 6.7.4p8), which a compatible type does
+  not rule out, so each lemma takes the absence of such a declaration as
+  a per-symbol premise, as `Logic/Putchar.lean`'s `hnr` does, discharged
+  for each linked row. If a live announcement still meets `[lo, sp)`
+  after the return's operations, `RetBreach` holds and the return is
+  `envBad` instead (section 8.4); two fixtures differ only in that
+  announcement.
 - **A call rule** (`Logic/<F>Call.lean`, as `PutcharCall.lean` is). From
   a state about to call F with the precondition stated in P1–P3's memory
   predicates, it gives a `Reach` step to the continuation. The rule
@@ -2304,9 +2321,12 @@ The infrastructure adds the following:
   `#define`. Per Kim's answer (section 13, Q4), the collatz PR changes
   that `#define` in place to 100, keeping neither the old limit, an
   `#ifndef`, nor a second row. The `collatz` row's output changes, and
-  its run is compared with gcc's like every row's. If 100 proves too
-  small or too costly for the proof, the PR picks another limit (1000,
-  say) and restates the facts below for it.
+  its run is compared with gcc's like every row's. The same PR updates
+  `tests/tracker_test.py`'s independent `collatz_ref` (its range and the
+  footer, `longest below 100: 97 (118 steps)`) and the comment above
+  `steps`, whose largest value (from 77671) is outside the new range. If
+  100 proves too small or too costly for the proof, the PR picks another
+  limit (1000, say) and restates the facts below for it.
 
   No benchmark changes.
 
@@ -2489,7 +2509,7 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
    - the exposure question of section 3.5.
 5. **The stdio programs.** **hello** first, as the pilot of PRs 3–4, at
    about 600 lines. Then **times**, **fizzbuzz**, **collatz** (with
-   its `LIMIT` changed to 100) and **sieve**, at about 1000–2500 each.
+   its `LIMIT` changed to 100, its oracle and comment updated) and **sieve**, at about 1000–2500 each.
    Sieve is the largest.
 6. **TRUSTED: getchar with a fixed stdin**, with its tools (about 600),
    then **wc** (about 1000), which also needs PR 4's `printf` rules.
@@ -2567,8 +2587,9 @@ theorems' statements, which quantify over every environment and name
 none of these definitions. So the PRs that add contracts do not change
 it, and each runs the existing check to confirm that. The `CallSpec.lean`
 extension changes no constant the main statements depend on if it adds a
-definition beside `CImplementsFrom` rather than changing it; if it
-changes `CImplementsFrom`, that PR reviews and regenerates the golden.
+definition beside `CImplementsFrom` rather than changing it. Either
+way the PR runs `statement-deps.sh`, and reviews and regenerates the
+golden only if a tracked statement's fingerprint actually changes.
 (Q5's alternatives not taken, a contract-format change and a semantics
 change, would have changed such constants.) The sample statements are not
 tracked there: theorem-proofs.py checks them.
