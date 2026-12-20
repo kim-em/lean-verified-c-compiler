@@ -364,11 +364,14 @@ theorem resolveWith_visOnly (h : L.VisOnly) (hn : ∀ s, L.nullSym LE s = false)
         cases hd : (f.definition == .inlineOnly)
         · rfl
         · exact absurd (def_beq_inline hd) (h.noInline P hP f hf)
-      simp only [Linked.resolveFun, hr.ren, Linked.dropped, ha.1, ha.2, Option.isSome_none, hd,
-        Bool.and_false, Bool.false_and, Bool.or_false, Bool.false_eq_true, ite_false]
+      simp only [Linked.resolveFun, Linked.resolvedName, hr.ren, Linked.dropped, ha.1, ha.2, Option.isSome_none, hd,
+        bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_and, Bool.or_false, Bool.false_eq_true, ite_false]
       cases hb : f.body with
       | none => simp
       | some b => simp [mapStmt_triv hr]
+    · have : Linked.resolveShared (L.refMap LE ch u P) = id := funext fun f => by
+        simp [Linked.resolveShared, hr.ren]
+      rw [this, List.map_id]
   rw [List.map_congr_left this]
   show List.map (eraseAttrsUnit ∘ Prod.fst) _ = _
   rw [← List.map_map, List.zipIdx_map_fst]

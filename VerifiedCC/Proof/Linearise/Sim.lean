@@ -1012,6 +1012,8 @@ theorem step_run (hok : ∀ U ∈ us, Lc.Ok U) : ∀ (n : Nat) {s : Lc.Stmt} {k 
       rw [ht] at hstep
       cases hstep
       exact Goal.step .trapped .trap
+    -- Milestone 9's dynamic statements: `Lc.Ok` has none (`Stmt.check`).
+    | dynAlloc | dynFree | dynExit | alloca => exact absurd hs.check (by simp [Lc.Stmt.check])
     | label l' b =>
       have ht : (go (.label l' b) env kt st).1 = ([], goto l') := rfl
       rw [ht] at hstep

@@ -82,10 +82,17 @@ inductive Visibility where
 backend. `none` means "the compiler's default". -/
 structure Codegen where
   optLevel : OptLevel := .O0
-  /-- `-g` level: 0 (none) to 3; `-g` is 2. -/
+  /-- The effective `-g` level, 0 (none) to 3, as GCC 11.5 has it
+  (`classifyG`): the last numbered level (`-gN`, `-ggdbN`) wins, and a
+  bare `-g`, `-ggdb`, `-gdwarf` or `-gdwarf-N` raises the level to 2
+  without lowering a higher one. -/
   debugLevel : Nat := 0
-  /-- `-gdwarf-N`. -/
+  /-- `-gdwarf-N`'s version, the last given (a bare `-gdwarf` keeps it). -/
   dwarfVersion : Option Nat := none
+  /-- The `-g` modifiers (`gModifier?`), in order, as given. At a debug
+  level above 0 the verified backend refuses each feature whose last
+  modifier turns it on (`verifiedUnhonoured`). -/
+  debugMods : Array String := #[]
   /-- The flag's PIE level: that of `-fpie` (1), `-fPIE` (2), or 0 for
   `-fno-pie`, `-fno-PIE`, `-fno-pic`, `-fno-PIC`, `-fpic` and `-fPIC`,
   the last of these eight given (GCC reads them as one family, the last
@@ -432,24 +439,68 @@ def classifyM (a body : String) : Verdict :=
     else if body.startsWith "indirect-branch" || body.startsWith "function-return" then rej whyHardening
     else Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
 
-/-- The verdict on a `-g` flag. -/
+/-- A `-g` modifier: the feature it is about and whether it turns it on.
+`-gno-pubnames`, `-gno-gnu-pubnames` and `-gno-split-dwarf` have no
+accepted positive form (`-gsplit-dwarf` is refused at every level), and
+`-gz=none` is `-gz`'s negative (there is no `-gno-z`). -/
+def gModifier? (a : String) : Option (String × Bool) :=
+  match a with
+  | "-gz" | "-gz=zlib" => some ("z", true)
+  | "-gz=none" => some ("z", false)
+  | _ =>
+    let fams := ["strict-dwarf", "column-info", "record-gcc-switches", "statement-frontiers",
+                 "variable-location-views", "inline-points", "as-locview-support"]
+    let negOnly := ["pubnames", "gnu-pubnames", "split-dwarf"]
+    if a.startsWith "-gno-" then
+      let f := drop' a 5
+      if fams.contains f || negOnly.contains f then some (f, false) else none
+    else if a.startsWith "-g" && fams.contains (drop' a 2) then some (drop' a 2, true)
+    else none
+
+/-- The modifiers of `mods` (`Codegen.debugMods`) whose feature their last
+modifier turns on, each the flag that does, in order of first mention. -/
+def positiveModifiers (mods : Array String) : Array String := Id.run do
+  let mut fams : Array String := #[]
+  for m in mods do
+    if let some (f, _) := gModifier? m then
+      unless fams.contains f do fams := fams.push f
+  let mut out : Array String := #[]
+  for f in fams do
+    let last := mods.foldl (fun acc m => match gModifier? m with
+      | some (g, _) => if g == f then some m else acc
+      | none => acc) none
+    if let some m := last then
+      if (gModifier? m).any (·.2) then out := out.push m
+  return out
+
+/-- Whether a C unit compiled under `c` carries line rows
+(`Compile.Opts.debugLines`): its effective debug level is above 0. -/
+def Codegen.debugLines (c : Codegen) : Bool := c.debugLevel > 0
+
+/-- The DWARF version a C unit compiled under `c` is assembled with
+(`--gdwarf-N`): `-gdwarf-N`'s, else GCC 11.5's default, 5. -/
+def Codegen.dwarfVersionOf (c : Codegen) : Nat := c.dwarfVersion.getD 5
+
+/-- The verdict on a `-g` flag. The levels and versions follow GCC 11.5
+(checked against it: `-g3 -g` and `-g3 -ggdb` stay at level 3, `-g1 -g`,
+`-g1 -ggdb` and `-g1 -gdwarf-4` give level 2, `-g2 -g1` level 1,
+`-gdwarf-4 -g0` none and `-g0 -gdwarf-4` level 2 with version 4). -/
 def classifyG (a : String) : Verdict :=
   let lvl (n : Nat) := Verdict.accept fun c => { c with debugLevel := n }
+  let raise := Verdict.accept fun c => { c with debugLevel := max c.debugLevel 2 }
   match a with
-  | "-g" | "-ggdb" | "-g2" | "-ggdb2" => lvl 2
+  | "-g" | "-ggdb" => raise
+  | "-g2" | "-ggdb2" => lvl 2
   | "-g0" | "-ggdb0" => lvl 0
   | "-g1" | "-ggdb1" => lvl 1
   | "-g3" | "-ggdb3" => lvl 3
-  | "-gdwarf" => Verdict.accept fun c => { c with debugLevel := max c.debugLevel 2 }
+  | "-gdwarf" => raise
   | "-gdwarf-2" | "-gdwarf-3" | "-gdwarf-4" | "-gdwarf-5" =>
     Verdict.accept fun c => { c with debugLevel := max c.debugLevel 2,
                                      dwarfVersion := (drop' a 8).toNat? }
-  | "-gstrict-dwarf" | "-gno-strict-dwarf" | "-gcolumn-info" | "-gno-column-info"
-  | "-grecord-gcc-switches" | "-gno-record-gcc-switches" | "-gno-statement-frontiers"
-  | "-gstatement-frontiers" | "-gno-variable-location-views" | "-gvariable-location-views"
-  | "-gno-inline-points" | "-ginline-points" | "-gno-as-locview-support"
-  | "-gas-locview-support" | "-gno-pubnames" | "-gno-gnu-pubnames" | "-gz" | "-gz=none"
-  | "-gz=zlib" | "-gno-split-dwarf" => Verdict.accept id
+  | _ =>
+  if (gModifier? a).isSome then Verdict.accept fun c => { c with debugMods := c.debugMods.push a } else
+  match a with
   | "-gsplit-dwarf" =>
     Verdict.reject (rejectMsg a "split DWARF (.dwo files) is not produced; debug information is milestone 11")
   | _ => Verdict.reject s!"lean-cc: unsupported option '{a}' (rejected because it may change semantics)"
