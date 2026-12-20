@@ -305,6 +305,7 @@ theorem linked_wf : (linked o).WF where
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
     rw [objSize_letters o] at hn; cases hn
     exact ⟨_, initBytes_letters o, rfl⟩
+  noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 
