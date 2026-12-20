@@ -24,23 +24,24 @@ additions are contracts and top-level callers in `VerifiedCCSpec/C/Libc.lean`
 
 ### 1.1 The pointer, array and member layer
 
-`VerifiedCCLogic` and `TrackerTheorems/Logic` have no rules yet for
-object pointers, arrays or members. `pureVal` and `exec_pure` cover
-integer constants, variables, arithmetic, comparisons and conversions
-only. A function designator's decay is covered (`Logic/FnDecay.lean`).
-The following are missing:
+That layer is built in three PRs. P1 has landed (#910, with rgb):
 
-- object-pointer addition and subtraction, dereference and `&`;
-- member access, compound assignment and `&&`;
-- pointer comparison and array decay;
-- stores through a pointer, local arrays and aggregate initialisers;
-- statics with non-zero initial data.
+- **landed (P1):** `pureVal`, mutual with `ptrVal`, covers the decay of
+  a named fixed-size array, `ptrAdd` within its object (one past the
+  end included) and an integer read through `*p`
+  (`VerifiedCCLogic/Pure.lean`, `Cells.lean`, `Arrays.lean`;
+  `pureVal_globalElem` for `a[k]`); integer compound assignment
+  (`Compound.lean`); initialised statics (`Logic/InitStatic.lean`);
+  integer-parameter frames (`Logic/Frame.lean`); calls as operands
+  (`Logic/CallArg.lean`, `CallCond.lean`). A function designator's
+  decay was already covered (`Logic/FnDecay.lean`);
+- **P2,** pointer comparison and subtraction and reads of pointer
+  variables, with ptrdiff;
+- **P3,** members, stores through a pointer, local arrays and aggregate
+  initialisers, with cells, words and records.
 
-That layer is being built in three PRs:
-
-- P1, pointer and array reads, with rgb;
-- P2, pointer comparison and subtraction, with ptrdiff;
-- P3, members, stores and local arrays, with cells, words and records.
+Not yet covered by either: `&`, `&&`, and pointer arguments to internal
+calls (section 7).
 
 ### 1.2 The call-in bridge
 
@@ -58,7 +59,7 @@ This note does not redesign either one. It builds on them:
 - the library-call form (section 8) is proved through #884, extended as
   section 8.4 says.
 
-Section 12's order and sizes count P1–P3 and #884 as done first.
+Section 12's order and sizes count P2, P3 and #884 as done first.
 
 ## 2. What exists today
 
@@ -91,15 +92,23 @@ Section 12's order and sizes count P1–P3 and #884 as done first.
   `CImplements.toImage` (docs/design/IMAGE-CHECK.md, PRs 1–4) has not
   landed.
 - **Program modules and the page.** `scripts/tracker/theorem-ast.py`
-  accepts only a program that is the build of one `bench/run.py`
-  workload, with one source of this repository and defines only. Today
-  those are fib and hanoi.
+  accepts two kinds of program: the build of one `bench/run.py`
+  workload, with one source of this repository and defines only (fib
+  and hanoi), and a programs.toml classic that is one source of this
+  repository compiled with no other argument (`repo_source`; rgb).
   - `collect.py` records `unit_sha256` as an ordered list over the row's
     sources. A generation step's added units are not digested, a
     pre-existing gap noted in section 3.6.
-  - generate.py's loader passes a non-bench row through with `bench =
-    None`, and `theorem_of` then refuses to attach it; attachment also
-    requires one unit.
+  - generate.py's `theorem_of` attaches a bench row by its workload, and
+    a plain repository row (rgb, `bench == []`) by its matching plain
+    recipe; both require one unit, and nothing attaches a multi-unit,
+    fetched or generated row.
+- **The shared top level** (`TrackerTheorems/Top/`, #910). `Top.Facts`,
+  `Top.c_run`, `Top.machine_run`, `outcome_of_reach` and the startup
+  lemmas are program-independent; fib, hanoi and rgb supply only their
+  `Facts`. `Top.Facts.main` fixes `Common.env A`, and
+  `Top.Facts.funDefIn_main` requires every zero-parameter definition to
+  be `main`.
 
 Fib already has the two-half shape that section 10 asks for:
 
@@ -108,9 +117,9 @@ Fib already has the two-half shape that section 10 asks for:
   return `EOF` and write nothing, section 5);
 - `output_line38` then computes line 38 cheaply (`fibPair`).
 
-Hanoi has the same shape. In both, the C-side derivation (`reach_init`)
-is proved from any startup memory with the image's placement facts
-recorded. So it serves both `openInit`'s states and `Main.ImageStart`'s.
+Hanoi and rgb have the same shape. In all three, the C-side derivation
+(`Top`'s `reach_init`) is proved from any startup memory with the
+image's placement facts recorded. So it serves both `openInit`'s states and `Main.ImageStart`'s.
 
 ## 3. The generalised statement
 
@@ -162,11 +171,16 @@ helper(void)` in an exported object shares `helper` at startup
 shape. So the hosted starts use `Libc.hostedTopAt fm`, with `fm = syms
 "main"`: `hostedTop` with the `callIn`'s address fixed to `fm` (C17
 5.1.2.2.1p1), and `hostedTopArgv` takes the same address. `SymsAt` ties
-`fm` to `main`'s block. Fib and hanoi are restated with it, and their
-program-specific `callIn_main` is no longer needed.
+`fm` to `main`'s block. Fib, hanoi and rgb are restated with it. The
+restriction lives in the shared interface: `Top.Facts` is generalised
+to the world's environment, and its `funDefIn_main` (every
+zero-parameter definition is `main`) is replaced by the target derived
+from `SymsAt` and the entry address, so a unit with a `static int
+helper(void)` can supply `Top.Facts`. All three rows use that
+interface.
 
 **Only the listed contracts are installed.** So a world that lists only
-`putchar` keeps `EnvSpec.PreTrue`. Fib and hanoi are restated as
+`putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi and rgb are restated as
 `envOf {} …`. That is not `Common.env A` unfolded: `Common.env` installs
 `Libc.hostedTop`, which admits an entry at another address, and `envOf`
 installs `hostedTopAt (syms "main")`, which refuses it. Their `putchar`
@@ -217,7 +231,14 @@ compatible with glibc's type in that unit's own table: a home with an
 incomplete `struct _IO_FILE` is compatible with a unit that completes
 the same tag with other members, which glibc's is not (C17 6.2.7p1–2,
 6.5.2.2p9), and `ExtDefOK` compares that unit against the home's type
-only. The two-unit fixture is refused in both link orders.
+only. The two-unit fixture is refused in both link orders. The glibc
+type is the reference for these checks only: `ExtDefOK` reads the
+installed `FunType` in the home unit's table (`L.comps h`), so the
+contract installs the home unit's own spelling of the checked type
+(the library type rebased into that table, as PLAN.md's contract
+libraries rebase), not the library's indices. A positive fixture puts
+`_IO_FILE` at different indices in the library and in the home unit.
+Section 8.4's `extDefs` record uses the same installed pair.
 The `extDefs` records of section 8.4 use the same home.
 
 ### 3.2 Symbol addresses
@@ -359,7 +380,7 @@ every row, so the checker's statement shape does not vary. It can hold
 vacuously (an RC4 call with no external calls), but it always carries an
 obligation where there are calls: even in a `putchar`-only world it requires every external
 call to be to `putchar` (a call to `puts` there reaches `Contract.any`).
-Fib and hanoi prove it from the call inventory of their derivations.
+Fib, hanoi and rgb prove it from the call inventory of their derivations.
 
 **The corollary's proof keeps today's route.** `Main.compile_safe` holds
 for every environment `E` whose image area covers the footprint, so it
@@ -369,8 +390,9 @@ reached by `ImageStart` is not an `openInit` state in general: its memory
 has the image's placements recorded (`Main.pin`).
 
 So each program's C-side derivation is proved from any startup memory
-with placement facts of that form, as fib's `reach_init` is. It gives
-both the C theorem and the corollary's premise (fib's `image_outcome`).
+with placement facts of that form, as `Top`'s `reach_init` is. It gives
+both the C theorem and the corollary's premise (`Top`'s
+`image_outcome`).
 No main theorem changes.
 
 `CallsOK` is carried to the machine side as well. The conditions it
@@ -471,7 +493,7 @@ fact. Two repairs are implementable:
     could take the last interval a later exposure (times' `row`) needs.
     So under this alternative the hosted callers of worlds that need
     the reservation (a row with an exposure) admit no allocation in the
-    entry, a separate caller variant; other worlds, fib's and hanoi's
+    entry, a separate caller variant; other worlds, fib's, hanoi's and rgb's
     among them, keep `hostedTopAt` with its entry allocations, so their
     admitted executions do not change. And
     the `argv` and library callers' allocations must leave the reserved
@@ -521,7 +543,7 @@ Section 13, Q5 asks which. Exposure also happens inside a unit, at a
 pointer-to-integer conversion (`Mem.PtrToInt.blk`, C17 6.3.2.3p6,
 7.20.1.4): arena converts its private static `arena_words` to
 `uintptr_t`, so arena depends on the answer too, though `putchar` is its
-only library call. Fib and hanoi expose nothing and are not affected.
+only library call. Fib, hanoi and rgb expose nothing and are not affected.
 
 ### 3.6 The theorems.toml row and the checks
 
@@ -662,7 +684,9 @@ labelled sketch. It states what PR 2 must establish, not how: the
 manifest's fields, path normalisation, the gate's order and trigger
 paths, dependency sampling, host eligibility and their fixtures are
 PR 2's design, under its own review. `theorem-ast.py` is generalised
-from bench workloads to programs.toml rows, compiling each unit as
+beyond its two current paths (a bench workload, and `repo_source`'s
+one-source classic, which stay) to multi-unit, fetched and generated
+programs.toml rows, compiling each unit as
 collect.py does (`lean-cc -O1 -std=gnu17 DEFS -I… -c`, with the row's
 include directories and generation directory), reading a fetched
 record's sources from `$BENCH_CACHE` after bench/fetch.sh's digest
@@ -723,10 +747,12 @@ check. The requirements:
    record, the replay host's headers) is SKIP; rows built only from
    repository sources need no fetched record. On the gate, a missing
    prerequisite is fatal and reported apart from a mismatch.
-6. **Committed rows keep today's predicate.** Fib and hanoi (a `bench`
-   workload, a committed AST) attach as they do now, with none of the
-   generated-row evidence; a real fib and hanoi collection is a positive
-   migration fixture. A statement link at a revision keeps today's
+6. **Committed rows keep today's predicates.** Fib and hanoi (a `bench`
+   workload, a committed AST) and rgb (a plain repository row, a
+   committed AST) attach as they do now, by their own two predicates,
+   with none of the generated-row evidence. Real fib, hanoi and rgb
+   collections are positive migration fixtures, and rgb with a changed
+   plain recipe is a negative one. A statement link at a revision keeps today's
    checks, with the manifest committed there in place of a committed AST
    for a generated row.
 7. **Section 2's gap is fixed.** collect.py extends the ordered digest
@@ -957,7 +983,7 @@ So a world with both `putchar` and `fputs` gets a variant contract,
 `Libc.putcharS so`,
 where `so` is `syms "stdout"`. It is `putchar`'s contract with reads of
 the 8 bytes at `so` admitted, before or after the output. Worlds without
-`fputs` keep `Libc.putchar` unchanged, so fib's and hanoi's `putchar`
+`fputs` keep `Libc.putchar` unchanged, so fib's, hanoi's and rgb's `putchar`
 call lemmas and internal derivations carry over (their top-level wait
 and new obligations are reproved, section 3.1). Both forms are tested: a success with a read, and an `EOF`
 with a read, each accepted in a world with `fputs` and refused in fib's
@@ -1470,13 +1496,14 @@ def Says (W : World) (P : List Char → Prop) : Beh Event → Prop
 - No behaviour is an infinite sequence of `envStep`s inside a call
   (`Beh.react`): rule 8 of section 4.1 bounds them. So `Says` needs no
   `.react` case.
-- A `putchar` success writes its argument, so fib's and hanoi's
+- A `putchar` success writes its argument, so fib's, hanoi's and rgb's
   `Outcome` implies the new `Says`. Their facts are reproved through a new
   `says_of_outcome`, reusing their internal derivations and `putchar`
   call lemmas; the top-level wait under `hostedTopAt` and the new
   obligations are new proofs (section 3.1, PR 2).
 
-This changes the meaning of the two published statements. Today, after a
+This changes the meaning of the three published statements (fib's,
+hanoi's and rgb's). Today, after a
 failed `putchar`, the later attempts still count; the new form cuts at
 the first failure. Section 13, Q1 asks about it. The alternative keeps
 `Says` for putchar-only programs and adds a second predicate,
@@ -1814,20 +1841,25 @@ unit's failure to expose a call argument. Nor can `spec.pre` hold it:
 blocks, bytes, arguments and operations can differ in private blocks and
 placement constraints. And `CImplementsFrom` quantifies over every
 waiting memory with `Inv`, so a hypothesis `R` at the bridge's use would
-not establish it. So, under the headroom alternative, the capacity
-predicate `R` is a conjunct of the invariant the bridge is
-instantiated with, `Inv ∧ R`, preserved through the body and at each
-yield. At a fresh entry, `R` asks for aligned intervals for the call's
-exposures still to come; at a yield inside the call, it counts the
-exposures already placed (the `Md5Context` passed to `memcpy` now
-occupies its interval) as satisfied, and asks only for those still to
-come. So `R` is relative to the call's progress, not "the same free
-intervals again": with exactly one eligible interval at entry, the
-context takes it at the `memcpy` call, and the yield's `R` holds (the
-last-eligible-interval fixture). `StartupEstablishes` is then not available for that conjunct, and
-the generic lemma takes instead a proof that `Inv ∧ R` holds at every
-entry admitted from a startup that satisfies the world's headroom
-premise:
+not establish it. Nor does a conjunct of the invariant: `CImplementsFrom`
+and `KeepsInv` take one `Mem → Prop`, with no invocation or phase, so a
+capacity conjunct `R` that asks for free intervals for the call's
+exposures fails at the `memcpy` yield once the `Md5Context` has taken
+the last one (`KeepsInv.yield` asks for the same predicate there), and
+one that credits an already placed context-shaped block would also
+credit a stale block in a fresh entry's memory. So, under the headroom
+alternative, the bridge needs an entry predicate apart from its handoff
+invariant: `Inv` at handoffs, with no capacity, and a capacity `R` that
+holds at each admitted entry, which the body's proof uses from its
+entry, indexed by its own progress (it knows which exposures it has
+made). `CImplementsFrom` is in `VerifiedCCSpec/C/CallSpec.lean`, so that
+is a trusted extension of the bridge, part of this alternative's cost
+(Q5). The fixtures are the last-eligible-interval entry with its
+successful `memcpy` yield, and a fresh entry whose memory holds a stale
+context-shaped block, which gets no credit. `StartupEstablishes` gives
+`Inv`; for `R`, the generic lemma takes instead a proof that it holds
+at every entry admitted from a startup that satisfies the world's
+headroom premise:
 
 - that is proved from qualified startups, ordinary and pinned (`Main.pin`
   changes the constraint list), as two lemmas;
@@ -2300,9 +2332,12 @@ program-specific) as the reference. P1–P3 and #884 come first (section 1).
      `Says W`, `written`, `OutFailed`, `Pending`, `Seg` and `Outcome`,
      with `says_of_outcome`, so the checker's `Common.Says W …` form and
      `Realizable`'s `¬ OutFailed` exist here. PR 3 extends them to the
-     other output functions. This changes fib's and hanoi's published
-     `Says`, so PR 2 waits for Q1;
-   - `Text.lean`, and fib and hanoi restated, with their new
+     other output functions. This changes fib's, hanoi's and rgb's
+     published `Says`, so PR 2 waits for Q1 (whose text in section 13
+     names fib and hanoi; rgb, landed since, is affected the same way);
+   - rgb's math module stops importing `TrackerTheorems.Common`, so it
+     passes the import check of section 10.1;
+   - `Text.lean`, and fib, hanoi and rgb restated, with their new
      obligations proved: `WF`, `WorldFits`, `CallsOK`, and a returning
      execution for `Realizable`, which their `c_run` does not give (it is
      universal) and is built from the same derivation with an empty
