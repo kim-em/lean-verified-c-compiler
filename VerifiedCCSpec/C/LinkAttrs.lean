@@ -64,8 +64,9 @@ would be the entry).
   `Linked.plain`), so that resolution's checks apply to it: a non-empty
   assembler template, which may enlarge or define it, is refused
   (`asmPlain`), and so is a name GNU ld's script assigns (`ldAssign`)
-  and a weak common symbol, or one with a weak alternate name in its
-  unit (`commonWeak`). To resolution it is a definition as strong
+  and a weak common symbol, one with a weak alternate name in its unit,
+  or one whose name has a definition weak only by another name's `weak`
+  (`commonWeak`). To resolution it is a definition as strong
   as any other (it makes a weak definition be dropped, `defsExt`, and
   the environment's storage for it is refused, `LinkEnv.overrides`,
   `envStrong`), and the common definitions of a name in several units
@@ -1262,9 +1263,16 @@ structure Linked.ResolveOK (LE : LinkEnv) (L : Linked) (ch : LinkChoice) : Prop 
   reference merges it: an inline definition's copy may make the
   reference, as with `inline int r(void) { return wc; }` called from
   another function of the unit, where GCC emits `.comm c` and `.weak c`
-  again). Every object: a block-scope `static` is never common. -/
+  again). Nor is a definition of a common symbol's name, in any unit,
+  weak only by another name's `weak` (`GlobalVar.ownAttrs`): the frontend
+  merges it when it counts a reference to that name, which GCC may drop
+  (`if (0) return wc;`), emitting the definition strong, so that GNU ld
+  would take its storage and initialiser where resolution drops it for
+  the common. Every object: a block-scope `static` is never common. -/
   commonWeak : ∀ P ∈ L.units, ∀ g ∈ P.globals.toList, g.common = true → g.attrs.weak = false ∧
-    ∀ g' ∈ P.sharedGlobals.toList, g'.symbol = g.symbol → g'.attrs.weak = false
+    (∀ g' ∈ P.sharedGlobals.toList, g'.symbol = g.symbol → g'.attrs.weak = false) ∧
+    ∀ Q ∈ L.units, ∀ h ∈ Q.globals.toList, h.symbol = g.symbol → h.status ≠ .declaration →
+      h.attrs.weak = true → (h.ownAttrs.getD h.attrs).weak = true
   /-- Sections only of the allowed names (`sectionOK`), and none for a
   thread-local object: GCC makes the named section a TLS section
   (flags `WAT`, refusing an ordinary object in it as a "section type

@@ -3568,6 +3568,7 @@ now admits a `default` or `hidden` visibility alone (`Slice.checkAttrs`).
 | `c-common-weak-alt` | C/Program | Linked.WF.commons: a common definition may have a weak alternate name in its unit | C/SemTestsCommon `common_wf_weak_alt_refused` | not measured |
 | `la-common-weak` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may be weak | C/SemTestsCommon `common_weak_refused` | not measured |
 | `la-common-weak-shared` | C/LinkAttrs | ResolveOK.commonWeak: a common symbol may have a weak alternate name | C/SemTestsCommon `common_weak_shared_refused` | not measured |
+| `la-common-weak-merged` | C/LinkAttrs | ResolveOK.commonWeak: a definition of a common's name may be weak only by another name's weak | C/SemTestsCommon `common_weak_merged_refused` | not measured |
 | `la-asm-goto` | C/LinkAttrs | asmTemplates: the target of a computed goto is not scanned | C/SemTestsCommon `common_goto_asm_refused` | not measured |
 | `la-asm-shared` | C/LinkAttrs | asmTemplates: the bodies of sharedFunctions are not scanned | C/SemTestsCommon `common_shared_asm_refused` | not measured |
 | `la-obj-section` | C/LinkAttrs | ResolveOK.objSection: an object may be in any section | C/SemTestsLinkAttrs `obj_section_refused` | not measured |

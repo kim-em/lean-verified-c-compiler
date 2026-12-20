@@ -694,6 +694,11 @@ def atomicComps : Array Composite :=
     [C.SemTestsCommon.weakAltUnit, C.SemTestsLinkAttrs.unitOf #[C.SemTestsCommon.gc] #[]])).getD "").splitOn
     "weak alternate name").length == 2
 
+-- A common entry that is not a tentative definition is reported as such.
+#guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf
+    [C.SemTestsLinkAttrs.unitOf #[{ C.SemTestsCommon.gc with status := .definition }] #[]])).getD "").splitOn
+    "not a tentative definition").length == 2
+
 -- An alignment mismatch is reported as such, not as #979's limit.
 #guard (((Driver.CLinkCheck.coreProblem (C.SemTestsLinkAttrs.LOf [C.SemTestsLinkAttrs.unitOf #[gcVol16] #[],
   C.SemTestsLinkAttrs.unitOf #[gcVol] #[]])).getD "").splitOn "differ in alignment").length == 2

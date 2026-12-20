@@ -634,6 +634,19 @@ theorem frontend_common_weak_shared : True := by
     check "wc weak in sharedGlobals" (a.sharedGlobals.toList.any fun g => g.symbol == "c" && g.attrs.weak)
   trivial
 
+/-- `int c = 7;` with a weak alternate name `wc` whose only reference is
+dead (`if (0) return wc;`): the frontend counts it and merges `weak`
+onto `c`, but `c`'s own attributes are not weak (`ownAttrs`), where GCC
+drops the reference and emits `c` strong; with a common `c` in another
+unit, `ResolveOK.commonWeak` refuses the link (`common_weak_merged_refused`). -/
+theorem frontend_common_merged_weak : True := by
+  run_tac do
+    let b ← parseOk ("int c = 7;\nextern int wc __asm__(\"c\") __attribute__((weak));\n" ++
+      "int read_c(void) {\n  if (0) return wc;\n  return c;\n}")
+    check "c weak by merge, not its own" ((glob? b "c").any fun g =>
+      g.attrs.weak && g.status != .declaration && !(g.ownAttrs.getD g.attrs).weak)
+  trivial
+
 /-- An `asm` template that names a section's bound: the frontend keeps
 the template (`asmTemplates`), non-empty, and no
 reference to it (`usedSyms`), so only `ResolveOK.asmPlain` refuses it. -/

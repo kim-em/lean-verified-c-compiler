@@ -10734,9 +10734,11 @@ under `-fno-common`, when the frontend marks it common (`GlobalVar.common`,
 lean-c-frontend `docs/AST.md`, *Objects*: not with an initialiser or a
 `section` attribute, for instance) and it has no placement attribute the
 frontend discards (`noinit` and `retain`, with which GCC emits an
-ordinary definition; `persistent`, which GCC ignores here with a
-warning, applying it only to initialised objects; the driver refuses
-all three: *Refusals kept for agreement with GCC*), and GNU ld then lets an ordinary
+ordinary definition where it honours them, though not where it ignores
+them with a warning, such as `noinit` on a `const` object; `persistent`,
+which GCC ignores here, applying it only to initialised objects; the
+driver refuses all three on its source path: *Refusals kept for
+agreement with GCC*), and GNU ld then lets an ordinary
 definition of another unit prevail over it; the model refuses that pair
 (a **model restriction**). The definitions:
 `Linked.WF.oneDef` on the units after resolution (`Linked.objDefs`; weak
@@ -10759,8 +10761,9 @@ common definitions of a name in several units are one object, the
 first in link order being its definition, the others declarations of
 it; a link with a common symbol is resolved, and refused if a common
 symbol meets a non-common definition that survives resolution,
-disagrees with another common definition, is weak or has a weak
-alternate name in its unit, has a name GNU ld assigns, shares the link with a non-empty assembler template, or is given
+disagrees with another common definition, is weak, has a weak
+alternate name in its unit, or meets a definition of its name that is
+weak only by another name's `weak`, has a name GNU ld assigns, shares the link with a non-empty assembler template, or is given
 storage by the environment (all **model restrictions**).
 
 The semantics without attributes (`openInit`, `closedInit`, with
@@ -10889,7 +10892,9 @@ The frontend's units record GCC's symbol attributes (`SymbolAttrs`:
 (`GlobalVar.common`) and whether a function definition is only an
 inline definition (`FunctionDef.inlineOnly`, C17 6.7.4p7). The semantics
 of linked units (`Linked.WF`, `InitMem`, `openLTS`, `closedLTS`) refuses
-the attributes, but for an explicit default or hidden visibility
+the attributes on the entries of the link's symbols (`Linked.syms`: a
+declaration no unit uses or defines takes no part, *Visibility and
+interposition*), but for an explicit default or hidden visibility
 (`SymbolAttrs.visOnly`, with `Linked.WF.visDef`: *Visibility and
 interposition*), and inline-only definitions among a unit's `functions`
 (`Linked.WF`; `sharedFunctions` is not looked at). Common
@@ -11915,7 +11920,7 @@ and so no semantics. Each refusal has a test in `SemTestsLinkAttrs.lean` (those 
 | a non-default visibility on an external symbol its unit refers to and no unit defines | `visDef` (`Linked.visOK`) | `hidden_undefined_refused`, `hidden_unused_ok` |
 | the environment's strong definition meeting a strong one of the units, or its storage for a common symbol of the units (`LinkEnv.overrides`) | `envStrong` | `env_strong_refused`, `common_env_refused` |
 | an environment that both defines and leaves undefined a symbol | `env` | `env_conflict_refused` |
-| a common symbol that is weak (after the frontend merges another C name's attributes onto it), or has a weak alternate name in its unit (`sharedGlobals`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused` |
+| a common symbol that is weak (after the frontend merges another C name's attributes onto it), or has a weak alternate name in its unit (`sharedGlobals`), or a definition of its name that is weak only by another name's `weak` (`GlobalVar.ownAttrs`) | `commonWeak` | `common_weak_refused`, `common_weak_shared_refused`, `common_weak_merged_refused` |
 | an undefined strong reference | `weakRefs` | `strong_undef_refused` |
 | an inline definition breaking 6.7.4p3 | `inlineRefs` (`InlineRefsOK`) | `inline_static_ref_refused`, `inline_static_modifiable_refused` |
 | an unused modifiable block-scope `static` in an inline definition, or one whose initialiser refers to an internal identifier | `inlineRefs` (`ownedBy`) | `inline_unused_static_refused`, `inline_owned_init_refused`, `inline_owned_typed_refused` |

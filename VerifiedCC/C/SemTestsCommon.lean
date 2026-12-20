@@ -33,7 +33,9 @@ Tests of `Linked.objDefs`'s treatment of common definitions
   `common_wf_ld_name_refused`), and a weak common symbol
   (`common_weak_refused`) or one with a weak alternate name
   (`common_weak_shared_refused`, and by `Linked.WF` itself,
-  `common_wf_weak_alt_refused`);
+  `common_wf_weak_alt_refused`), and a definition of a common symbol's
+  name that is weak only by another name's `weak`
+  (`common_weak_merged_refused`);
 * a common definition prevails over a weak one, whose initialiser
   resolution discards (`common_drops_weak`).
 
@@ -231,6 +233,25 @@ theorem common_drops_weak :
         (fun d => (d.1, d.2.status, d.2.init.isNone)) = [(0, .declaration, true), (1, .tentative, true)] := by
   exact ⟨by decide, rfl, rfl⟩
 
+/-- `int c = 7;` whose `weak` is another name's (`extern int wc
+__asm__("c") __attribute__((weak));` with a reference the frontend counts
+and GCC drops, `if (0) return wc;`): its own attributes are not weak
+(`ownAttrs`). -/
+def gMerged7 : GlobalVar := { gWeak7 with ownAttrs := some {} }
+
+/-- **Refused**: a common symbol meeting a definition of its name in
+another unit that is weak only by another name's `weak`
+(`ResolveOK.commonWeak`): GCC may emit it strong, so GNU ld would take
+its storage and 7 where resolution keeps the common's 0
+(`frontend_common_merged_weak`). The definition with its own `weak`
+(`gWeak7`) is dropped as GNU ld drops it (`common_drops_weak`). -/
+theorem common_weak_merged_refused :
+    ¬ ∃ ch, (LOf [unitOf #[gc] #[], unitOf #[gMerged7] #[]]).ResolveOK LinkEnv.plain ch := by
+  rintro ⟨ch, h⟩
+  have := (h.commonWeak _ (List.mem_cons_self ..) gc (by simp [unitOf]) rfl).2.2 (unitOf #[gMerged7] #[])
+    (by simp [LOf]) gMerged7 (by simp [unitOf]) rfl (by decide) rfl
+  exact absurd this (by decide)
+
 /-- **Refused**: the environment's storage for a common symbol of the
 units (`LinkEnv.overrides`: say a shared library's definition that
 prevails over it), by
@@ -320,7 +341,7 @@ theorem common_weak_shared_refused :
       sharedGlobals := #[{ gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } }] }]).ResolveOK
       LinkEnv.plain ch := by
   rintro ⟨ch, h⟩
-  have := (h.commonWeak _ (List.mem_singleton_self _) gc (by simp [unitOf]) rfl).2
+  have := (h.commonWeak _ (List.mem_singleton_self _) gc (by simp [unitOf]) rfl).2.1
     { gv "wc" .external .declaration with symbol := "c", attrs := { weak := true } } (by simp) rfl
   exact absurd this (by decide)
 

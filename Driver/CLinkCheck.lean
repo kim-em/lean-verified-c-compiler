@@ -768,8 +768,11 @@ table (looked up once). -/
 def commonDecls (L : Linked) (s : Sym) : List ((Nat × GlobalVar) × Array Composite) :=
   ((L.objDecls s).filter (·.2.common)).map fun d => (d, L.comps d.1)
 
-/-- `commonsOKB` without its comparison of volatile bytes: which
-diagnostic a failure gets (`coreProblemWith`). -/
+/-- Four of `commonsOKB`'s checks, grouped for its diagnostic
+(`coreProblemWith`): every common definition is tentative, has no
+initialiser and has a size, and all have the first one's alignment (not
+the size comparison, the symbol names, the alternate names or the
+volatile bytes). -/
 def commonsBaseB (L : Linked) (s : Sym) : Bool :=
   let cs := commonDecls L s
   cs.all (fun (d, u) => decide (d.2.status = .tentative) && d.2.init.isNone &&
@@ -1263,12 +1266,14 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           s!"the common symbol '{s.name}' is a name the model reserves for a symbol GNU ld assigns or makes itself (C.ldAssigned: _edata, _end, _DYNAMIC, __GNU_EH_FRAME_HDR, ...), which would not be the units' object (a model restriction: C.Linked.WF.commons)"
         else if (commonDecls L s).any (fun (d, _) => !sharedWeakFreeB L d) then
           s!"the common symbol '{s.name}' has a weak alternate name in its unit, with which GCC may emit both .comm and .weak, which GNU as refuses (a model restriction: C.Linked.WF.commons)"
+        else if (commonDecls L s).any (fun (d, _) => decide (d.2.status ≠ .tentative)) then
+          s!"a common entry of '{s.name}' is not a tentative definition (C17 6.9.2p2; C.Linked.WF.commons)"
         else if !commonsBaseB L s then
           s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
         else if commonsVolB L s then
           s!"the common definitions of '{s.name}' have a volatile part, whose volatile bytes the link check does not compare (a limit of this check, #979: C.Linked.WF.commons)"
         else
-          s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+          s!"the common definitions of '{s.name}' do not meet C.Linked.WF.commons (sizes or volatile bytes differ)"
       -- Different common alignments fail `alignDef` (in `symOKPre`) when
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then
