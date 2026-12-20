@@ -1,0 +1,149 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import IntakeLeanHUnit
+import VerifiedCCSpec.Frontend.Slice
+
+/-!
+# The intake of a lean.h unit, in the kernel (issue #933)
+
+The unit `IntakeLeanH.program` includes `<lean/lean.h>`: 1531 functions,
+650 of them definitions, all but `lffi_fnv1a_word` the headers' helpers,
+and 882 after the intake. `Slice.intake`'s loops over the unit's top-level arrays run over
+their lists, which the kernel walks once. Over the arrays themselves
+(`Array.foldl`, `Array.filter`, `Array.any`, `Array.contains`, the
+definitions of `Arr` below) the kernel reads element `i` by walking `i`
+cells, and `intake_ok` took 90 to 104 s and 21 GB in the kernel; it now
+takes about 2 s and 1.2 GB. The kernel's heartbeat limit makes a return
+to the quadratic loops a failure here (a deterministic timeout), not
+only a slow build: `intake_ok` needs at most 5000 of `maxHeartbeats`'s
+units now and `intake_keeps` at most 3500, and over the arrays both
+exceed 10000, the limit.
+-/
+
+namespace IntakeLeanHTests
+
+open VerifiedCC.Frontend.Slice IntakeLeanH
+
+/-- The post-intake unit. -/
+def unit : LeanCFrontend.Ast.Program := (intake (systemFiles.contains ·) program).1
+
+set_option maxHeartbeats 10000 in
+/-- **The intake rejects nothing.** -/
+theorem intake_ok : (intake (systemFiles.contains ·) program).2 = #[] := by decide +kernel
+
+set_option maxHeartbeats 10000 in
+/-- The intake keeps 882 of the 1531 functions, `lffi_fnv1a_word` among
+them. -/
+theorem intake_keeps : program.functions.size = 1531 ∧ unit.functions.size = 882 ∧
+    (unit.functions.toList.filter (·.symbol == "lffi_fnv1a_word")).length = 1 := by
+  decide +kernel
+
+/-! ## The same intake over the arrays
+
+`Slice.intake` before issue #933 ran its loops over the arrays
+themselves. These are those definitions, and the theorems that they are
+`Slice`'s: the change is one of the kernel's cost only. -/
+
+namespace Arr
+
+open LeanCFrontend.Ast VerifiedCC
+
+/-- `Slice.checkD72` over the arrays. -/
+def checkD72Arr (p : Program) (used : String → Bool) : Result :=
+  p.globals.foldl (fun acc g =>
+    if g.status != .declaration || used g.symbol then
+      match g.init with
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ d72Expr p.composites e) acc
+      | none => acc
+    else acc) ok ++
+  p.functions.foldl (fun acc f =>
+    match f.body with
+    | some b => acc ++ d72Stmt p.composites (Stmt.addrLocals b.body) b.body
+    | none => acc) ok
+
+/-- `Slice.checkComps` over the arrays. -/
+def checkCompsArr (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=
+  p.globals.foldl (fun acc g =>
+    if g.status != .declaration || used g.symbol then acc ++ compGlobal p.composites g else acc) ok ++
+  p.functions.foldl (fun acc f => acc ++ compFunction p.composites f floats) ok ++
+  checkLinkReach p used
+
+/-- `Slice.fenvPragmas` over the array. -/
+def fenvPragmasArr : Bool → Program → Result
+  | false, _ => ok
+  | true, p => p.pragmas.foldl (fun acc d =>
+      if isFenvAccess d.text then acc ++ reject "slice.fenv" d.loc
+          "#pragma STDC FENV_ACCESS with floating types is outside the slice"
+      else acc) ok
+
+/-- `Slice.checkAt` over the arrays. -/
+def checkAtArr (floats : Bool) (p : Program) : Array Rejection :=
+  let tgtMsg := s!"the program was elaborated for '{p.target}', not '{targetName}'"
+  let tgt : Result := if p.target == targetName then fenvPragmasArr floats p else
+    { rejections := #[{ id := "slice.target", message := tgtMsg }] }
+  let defs : Result :=
+    p.globals.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal g floats) ok ++
+    p.functions.foldl (fun acc f =>
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction f floats ++ checkCovered p f else acc) ok ++
+    p.functions.foldl (fun acc f => acc ++ checkStaticDecl (C.usedSyms p) f) ok
+  let used (s : String) : Bool := defs.refs.contains s
+  let decls : Result :=
+    p.globals.foldl (fun acc g =>
+      if g.status == .declaration && used g.symbol then acc ++ checkGlobal g floats else acc) ok ++
+    p.functions.foldl (fun acc f =>
+      if f.body.isNone && f.definition == .none && used f.symbol then acc ++ checkFunction f floats else acc) ok
+  let asms : Result := p.fileAsms.foldl (fun acc a =>
+    acc ++ reject "slice.asm" a.loc "a file-scope asm statement is outside the slice") ok
+  let strs : Array Rejection := checkStrings p
+  tgt.rejections ++ asms.rejections ++ defs.rejections ++ decls.rejections ++
+    (checkCompsArr p used floats).rejections ++ (strs ++ (checkD72Arr p used).rejections)
+
+/-- `Slice.prune` over the arrays. -/
+def pruneArr (sys : String → Bool) (p : Program) : Program :=
+  let refsOf (f : FunctionDecl) : List String :=
+    funRefs f ++ (p.sharedFunctions.toList.filter (·.symbol == f.symbol)).flatMap funRefs
+  let grefsOf (g : GlobalVar) : List String :=
+    globalRefs g ++ match g.labelOwner with
+      | some o => ((p.functions.toList ++ p.sharedFunctions.toList).filter (·.name == o)).map (·.symbol)
+      | none => []
+  let roots := (p.functions.toList.filter (!funPrunable sys ·)).flatMap refsOf ++
+    (p.globals.toList.filter (!globalPrunable sys ·)).flatMap grefsOf
+  let cs := (p.functions.toList.filter (funPrunable sys)).map (fun f => (f.symbol, refsOf f)) ++
+    (p.globals.toList.filter (globalPrunable sys)).map (fun g => (g.symbol, grefsOf g))
+  let kept := reachable cs roots
+  let fs := p.functions.filter fun f => !funPrunable sys f || kept.contains f.symbol
+  let gs := p.globals.filter fun g => !globalPrunable sys g || kept.contains g.symbol
+  let sfs := p.sharedFunctions.filter fun f => fs.any (·.symbol == f.symbol)
+  let sgs := p.sharedGlobals.filter fun g => gs.any (·.symbol == g.symbol)
+  let strs := if p.strings.isEmpty then [] else
+    fs.toList.flatMap funStrs ++ sfs.toList.flatMap funStrs ++ gs.toList.flatMap globalStrs
+  { p with
+    functions := fs
+    globals := gs
+    sharedFunctions := sfs
+    sharedGlobals := sgs
+    strings := p.strings.filter fun d => strs.contains d.symbol }
+
+theorem prune_eq (sys : String → Bool) (p : Program) : pruneArr sys p = prune sys p := by
+  simp only [prune, pruneArr]
+  congr 1 <;> apply Array.ext' <;> simp only [Array.toList_filter, ← Array.any_toList]
+  all_goals rfl
+
+theorem fenvPragmas_eq (floats : Bool) (p : Program) : fenvPragmasArr floats p = fenvPragmas floats p := by
+  cases floats <;> simp [fenvPragmas, fenvPragmasArr]
+
+theorem checkAt_eq (floats : Bool) (p : Program) : checkAtArr floats p = checkAt floats p := by
+  simp only [checkAt, checkAtArr, checkComps, checkCompsArr, checkD72, checkD72Arr, fenvPragmas_eq,
+    Array.foldl_toList, Array.contains_toList]
+  rfl
+
+/-- **The intake is the one over the arrays.** -/
+theorem intake_eq (sys : String → Bool) (p : Program) :
+    intake sys p = (pruneArr sys p, checkAtArr true (pruneArr sys p)) := by
+  simp only [intake, check, prune_eq, checkAt_eq]
+
+end Arr
+
+end IntakeLeanHTests
