@@ -1141,10 +1141,14 @@ the two forms `C.MainDef` boots, the freestanding startup
 hold (PR 21's fifth review). The check reads each definition as intake
 elaborates it, its declaration's type and its body's parameters: the
 empty identifier list of `int main() { ... }` specifies no parameters
-(C17 6.7.6.3p14), so that definition passes as `int main(void)` does
-(the two types are compatible, 6.7.6.3p15, and neither is variadic),
-while an old-style definition with an identifier list has parameters and
-fails. The definition must be one of the units checked here (compiled
+(C17 6.7.6.3p14), so this check passes that definition as it passes
+`int main(void)` (the two types are compatible, 6.7.6.3p15, and neither
+is variadic), while an old-style definition with an identifier list has
+parameters and fails. The empty list gives the definition no prototype,
+though, and the driver's intake refuses a function whose type has none
+(`Slice.checkFunType`): a unit with `int main() { ... }` passes intake
+only with a compatible `int main(void);` declaration before or after the
+definition, which the frontend's composite type makes prototyped. The definition must be one of the units checked here (compiled
 in this invocation, or replayed as a checked unit: from an object's unit
 record or a frozen unit's AST record), with
 external linkage (PR 21's sixth review): with none, the startup would

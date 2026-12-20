@@ -18,10 +18,11 @@ fixed rule (`Rules.fixedFor`: calls, slot lifetimes, terminators), so
 selection never depends on a side condition holding (PLAN.md).
 
 **The tiler** is maximal munch over each expression tree (SSA.md 6.3):
-at each node it collects, in list order, the optional rules `opt` whose
-pattern matches at the top (`Pat.matchTop`) and whose side condition
-accepts the match (`candidates`), takes the one with the largest
-pattern, the first of the largest on a tie (`munch`), and with none the
+at each node other than a temporary (a leaf, which takes its baseline
+rule, its register, whatever the optional rules, `pick`) it collects,
+in list order, the optional rules `opt` whose pattern matches at the
+top (`Pat.matchTop`) and whose side condition accepts the match
+(`candidates`), takes the one with the largest pattern, the first of the largest on a tie (`munch`), and with none the
 baseline rule of the node's signature. It then
 tiles the holes left to right from the scratch index (`tileHoles`: an
 `?e` hole by the tiler, an `?r` hole by the tiler and `toReg`, an `?a`

@@ -450,9 +450,12 @@ in `(int[3]){[0 ... 1] = i, [2] = ++i}`, whose range the frontend
 replicates (`rngSteps`), the hold step (`Red.litHold`) takes the value
 of `i` evaluated for element 0 and holds it for every pending store
 with the same expression term (`litHold`), here elements 0 and 1
-together, so both are written with it, whatever the order of `++i`, and
-`i` is not evaluated again; `++i`'s slot, a different term, stays
-open. -/
+together, so `i` is not evaluated again. What is checked is that hold
+transition: from element 0's evaluated value, with all three slots open,
+both range slots become held with `v` and `++i`'s slot, a different
+term, stays open (C17 6.7.9p23 leaves the evaluations of the
+initialisers indeterminately sequenced). That the later stores write
+the held values is not checked here. -/
 theorem lit_range_once (v : Val) (fp : Footprint) :
     Red (XL int3Ty) (.op (litN rngSteps) int3Ty
         [.op (litN ⟨[.store #[.element 0] iR]⟩) int3Ty [.val v fp], op1 int3Ty, op1 int3Ty, op1 int3Ty]) litMem

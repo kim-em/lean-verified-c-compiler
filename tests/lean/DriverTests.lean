@@ -1477,7 +1477,9 @@ constants, operators, parentheses, commas and one outer pair of braces;
 another integer object's no `_Bool` and only the identifiers RC-1
 admits (`bool_init_idents`) outside the operand of `sizeof` or of an
 alignment query (`_Alignof`, C23 `alignof`, GNU `__alignof__`), which is
-not evaluated (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
+not evaluated, but for a unit with a scope hazard
+(`BoolInit.scopeHazard`), which may have no identifier at all, in those
+operands too (PR #53, reviews 1 and 2). Pointer objects are not checked. -/
 theorem bool_init_ptrs : True := by
   run_tac expectEq (boolInitCols "int a[2];\n_Bool f = a + 100;\n_Bool g = 7, h = -1;\nint *p = a + 1;") (some [(2, 11)])
   run_tac expectEq (boolInitCols "_Bool f = (int *)0 + 1;\n_Bool g[3] = { 1, 0, 2 * 3 };\n_Bool k = { 3 };") (some [(1, 12)])
@@ -1919,8 +1921,8 @@ attribute on a member of a structure or union is refused before
 elaboration (`Driver.alignedMemberAt`), as C17 6.2.7p1 compares member
 alignment specifiers across units, and of a member's alignments the
 intake reads only the effective one (`Member.align`) and the link check
-none (the frontend also records the explicit ones, `Member.alignas` and
-`Member.gnuAligned`). Elsewhere (an object's) it is not, nor is GCC's
+none (the frontend also records the largest explicit alignment of each
+kind, `Member.alignas` and `Member.gnuAligned`). Elsewhere (an object's) it is not, nor is GCC's
 `max_align_t` in a system header; a member named `aligned` is not. -/
 
 /-- The positions (lines) `alignedMemberAt` reports in `src`, of the

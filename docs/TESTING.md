@@ -31,11 +31,13 @@ nightly job switch over on their own, with no change to the scripts.
 | `tests/abi/quick.sh` | quick mode and self-tests, run by `tests/run.sh` |
 
 Every script, generator and runtime file is original work. No third-party
-generator or tool is fetched (see *Third-party generators*); the
-third-party inputs are the c-testsuite corpus and the listed test files
-of the pinned lean-c-frontend (see *Corpora*), and the pinned real
+program generator is fetched (see *Third-party generators*); the
+third-party test inputs are the c-testsuite corpus and the listed test
+files of the pinned lean-c-frontend (see *Corpora*), and the pinned real
 projects the build-systems tests build, expat, zlib and inih (*Build
-systems*). Python is always run as `python3 -I`.
+systems*). The workflows also fetch pinned third-party tools: CI fetches
+actionlint (*Nightly*), and the nightly job clones and builds Cerberus
+(`docs/design/CERBERUS-WITNESS.md`). Python is always run as `python3 -I`.
 
 ## The compiler under test
 
@@ -458,22 +460,30 @@ them, `sizeof`, integer suffixes).
 
 `difftest.py run` does the following for each seed:
 1. It generates `prog.c`.
-2. It compiles `prog.c` with the compiler under test (`CC -c`).
+2. It compiles `prog.c` with the compiler under test (`CC -c`). A
+   failure is recorded, and classified at step 9.
 3. It checks that `prog.c` is in the first slice (*The slice check*),
-   independently of whether the compiler under test compiled it. If not,
-   the class is `out-of-slice`, and nothing is linked.
+   independently of whether the compiler under test compiled it. If the
+   check refuses it, the class is `out-of-slice`; if the checker itself
+   fails (a crash or a timeout, say), `slice-check-error`. Either way
+   nothing is linked.
 4. It builds the reference: `gcc -O0`, with `-Werror` on the warnings
    that mark a broken program (implicit declarations, missing returns,
-   pointer/int conversions), and links it. Then it links the compiler
-   under test's object with gcc and `rt.c`, and has the compiler under
-   test deliver the program itself (`CC prog.c rt.o -o prog`, *The
-   compiler under test*). If the compile of step 2, this link or the
-   delivery fails, the class is `cut-compile-fail`, `cut-link-fail` or
-   `cut-deliver-fail`.
-5. It runs the reference and both compiled programs, with a 10 s
-   timeout. A program that cannot be started at all (a launch failure,
-   for instance an executable on a `noexec` file system) is
-   `launch-fail`: it is never turned into an exit status and compared.
+   pointer/int conversions). If the reference does not compile, the
+   class is `cut-compile-fail` if the compile of step 2 failed with
+   another status than a refusal's (exit 1), else `invalid`.
+   It links the reference with gcc and `rt.o` (`rt.c` compiled once by
+   gcc, the runtime object of these links and of step 5's) and runs it.
+5. If step 2 compiled, it links the compiler under test's object with
+   gcc and `rt.o` and runs that executable; then, unless `--no-deliver`
+   is given, it has the compiler under test deliver the program itself
+   (`CC prog.c rt.o -o prog`, *The compiler under test*) and runs the
+   delivered executable. A failed link or delivery is recorded, and
+   classified at step 9. Every run has a 10 s timeout. A program that
+   cannot be started at all (a launch failure, for instance an
+   executable on a `noexec` file system) is `launch-fail`, the reference
+   as soon as it is run: it is never turned into an exit status and
+   compared.
 6. If an interpreter is given, it gets the interpreter's verdict, and
    validates it (see *Interpreter hook*).
 7. It decides which observations (exit status and standard output) are
@@ -506,8 +516,12 @@ them, `sizeof`, integer suffixes).
    build is not used. A reference that fails, times out or crashes is
    also `invalid`. An invalid program is a generator bug, and counts as
    a failure.
-9. It classifies: a compiled or delivered program with an observation
-   that is not permitted is a `disagree`, or an `interp-disagree` if it
+9. It classifies. A failure recorded at step 2 or 5 is now
+   `cut-compile-fail`, else `cut-link-fail`, else `cut-deliver-fail`,
+   unless an earlier step has already given the class (a `launch-fail`,
+   an interpreter's `invalid` or `interp-error`, or a sanitizer build's
+   `invalid`). Otherwise, a compiled or delivered program with an
+   observation that is not permitted is a `disagree`, or an `interp-disagree` if it
    agrees with the reference and the interpreter's verdict excludes
    both. A reference outside a conclusive verdict is `interp-disagree`.
 
@@ -1066,9 +1080,10 @@ by `tests/run.sh`) check:
   pointers), the fresh budget of every top-level call, and the ABI
   probes;
 - the generators are seed-reproducible, and their output passes the
-  lexical check and, whenever `lean-cc` has the frontend, the real slice
-  check (1,320 differential programs, 200 ABI pairs); the opt-in function
-  pointers are rejected by both;
+  lexical check (240 differential programs, with single programs for the
+  feature checks, and 50 ABI pairs) and, whenever `lean-cc` has the
+  frontend, the real slice check (1,320 differential programs, 200 ABI
+  pairs); the opt-in function pointers are rejected by both;
 - gcc against gcc agrees on every seed, through both links. For the
   differential harness the quick mode also checks gcc -O2, and clang -O1
   when it is installed, so the programs are not sensitive to the

@@ -503,11 +503,14 @@ the target of its simulation).
   flat machine rejects or treats as not writable by the program, and
   which the C semantics allowed since it knows no layout and no stack) is
   closed by the block semantics: such an allocation meets the image's
-  area (`ImageAreaOK`), a contract violation (`Mem.EnvBadOps.allocBad`
-  over the environment's forbidden area, `C.EnvSpec.area`). That area
-  has a second part, separate from the fixed image area: the stack each
-  call in progress holds after the trace (`C.ActiveCall.Holds`), an
-  allocation meeting which is a violation too. Theorem 2
+  area (`ImageAreaOK`), and, when the response's operations before it
+  can be run (`Mem.EnvBadOps`'s rules for them: a read before it that
+  disagrees with memory makes the response impossible instead), it is a
+  contract violation (`Mem.EnvBadOps.allocBad` over the environment's
+  forbidden area, `C.EnvSpec.area`). That area has a second part,
+  separate from the fixed image area: the stack each call in progress
+  holds after the trace (`C.ActiveCall.Holds`), an allocation meeting
+  which is, on the same condition, a violation too. Theorem 2
   takes `E` with `E.imageArea` covering the loaded image's footprint
   (`Open.footprint`), so `ImageAreaOK` is discharged from the link
   layout (`Main.imageAreaOK_of_footprint`, with `SymsInFootprint` from
@@ -640,8 +643,11 @@ the target of its simulation).
   none of the units' memory from allocation (its `EnvOps` has no owned
   bytes), while `Cfg.EnvResp` refuses an allocation over `Cfg.Owned`
   (the stack and the 16 bytes below it, the units' defined objects and
-  functions), so an allocation of an unreserved byte of the stack is an
-  `Mx` response and a flat violation (`Cfg.EnvRespBad`). Selection's
+  functions), so an allocation of a mapped byte of the stack is an `Mx`
+  response and a flat violation (`Cfg.EnvRespBad`), whether or not the
+  byte is reserved: `Mx`'s reserved bytes (`stkReserved`) bind its
+  reads and writes, and its allocation rule asks only for mapped bytes
+  outside the empty owned area (`Flat.EnvOps.alloc`). Selection's
   proof maps each `Mx` response to a flat response or violation
   (`resp_widen`, `Proof/Select/Correct.lean`).
   The stack the environment may use while it has control is a parameter,

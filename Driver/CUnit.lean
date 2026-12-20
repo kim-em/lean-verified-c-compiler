@@ -612,14 +612,16 @@ def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.O
   Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
 
 /-- The prototypes of the foreign functions the C units `srcs` refer to
-(`ImageCheck.protosOf`: references from the units' definitions,
-`C.usedSyms`, a call or any other use of the function), for the prototype comparison
+(`ImageCheck.protosOf`: a unit's prototype, when that unit's own
+definitions refer to the function, `C.usedSyms`, by a call or any other
+use; another unit's use does not select it), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
 C3, in a check given the C units' prototypes (`--c-unit`; a mixed
 `--check-image` with a registry `--unit` passes none), `--foreign=get:1`
-against the units' `int get(void);`, which a unit refers to (a prototype
-no unit uses contributes nothing), is still refused. -/
+against the units' `int get(void);`, in a unit that refers to `get` (a
+prototype in a unit that does not contributes nothing), is still
+refused. -/
 def protosOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : List Target.ImageCheck.ForeignFn :=
   Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) }
 
@@ -649,9 +651,10 @@ def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
   us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
 
 /-- The foreign functions the units `ps` refer to, with their contracts:
-the prototyped declarations of external functions no unit defines and
-some unit uses (`ImageCheck.protosOf`: a reference from a definition,
-`C.usedSyms`, a call or any other use of the function), each with its prototype's contract
+the prototyped declarations of external functions no unit defines, each
+in a unit that uses the function (`ImageCheck.protosOf`: a retained
+reference in the declaring unit, `C.usedSyms`, a call or any other use
+of the function), each with its prototype's contract
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
 class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses

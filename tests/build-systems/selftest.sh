@@ -22,7 +22,8 @@
 #
 # OUTDIR must not exist or be an empty real directory (as run.sh's); it
 # is never deleted or emptied. The fixtures are made in a private
-# workspace under TMPDIR (make_workspace, as run.sh's), and OUTDIR
+# workspace under TMPDIR, or /tmp when TMPDIR is unset or empty
+# (make_workspace, as run.sh's), and OUTDIR
 # receives only the published logs (finish_run).
 #
 # Usage: tests/build-systems/selftest.sh LEAN-CC OUTDIR

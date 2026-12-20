@@ -3486,7 +3486,12 @@ sixth review of PR #142).
 mutations were added (semantics first), the compiler's slice refused
 every inline-only definition, and every attribute on a definition or on
 a declaration that a definition refers to (it does not look at other
-declarations). It still refuses the inline-only definitions; of the
+declarations). It still refuses the inline-only definitions it checks,
+those of the unit's functions (`Program.functions`); an inline
+definition of an identifier whose symbol another identifier defines
+(through an `__asm__` name), which the frontend records in
+`sharedFunctions`, is not checked and can remain in the unit
+(`FrozenTests.sharedVlaSrc`). Of the
 attributes it now admits a visibility alone, the default or hidden
 (`Slice.checkAttrs` in `VerifiedCCSpec/Frontend/Slice.lean`).
 

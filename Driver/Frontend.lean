@@ -506,8 +506,9 @@ end ForDecl
 C17 6.2.7p1 makes two structure or union types of two units compatible
 only if, where one member is declared with an alignment specifier, the
 corresponding member is declared with an equivalent one. The frontend
-records a member's explicit alignments (`Ast.Member.alignas`,
-`Ast.Member.gnuAligned`) apart from its effective alignment
+records the largest explicit alignment of each kind a member's
+declaration gives (`Ast.Member.alignas`, `Ast.Member.gnuAligned`) apart
+from its effective alignment
 (`Ast.Member.align`), but the intake reads only the effective one, which
 it requires to be the member type's own (`Slice.memberOk`), and the link
 check reads none of them (`C.CompMatch`, through `C.memberMatch`), so

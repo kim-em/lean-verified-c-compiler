@@ -1254,7 +1254,8 @@ object in `objs` whose name the symbol table defines as an object is
 defined at least as large as its declarations (the C semantics gives an
 environment object a block of the declared size, `C.InitBlock.objEnv`,
 and a smaller foreign definition would leave bytes the units may access
-but the environment owns). `objsFit` compares sizes only: an ELF
+outside the object's visible extent, where `Open.Private` decides
+whether the environment may change them unlisted). `objsFit` compares sizes only: an ELF
 symbol's size establishes nothing about the C types of the declarations
 (C11 6.2.7p2 is a question about types, and a foreign definition may
 have none, in assembly say), so a link it refuses need not be undefined
@@ -1388,11 +1389,14 @@ docs/design/MUTATIONS.md (*Milestone 3, lane G*).
 
 ## Volatile accesses (milestone 4; decision 50, `Target/X64/Open.lean`, `Event.lean`, `Abi.lean`)
 
-Every access to a volatile object is an event of the C semantics,
+A volatile event of the C semantics has one of two forms:
 `C.Event.vol write addr v` (docs/C-SEMANTICS.md, *Volatile accesses*),
-except a volatile atomic exchange, whose one event is
+or, for a volatile atomic exchange, its one event
 `C.Event.volRMW addr old new` (`C.AtomicVolStep.exchange`,
-docs/C-SEMANTICS.md, *Atomics*). *Matching* below has no case for
+docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is the
+profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8):
+the initialisation of a volatile structure or union object, for one,
+makes none yet. *Matching* below has no case for
 `volRMW`, so no machine event matches it; the intake refuses every
 atomic operation (`slice.atomic`). An ordinary and a volatile access
 can use the same instruction, so the target cannot tell them apart from the bytes. Since PR C2c the target

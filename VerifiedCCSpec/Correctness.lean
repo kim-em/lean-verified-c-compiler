@@ -213,8 +213,11 @@ names of the foreign functions they declare and refer to
 (`Open.Iface.extNames`, `Open.extNamesOf`: a unit's retained references,
 `C.usedSyms`, which include a function whose address is taken and never
 called; the loader's placement check reads them: each must be placed in
-foreign code), the objects they declare that no unit defines, with their
-declared sizes and alignments, and their objects with static storage duration
+foreign code), the objects they declare that no unit defines and some
+unit uses (`Open.objsOf`, `Open.objAlignsOf`: a symbol of the linked
+program, `C.Linked.syms`; once a symbol is one, every unit's declaration
+of it, used in that unit or not, contributes its alignment and, when
+its type has one, its size), and their objects with static storage duration
 whose type has a volatile part (`Open.volsOf`). It carries no function
 signatures: how calls appear on the machine is `Abi.AbiMatch`'s. -/
 def ifaceOf (T : Target) (units : List (Opts × Ast.Program)) : Open.Iface :=

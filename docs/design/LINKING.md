@@ -762,13 +762,21 @@ lean-cc's units of which it took no member), or whose kept units have
 no code or data (declarations alone, `CUnit.hasCheckedBytes`). An
 executable's link of either kind gets a note (`Driver.uncheckedNote`,
 with that reason), and `-fvcc-require-image-check` refuses it after the
-link, publishing nothing; a freestanding one is refused before that by
+link, publishing neither the executable nor a requested link map
+(`-Map`; a compile step's output, such as a `-MD` dependency file, may
+already be written); a freestanding one is refused before that by
 the checked-`main` requirement (`CLinkCheck.mainProblem`), and under
-`-shared` each is refused (docs/DRIVER.md, *Shared objects*). A link whose image carries the
-units' records but none of their symbols, one that seems to have
-discarded every unit or whose symbols were stripped, is refused
-(`ImageCheck.Problem.allDiscarded`), not let through as one that
-checks nothing. Objects compiled by `lean-cc -c` (or `-r`) carry unit
+`-shared` each is refused (docs/DRIVER.md, *Shared objects*). A link
+whose image has a symbol table and carries the units' records, and in
+which every unit appears discarded (each has code or data, and none of
+its anchors or symbols is in the image's tables, as after `ld -x`
+strips the local symbols of units with internal linkage only), is
+refused (`ImageCheck.Problem.allDiscarded`), not let through as one
+that checks nothing. A unit of declarations alone never appears
+discarded, so a link whose recorded units are declarations alone gets
+the note above; and an image with no
+symbol table at all (fully stripped) is refused by the ELF reader
+(`Elf.Error.noSymtab`). Objects compiled by `lean-cc -c` (or `-r`) carry unit
 records (`.note.vcc.unit`), and a later link of them is checked from
 those records, replayed (docs/DRIVER.md, *Checking separate links*),
 against the units the link kept; a final link with no record in its

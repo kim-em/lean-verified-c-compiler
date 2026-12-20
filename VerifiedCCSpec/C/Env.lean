@@ -827,8 +827,8 @@ structure EnvSpec where
   is a contract violation (`Mem.EnvBadOps.allocBad`), also over a block
   of the units whose address the semantics has not revealed, and over
   the stack: the held ranges cover only the stack the calls in progress
-  hold, and the main statements ask this area to cover the loaded
-  image's footprint, the whole modelled stack included
+  hold, and the main statements ask the fixed `imageArea` to cover the
+  loaded image's footprint, the whole modelled stack included
   (`Open.footprint`; docs/C-SEMANTICS.md, *The environment*). It
   restricts nothing else: blocks are placed as before
   (`Mem.Consistent`). -/

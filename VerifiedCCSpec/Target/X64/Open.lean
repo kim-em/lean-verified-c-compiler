@@ -57,13 +57,19 @@ the volatile accesses (`Abi.AccsMatch`).
   and the geometric limit `bound` (the end of a pending call out's
   return slot, or the stack's top). Which addresses are functions the environment may call, and
   with which arguments, is the C semantics' (`C.CallInTarget`,
-  `C.CallInShape`); a call in elsewhere is the environment's violation
-  there (`C.EnvViolation`) when the operations it bundles are permitted
-  (`C.Mem.EnvOps`) or themselves a violation (`C.Mem.EnvBadOps`, which
-  the operations decide in order: a violation, such as a write to a
-  byte of no writable shared block, `EnvBadOps.writeBad`, decides the
-  verdict before any later operation is reached); one with a read that disagrees with
-  memory before any violation is neither, and has no source step. A callback from inside an external call (`qsort` calling our
+  `C.CallInShape`); a call in elsewhere (no `C.CallInTarget`) is the
+  environment's violation there (`C.EnvViolation`) when the operations
+  it bundles are permitted (`C.Mem.EnvOps`) or themselves a violation
+  (`C.Mem.EnvBadOps`, which the operations decide in order: a violation,
+  such as a write to a byte of no writable shared block,
+  `EnvBadOps.writeBad`, decides the verdict before any later operation
+  is reached); one whose operations reach, before any violation, a read
+  that `C.Mem.ReadOK` does not admit (it disagrees with memory, or fails
+  at the byte's exposure or closure) is neither, and has no source step.
+  For a call in to a valid target, operations that fail at a read's
+  exposure or closure (`C.Mem.EnvPlaceFail`, which stops at that read,
+  whatever later reads disagree with memory) and have no result take
+  `C.Step.envPlaceUB` under its other premises. A callback from inside an external call (`qsort` calling our
   comparator) returns into the caller's code, not to one fixed label.
 * **Returns to the environment** (`retOut`): control reaching the `ra` of
   the innermost call in, with the callee-saved registers and `rsp` as the
@@ -147,9 +153,10 @@ loader's record of which objects our units share. The closed steps
 (`CStep`) also read `Image.extNames`, the interface's functions: whether
 a call out at `exit`'s address returns (`NoReturn`).
 
-The loader assumption (`LinkLoaded`) is `X64.Loaded` of the linked image
-(in `Link.LinkLoaded`), this file's `Boundary`, and the link checks
-`objsFit`, `declsFit` and `volsFit`.
+The loader assumption (`LinkLoaded`) is the linked program's
+(`Link.LinkLoaded`: it is well formed, `X64.Loaded` of its image, its
+initial data memory, `InitMem`, and its pieces' placement), this file's
+`Boundary`, and the link checks `objsFit`, `declsFit` and `volsFit`.
 -/
 
 namespace VerifiedCC.Target.Open
@@ -207,8 +214,12 @@ structure Iface where
   alignment (`C.InitBlock.objEnv`), the incomplete ones included
   (`LinkLoaded.declsFit`), and is a positive whole number of elements of
   each (`objEnv`, for an element of scalar size; `1`
-  otherwise, as `volsOf` reads it), which `LinkLoaded.volsFit` asks of
-  the symbol's size before using it as the extent. For an object that
+  otherwise, as `volsOf` reads it). `LinkLoaded.volsFit` asks a row's
+  `k` of the symbol's size only for a row whose label `objs` does not
+  list and whose symbol has an address, when it compares that extent
+  with a volatile object of another label at an address (`volsFit`'s
+  `apart`); a row whose label `objs` lists is compared at the size
+  `objs` gives it, and its `k` is not checked. For an object that
   only these declarations declare (none gives it a size, so `objs` does
   not list it), `declsFit` checks only the address's alignment, (d), and
   `objsFit` nothing: its block's size is the environment's choice, not
@@ -836,12 +847,18 @@ trust the symbol table, the loader assumption asks of each such object
   at its declared size, and of `F.objAligns` that `F.objs` does not list
   (an array of unknown length that no declaration completes, volatile
   or not; Codex's fifth review) at its symbol's size, and of every other
-  such object. An object of `F.objAligns` whose symbol's size is zero,
-  or not a multiple of the `k` its entry records (the element's scalar
-  size, or `1` when it has none, as `objAlignsOf` records it), fails this: the
+  such object. Disjointness is asked only of an object of another
+  label that has an address (`addrNat`). Compared with such an object
+  of `F.objAligns` that `F.objs` does not list, the check fails when
+  that object's symbol's size is zero, or not a multiple of the `k` its
+  entry records (the element's scalar size, or `1` when it has none, as
+  `objAlignsOf` records it): the
   symbol table does not give its extent, which `C.InitBlock.objEnv`
   makes a positive whole number of elements (Codex's sixth and seventh
-  reviews).
+  reviews). Unlike the first item, which every `VolExtent.elems` entry
+  must meet directly, this asks nothing of an object of `F.objAligns`
+  that no volatile object at an address is compared with (a symbol of
+  size zero passes when the interface has no volatile object).
 
 An object of the interface with a C size (`VolExtent.size n`, ours or
 foreign), at an address `a`, has `[a, a + n)` disjoint in the same way

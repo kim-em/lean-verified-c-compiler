@@ -1247,9 +1247,10 @@ names another, and that PR may refine, merge or replace them.
   call out the source does not know the stack), and the simulation
   fixes it to the machine's, as it fixes other compiler-chosen
   addresses. The choice is not inert in the source: since PR C2a the
-  ownership checks read it (below), so raising a call in's `top` past a
-  live announcement turns an ordinary call in into the environment's
-  violation. Two runs with
+  ownership checks read it (below), so raising a call in's `top` turns
+  an otherwise admissible call in into the environment's violation when
+  it makes `[lo, top)` meet a live announcement in the memory after the
+  response's operations (`Mem.EnvMeets lo top`, in `EnvViolation`). Two runs with
   the same trace and witness give the environment the same freedom,
   and the contracts see the same log whatever the witness. In the
   draft, the machine checks frame ranges: the open LTS's `alloc` and `Scribble` guards
@@ -1403,9 +1404,11 @@ names another, and that PR may refine, merge or replace them.
 ### What GCC emits (GCC 11, `-O1 -fPIC`)
 
 The GOT and PLT cases below are for default-visibility symbols, whose
-references are preemptible. A symbol declared with hidden visibility
-binds locally and is reached directly (`movl h(%rip)`), defined in the
-unit or not.
+references are preemptible. An ordinary (non-weak) data reference to a
+symbol declared with hidden visibility binds locally and is reached
+directly (`movl h(%rip)`), defined in the unit or not. (An undefined
+weak hidden symbol is still read through the GOT, `h@GOTPCREL`, so that
+its absence can be represented; weak symbols are outside the slice.)
 
 * A global object of the unit's own is read through the GOT (`movq
   g@GOTPCREL(%rip)`). An executable may hold a copy relocation of it,

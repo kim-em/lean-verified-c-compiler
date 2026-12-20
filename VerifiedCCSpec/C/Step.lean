@@ -1352,13 +1352,15 @@ trace; the object is not exposed by it), and the value as an ABI value.
   (`VolAbi`: a pointer becomes its address, revealed, not exposed). Changes
   by factors unknown to the implementation (6.7.3p7: memory-mapped
   devices, other threads, signal handlers) are outside the model: a read
-  decodes the object's current modelled bytes: what the program last
-  stored there, with any bytes the environment's operations have written
-  since (an `EnvOp.write` in a response, `Mem.EnvOps.write`; in an `asm`
-  block's, `Mem.AsmOps.write`) (docs/PROFILE.md, *Volatile*;
-  docs/TRUST.md). Reading an indeterminate value, or a pointer to a
-  dead object, has no ABI value and is undefined (an explicit
-  restriction, as for arguments).
+  decodes the object's current modelled bytes (`Mem.LoadV`): its startup
+  or initialised bytes as the program's stores and the environment's
+  operations have since changed them (an `EnvOp.write` in a response,
+  `Mem.EnvOps.write`; in an `asm` block's, `Mem.AsmOps.write`), but a
+  character read that picks an indeterminate byte, one never written,
+  say, writes the picked byte back (`Mem.LoadChar.pick`, above)
+  (docs/PROFILE.md, *Volatile*; docs/TRUST.md). Reading an indeterminate
+  value, or a pointer to a dead object, has no ABI value and is
+  undefined (an explicit restriction, as for arguments).
 * `store`: a simple assignment to a volatile lvalue stores as
   `Red.assign` does (with its conflict checks), then the stored value is
   the event's as an ABI value (`VolAbi`: a pointer becomes its address,

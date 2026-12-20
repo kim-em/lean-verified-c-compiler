@@ -1680,14 +1680,18 @@ def checkInitStep (loc : SrcPos) : InitStep → (floats : Bool := false) → Res
 
 /-! ### GNU range designators without a temporary
 
-A GNU range designator (`[lo ... hi] = x`) whose value the frontend's
-conservative classifier deems free of side effects gets no `__range.N`
-temporary (`checkLocal`); one it deems effectful gets one even when it has
-no side effect (every call, for instance). For the former the frontend
-gives each element of the range a store of the same elaborated `x`, at the
-same position, so `x` is evaluated once per element. GCC's documentation
-promises only that its side effects happen once; GCC can recompute a
-side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
+A GNU range designator (`[lo ... hi] = x`) gets a `__range.N` temporary
+(`checkLocal`) only in a function, when it places more than one element
+(`lo < hi`) and the frontend's conservative classifier deems `x` to have
+side effects (it deems every call to have them, even one with none).
+Otherwise the frontend gives each element of the range a
+store of the same elaborated `x`, at the same position, so in the
+initialiser of an automatic object's declaration `x` is evaluated once
+per element (the steps below; a compound literal's pending stores of
+one term share one evaluation instead, `Red.litHold`, and a static
+object's initialiser has only constant expressions, C17 6.7.9p4). GCC's
+documentation promises only that its side effects happen once; GCC can
+recompute a side-effect-free value at each store (GCC 11.5 at `-O0 -fPIE`, for
 `[0 ... 2] = &x`), or compute it once (`[0 ... 2] = i + 1`). The semantics
 makes an initialiser's writes in the frontend's order (`Step.initStore`:
 the first pending step) and evaluates its values in any order

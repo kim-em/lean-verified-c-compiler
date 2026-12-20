@@ -1670,8 +1670,9 @@ node and then on every type it records (`table_complete`, and
 
 ### 6.3 Tiling, termination and composition
 
-The tiler is maximal munch over each expression tree: at each node it
-collects, in list order, the optional rules whose pattern matches and
+The tiler is maximal munch over each expression tree: at each node
+other than a temporary (a leaf, which always takes its baseline rule,
+`Select.pick`) it collects, in list order, the optional rules whose pattern matches and
 whose side condition holds, takes the one with the largest pattern (the
 first of the largest, in list order), tiles the holes'
 subexpressions recursively, and with no such rule uses the baseline rule.
@@ -1727,8 +1728,9 @@ from 0, so machine SSA (the last bullet above) was not established. The
 settled details:
 
 * The tiler (`Select.selExpr`) takes the optional rules as a list
-  `opt`; at each node it collects those that match and accept, in list
-  order (`Select.candidates`), and takes the one with the largest
+  `opt`; at each node other than a temporary it collects those that
+  match and accept, in list order (`Select.candidates`), and takes the
+  one with the largest
   pattern, the first of the largest on a tie (`Select.munch`, folding
   `Select.larger`), and with none `baselineFor` of the node's
   signature; it is well-founded on the expression's size

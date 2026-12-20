@@ -215,8 +215,10 @@ STATUS.md, *Milestone 11: dynamic stack, CET and the stack protector*):
   full-page steps; its final partial decrement has no probe at its new
   `%rsp`;
   `dynAllocProg_spec` (`Frame/Dynamic.lean`) proves the probe loop for a
-  reservation that fits its contract: the new `%rsp` lies within the
-  `Reserve d C` bytes its precondition owns below the old one, so it
+  reservation that fits its contract: the new `%rsp` lies in
+  `[C - d, C]`, the `Reserve d C` bytes its precondition owns below the
+  old `%rsp` `C` or their exclusive end `C` itself (a zero distance, even
+  with `d = 0`), so it
   says nothing of a reservation that crosses into a guard, where the
   final partial step can land without a probe (a size that would wrap
   takes a `ud2` path the contract excludes rather than proves);
@@ -393,8 +395,9 @@ metadata that assumption does not cover.
     takes, for a text section of a compiled object, `Open.CodeAt` (the
     section's directives at indices `[j, j + length)` of the
     executable, which ends at most at `2 ^ 47`, and each of its
-    instructions of positive size, fetchable, in our code and not a
-    pending call in's return address), the guard at least
+    instructions of positive size, fetchable, in our code and, when
+    the control stack's head is a pending call in's frame, not that
+    frame's return address, `Open.InnerRet`), the guard at least
     `Open.guardMin` wide, and, of the state at one of its
     instructions, `X64.Canonical`, the guard unmapped in its memory and
     `stackLo ≤ %rsp ≤ top`; it has no separate `ExeGood` premise.
@@ -773,7 +776,7 @@ metadata that assumption does not cover.
 | milestone 4, by-value structure and union returns through the intake (the ABI slice; `Slice.checkFunType` refuses them today) | P3's end-to-end aggregate-return fixture | not started |
 | milestone 4, the builtins slice (object sizes through the intake) | F1 discharges its object-size part itself | semantics merged (builtins2); intake refuses `slice.builtin`; no owner |
 | glibc's fortify wrappers through the intake and lowering (`extern __inline … __attribute__((__always_inline__, __gnu_inline__, __artificial__))`, macro forms, redirected aliases, `__builtin_constant_p` paths; F2a's inventory) | F2 | the frontend elaborates them; the C semantics and the intake limit them |
-| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | D1a landed (#886); D1b1 (positions through `Lc`, `Cfg` and `Mx`) in review (#902); the emission work not started: D1b2's `.loc` rows and file table, D1b3's `-g` in the driver, D1b4's statement positions |
+| milestone 14's line-table deliverable (no issue yet): owned by milestone 14, implemented here by D1b1–D1b4 on its behalf, its Meson `-g` exit attached to D1b3 | D2, which needs D1b3's lines and compilation unit | D1a landed (#886); D1b1 (positions through `Lc`, `Cfg` and `Mx`) landed (#902); the emission work not started: D1b2's `.loc` rows and file table, D1b3's `-g` in the driver, D1b4's statement positions |
 | milestone 8, optimisation passes and inlining | D2g, D2h | in progress |
 | lean-verified-asm: CET bits chosen independently (IBT only, SHSTK only, both), for units with and without code (section 8) | C1c | not requested |
 | lean-verified-asm: SHSTK acceptance of the backend's branch, conditional-branch and register-call shapes and of its references to non-entry code labels (section 8) | C2a (needed whichever branch shape it uses) | not requested |
