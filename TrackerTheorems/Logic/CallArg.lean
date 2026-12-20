@@ -32,9 +32,11 @@ decreases.
 What they assume of `g` (`CalleeSpec`): its block, a definition of the
 units with no volatile parameter and not variadic, a call step from
 every ready call of it, and, from the state that step enters, every
-execution returns `w` into the caller's expression, in a memory with the
-caller's invariant `I` that reads the caller's variables alike
-(`ReadsAlike`).
+execution returns `w` into the caller's expression. `I` is a
+precondition of the call, asked of the memory it is made in; at the
+return the memory is `Keeps` of that one (so it reads the caller's
+variables alike, `ReadsAlike`) and `MemOK`, and need not satisfy `I`
+again.
 -/
 
 namespace VerifiedCC.Logic
@@ -115,23 +117,23 @@ theorem red_arith_int {X : Ctx} {m m' : Mem} {o : ArithOp} {kd : ArithKind} {a b
 section
 variable (X : Ctx) (m : Mem) (r : VarRef) (t : QualType) (lv : SrcPos) (pT : QualType) (lf : SrcPos)
   (es : Array Ast.Expr) (fty : FunType) (gen : Bool) (ty : QualType) (cat : ValueCat) (l : SrcPos) (bf : BlockId)
-  (w : Int)
+  (w : Val)
 
 /-- **The call `g(e₁, …, eₙ)` as an operand**: as it is evaluated, before
 the call (`CallN`), or, once it has returned, its value `w`. -/
 inductive CallV : RExpr → Prop
   | call {k} : CallN X m r t lv pT lf es fty gen ty cat l bf k → CallV k
-  | val {fp} : Reads fp → CallV (.val (.int w) fp)
+  | val {fp} : Reads fp → CallV (.val w fp)
 end
 
 section
 variable {X : Ctx} {m m' : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos}
   {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId}
-  {w : Int} {vs : List Int}
+  {w : Val} {vs : List Val}
 
 theorem CallV.step {L : Linked} {a : Act} {k r₀ x k' : RExpr}
     (h : CallV ⟨L, a⟩ m r t lv pT lf es fty gen ty cat l bf w k)
-    (hb : refBlock ⟨L, a⟩ r = some bf) (hv : pureVals ⟨L, a⟩ m es.toList = some vs)
+    (hb : refBlock ⟨L, a⟩ r = some bf) (hv : argVals ⟨L, a⟩ m es.toList = some vs)
     (hp : Plug k r₀ x k') (hi : Inert L a m r₀) (hr : Red ⟨L, a⟩ r₀ m x m') :
     m' = m ∧ CallV ⟨L, a⟩ m r t lv pT lf es fty gen ty cat l bf w k' ∧ μ k' < μ k := by
   cases h with
@@ -172,7 +174,7 @@ theorem CallV.not_loc {k : RExpr} (h : CallV X m r t lv pT lf es fty gen ty cat 
   | call hc => cases hc <;> simp
   | val => simp
 
-theorem CallV.int {k : RExpr} (h : CallV X m r t lv pT lf es fty gen ty cat l bf w k) :
+theorem CallV.int {k : RExpr} {w : Int} (h : CallV X m r t lv pT lf es fty gen ty cat l bf (.int w) k) :
     ∀ v f, k = .val v f → ∃ x, v = .int x := by
   intro v f he
   cases h with
@@ -180,7 +182,7 @@ theorem CallV.int {k : RExpr} (h : CallV X m r t lv pT lf es fty gen ty cat l bf
   | val => cases he; exact ⟨_, rfl⟩
 
 theorem CallV.done {k : RExpr} {fp : Footprint} (h : CallV X m r t lv pT lf es fty gen ty cat l bf w k)
-    (hd : k.done = some fp) : k = .val (.int w) fp ∧ Reads fp := by
+    (hd : k.done = some fp) : k = .val w fp ∧ Reads fp := by
   cases h with
   | call hc => rw [hc.done] at hd; cases hd
   | val hf => simp [RExpr.done] at hd; subst hd; exact ⟨rfl, hf⟩
@@ -194,7 +196,7 @@ theorem CallV.not_plugRet_hole {k y k' : RExpr} {fp : Footprint} (h : CallV X m 
 /-- A call node with its operands done in the operand is the call of `g`,
 ready. -/
 theorem CallV.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
-    (h : CallV X m r t lv pT lf es fty gen ty cat l bf w k) (hv : pureVals X m es.toList = some vs)
+    (h : CallV X m r t lv pT lf es fty gen ty cat l bf w k) (hv : argVals X m es.toList = some vs)
     (hp : Plug k (.op (.call fn args fty' gen') ty' kids) x k') (hd : ∀ kd ∈ kids, kd.done.isSome) :
     k' = x ∧ ∃ kas, ArgVals kas vs ∧ k = readyN r t lv pT lf es fty gen ty bf kas := by
   cases h with
@@ -203,7 +205,7 @@ theorem CallV.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
 
 /-- The operand not yet a value has a step, or is the call ready. -/
 theorem CallV.progress {k : RExpr} (h : CallV X m r t lv pT lf es fty gen ty cat l bf w k)
-    (hv : pureVals X m es.toList = some vs) (hd : k.done = none) :
+    (hv : argVals X m es.toList = some vs) (hd : k.done = none) :
     (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m) ∨
       ∃ kas, ArgVals kas vs ∧ k = readyN r t lv pT lf es fty gen ty bf kas := by
   cases h with
@@ -214,30 +216,23 @@ end
 
 /-! ### Memories that keep the caller's -/
 
-/-- The variables of `X` read alike in a memory that keeps `m`, whose
-blocks they are below. -/
-theorem readsAlike_of_keeps {X : Ctx} {m M : Mem} (hX : ∀ r b, refBlock X r = some b → b < m.next) (hk : Keeps m M) :
-    ReadsAlike X M m :=
-  readsAlike_of_blocks fun r b hr => hk.old b (hX r b hr)
-
-theorem pureVals_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (es : List Ast.Expr) :
-    pureVals X m' es = pureVals X m es := by
-  induction es with
-  | nil => rfl
-  | cons e es ih => simp only [pureVals, pureVal_alike h e, ih]
+/-- The pure expressions of `X` read alike in a memory that keeps a
+fresh `m` (`Keeps.liveAlike`). -/
+theorem readsAlike_of_keeps {X : Ctx} {m M : Mem} (hf : Mem.Fresh m) (hk : Keeps m M) : ReadsAlike X M m :=
+  hk.liveAlike hf
 
 /-! ### What a caller assumes of the callee -/
 
 /-- **What a caller in the activation `a` assumes of the function `g`**,
-whose block is `bg`, called with the arguments `es` (values `vs`) at the
+whose block is `bg`, called with the arguments `es` (values `vs`, integers or pointers) at the
 type `fty`, from a memory sound (`MemOK`) with the callee's
 precondition `I`: its block is a definition of the units, not variadic,
 with no volatile parameter (`internal`); a ready call of it in an
 expression has a call step (`step`); and from the state that step
-enters, every execution returns `w` into the caller's expression, in a
+enters, every execution returns `w` (an integer or a pointer) into the caller's expression, in a
 memory that keeps the caller's (`Keeps`) and is sound (`ret`). -/
 structure CalleeSpec (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I : Mem → Prop) (bg : BlockId)
-    (es : Array Ast.Expr) (fty : FunType) (vs : List Int) (w : Int) : Prop where
+    (es : Array Ast.Expr) (fty : FunType) (vs : List Val) (w : Val) : Prop where
   internal : ∀ {m : Mem} {blk : Block}, MemOK m → I m → m.blocks bg = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       d.type.variadic = false ∧ hasVolParam body = false
@@ -248,9 +243,9 @@ structure CalleeSpec (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I 
   ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
     MemOK m → I m → m.blocks bg = some blk → blk.kind = .function (some u) sym →
-    L.funDefIn u sym = some (d, body) → BindParams L (Act.start u d body) m body.params.toList (vs.map Val.int) a' m' bs →
-    (∃ fp e', PlugRet e (.hole fp) (.val (.int w) fp.settleCall) e') →
-    (∀ M fp e', Keeps m M → MemOK M → PlugRet e (.hole fp) (.val (.int w) fp.settleCall) e' →
+    L.funDefIn u sym = some (d, body) → BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
+    (∃ fp e', PlugRet e (.hole fp) (.val w fp.settleCall) e') →
+    (∀ M fp e', Keeps m M → MemOK M → PlugRet e (.hole fp) (.val w fp.settleCall) e' →
       Exec L E log Q (.expr e' c k a stk M)) →
     Exec L E log Q (.stmt body.body (.endBlock bs .stop) a' (.internal e c k a :: stk) m')
 
@@ -261,7 +256,7 @@ theorem reads_flatten {fps : List Footprint} (h : ∀ f ∈ fps, Reads f) : Read
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {I : Mem → Prop} {bg : BlockId}
-  {es : Array Ast.Expr} {fty : FunType} {vs : List Int} {w : Int}
+  {es : Array Ast.Expr} {fty : FunType} {vs : List Val} {w : Val}
 
 /-- **A call step of an expression whose only ready calls are of `g`**
 (`hpos`) is the call of `g`, silent, and every execution from it returns
@@ -274,8 +269,80 @@ theorem CalleeSpec.exec (hs : CalleeSpec L E log a I bg es fty vs w) {Q : State 
         RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
     (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
       Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
-      (∃ fp e'', PlugRet e' (.hole fp) (.val (.int w) fp.settleCall) e'') ∧
-      ∀ M fp e'', Keeps m M → MemOK M → PlugRet e' (.hole fp) (.val (.int w) fp.settleCall) e'' →
+      (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
+      ∀ M fp e'', Keeps m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
+        Exec L E log Q (.expr e'' c k a stk M))
+    {l : Option Event} {s : State} (hcs : CallStep L E log r c k a stk m l s) : l = none ∧ Exec L E log Q s := by
+  have hint : CallsInternal L m r := by
+    intro fn args fty' gen ty kids x e' p vs' fps b blk hp hv hn hb
+    obtain ⟨fn', gen', ty', kas, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hp (valsOf_done hv)
+    cases he
+    obtain ⟨fps₀, hv₀, -⟩ := hav.valsOf
+    simp [C.valsOf, hv₀] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    simp [Mem.norm] at hn; subst hn
+    exact hs.internal hok hI hb
+  obtain ⟨rfl, fn, args, fty', gen, ty, kids, e', p, vs', fps, b, blk, u, sym, d, body, a', m', bs, hplug, hv, hn, hb,
+    hkd, hdef, hbind, rfl⟩ := callStep_internal hint hcs
+  refine ⟨rfl, ?_⟩
+  obtain ⟨fn', gen', ty', kas, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hplug (valsOf_done hv)
+  cases he
+  obtain ⟨fps₀, hv₀, hfr⟩ := hav.valsOf
+  simp [C.valsOf, hv₀] at hv
+  obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
+  simp [Mem.norm] at hn; subst hn
+  have hr : Reads ([] :: fps₀).flatten := by simpa using reads_flatten hfr
+  obtain ⟨hex, hk'⟩ := hk _ _ _ _ _ _ hav hplug hr
+  exact hs.ret hok hI hb hkd hdef hbind hex hk'
+end
+
+/-! ### Callees that compare pointers -/
+
+/-- **`CalleeSpec` for a callee that may compare pointers**: as
+`CalleeSpec`, but the memory it returns in keeps the caller's only up to
+its list of placement constraints (`KeepsP`, which says nothing of that
+list: a caller needing an earlier placement fact needs a callee proof
+that keeps it). Every `CalleeSpec` is one (`CalleeSpec.toP`). -/
+structure CalleeSpecP (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I : Mem → Prop) (bg : BlockId)
+    (es : Array Ast.Expr) (fty : FunType) (vs : List Val) (w : Val) : Prop where
+  internal : ∀ {m : Mem} {blk : Block}, MemOK m → I m → m.blocks bg = some blk →
+    ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
+      d.type.variadic = false ∧ hasVolParam body = false
+  step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
+    {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    ∃ s, CallStep L E log r c k a stk m none s
+  ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
+    {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
+    MemOK m → I m → m.blocks bg = some blk → blk.kind = .function (some u) sym →
+    L.funDefIn u sym = some (d, body) → BindParams L (Act.start u d body) m body.params.toList vs a' m' bs →
+    (∃ fp e', PlugRet e (.hole fp) (.val w fp.settleCall) e') →
+    (∀ M fp e', KeepsP m M → MemOK M → PlugRet e (.hole fp) (.val w fp.settleCall) e' →
+      Exec L E log Q (.expr e' c k a stk M)) →
+    Exec L E log Q (.stmt body.body (.endBlock bs .stop) a' (.internal e c k a :: stk) m')
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {I : Mem → Prop} {bg : BlockId}
+  {es : Array Ast.Expr} {fty : FunType} {vs : List Val} {w : Val}
+
+/-- A callee that keeps the caller's memory keeps it up to constraints. -/
+theorem CalleeSpec.toP (hs : CalleeSpec L E log a I bg es fty vs w) : CalleeSpecP L E log a I bg es fty vs w where
+  internal := hs.internal
+  step := hs.step
+  ret hok hI hb hkd hdef hbind hex hk :=
+    hs.ret hok hI hb hkd hdef hbind hex fun M fp e' hk' hok' hpr => hk M fp e' (KeepsP.of_keeps hk') hok' hpr
+
+/-- **`CalleeSpec.exec` for a callee that may compare pointers**: the
+continuation is given a memory kept up to constraints (`KeepsP`). -/
+theorem CalleeSpecP.exec (hs : CalleeSpecP L E log a I bg es fty vs w) {Q : State → Prop} {r : RExpr}
+    {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
+    (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+    (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
+      ∀ M fp e'', KeepsP m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))
     {l : Option Event} {s : State} (hcs : CallStep L E log r c k a stk m l s) : l = none ∧ Exec L E log Q s := by
   have hint : CallsInternal L m r := by
@@ -322,7 +389,7 @@ call of `f`: its designator (`FnF`), and the call of `g` or its value
 inductive Call1C : RExpr → Prop
   | src : Call1C (.src (call1E r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty cat l))
   | op {kf kg} : FnF X m (.mk (.var r) t .lvalue lv) false false pT .rvalue lf bf kf →
-      CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w kg →
+      CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.int w) kg →
       Call1C (.op (.call (decayE r t lv pT lf) #[callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg] fty gen) ty [kf, kg])
 end
 
@@ -331,12 +398,12 @@ variable {X : Ctx} {m m' : Mem} {r : VarRef} {t : QualType} {lv : SrcPos} {pT : 
   {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId}
   {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
   {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int}
-  {vs : List Int}
+  {vs : List Val}
 
 theorem Call1C.step {L : Linked} {a : Act} {k r₀ x k' : RExpr}
     (h : Call1C ⟨L, a⟩ m r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k)
     (hbf : refBlock ⟨L, a⟩ r = some bf) (hbg : refBlock ⟨L, a⟩ rg = some bg)
-    (hv : pureVals ⟨L, a⟩ m es.toList = some vs) (hp : Plug k r₀ x k') (hi : Inert L a m r₀)
+    (hv : argVals ⟨L, a⟩ m es.toList = some vs) (hp : Plug k r₀ x k') (hi : Inert L a m r₀)
     (hr : Red ⟨L, a⟩ r₀ m x m') :
     m' = m ∧ Call1C ⟨L, a⟩ m r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k' ∧
       μc k' < μc k := by
@@ -398,7 +465,7 @@ theorem Call1C.alike {k : RExpr} (hm : ReadsAlike X m' m)
 ready, or the call of `g` ready. -/
 theorem Call1C.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
     (h : Call1C X m r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k)
-    (hv : pureVals X m es.toList = some vs)
+    (hv : argVals X m es.toList = some vs)
     (hp : Plug k (.op (.call fn args fty' gen') ty' kids) x k') (hd : ∀ kd ∈ kids, kd.done.isSome) :
     (∃ fpa, Reads fpa ∧ k = ready1 r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty bf w fpa) ∨
     ∃ kf kas, FnF X m (.mk (.var r) t .lvalue lv) false false pT .rvalue lf bf kf ∧ ArgVals kas vs ∧
@@ -425,7 +492,7 @@ theorem Call1C.call_pos {k x k' : RExpr} {fn args fty' gen' ty' kids}
 /-- The call not ready has a step, or a ready call of `g`. -/
 theorem Call1C.progress {k : RExpr}
     (h : Call1C X m r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k)
-    (hv : pureVals X m es.toList = some vs)
+    (hv : argVals X m es.toList = some vs)
     (hS : ¬ ∃ fpa, Reads fpa ∧ k = ready1 r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty bf w fpa) :
     (∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m) ∨
       ∃ kas x k', ArgVals kas vs ∧ Plug k (readyN rg tg lvg pTg lfg es ftyg geng tyg bg kas) x k' := by
@@ -451,27 +518,26 @@ end
 /-- **Up to the call of `f` in `f(g(e₁, …, eₙ))`**: from the call's
 source, in a continuation not in an `asm` (`NotAsm`), with `f`'s
 designator resolving to `bf` and `g`'s to `bg`, `g`'s arguments having
-the values `vs` (`pureVals`) and `g` meeting `CalleeSpec` for its
+the values `vs` (`argVals`) and `g` meeting `CalleeSpec` for its
 return value `w` in every memory that keeps `m₀` (`hI`), from a sound
-memory `m₀` the caller's variables are in (`hX`), every execution makes
+memory `m₀`, every execution makes
 the call of `g` and reaches the call of `f` ready to be made, its
 argument `w`, in a sound memory that keeps `m₀`. -/
 theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop}
     {r : VarRef} {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {fty : FunType} {gen : Bool}
     {ty : QualType} {cat : ValueCat} {l : SrcPos} {bf : BlockId} {rg : VarRef} {tg : QualType} {lvg : SrcPos}
     {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr} {ftyg : FunType} {geng : Bool} {tyg : QualType}
-    {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int} {vs : List Int} {c : ExprCont} {kk : Cont}
+    {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int} {vs : List Val} {c : ExprCont} {kk : Cont}
     {stk : List Frame} {m₀ : Mem}
-    (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs w) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
-    (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
-    (hbf : refBlock ⟨L, a⟩ r = some bf) (hbg : refBlock ⟨L, a⟩ rg = some bg)
-    (hv : pureVals ⟨L, a⟩ m₀ es.toList = some vs) :
+    (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs (.int w)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
+    (hok₀ : MemOK m₀) (hbf : refBlock ⟨L, a⟩ r = some bf) (hbg : refBlock ⟨L, a⟩ rg = some bg)
+    (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) :
     Exec L E log (fun s => ∃ M fpa, Keeps m₀ M ∧ MemOK M ∧ Reads fpa ∧
         s = .expr (ready1 r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty bf w fpa) c kk a stk M)
       (.expr (.src (call1E r t lv pT lf (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fty gen ty cat l)) c kk a
         stk m₀) := by
-  have hpv : ∀ {M}, Keeps m₀ M → pureVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
-    rw [pureVals_alike (readsAlike_of_keeps hX hk)]; exact hv
+  have hpv : ∀ {M}, Keeps m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
+    rw [argVals_alike (readsAlike_of_keeps hok₀.fresh hk)]; exact hv
   refine exec_calls_stop (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M k => (Keeps m₀ M ∧ MemOK M) ∧
       Call1C ⟨L, a⟩ M r t lv pT lf fty gen ty cat l bf rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w k)
@@ -518,10 +584,8 @@ theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
       · exact (hff.not_plugRet_hole hpr₁).elim
       obtain ⟨he, rfl⟩ := plugRet_hole hpr₂
       cases he
-      have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M.next := fun x b hb =>
-        Nat.lt_of_lt_of_le (hX x b hb) hk.next_le
       refine .done (.inr ⟨M', _, rfl, ⟨⟨hk.trans hk', hok'⟩,
-        .op (hff.alike (readsAlike_of_keeps hX' hk')) (.val (reads_settleCall hfr))⟩, ?_⟩)
+        .op (hff.alike (readsAlike_of_keeps hk.fresh hk')) (.val (reads_settleCall hfr))⟩, ?_⟩)
       simp [μc, μ, μl]
 
 /-! ### An assignment whose right operand is not pure -/
@@ -723,7 +787,7 @@ a pure `p`: the operands partly evaluated (`PE`, `CallV`), or its value
 `z`. -/
 inductive OpC : RExpr → Prop
   | src : OpC (.src (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg))
-  | op {kp kg} : PE X m p kp → CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w kg →
+  | op {kp kg} : PE X m p kp → CallV X m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg (.int w) kg →
       OpC (.op (.arith o kd p (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) fe) tyo [kp, kg])
   | val {fp} : Reads fp → OpC (.val (.int z) fp)
 end
@@ -733,7 +797,7 @@ variable {X : Ctx} {m m' : Mem} {o : ArithOp} {kd : ArithKind} {p : Ast.Expr} {f
   {cato : ValueCat} {lo : SrcPos}
   {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
   {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w z : Int}
-  {vs : List Int} {sg : Bool} {wd : Nat} {x : Int}
+  {vs : List Val} {sg : Bool} {wd : Nat} {x : Int}
 
 theorem PE.int_of_pureVal {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hx : pureVal X m e = some x) :
     ∀ v f, k = .val v f → ∃ y, v = .int y := by
@@ -743,7 +807,7 @@ theorem PE.int_of_pureVal {e : Ast.Expr} {k : RExpr} (h : PE X m e k) (hx : pure
 
 theorem OpC.step {L : Linked} {a : Act} {k r₀ x' k' : RExpr}
     (h : OpC ⟨L, a⟩ m o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w z k)
-    (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : pureVals ⟨L, a⟩ m es.toList = some vs)
+    (hbg : refBlock ⟨L, a⟩ rg = some bg) (hv : argVals ⟨L, a⟩ m es.toList = some vs)
     (hk : arithIntOf kd = some (sg, wd)) (hx : pureVal ⟨L, a⟩ m p = some x) (hz : intArith o sg wd x w = some z)
     (hp : Plug k r₀ x' k') (hi : Inert L a m r₀) (hr : Red ⟨L, a⟩ r₀ m x' m') :
     m' = m ∧ OpC ⟨L, a⟩ m o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w z k' ∧ μ k' < μ k := by
@@ -822,7 +886,7 @@ theorem OpC.rhsV {k : RExpr}
 ready. -/
 theorem OpC.call_pos {k y k' : RExpr} {fn args fty' gen' ty' kids}
     (h : OpC X m o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w z k)
-    (hv : pureVals X m es.toList = some vs)
+    (hv : argVals X m es.toList = some vs)
     (hp : Plug k (.op (.call fn args fty' gen') ty' kids) y k') (hd : ∀ kd ∈ kids, kd.done.isSome) :
     ∃ kp kas, PE X m p kp ∧ ArgVals kas vs ∧
       RExpr.op (.call fn args fty' gen') ty' kids = readyN rg tg lvg pTg lfg es ftyg geng tyg bg kas ∧
@@ -844,7 +908,7 @@ theorem OpC.call_pos {k y k' : RExpr} {fn args fty' gen' ty' kids}
 /-- The operation not done has a step, or a ready call of `g`. -/
 theorem OpC.progress {k : RExpr}
     (h : OpC X m o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg bg w z k)
-    (hv : pureVals X m es.toList = some vs) (hk : arithIntOf kd = some (sg, wd)) (hx : pureVal X m p = some x)
+    (hv : argVals X m es.toList = some vs) (hk : arithIntOf kd = some (sg, wd)) (hx : pureVal X m p = some x)
     (hz : intArith o sg wd x w = some z) (hd : k.done = none) :
     (∃ r₀ x' k', Plug k r₀ x' k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x' m) ∨
       ∃ kas y k', ArgVals kas vs ∧ Plug k (readyN rg tg lvg pTg lfg es ftyg geng tyg bg kas) y k' := by
@@ -911,12 +975,12 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
     {lhs : Ast.Expr} {o : ArithOp} {kd : ArithKind} {p : Ast.Expr} {fe : Bool} {tyo : QualType} {cato : ValueCat}
     {lo : SrcPos} {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
     {ftyg : FunType} {geng : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {bg : BlockId} {w : Int}
-    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Int}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {b n : Nat} {sg : Bool} {al : Nat} {v : Int} {vs : List Val}
     {x₀ : Int} {sgo : Bool} {wd : Nat} {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
-    (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs w) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
+    (hc : NotAsm c) (hs : CalleeSpec L E log a I bg es ftyg vs (.int w)) (hI : ∀ M, Keeps m₀ M → MemOK M → I M)
     (hok₀ : MemOK m₀) (hX : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < m₀.next)
     (hl : AsgVar ⟨L, a⟩ m₀ lhs b n sg al) (hbg : refBlock ⟨L, a⟩ rg = some bg)
-    (hv : pureVals ⟨L, a⟩ m₀ es.toList = some vs) (hkd : arithIntOf kd = some (sgo, wd))
+    (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) (hkd : arithIntOf kd = some (sgo, wd))
     (hx : pureVal ⟨L, a⟩ m₀ p = some x₀) (hz : intArith o sgo wd x₀ w = some v) :
     Exec L E log (fun s => ∃ M fp, Keeps m₀ M ∧ MemOK M ∧ s = .expr (.val (.int v) fp) c kk a stk (storeMem M b n v))
       (.expr (.src (.mk (.assign lhs (opCE o kd p fe tyo cato lo rg tg lvg pTg lfg es ftyg geng tyg catg lg)) ty cat loc))
@@ -925,9 +989,9 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
   have hgl : Good ⟨L, a⟩ m₀ lhs := by
     obtain ⟨r, t, l, he, hb, -⟩ := hl.var
     subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
-  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hX hk
-  have hpv : ∀ {M}, Keeps m₀ M → pureVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
-    rw [pureVals_alike (hRA hk)]; exact hv
+  have hRA : ∀ {M}, Keeps m₀ M → ReadsAlike ⟨L, a⟩ M m₀ := fun hk => readsAlike_of_keeps hok₀.fresh hk
+  have hpv : ∀ {M}, Keeps m₀ M → argVals ⟨L, a⟩ M es.toList = some vs := fun hk => by
+    rw [argVals_alike (hRA hk)]; exact hv
   have hpx : ∀ {M}, Keeps m₀ M → pureVal ⟨L, a⟩ M p = some x₀ := fun hk => by
     rw [pureVal_alike (hRA hk)]; exact hx
   have hlv : ∀ {M}, Keeps m₀ M → AsgVar ⟨L, a⟩ M lhs b n sg al := fun hk => hl.of_blocks (hk.old b hbl)
@@ -1072,9 +1136,7 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
         · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₃ hpp; cases he₀
         obtain ⟨he, rfl⟩ := plugRet_hole hpr₄
         cases he
-        have hX' : ∀ x b, refBlock ⟨L, a⟩ x = some b → b < M'.next := fun x b hb =>
-          Nat.lt_of_lt_of_le (hX x b hb) hk.next_le
-        have hra := readsAlike_of_keeps hX' hk₂
+        have hra := readsAlike_of_keeps (X := ⟨L, a⟩) hk.fresh hk₂
         refine .done (.inr ⟨M₂, _, rfl, ⟨M₂, ⟨hk.trans hk₂, hok₂⟩,
           .node (hpe.alike hra) (.op (hpp.alike hra) (.val (reads_settleCall hfr)))⟩, ?_⟩)
         simp [μa, μ, μl]
