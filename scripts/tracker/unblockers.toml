@@ -292,7 +292,7 @@ title = "Atomics (_Atomic and the __atomic builtins)"
 order = 52
 plan = "milestones"
 milestone = "9 (atomics); 10 (concurrency)"
-prs = []
+prs = [1010]
 issues = []
 
 [[unblocker]]
