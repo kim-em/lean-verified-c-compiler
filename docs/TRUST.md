@@ -1968,29 +1968,6 @@ assumes of the other code in the process:
   model reads no shared library's headers (`libc.so.6`'s own RELRO is
   outside it, as are its pieces), and it models `.rodata` as the byte
   hull of its pieces rather than as the pages the loader maps.
-- **The environment announces no qualified object** (#645 PR C2; ruling
-  R3(a)): while an announcement (`EnvOp.alloc`) is live, no byte in its
-  range belongs to an object or subobject whose effective type (C17
-  6.5p6) is `const`- or `volatile`-qualified (C17 6.7.3). For example,
-  a caller's `volatile int x` on the stack, passed to an export as
-  `(int *)&x`, is not announced.
-  This is a premise on the concrete environment, not a source-level
-  `envBad` case: `EnvOp.alloc` carries no type, and `Mem.EnvOps.alloc`
-  makes the same writable, unqualified block for `int x`, `const int x`
-  and `volatile int x` at the same address, so no event tells them
-  apart, and an access that C17 6.7.3p7 leaves undefined (a store with
-  the `const` cast away, or a read of `x` above through a non-volatile
-  lvalue) would pass unseen. Carrying the qualifiers in the
-  announcement is the later alternative (docs/design/CODE-MODELS.md,
-  section 10, which records this ruling as superseding the `envBad`
-  reading of #645's Q2 for qualifiers). How it was checked of a
-  concrete environment: the gcc host of the stack-buffer run fixtures
-  (#645 PR D, #806; tests/run.sh, the shared-objects block,
-  `stkhost.c`) was checked by reading its source: every host buffer it
-  would announce is a subrange of an automatic, unqualified `int` array
-  (its `hb` buffers and its `main`'s), and it passes scalars too, which
-  are no announcement. Passing the address of a qualified object the
-  units already share, with no announcement of it, is not affected.
 - **The top-level caller** (`C.EnvSpec.topLevel`, PR 21's third review):
   the environment's calls into the units with nothing pending, and its
   `exit` and `abort` then, are checked against the top-level caller's
@@ -3431,8 +3408,10 @@ recorded here.
     mapping and the access its use needs (read for the slots, tables
     and tags, execute for the PLT entries and that code) through its
     last use; those ranges join what `Open.Private` and
-    `Open.Scribble` preserve, and are reserved against announcements
-    (`C.EnvOps.alloc`, `Mem.EnvOps.alloc`); our pieces and the whole
+    `Open.Scribble` preserve, and the environment announces none of
+    them, a premise of its own (the allocation guards are
+    `C.Mem.EnvOps.alloc` over `C.EnvSpec.area` and `Open.Ops.alloc`;
+    the reservation is not one of them); our pieces and the whole
     modelled stack keep their mappings and permissions throughout the
     run;
   - the import destinations: each modelled import's slot resolves to

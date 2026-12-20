@@ -56,20 +56,6 @@ theorem pre_of_memOK {L : Linked} {u bf N : Nat} (hL : Link L u bf N) {m : Mem} 
   exact ⟨pl, X, hc, hok.fresh, hok.clocked, hb, hok.cons, hN, hfb,
     hL.globals _ _ hL.resolve, h16, h0⟩
 
-/-- `main`'s variables read alike after a call. -/
-theorem readsAlike_main {L : Linked} {u bf N : Nat} (hL : Link L u bf N) {bi : BlockId} {m₁ m₂ : Mem}
-    (hk : Keeps m₁ m₂) (hbi : bi < m₁.next) (hN : N ≤ m₁.next) : ReadsAlike (mCtx L u bi) m₂ m₁ := by
-  refine readsAlike_of_blocks fun r b' hr => hk.old b' ?_
-  cases r with
-  | «local» x =>
-    simp only [refBlock, mainAct, Act.bind, Act.start] at hr
-    split at hr
-    · cases hr; exact hbi
-    · cases hr
-  | global g nm =>
-    cases nm with
-    | none => exact Nat.lt_of_lt_of_le (hL.globals g b' hr) hN
-    | some _ => cases hr
 
 /-! ### The statement's expression -/
 
@@ -157,9 +143,8 @@ theorem exec_puCall [E.PreTrue] (hL : Link L u bf N) (hresp : L.resolve u "print
     have hsc : (retK m.next).scopes = [m.next] := by simp [Cont.scopes]
     rw [hsc]
     have hk3 : Keeps m (m₂.freeAll [m.next]) := Keeps.call hok.fresh hk₂'
-    have hbi' : bi < m.next := Nat.lt_of_lt_of_le hbi hk.next_le
     refine .done (.inr ⟨_, _, rfl, ⟨⟨hk.trans hk3, hok.keeps hk3 ⟨pl₂, Keeps.call_consistent hk₂' hc₂⟩⟩,
-      .op (hff.alike (readsAlike_main hL hk3 hbi' (hN' hk))) (.op (.val (reads_settleCall (by simpa using hfa))))⟩,
+      .op (hff.alike (hk3.liveAlike hok.fresh)) (.op (.val (reads_settleCall (by simpa using hfa))))⟩,
       ?_⟩)
     simp [μo, μ, μl]
 end
