@@ -221,3 +221,11 @@ import TrackerTheorems.Roman.Pass
 import TrackerTheorems.Roman.Step
 import TrackerTheorems.Roman.Rm
 import TrackerTheorems.Roman.RmCall
+import TrackerTheorems.Roman.MainFacts
+import TrackerTheorems.Roman.MainInv
+import TrackerTheorems.Roman.Inner
+import TrackerTheorems.Roman.Outer
+import TrackerTheorems.Roman.Main
+import TrackerTheorems.Roman.Whole
+import TrackerTheorems.Roman.Theorem
+import TrackerTheorems.Roman.Machine

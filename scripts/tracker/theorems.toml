@@ -113,3 +113,4 @@ ast = "TrackerTheorems/Roman/Program.lean"
 file = "TrackerTheorems/Roman/Spec.lean"
 statements = ["CSpec", "MachineSpec"]
 summary = "3999 is MMMCMXCIX"
+proofs = ["c_spec", "machine_spec"]
