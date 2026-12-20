@@ -1273,7 +1273,10 @@ designates, by rule 4, a block holding all `n` bytes from its address
 (a candidate of an ambiguous pointer, such as a call descriptor's buffer
 next to another, included).
 For `n = 0`, each must still be a valid pointer (7.24.1p2): not null, and
-into or one past an object it designates. A destination must designate a
+into or one past an object it designates. Accepting the one-past pointer
+(6.5.6p8 permits forming it) and judging a destination by the preceding
+object's writability is the repository's reading of those clauses
+(docs/C-SEMANTICS.md), not C17's text. A destination must designate a
 writable object even then, as the repository's builtin `memcpy`
 requires. So `memcpy((void *)const_array, src, 0)` fails `pre`.
 
@@ -1356,9 +1359,13 @@ a zero-length one may record a pick, while an external call's reads and
 writes by address commit nothing for the caller's pointer. A later `p -
 1` could tell the two apart; no tracker row does that.
 
-The units may instead reach these as builtins (`__builtin_memcpy`). Then
-the semantics' own builtin applies, and no contract does. Each program's
-proof uses whichever form its AST has.
+The units may instead reach `memcpy` as `__builtin_memcpy`, which the
+frontend elaborates to its own node (`Builtin.memcpy`); then the
+semantics' own builtin applies, and no contract does. `__builtin_strlen`
+and `__builtin_memset` are elaborated as ordinary calls of the external
+`strlen` and `memset` (the frontend's `Ast/LibcBuiltins.lean`), so they
+need those contracts and `CallsOK`'s clauses like the plain spellings.
+Each program's proof uses whichever form its AST has.
 
 ### 4.9 Library failures
 
@@ -1765,8 +1772,11 @@ incoming parameter list `CallInShape` uses (`body.params`, each
 parameter's `incoming.ty`), not the declared function type or the
 parameters' local types: `int f(x) char x; { return x; }` receives a
 promoted `int` (C17 6.5.2.2p6), so a 32-bit scalar fits it (a positive
-fixture). The rules: the arguments match the parameters in number and
-in the ABI shape `CallInShape` demands, each scalar decodes at its
+fixture). The rules: the arguments match the parameters in number; an
+object or `void` pointer parameter takes a buffer reference and an
+integer parameter a scalar (C17 6.5.2.2p2, p7), checked before the ABI
+shape `CallInShape` demands, since a 64-bit scalar and a buffer address
+have the same shape; each scalar decodes at its
 parameter's type (`OfAbiList`), each buffer index, offset and output
 extent is inside its buffer, the sizes are positive, each alignment is
 a power of two (C17 6.2.8p4), and a function-pointer parameter is
