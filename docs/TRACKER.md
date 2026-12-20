@@ -839,7 +839,8 @@ discs take 134217727 moves", and for rgb, "Alpha 0 blend gives pure
 #0040ff". The Theorem row of the program's own page
 also shows the C statement's text, links each statement, and names the
 proofs `theorems.toml` lists, or says "no proof named yet". A row's theorem is shown only for a result built from what its
-program module records: the program's workloads, its one source path,
+program module records: the program's workloads (or, for a classic that
+is no workload, a build from this repository's files with none), its one source path,
 that source's SHA-256 and the defines (`collect.py` records each
 program's `defs` and `unit_sha256`; a result without them shows none).
 The digest is the source's before the program's first build, and is

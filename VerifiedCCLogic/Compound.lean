@@ -13,8 +13,12 @@ type) whose object is a cell holding `x₀` (`cellVal`), an integer
 computation type, integer conversions to it and back (`intConvKind`),
 and a pure right operand `e` with value `y` (`pureVal`), against
 `Red.compound`: `x₀` converted to the computation type is combined with
-`y` by `intArith` (undefined on signed overflow, C17 6.5p5: then
-`Cpd` has no result), converted back to `x`'s type and stored. It
+`y` by `intArith`, which `Cpd` asks to have a result: it has none on
+signed overflow of `+`, `-`, `*`, `/` (C17 6.5p5), a division or
+remainder by zero (6.5.5p5) or a shift count negative or not below the
+width (6.5.7p3); a signed `<<` whose result is not representable has
+one, GCC's (docs/C-SEMANTICS.md, `c17-137`). The result is converted
+back to `x`'s type and stored. It
 evaluates silently to the stored value, and the memory is `storeMem`
 (`exec_compound`).
 

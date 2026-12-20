@@ -63,7 +63,8 @@ the low 24 bits of the checksum as a colour and a newline. -/
 def output : List Char := line0 ++ rgbText (checksum &&& 0xffffff) ++ ['\n']
 
 /-- The specification's output is the program's expected output
-(`scripts/tracker/classics/rgb.expected`), by computation. -/
+(a copy of `scripts/tracker/classics/rgb.expected`, which the tracker's
+runs check the program against), by computation. -/
 theorem output_eq : output = "#0040ff #334ccc #665999 #996666 #cc7333 #ff8000\n#81866f\n".toList := by
   decide +kernel
 

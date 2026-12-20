@@ -6,7 +6,10 @@
 #
 # [[theorem]]
 #   program     a programs.toml name, built from one bench/run.py
-#               workload of one source of this repository
+#               workload of one source of this repository, or a classic
+#               that is no workload, one source of this repository
+#               compiled with no other argument (theorem-ast.py's
+#               repo_source)
 #   namespace   the Lean namespace of the program and its theorems
 #   ast         the generated module holding the program
 #               (scripts/tracker/theorem-ast.py writes it)

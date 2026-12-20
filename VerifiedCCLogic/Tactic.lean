@@ -14,8 +14,11 @@ until it reaches a state it has no rule for: a return (`.ret`), the
 test of a loop it has been given an invariant for, or a statement
 outside the rules. Each rule's side conditions (the value of a pure
 expression, the cell an assignment, a `++`/`--` or a compound assignment
-writes, the absence of signed overflow in a `++`/`--` or a compound
-assignment, the objects a block allocates) are
+writes, the absence of signed overflow in a `++`/`--`, that a compound
+assignment's operation has a result (`intArith`: not on signed
+overflow, a division or remainder by zero or a shift count out of range;
+a signed `<<` that overflows has one, docs/C-SEMANTICS.md), the objects
+a block allocates) are
 tried with the discharger, `c_disch` by default; those
 it does not prove are left as goals, after the main one.
 
@@ -179,6 +182,34 @@ def varShape (e : Expr) : MetaM Bool := do
   unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
   intTyShape (argN args 1)
 
+/-- Whether `e` may be a pointer `ptrVal` evaluates: the decay of a
+named array, or a pointer of that kind plus or minus an integer
+(`ptrVal`'s cases); `pure` screens the index. -/
+partial def ptrShape (pure : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (nh, nargs) ← headOf (argN args 0)
+  match nh with
+  | ``LeanCFrontend.Ast.ExprNode.conv =>
+    let (kh, _) ← headOf (argN nargs 0)
+    return kh == ``LeanCFrontend.Ast.ConvKind.arrayDecay || kh == .anonymous
+  | ``LeanCFrontend.Ast.ExprNode.ptrAdd => return (← ptrShape pure (argN nargs 0)) && (← pure (argN nargs 1))
+  | .anonymous => return true
+  | _ => return false
+
+/-- Whether `e` may be the operand of a read `pureVal` evaluates: an
+integer variable (`varShape`), or `*p` of an integer type for a pointer
+`p` `ptrVal` may evaluate (`ptrShape`). -/
+def readShape (pure : Expr → MetaM Bool) (e : Expr) : MetaM Bool := do
+  if ← varShape e then return true
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (nh, nargs) ← headOf (argN args 0)
+  unless nh == ``LeanCFrontend.Ast.ExprNode.deref do return false
+  let (ch, _) ← headOf (argN args 2)
+  unless ch == ``LeanCFrontend.Ast.ValueCat.lvalue || ch == .anonymous do return false
+  return (← intTyShape (argN args 1)) && (← ptrShape pure (argN nargs 0))
+
 /-- Whether `e` may be an expression `pureVal` evaluates: false only when
 its shape is known to be outside `pureVal` (a node it has no case for),
 true when it is unknown (a variable, say), so that the rule is tried and
@@ -191,14 +222,14 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | ``LeanCFrontend.Ast.ExprNode.intConst => return true
   | ``LeanCFrontend.Ast.ExprNode.conv =>
     let (kh, _) ← headOf (argN nargs 0)
-    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then return ← varShape (argN nargs 1)
+    if kh == ``LeanCFrontend.Ast.ConvKind.lvalue then return ← readShape pureShape (argN nargs 1)
     if kh == ``LeanCFrontend.Ast.ConvKind.intPromotion || kh == ``LeanCFrontend.Ast.ConvKind.usualArith ||
         kh == ``LeanCFrontend.Ast.ConvKind.defaultArgPromotion || kh == ``LeanCFrontend.Ast.ConvKind.assign ||
         kh == ``LeanCFrontend.Ast.ConvKind.cast then
       return (← intDestShape (argN args 1)) && (← operandShape pureShape (argN nargs 1))
     -- An unknown kind: an lvalue read or a value conversion.
     if kh == .anonymous then
-      return (← varShape (argN nargs 1)) ||
+      return (← readShape pureShape (argN nargs 1)) ||
         ((← intDestShape (argN args 1)) && (← operandShape pureShape (argN nargs 1)))
     return false
   | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>

@@ -1978,14 +1978,21 @@ def load_theorems(path=THEOREMS, root=REPO):
 
 def theorem_of(thms, p):
     """The theorem of the result program `p`: its name's row, if `p` was
-    built from that program's workloads (programs.toml's `bench`) and its
+    built from that program's workloads (programs.toml's `bench`), or, for
+    a program that is no workload, from this repository's files (`record`
+    "repo", no workloads), and its
     one unit is the source the theorem's module records, not another
     program given the same name (`collect.py --programs`) or a build of
     another source: the result's source digest and defines (collect.py
     records them) are the module's. A result without them shows none."""
     t = thms.get(p.get("name"))
     units = p.get("units")
-    ok = (t is not None and t.get("bench") and p.get("bench") == t["bench"] and t.get("src")
+    # A row whose program is no workload (theorem-ast.py's repository-source
+    # classic) matches a result built from this repository's files with no
+    # workload; a workload row only a result of its workloads.
+    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
+                               or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"))
+    ok = (built and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
           and os.path.normpath(units[0]) == t["src"]
           and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]

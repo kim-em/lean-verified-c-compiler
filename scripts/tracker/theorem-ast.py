@@ -85,9 +85,13 @@ def load_module(name, path):
 
 # The keys a programs.toml row without bench may have, for its program to
 # be one unit compiled from one source of this repository with no other
-# argument: anything else (defines, include directories, a driver, a
-# generation step, libraries) would change the unit or the program.
-REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness"}
+# argument: its name and page fields, whether it is linked and run, and
+# what its run is given (args, stdin, unset_env, inputs: collect.py uses
+# them only to run the linked program). Anything else (defines, include
+# directories, a driver, a generation step, libraries) would change the
+# unit or the program.
+REPO_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness",
+             "args", "stdin", "unset_env", "inputs"}
 
 
 def repo_source(name, p):
@@ -100,15 +104,17 @@ def repo_source(name, p):
             or len(srcs) != 1 or not isinstance(srcs[0], str) or set(p) - REPO_KEYS):
         raise InputError(f"{name}: not a program of programs.toml built from one bench workload"
                          " or from one source of this repository")
-    src = os.path.normpath(os.path.join(p["root"], srcs[0]))
-    if os.path.isabs(src) or src.startswith(".."):
+    src = os.path.normpath(os.path.join(p["root"], srcs[0])) if srcs[0] else ""
+    if not src or src == "." or os.path.isabs(src) or src == ".." or src.startswith("../"):
         raise InputError(f"{name}: its source {src!r} is not in this repository")
     return src
 
 
 def load_rows():
     """The rows of theorems.toml, each with its program's source and
-    defines from its bench/run.py workload."""
+    defines: from its bench/run.py workload, or, for a program that is no
+    workload, its one source of this repository and no defines
+    (repo_source)."""
     try:
         rows = theoremrows.load(THEOREMS, PROGRAMS)
         with open(PROGRAMS, encoding="utf-8") as f:

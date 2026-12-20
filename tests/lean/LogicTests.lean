@@ -457,6 +457,20 @@ theorem a2_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) :=
   exec_ret (a2_val hT hu hg hgt hres hb hok hc) (.done rfl)
 
+/-- `return a[2];` with `c_exec`: the read through the pointer is a
+shape its screening admits (`readShape`), so it applies `exec_ret_auto`
+and stops at the return. -/
+theorem a2_c_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
+    (hT : L.target = Target.x86_64_linux) {P : Program} {g : GlobalVar} {b : BlockId} {blk : Block}
+    (hu : L.units[a.unit]? = some P) (hg : P.globals.toList.find? (·.symbol == "a") = some g) (hgt : g.type = tArr3)
+    (hres : L.resolve a.unit "a" = some b) (hb : m.blocks b = some blk) (hok : DecayOK blk 12 4)
+    {v : Int} (hc : cellValAt m b 8 4 true 4 = some v) :
+    Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some a2E)) k a stk m) := by
+  have hv := a2_val hT hu hg hgt hres hb hok hc
+  c_exec
+  all_goals (try simp only [valOf, hv, Option.getD_some, Option.isSome_some])
+  all_goals first | exact .done rfl | trivial
+
 
 /-! ### A `for` loop
 
