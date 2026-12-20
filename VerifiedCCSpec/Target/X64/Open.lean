@@ -876,10 +876,37 @@ structure LinkLoaded (L : Link.Linked) (st : Link.Linked.Stack) (F : Iface) (s�
   volsFit : Open.volsFit L F = true
 
 /-- **The loaded image's footprint**: the addresses the loaded linked
-program occupies, from the link and the loader alone. The stack with the
-16 bytes below it (`[stackLo - 16, top)`: a modelled margin below the
-units' stack, which the environment may not allocate over while the
-units run on it), the `.text` hull (`Image.codeLo`,
+program occupies, from the link and the loader alone. For an
+executable, the stack with the 16 bytes below it (`[stackLo - 16,
+top)`: a modelled margin below the units' stack, which, under the
+statements' premise, the environment may not allocate over at any point
+of the execution); for a shared object (`Link.Linked.profile`), of the
+stack term only the margin (`[stackLo - 16, stackLo)`; the other terms,
+symbol extents among them, count wherever they lie): it
+runs on its caller's stack, whose objects the caller may announce. That
+leaves its frames to the block semantics. When no call into it is in
+progress, it has no live frame. While a call into it runs, or waits on a call out, the
+frames it holds (`C.ActiveCall.Holds`: `[lo, top)` while it runs,
+`[sp, top)` from a pending call out's witness `sp` while it waits; the
+argument window below `sp` is the environment's while it waits and
+holds no live data of ours across the call, `Abi.outWitness`) lie in the environment's area
+(`C.EnvSpec.area`): an announcement over them that the response's
+operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
+response of an admissible shape carrying it is `envBad`
+(`C.EnvViolation`, `C.CallInShape` in the memory before the
+operations, `C.RetShape`; an inline assembly block's reply, by
+`C.AsmViolation`). A response of an
+admissible shape (a call in's, in the memory after the operations)
+whose operations have an outcome and that leaves a
+live announcement meeting a call in's `[lo, top)` (`C.Mem.EnvMeets`),
+or, at a return from a call out, `[lo, sp)` of the innermost call in
+progress when that call waits on the call out, from its `lo` to the
+call out's witness `sp` (`C.RetBreach`, which reads no older call), is
+`envBad` too. An
+executable's footprint keeps its whole stack, as before: its stack is
+the process's own from startup, and the planned closed corollary calls
+`main` silently (`CStep.boot`), a call no held range records. Then the
+`.text` hull (`Image.codeLo`,
 `codeHi`: our functions and the foreign functions our units call), our
 pieces of every kind (`.text`, `.rodata`, `.data`, `.bss`) and the extent
 of every object symbol the symbol table keeps (`objRanges`, the
@@ -919,7 +946,7 @@ original's provenance, and the guarantee ends where a later use needs
 it (PR 21's seventh review;
 docs/C-SEMANTICS.md, *Restrictions*, 8 (d)). -/
 def footprint (L : Link.Linked) (st : Link.Linked.Stack) (_F : Iface) (x : Nat) : Prop :=
-  (st.stackLo - 16 ≤ x ∧ x < st.top) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
+  (st.stackLo - 16 ≤ x ∧ x < (if L.profile = .lib then st.stackLo else st.top)) ∨ ((L.hull .text).1 ≤ x ∧ x < (L.hull .text).2) ∨
     InRanges (ourRanges L ++ objRanges L fun _ => true) x
 
 /-! ## The interface of linked C units -/
