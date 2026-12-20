@@ -237,10 +237,15 @@ structure or union the object holds by value, at any depth (`compMemo`,
 from the entry asked for), so the cost is that of the types the object
 holds, each member of each visited once, not of the unit's table. A
 structure cannot contain itself (C17 6.7.2.1p3), so `cs.size + 1` levels
-reach every entry; a table whose entries held themselves would be judged
-volatile at all their bytes past them. -/
+reach every entry: `compMemo` descends one level per `heldComps` edge
+and stops at an index outside the table, so running out of fuel takes a
+chain of `cs.size + 2` entries of the table, two of them the same, and
+fuel-out happens only on a cyclic table (C17 6.7.2.1p3: none in C). An
+entry past the levels of such a table has no volatile bytes (the base
+`[]`), so an object of a type no C program has is judged by the bytes
+the levels reach. -/
 def volTable (T : Target) (cs : Array Composite) (_t : QualType) : Nat → List (Nat × Nat) := fun c =>
-  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun d => wholeRange d.size) [] (cs.size + 1) c .nil).1
+  (compMemo cs heldComps (fun d tab => compRanges T cs tab d) (fun _ => []) [] (cs.size + 1) c .nil).1
 
 /-- The bytes of an object of type `t` and `size` bytes that belong to a
 volatile-qualified subobject, as ranges `[lo, hi)`: all of it when `t` is
