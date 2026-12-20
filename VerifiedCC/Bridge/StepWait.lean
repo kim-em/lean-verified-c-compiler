@@ -343,9 +343,10 @@ theorem wResp (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) {ta : TA} {fstk : List
       ∀ j, FL.stackLo - 16 ≤ j → j < FL.top → (f' j).isSome = (f j).isSome := by
   obtain ⟨f₁, f₂, hm₁, hops, hm₂⟩ := hR
   have hIh := memInv_scribble hI hst hg hown hH hm₁
-  rcases wEnvOps hIh hfi.covered hops with hb | ⟨ta', m', hops', hI', he, hc', hp, hn, hH'⟩
+  rcases wEnvOps hIh hfi.covered (fun x h => hA x (.inl h)) hops with hb | ⟨ta', m', hops', hI', he, hc', hp, hn, hH'⟩
   · exact .inl hb
-  · have hst' := stackRel_env he hp hst hlu
+  · replace hn := hn.mono fun _ h => .inl h
+    have hst' := stackRel_env he hp hst hlu
     have hown' := stackOwn_env hwf hown hI' he hp hn
     have hH₂ := hH' gs FL H (fun y h => hA y (.inr h)) hH
     refine .inr ⟨ta', m', hops', memInv_scribble hI' hst' hg hown' hH₂ hm₂, hs.ext he, hst',
@@ -748,10 +749,11 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O : Nat → Prop}
       rw [show base + (a - base) = a by omega, h] at hw; cases hw
   | @read f₀ a v ops h1 h2 _ ih =>
     intro ta m hI hc hR hW
-    rcases wEnvOps hI hc (Flat.EnvOps.read (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 .nil)
+    rcases wEnvOps hI hc hA (Flat.EnvOps.read (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 .nil)
       with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
-    · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
+    · replace hn := hn.mono fun _ h => .inl h
+      exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | @writeBad f₀ a v ops h =>
     intro ta m hI _ hR hW
     refine .writeBad fun b blk base he hwr => ?_
@@ -766,20 +768,22 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O : Nat → Prop}
       rw [show base + (a - base) = a by omega, h] at hw; cases hw
   | @write f₀ f₁ a v ops h1 h2 h3 _ ih =>
     intro ta m hI hc hR hW
-    rcases wEnvOps hI hc (Flat.EnvOps.write (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 h3 .nil)
+    rcases wEnvOps hI hc hA (Flat.EnvOps.write (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 h2 h3 .nil)
       with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
-    · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
+    · replace hn := hn.mono fun _ h => .inl h
+      exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | @allocBad f₀ a n ops h =>
     intro ta m _ _ _ _
     obtain ⟨i, hi, h⟩ := h
     exact .allocBad (.inr (.inl ⟨i, hi, hA _ h⟩))
   | @alloc f₀ a n ops h1 _ ih =>
     intro ta m hI hc hR hW
-    rcases wEnvOps hI hc (Flat.EnvOps.alloc (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 .nil)
+    rcases wEnvOps hI hc hA (Flat.EnvOps.alloc (R := fun x => R x = true) (O := O) (W := fun x => W x = true) h1 .nil)
       with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
-    · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
+    · replace hn := hn.mono fun _ h => .inl h
+      exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
   | output _ ih =>
     intro ta m hI hc hR hW
     exact .output (ih hI hc hR hW)
@@ -788,10 +792,11 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O : Nat → Prop}
     exact .input (ih hI hc hR hW)
   | @free f₀ a ops _ ih =>
     intro ta m hI hc hR hW
-    rcases wEnvOps hI hc (Flat.EnvOps.free (R := fun x => R x = true) (O := O) (W := fun x => W x = true) (a := a) .nil)
+    rcases wEnvOps hI hc hA (Flat.EnvOps.free (R := fun x => R x = true) (O := O) (W := fun x => W x = true) (a := a) .nil)
       with hb | ⟨ta', m₁, hops', hI', he, hc', hp, hn, -⟩
     · exact badOps_head hb
-    · exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
+    · replace hn := hn.mono fun _ h => .inl h
+      exact badOps_step hops' (ih hI' hc' (avoids_env hR hRO he hp hn) (avoids_env hW hWO he hp hn))
 
 /-- A flat response the environment may not make is a source contract
 violation. -/
@@ -1027,7 +1032,7 @@ theorem halted_inv (hhalt : HaltedMapped FL) (ta : TA) {log : List Event}
   code := trivial
   mapped := hhalt
   heap := ⟨fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h), fun _ _ _ h => (by cases h),
-    fun _ _ _ h => (by cases h)⟩
+    fun _ _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
 
 /-! ### The cases -/
 
@@ -1442,8 +1447,8 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   · -- the environment's heap
     obtain ⟨tr', hr'⟩ := reach_step hI.reach hs
     refine hH₁.step fun b blk hb hal => ?_
-    rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, e5, -, eta⟩ | ⟨hbs, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
-    · exact .inl ⟨blk₁, hb₁, e3 ▸ hal, e1, e5, e4, eta⟩
+    rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, e5, e6, eta⟩ | ⟨hbs, s, d, o, -, hd, -, -, hsz, ho, hta'⟩
+    · exact .inl ⟨blk₁, hb₁, e3 ▸ hal, e1, e5, e4, eta, e6⟩
     · refine .inr ⟨hlu tr' _ _ hr' b (List.mem_append_left _ hbs) blk hb, fun x hx => ?_⟩
       rw [hta'] at hx; cases hx
       obtain ⟨-, -, h1, h2⟩ := hslot s d o hd ho
