@@ -1326,9 +1326,9 @@ the whole scalar, else every reason it finds, such as `slice.conv`; through lean
 `Driver.BoolInit` refuses first a scalar or integer-array one naming an
 object or forming a pointer outside the operand of `sizeof` or an
 alignof, `unsigned long t = (unsigned long)&x;`, `long t = (long)(int
-*)0;` and `long t = (long)(int *)sizeof x;`, and a surviving integer
-member initialiser of a structure or union the same way, RC-1b, issue
-#807; a source element no typed scalar survives from, one later initialisers, designated or positional, override wholly, in an aggregate holding a non-integer gets no integer allowlist scan, the aggregate-wide checks still applying), and with neither conversion pure for the retained
+*)0;` and `long t = (long)(int *)sizeof x;`, and a structure or
+union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
+docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
 an integer, and the other `slice.conv` refusals stay).
