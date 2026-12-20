@@ -1224,8 +1224,7 @@ first PR and agreed with lane G before its proof starts.
 * **Later language slices.** Floating values (the IR already has
   `Sty.flt`, binary32 and binary64; selection lowers the floating
   operations, calls and returns, proved since #692's S3a; the intake
-  does not admit them yet: `Slice.check` is `checkAt false` until S3b
-  switches it to `checkAt true`), volatile accesses as their own instructions, so the
+  admits them since S3b, #878), volatile accesses as their own instructions, so the
   event correspondence is by construction (`vload` and `vstore`, a
   volatile lvalue's read and an assignment's store, are in the IR, its
   semantics and the memory bridge since volatile part (c)'s c-1a;
