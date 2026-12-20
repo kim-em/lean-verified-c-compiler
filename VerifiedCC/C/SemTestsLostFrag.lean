@@ -444,7 +444,8 @@ theorem noConflict_reads : NoConflict [[savedTouch], [beforeTouch]] := by
 /-- **The use**: on the value the lvalue conversion of `saved` gives once
 `local` is dead (`lost_frag_dead`: `0x34`, with the read of `saved` as
 its footprint), the promotion to `int` gives `0x34`, and the comparison
-with `before`'s `0x34`, read too, gives 1, as C17 gives on the pinned
+with `before`'s `0x34`, supplied as an evaluated operand (this pins the
+promotion and comparison, not the storing or reload of `before`), gives 1, as C17 gives on the pinned
 target, where a pointer value has one representation (6.2.6.1p4,
 7.24.1p3). -/
 theorem lost_frag_use (fe : Bool) (a b : Ast.Expr) :

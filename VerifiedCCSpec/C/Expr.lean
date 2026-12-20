@@ -2398,7 +2398,8 @@ has a volatile member. -/
   compound steps (`compoundHeld`). The read must leave the memory as it
   is (`m₁ = m`: it exposes no object, records no dead block's address,
   `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
-  `Mem.LoadChar.pick`); a
+  `Mem.LoadChar.pick`; the premise is on the current memory, so a read
+  that changes it now may be held later, once it no longer does); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
   character read of an indeterminate (`.undef`) byte is not held as `.undef` while

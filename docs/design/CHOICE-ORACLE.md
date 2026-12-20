@@ -1102,7 +1102,9 @@ and each PR chooses its fixtures, reviewed there.
    > `Mem.BFRead`, `Mem.BFWrite` and the boundary reads `Mem.ReadOK`,
    > `Mem.AsmOps.read`, `Mem.AsmBadOps.read`, `EnvPlaceFail.readClosure`
    > and `ToAbi.agg` (#555; a fragment `BFWrite` overwrites whole
-   > (`bfKept`) or `PadStore` replaces in padding reaches no reveal). **C2b** covers the readers that reveal
+   > (`bfKept`) or `ToAbi.agg`'s `PadStore` replaces in padding reaches no
+   > reveal on that path; `ExtPreOK` passes the raw argument bytes,
+   > padding included, to `ExposeFrags`, #974). **C2b** covers the readers that reveal
    > nothing: `Mem.SnapOK`, `SharedView.byte`, and the aggregate
    > argument's view (`ArgView.agg`, `byteView`) for the bytes the
    > argument must preserve, not padding (docs/C-SEMANTICS.md,

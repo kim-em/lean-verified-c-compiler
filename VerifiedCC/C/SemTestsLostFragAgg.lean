@@ -137,7 +137,9 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
 `local` lives reads `p`'s fragment 0 and stores it into `out`, giving
 `lfCopied`, `lost_frag_copy`'s memory, whose scope exit gives `lfDead`,
 where the read of `out.c` gives `0x34`, with the read of `out` as its
-footprint, and nothing else (`lost_frag_dead`). -/
+footprint, and nothing else (`lost_frag_dead`). The fixture's scope
+exit (`lfDead`) also ends `u`'s block, a simplification: the example's
+`u` outlives `local`, and the read concerns only `out`. -/
 theorem agg_frag_copy :
     Red X readUB lfMem (.val (.agg [.frag (.blk 2 0) 0]) readFp) lfMem ∧
       Red X (assignR [.frag (.blk 2 0) 0]) lfMem

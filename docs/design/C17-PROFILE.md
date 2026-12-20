@@ -1288,7 +1288,7 @@ preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose re
 PR 4 keeps; within the same entry, the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
 represent a determinate pointer can lose or change that pointer's provenance,
-blocked on #514 (*Deferred to PR 4*); and its sibling `c17-144` (the
+blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*); and its sibling `c17-144` (the
 same snapshot and view cases for a pointer object's own byte, or a copy
 of it made after the pointee's lifetime ends), on C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
