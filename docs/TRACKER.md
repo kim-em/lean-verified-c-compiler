@@ -872,7 +872,13 @@ the recorded ones byte for byte.
 The theorems are the `TrackerTheorems` library, one directory per program
 (`TrackerTheorems/Fib`), apart from the compiler's: nothing the compiler
 or its correctness theorems import depends on it
-(`scripts/spec-imports.sh`). Each program has:
+(`scripts/spec-imports.sh`). Its program logic (`TrackerTheorems/Logic`)
+extends `VerifiedCCLogic` with lemmas that need the compiler's proofs
+of the semantics (`VerifiedCC/Proof`), which `VerifiedCCLogic` may not
+import. These lemmas include the call-in bridge (`Logic/CallIn.lean`,
+#729): `C.CImplements` for a function with an integer result, from an
+`Exec` proof of its body. `tests/lean/CallInTests.lean` tests it. Each
+program has:
 
 * **its program** (`Program.lean`, generated: do not edit), the
   post-intake unit `lean-cc -O1 -std=gnu17 DEFS -c -x c SRC` compiles, as the
