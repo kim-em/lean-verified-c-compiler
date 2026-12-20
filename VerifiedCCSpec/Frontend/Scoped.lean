@@ -95,7 +95,7 @@ mutual
 blocks that enclose the use within it. -/
 def scS (B : List String) : Stmt → Bool
   | .expr e =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => scSs B body
     | none => scE B e
   | .init x steps => decide (x ∈ B) && steps.toList.all (scStep B)
@@ -114,7 +114,7 @@ def scS (B : List String) : Stmt → Bool
   | .case _ _ s | .default s | .label _ s => scS B s
   | _ => true
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def scSs (B : List String) : Array Stmt → Bool
   | ⟨ss⟩ => scSL B ss

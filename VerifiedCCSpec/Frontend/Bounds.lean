@@ -116,7 +116,7 @@ mutual
 parameters. -/
 def checkStmt : Stmt → Array Rejection
   | .expr e =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => checkStmts body
     | none => checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep st) #[]
@@ -132,7 +132,7 @@ def checkStmt : Stmt → Array Rejection
   | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
   | .pragma _ => #[]
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss

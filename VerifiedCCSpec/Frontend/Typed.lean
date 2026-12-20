@@ -604,7 +604,7 @@ those of its statements, which are of the forms it may have
 (`seStmtsOk`). -/
 def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
   | .expr e, fl =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => seStmtsOk body && stmts X ret body fl
     | none => expr X e fl
   | .init x steps, fl => match X.varTy x with
@@ -647,7 +647,7 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → Bool
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _ | .asm .., _
   | .pragma _, _ | .computedGoto _, _ => false
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → Bool
   | ⟨ss⟩, fl => stmtList X ret ss fl
@@ -720,7 +720,7 @@ entry, `AllocLocals`, and has no rule for a variable without one; the
 lowering names its slot). -/
 def stmtScoped (inScope : List String) : Stmt → Bool
   | .expr e =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => stmtArrScoped inScope body
     | none => exprScoped inScope e
   | .init x steps => x ∈ inScope && steps.toList.all fun
@@ -744,7 +744,7 @@ def stmtScoped (inScope : List String) : Stmt → Bool
   | .vlaBound .. | .vlaAlloc .. | .vlaFree _ | .vlaExit .. | .vmDecl _ | .vmStatic .. | .asm ..
   | .pragma _ | .computedGoto _ => false
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def stmtArrScoped (inScope : List String) : Array Stmt → Bool
   | ⟨ss⟩ => stmtListScoped inScope ss

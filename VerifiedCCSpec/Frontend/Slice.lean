@@ -2528,7 +2528,7 @@ statements, which are checked as statements (`seStmtsOk` and
 needs no check. -/
 def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body =>
       (if seStmtsOk body then ok else
         reject "slice.stmt-expr" e.loc
@@ -2599,7 +2599,7 @@ def checkStmt (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
   | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def checkStmts (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
   | ⟨ss⟩, fl => checkStmtList loc ss fl
@@ -3455,7 +3455,7 @@ mutual
 whose objects are `vars`. -/
 def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
   | .expr e, fl =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => compStmts cs vars e.loc body fl
     | none => compExpr cs e
   | .init x steps, fl =>
@@ -3482,7 +3482,7 @@ def compStmt (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Stmt
   | _, _ => ok
 
   termination_by s => sizeOf s
-  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def compStmts (cs : Array Composite) (vars : List LocalVar) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
   | ⟨ss⟩, fl => compStmtList cs vars loc ss fl
@@ -4101,7 +4101,7 @@ mutual
 (`Expr.addrLocals`), in its expressions and initialisers. -/
 def Stmt.addrLocals : Stmt → List String
   | .expr e =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => Stmt.arrAddrLocals body
     | none => Expr.addrLocals e
   | .ret (some e) => Expr.addrLocals e
@@ -4116,7 +4116,7 @@ def Stmt.addrLocals : Stmt → List String
   | .case _ _ b | .default b | .label _ b => Stmt.addrLocals b
   | _ => []
   termination_by x => sizeOf x
-  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def Stmt.arrAddrLocals : Array Stmt → List String
   | ⟨ss⟩ => Stmt.listAddrLocals ss
@@ -4278,7 +4278,7 @@ its expressions, conditions, `for` clauses, `return` values and the
 values of its initialisers (each a full expression, C17 6.8p4). -/
 def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
   | .expr e =>
-    match h : Stmt.voidStmtExpr? (.expr e) with
+    match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => d72Stmts cs addr body
     | none => d72Full cs addr e
   | .init _ steps => steps.foldl (fun acc st => match st with
@@ -4300,7 +4300,7 @@ def d72Stmt (cs : Array Composite) (addr : List String) : Stmt → Result
   | .ret (some e) => d72Full cs addr e
   | _ => ok
   termination_by x => sizeOf x
-  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
+  decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def d72Stmts (cs : Array Composite) (addr : List String) : Array Stmt → Result
   | ⟨ss⟩ => d72StmtList cs addr ss
