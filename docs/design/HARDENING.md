@@ -941,7 +941,13 @@ design note before its first PR*.
   the dynamic frame's anchor, `push %rbp` (an implicit store at the new
   `%rsp`, which must be probed like any other step) and `pop %rbp`
   (an upward move), both outside today's `RspSafe`, with `pop %rsp`
-  staying outside the accepted shape; the shape tests cover both,
+  staying outside the accepted shape; the raw state-local lemma
+  `frontier_of_probed` (`Proof/Emit/StackFrontier.lean`) keeps the
+  static predicate, its hypothesis restricted to the static forms,
+  since a synthetic state at `mov %rbp, %rsp` with `%rbp = 0` and an
+  otherwise legal `%rsp` meets the widened shape and the lemma's raw
+  premises but not its conclusion (pinned by a test on that synthetic
+  state); the shape tests cover both,
   the classifier inspecting the push's implicit store (no separate
   probe follows it in VLA.md's sequence). A legal
   entry's push cannot reach the guard (`B` is 16-byte aligned, the
