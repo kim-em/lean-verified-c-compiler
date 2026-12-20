@@ -16,10 +16,12 @@ one live block (`Mem.PtrEq.sameBlock`): the outcome is the comparison of
 the offsets. The rule records it as a placement constraint
 (`Mem.observe`), so evaluating a condition may change the memory, but
 only so: the memory it ends in is `Observed` from the one it started in.
-An observed memory has the same blocks, the same values everywhere
-(`Observed.cellsEq`) and the same consistent placements
-(`Observed.consistent_iff`): every constraint it adds holds in every
-placement.
+An observed memory has the same blocks with the same contents
+(`Observed.cellsEq`), so the same evaluator results
+(`Observed.condVal_eq` and the like), and the same consistent
+placements (`Observed.consistent_iff`): every constraint it adds holds
+in every placement. Only its list of constraints differs, which what
+reads it (an environment's view of the memory) can see.
 
 `a && b` and `a || b` evaluate `a`, then `b` only if `a` does not decide
 (`Red.logAndL`, `Red.logOrL`, the `seqd` continuation and `Red.logR`).

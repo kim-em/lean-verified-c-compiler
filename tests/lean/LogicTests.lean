@@ -515,6 +515,16 @@ theorem compl_val {L : Linked} {a : Act} {m : Mem} {n : Int} (hr : readVal ⟨L,
   have ht : intTy tUInt = true := rfl
   simp [complE, rdU, pureVal, Ast.Expr.ty, ht, hr, arithIntOf, intUnary]
 
+/-- `-1U` wraps (C17 6.2.5p9). -/
+example {L : Linked} {a : Act} {m : Mem} :
+    pureVal ⟨L, a⟩ m (.mk (.unary .neg (.unsigned 32) (.mk (.intConst 1) tUInt .rvalue (posU 2))) tUInt .rvalue
+      (posU 1)) = some (2 ^ 32 - 1) := rfl
+
+/-- `~0` of a signed `int` is -1 (C17 6.5.3.3p4). -/
+example {L : Linked} {a : Act} {m : Mem} :
+    pureVal ⟨L, a⟩ m (.mk (.unary .bitNot (.signed 32) (.mk (.intConst 0) tInt .rvalue (posU 2))) tInt .rvalue
+      (posU 1)) = some (-1) := rfl
+
 /-- `return -n;` returns `-n`. -/
 theorem neg_exec {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {k : Cont} {stk : List Frame}
     {n : Int} (hr : readVal ⟨L, a⟩ m (.local "n") tInt = some n) (h0 : -2 ^ 31 < n) (h1 : n < 2 ^ 31) :
@@ -817,6 +827,22 @@ theorem subPQ_none {L : Linked} {a : Act} {m : Mem} (hT : L.target = Target.x86_
     pureVal ⟨L, a⟩ m subPQ = none := by
   have hty : tLong.ty = .int .long := rfl
   simp [subPQ, hty, pureVal, ptrRd_val hT hbp hdp hp, ptrRd_val hT hbq hdq hq, ptrDiffVal, hb]
+
+/-- The other refusals of `ptrDiffVal`: a common block that is no live
+object (C17 6.2.4p2), a byte distance no multiple of the element size,
+and a quotient outside the result type (C17 6.5.6p9). -/
+example {m : Mem} {b : BlockId} (hd : liveObjB m b = false) :
+    ptrDiffVal .x86_64_linux m .long 4 (.blk b 8) (.blk b 0) = none := by
+  simp [ptrDiffVal, hd]
+
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 4 (.blk b 2) (.blk b 0) = none := by
+  simp [ptrDiffVal]
+
+example {m : Mem} {b : BlockId} : ptrDiffVal .x86_64_linux m .long 1 (.blk b (2 ^ 63)) (.blk b 0) = none := by
+  have : ¬ InRange .x86_64_linux .long ((((2 ^ 63 : Nat) : Int) - ((0 : Nat) : Int)) / ((1 : Nat) : Int)) := by
+    decide
+  simp only [ptrDiffVal, ite_eq_right_iff]
+  exact fun h => absurd h.2.2.2.2 this
 
 /-- **`c_exec` runs `return p - q;`** for `p` two `int`s past `q`: it
 returns 2. -/
@@ -1381,19 +1407,23 @@ example {Q : State → Prop} {body : Stmt}
   c_exec
   exact ht _ ‹_›
 
-/-- A side condition proved by a hypothesis about the observing memory
-`m` (not the observed `m₀`): the discharger sees the goal as it is first. -/
+/-- The discharger sees the side condition as it is first, about the
+observing memory `m` (not the observed `m₀`): the discharger here closes
+only that exact goal, from a hypothesis no evaluation uses. -/
 example {Q : State → Prop} {m₀ : Mem} {x y : Expr} {t e : Stmt} (_ho : Observed m₀ m)
-    (hv : condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) = some 0)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
     (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
     Exec L E log Q (.stmt (.ite (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
-  c_exec
-  exact hf _ ‹_›
+  c_exec (disch := (guard_target =~
+    ((condVal ⟨L, a⟩ m (.mk (.cmp .ne .pointer x y false) tInt .rvalue (pos 1))).isSome = true); exact hv))
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
 
 /-- The same for a pure `return`. -/
-example {m₀ : Mem} {x : Expr} (_ho : Observed m₀ m) (hv : pureVal ⟨L, a⟩ m x = some 3) :
+example {m₀ : Mem} {x : Expr} (_ho : Observed m₀ m) (hv : (pureVal ⟨L, a⟩ m x).isSome = true) :
     Exec L E log (fun st => ∃ v, st = .ret (.int v) k a stk m) (.stmt (.ret (some x)) k a stk m) := by
-  c_exec
+  c_exec (disch := (guard_target =~ ((pureVal ⟨L, a⟩ m x).isSome = true); exact hv))
   exact .done ⟨_, rfl⟩
 
 /-- A rule whose side condition is false in the memory observed
@@ -1468,6 +1498,45 @@ example {Q : State → Prop} {t e : Stmt} (_hz : condVal ⟨L, a⟩ m (rdU "n" t
     Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
   c_exec
   exact hf
+
+/-! Failing checks are skipped: `c_exec` finishes and leaves the goals. -/
+
+/-- A cycle of observations (`Observed m n`, `Observed n m`): the normal
+form's rewriting reaches the recursion depth, and is skipped, in the
+discharge, the rollback and the refutation alike. -/
+example {Q : State → Prop} {n : Mem} {x y : Expr} {t e : Stmt} (_ho₁ : Observed m n) (_ho₂ : Observed n m)
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  c_exec (disch := fail)
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
+  · exact hv
+
+/-- An equation that rewrites to itself (`condVal_cvalOf`: `condVal … c`
+is `some (cvalOf … c)`, whose unfolding is `condVal … c` again): the
+evaluation reaches the recursion depth, and is skipped. -/
+example {Q : State → Prop} {x y : Expr} {t e : Stmt}
+    (hv : (condVal ⟨L, a⟩ m (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1))).isSome = true)
+    (ht : ∀ m', Observed m m' → Exec L E log Q (.stmt t k a stk m'))
+    (hf : ∀ m', Observed m m' → Exec L E log Q (.stmt e k a stk m')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp .eq .pointer x y false) tInt .rvalue (pos 1)) t e) k a stk m) := by
+  have _h := condVal_cvalOf hv
+  c_exec (disch := fail)
+  · exact ht _ ‹_›
+  · exact hf _ ‹_›
+  · exact hv
+
+/-- The same for a pure test (`pureVal_valOf`). -/
+example {Q : State → Prop} {t e : Stmt} (hv : (pureVal ⟨L, a⟩ m (rdU "n" tInt 1)).isSome = true)
+    (ht : Exec L E log Q (.stmt t k a stk m)) (hf : Exec L E log Q (.stmt e k a stk m)) :
+    Exec L E log Q (.stmt (.ite (rdU "n" tInt 1) t e) k a stk m) := by
+  have _h := pureVal_valOf hv
+  c_exec (disch := fail)
+  · exact ht
+  · exact hf
+  · exact hv
 
 /-! Evaluation (`CExec.evalPrep`): a short circuit computed from the
 expression, and an operand's value given by the context, inside a larger
