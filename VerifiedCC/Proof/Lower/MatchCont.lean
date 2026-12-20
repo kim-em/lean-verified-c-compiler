@@ -345,6 +345,7 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .comma ha hb => (lowR_atoms ha).append (lowR_atoms hb)
   | .addrOf h => lowL_atoms h
   | .assign hl _ hr _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)
+  | .assignAgg _ _ hl he _ => ((lowL_atoms hl).append (lowL_atoms he)).append (.instr _)
   | .compound hl hr _ _ _ _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
   | .ptrCompound hl hr _ hx =>
     ((((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)).append (ptrAddR_atoms hx)).append (.instr _)

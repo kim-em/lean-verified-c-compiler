@@ -339,10 +339,11 @@ def copyPieces (R W : Nat → Bool) (d s : BitVec 64) (k : Nat) : Nat → Nat �
       let m' ← storeBytes R W m (d + BitVec.ofNat 64 o).toNat bs
       copyPieces R W d s k (o + k) q m'
 
-/-- Copy `n` bytes from `s` to `d`: eight bytes at a time while at least
-eight remain, then one at a time (the order selection's tile copies them
-in). The source's ranges never overlap, so the order does not change the
-result there (`Bridge.copyPieces_spec`). -/
+/-- Copy `n` bytes from `s` to `d`, forward: eight bytes at a time while
+at least eight remain, then one at a time (the order selection's tile
+copies them in). Where no source byte is written before it is read
+(disjoint ranges, or the same), the result holds the source's original
+bytes (`Bridge.copyPieces_spec`, `Bridge.copyBytes_spec`). -/
 def copyBytes (R W : Nat → Bool) (d s : BitVec 64) (n : Nat) (m : FMem) : Option FMem := do
   let m' ← copyPieces R W d s 8 0 (n / 8) m
   copyPieces R W d s 1 (8 * (n / 8)) (n % 8) m'

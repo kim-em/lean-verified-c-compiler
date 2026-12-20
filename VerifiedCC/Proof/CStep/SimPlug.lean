@@ -265,6 +265,20 @@ theorem wrong_of_redWrong' {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : R
   · exact wrong_of_redWrong hK hs hn
   · exact Step.exprUBSome (r' := r) (hK r r) hu
 
+/-- A structure or union node of `AggNodeIn` with its operands evaluated
+and no step: undefined (`Step.exprAggUB`, revealing no address). -/
+def AggStuck (X : Ctx) (r : RExpr) (m : Mem) : Prop :=
+  ∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧
+    AggNodeIn X.L.target (X.L.comps X.act.unit) n ty kids ∧ ¬ ∃ r' m', Red X r m r' m'
+
+/-- A stuck structure or union node at an evaluable position: the state
+goes wrong. -/
+theorem wrong_of_aggStuck {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {r : RExpr} {m : Mem} {c : ExprCont}
+    {k : Cont} {stk : List Frame} {log : List Event} (h : AggStuck ⟨L, a⟩ r m) :
+    Step L E log (.expr (K r) c k a stk m) none .wrong := by
+  obtain ⟨n, ty, kids, rfl, hd, hin, hn⟩ := h
+  exact Step.exprAggUB (hK _ (.op n ty kids)) hd hin .refl hn
+
 /-- The source silently reaches undefined behaviour after redex steps and
 an undefined redex. -/
 theorem silentBad_of_rstar {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
@@ -276,12 +290,15 @@ theorem silentBad_of_rstar {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : R
   · exact h
 
 /-- The source silently reaches undefined behaviour after redex steps and
-a redex that may be undefined. -/
+a redex that may be undefined, or a stuck structure or union node. -/
 theorem silentBad_of_redWrong {a : Act} {K : RExpr → RExpr} (hK : IsCtx K) {x : RExpr} {r : RExpr} {m m₁ : Mem}
     {c : ExprCont} {k : Cont} {stk : List Frame} {log : List Event} (h : RStar L a x m (K r) m₁)
-    (hw : RedWrong ⟨L, a⟩ r m₁) : SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
+    (hw : RedWrong ⟨L, a⟩ r m₁ ∨ AggStuck ⟨L, a⟩ r m₁) : SilentBad (openLTS L E) (.expr x c k a stk m, log) := by
   rcases h.star (E := E) (c := c) (k := k) (stk := stk) (log := log) with h | h
-  · exact ⟨(.wrong, log), h.trans (Star.single (l := none) ⟨wrong_of_redWrong' hK hw, by simp⟩), .inl trivial⟩
+  · refine ⟨(.wrong, log), h.trans (Star.single (l := none) ⟨?_, by simp⟩), .inl trivial⟩
+    rcases hw with hw | hw
+    · exact wrong_of_redWrong' hK hw
+    · exact wrong_of_aggStuck hK hw
   · exact h
 
 end Steps
