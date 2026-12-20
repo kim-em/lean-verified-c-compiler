@@ -183,8 +183,9 @@ theorem refl (m : Mem) : Pushed m m 0 where
   rest := rfl
   ext := rfl
 
-/-- One more parameter: a block allocated at the next block and
-initialised, with any bytes. -/
+/-- One more block: allocated at the next block, then any bytes set in
+it (`setMem`, at any offset; the parameter-binding lemmas give which
+bytes a parameter's cell holds). -/
 theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (vr : List (Nat × Nat))
     (kd : BlockKind) (off : Nat) (bs : List AByte) :
     Pushed m (VerifiedCC.Logic.setMem (m'.alloc size align vr kd).1 m'.next off bs) (k + 1) where

@@ -8,7 +8,7 @@ import TrackerTheorems.Ptrdiff.PrintCall
 import TrackerTheorems.Logic.CallCond
 
 /-!
-# `main`'s loop writes `output`
+# `main`'s loop passes `output` to `putchar`
 
     for (v = 0; v < 10; v++) {
       long at = find(table, end, v) - table;
@@ -25,9 +25,9 @@ the passes left (`loop_spec`). In each pass:
 * the body's block allocates `at`'s cell (`allocLocals_at`);
 * `find` returns `table + scan j`, silently, and `at` is set to the
   distance `scan j` (`exec_initDiffCall`, `findCallee`);
-* `putchar` writes the digit and the space (`reach_putchar`);
-* `print_long` writes `reported j` (`exec_call1Cond`, `PrintSpec`,
-  `reported_eq`), then `putchar` the newline;
+* `putchar` is passed the digit and the space (`reach_putchar`);
+* `print_long` passes `reported j`'s text to `putchar` (`exec_call1Cond`,
+  `PrintSpec`, `reported_eq`), then `putchar` is passed the newline;
 * the block ends, freeing `at`'s cell, then `v++`.
 
 The activation the body runs in binds `at` to the pass's block; after the
@@ -41,7 +41,8 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-! ### The text of the first passes -/
 
-/-- The first `j` lines of `output`. -/
+/-- The first `j` lines of `output`, for `j ≤ 10` (past 10 it goes on
+with lines the loop never attempts). -/
 def out (j : Nat) : List Char := ((List.range j).map line).flatten
 
 theorem out_succ (j : Nat) : out (j + 1) = out j ++ line j := by

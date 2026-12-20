@@ -11,8 +11,8 @@ A condition that compares pointers into one live block ends in an
 observed memory (`Observed`, `VerifiedCCLogic/Cond.lean`): the same
 blocks, with constraints added that hold in every placement. Such a
 memory keeps the invariants of a whole program (`MemOK.observed`), and
-an observation made inside a call is one of the caller's memory, before
-the call's frame (`Keeps.observed`). An observed memory reads as its
+an observation made after a transition that keeps a memory (`Keeps`)
+moves back to that memory, before the transition (`Keeps.observed`). An observed memory reads as its
 origin (`Observed.ptrCellAt_eq`, `Observed.cellVal_eq`), and a byte
 write after observations is the observations after the write
 (`Observed.setMem`). The end of a scope of distinct live blocks keeps a
@@ -66,9 +66,10 @@ theorem MemOK.observed {m m' : Mem} (h : MemOK m) (ho : Observed m m') : MemOK m
     obtain ⟨blk₀, hb₀, hs₀⟩ := h.words b blk i p (ho.blocks ▸ hb) hs hi hp b₀ hpb
     exact ⟨blk₀, by rw [ho.blocks]; exact hb₀, hs₀⟩
 
-/-- **An observation inside a call is one of the caller's memory**: a
-call from `m₀` that kept its frame (`Keeps`) and then observed ends in
-the memory of a call that kept the frame of `m₀` observed. -/
+/-- **An observation after a `Keeps` transition moves back to its
+origin**: a transition from `m₀` that keeps it (`Keeps`), then an
+observation, ends where `m₀` observed, then a transition that keeps
+that, does. -/
 theorem Keeps.observed {m₀ m₁ m₂ : Mem} (hk : Keeps m₀ m₁) (ho : Observed m₁ m₂) :
     ∃ m₀', Observed m₀ m₀' ∧ Keeps m₀' m₂ := by
   obtain ⟨cs, rfl, hcs⟩ := ho

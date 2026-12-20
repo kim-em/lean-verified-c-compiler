@@ -15,8 +15,9 @@ The linked unit's symbols are `table` (block 0, the unit's
 no string literals. In a startup memory (`C.InitMem`) `table`'s block is
 the unit's private, writable, 48-byte object holding the little-endian
 bytes of the twelve `int`s of `Output.lean`'s `table` (`init_table`), by
-the generic lemmas of `TrackerTheorems/Logic/InitStatic.lean`. A block
-so (`TableBlock`) reads `table`'s element `i` at byte offset `4 * i` as
+the generic lemmas of `TrackerTheorems/Logic/InitStatic.lean`. An
+unshared block with the table's startup contents and layout
+(`TableBlock`, which says nothing of exposure) reads `table`'s element `i` at byte offset `4 * i` as
 an `int` (`TableBlock.cellValAt`), and its initialiser's scalars are
 integer constants (`staticScalars_table`), whose evaluation is defined
 (`Logic.not_staticExprUB_intConst`).
@@ -83,8 +84,9 @@ theorem staticScalars_table {i} (hi : (staticDef "table").init = some i) :
 
 /-! ### The table's block -/
 
-/-- **`table`'s block** `bt` in `m`: as at startup (`init_table`), and
-not shared with the environment. -/
+/-- **`table`'s block** `bt` in `m`: an unshared block with the
+table's startup contents and layout (`init_table`; not its
+unexposedness, which `init_table` also gives). -/
 def TableBlock (bt : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bt = some blk ∧ InitObj (staticDef "table") 48 tableBytes blk ∧ blk.kind = .object true ∧
     blk.align = 16 ∧ blk.shared = false

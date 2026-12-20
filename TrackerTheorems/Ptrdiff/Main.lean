@@ -16,7 +16,7 @@ idles there for ever or breaks its contract. The steps:
 * `int *end = table + 12;` stores the one-past pointer in `end`
   (`exec_initPtr`, `ptrVal_endE`); `int v;` leaves `v`'s bytes as they
   are or indeterminate; `v = 0;`;
-* the loop writes `output` (`loop_spec`);
+* the loop passes `output` to `putchar` (`loop_spec`);
 * `return 0`.
 -/
 

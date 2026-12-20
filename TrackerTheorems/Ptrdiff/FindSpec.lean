@@ -134,11 +134,13 @@ structure FdLink (L : Linked) (u bf : Nat) : Prop where
 abbrev FindBlock (u : Nat) (bf : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function (some u) "find"
 
-/-- **`find`'s frame**: the memory `M` at its entry is the caller's `m`
-with three fresh, private cells pushed at `m.next`: the pointer
-parameters `p` and `end`, eight bytes each, holding `p` and `q`, and the
-`int` parameter `v`, holding `v`; every other block, and every other
-field but the clock, as in `m`. -/
+/-- **`find`'s frame**: the memory `M` at its entry has the blocks of
+the caller's `m` below `m.next` as in `m`, and three cells at `m.next`,
+`m.next + 1` and `m.next + 2`: the pointer parameters `p` and `end`,
+eight-byte cells aligned to 8 holding `p` and `q`, and the `int`
+parameter `v`, holding `v`. `M.next` is `m.next + 3`, the clock is no
+earlier, every other field is as in `m`, and every block from `m.next`
+on is private (not shared, not exposed). -/
 structure FindFrame (m M : Mem) (p q : Ptr) (v : Int) : Prop where
   next : M.next = m.next + 3
   old : ∀ c, c < m.next → M.blocks c = m.blocks c

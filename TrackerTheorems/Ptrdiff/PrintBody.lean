@@ -13,8 +13,10 @@ named, with their shapes, proved by evaluation (`plBody_body`): the
 statement `if (v < 0) { putchar('-'); v = -v; }`, whose condition is
 `condNeg` and whose assignment is `asgNeg`; the statement
 `if (v >= 10) print_long(v / 10);` (`condGe`, `divL`); and the call
-`putchar('0' + (int)(v % 10))` (`digitL`). Each constant is an `int`
-converted to `long` by the usual arithmetic conversions (`cL`).
+`putchar('0' + (int)(v % 10))` (`digitL`). The constants `0` and `10`,
+operands of operations on `long`, are `int`s converted to `long` by the
+usual arithmetic conversions (`cL`); `'0'` is an operand of an `int`
+addition, and `'-'` an `int` argument of `putchar`.
 -/
 
 namespace TrackerTheorems.Ptrdiff

@@ -181,7 +181,8 @@ theorem FdFrame.blocks_bt {i : Nat} {S : Mem} (h : FdFrame m bt v i S) (hok : Me
   have hlt : bt < m.next := Nat.lt_of_not_le fun hle => by rw [hok.fresh bt hle] at hb; cases hb
   exact h.pushed.old bt hlt
 
-/-- **`p++`** keeps the frame, `p` one element on. -/
+/-- **Storing the next pointer** keeps the frame, `p` one element on
+(the store `p++` makes; the loop's proof shows `i < 12` before it). -/
 theorem FdFrame.step {i : Nat} {S : Mem} (h : FdFrame m bt v i S) :
     FdFrame m bt v (i + 1) (storePtrMem S m.next 0 (.blk bt (4 * (i + 1)))) := by
   obtain ⟨blk, hb, -, -⟩ := h.pSlot

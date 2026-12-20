@@ -79,8 +79,8 @@ the environment's stops, breaches and idles after a prefix of it
 (`Common.Outcome`). -/
 theorem c_run : Common.CSpecOf program (Common.Outcome outputS) := c_run_of main_spec findSpecOK
 
-/-- **The C theorem** (`Spec.lean`, `CSpec`): line 9 of the output is
-`9 5`. -/
+/-- **The C theorem** (`Spec.lean`, `CSpec`): line 9 of the characters
+the program passes to `putchar` is `9 5`. -/
 theorem c_spec : CSpec := c_spec_of main_spec findSpecOK
 
 end TrackerTheorems.Ptrdiff

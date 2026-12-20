@@ -25,17 +25,20 @@ in their types' ranges and pointer arguments (`ArgsFit`, `Fits`):
   `Pushed`);
 * a placement of the caller's memory with its live blocks below a stack
   slot `X` (`CallSlot`) places the cells at `X`, `X + 8`, … (one slot of
-  8 bytes each, which every integer type's alignment and a pointer's
-  divide: `CallSlot.pushArgs`).
+  8 bytes each, which the alignment of every integer kind of `x86Ints`
+  and a pointer's divide: `CallSlot.pushArgs`).
 
 A block of integer and pointer locals (`ObjVar`, each `n` bytes aligned
 to `n`) allocates its objects at the next blocks, in the same slots
-(`allocLocals_objs`), each initialised by `exec_initInt` or
-`exec_initPtrVar`; at the return the locals' blocks die, then the
-parameters', and the frame keeps the caller's memory (`Keeps.frame`,
-`Keeps.frame_consistent`). `IntVar.x86` gives the x86-64 layout of every
-integer type other than `_Bool`, `PtrVar.x86` of every pointer to an
-object type.
+(`allocLocals_objs`), each with an initializer initialised by
+`exec_initInt` or `exec_initPtrVar`; at the return the locals' blocks
+die, then the parameters', and if the body's memory after the entry
+kept the frame's (`Keeps M M₂`), the result keeps the caller's memory
+(`Keeps.frame`, `Keeps.frame_consistent`; a body that compares pointers
+records placement constraints and keeps it only up to them, `KeepsP`, as
+`find`'s does). `IntVar.x86` gives the x86-64 layout of every integer
+kind of `x86Ints` (the integer types other than `_Bool` and the 128-bit
+kinds), `PtrVar.x86` of every pointer to an object type.
 -/
 
 namespace VerifiedCC.Logic
@@ -273,14 +276,17 @@ abbrev pushCell (m : Mem) (n : Nat) (x : Int) : Mem := storeMem (m.alloc n n [] 
 /-- A pointer cell pushed, holding `q`. -/
 abbrev pushPtr (m : Mem) (q : Ptr) : Mem := storePtrMem (m.alloc 8 8 [] (.object true)).1 m.next 0 q
 
-/-- A cell of `n` bytes pushed, holding the integer or pointer `v`. -/
+/-- A cell pushed, holding the integer or pointer `v`: of `n` bytes for
+an integer, of 8 bytes, whatever `n`, for a pointer. -/
 def pushVal (m : Mem) (n : Nat) : Val → Mem
   | .int x => pushCell m n x
   | .ptr q => pushPtr m q
   | _ => m
 
 /-- **The entry memory of a call**: a cell per parameter, of its size,
-holding its argument, pushed in turn. -/
+holding its argument, pushed in turn, when the arguments fit the
+parameters (`ArgsFit`; otherwise it stops at the first missing argument
+and skips a value neither an integer nor a pointer). -/
 def pushArgs : Mem → List Param → List Val → Mem
   | m, p :: ps, v :: vs => pushArgs (pushVal m p.var.align v) ps vs
   | m, _, _ => m

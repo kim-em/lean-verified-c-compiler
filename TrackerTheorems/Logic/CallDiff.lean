@@ -12,9 +12,12 @@ import VerifiedCCLogic.PtrStmt
 `g(e₁, …, eₙ) - q`, a pointer subtraction (C11 6.5.6p9, `Red.ptrDiff`)
 whose left operand is a call of a function of the units returning a
 pointer (`CallV` of a pointer value) and whose right operand `q` is pure
-(`ptrVal`), both into one live object `bk`, at the offsets `o₁` and
-`o₂`: every execution makes the call and reaches the value
-`(o₁ - o₂) / sz` (`exec_diffCall`), in a sound memory that keeps the
+(`ptrVal`), both pointers to the live object `bk` (an element of it or
+one past its last, C17 6.5.6p9: `find`'s miss returns `table + 12`), at
+the offsets `o₁` and `o₂`, with a positive element size `sz` dividing
+`o₁ - o₂` and the quotient representable in the result's type: every
+execution makes the call and reaches the value `(o₁ - o₂) / sz`
+(`exec_diffCall`), in a sound memory that keeps the
 caller's but for placement constraints (`KeepsP`: the callee may compare
 pointers, `CalleeSpecP`). Its forms as it is evaluated are `DiffC`.
 
@@ -38,14 +41,15 @@ theorem red_ptrDiff_src (h : Red X (.src (.mk (.ptrDiff a b sz) ty cat loc)) m x
   | unfold hk => simp [kidsOf] at hk; subst hk; exact ⟨rfl, rfl⟩
   | _ => simp_all [vmKids]
 
-/-- Two pointers into one block are into the same object, in the memory
-as it is, at their offsets. -/
+/-- Two pointers with the same block are of the same object
+(`SameObj.blk`, which checks the block live), in the memory as it is, at
+their offsets (any offsets: one past the end is a valid C operand). -/
 theorem sameObj_blk_inv {b₁ b₂ : BlockId} {o₁ o₂ o₁' o₂' : Nat} {bk : BlockId}
     (h : m.SameObj (.blk b₁ o₁) (.blk b₂ o₂) m' bk o₁' o₂') : b₂ = b₁ ∧ m' = m ∧ bk = b₁ ∧ o₁' = o₁ ∧ o₂' = o₂ := by
   cases h; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **The steps of a pointer difference** whose operands, once values,
-are pointers into the block `bk` at `o₁` and `o₂`: its value
+are pointers with the block `bk`, at the offsets `o₁` and `o₂`: its value
 `(o₁ - o₂) / sz`, the memory unchanged. -/
 theorem red_ptrDiff_blk {k₁ k₂ : RExpr} {bk : BlockId} {o₁ o₂ : Nat}
     (h₁ : ∀ st r, k₁ ≠ .pend st r) (h₂ : ∀ st r, k₂ ≠ .pend st r)
@@ -73,8 +77,9 @@ theorem isLiveObject_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : Bloc
   · rw [hb] at h₂; cases h₂
     exact ⟨blk₁, h₁, by rw [e3]; exact hal, by simpa [Block.isObject, e4] using hob⟩
 
-/-- **The node of `a - b` over pointers** into one live object `bk`, at
-offsets whose difference is a multiple of `sz` and whose quotient fits
+/-- **The node of `a - b` over pointers** with the block `bk`, a live
+object (the offsets any, one past the end included), at offsets whose
+difference is a multiple of `sz` and whose quotient fits
 the node's integer type, its operands values once done, is inert. -/
 theorem inert_ptrDiff_blk {L : Linked} {a₀ : Act} {m : Mem} {a b : Ast.Expr} {sz : Nat} {ty : QualType}
     {k₁ k₂ : RExpr} {bk : BlockId} {o₁ o₂ : Nat} {ik : IntKind}
@@ -146,11 +151,6 @@ inductive DiffC : RExpr → Prop
   | val {fp} : Reads fp → DiffC (.val (.int (((o₁ : Int) - o₂) / sz)) fp)
 end
 
-/-- The work left in `g(…) - q` (`μ` counts a source difference as 1). -/
-def μd : RExpr → Nat
-  | .src (.mk (.ptrDiff a b _) _ _ _) => esz a + esz b + 2
-  | r => μ r
-
 section
 variable {X : Ctx} {m m' : Mem}
   {rg : VarRef} {tg : QualType} {lvg : SrcPos} {pTg : QualType} {lfg : SrcPos} {es : Array Ast.Expr}
@@ -177,22 +177,22 @@ theorem DiffC.step {L : Linked} {a : Act} {k r₀ x' k' : RExpr}
     (hq : ptrVal ⟨L, a⟩ m q = some (.blk bk o₂))
     (hp : Plug k r₀ x' k') (hi : Inert L a m r₀) (hr : Red ⟨L, a⟩ r₀ m x' m') :
     m' = m ∧ DiffC ⟨L, a⟩ m rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k' ∧
-      μd k' < μd k := by
+      μ k' < μ k := by
   cases h with
   | src =>
     obtain ⟨rfl, rfl⟩ := plug_src hp
     obtain ⟨rfl, rfl⟩ := red_ptrDiff_src hr
-    exact ⟨rfl, .op (.call .src) (.src (good_of_ptrVal hq)), by simp [μd, μ, μl]⟩
+    exact ⟨rfl, .op (.call .src) (.src (good_of_ptrVal hq)), by simp [μ, μl, esz]⟩
   | @op kg kq hg hpe =>
     rcases plug_pair hp with ⟨rfl, rfl⟩ | ⟨k₁, hp₁, rfl⟩ | ⟨k₁, hp₁, rfl⟩
     · obtain ⟨f₁, f₂, rfl, rfl, rfl, rfl⟩ := red_ptrDiff_blk hg.not_pend
         (fun st r h => by subst h; exact hpe.not_pend) hg.ptr_val (hpe.ptr_of_ptrVal hq) hr
       obtain ⟨-, hf₁⟩ := hg.done (fp := f₁) rfl
-      exact ⟨rfl, .val (reads_append hf₁ (hpe.reads)), by simp [μd, μ]⟩
+      exact ⟨rfl, .val (reads_append hf₁ (hpe.reads)), by simp [μ]⟩
     · obtain ⟨rfl, hg', hlt⟩ := hg.step hbg hv hp₁ hi hr
-      exact ⟨rfl, .op hg' hpe, by simp only [μd, μ, μl]; omega⟩
+      exact ⟨rfl, .op hg' hpe, by simp only [μ, μl]; omega⟩
     · obtain ⟨rfl, hpe', hlt⟩ := pe_plug_red hpe hp₁ hr
-      exact ⟨rfl, .op hg hpe', by simp only [μd, μ, μl]; omega⟩
+      exact ⟨rfl, .op hg hpe', by simp only [μ, μl]; omega⟩
   | val =>
     obtain ⟨rfl, rfl⟩ := plug_val hp
     cases hr
@@ -305,8 +305,11 @@ end
 `CalleeSpecP` with its arguments' values `vs` and its result the pointer
 `bk + o₁`, and a pure `q` of value `bk + o₂` (`ptrVal`), `bk` a live
 object of the caller's memory `m₀` (`MemOK`; the caller's variables'
-blocks below `m₀.next`), the offsets' difference a multiple of `sz`
-whose quotient fits the node's integer type, every execution makes the
+blocks below `m₀.next`), the element size `sz` positive, the offsets'
+difference a multiple of `sz` whose quotient fits the node's integer
+type (the lemma's premises are of the block; C's, that each pointer is
+to an element of the object or one past its last, are the caller's to
+meet: the sample's miss has `o₁` the block's size), every execution makes the
 call of `g` and reaches the value `(o₁ - o₂) / sz`, in a sound memory
 `M` that keeps `m₀` but for placement constraints (`KeepsP`). -/
 theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {I : Mem → Prop}
@@ -338,7 +341,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
   refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M k => (KeepsP m₀ M ∧ MemOK M) ∧
       DiffC ⟨L, a⟩ M rg tg lvg pTg lfg es ftyg geng tyg catg lg bg q sz ty cat loc bk o₁ o₂ k)
-    μd hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨⟨KeepsP.refl hok₀.fresh, hok₀⟩, .src⟩
+    μ hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨⟨KeepsP.refl hok₀.fresh, hok₀⟩, .src⟩
   · rintro M k ⟨⟨hk', hok⟩, h⟩ hd
     cases h with
     | val => exact .done ⟨M, _, hk', hok, rfl⟩
@@ -384,7 +387,7 @@ theorem exec_diffCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} 
           have hra : ReadsAlike ⟨L, a⟩ M₂ M := KeepsP.liveAlike hok.fresh hk₂
           refine .done (.inr ⟨M₂, _, rfl, ⟨⟨KeepsP.trans hk' hk₂, hok₂⟩,
             .op (.val (reads_settleCall hfr)) (hpe.alike hra)⟩, ?_⟩)
-          simp [μd, μ, μl]
+          simp [μ, μl]
         · obtain ⟨e₀, he₀⟩ := plugRet_PE hpr₂ hpe; cases he₀
 
 /-- **`long at = g(e₁, …, eₙ) - q;`**: the declaration of a

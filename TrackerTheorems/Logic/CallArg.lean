@@ -298,8 +298,9 @@ end
 
 /-- **`CalleeSpec` for a callee that may compare pointers**: as
 `CalleeSpec`, but the memory it returns in keeps the caller's only up to
-the placement constraints its comparisons record (`KeepsP`). Every
-`CalleeSpec` is one (`CalleeSpec.toP`). -/
+its list of placement constraints (`KeepsP`, which says nothing of that
+list: a caller needing an earlier placement fact needs a callee proof
+that keeps it). Every `CalleeSpec` is one (`CalleeSpec.toP`). -/
 structure CalleeSpecP (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I : Mem → Prop) (bg : BlockId)
     (es : Array Ast.Expr) (fty : FunType) (vs : List Val) (w : Val) : Prop where
   internal : ∀ {m : Mem} {blk : Block}, MemOK m → I m → m.blocks bg = some blk →

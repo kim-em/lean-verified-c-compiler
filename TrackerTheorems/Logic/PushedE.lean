@@ -15,8 +15,9 @@ environment also binds the definitions of the functions it calls
 (`Mem.bindExt`): `PushedE m M k` is `Pushed` with the definitions bound
 set aside, as `KeepsE` is `Keeps` (`PushedE.bindExt`). At the return the
 frame's blocks die and the caller's memory is kept (`KeepsE.frame`), and
-so it is if the body made calls since its last store to the frame
-(`KeepsE.frame_keeps`: a recursive body's frame, say).
+so it is if the body made calls since its last store to the frame,
+those calls together keeping its memory (`KeepsE M M₂`,
+`KeepsE.frame_keeps`: a recursive body's frame, say).
 -/
 
 namespace VerifiedCC.Logic

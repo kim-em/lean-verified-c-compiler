@@ -12,7 +12,7 @@ import TrackerTheorems.Writes
 /-!
 # `print_long`'s specification, as `main`'s proof uses it
 
-`print_long(v)` prints the decimal text of the `long` `v`:
+`print_long(v)` passes the decimal text of the `long` `v` to `putchar`:
 
     static void print_long(long v) {
       if (v < 0) {

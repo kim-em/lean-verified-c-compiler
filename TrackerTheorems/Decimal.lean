@@ -10,8 +10,11 @@ import TrackerTheorems.Common
 The characters a decimal printer passes to `putchar`: `decimal n`, the
 digits of a natural number, most significant first, with no leading
 zeros (`"0"` for 0), and `signedDecimal v`, those of an integer's
-magnitude after a `-` for a negative one. These are what the usual
-recursive printers write,
+magnitude after a `-` for a negative one. These are the characters the
+usual recursive printers pass to `putchar` (each call may fail to write
+its byte, C17 7.21.7.3p3), for an argument whose negation is
+representable (for the type's minimum, `v = -v` overflows, undefined
+behaviour, C17 6.5p5, after the call `putchar('-')`),
 
     if (v < 0) { putchar('-'); v = -v; }
     if (v >= 10) print(v / 10);

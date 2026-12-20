@@ -229,9 +229,11 @@ theorem call {m m₂ : Mem} {size align : Nat} {vr : List (Nat × Nat)} {kd : Bl
 end KeepsE
 
 /-- **A call that keeps `m` but for its placement constraints**: `m₂`
-keeps `m` (`Keeps`) once its constraints are set back to `m`'s. A
-callee that compares pointers records constraints (`Mem.observe`,
-`Observed`), and nothing else it does changes them. -/
+keeps `m` (`Keeps`) once its constraints are set back to `m`'s. The
+relation allows any constraint list in `m₂`, one with `m`'s deleted
+included: a callee that compares pointers adds constraints
+(`Mem.observe`, `Observed`), and a use needing `m`'s constraints kept in
+`m₂` needs that as a further premise. -/
 def KeepsP (m m₂ : Mem) : Prop := Keeps m { m₂ with constraints := m.constraints }
 
 /-- The frame with the constraints set to `cs` on both sides. -/
