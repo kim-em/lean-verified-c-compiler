@@ -1091,6 +1091,30 @@ def ReadOK (m : Mem) (a : Nat) (v : BitVec 8) (m' : Mem) : Prop :=
     (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) ∧
     ExposeClosure [] m₁ m'
 
+/-- The pointer `p` is a fragment's pointer in a byte of a live object
+shared with the environment (`SharedAt`). -/
+def SharedFrag (m : Mem) (p : Ptr) : Prop :=
+  ∃ a b blk base i, SharedAt m a b blk base ∧ blk.contents (a - base) = .frag p i
+
+/-- Every dead block that a shared byte's fragment points into or just
+past (`SharedFrag`, after `norm`) has a recorded address. -/
+def SharedResolved (m : Mem) : Prop :=
+  ∀ p, m.SharedFrag p → ∀ b off blk, m.norm p = .blk b off → m.blocks b = some blk →
+    blk.alive = false → blk.addr.isSome = true
+
+/-- **The shared bytes' dead fragments resolved** at a handover to the
+environment (`Step.retOut`, `CallStep.external`; part C2b of the
+indeterminate-read fix, docs/design/CHOICE-ORACLE.md, section 10): `m'`
+is `m` after `RevealDead` steps for shared fragments' pointers, ending
+`SharedResolved`, so that the snapshot (`SnapOK`) and the shared view
+(`sharedView`) give such a byte the byte of its pointer's address
+(`intByte`), and the execution continues from that memory. Where no
+such `m'` exists, the handover's resource fallback applies
+(`Step.retOutPlaceUB`, `Step.callPlaceUB`; issue #309). -/
+inductive RevealShared : Mem → Mem → Prop
+  | done {m} : m.SharedResolved → RevealShared m m
+  | step {m m₁ m₂ p} : m.SharedFrag p → RevealDead m (m.norm p) m₁ → RevealShared m₁ m₂ → RevealShared m m₂
+
 /-- **The snapshot `s` agrees with the memory `m`** at a return to the
 environment (#36's snapshot part, decision 61:a): every byte of a live
 object shared with the environment (`SharedAt`) is mapped in `s`, to

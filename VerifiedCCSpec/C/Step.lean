@@ -859,10 +859,13 @@ exposed (`argFrags`, as `ToAbi.agg` exposes them; here also those in
 padding) and the arguments' blocks are shared, at every outcome that
 exposure and sharing may choose (`ExposeFrags`, `ExposeClosure`), as
 `Step.callPreUB` makes the call undefined at each placement at which it
-fails. -/
-def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (vs : List Val) : Prop :=
-  ∀ m₁ m₂, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ →
-    (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView
+fails. The shared bytes' dead fragments are resolved first
+(`Mem.RevealShared`) and the arguments, of the types `ts`, presented by
+`Mem.argViewsAt`, as `CallStep.external` presents them. -/
+def ExtPreOK (log : List Event) (u₀ : Nat) (sym : String) (m : Mem) (ts : List CType) (vs : List Val) : Prop :=
+  ∀ m₁ m₂ m₃, m.ExposeFrags (argFrags vs) m₁ → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+    (E.contract sym).pre (L.profile u₀).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt L.target (L.comps u₀) ts vs) m₃.sharedView
 
 /-- The calls outside the domain because they pass a floating value
 where no rule can, so they have no undefined behaviour rule
@@ -885,7 +888,8 @@ def FltCallOut (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (ft
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, Passable m v ∧ v ≠ .void) ∧
     ∃ sym h t knr, blk.kind = .function none sym ∧
-      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs ∧
+      ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧
+        ExtPreOK L E log u₀ sym m (args.toList.map (·.ty.ty)) vs ∧
       ((∃ x ∈ args.toList, noAbiTy L.target x.ty.ty = true) ∨ noAbiTy L.target fty.ret.ty = true)
 
 -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
@@ -956,7 +960,8 @@ def CallReady (log : List Event) (u₀ : Nat) (m : Mem) (args : Array Expr) (fty
   ∃ p vs fps b blk, valsOf kids = some (.ptr p :: vs, fps) ∧ NoConflict fps ∧ m.norm p = .blk b 0 ∧
     m.blocks b = some blk ∧ blk.alive = true ∧ (∀ v ∈ vs, v ≠ .void ∧ Passable m v) ∧
     ((∃ sym h t knr, blk.kind = .function none sym ∧
-        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧ ExtPreOK L E log u₀ sym m vs) ∨
+        ExtCallOK L E m u₀ sym fty (args.toList.map (·.ty.ty)) vs h t knr ∧
+        ExtPreOK L E log u₀ sym m (args.toList.map (·.ty.ty)) vs) ∨
       ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
         L.CompatTy u u₀ (.function d.type) (.function fty) ∧
         ArgsOK L.target (L.CompatTy u₀ u) (!fty.prototyped && body.knr) d.type.variadic (args.toList.map (·.ty.ty))
@@ -1142,7 +1147,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   everything reachable from them is shared (`ExposeClosure`, from `m₁`
   to `m₂`); the precondition of its contract, given the trace so far,
   the arguments and the shared view of `m₂`, the memory after that
-  sharing (`Mem.argView`, `Mem.sharedView`, without that record), holds
+  sharing and after the shared bytes' dead fragments are resolved
+  (`Mem.RevealShared`, from `m₂` to `m₃`, the memory the call continues
+  from; where none can be, `Step.callPlaceUB`), with the arguments as
+  `Mem.argViewsAt` presents them (`Mem.sharedView`, without that record), holds
   (where it fails, the call is undefined, `Step.callPreUB`); and the
   environment has control. The result must not be a `long double`: it
   would have no ABI value to return (`FltCallOut`). The event's layout
@@ -1150,17 +1158,18 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   is any: the source does not know the stack, and the ABI relation fixes
   the witness to the machine's (`Abi.AbiMatch`), as it fixes other
   compiler-chosen addresses. -/
-  | external {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ sp} :
+  | external {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ m₃ sp} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
+      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log e c k a stk m (some (.extCall sym abis sp))
-        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₂.bindExt sym h t knr))
+        (.wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr))
 
 /-- The function at address `fa` that the environment may call: a live
 function block of the units revealed at `fa`, shared with the
@@ -1981,16 +1990,33 @@ inductive Step : State → Option Event → State → Prop
   with a `long double` argument or result are `FltCallOut`'s, for which
   `ExtPreOK` judges the precondition), and, as for `Step.call`, no
   read-modify-write open (`RExpr.rmwOpen`). -/
-  | callPreUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+  | callPreUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂ m₃} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
       m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
-      ¬ (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₂.histView log)) (vs.map m₂.argView) m₂.sharedView →
+      ¬ (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ → e.rmwOpen = false →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
+  /-- The resource fallback of `CallStep.external` (issue #309;
+  docs/C-SEMANTICS.md, *Restrictions*, 1): after the arguments are
+  converted and shared, the shared bytes' dead fragments cannot all be
+  resolved (`Mem.RevealShared`: no address `Mem.DeadAddr` allows). A
+  resource limit, not undefined behaviour of C17. Otherwise as
+  `Step.callPreUB`, without the precondition. -/
+  | callPlaceUB {e c k a stk m fn args fty gen ty kids e' p vs fps b blk sym h t knr m₁ abis m₂} :
+      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
+      m.norm p = .blk b 0 → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →
+      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
+      (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) →
+      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
+      ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ → (¬ ∃ m₃, m₂.RevealShared m₃) → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   -- Full expressions.
   | discardV {v fp k a stk m} : Step (.expr (.val v fp) .discard k a stk m) none (.stmt .null k a stk m)
@@ -2136,11 +2162,21 @@ inductive Step : State → Option Event → State → Prop
   addresses this return shares, its mask (`Mem.recordRet`, #699), and
   the innermost pending frame's history receives the event with its snapshot
   restricted to them (`Snapshot.restrict`), as the contracts see the
-  trace (`Mem.histView`); the trace keeps the full snapshot. -/
-  | retOut {v k a stk m m₁ r m₃ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+  trace (`Mem.histView`); the trace keeps the full snapshot. The
+  snapshot is taken after the shared bytes' dead fragments are resolved
+  (`Mem.RevealShared`, from `m₃` to `m₄`, the memory the environment
+  then has; where none can be, `Step.retOutPlaceUB`). -/
+  | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
       ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
-      m₃.SnapOK s →
-      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+      m₃.RevealShared m₄ → m₄.SnapOK s →
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
+  /-- The resource fallback of `Step.retOut` (issue #309;
+  docs/C-SEMANTICS.md, *Restrictions*, 1): the shared bytes' dead
+  fragments cannot all be resolved (`Mem.RevealShared`). A resource
+  limit, not undefined behaviour of C17. -/
+  | retOutPlaceUB {v k a stk m m₁ r m₃} : (∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') →
+      ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      (¬ ∃ m₄, m₃.RevealShared m₄) → Step (.ret v k a stk m) none .wrong
   /-- Returning an indeterminate value to the environment is undefined
   (explicit restriction), whatever its type. Returning any other
   `long double` to it is outside the domain (no ABI value, as for
