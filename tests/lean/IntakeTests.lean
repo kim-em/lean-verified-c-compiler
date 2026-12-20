@@ -270,6 +270,12 @@ theorem self_read_rejected : True := by
       "int f(void) { unsigned char a[2] = {1, a[0]}; return a[1]; }",
       "int f(void) { int a[2] = {1, a[0] + 1}; return a[1]; }",
       "int f(void) { int a[2] = {1, 0[a]}; return a[1]; }",
+      -- The test is syntactic: a read in an arm or operand that is not
+      -- evaluated is refused too (C17 6.5.15p4, 6.5.13p4), as is one
+      -- that may be.
+      "int f(void) { int a[2] = {1, 1 ? 2 : a[0]}; return a[1]; }",
+      "int f(void) { int a[2] = {1, 0 && a[0]}; return a[1]; }",
+      "int f(int n) { int a[2] = {1, n ? 7 : a[0]}; return a[1]; }",
       -- A read on the right of an assignment to another local.
       "int f(void) { int t; int a[2] = {1, t = a[0]}; return a[1] + t; }",
       "int g(unsigned char *); struct S { unsigned char a, b; }; int f(void) { struct S s = {1, g(&s.b)}; return s.b; }",
@@ -436,6 +442,8 @@ theorem self_write_stored_accepted : True := by
       "enum { last = -1 }; int f(void) { int a[3] = {1, (a[2] = 9, 2), last}; return a[2]; }",
       -- After a write, a value naming the object that reads nothing.
       "int f(void) { int a[3] = {1, (a[0] = 9, 2), a != 0}; return a[2]; }",
+      -- A write in a conditional's arm.
+      "int f(int n) { int a[2] = {1, n ? 7 : (a[0] = 9)}; return a[1]; }",
       -- A write on the right of an assignment to another local.
       "int f(void) { int t; int a[2] = {1, t = (a[0] = 9)}; return a[1] + t; }",
       -- Two writes to stored elements in one value: the second is checked

@@ -14984,14 +14984,14 @@ refusal.
   that may read or modify an object must not read it, not even a
   subobject an earlier step stored, since the value may be evaluated
   before that store (`Step.initEarly`), and must not pass its address on:
-  it may only write by a constant path without reading it; the write must be to a subobject an earlier step stored or to one a
+  it may only write by a constant path without reading it; the write must be to a subobject an earlier `.store` step stored (a string step's bytes do not count) or to one a
   later step stores a value that elaborates to a nonzero integer constant
   with no conversion node (a literal, an enumeration constant; not
   `3U` into an `int`), `nonzeroStored`,
   since the pinned GCC at `-O0` zeroes a large object first and skips
   its explicit stores of 0, so `int a[12] = {1, (a[2] = 9, 2), 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0};` gives `a[2] == 9` there and 0 in list order,
-  tests/intake/reject/init-self-write-zero.c, decision 43; a value that reads nothing (`Expr.initPure`), an address computation, is accepted, though not one converted to an integer (`unsigned long a[2] = {1UL, (unsigned long)&a[0]};` is refused: the conversion may expose the block);
+  tests/intake/reject/init-self-write-zero.c, decision 43; a value that reads nothing (`Expr.initPure`), an address computation, is accepted, though not one converted to an integer by `.pointerToInt` (`unsigned long a[2] = {1UL, (unsigned long)&a[0]};` is refused: the conversion may expose the block; a `_Bool` conversion, `.toBool`, exposes nothing and `{1, (_Bool)&a[0]}` is accepted);
   after one is stored (any value naming the object that reads nothing,
   `&s.a != 0` too, conservatively), or after a value writes the object,
   a later value naming the object must read nothing too, since a read of
@@ -15457,7 +15457,10 @@ refusal.
   the ordinary initialiser's steps, so a scalar expression is one store,
   `[0 ... 0] = n++` included, and `[0 ... 0] = {n, 1}` two). For an automatic object
   the intake accepts the repeated expression stores only when every
-  defined evaluation gives the same value (it does not show the
+  defined evaluation gives the same value, within one execution with
+  the choices already made in it (`[0 ... 1] = (x + 1 == y)` is
+  accepted: the first comparison records its outcome, `Mem.observe`,
+  and the second agrees; it does not show the
   evaluation defined: `[0 ... 2] = 1 / 0` is accepted, undefined however
   often it is evaluated; `Slice.checkReplicated`, a check
   separate from the temporary's; a static object's typed initialiser is
@@ -15490,7 +15493,9 @@ refusal.
   stores each evaluate it again: the writes are made in step order, and
   the evaluations in any order 6.7.9p23 allows for the expanded list
   (`Step.initStore`, `Step.initEarly`; a value with the implicit
-  conversion as if by assignment, `convAtWrite`, only as the head step),
+  conversion as if by assignment, `convAtWrite`, only as the head step;
+  none early while a store assigning a range temporary is pending,
+  `RangeTemp`, which then fixes the order of the whole pending list),
   so with the steps `store
   [0].x i`, `store [0].y ++i`, `store [1].x i` of `struct P a[2] = {[0
   ... 1].x = i, [0].y = ++i};` (layout order) the increment can come
@@ -15526,7 +15531,16 @@ refusal.
   the refusal of a live temporary means admitting its assignment in the
   first store and its reads in the later ones; a temporary no surviving
   store uses has the smaller lift of removing its declaration
-  (docs/COMPLETENESS.md).
+  (docs/COMPLETENESS.md), when the initialiser was erased or every store
+  of the range was replaced; a partial override of a braced range's elements also needs the
+  surviving values and effects shown to agree with GCC, or the recorded
+  divergence (next) carried into the
+  admitted programs: with `struct P { int x, y; }`, `{[0 ... 1] =
+  {bump(), 7}, [0].x = 2, [1].x = 3}` has a dead temporary, yet its steps
+  store 7 into both `y` members, which GCC 11.5 at `-O0` leaves zero, and
+  `{[0 ... 1] = {bump(), 7}, [0].y = 5, [1] = {3, 4}}` has a live one
+  whose steps call `bump()`, which GCC does not (each gets exactly one
+  `slice.range`).
   A braced range value that is not constant, with one of its elements'
   members overridden later, is elaborated differently from the pinned
   GCC: in `int z; struct P a[2] = {[0 ... 1] = {7, &z}, [0].x = 2, [1].x

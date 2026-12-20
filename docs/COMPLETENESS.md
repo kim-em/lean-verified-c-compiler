@@ -683,9 +683,9 @@ structural comparison of `Ast.Program`).
      (6.5.2.1p2).
   3. *A write the pinned GCC may order differently*: a value may write,
      by a simple assignment to a constant path, only elements earlier
-     steps stored or ones a later step stores a value into that
+     `.store` steps stored (a string step's bytes do not count) or ones a later step stores a value into that
      elaborates to a nonzero integer constant with no conversion node
-     (an `.intConst`: a literal, an enumeration constant, a `_Generic`
+     (an `.intConst`, for example a literal, an enumeration constant, a folded `__builtin_constant_p`, a `_Generic`
      selecting one; `3U` into an `int` element does not count, though
      its value is 3) (`{1, (a[0] = 9, 2)}` and `{(a[1] = 9, 1), 2}` are accepted),
      since GCC at `-O0` zeroes a large array first and leaves out its
@@ -754,7 +754,8 @@ structural comparison of `Ast.Program`).
   automatic object's steps (an expression as a store, a string as a
   string step, `{}` as a zero step; a static object's range is in its
   typed initialiser and flattened data); the intake accepts the repeated expression stores only when
-  every defined evaluation gives one value (`[0 ... 2] = 1 / 0` is
+  every defined evaluation gives one value within an execution, with
+  the choices already made in it (`[0 ... 2] = 1 / 0` is
   accepted: the check does not show an evaluation defined;
   `Slice.checkReplicated`, for an
   automatic object; a static one's typed initialiser is checked
@@ -793,7 +794,17 @@ structural comparison of `Ast.Program`).
   intake recognising) a temporary nothing accesses; the same holds for a
   range whose stores the overrides all drop (`struct P a[2] = {[0 ... 1]
   = s, [0] = {3}, [1] = {4}};`, refused for its temporary alone, which
-  gets no `slice.init` advice). That is a smaller lift than a live
+  gets no `slice.init` advice). Removing an unused temporary suffices
+  only when the initialiser was erased or every store of the range was
+  replaced; a partial override of a braced range's elements also needs the
+  surviving values and effects shown to agree with GCC, or the recorded
+  divergence (C-SEMANTICS, *Known imprecisions*) carried into the
+  admitted programs: with `struct P { int x, y; }`, `{[0 ... 1] =
+  {bump(), 7}, [0].x = 2, [1].x = 3}` has a dead temporary, yet its steps
+  store 7 into both `y` members, which GCC 11.5 at `-O0` leaves zero, and
+  `{[0 ... 1] = {bump(), 7}, [0].y = 5, [1] = {3, 4}}` has a live one
+  whose steps call `bump()`, which GCC does not (each gets exactly one
+  `slice.range`). That is a smaller lift than a live
   temporary's: lifting the refusal of a temporary that is accessed means
   admitting it: its assignment in the first surviving store and its
   reads in the later ones, with the temporary named by nothing else, and
