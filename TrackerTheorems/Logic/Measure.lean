@@ -148,31 +148,6 @@ theorem ptrVal_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (e : Ast.Exp
     ptrVal X m' e = ptrVal X m e := (vals_liveAlike h).2 e
 
 theorem PE.alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) {e : Ast.Expr} {r : RExpr} (hp : PE X m e r) :
-    PE X m' e r := by
-  have hv := pureVal_alike h
-  have hq := ptrVal_alike h
-  induction hp with
-  | src hg =>
-    refine .src ?_
-    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩
-    · exact .inl (by rw [hv]; exact hg)
-    · exact .inr (.inl hg)
-    · exact .inr (.inr (.inl (by rw [hq]; exact hg)))
-    · exact .inr (.inr (.inr ⟨p, sb, t, l, rfl, by rw [hq]; exact hg⟩))
-  | val hp hr => exact .val (by rw [hv]; exact hp) hr
-  | loc hb => exact .loc hb
-  | load hp _ ih => exact .load (by rw [hv]; exact hp) ih
-  | pload hp _ ih => exact .pload (by rw [hq]; exact hp) ih
-  | arith hp _ _ iha ihb => exact .arith (by rw [hv]; exact hp) iha ihb
-  | cmp hp _ _ iha ihb => exact .cmp (by rw [hv]; exact hp) iha ihb
-  | conv hk hp _ ih => exact .conv hk (by rw [hv]; exact hp) ih
-  | ptr hp hr => exact .ptr (by rw [hq]; exact hp) hr
-  | decay hp _ ih => exact .decay (by rw [hq]; exact hp) ih
-  | ptrAdd hp _ _ iha ihb => exact .ptrAdd (by rw [hq]; exact hp) iha ihb
-  | dloc hp hr => exact .dloc (by rw [hq]; exact hp) hr
-  | deref hp _ ih => exact .deref (by rw [hq]; exact hp) ih
-  | dload hp _ ih => exact .dload (by rw [hv]; exact hp) ih
-  | unary hp _ ih => exact .unary (by rw [hv]; exact hp) ih
-  | logNot hp _ ih => exact .logNot (by rw [hv]; exact hp) ih
+    PE X m' e r := hp.liveAlike h
 
 end VerifiedCC.Logic

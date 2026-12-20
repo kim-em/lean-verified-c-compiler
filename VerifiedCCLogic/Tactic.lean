@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Lean.Elab.Tactic
-import VerifiedCCLogic.Rules
+import VerifiedCCLogic.Cond
 
 /-!
 # `c_exec`
@@ -287,7 +287,12 @@ partial def pureShape (e : Expr) : MetaM Bool := do
       return (← readShape pureShape (argN nargs 1)) ||
         ((← intDestShape (argN args 1)) && (← operandShape pureShape (argN nargs 1)))
     return false
-  | ``LeanCFrontend.Ast.ExprNode.arith | ``LeanCFrontend.Ast.ExprNode.cmp =>
+  | ``LeanCFrontend.Ast.ExprNode.arith =>
+    return (← operandShape pureShape (argN nargs 2)) && (← operandShape pureShape (argN nargs 3))
+  | ``LeanCFrontend.Ast.ExprNode.cmp =>
+    -- A pointer comparison is a condition (`condShape`), not pure.
+    let (kh, _) ← headOf (argN nargs 1)
+    if kh == ``LeanCFrontend.Ast.CmpKind.pointer then return false
     return (← operandShape pureShape (argN nargs 2)) && (← operandShape pureShape (argN nargs 3))
   | ``LeanCFrontend.Ast.ExprNode.unary =>
     -- An integer kind (`arithIntOf`): `-x` on a floating `x` is not pure.
@@ -299,9 +304,34 @@ partial def pureShape (e : Expr) : MetaM Bool := do
   | .anonymous => return true
   | _ => return false
 
+/-- Whether `e` may be a condition `condVal` evaluates: a pointer
+comparison of two operands `ptrVal` may evaluate, `!`, `&&` or `||` of
+conditions, or a pure expression (`pureShape`). -/
+partial def condShape (e : Expr) : MetaM Bool := do
+  let (h, args) ← headOf e
+  unless h == ``LeanCFrontend.Ast.Expr.mk do return true
+  let (nh, nargs) ← headOf (argN args 0)
+  match nh with
+  | ``LeanCFrontend.Ast.ExprNode.cmp =>
+    let (kh, _) ← headOf (argN nargs 1)
+    unless kh == ``LeanCFrontend.Ast.CmpKind.pointer do return ← pureShape e
+    -- Not `<` and the like: `condVal` of those is `none` by evaluation,
+    -- which the side condition's check finds (`decidedFalse`).
+    return (← ptrShape pureShape (argN nargs 2)) && (← ptrShape pureShape (argN nargs 3))
+  | ``LeanCFrontend.Ast.ExprNode.logNot => condShape (argN nargs 0)
+  | ``LeanCFrontend.Ast.ExprNode.logAnd | ``LeanCFrontend.Ast.ExprNode.logOr =>
+    return (← condShape (argN nargs 0)) && (← condShape (argN nargs 1))
+  | _ => pureShape e
+
 /-- `rule` if the expression `e` may be pure (`pureShape`). -/
 def ifPure (e : Expr) (rule : Name) : MetaM (Option Name) := do
   return if ← pureShape e then some rule else none
+
+/-- `rule` if the expression `e` may be pure (`pureShape`), else `cond`
+if it may be a condition (`condShape`). -/
+def ifCond (e : Expr) (rule cond : Name) : MetaM (Option Name) := do
+  if ← pureShape e then return some rule
+  return if ← condShape e then some cond else none
 
 /-- The rule for an expression statement or a `for` step `e`
 (`stmtRule`/`forRule`): an assignment of a pure value, `++`/`--`, or a
@@ -363,22 +393,27 @@ def ruleFor (s : Expr) : MetaM (Option Name) := do
     let (ih, iargs) ← headOf (argN largs 1)
     unless ih == ``LeanCFrontend.Ast.InitStep.store do return none
     ifPure (argN iargs 1) ``exec_init_auto
-  | ``LeanCFrontend.Ast.Stmt.while => ifPure (argN args 0) ``exec_while_auto
+  | ``LeanCFrontend.Ast.Stmt.while => ifCond (argN args 0) ``exec_while_auto ``exec_whileC_auto
   | ``LeanCFrontend.Ast.Stmt.for =>
     let (ch, cargs) ← headOf (argN args 0)
     if ch == ``Option.none then return some ``exec_forNone
     unless ch == ``Option.some do return none
-    ifPure (argN cargs 1) ``exec_for_auto
-  | ``LeanCFrontend.Ast.Stmt.ite => ifPure (argN args 0) ``exec_ite_auto
+    ifCond (argN cargs 1) ``exec_for_auto ``exec_forC_auto
+  | ``LeanCFrontend.Ast.Stmt.ite => ifCond (argN args 0) ``exec_ite_auto ``exec_iteC_auto
   | ``LeanCFrontend.Ast.Stmt.ret =>
     let (oh, oargs) ← headOf (argN args 0)
     unless oh == ``Option.some do return none
-    ifPure (argN oargs 1) ``exec_ret_auto
+    ifCond (argN oargs 1) ``exec_ret_auto ``exec_retC_auto
   | _ => return none
 
 /-- The rules that split on a condition: their main goals have the
 branch hypothesis that `names` names. -/
-def branchRules : List Name := [``exec_while_auto, ``exec_for_auto, ``exec_ite_auto]
+def branchRules : List Name :=
+  [``exec_while_auto, ``exec_for_auto, ``exec_ite_auto, ``exec_whileC_auto, ``exec_forC_auto, ``exec_iteC_auto]
+
+/-- The branch rules on a condition (`condVal`): each branch is first in
+an observed memory (`Observed`), its two binders inaccessible. -/
+def condRules : List Name := [``exec_whileC_auto, ``exec_forC_auto, ``exec_iteC_auto]
 
 /-- The label of a labelled `while`, if the state is one. -/
 def loopLabel? (s : Expr) : MetaM (Option String) := do
@@ -573,6 +608,9 @@ partial def run (cfg : Cfg) (g : MVarId) (stepped : Bool) (names : List Name) (s
           | n :: rest => pure (n, rest)
           | [] => do pure (← mkFreshUserName `hc, [])
         names := rest
+        if condRules.contains rule then
+          let (_, mg₀) ← mg.introN 2
+          mg := mg₀
         let (h, mg') ← mg.intro n
         -- A branch whose condition is decided the other way is closed.
         if ← refute mg' h then continue
