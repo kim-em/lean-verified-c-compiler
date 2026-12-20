@@ -416,6 +416,9 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let v ← a.eval FL p
       pure (a.temps.set x (fconvBits f f' v), m)
   | .vload .. | .vstore .. => none
+  /- Milestone 9's dynamic pointer arithmetic: refused (undefined here)
+  until milestone 9's PR 4a; `Bridge.ProgOk.static` excludes it. -/
+  | .ptrAddDyn .. | .ptrDiffDyn .. => none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

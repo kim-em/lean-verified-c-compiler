@@ -22,10 +22,16 @@ the rules this file tests, all of them `Cfg`'s own:
 * slots: `alloc_scope_first` (`Step.alloc`: the new scope first in
   `Act.live`), `alloc_unplaceable_ub` (`AllocSlots`, `Step.allocUB`),
   `free_kills` (`Step.free`);
-* returns: `ret_frees_live` (`Step.retInternal`), `ret_first_nonempty_no_step`,
-  `ret_first_nonempty_stuck` (no step at a nonempty `first`), `ret_none_nonvoid_defined`
+* returns: `ret_frees_live` (`Step.retInternal`), `ret_none_nonvoid_defined`
   (`retVal`), `retOut_local_exposed` (`Step.retOut`: the value is
   converted while the activation's objects are alive);
+* dynamic slots and `alloca` (milestone 9): `dynAlloc_front`,
+  `dynAlloc_zero_bytes` (`Step.dynAlloc`, `allocDyn`, `C.vlaBytes`),
+  `dynAlloc_indet_ub`, `dynAlloc_unplaceable_ub` (`Step.dynAllocUB`),
+  `dynAlloc_undeclared_stuck`, `free_dynamic` (`Step.free`),
+  `alloca_appended` (`Step.alloca`: at the end of `Act.live`),
+  `alloca_indet_ub` (`Step.allocaUB`), `ret_first_frees_first`
+  (`Act.retFrees`: a return's `first` dies first);
 * calls: `call_internal_silent`, `call_external_event` (`CallStep`),
   `extRet_sets_dst` (`Step.extRet`, `Act.setDst`);
 * symbols: `syms_shared_and_static` (`syms`, `resolve`);
@@ -176,26 +182,6 @@ theorem ret_frees_live (E : EnvSpec) :
     ∃ m', Step R [] E [] (.run [] (.ret none) (act bodyFn Temps.init (live := [0])) [.internal none [] (.ret none) caller] mem1)
       none (.run [] (.ret none) caller [] m') ∧ m'.aliveB 0 = false :=
   ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig]), rfl⟩
-
-/-- A `ret` with a nonempty `first` has no step (milestone 9's PR 1a:
-every producer gives `first = []`, and every return rule, the outward
-and failure rules included, is stated on it; the dynamic return is a
-later PR's). -/
-theorem ret_first_nonempty_no_step {gs : List Unit} {E : EnvSpec} {lg : List Event} {r : Option AExpr}
-    {x : SlotId} {xs : List SlotId} {a : Act} {stk : List Frame} {m : Mem} {e : Option Event} {s : State} :
-    ¬ Step R gs E lg (.run [] (.ret r (x :: xs)) a stk m) e s := by
-  intro h; cases h
-
-/-- The same return, with slot 0 bound to the live block 0: with
-`first = [0]` it has no step, and with `first = []` it frees the block
-(`Step.retInternal`). -/
-theorem ret_first_nonempty_stuck (E : EnvSpec) :
-    (¬ ∃ e s, Step R [] E [] (.run [] (.ret none [0]) (act bodyFn Temps.init (fun i => if i = 0 then some 0 else none) [0])
-      [.internal none [] (.ret none) caller] mem1) e s) ∧
-    ∃ m', Step R [] E [] (.run [] (.ret none []) (act bodyFn Temps.init (fun i => if i = 0 then some 0 else none) [0])
-      [.internal none [] (.ret none) caller] mem1) none (.run [] (.ret none) caller [] m') :=
-  ⟨fun ⟨_, _, h⟩ => ret_first_nonempty_no_step h,
-   ⟨_, .retInternal rfl (by simp [act, Val.Indet, bodyFn, fn, voidSig])⟩⟩
 
 /-- Falling off the end of a function with a result (`ret none`) returns
 no value (`.void`, C11 6.9.1p12, as the C semantics' `nullStop`): the
@@ -492,5 +478,149 @@ theorem vol_defined_not_wrong (E : EnvSpec) (m : Mem) :
   cases h
   · rename_i hv _; cases hv
   · rename_i hno; exact hno ⟨rd, _, _, rfl, rfl, rfl, rfl⟩
+
+/-! ### Dynamic slots and `alloca` (milestone 9) -/
+
+/-- A size: a constant of type `size_t`. -/
+def sz (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
+
+/-- A function with the slots of `fn` and the writable dynamic slot 3. -/
+def dynFn : Func := { fn intSig [(0, blkRet none)] with dyns := [⟨3, true⟩] }
+
+/-- A one-block memory made by `allocDyn` from the empty memory, placed at 16. -/
+theorem allocDyn_consistent (n : Int) (k : C.BlockKind) (hn : C.vlaBytes n ≤ 2 ^ 40) :
+    Mem.Consistent (allocDyn Mem.empty n k).1 (fun _ => 16) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+    simp [allocDyn, Mem.alloc, Mem.update, Mem.empty] at hc⟩
+  · by_cases h : b = 0
+    · subst h; simp only [allocDyn, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb
+      subst hb
+      refine ⟨by simp [DynDecl.align], by decide, ⟨by simp [DynDecl.align], ?_, fun a ha => by cases ha⟩,
+        fun a ha => by cases ha⟩
+      simp only [DynDecl.align, Mem.addrBound]; omega
+    · simp [allocDyn, Mem.alloc, Mem.update, Mem.empty, h] at hb
+  · by_cases h : b = 0
+    · by_cases h' : b' = 0
+      · exact absurd (h.trans h'.symm) hne
+      · simp [allocDyn, Mem.alloc, Mem.update, Mem.empty, h'] at hb'
+    · simp [allocDyn, Mem.alloc, Mem.update, Mem.empty, h] at hb
+
+/-- `dynAlloc 3 4` makes a new instance of the dynamic slot 3: a block of
+4 bytes at alignment 16 (`allocDyn`, as C's `vlaAllocV`), slot 3's
+instance, first among the live instances (before a stand-in block 7). -/
+theorem dynAlloc_front (E : EnvSpec) :
+    ∃ a', Step R [] E [] (.run [.dynAlloc 3 (sz 4)] (.ret none) (act dynFn Temps.init (live := [7])) [] Mem.empty) none
+      (.run [] (.ret none) a' [] (allocDyn Mem.empty 4 (.object true)).1) ∧ a'.live = [0, 7] ∧ a'.slots 3 = some 0 ∧
+      ((allocDyn Mem.empty 4 (.object true)).1.blocks 0).map (fun b => (b.size, b.align, b.alive)) = some (4, 16, true) :=
+  ⟨_, .dynAlloc (sz := 4) (d := ⟨3, true⟩) rfl rfl ⟨_, allocDyn_consistent 4 _ (by decide)⟩, rfl, rfl, rfl⟩
+
+/-- A request of no bytes allocates one (`C.vlaBytes`: the block of a
+zero-length array is still an object of its own). -/
+theorem dynAlloc_zero_bytes (E : EnvSpec) :
+    Step R [] E [] (.run [.dynAlloc 3 (sz 0)] (.ret none) (act dynFn Temps.init) [] Mem.empty) none
+      (.run [] (.ret none) { act dynFn Temps.init with slots := setSlot (fun _ => none) 3 0, live := [0] } []
+        (allocDyn Mem.empty 0 (.object true)).1) ∧
+      ((allocDyn Mem.empty 0 (.object true)).1.blocks 0).map (·.size) = some 1 :=
+  ⟨.dynAlloc (sz := 0) (d := ⟨3, true⟩) rfl rfl ⟨_, allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
+
+/-- A dynamic allocation whose size is indeterminate is undefined (as C's
+`vlaAllocUB`). -/
+theorem dynAlloc_indet_ub (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [.dynAlloc 3 (.temp ⟨0⟩)] (.ret none) (act dynFn Temps.init) [] m) none .wrong :=
+  .dynAllocUB (d := ⟨3, true⟩) rfl fun ⟨_, h, _⟩ => by cases h
+
+/-- A block no placement can hold (`2 ^ 64 - 1` bytes) is undefined. -/
+theorem dynAlloc_unplaceable_ub (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [.dynAlloc 3 (sz (2 ^ 64 - 1))] (.ret none) (act dynFn Temps.init) [] m) none .wrong := by
+  refine .dynAllocUB (d := ⟨3, true⟩) rfl ?_
+  rintro ⟨n, hn, pl, hpl, -⟩
+  cases hn
+  have := (hpl m.next _ (by simp [allocDyn, Mem.alloc, Mem.update]; rfl)).2.2.1.2.1
+  simp only [C.vlaBytes, Mem.addrBound, DynDecl.align] at this; omega
+
+/-- A dynamic allocation of an undeclared dynamic slot has no step (as C's,
+whose array has no declaration). -/
+theorem dynAlloc_undeclared_stuck (E : EnvSpec) (m : Mem) (l : Option Event) (s' : State) :
+    ¬ Step R [] E [] (.run [.dynAlloc 5 (sz 4)] (.ret none) (act dynFn Temps.init) [] m) l s' := by
+  intro h
+  cases h with
+  | dynAlloc _ hd _ => cases hd
+  | dynAllocUB hd _ => cases hd
+
+/-- `free` ends a dynamic slot's instance as a static one's. -/
+theorem free_dynamic (E : EnvSpec) :
+    ∃ a' m', Step R [] E [] (.run [.free [3]] (.ret none) (act dynFn Temps.init (fun s => if s = 3 then some 0 else none) [0])
+      [] (allocDyn Mem.empty 4 (.object true)).1) none (.run [] (.ret none) a' [] m') ∧ a'.live = [] ∧ m'.aliveB 0 = false :=
+  ⟨_, _, .free, rfl, rfl⟩
+
+/-- The pointer temporary of `alloca`. -/
+def xp : Temp .ptr := ⟨5⟩
+
+/-- Two `alloca`s, of 4 bytes each, from the empty memory. -/
+def mA1 : Mem := (allocDyn Mem.empty 4 (.object true)).1
+def mA2 : Mem := (allocDyn mA1 4 (.object true)).1
+
+theorem mA2_consistent : Mem.Consistent mA2 (fun b => 16 * (b + 1)) := by
+  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
+    simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty] at hc⟩
+  · by_cases h1 : b = 1
+    · subst h1; simp only [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty, ↓reduceIte, Option.some.injEq] at hb
+      subst hb; exact ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩
+    · by_cases h0 : b = 0
+      · subst h0; simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty] at hb
+        subst hb; exact ⟨rfl, by decide, by decide, fun a ha => by cases ha⟩
+      · simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty, h0, h1] at hb
+  · have hs : ∀ b blk, mA2.blocks b = some blk → (b = 0 ∨ b = 1) ∧ blk.size = 4 := by
+      intro b blk hb
+      by_cases h1 : b = 1
+      · subst h1; simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb
+        exact ⟨.inr rfl, rfl⟩
+      · by_cases h0 : b = 0
+        · subst h0; simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty] at hb; subst hb
+          exact ⟨.inl rfl, rfl⟩
+        · simp [mA2, mA1, allocDyn, Mem.alloc, Mem.update, Mem.empty, h0, h1] at hb
+    obtain ⟨hb0, hsz⟩ := hs b blk hb
+    obtain ⟨hb0', hsz'⟩ := hs b' blk' hb'
+    rw [hsz, hsz']
+    rcases hb0 with rfl | rfl <;> rcases hb0' with rfl | rfl <;> first | exact absurd rfl hne | decide
+
+theorem mA1_consistent : Mem.Consistent mA1 (fun _ => 16) := allocDyn_consistent 4 _ (by decide)
+
+/-- `x := alloca(4)` twice: each block goes at the end of the live list
+(after the stand-in block 7 and the first `alloca`'s), so a return,
+which frees the live list in order, frees them after every other
+instance and in allocation order (as C's `Cont.addBase`). -/
+theorem alloca_appended (E : EnvSpec) :
+    ∃ a₁ a₂, Step R [] E [] (.run [.alloca xp (sz 4), .alloca xp (sz 4)] (.ret none) (act dynFn Temps.init (live := [7])) [] Mem.empty)
+        none (.run [.alloca xp (sz 4)] (.ret none) a₁ [] mA1) ∧
+      Step R [] E [] (.run [.alloca xp (sz 4)] (.ret none) a₁ [] mA1) none (.run [] (.ret none) a₂ [] mA2) ∧
+      a₁.temps ⟨_, xp⟩ = .ptr (.blk 0 0) ∧ a₂.temps ⟨_, xp⟩ = .ptr (.blk 1 0) ∧ a₂.live = [7, 0, 1] ∧
+      a₂.retFrees [] = [7, 0, 1] :=
+  ⟨_, _, .alloca (sz := 4) rfl ⟨_, mA1_consistent⟩, .alloca (sz := 4) rfl ⟨_, mA2_consistent⟩,
+    by simp [Temps.set, allocDyn, Mem.alloc, Mem.empty], by simp [Temps.set, allocDyn, Mem.alloc, mA1, Mem.empty], rfl, rfl⟩
+
+/-- An `alloca` of an indeterminate size is undefined (as C's `allocaUB`). -/
+theorem alloca_indet_ub (E : EnvSpec) (m : Mem) :
+    Step R [] E [] (.run [.alloca xp (.temp ⟨0⟩)] (.ret none) (act dynFn Temps.init) [] m) none .wrong :=
+  .allocaUB fun ⟨_, h, _⟩ => by cases h
+
+/-- `int a[n]; { int x = 1; return x; }`: `a`, the dynamic slot 3, was
+allocated first (block 0), `x`, slot 0, after it (block 1), so `x`'s
+instance is first in the live list; the return leaves `a`'s scope, so
+its `first` is `[3]` (docs/design/VLA.md section 4.2), and it frees `a`
+then `x`, as the C semantics does (`a` dies at clock 2, `x` at 3). -/
+def memAX : Mem := ((allocDyn Mem.empty 4 (.object true)).1.alloc 4 4 []).1
+
+def actAX : Act := act dynFn Temps.init (fun s => if s = 3 then some 0 else if s = 0 then some 1 else none) [1, 0]
+
+theorem ret_first_frees_first (E : EnvSpec) :
+    ∃ m', Step R [] E [] (.run [] (.ret (some ⟨_, .const (s := true) (w := .b32) 1⟩) [3]) actAX
+        [.internal none [] (.ret none) caller] memAX) none (.run [] (.ret none) caller [] m') ∧
+      actAX.retFrees [3] = [0, 1] ∧ (m'.blocks 0).bind (·.died) = some 2 ∧ (m'.blocks 1).bind (·.died) = some 3 :=
+  ⟨_, .retInternal rfl (by simp [Val.Indet]), by decide,
+    by simp [actAX, act, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
+      Mem.update, Mem.empty],
+    by simp [actAX, act, Act.retFrees, Act.instances, eraseEach, memAX, allocDyn, Mem.freeAll, Mem.free, Mem.alloc,
+      Mem.update, Mem.empty]⟩
 
 end VerifiedCC.IR.Cfg.SemTests

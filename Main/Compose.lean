@@ -302,8 +302,27 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   obtain ⟨u, U, hU, rfl⟩ := mem_middles hg
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
-/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok` and `progExtra`. -/
-theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) :
+/-- A function of a unit with `ShapeExtra` has no dynamic form of
+milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and `instExtra`
+and `termExtra` refuse the dynamic instructions and a nonempty `first`. -/
+theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) :
+    fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks →
+      (∀ i ∈ blk.body, Bridge.StaticInst i) ∧ Bridge.StaticTerm blk.term := by
+  refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
+  · have hx := h.insts (l, blk) hb i hi
+    cases i with
+    | op i =>
+      simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
+      exact X64.Select.isDyn_of_scaleOkB hx.1
+    | alloc | free => trivial
+    | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
+  · have hx := h.terms (l, blk) hb
+    cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
+
+/-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, and
+`ShapeExtra` (for `ProgOk.static`, milestone 9's interim). -/
+theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
+    (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
       (∀ d ∈ fn.slots, 0 < d.size ∧ 0 < d.align ∧ 16 % d.align = 0) ∧ ∀ lb ∈ fn.blocks, (∀ i ∈ lb.2.body, callTypedB i = true) ∧
@@ -313,18 +332,21 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, ?_⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
     exact Proof.Opt.retTyped_of ((key u fn hf).2 (l, blk) hb).2
+  · intro u fn hf
+    obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
+    exact static_of_funcExtra ((hs g hg).funcs fn hfn)
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`, the rest the pipeline's
 `progExtra`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
-  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
+  progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2) (shapeExtra_of_pipeline hp)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'

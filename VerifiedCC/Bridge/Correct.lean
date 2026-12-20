@@ -96,14 +96,18 @@ theorem envResp_nil (stk : List FFrame) (sp : Nat) (m : FMem) (h : Heap) : EnvRe
 
 theorem frameMem_refl (lo hi : Nat) (m : FMem) : FrameMem lo hi m m := fun _ => ⟨fun _ => rfl, fun _ => rfl⟩
 
-/-- A running flat state has a step, unless it is at a return with a
-nonempty `first`, which has none. -/
+/-- A running flat state has a step, unless it is at a dynamic form of
+milestone 9 (a `dynAlloc` or `alloca`, or a return with a nonempty
+`first`), which has none. -/
 theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFrame) (f : FMem)
-    (hret : ∀ v first, body = [] → term = .ret v first → first = []) :
+    (hret : ∀ v first, body = [] → term = .ret v first → first = [])
+    (hins : ∀ i rest, body = i :: rest → StaticInst i) :
     ∃ l t', FStep gs FL (.run a body term stk f) l t' := by
   match body with
   | .alloc _ :: _ => exact ⟨_, _, .alloc⟩
   | .free _ :: _ => exact ⟨_, _, .free⟩
+  | .dynAlloc .. :: _ => exact (hins _ _ rfl).elim
+  | .alloca .. :: _ => exact (hins _ _ rfl).elim
   | .op (.call dst g sig args) :: rest =>
     by_cases h : ∃ l s, FCallStep gs FL a dst g sig args rest term stk f l s
     · obtain ⟨l, s, h⟩ := h; exact ⟨_, _, .call h⟩
@@ -165,7 +169,7 @@ theorem run_progress (a : FAct) (body : List Inst) (term : Term) (stk : List FFr
 /-! ### The simulation -/
 
 /-- The backward simulation, given the step obligation. -/
-def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) where
+def sim (hok : ProgOk gs) (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) where
   R := Rel gs E FL m₀
   final := by
     rintro i t s (hb | rfl | ⟨ta, hI⟩) hf
@@ -198,20 +202,18 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
     · have hg := rel_good hI.rel
       cases t with
       | run a body term stk f =>
-        by_cases hd : ∃ v x xs, body = [] ∧ term = .ret v (x :: xs)
-        · -- A return with a nonempty `first`: the block state is stuck.
-          obtain ⟨v, x, xs, rfl, rfl⟩ := hd
-          obtain ⟨c, log⟩ := s
-          have hr := hI.rel
-          cases c <;> try exact hr.elim
-          obtain ⟨rfl, rfl, -⟩ := hr
-          refine .inr (.inl ⟨_, .refl _, nofun, nofun, nofun, nofun, nofun, ?_⟩)
-          rintro l s' ⟨h, -⟩
-          cases h
-        · refine .inr (.inr (.inr (.inr (run_progress a body term stk f fun v first hb ht => ?_))))
-          cases first with
-          | nil => rfl
-          | cons x xs => exact absurd ⟨v, x, xs, hb, ht⟩ hd
+        -- No dynamic form (`ProgOk.static`), which the flat machine
+        -- does not step.
+        obtain ⟨c, log⟩ := s
+        have hr := hI.rel
+        have hc := hI.code
+        cases c <;> try exact hr.elim
+        obtain ⟨rfl, rfl, -⟩ := hr
+        obtain ⟨hins, hterm⟩ := static_of_code hok hc.1
+        refine .inr (.inr (.inr (.inr (run_progress a body term stk f (fun v first _ ht => ?_)
+          (fun i rest hb => ?_)))))
+        · subst ht; exact hterm
+        · subst hb; exact hins i List.mem_cons_self
       | wait stk f sp h => exact .inr (.inr (.inr (.inr ⟨_, _, .exit (s := 0) (envResp_nil stk sp f h)⟩)))
       | trapped => exact .inr (.inr (.inr (.inl trivial)))
       | halted => exact absurd trivial hnf
@@ -228,9 +230,9 @@ def sim (hstep : StepSim gs E FL m₀) : BSim (flatLTS gs FL) (Cfg.lts gs E) whe
 
 /-- The flat semantics refines the block semantics from states satisfying
 the invariant, given the step obligation. -/
-theorem refines_of_inv (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State} {log : List Event}
+theorem refines_of_inv (hok : ProgOk gs) (hstep : StepSim gs E FL m₀) {ta : TA} {t : FState} {s : Cfg.State} {log : List Event}
     (h : Inv gs E FL m₀ ta t s log) : Refines (flatLTS gs FL) t (Cfg.lts gs E) (s, log) :=
-  (sim hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
+  (sim hok hstep).refines (i := 0) (.inr (.inr ⟨ta, h⟩))
 
 /-! ### The startup states -/
 
@@ -278,6 +280,6 @@ theorem correct_of_stepSim
       StepSim gs E FL m₀) :
     Correct gs E := by
   intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hA hok hnames hfresh
-  exact refines_of_inv (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
+  exact refines_of_inv hok (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
 
 end VerifiedCC.Bridge

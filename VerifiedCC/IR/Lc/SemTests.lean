@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.C.SemTests
+import VerifiedCC.IR.Cfg.SemTests
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof
@@ -29,6 +30,12 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   load reads C's chunk of a pointer to a function),
   `lc_init_const` (`InstrStep.init`, `InstrStep.store`), `lc_init_not_slot` (`InstrStep.init`), `lc_slot_readonly` (`AllocSlots`),
   `lc_ptrToInt_high_placement_ub`, `lc_ptrToInt_placed` (`InstrStep.ptrToInt`);
+* dynamic slots and `alloca` (milestone 9): `lc_dynAlloc`, `lc_dynAlloc_zero`,
+  `lc_dynAlloc_indet_ub` (`Step.dynAlloc`, `Step.dynAllocUB`, `allocDyn`),
+  `lc_dynFree` (`Step.dynFree`), `lc_dynExit` (`Step.dynExit`), `lc_alloca`,
+  `lc_alloca_indet_ub` (`Step.alloca`, `Cont.addBase`, `Step.allocaUB`),
+  `lc_ptrAddDyn_unsigned_index`, `lc_ptrAddDyn_zero_stride`, `lc_ptrAddDyn_sub`
+  (`InstrStep.ptrAddDyn`), `lc_ptrDiffDyn` (`InstrStep.ptrDiffDyn`);
 * control: `lc_exit_frees` (`Cont.exitOut`), `lc_scopes_order`
   (`Cont.scopes`), `lc_fall_off_void` (`Step.skipStop`), `lc_idle_needs_contract`
   (`Step.envIdle`), `lc_idle_forbidden_envBad` (no finite violation);
@@ -1247,5 +1254,137 @@ theorem lc_volVal_f32 (b : BitVec 32) : VolVal memArr (.flt .f32) (.f32 b) memAr
 undefined, `C.VolAbi` giving it none). -/
 theorem lc_volVal_undef (x : BitVec 32) : VolVal memArr (.int .b32 true) .undef memArr x :=
   .indet (by simp [VolDef])
+
+/-! ### Dynamic slots and `alloca` (milestone 9) -/
+
+/-- A size: a constant of type `size_t`. -/
+def szc (v : Nat) : Expr .size := .const (BitVec.ofNat 64 v)
+
+/-- A function declaring the read-only dynamic slot 3 (a `const` array). -/
+def fnDyn : Func := { fnInt with dyns := [⟨3, false⟩] }
+
+def aDyn : Act := Act.start 0 fnDyn
+
+/-- `dynAlloc 3 4` begins the lifetime of a new instance of slot 3 (as C's
+`vlaAllocV`): a block of 4 bytes at 16 (`allocDyn`), read-only for a
+`const` array (`DynDecl.writable`), which the activation now gives to
+slot 3. -/
+theorem lc_dynAlloc (E : EnvSpec) (k : Cont) :
+    Step [] E [] (.stmt (.dynAlloc 3 (szc 4)) k aDyn [] Mem.empty) none
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 4 (.object false)).1) ∧
+    ((allocDyn Mem.empty 4 (.object false)).1.blocks 0).map (fun b => (b.size, b.align, b.kind)) = some (4, 16, .object false) :=
+  ⟨.dynAlloc (sz := 4) (d := ⟨3, false⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+
+/-- A request of no bytes allocates one (`C.vlaBytes`). -/
+theorem lc_dynAlloc_zero (E : EnvSpec) (k : Cont) :
+    Step [] E [] (.stmt (.dynAlloc 3 (szc 0)) k aDyn [] Mem.empty) none
+      (.stmt .skip k { aDyn with slots := aDyn.slots.bind 3 0 } [] (allocDyn Mem.empty 0 (.object false)).1) ∧
+    ((allocDyn Mem.empty 0 (.object false)).1.blocks 0).map (·.size) = some 1 :=
+  ⟨.dynAlloc (sz := 0) (d := ⟨3, false⟩) (by decide) rfl ⟨_, Cfg.SemTests.allocDyn_consistent 0 _ (by decide)⟩, rfl⟩
+
+/-- An indeterminate size is undefined (as C's `vlaAllocUB`). -/
+theorem lc_dynAlloc_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
+    Step [] E [] (.stmt (.dynAlloc 3 (.temp ⟨0⟩)) k aDyn [] m) none .wrong :=
+  .dynAllocUB (d := ⟨3, false⟩) rfl fun ⟨_, h, _⟩ => by cases h
+
+/-- A memory where slot 3's instance, block 0, is a live 4-byte object. -/
+def mDyn : Mem := (allocDyn Mem.empty 4 (.object true)).1
+
+def aDyn0 : Act := { aDyn with slots := fun s => if s = 3 then some 0 else none }
+
+theorem mDyn_live : mDyn.isLiveObject 0 := ⟨_, rfl, rfl, rfl⟩
+
+/-- `dynFree [3]` ends the lifetime of slot 3's instance (C's
+`vlaFreeS`); with no instance it has no step. -/
+theorem lc_dynFree (E : EnvSpec) (k : Cont) :
+    Step [] E [] (.stmt (.dynFree [3]) k aDyn0 [] mDyn) none (.stmt .skip k aDyn0 [] (mDyn.freeAll [0])) ∧
+    (mDyn.freeAll [0]).aliveB 0 = false ∧
+    ∀ l s', ¬ Step [] E [] (.stmt (.dynFree [3]) k aDyn [] mDyn) l s' :=
+  ⟨.dynFree rfl, rfl, fun _ _ h => by cases h with | dynFree h => cases h⟩
+
+/-- `dynExit [3] (exit 0)` makes slot 3's instance the innermost scope of
+the continuation (C's `vlaExitS`), so the `exit` frees it with the
+scopes it leaves. -/
+theorem lc_dynExit (E : EnvSpec) :
+    Step [] E [] (.stmt (.dynExit [3] (.exit 0)) (.scope [1] (.block .stop)) aDyn0 [] mDyn) none
+      (.stmt (.exit 0) (.scope [0] (.scope [1] (.block .stop))) aDyn0 [] mDyn) ∧
+    (Cont.scope [0] (.scope [1] (.block .stop))).exitOut 0 = some ([0, 1], .stop) :=
+  ⟨.dynExit rfl (by simp; exact mDyn_live), rfl⟩
+
+/-- `x := alloca(4)` (C's `Step.alloca`): a new writable block, its pointer
+in `x`, added to the outermost scope (the parameters', `Cont.addBase`),
+so it dies last, when the activation returns. -/
+theorem lc_alloca (E : EnvSpec) :
+    Step [] E [] (.stmt (.alloca ⟨5⟩ (szc 4)) (.scope [2] (.block (.scope [1] .stop))) aDyn [] Mem.empty) none
+      (.stmt .skip (.scope [2] (.block (.scope [1, 0] .stop)))
+        { aDyn with temps := aDyn.temps.set ⟨.ptr, ⟨5⟩⟩ (.ptr (.blk 0 0)) } [] (allocDyn Mem.empty 4 (.object true)).1) ∧
+    (Cont.scope [2] (.block (.scope [1, 0] .stop))).scopes = [2, 1, 0] :=
+  ⟨.alloca (sz := 4) (by decide) ⟨_, Cfg.SemTests.allocDyn_consistent 4 _ (by decide)⟩, rfl⟩
+
+/-- An `alloca` of an indeterminate size is undefined (as C's `allocaUB`). -/
+theorem lc_alloca_indet_ub (E : EnvSpec) (k : Cont) (m : Mem) :
+    Step [] E [] (.stmt (.alloca ⟨5⟩ (.temp ⟨0⟩)) k aDyn [] m) none .wrong :=
+  .allocaUB fun ⟨_, h, _⟩ => by cases h
+
+/-- `&a[1] + k * 4` with the run-time stride 4 (`ptrAddDyn`, as C's
+`vmPtrAdd`): the index `0xFFFFFFFF` is `-1` at `int`, giving `&a[0]`, but
+`UINT_MAX` at `unsigned int` (C11 6.3.1.3), beyond the array: no step. -/
+theorem lc_ptrAddDyn_unsigned_index :
+    (∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
+      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))) m') ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (.const (s := false) (w := .b32) (BitVec.allOnes 32)) false (szc 4))
+      memArr ρ' m' := by
+  refine ⟨⟨_, InstrStep.ptrAddDyn (q := .blk 0 4) (n := -1) (sz := 4) (by decide) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩, ?_⟩
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | ptrAddDyn hp hk hs hadd =>
+    have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₁ = some (.ptr (.blk 0 4)) := by decide
+    have e2 : (Expr.const (s := false) (w := .b32) (BitVec.allOnes 32)).eval ctxArr ρ₁ = some (.int 4294967295) := by decide
+    have e3 : (szc 4).eval ctxArr ρ₁ = some (.int 4) := by decide
+    rw [e1] at hp; rw [e2] at hk; rw [e3] at hs
+    cases hp; cases hk; cases hs
+    cases hadd with
+    | blk hb _ _ _ _ h₂ => simp [memArr] at hb; subst hb; simp [arr] at h₂
+
+/-- A stride that wraps to 0 at `size_t` (`2 ^ 63 * 2`) moves the pointer
+by nothing, whatever the index. -/
+theorem lc_ptrAddDyn_zero_stride :
+    ∃ m', InstrStep ctxArr ρ₁ (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 3) false (.bin .mul (szc (2 ^ 63)) (szc 2)))
+      memArr (ρ₁.set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4))) m' :=
+  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 4) (n := 3) (sz := 0) (by decide) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩
+
+/-- `sub`: `&a[2] - 1` with the stride 4 is `&a[1]`. -/
+theorem lc_ptrAddDyn_sub :
+    ∃ m', InstrStep ctxArr (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))) (.ptrAddDyn ⟨2⟩ (.temp ⟨1⟩) (ci 1) true (szc 4))
+      memArr ((ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 4))) m' :=
+  ⟨_, InstrStep.ptrAddDyn (q := .blk 0 8) (n := 1) (sz := 4) (by decide) (by decide) (by decide)
+    (.blk (blk := arr) (by simp [memArr]) rfl rfl (by decide) (by decide) (by decide))⟩
+
+/-- Temporaries 1 and 2 hold `&a[2]` and `&a[0]`. -/
+abbrev ρ₂ : Cfg.Temps := (ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 8))).set ⟨.ptr, ⟨2⟩⟩ (.ptr (.blk 0 0))
+
+theorem memArr_live : memArr.isLiveObject 0 := ⟨arr, by simp [memArr], rfl, rfl⟩
+
+/-- `(&a[2] - &a[0]) / stride` (`ptrDiffDyn`, as C's `vmPtrDiff`): 2 at
+the stride 4; no step at the stride 3, which does not divide the 8 bytes,
+nor at the stride 0. -/
+theorem lc_ptrDiffDyn :
+    InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 4)) memArr (ρ₂.set ⟨.offset, ⟨3⟩⟩ (.int 2)) memArr ∧
+    ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 3)) memArr ρ' m') ∧
+    ¬ (∃ ρ' m', InstrStep ctxArr ρ₂ (.ptrDiffDyn ⟨3⟩ (.temp ⟨1⟩) (.temp ⟨2⟩) (szc 0)) memArr ρ' m') := by
+  have e1 : (Expr.temp (t := .ptr) ⟨1⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 8)) := by decide
+  have e2 : (Expr.temp (t := .ptr) ⟨2⟩).eval ctxArr ρ₂ = some (.ptr (.blk 0 0)) := by decide
+  refine ⟨InstrStep.ptrDiffDyn (o₁ := 8) (o₂ := 0) (sz := 4) e1 e2 (by decide) (.blk memArr_live) (by decide) (by decide)
+    (by decide), ?_, ?_⟩ <;> rintro ⟨ρ', m', h⟩ <;> cases h with
+  | ptrDiffDyn hp hq hs hso hpos hmod _ =>
+    rw [e1] at hp; rw [e2] at hq
+    cases hp; cases hq
+    first
+      | (have e3 : (szc 3).eval ctxArr ρ₂ = some (.int 3) := by decide
+         rw [e3] at hs; cases hs; cases hso; exact absurd hmod (by decide))
+      | (have e3 : (szc 0).eval ctxArr ρ₂ = some (.int 0) := by decide
+         rw [e3] at hs; cases hs; exact absurd hpos (by decide))
 
 end VerifiedCC.IR.Lc.SemTests

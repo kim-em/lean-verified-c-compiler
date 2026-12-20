@@ -38,9 +38,11 @@ def Term.edges : Term → List Edge
   | .branch _ t f => [t, f]
   | .ret _ _ | .trap => []
 
-/-- The slots an instruction allocates or frees. -/
+/-- The static slots an instruction allocates or frees. A dynamic
+allocation (`dynAlloc`, `alloca`) names none: a dynamic slot is declared
+in `Func.dyns`, whose declaration facts milestone 9's PR 1c adds. -/
 def Inst.slots : Inst → List SlotId
-  | .op _ => []
+  | .op _ | .dynAlloc .. | .alloca .. => []
   | .alloc ss => ss
   | .free ss => ss
 

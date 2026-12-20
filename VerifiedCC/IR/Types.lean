@@ -68,6 +68,10 @@ abbrev Sty.cint : Sty := .int .b32 true
 /-- `ptrdiff_t` and `intptr_t`: the type of pointer offsets. -/
 abbrev Sty.offset : Sty := .int .b64 true
 
+/-- `size_t`: the type of the byte counts of dynamic allocations
+(milestone 9, docs/design/VLA.md section 4.1). -/
+abbrev Sty.size : Sty := .int .b64 false
+
 /-- A temporary of type `t`. Temporaries are function-local and
 unbounded; they are not memory: their addresses cannot be taken. -/
 structure Temp (t : Sty) where
@@ -102,6 +106,25 @@ structure SlotDecl where
   gives an indeterminate value, not a picked one (`C.Mem.LoadChar`). -/
   regLike : Bool := false
   deriving DecidableEq, Repr
+
+/-- The declaration of a dynamic slot (milestone 9, docs/design/VLA.md
+section 4.1): a variable length array, whose instances `Lc.Stmt.dynAlloc`
+and `Cfg.Inst.dynAlloc` allocate at run time with a computed size. It
+has no static size; its alignment is `DynDecl.align`, 16 (V10: the
+System V AMD64 ABI's alignment of a variable length array, C's
+`vlaAlign`), and its block has no volatile bytes (V5). `writable` is
+false for a `const` array (C's `vlaKind`). A function keeps its dynamic
+slots apart from its static ones (`Lc.Func.dyns`, `Cfg.Func.dyns`). -/
+structure DynDecl where
+  id : SlotId
+  writable : Bool := true
+  deriving DecidableEq, Repr
+
+/-- The alignment of every dynamic slot's instance (V10). -/
+def DynDecl.align : Nat := 16
+
+/-- The declaration of dynamic slot `s` (the first with its identifier). -/
+def dynDecl (decls : List DynDecl) (s : SlotId) : Option DynDecl := decls.find? (·.id == s)
 
 /-- A reference to a symbol of the translation unit: an object or a
 function with external linkage (`internal = false`, one entity across the

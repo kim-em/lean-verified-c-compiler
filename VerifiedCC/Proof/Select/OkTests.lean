@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Bridge.Inv
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
@@ -40,6 +41,8 @@ integer one only in its floating part:
   `callArgsOk`), refusing a ninth SSE argument and an SSE one of a width
   no SSE type has, and `emit` itself accepts a unit defining such a
   function;
+* `dyn_shape_refused`: a function with a dynamic slot, its allocation or
+  both is refused (milestone 9, until selection lowers them);
 * `mx_flt_instr_accepted`: `long f(long)` with an integer `mov` in a
   second block passes `unitChecks` and `emit`, and so does every form of
   every floating instruction there instead (each format, operator,
@@ -156,6 +159,32 @@ theorem flt_shape_accepted :
       ShapeExtra.check (unitOf (fn1 [] (.ret (some ⟨_, .bin .add (.const (s := true) (w := .b32) 0)
         (.ftruth (.fconst (f := .f64) 0x3FF0000000000000))⟩)))) = true ∧
       ShapeExtra.check (unitOf (edgeFn D)) = true := by decide
+
+/-! ### Dynamic slots (milestone 9, interim)
+
+Until selection lowers them (VLA.md's PR 5), its premise refuses every
+dynamic form: a function allocating its declared 16-byte dynamic slot 1,
+freeing it and returning 7 fails `ShapeExtra.check` (so
+`Bridge.ProgOk.static` is never assumed of it), for its declaration
+(`FuncExtra.dyns`) and for its `dynAlloc` (`instExtra`) alike; the same
+function with a static slot instead passes. -/
+
+def ret7 : Cfg.Term := .ret (some ⟨_, .const (s := true) (w := .b32) 7⟩)
+
+def dynBody : List Cfg.Inst := [.dynAlloc 1 (.const 16), .free [1]]
+
+def dynFn16 : Cfg.Func := { fn1 dynBody ret7 with dyns := [⟨1, true⟩] }
+
+theorem dyn_shape_refused :
+    ShapeExtra.check (unitOf dynFn16) = false ∧
+      FuncExtra.check { dynFn16 with dyns := [] } = false ∧
+      FuncExtra.check { fn1 [.free [1]] ret7 with dyns := [⟨1, true⟩] } = false ∧
+      ShapeExtra.check (unitOf (fn1 [.alloc [0], .free [0]] ret7)) = true := by decide
+
+/-- The bridge's premise excludes the same forms (`ProgOk.static`). -/
+example : ¬ Bridge.StaticInst (.dynAlloc 1 (.const 16)) ∧ ¬ Bridge.StaticInst (.alloca ⟨0⟩ (.const 16)) ∧
+    ¬ Bridge.StaticTerm (.ret none [1]) ∧ dynFn16.dyns ≠ [] := by
+  simp [Bridge.StaticInst, Bridge.StaticTerm, dynFn16]
 
 /-! ### Volatile accesses (volatile part (c))
 

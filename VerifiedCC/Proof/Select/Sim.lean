@@ -53,6 +53,8 @@ the code of the terminator, tiled from scratch index `k`. -/
 def stut (opt : List Rules.Rule) (k : Nat) : List Cfg.Inst → Cfg.Term → List Mx.Instr
   | .alloc _ :: b, t => stut opt k b t
   | .free _ :: b, t => stut opt k b t
+  | .dynAlloc .. :: b, t => stut opt k b t
+  | .alloca .. :: b, t => stut opt k b t
   | .op i :: _, _ => (selInstr opt i k).1.dropLast
   | [], t => (selTerm opt t k).1
 
@@ -246,7 +248,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i = some (temps, m') := by
     rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨ρ', he, hρ⟩ := selInstr_on hB.act.on i hS (legal_of hx.1) hfi' k
-  have hne := selInstr_ne_nil opt i k
+  have hne := selInstr_ne_nil opt i (isDyn_of_scaleOkB hx.1) k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

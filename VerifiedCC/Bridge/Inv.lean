@@ -245,15 +245,42 @@ def RetTyped (fn : Func) : Term → Prop
   | .ret (some e) _ => some e.1 = fn.sig.ret
   | _ => True
 
+/-- An instruction is no dynamic form of milestone 9 (`dynAlloc`,
+`alloca`, `ptrAddDyn`, `ptrDiffDyn`), which the flat semantics does not
+step until milestone 9's PR 4a (interim). -/
+def StaticInst : Inst → Prop
+  | .op i => i.isDyn = false
+  | .dynAlloc .. | .alloca .. => False
+  | _ => True
+
+/-- A return frees no dynamic instances first (interim, as
+`StaticInst`). -/
+def StaticTerm : Term → Prop
+  | .ret _ first => first = []
+  | _ => True
+
 /-- What the bridge needs of the units beyond `Cfg.Ok`: the flat machine
 checks the types of calls and returns, which the block semantics does
 not, and it places every slot instance, which `MemInv` asks to be of
-positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.) -/
+positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
+Until milestone 9's PR 4a, also no dynamic form (`static`: no declared
+dynamic slot, no dynamic instruction, no return with a nonempty
+`first`). -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
   ok : ∀ g ∈ gs, Cfg.Ok g
   slotPos : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, 0 < d.size
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
+  static : ∀ u fn, (u, fn) ∈ funcsOf gs → fn.dyns = [] ∧
+    ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
+
+/-- The code of a running activation has no dynamic form
+(`ProgOk.static`). -/
+theorem static_of_code {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} {body : List Inst} {term : Term}
+    (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term := by
+  obtain ⟨hmem, l, blk, hlb, hsuf, rfl⟩ := hc
+  have h := (hok.static _ _ hmem).2 l blk hlb
+  exact ⟨fun i hi => h.1 i (hsuf.subset hi), h.2⟩
 
 /-- An `alloc` names distinct slots, none of whose current instance is
 live, in any execution from `m₀` (`FreshAllocs`, with distinctness: the

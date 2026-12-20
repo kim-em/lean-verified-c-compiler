@@ -236,6 +236,8 @@ def instrOps : Instr → List AExpr
   | .fconv _ a => [⟨_, a⟩]
   | .vload _ p _ _ => [⟨_, p⟩]
   | .vstore p v _ => [⟨_, p⟩, ⟨_, v⟩]
+  | .ptrAddDyn _ p k _ st => [⟨_, p⟩, ⟨_, k⟩, ⟨_, st⟩]
+  | .ptrDiffDyn _ p q st => [⟨_, p⟩, ⟨_, q⟩, ⟨_, st⟩]
 
 /-- **The genuine failures** (module docstring): a running state with a
 genuine failure (`ExprUB`), in the activation's context, in some operand
@@ -277,6 +279,7 @@ theorem instrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ρ' m'}
     first
     | (subst he; simp_all)
     | (rcases he with rfl | rfl <;> simp_all)
+    | (rcases he with rfl | rfl | rfl <;> simp_all)
 
 theorem volInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
     (h : ∃ e ∈ instrOps i, ExprUB X ρ e.2) : ¬ VolInstrStep X ρ i m ev ρ' m' := by
@@ -288,11 +291,14 @@ theorem volInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
     | (subst he; simp_all)
     | (rcases he with rfl | rfl <;> simp_all)
 
-theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {a : Act} {stk : List Frame} {m : C.Mem}
-    (hg : Genuine gs (.run [] (.ret r []) a stk m)) : retVal instrSem gs a r = none := by
-  cases r with
-  | none => exact hg.elim
-  | some e => exact ExprUB.eval_none (e := e.2) hg
+theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {first : List SlotId} {a : Act} {stk : List Frame}
+    {m : C.Mem} (hg : Genuine gs (.run [] (.ret r first) a stk m)) : retVal instrSem gs a r = none := by
+  cases first with
+  | cons _ _ => cases r <;> exact hg.elim
+  | nil =>
+    cases r with
+    | none => exact hg.elim
+    | some e => exact ExprUB.eval_none (e := e.2) hg
 
 /-- **The list is sound**: every step from a genuine failure enters
 undefined behaviour. -/
@@ -324,6 +330,10 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | alloc => exact hg.elim
   | allocUB => trivial
   | free => exact hg.elim
+  | dynAlloc => exact hg.elim
+  | dynAllocUB => trivial
+  | alloca => exact hg.elim
+  | allocaUB => trivial
   | jump ht => exact absurd ht.2 (by simp [evalList_none hg])
   | branch hc ht hk =>
     exfalso
