@@ -137,8 +137,8 @@ hypotheses of the theorems (docs/TRUST.md, *Shared objects*). The link
 binds a library's calls to functions it defines to its own definitions
 (D1), whatever an executable's lookup would find for the same name. A
 shared object's caller may announce its own stack's objects (#645 PR
-C2b; the footprint keeps only the 16 bytes below a shared object's
-stack).
+C2b; of a shared object's stack, the footprint's stack term keeps only
+the 16 bytes below it).
 
 **What the traces cover** (PR 21's seventh review). The environment's
 memory operations and I/O are events during an external call

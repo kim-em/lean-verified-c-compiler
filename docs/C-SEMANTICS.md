@@ -9293,7 +9293,7 @@ under the main statements' premise that `E.imageArea` covers the
 footprint, the announcement below is a bad operation
 (`EnvBadOps.allocBad`; restriction 8 (d)). Its absence from `L.symbols` is not enough for the
 announcement either: the announced span must lie wholly outside
-`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack (an executable's; a shared object's footprint has only the 16 bytes below it) and unit pieces,
+`E.area log`, whose `E.imageArea` may reserve more than the footprint, and outside the footprint's code, stack (an executable's; a shared object's stack term is only the 16 bytes below it) and unit pieces,
 with the allocation's other guards (`Mem.EnvOps.alloc`) and, at the
 target, the bytes mapped and writable. The contract
 describes it as an *announcement*: the response that first hands out
@@ -12750,7 +12750,8 @@ justified*):
    at that allocation, although System V (AMD64 psABI 3.2.2) lets the
    host use the stack below the suspended unit's stack pointer for its
    own frames once it reserves them. For a shared object (since #645's
-   PR C2b) the footprint keeps only the 16 bytes below the stack, which
+   PR C2b) the footprint's stack term keeps only the 16 bytes below the
+   stack, which
    lifts the restriction: the caller may announce its own stack's
    objects outside `E.area log` (summary; the exact rule is
    `Open.footprint`'s docstring).

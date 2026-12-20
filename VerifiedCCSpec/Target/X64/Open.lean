@@ -886,9 +886,10 @@ symbol extents among them, count wherever they lie): it
 runs on its caller's stack, whose objects the caller may announce. That
 leaves its frames to the block semantics. When no call into it is in
 progress, it has no live frame. While a call into it runs, or waits on a call out, the
-frames it holds (above a pending call out's argument window, which is
-the environment's while it waits and holds no live data of ours across
-the call, `Abi.outWitness`) lie in the environment's area
+frames it holds (`C.ActiveCall.Holds`: `[lo, top)` while it runs,
+`[sp, top)` from a pending call out's witness `sp` while it waits; the
+argument window below `sp` is the environment's while it waits and
+holds no live data of ours across the call, `Abi.outWitness`) lie in the environment's area
 (`C.EnvSpec.area`): an announcement over them that the response's
 operations reach is a bad operation (`C.Mem.EnvBadOps.allocBad`), and a
 response of an admissible shape carrying it is `envBad`

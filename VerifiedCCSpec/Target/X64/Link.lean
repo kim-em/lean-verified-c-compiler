@@ -358,7 +358,8 @@ structure Linked where
   relro : List (Nat × Nat)
   /-- The link's profile (`link`'s `prof`, `LibLink.link_profile`): an
   executable's loaded footprint holds its whole stack, a shared
-  object's only the 16 bytes below it (`Open.footprint`). -/
+  object's, of the stack, only the 16 bytes below it (`Open.footprint`,
+  whose other terms count in both). -/
   profile : Profile
 
 /-! ## Symbol resolution -/

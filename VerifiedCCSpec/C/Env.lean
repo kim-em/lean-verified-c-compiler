@@ -111,8 +111,9 @@ inductive Event where
   executable the linked footprint has the whole modelled stack
   (`Open.footprint`), which the linked environment's `EnvSpec.imageArea`
   covers, so a caller may announce no stack byte (an `EnvOp.alloc` there
-  is refused, `EnvOps.alloc`); a shared object's footprint has only the
-  16 bytes below the stack (its `EnvSpec.imageArea` may reserve more),
+  is refused, `EnvOps.alloc`); a shared object's footprint keeps, of the
+  stack, only the 16 bytes below it (its other terms still count, and
+  its `EnvSpec.imageArea` may reserve more),
   and these rules keep the caller's announcements off the parts of the
   frames our calls in progress hold. Contracts never see the witness (`Event.erase`). -/
   | callIn (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
@@ -877,7 +878,9 @@ records). A shared object's footprint drops the stack term but for the
 outside its own `imageArea`, and these rules are what keep the
 announcements off our frames: when no call into the library is in
 progress it has no live frame; while a call into it runs or waits on a call out, the
-frames it holds lie in `EnvSpec.area`. Two rules apply, each to a
+frames it holds lie in `EnvSpec.area` (`ActiveCall.Holds`: `[lo, top)`
+while it runs, `[sp, top)` from a pending call out's witness `sp` while
+it waits). Two rules apply, each to a
 response of an admissible shape (a call in's shape is judged in the
 memory before its operations for the first rule, after them for the
 second, `EnvViolation`). An announcement there that a

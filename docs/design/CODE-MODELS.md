@@ -1130,7 +1130,8 @@ names another, and that PR may refine, merge or replace them.
   runs on. Before PR C2b, `Open.footprint` reserved the whole modelled
   stack, so the environment could not announce `x` (`C.Mem.EnvOps.alloc`),
   and the argument had no provenance in the source; since PR C2b a
-  shared object's footprint keeps only the 16 bytes below its stack. A smaller fixed stack does
+  shared object's footprint keeps, of its stack, only the 16 bytes below
+  it (its code and objects stay). A smaller fixed stack does
   not help: a shallow call can need a stack top above a later, deeper
   caller's local. So the D4 statement takes each call's stack top from
   the caller's stack pointer at that call. Calls nest: an export may
@@ -1191,8 +1192,9 @@ names another, and that PR may refine, merge or replace them.
   source's `C.EnvSpec.area log` to the operation rules instead: the
   image's area together with the stack the calls in progress hold.
   Until PR C2b the linked theorem asked the `imageArea` component to
-  cover the whole stack; since then a shared object's asks only the 16
-  bytes below it. So the draft makes the environment's area
+  cover the whole stack; since then, of a shared object's stack, it
+  asks only the 16 bytes below it (the footprint's other terms still
+  count, `Open.footprint`). So the draft makes the environment's area
   depend on the state. In the draft the open LTS tracks the active
   calls (each one's top and lowest frame) and the live announcements,
   and `alloc` and `Scribble` test that state, not a fixed set; this was
