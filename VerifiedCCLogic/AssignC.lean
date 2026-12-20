@@ -18,7 +18,7 @@ steps only observe the memory (`Observed`: a comparison of pointers may
 record a placement fact), so the assignment evaluates silently to `v`,
 stored in the cell of a memory the start observes
 (`exec_assignC`, `exec_assignCStmt`). On the way it passes through the
-forms of `ASC`: the source, the node with the left operand partly
+forms of `ASCnd`: the source, the node with the left operand partly
 evaluated (`PE`) and the right a partly evaluated condition (`CE`), the
 pending store over the value if the store is deferred, and the value.
 -/
@@ -30,7 +30,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- The assignment `lhs = rhs` stores the integer `v`, the value of the
 condition `rhs`, into cell `b`, read with chunk `.int n s` and
 alignment `al`. -/
-structure AsgC (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
+structure AsgCnd (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
     accessOf X.L.target t = some (.int n s, al)
   cell : CellAt m b n al
@@ -38,13 +38,13 @@ structure AsgC (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (
 
 /-- The forms of the evaluation of an assignment of a condition: each in
 a memory the start observes. -/
-inductive ASC (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos)
+inductive ASCnd (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos)
     (b n : Nat) (v : Int) : RExpr → Mem → Prop
-  | src : ASC X m lhs rhs ty cat loc b n v (.src (.mk (.assign lhs rhs) ty cat loc)) m
+  | src : ASCnd X m lhs rhs ty cat loc b n v (.src (.mk (.assign lhs rhs) ty cat loc)) m
   | node {m' kl kr} : Observed m m' → PE X m' lhs kl → CE X m' rhs kr →
-      ASC X m lhs rhs ty cat loc b n v (.op (.assign lhs rhs) ty [kl, kr]) m'
-  | pend {m' fp} : Observed m m' → ASC X m lhs rhs ty cat loc b n v (.pend (asgPend b n v) (.val (.int v) fp)) m'
-  | done {m' fp} : Observed m m' → ASC X m lhs rhs ty cat loc b n v (.val (.int v) fp) (storeMem m' b n v)
+      ASCnd X m lhs rhs ty cat loc b n v (.op (.assign lhs rhs) ty [kl, kr]) m'
+  | pend {m' fp} : Observed m m' → ASCnd X m lhs rhs ty cat loc b n v (.pend (asgPend b n v) (.val (.int v) fp)) m'
+  | done {m' fp} : Observed m m' → ASCnd X m lhs rhs ty cat loc b n v (.val (.int v) fp) (storeMem m' b n v)
 
 /-- The work left in the evaluation of an assignment of a condition. -/
 def ascW (lhs rhs : Ast.Expr) : RExpr → Nat
@@ -57,8 +57,8 @@ section
 variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
 /-- The assignment's facts hold in every memory the start observes. -/
-theorem AsgC.observed (h : AsgC X m lhs rhs b n s al v) {m' : Mem} (ho : Observed m m') :
-    AsgC X m' lhs rhs b n s al v where
+theorem AsgCnd.observed (h : AsgCnd X m lhs rhs b n s al v) {m' : Mem} (ho : Observed m m') :
+    AsgCnd X m' lhs rhs b n s al v where
   var := h.var
   cell := by obtain ⟨blk, hb, hok⟩ := h.cell; exact ⟨blk, by rw [ho.blocks]; exact hb, hok⟩
   val := by rw [ho.condVal_eq]; exact h.val
@@ -71,7 +71,7 @@ theorem getElem_pair_pendC {a c : Ast.Expr} {ka kc r : RExpr} {i : Nat} {st : Pe
 
 /-- The steps of the node with its operands evaluated that make a
 value: the store. -/
-theorem AsgC.red_val (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
+theorem AsgCnd.red_val (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
     (hr : CE X m rhs kr) {v' : Val} {fp' : Footprint} {m' : Mem}
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
     v' = .int v ∧ m' = storeMem m b n v ∧ fp'.getLast? = some (asgTouch lhs b n s) ∧ Reads fp'.dropLast := by
@@ -100,7 +100,7 @@ theorem AsgC.red_val (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr : 
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
-theorem AsgC.red_node (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
+theorem AsgCnd.red_node (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
     (hr : CE X m rhs kr) {r' : RExpr} {m' : Mem} (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m r' m') :
     (∃ fp, r' = .val (.int v) fp ∧ m' = storeMem m b n v) ∨
       (∃ fp, r' = .pend (asgPend b n v) (.val (.int v) fp) ∧ m' = m) := by
@@ -140,7 +140,7 @@ theorem AsgC.red_node (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr :
 
 /-- The node with its operands evaluated has a step, in any memory where
 the cell is one. -/
-theorem AsgC.red_exists (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
+theorem AsgCnd.red_exists (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
     (hr : CE X m rhs kr) (hdl : kl.done.isSome) (hdr : kr.done.isSome) {m₁ : Mem} (hc : CellAt m₁ b n al) :
     ∃ r' m', Red X (.op (.assign lhs rhs) ty [kl, kr]) m₁ r' m' := by
   obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h.var
@@ -152,7 +152,7 @@ theorem AsgC.red_exists (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr
     (noConflict_reads (by simp [reads_nil, hf])) (store_cell hc x) (not_writeClash_reads (by simpa using hf) _)⟩
 
 /-- **The node is not undefined.** -/
-theorem AsgC.not_redUB (h : AsgC X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
+theorem AsgCnd.not_redUB (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr} (hl : PE X m lhs kl)
     (hr : CE X m rhs kr) : ¬ RedUB X (.op (.assign lhs rhs) ty [kl, kr]) m := by
   have hcell := h.cell
   obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h.var
@@ -195,7 +195,7 @@ end
 section
 variable {L : Linked} {a : Act} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
-theorem AsgC.inert_node (h : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr}
+theorem AsgCnd.inert_node (h : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType} {kl kr : RExpr}
     (hl : PE ⟨L, a⟩ m lhs kl) (hr : CE ⟨L, a⟩ m rhs kr) : Inert L a m (.op (.assign lhs rhs) ty [kl, kr]) := by
   obtain ⟨r, t, l, rfl, hb, hit, hdv, ha⟩ := h.var
   obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
@@ -224,7 +224,7 @@ theorem AsgC.inert_node (h : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualTyp
 
 /-- The pending store is inert: `Asg.inert_pend`'s proof, which uses only
 the cell. -/
-theorem AsgC.inert_pend (h : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint} :
+theorem AsgCnd.inert_pend (h : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint} :
     Inert L a m (.pend (asgPend b n v) (.val (.int v) fp)) := by
   have hfire : ∀ m₁, CellAt m₁ b n al → ∃ r' m', Red ⟨L, a⟩ (.pend (asgPend b n v) (.val (.int v) fp)) m₁ r' m' := by
     intro m₁ hc
@@ -256,7 +256,7 @@ theorem AsgC.inert_pend (h : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footpri
       | volVa hva => simp [vaAccessed] at hva
     slice := fun _ => hfire _ h.cell }
 
-theorem AsgC.red_pend (h : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint} {r' : RExpr} {m' : Mem}
+theorem AsgCnd.red_pend (h : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint} {r' : RExpr} {m' : Mem}
     (hred : Red ⟨L, a⟩ (.pend (asgPend b n v) (.val (.int v) fp)) m r' m') :
     r' = .val (.int v) fp ∧ m' = storeMem m b n v := by
   cases hred with
@@ -281,11 +281,11 @@ theorem not_exprConflict_nodeC {lhs rhs : Ast.Expr} {ty : QualType} {kl kr : REx
   · exact hr.not_exprConflict ⟨n', ty', kids, _, _, hp', hc⟩
 
 /-- **The steps of the evaluation of an assignment of a condition.** -/
-theorem step_ASC {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
-    {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem} (h : ASC ⟨L, a⟩ m lhs rhs ty cat loc b n v r m')
+theorem step_ASCnd {E : EnvSpec} {log : List Event} (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem} (h : ASCnd ⟨L, a⟩ m lhs rhs ty cat loc b n v r m')
     (hd : r.done = none) {c : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm c) {l : Option Event}
     {st : State} (hs : Step L E log (.expr r c k a stk m') l st) :
-    l = none ∧ ∃ r' m'', st = .expr r' c k a stk m'' ∧ ASC ⟨L, a⟩ m lhs rhs ty cat loc b n v r' m'' ∧
+    l = none ∧ ∃ r' m'', st = .expr r' c k a stk m'' ∧ ASCnd ⟨L, a⟩ m lhs rhs ty cat loc b n v r' m'' ∧
       ascW lhs rhs r' < ascW lhs rhs r := by
   cases h with
   | src =>
@@ -354,8 +354,8 @@ theorem step_ASC {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m lhs rh
     | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; cases hred
   | done => simp [RExpr.done] at hd
 
-theorem step_ASC_exists {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
-    {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem} (h : ASC ⟨L, a⟩ m lhs rhs ty cat loc b n v r m')
+theorem step_ASCnd_exists {E : EnvSpec} {log : List Event} (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
+    {cat : ValueCat} {loc : SrcPos} {r : RExpr} {m' : Mem} (h : ASCnd ⟨L, a⟩ m lhs rhs ty cat loc b n v r m')
     (hd : r.done = none) {c : ExprCont} {k : Cont} {stk : List Frame} :
     ∃ st, Step L E log (.expr r c k a stk m') none st := by
   cases h with
@@ -382,11 +382,11 @@ theorem step_ASC_exists {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m
 
 /-- **An assignment of a condition evaluates silently to the value it
 stores**, in a memory the start observes (module documentation). -/
-theorem exec_assignC {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
+theorem exec_assignC {E : EnvSpec} {log : List Event} (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
     {cat : ValueCat} {loc : SrcPos} {c : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm c) :
     Exec L E log (fun st => ∃ fp m', Observed m m' ∧ st = .expr (.val (.int v) fp) c k a stk (storeMem m' b n v))
       (.expr (.src (.mk (.assign lhs rhs) ty cat loc)) c k a stk m) := by
-  suffices key : ∀ r m', ASC ⟨L, a⟩ m lhs rhs ty cat loc b n v r m' →
+  suffices key : ∀ r m', ASCnd ⟨L, a⟩ m lhs rhs ty cat loc b n v r m' →
       Exec L E log (fun st => ∃ fp m', Observed m m' ∧ st = .expr (.val (.int v) fp) c k a stk (storeMem m' b n v))
         (.expr r c k a stk m') from key _ _ .src
   intro r
@@ -399,14 +399,14 @@ theorem exec_assignC {E : EnvSpec} {log : List Event} (ha : AsgC ⟨L, a⟩ m lh
       | done ho => exact .done ⟨_, _, ho, rfl⟩
       | _ => simp [RExpr.done] at hd
     | none =>
-      refine .step (step_ASC_exists ha h hd) (fun l st hs => (step_ASC ha h hd hc hs).1) ?_
+      refine .step (step_ASCnd_exists ha h hd) (fun l st hs => (step_ASCnd ha h hd hc hs).1) ?_
       intro st hs
-      obtain ⟨-, r', m'', rfl, h', hw'⟩ := step_ASC ha h hd hc hs
+      obtain ⟨-, r', m'', rfl, h', hw'⟩ := step_ASCnd ha h hd hc hs
       exact ih _ (hw ▸ hw') r' rfl m'' h'
 
 /-- **A statement assigning a condition** (`x = a || b;`). -/
 theorem exec_assignCStmt {E : EnvSpec} {log : List Event} {Q : State → Prop} {ty : QualType} {cat : ValueCat}
-    {loc : SrcPos} {k : Cont} {stk : List Frame} (ha : AsgC ⟨L, a⟩ m lhs rhs b n s al v)
+    {loc : SrcPos} {k : Cont} {stk : List Frame} (ha : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v)
     (h : ∀ m', Observed m m' → Exec L E log Q (.stmt .null k a stk (storeMem m' b n v))) :
     Exec L E log Q (.stmt (.expr (.mk (.assign lhs rhs) ty cat loc)) k a stk m) :=
   only_exprS.exec <| (exec_assignC ha notAsm_discard).bind fun _ ⟨_, _, ho, he⟩ => he ▸ only_discardV.exec (h _ ho)
