@@ -2718,7 +2718,7 @@ theorem range_float_op_rejected : True := by
 #guard idsAt? true "static const double t[2] = {0.5, -0.5}; double f(int i) { return t[i]; }" == some []
 -- A `const` member stays refused at every member type (`Slice.memberOk`,
 -- docs/design/SLICES.md, *Writability*), a floating one included.
-#guard (idsAt? true "struct A { const double p; char c; }; double f(struct A *a) { return a->p; }").map (·.isEmpty) == some false
+#guard idsAt? true "struct A { const double p; char c; }; double f(struct A *a) { return a->p; }" == some ["slice.member"]
 -- A floating member read through a pointer to a `const` structure.
 #guard idsAt? true "struct A { double p; char c; }; double f(const struct A *a) { return a->p; }" == some []
 #guard idsAt? true "const double *f(double *p) { return p; }" == some []
@@ -2731,6 +2731,22 @@ theorem range_float_op_rejected : True := by
 #guard (idsAt? true "volatile float a[2]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "int f(const volatile double *p) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }").map (·.contains "slice.type") == some true
+-- Each of the four type messages names the aligned-typedef restriction,
+-- the cause of these refusals: an object of the typedef (`checkObjTy`)
+-- and a pointer to it (`checkTy`), at both flags.
+#guard ["typedef double ad __attribute__((aligned(16))); ad x; int f(void) { return 0; }",
+    "typedef double ad __attribute__((aligned(16))); int f(ad *p) { return p != 0; }"].all fun src =>
+  [true, false].all fun fl => match elab? src with
+    | some p => let rs := (checkAt fl p).toList.filter (·.id == "slice.type")
+        !rs.isEmpty && rs.all (·.message.endsWith "not volatile, of no aligned typedef)")
+    | none => false
+-- Off the floats slice, qualified floating arrays and pointees are
+-- storage and addresses as the unqualified ones are (#869's Q1), and a
+-- floating element's designator is refused even under `&`.
+#guard idsAt? false "const double *f(void) { static const double a[2]; return a + 1; }" == some []
+#guard idsAt? false "const double *f(void) { static const double a[2]; return &a[1]; }" == some ["slice.type"]
+-- `&*p` of a pointer to `const double`, null included (C17 6.5.3.2p3).
+#guard idsAt? true "const double *f(const double *p) { return &*p; } const double *g(void) { return f(0); }" == some []
 -- A zero-length innermost dimension (GNU C), of either format.
 #guard (idsAt? true "float a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
 #guard (idsAt? true "double a[2][0]; int f(void) { return 0; }").map (·.contains "slice.type") == some true
@@ -2999,7 +3015,8 @@ theorem flt_quals_slice :
       VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, restrict := true } none) == some .float &&
       (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { volatile := true } none)).isNone &&
       (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { volatile := true } none)).isNone &&
-      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { align := 16 } none)).isNone) = true ∧
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .double) { align := 16 } none)).isNone &&
+      (VerifiedCC.Frontend.Slice.QualType.flt? (.mk (.float .float) { const := true, align := 16 } none)).isNone) = true ∧
     (VerifiedCC.Frontend.Slice.QualType.object?
         (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 2)) {} none),
       VerifiedCC.Frontend.Slice.QualType.object?
@@ -3008,8 +3025,17 @@ theorem flt_quals_slice :
         (.mk (.array (.mk (.float .double) { volatile := true } none) (.fixed 2)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { const := true } none)) {} none),
       VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .float) { volatile := true } none)) {} none)) =
-      (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) := by
-  decide
+      (some (.flt .double, 2), none, none, some (.ptr (.flt .float)), none) ∧
+    (VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { const := true } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.slice? (.mk (.pointer (.mk (.float .double) { align := 16 } none)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { const := true } none) (.fixed 3)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.array (.mk (.float .double) { const := true } none) (.fixed 3)) {} none) (.fixed 2)) {} none),
+      VerifiedCC.Frontend.Slice.QualType.object?
+        (.mk (.array (.mk (.float .float) { align := 16 } none) (.fixed 2)) {} none)) =
+      (some (.ptr (.flt .double)), none, some (.flt .float, 3), some (.flt .double, 6), none) := by
+  exact ⟨by decide, by decide, by decide⟩
 
 /-- An array object of a floating type (a global or a standalone local,
 whose alignment `checkAlign` checks) has its element's alignment, or 16

@@ -16,10 +16,15 @@ const float *env_max(const float *p, int n) {
 double env_scale(const double x, const float k) { return x * k; }
 double unit_head(const double *p);
 float unit_twice(const float x);
+const double *unit_tail(const double *p, int n);
+/* Writes through a plain pointer into an array the unit also views
+   through a pointer to const double. */
+void env_set(double *p, int i, double v) { p[i] = v; }
 /* Calls back into the unit with a pointer to const double and a const
    float value. */
 double env_cb(void) {
   static const double t[2] = {3.5, -1.0};
   const float h = 0.75f;
-  return unit_head(t + 1) + unit_twice(h);
+  static const double u[3] = {0.125, 0.25, 8.0};
+  return unit_head(t + 1) + unit_twice(h) + *unit_tail(u, 3);
 }

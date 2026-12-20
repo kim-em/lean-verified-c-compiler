@@ -9,17 +9,19 @@
    a const structure; pointers to const floating types and const-qualified
    floating values passed to and returned from foreign code
    (float-quals.c in accept-env) in both directions; a NaN's and -0.0's
-   bits kept through a const object. Prints the bits with putchar only,
+   bits kept through a const object (the NaN's payload fixed by its bytes). Prints the bits with putchar only,
    so that it also links freestanding. */
 int putchar(int c);
 double env_dot(const double *a, const double *b, int n);
 const float *env_max(const float *p, int n);
 double env_scale(const double x, const float k);
 double env_cb(void);
+void env_set(double *p, int i, double v);
 
 /* Called back from the foreign component. */
 double unit_head(const double *p) { return *p; }
 float unit_twice(const float x) { return x + x; }
+const double *unit_tail(const double *p, int n) { return p + n - 1; }
 
 static const double cg[4] = {0.5, 1.25, -2.0, 4.0};
 const float cf[3] = {1.5f, -0.25f, 2.75f};
@@ -73,12 +75,17 @@ int main(void) {
   double *back = (double *)cw;
   back[3] = -0.5;
   hex(dbits(*(cw + 3)), 16);
+  env_set(w, 0, 0.375);
+  hex(dbits(cw[0]), 16);
   hex(dbits(cnegz), 16);
   hex(dbits(member_sum(&cp)), 16);
-  const double z = 0.0;
-  const double nan = z / z;
-  const double nan_copy = nan;
-  putchar(dbits(nan_copy) == dbits(nan) ? 'y' : 'n');
-  putchar('\n');
+  /* A quiet NaN with a payload, written as bytes, copied into a const
+     object and read back: its bits are kept (FLOATS.md, F9). */
+  double src = 0.0;
+  unsigned char *sb = (unsigned char *)&src;
+  unsigned long long nb = 0x7ff8000000000123ULL;
+  for (int i = 0; i < 8; i++) sb[i] = (unsigned char)(nb >> (8 * i));
+  const double nan_copy = src;
+  hex(dbits(nan_copy), 16);
   return 0;
 }
