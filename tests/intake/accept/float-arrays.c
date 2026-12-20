@@ -6,9 +6,10 @@
    accept-env) in both directions, for both pointer types, a float's
    bytes through unsigned char *, and bytes written as characters into a
    declared double and read back as that double (C17 6.2.6.1p4, 6.5p7).
-   The bits of a signalling NaN with a payload and of -0.0 are kept
-   through typed element copies (docs/design/FLOATS.md, F9) and through
-   __builtin_memcpy (C17 6.2.6.1p4). Every pointer stays within, or
+   The bits of a signalling NaN with a payload and of -0.0, as double
+   and as float, are kept through typed element copies (docs/design/FLOATS.md, F9) and through
+   __builtin_memcpy (C17 6.2.6.1p4), and a partly initialised static
+   array's omitted element is +0.0. Every pointer stays within, or
    one past, the array it was formed from, and only elements are
    dereferenced. Prints with putchar only, so that it also
    links freestanding. */
@@ -96,5 +97,19 @@ int main(void) {
   hex((const unsigned char *)&mc, sizeof mc);
   num(mc[0] != mc[0]); putchar('\n');
   num(mc[1] == 0.0); putchar('\n');
+
+  /* The same at float: a signalling NaN with a payload, 0x7fa12345,
+     and -0.0f, through typed element copies. */
+  float nf[2];
+  unsigned char *c = (unsigned char *)&nf[0];
+  c[0] = 0x45; c[1] = 0x23; c[2] = 0xa1; c[3] = 0x7f;
+  nf[1] = -0.0f;
+  float cf[2];
+  cf[0] = nf[0];
+  cf[1] = nf[1];
+  hex((const unsigned char *)&cf, sizeof cf);
+
+  /* g's omitted element is +0.0 (C17 6.7.9p10, p21). */
+  hex((const unsigned char *)&g[3], sizeof g[3]);
   return 0;
 }

@@ -2825,17 +2825,20 @@ reads (Q1).
    non-volatile object of the same type (`Mem.encode` writes the bytes
    back), or discarding it, is not.
    - binary32 and binary64 have no non-value representation (F1). An
-     array not declared `register` is never `register`-like, since an
-     element access decays it (a `register` array's decay is
+     array not declared `register` and accessed through an element is
+     not `register`-like, since the element access decays it (an array
+     used only as `sizeof`'s operand is not converted, 6.3.2.1p3, and
+     the model marks it `register`-like; a `register` array's decay is
      `c17-19`'s), so 6.3.2.1p2 does not apply, and C17 gives an
      unspecified value.
      The semantics is therefore less defined than C17.
    - `double a[2]; return a[0] > 0;` reaches this case.
    - It is `c17-147`'s class (#574), but that row named only integer
      loads. Since S3b the case is already reachable through a floating
-     member of an addressed structure with no initialiser; since #869,
-     which admits `double *`, through an addressed floating scalar too
-     (`g(&x)`) (Q2). A never-addressed `register`-like scalar's read is
+     member of an addressed structure with no initialiser, and through
+     a floating scalar whose address is taken only under `sizeof`
+     (`(void)sizeof &x`); since #869, which admits `double *`, through a
+     scalar whose address is evaluated too (`g(&x)`) (Q2). A never-addressed `register`-like scalar's read is
      undefined in C17 as well (6.3.2.1p2).
 3. *NaN payloads.* Memory does no canonicalisation (F9, `Decode.flt`),
    and neither do `movss` and `movsd`.
@@ -2862,8 +2865,10 @@ reads (Q1).
 6. *Misaligned pointers.* `(double *)buf`, for an unrevealed
    `unsigned char buf[8]` whose recorded alignment is 1 (a standalone
    automatic array of 16 bytes or more is 16-aligned, `C.localAlign`,
-   so no placement misaligns it; a member such as `s.buf` of `struct S
-   { double h; char pad; unsigned char buf[16]; }` is not), is `c17-129`'s class with a floating
+   so no placement misaligns it; that does not hold of a member, though
+   a member such as `s.buf` of `struct S { double h; char pad; unsigned
+   char buf[16]; }`, at offset 9, misaligns `(double *)s.buf` in every
+   placement, which is undefined in C17 too, not this class), is `c17-129`'s class with a floating
    destination: alignment that depends on placement (blocking, #925).
    The row's text needs updating, and no refusal is added (Q3).
 7. *Rows of a flexible array member.* A `double (*p)[3]` that foreign

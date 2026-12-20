@@ -2306,10 +2306,8 @@ private def floatsOnly (src : String) : Bool :=
 -- Floating constants read nothing (`Expr.readsNothing`): designators out
 -- of layout order with them are no `slice.init-order`, nor a range of one
 -- a `slice.range`.
-#guard (idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }").map
-  (fun ids => !ids.contains "slice.init-order") == some true
-#guard (idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }").map
-  (fun ids => !ids.contains "slice.range") == some true
+#guard idsAt? true "double f(void) { double a[2] = {[1] = 1.0, [0] = 2.0}; return a[0]; }" == some []
+#guard idsAt? true "double f(void) { double a[3] = {[0 ... 2] = 1.5}; return a[1]; }" == some []
 -- A `double` global's initialiser of a unique value is in the floats
 -- slice (`DataItem.inSlice`: `float64`), one C does not fix (`0.0 / 0.0`,
 -- whose NaN's sign and payload are unspecified) is not.

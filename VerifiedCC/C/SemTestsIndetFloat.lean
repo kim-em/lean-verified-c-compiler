@@ -30,8 +30,10 @@ gives the read of `a[0]` an unspecified value (6.2.6.1p5, 3.19.2,
 comparison has no step.
 
 Block 0 is `a` (16 bytes, 16-aligned as `C.localAlign` makes an
-automatic array of 16 bytes: byte 0 `.undef`, the others holding their
-index, in place of the program's zeros). The designation of `a[0]` is
+automatic array of 16 bytes: byte 0 `.undef`, bytes 1 to 7 holding
+their index in place of the program's zeros, and bytes 8 to 15, `a[1]`,
+which the program never writes, arbitrary fixture data that no test
+reads). The designation of `a[0]` is
 taken as evaluated: the tests start at the load.
 
 * `a0_read_mixed`: the lvalue conversion of `a[0]` gives `mixed` of its
