@@ -52,7 +52,7 @@ def shfCompressed : Nat := 0x800
 order, with extended section numbering as `UnitRecord.elfScan` reads it. -/
 def sections (b : ByteArray) : Except String (Array Section) := do
   unless isElf b do throw "not an ELF file"
-  unless b.get! 4 == 2 && b.get! 5 == 1 do throw "not a 64-bit little-endian ELF file"
+  unless readLE b 4 1 == some 2 && readLE b 5 1 == some 1 do throw "not a 64-bit little-endian ELF file"
   let some shoff := readLE b 0x28 8 | throw "a truncated ELF header"
   let some shentsize := readLE b 0x3a 2 | throw "a truncated ELF header"
   let some shnum0 := readLE b 0x3c 2 | throw "a truncated ELF header"

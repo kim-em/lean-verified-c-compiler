@@ -1100,10 +1100,17 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         -- (`DebugRead.verdict`; exactly its units' for an input with one
         -- record), and the output: a link that removed the debug
         -- sections (`-Wl,--strip-debug`) is reported as delivering none.
-        let expects : Std.HashMap String DebugRead.Expect := us.foldl (fun m u =>
+        -- A frozen unit's note has no debug settings (frozen units are
+        -- compiled at level 0) and is not a source record; every other
+        -- record is decoded here, and one that does not decode is refused
+        -- (the replayed ones were decoded above already; the units
+        -- compiled in this invocation are decoded nowhere else).
+        let mut expects : Std.HashMap String DebugRead.Expect := {}
+        for u in us do
+          if frozenNote u.record then continue
           match UnitRecord.decode u.record with
-          | .ok d => m.insert u.record (DebugRead.expectOf d u.obj.asm.files)
-          | .error _ => m) {}
+          | .ok d => expects := expects.insert u.record (DebugRead.expectOf d u.obj.asm.files)
+          | .error e => die s!"lean-cc: {out}: the unit {u.path}'s record cannot be read for the debug-section check: {e}"
         for (n, rs) in ownerRecs do
           let es := rs.filterMap (expects.get? ·)
           if es.isEmpty then continue
