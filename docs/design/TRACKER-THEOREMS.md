@@ -376,7 +376,8 @@ has no failed output call (`¬ OutFailed`, section 5), so, for a hosted
 start's `Says` fact, the universal conjunct gives its written text the
 fact; for `.call`, the witness's return is what `Leaves` is about. Without that, a contract that
 admitted only failing outputs would still have a returning execution,
-with `written = []`, a prefix of any text (PLAN.md asks for a successful
+with `written = []` for a contract whose failures write nothing, a
+prefix of any text (PLAN.md asks for a successful
 output witness for this reason; its milestone also asks for the process
 to terminate after the output, which this witness, ending at `main`'s
 return, does not by itself show). Since `Says` and `Leaves` admit a run in which the
@@ -758,7 +759,11 @@ check. The requirements:
    attaches to that column only. The guarantee is about the object: a
    `__has_include` answer that changes only an unused declaration can
    change the AST and not the object.
-3. **The measured row is the approved row.** The result's build mode
+3. **The measured row is the approved row.** For a row attached by the
+   new evidence (requirement 6's committed rows keep today's
+   predicates, which do not inspect the build mode, so a compile-only
+   collection of rgb with matching source, digest, defines and recipe
+   still attaches, as today), the result's build mode
    (`build.link`, `build.run`) is the row's in programs.toml, and for a
    runnable row its lean-cc run was reached; a compile-only collection
    of hello from another table attaches nothing. Its ordered units, their
@@ -1030,12 +1035,15 @@ Nobody writes `stdout`, and that is enforced:
   every execution, silent steps included (section 4.10).
 
 The stream's validity is a premise on the environment, as "`stdout`
-open" is today. The C theorem quantifies over every startup memory,
-whatever `stdout` holds there, and its contracts treat that value as the
+open" is today. The C theorem's universal conjunct covers every startup
+memory in its domain (for fizzbuzz, which exposes, the startups that
+satisfy section 3.5's exposure reservation), whatever `stdout` holds
+there, and its contracts treat that value as the
 stream. So the formal executions include ones where `stdout` holds 0, in
 which `fputs(s, 0)` is treated as a write to `stdout`. A real process
 satisfies the premise, so the corollary is about real runs. Per Q2's
-answer (section 13), each such row states the premise on its page.
+answer (section 13), each such row states the premise on its page,
+together with the headroom qualification when the row exposes (Q5).
 
 ### 4.3 `printf`, with a fixed-format subset
 
