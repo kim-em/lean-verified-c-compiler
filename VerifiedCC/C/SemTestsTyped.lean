@@ -650,16 +650,17 @@ theorem blk_guard :
 
 The view an `asm` block's contract gets (`Mem.envView`) cannot tell two
 memories apart that differ only in a block's declared type or
-effective-type tags. -/
+effective-type tags, where the two types agree on being `const`
+(`Block.viewKind`). -/
 
 theorem envView_ty (m : Mem) (b : BlockId) (blk : Block) (ty : DeclTy) (e : Nat → Option (ObjType × Nat × Nat))
-    (h : m.blocks b = some blk) :
+    (h : m.blocks b = some blk) (hk : ({ blk with ty } : Block).viewKind = blk.viewKind) :
     Mem.envView { m with blocks := fun b' => if b' = b then some { blk with ty, eff := e } else m.blocks b' } =
       Mem.envView m := by
   simp only [Mem.envView, Mem.mk.injEq, and_true]
   funext b'
   by_cases hb : b' = b
-  · subst hb; simp [h]
+  · subst hb; simp [h]; exact hk
   · simp [hb]
 
 /-! ### An unnamed bit-field is no union alternative -/

@@ -1399,9 +1399,11 @@ theorem asm_pre_placement_operand_ub (log : List Event) (k : Cont) (a : Act) :
   | inVal _ h => cases h
 
 /-- A block of the environment's view (`Mem.envView`) is a block of the
-memory, its declared type and effective-type tags erased. -/
+memory, its kind projected (`Block.viewKind`) and its declared type and
+effective-type tags erased. -/
 theorem envView_blocks {m : Mem} {b : BlockId} {blk : Block} (h : m.envView.blocks b = some blk) :
-    ∃ blk₀, m.blocks b = some blk₀ ∧ blk = { blk₀ with ty := .unknown, eff := fun _ => none } := by
+    ∃ blk₀, m.blocks b = some blk₀ ∧
+      blk = { blk₀ with kind := blk₀.viewKind, ty := .unknown, eff := fun _ => none } := by
   simp only [Mem.envView, Option.map_eq_some_iff] at h
   obtain ⟨blk₀, h, rfl⟩ := h
   exact ⟨blk₀, h, rfl⟩
@@ -1414,8 +1416,49 @@ theorem asm_pre_placement_enter (log : List Event) (k : Cont) (a : Act) :
       (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a]
         (pmem.update 0 { blkAt 0 (intBytes 0) with addr := some 0x1008 })) :=
   .asmS0 rfl (.step (.fresh rfl rfl rfl pmem_valid) .refl) (pmem_placed _) (share_none (by simp [asmMemory, mkInfo]))
-    ⟨{ blkAt 0 (intBytes 0) with addr := some 0x1008, ty := .unknown, eff := fun _ => none },
-      by simp [Mem.envView, Mem.update], rfl⟩
+    ⟨{ blkAt 0 (intBytes 0) with
+        addr := some 0x1008, kind := (blkAt 0 (intBytes 0)).viewKind, ty := .unknown, eff := fun _ => none },
+      by simp [Mem.envView, Mem.update]; rfl, rfl⟩
+
+/-- `c` (block 0): a placed object defined `const int`. Its kind is
+`object true`, as every object the program defines; its constness is
+its declared type's (`Block.ConstAt`). -/
+def cmem : Mem :=
+  { blocks := fun b => if b = 0 then some (blkAt 16 (intBytes 7) (ty := intOf (.object false))) else none,
+    next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+theorem cmem_placed : cmem.AllPlaced := by
+  intro b blk hb _
+  simp only [cmem] at hb
+  split at hb
+  · cases hb; rfl
+  · cases hb
+
+/-- A block whose contract asks that `c` be read-only storage. -/
+def roSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.kind = .object false } }
+
+/-- A block whose contract asks that `c` be writable storage. -/
+def rwSpec : EnvSpec :=
+  { asm := fun _ => { pre := fun _ _ m => ∀ blk, m.blocks 0 = some blk → blk.kind = .object true } }
+
+/-- **An `asm` block's contract sees a `const` object as read-only**
+(`Mem.envView`, `Block.viewKind`): with `c` defined `const int`, a
+precondition asking for read-only storage holds, so the block starts
+(`asmS0`), and one asking for writable storage fails, undefined
+(`asmS0UB`), though `c`'s kind is `object true` and the view erases its
+declared type. -/
+theorem asm_view_const (log : List Event) (k : Cont) (a : Act) :
+    Step L roSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] cmem) (some (.asm (mkInfo #[] #[]) []))
+      (.wait [.asm (mkInfo #[] #[]) [] [] [] [] k a] cmem) ∧
+    Step L rwSpec log (.stmt (.asm (mkInfo #[] #[]) #[] #[]) k a [] cmem) none .wrong := by
+  have h0 : asmMemory (mkInfo #[] #[]) = false := by simp [asmMemory, mkInfo]
+  refine ⟨.asmS0 rfl .refl cmem_placed (share_none h0) fun blk hb => ?_,
+    .asmS0UB rfl .refl cmem_placed fun ⟨m₂, hs, hp⟩ => ?_⟩
+  · simp only [cmem, Mem.envView, ↓reduceIte, Option.map_some, Option.some.injEq] at hb
+    subst hb; rfl
+  · rw [h0] at hs; cases hs
+    exact absurd (hp _ rfl) (by decide)
 
 /-- `x` holds the first byte of a pointer to `y` (block 1, private and
 not exposed). -/
@@ -1571,7 +1614,7 @@ theorem asm_operand_entry_places (log : List Event) (k : Cont) (a : Act) (ev : E
       obtain ⟨blk', hk, hal'⟩ := kill_blocks [] hb
       have := allPlaced_kill [] hpl 0 _ hk (by rw [hal', hal]; rfl)
       have hz : blk'.addr = none :=
-        hpre { blk' with ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
+        hpre { blk' with kind := blk'.viewKind, ty := .unknown, eff := fun _ => none } (by simp [Mem.envView, hk])
       rw [hz] at this; cases this
     | outW h => exact absurd h (by decide)
     | outRW h => exact absurd h (by decide)

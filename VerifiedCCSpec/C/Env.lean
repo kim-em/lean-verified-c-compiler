@@ -265,6 +265,15 @@ def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 @[simp] theorem Event.eraseLog_cons (ev : Event) (l : List Event) :
     Event.eraseLog (ev :: l) = ev.erase :: Event.eraseLog l := rfl
 
+/-- The block's kind as an `asm` block's contract sees it (`Mem.envView`),
+which does not see its declared type: an object of a `const` declared
+type (`constObj`) is read-only, as `Block.shKind` shows it to an
+external contract. -/
+def Block.viewKind (blk : Block) : BlockKind :=
+  match blk.kind with
+  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false))
+  | k => k
+
 namespace Mem
 
 /-- The environment's permitted operations, for an area `A` it may not
@@ -377,10 +386,13 @@ and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
 are the semantics' record of the source's types, which an `asm` block
 does not see, and a startup memory may pick either of two compatible
 declarations' types for an environment object (`InitBlock.objEnv`), so
-a contract reading them could tell equal executions apart. -/
+a contract reading them could tell equal executions apart. Whether
+the declared type is `const` stays visible in the kind
+(`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
 def envView (m : Mem) : Mem :=
   { m with extDefs := fun _ => none,
-           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
+           blocks := fun b => (m.blocks b).map fun blk =>
+             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
 
 /-- The environment's view does not depend on `extDefs`. -/
 @[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
@@ -518,8 +530,8 @@ declared type carried it; an object with some `const` part only is
 writable, its `const` bytes refused write by write (`EnvOps.write`,
 `Block.WritableBytes`). -/
 def Block.shKind (blk : Block) : ShKind :=
-  match blk.kind with
-  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false)) blk.owner
+  match blk.viewKind with
+  | .object w => .object w blk.owner
   | .function _ _ => .function
 
 namespace Mem
